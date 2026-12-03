@@ -293,6 +293,35 @@ test.describe('import and export', () => {
     await expect(dialog).toBeHidden();
     expect(console.messages, backend.log()).toEqual([]);
   });
+
+  test('exports the ticked devices when it is asked for from the selection bar', async ({ page }) => {
+    const console = watchConsole(page);
+    await openApp(page, '/devices', { backend });
+
+    // The dialog is mounted with the list, before anything is ticked: what it
+    // offers has to follow the selection when it opens, not when it mounted.
+    await page.getByRole('searchbox', { name: 'Search devices' }).fill('imported-sw1');
+    await expect(rows(page)).toHaveCount(1);
+    await page.getByRole('checkbox', { name: 'Select row' }).click();
+    const bar = page.getByRole('region', { name: 'Actions for the selected devices' });
+    await expect(bar).toContainText('1 selected');
+    await bar.getByRole('button', { name: 'Export' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Export devices' });
+    await expect(dialog.getByRole('radio', { name: 'The 1 selected' })).toBeChecked();
+    await expect(dialog.getByRole('radio', { name: 'Every device' })).not.toBeChecked();
+    // What the engine exported for that choice: the one device and no other.
+    await expect(dialog).toContainText('imported-sw1');
+    await expect(dialog).not.toContainText('imported-sw2');
+
+    // The whole inventory is still one choice away.
+    await dialog.getByText('Every device', { exact: true }).click();
+    await expect(dialog).toContainText('imported-sw2');
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(console.messages, backend.log()).toEqual([]);
+  });
 });
 
 test.describe('the bulk bar', () => {
@@ -398,6 +427,50 @@ test.describe('one device', () => {
 
     await expect(page.getByText('No device matches')).toBeVisible();
     await expect(rpc('devices.get', { id: 'doomed-sw' })).rejects.toThrow(/not_found/);
+
+    expect(console.messages, backend.log()).toEqual([]);
+  });
+
+  test('deleted by keyboard from its row, a device leaves the focus in the list, not on the page', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await rpc('devices.create', { name: 'kb-gone', address: '192.0.2.97' });
+    await rpc('devices.create', { name: 'kb-stays', address: '192.0.2.98' });
+
+    await openApp(page, '/devices', { backend });
+    await page.getByRole('searchbox', { name: 'Search devices' }).fill('kb-');
+    await expect(rows(page)).toHaveCount(2);
+
+    // The question closes the moment it is answered and gives the focus back
+    // to the row's menu button. The row, button and all, goes only later,
+    // once the engine has deleted the device and the list has been read again.
+    const actions = rows(page).filter({ hasText: 'kb-gone' }).getByRole('button', { name: 'Row actions' });
+    await actions.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Delete…' }).focus();
+    await page.keyboard.press('Enter');
+    const confirmation = page.getByRole('dialog', { name: 'Delete kb-gone?' });
+    await confirmation.getByRole('button', { name: 'Delete' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(confirmation).toBeHidden();
+    await expect(rows(page)).toHaveCount(1);
+    await expect(rows(page)).toContainText('kb-stays');
+
+    // Not dropped on the page, where the next Tab would start from the top
+    // again: on a control of the list, where the row was.
+    const where = () =>
+      page.evaluate(() => {
+        const active = document.activeElement;
+        return {
+          page: active === null || active === document.body,
+          inList: Boolean(active?.closest('table[aria-label="Devices"]')),
+        };
+      });
+    await expect.poll(where).toEqual({ page: false, inList: true });
+    await expect(rpc('devices.get', { id: 'kb-gone' })).rejects.toThrow(/not_found/);
 
     expect(console.messages, backend.log()).toEqual([]);
   });

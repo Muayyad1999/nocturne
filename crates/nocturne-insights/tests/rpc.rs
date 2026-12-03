@@ -550,6 +550,146 @@ async fn settings_switch_checks_off_and_move_the_thresholds() {
 }
 
 #[tokio::test]
+async fn a_scan_of_one_check_leaves_what_the_others_last_said_and_calls_none_of_them_switched_off()
+{
+    let lab = mismatched(With::all()).await;
+    let app = &lab.app;
+    let row = |coverage: &serde_json::Value, check: &str| {
+        coverage["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["check"] == check)
+            .unwrap_or_else(|| panic!("no coverage for {check}"))
+            .clone()
+    };
+
+    // The first scan ever is one of a single check: nothing has run the
+    // others, and that is what their coverage says — not that they are off.
+    scan(app, json!({"checks": ["telnet_enabled"]})).await;
+    let first = app.rpc("insights.coverage", json!({})).await.unwrap();
+    let duplex = row(&first, "duplex_mismatch");
+    println!("insights.coverage (first scan, one check) → duplex_mismatch: {duplex}");
+    assert_eq!(duplex["enabled"], true, "{duplex}");
+    assert_eq!(duplex["evaluated"], 0);
+    assert_eq!(duplex["skipped"], 2);
+    let reason = duplex["reasons"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("not part of this scan"), "{reason}");
+
+    scan(app, json!({})).await;
+    let full = app.rpc("insights.coverage", json!({})).await.unwrap();
+    let duplex = row(&full, "duplex_mismatch");
+    assert_eq!(
+        (duplex["evaluated"].clone(), duplex["findings"].clone()),
+        (json!(2), json!(1))
+    );
+
+    // "Run just this check" from the screen, over everything. A scan is
+    // stamped to the millisecond: without the pause the two could share one
+    // and the stamps would prove nothing.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    scan(app, json!({"checks": ["telnet_enabled"]})).await;
+    let limited = app.rpc("insights.coverage", json!({})).await.unwrap();
+    for check in limited["checks"].as_array().unwrap() {
+        assert_eq!(check["enabled"], true, "nothing was switched off: {check}");
+    }
+    assert_eq!(
+        row(&limited, "duplex_mismatch"),
+        duplex,
+        "what duplex_mismatch said last, when it last ran"
+    );
+    assert_eq!(
+        row(&limited, "duplex_mismatch")["scanned_at"],
+        full["scanned_at"]
+    );
+    assert_eq!(
+        row(&limited, "telnet_enabled")["scanned_at"],
+        limited["scanned_at"]
+    );
+    assert_ne!(full["scanned_at"], limited["scanned_at"]);
+
+    // A check that is switched off is still said to be, whichever scan ran.
+    app.rpc(
+        "settings.set",
+        json!({"section": "insights", "value": {"enabled_checks": {"duplex_mismatch": false}}}),
+    )
+    .await
+    .unwrap();
+    scan(app, json!({"checks": ["telnet_enabled"]})).await;
+    let off = row(
+        &app.rpc("insights.coverage", json!({})).await.unwrap(),
+        "duplex_mismatch",
+    );
+    assert_eq!(off["enabled"], false);
+    assert_eq!(off["reasons"][0]["reason"], "the check is switched off");
+
+    // Switched back on, and not run since. What it said while it was off is
+    // about a setting that has changed, so that row is not the one kept:
+    // nothing has run the check since, and that is what its row says.
+    app.rpc(
+        "settings.set",
+        json!({"section": "insights", "value": {"enabled_checks": {"duplex_mismatch": true}}}),
+    )
+    .await
+    .unwrap();
+    scan(app, json!({"checks": ["telnet_enabled"]})).await;
+    let back = row(
+        &app.rpc("insights.coverage", json!({})).await.unwrap(),
+        "duplex_mismatch",
+    );
+    println!("insights.coverage (switched back on, not run since) → duplex_mismatch: {back}");
+    assert_eq!(back["enabled"], true, "it is on: {back}");
+    assert_eq!(back["evaluated"], 0, "{back}");
+    let reason = back["reasons"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("not part of this scan"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_coverage_stored_before_its_rows_carried_a_time_dates_them_by_the_scan_it_was() {
+    let lab = lab(&["SW1", "SW2"], With::default()).await;
+    let app = &lab.app;
+    // What an earlier version kept: the scan's time on the coverage, none on
+    // its rows, and no settings problems.
+    let then = now_ms() - 3_600_000;
+    let row = |check: &str| {
+        json!({
+            "check": check, "title": check, "category": "physical", "enabled": true,
+            "evaluated": 2, "skipped": 0, "findings": 0, "reasons": []
+        })
+    };
+    app.store()
+        .kv_set(
+            "insights.coverage",
+            &json!({
+                "scanned_at": then, "devices": 2, "link_source": "neighbors", "links": 1,
+                "checks": [row("duplex_mismatch"), row("telnet_enabled")],
+                "missing_sources": [], "took_ms": 12
+            }),
+        )
+        .unwrap();
+
+    let stored = app.rpc("insights.coverage", json!({})).await.unwrap();
+    println!("insights.coverage (kept by an earlier version) → {stored}");
+    for row in stored["checks"].as_array().unwrap() {
+        assert_eq!(row["scanned_at"], then, "not the epoch: {row}");
+    }
+    assert_eq!(stored["settings_problems"], json!([]));
+
+    // Kept by a scan of another check, the row still says when it is from.
+    scan(app, json!({"checks": ["telnet_enabled"]})).await;
+    let limited = app.rpc("insights.coverage", json!({})).await.unwrap();
+    let duplex = limited["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["check"] == "duplex_mismatch")
+        .unwrap()
+        .clone();
+    assert_eq!(duplex["scanned_at"], then, "{duplex}");
+    assert_eq!(duplex["evaluated"], 2, "{duplex}");
+}
+
+#[tokio::test]
 async fn a_scan_can_be_narrowed_to_one_device() {
     let lab = mismatched(With::default()).await;
     let (app, two) = (&lab.app, lab.id("SW2"));
