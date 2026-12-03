@@ -1,0 +1,13 @@
+[package]
+name = "nocturne-radio"
+description = "Point-to-point radio links: pairs the two ends, keeps their evidence, recommends a channel and proposes the change through the change pipeline."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

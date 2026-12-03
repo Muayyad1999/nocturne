@@ -42,6 +42,8 @@ nocturne-toolbox = { path = "crates/nocturne-toolbox" }
 nocturne-lab = { path = "crates/nocturne-lab" }
 nocturne-assistant = { path = "crates/nocturne-assistant" }
 nocturne-design = { path = "crates/nocturne-design" }
+nocturne-rf = { path = "crates/nocturne-rf" }
+nocturne-radio = { path = "crates/nocturne-radio" }
 nocturne-suite = { path = "crates/nocturne-suite" }
 nocturne-server = { path = "crates/nocturne-server" }
 

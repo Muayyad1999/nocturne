@@ -1,0 +1,13 @@
+[package]
+name = "nocturne-rf"
+description = "Radio-link arithmetic: channels and their spans, surveys, the score of a candidate channel, and the timers of a channel change. No I/O and no knowledge of the application."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
