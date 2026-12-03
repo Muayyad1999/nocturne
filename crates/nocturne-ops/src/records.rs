@@ -168,6 +168,19 @@ impl Tx<'_> {
         Ok(ids)
     }
 
+    /// The ids of the records of `kind` whose stored body holds `text`
+    /// somewhere, for a repair that has to find a few records among many
+    /// without parsing every one.
+    pub fn holding(&self, kind: Kind, text: &str) -> AppResult<Vec<String>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id FROM ops_records WHERE kind = ?1 AND instr(body, ?2) > 0 ORDER BY id",
+        )?;
+        let ids = statement
+            .query_map(params![kind.as_str(), text], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
+    }
+
     pub fn count(&self, kind: Kind) -> AppResult<u64> {
         let count: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM ops_records WHERE kind = ?1",

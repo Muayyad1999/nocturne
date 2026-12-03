@@ -42,7 +42,7 @@ import {
 } from './data';
 import styles from './Reports.module.css';
 import opsStyles from './Ops.module.css';
-import { PERIODS, instant, periodChoice, reportCoverage } from './ops';
+import { PERIODS, instant, keptReportFilename, periodChoice, reportCoverage } from './ops';
 import { usePrintFrame } from './PrintFrame';
 import { UnavailableNote } from './Unavailable';
 
@@ -189,7 +189,7 @@ export function ReportsTab() {
             disabled={!shown}
             onClick={() => {
               if (!shown) return;
-              const filename = 'filename' in shown ? shown.filename : `${shown.kind}.${format}`;
+              const filename = 'filename' in shown ? shown.filename : keptReportFilename(shown);
               download(filename, shown.content);
             }}
           >

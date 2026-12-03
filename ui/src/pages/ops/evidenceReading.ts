@@ -85,11 +85,11 @@ export function sourceSentence(source: EvidenceSource): string {
     switch (source.from) {
       case 'terminal.snapshot':
         return source.session_title
-          ? `Read by the engine from the terminal session “${source.session_title}”`
+          ? `Read by the engine from the terminal session “${visibleText(source.session_title)}”`
           : 'Read by the engine from a terminal session';
       case 'terminal.logs.read':
         return source.session_title
-          ? `Read by the engine from the log of the session “${source.session_title}”`
+          ? `Read by the engine from the log of the session “${visibleText(source.session_title)}”`
           : 'Read by the engine from a session log';
       case 'topology.export':
         return 'Drawn by the engine from the topology';
@@ -99,7 +99,7 @@ export function sourceSentence(source: EvidenceSource): string {
         return `Read by the engine with ${source.from}`;
     }
   })();
-  return source.peer ? `${from} (${source.peer}).` : `${from}.`;
+  return source.peer ? `${from} (${visibleText(source.peer)}).` : `${from}.`;
 }
 
 // --------------------------------------------------------------------- text
@@ -112,6 +112,12 @@ export function sourceSentence(source: EvidenceSource): string {
  * The rule is the engine's own (`nocturne-ops`, `text::visible`), so a body
  * on this screen and the same body in an exported review read alike. A line
  * that ends in CR LF ends once.
+ *
+ * Not only for a body: an item's title, its note and the name of its session
+ * were typed or printed somewhere too, and a right-to-left override left in
+ * one turns the rest of whatever sentence it is shown in around — a title
+ * read backwards, a warning whose "This cannot be undone" comes out
+ * reversed. Everything an item carries is shown through this.
  */
 export function visibleText(text: string): string {
   let out = '';
@@ -218,14 +224,18 @@ export function svgImageSrc(svg: string): string {
 
 /** A stretch of the period with no sample in any of the series. */
 export interface Gap {
-  /** The last sample before the hole. */
+  /** The last sample before the hole, or the start of the period when nothing was recorded before it. */
   from: number;
-  /** The first sample after it. */
+  /** The first sample after it, or the end of the period when nothing was recorded after it. */
   to: number;
 }
 
 export interface StoredChart {
-  /** Sample times, ascending, with one extra time inside each hole so the line ends there. */
+  /**
+   * Sample times, ascending, with one extra time inside each hole so the line
+   * ends there, and the start and the end of the period when nothing was
+   * recorded at them, so that the picture spans the period it is of.
+   */
   timestamps: number[];
   series: { id: string; label: string; values: (number | null)[] }[];
   gaps: Gap[];
@@ -257,11 +267,19 @@ function seriesName(coverage: EvidenceSeriesCoverage | undefined, stored: Eviden
  * from the data (the lower median distance between neighbouring samples) and
  * is never less than the bucket width the engine recorded.
  *
+ * The period is the engine's `coverage`, and its two ends count like any
+ * other neighbour: a series that stops an hour into a day — a device that
+ * went silent, which is the outage itself — has a hole from its last sample
+ * to the end of the period, not a picture that ends where the samples do.
+ * The end is never later than `capturedAt`, when the item was read: nothing
+ * after that could have been recorded, so a period that runs on into the
+ * future has no hole there.
+ *
  * The body is whatever the monitor answered, redacted string by string, so
  * nothing about its shape is assumed: a point that is not a finite time and a
  * finite number is left out and counted.
  */
-export function storedChart(body: Extract<EvidenceBody, { type: 'chart' }>): StoredChart {
+export function storedChart(body: Extract<EvidenceBody, { type: 'chart' }>, capturedAt?: number): StoredChart {
   const stored = Array.isArray(body.series) ? body.series : [];
   const coverage = Array.isArray(body.coverage?.series) ? body.coverage.series : [];
   const several = new Set(coverage.map((entry) => entry.device_id)).size > 1;
@@ -294,16 +312,39 @@ export function storedChart(body: Extract<EvidenceBody, { type: 'chart' }>): Sto
   const median = distances.length === 0 ? 0 : (distances[Math.floor((distances.length - 1) / 2)] ?? 0);
   const spacing = Math.max(step, median);
 
+  const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+  const since = finite(body.coverage?.since) ? body.coverage.since : undefined;
+  const asked = finite(body.coverage?.until) ? body.coverage.until : undefined;
+  const until =
+    asked !== undefined && capturedAt !== undefined && Number.isFinite(capturedAt) ? Math.min(asked, capturedAt) : asked;
+  const longer = (from: number, to: number) => to - from > spacing * GAP_FACTOR;
+
   const gaps: Gap[] = [];
   const timestamps: number[] = [];
-  axis.forEach((at, index) => {
-    const previous = index === 0 ? undefined : axis[index - 1];
-    if (previous !== undefined && at - previous > spacing * GAP_FACTOR) {
-      gaps.push({ from: previous, to: at });
-      timestamps.push(previous + spacing);
+  const first = axis[0];
+  const last = axis.at(-1);
+  if (first === undefined || last === undefined) {
+    // Nothing at all in the period: all of it is one hole. The picture has
+    // nothing to draw and says so itself; the sentence says how long.
+    if (since !== undefined && until !== undefined && until > since) gaps.push({ from: since, to: until });
+  } else {
+    if (since !== undefined && since < first && longer(since, first)) {
+      gaps.push({ from: since, to: first });
+      timestamps.push(since);
     }
-    timestamps.push(at);
-  });
+    axis.forEach((at, index) => {
+      const previous = index === 0 ? undefined : axis[index - 1];
+      if (previous !== undefined && longer(previous, at)) {
+        gaps.push({ from: previous, to: at });
+        timestamps.push(previous + spacing);
+      }
+      timestamps.push(at);
+    });
+    if (until !== undefined && until > last && longer(last, until)) {
+      gaps.push({ from: last, to: until });
+      timestamps.push(until);
+    }
+  }
 
   return {
     timestamps,
@@ -413,11 +454,14 @@ export function attachedEvidenceId(entry: TimelineEntry): string | null {
  * with no title is still counted and named by its id.
  */
 export function deleteWarning(item: Evidence, incidents: readonly Pick<IncidentHead, 'id' | 'title'>[]): string {
-  const gone = `“${item.title}” and its content will be gone. This cannot be undone.`;
+  // Every name in the sentence through `visibleText`: a direction override
+  // left open in one would turn the rest of the warning around.
+  const gone = `“${visibleText(item.title)}” and its content will be gone. This cannot be undone.`;
   if (item.incident_ids.length === 0) return `${gone} It is not attached to any incident.`;
-  const names = item.incident_ids.map(
-    (id) => incidents.find((incident) => incident.id === id)?.title ?? `incident ${id}`,
-  );
+  const names = item.incident_ids.map((id) => {
+    const title = incidents.find((incident) => incident.id === id)?.title;
+    return title === undefined ? `incident ${id}` : visibleText(title);
+  });
   const list =
     names.length === 1
       ? `“${names[0]}”`
@@ -453,4 +497,22 @@ export function failure(error: unknown): { headline: string; message: string } {
 /** What a file made from an item is called: its title, its id, an extension. */
 export function evidenceFilename(item: Pick<Evidence, 'id' | 'title'>, extension: string): string {
   return `${fileStem(item.title, 'evidence')}-${item.id}.${extension}`;
+}
+
+/** How long {@link fileStem} lets a stem be: it cuts there. */
+const STEM_CHARS = 60;
+
+/**
+ * The stem of the files a chart of an item is saved as, for a chart that
+ * makes its file names with {@link fileStem} — which cuts at sixty
+ * characters, and so took the id off the end of any long title. The title is
+ * cut here instead, before the id goes on, so that the id is always whole
+ * and two items whose long titles begin alike are never saved under one
+ * name. {@link fileStem} leaves what this returns as it is.
+ */
+export function evidenceStem(item: Pick<Evidence, 'id' | 'title'>): string {
+  const id = fileStem(item.id, 'evidence');
+  const room = Math.max(0, STEM_CHARS - id.length - 1);
+  const title = fileStem(item.title, 'evidence').slice(0, room).replace(/-+$/, '');
+  return title === '' ? id : `${title}-${id}`;
 }

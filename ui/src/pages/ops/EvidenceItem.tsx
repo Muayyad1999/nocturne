@@ -47,7 +47,15 @@ import {
 } from './data';
 import { EvidenceBodyView } from './EvidenceBody';
 import styles from './Evidence.module.css';
-import { KIND_LABEL, KIND_MEANING, deleteWarning, failure, isOperatorSupplied, sourceSentence } from './evidenceReading';
+import {
+  KIND_LABEL,
+  KIND_MEANING,
+  deleteWarning,
+  failure,
+  isOperatorSupplied,
+  sourceSentence,
+  visibleText,
+} from './evidenceReading';
 import incidentStyles from './Incident.module.css';
 import opsStyles from './Ops.module.css';
 import { instant } from './ops';
@@ -148,7 +156,7 @@ export function EvidenceItem({ id, onClose }: EvidenceItemProps) {
       </Toolbar>
 
       <h2 className={incidentStyles.title} data-testid="evidence-title">
-        {record.title}
+        {visibleText(record.title)}
       </h2>
 
       <div className={opsStyles.columns}>
@@ -237,13 +245,17 @@ function Facts({ record }: { record: EvidenceWithBody }) {
       label: 'Session',
       value: (
         <>
-          {source.session_title ?? <span className={opsStyles.muted}>untitled</span>}
+          {source.session_title !== undefined ? (
+            visibleText(source.session_title)
+          ) : (
+            <span className={opsStyles.muted}>untitled</span>
+          )}
           {source.session_id && <span className={styles.factId}> {source.session_id}</span>}
         </>
       ),
     });
   }
-  if (source.note) facts.push({ label: 'Note', value: source.note });
+  if (source.note) facts.push({ label: 'Note', value: visibleText(source.note) });
   facts.push(
     {
       label: 'Size',
@@ -336,7 +348,7 @@ function Attached({
             return (
               <li key={incidentId} data-testid="evidence-incident">
                 <Link to={`/ops/incidents?incident=${encodeURIComponent(incidentId)}`} className={styles.factLink}>
-                  {incident?.title ?? (
+                  {incident ? visibleText(incident.title) : (
                     <>
                       incident <span className={styles.factId}>{incidentId}</span>
                       {namesKnown && <span className={opsStyles.muted}> (not in the list)</span>}
@@ -489,7 +501,7 @@ function AttachDialog({
             <option value="">Choose an incident</option>
             {free.map((incident) => (
               <option key={incident.id} value={incident.id}>
-                {incident.title} ({incident.state})
+                {visibleText(incident.title)} ({incident.state})
               </option>
             ))}
           </Select>

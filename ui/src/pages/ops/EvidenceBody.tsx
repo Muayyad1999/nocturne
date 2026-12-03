@@ -36,6 +36,7 @@ import styles from './Evidence.module.css';
 import {
   coverageLines,
   evidenceFilename,
+  evidenceStem,
   gapSentence,
   picturedCharacters,
   storedChart,
@@ -240,7 +241,7 @@ function DrawingBody({ item, svg }: { item: EvidenceWithBody; svg: string }) {
             className={styles.drawingImage}
             data-testid="evidence-drawing"
             src={src}
-            alt={`Drawing: ${item.title}`}
+            alt={`Drawing: ${visibleText(item.title)}`}
             decoding="async"
             draggable={false}
             onError={() => setBroken(true)}
@@ -262,7 +263,7 @@ function ChartBody({
   item: EvidenceWithBody;
   body: Extract<EvidenceBody, { type: 'chart' }>;
 }) {
-  const chart = useMemo(() => storedChart(body), [body]);
+  const chart = useMemo(() => storedChart(body, item.captured_at), [body, item.captured_at]);
   const lines = useMemo(() => coverageLines(body.coverage), [body.coverage]);
   const gaps = gapSentence(chart);
   const period = `${formatDateTime(body.coverage.since)} to ${formatDateTime(body.coverage.until)}`;
@@ -271,13 +272,14 @@ function ChartBody({
     <section className={styles.viewer} aria-label="Captured chart">
       <div className={styles.chartCard}>
         <TimeSeriesChart
-          title={item.title}
+          title={visibleText(item.title)}
           subtitle={period}
           timestamps={chart.timestamps}
           series={chart.series}
           height={260}
           exportMenu={{
-            filename: `${item.title} ${item.id}`,
+            // The id whole at the end, however long the title.
+            filename: evidenceStem(item),
             // The picture leaves the gaps as gaps; the note says they are gaps.
             note: gaps ?? `${plural(body.coverage.points, 'stored point')}, ${period}`,
           }}

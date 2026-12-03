@@ -50,7 +50,8 @@
 
 use nocturne_ai::Redactor;
 use nocturne_ai::redact::RedactionTable;
-use nocturne_app::{App, credentials, profiles};
+use nocturne_app::vault::VaultState;
+use nocturne_app::{App, AppError, AppResult, credentials, profiles};
 use regex::Regex;
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -101,8 +102,9 @@ pub struct EvidenceRedactor {
 
 impl EvidenceRedactor {
     /// A redactor with the loaded device types' patterns and the vault's
-    /// values.
-    pub fn open(app: &App) -> EvidenceRedactor {
+    /// values; refused when the vault's values cannot all be read (see
+    /// [`vault_values`]).
+    pub fn open(app: &App) -> AppResult<EvidenceRedactor> {
         let mut patterns: Vec<String> = Vec::new();
         for platform in profiles::registry(app).platforms() {
             for pattern in &platform.profile.config.secrets {
@@ -111,7 +113,7 @@ impl EvidenceRedactor {
                 }
             }
         }
-        EvidenceRedactor::with(&patterns, vault_values(app))
+        Ok(EvidenceRedactor::with(&patterns, vault_values(app)?))
     }
 
     fn with(patterns: &[String], known: Vec<Zeroizing<String>>) -> EvidenceRedactor {
@@ -395,9 +397,18 @@ impl EvidenceRedactor {
     }
 }
 
-/// The secrets of every stored credential. A locked vault has nothing to
-/// teach: the rules then stand alone, as they do for a model's input.
-fn vault_values(app: &App) -> Vec<Zeroizing<String>> {
+/// The secrets of every stored credential — all of them, or the item is not
+/// made.
+///
+/// A model's input is redacted again every time it is sent, so for a chat
+/// the rules can stand alone while the vault is locked. Evidence is
+/// redacted once, kept for months and exported: a stored password that no
+/// rule recognises where it stands, missed now, stays in the item for good,
+/// under a caption that says secrets were replaced. So a vault that is
+/// locked, or a secret that will not decrypt, refuses the capture with what
+/// to do about it. A credential deleted between the list and the read has
+/// nothing left to hide.
+fn vault_values(app: &App) -> AppResult<Vec<Zeroizing<String>>> {
     let mut known: Vec<Zeroizing<String>> = Vec::new();
     let mut remember = |value: &str| {
         let value = value.trim();
@@ -405,9 +416,21 @@ fn vault_values(app: &App) -> Vec<Zeroizing<String>> {
             known.push(Zeroizing::new(value.to_string()));
         }
     };
-    for credential in credentials::list(app).unwrap_or_default() {
-        let Ok(resolved) = credentials::resolve(app, &credential.id) else {
-            continue;
+    for credential in credentials::list(app)? {
+        let resolved = match credentials::resolve(app, &credential.id) {
+            Ok(resolved) => resolved,
+            Err(err) if err.code == "not_found" => continue,
+            Err(_) if app.vault().state() == VaultState::Locked => {
+                return Err(AppError::unavailable(
+                    "the credential vault is locked, so the secrets of the stored credentials cannot be looked for in this evidence before it is kept, and nothing hides them afterwards; unlock the vault and try again. Nothing was stored.",
+                ));
+            }
+            Err(err) => {
+                return Err(AppError::unavailable(format!(
+                    "the secrets of the stored credential `{}` cannot be read ({}), so they cannot be looked for in this evidence before it is kept; repair or delete that credential and try again. Nothing was stored.",
+                    credential.name, err.message
+                )));
+            }
         };
         for secret in [
             &resolved.password,
@@ -431,7 +454,7 @@ fn vault_values(app: &App) -> Vec<Zeroizing<String>> {
     }
     // Longest first, so that a value containing another is replaced whole.
     known.sort_by_key(|value| std::cmp::Reverse(value.len()));
-    known
+    Ok(known)
 }
 
 /// Whether a value the rules picked up is distinctive enough to hide out of

@@ -17,11 +17,15 @@
 import { describe, expect, it } from 'vitest';
 import { RpcError } from '@/api/errors';
 import type { Evidence, EvidenceBody, EvidenceCoverage, Handover, TimelineEntry } from '@/api/types/ops';
+import { fileStem } from '@/lib/capture';
+import { formatDuration } from '@/lib/format';
+import { formatDateTime } from '@/lib/time';
 import {
   attachedEvidenceId,
   coverageLines,
   deleteWarning,
   evidenceFilename,
+  evidenceStem,
   failure,
   gapSentence,
   isEvidenceKind,
@@ -206,7 +210,11 @@ describe('text a device printed', () => {
 const MINUTE = 60_000;
 const T0 = Date.UTC(2026, 10, 22, 21, 0, 0);
 
-/** Synthetic: one series sampled every minute, with twenty minutes nobody recorded. */
+/**
+ * Synthetic: one series sampled every minute, with twenty minutes nobody
+ * recorded, in a period that begins with the first sample and ends a minute
+ * after the last.
+ */
 function holed(): Extract<EvidenceBody, { type: 'chart' }> {
   const times = [0, 1, 2, 3, 24, 25, 26].map((minute) => T0 + minute * MINUTE);
   return {
@@ -216,7 +224,7 @@ function holed(): Extract<EvidenceBody, { type: 'chart' }> {
     ],
     coverage: {
       since: T0,
-      until: T0 + 30 * MINUTE,
+      until: T0 + 27 * MINUTE,
       points: times.length,
       series: [
         {
@@ -315,15 +323,75 @@ describe('a stored chart, drawn again', () => {
     expect(chart.series[1]?.values).toEqual([7, null, 9]);
   });
 
-  it('reads a real capture: the points as stored, named by the engine’s own coverage', () => {
+  it('reads a real capture: the points as stored, named by the engine’s own coverage, over the whole period', () => {
     const chart = storedChart(REAL_CHART);
-    expect(chart.timestamps).toEqual([1795386599000]);
+    const { since, until } = REAL_CHART.coverage;
+    // One sample in ten minutes: the picture is of the ten minutes, and says
+    // that nothing was recorded either side of the one moment that was.
+    expect(chart.timestamps).toEqual([since, 1795386599000, until]);
     expect(chart.series.map((series) => series.label)).toEqual(['cpu.pct', 'if.oper · FastEthernet0/1']);
-    expect(chart.series.map((series) => series.values)).toEqual([[2], [0]]);
-    expect(chart.gaps).toEqual([]);
-    expect(gapSentence(chart)).toBeNull();
+    expect(chart.series.map((series) => series.values)).toEqual([
+      [null, 2, null],
+      [null, 0, null],
+    ]);
+    expect(chart.gaps).toEqual([
+      { from: since, to: 1795386599000 },
+      { from: 1795386599000, to: until },
+    ]);
+    expect(chart.missingMs).toBe(until - since);
+    expect(gapSentence(chart)).toBe(`2 gaps, ${formatDuration(until - since)} in all: nothing was recorded then.`);
     expect(chart.unreadable).toBe(0);
     expect(chart.dropped).toBe(0);
+  });
+
+  it('counts an empty end of the period as a gap: a device that went silent is the outage itself', () => {
+    // Synthetic, the finding's own case: a day asked for, and samples every
+    // five minutes for its first hour only.
+    const times = Array.from({ length: 13 }, (_, index) => T0 + index * 5 * MINUTE);
+    const day: Extract<EvidenceBody, { type: 'chart' }> = {
+      type: 'chart',
+      series: [{ device_id: 'd1', metric: 'up', instance: '', points: times.map((at) => [at, 1]), step_s: 300 }],
+      coverage: { since: T0, until: T0 + 24 * 60 * MINUTE, points: times.length, series: [] },
+    };
+    const chart = storedChart(day);
+    expect(chart.gaps).toEqual([{ from: T0 + 60 * MINUTE, to: T0 + 24 * 60 * MINUTE }]);
+    expect(chart.missingMs).toBe(23 * 60 * MINUTE);
+    // The picture runs to the end of the period, with nothing drawn there.
+    expect(chart.timestamps.at(-1)).toBe(T0 + 24 * 60 * MINUTE);
+    expect(chart.series[0]?.values.at(-1)).toBeNull();
+    expect(gapSentence(chart)).toBe(
+      `A gap of ${formatDuration(23 * 60 * MINUTE)} from ${formatDateTime(T0 + 60 * MINUTE)}: nothing was recorded then.`,
+    );
+  });
+
+  it('counts an empty start of the period as a gap, and a short lead-in as none', () => {
+    const late: Extract<EvidenceBody, { type: 'chart' }> = {
+      type: 'chart',
+      series: [{ points: [[T0 + 10 * MINUTE, 1], [T0 + 11 * MINUTE, 1]], step_s: 60 }],
+      coverage: { since: T0, until: T0 + 12 * MINUTE, points: 2, series: [] },
+    };
+    const chart = storedChart(late);
+    expect(chart.gaps).toEqual([{ from: T0, to: T0 + 10 * MINUTE }]);
+    expect(chart.timestamps).toEqual([T0, T0 + 10 * MINUTE, T0 + 11 * MINUTE]);
+    expect(chart.series[0]?.values).toEqual([null, 1, 1]);
+    // A first sample a moment after the period begins is how sampling goes, not a hole.
+    const prompt = storedChart({ ...late, coverage: { ...late.coverage, since: T0 + 9 * MINUTE + 30_000 } });
+    expect(prompt.gaps).toEqual([]);
+    expect(prompt.timestamps).toEqual([T0 + 10 * MINUTE, T0 + 11 * MINUTE]);
+  });
+
+  it('does not call the part of a period after the capture a gap: nothing could be recorded then', () => {
+    const body: Extract<EvidenceBody, { type: 'chart' }> = {
+      type: 'chart',
+      series: [{ points: [[T0, 1], [T0 + MINUTE, 1], [T0 + 2 * MINUTE, 1]], step_s: 60 }],
+      coverage: { since: T0, until: T0 + 60 * MINUTE, points: 3, series: [] },
+    };
+    const capturedAt = T0 + 2 * MINUTE + 10_000;
+    expect(storedChart(body, capturedAt).gaps).toEqual([]);
+    // Without the capture time the whole asked-for period is what it is measured against.
+    expect(storedChart(body).gaps).toEqual([{ from: T0 + 2 * MINUTE, to: T0 + 60 * MINUTE }]);
+    // A capture long after the samples stopped still shows the silence up to it.
+    expect(storedChart(body, T0 + 30 * MINUTE).gaps).toEqual([{ from: T0 + 2 * MINUTE, to: T0 + 30 * MINUTE }]);
   });
 
   it('names the device as well when the series are of several devices', () => {
@@ -352,14 +420,16 @@ describe('a stored chart, drawn again', () => {
     expect(chart.series[1]?.values.every((value) => value === null)).toBe(true);
   });
 
-  it('has no times at all for a chart with no points, rather than an axis of nothing', () => {
+  it('has no times at all for a chart with no points, rather than an axis of nothing, and calls the whole period a gap', () => {
     const chart = storedChart({
       type: 'chart',
       series: [{ device_id: 'd1', metric: 'cpu.pct', instance: '', points: [], step_s: 60 }],
       coverage: { since: T0, until: T0 + MINUTE, points: 0, series: [] },
     });
     expect(chart.timestamps).toEqual([]);
-    expect(chart.gaps).toEqual([]);
+    expect(chart.gaps).toEqual([{ from: T0, to: T0 + MINUTE }]);
+    expect(chart.missingMs).toBe(MINUTE);
+    expect(gapSentence(chart)).toContain('nothing was recorded then');
   });
 
   it('says in words how much the picture leaves out', () => {
@@ -431,6 +501,11 @@ describe('what a page of the list is a page of', () => {
 // ---------------------------------------------------------------- provenance
 
 describe('where an item came from', () => {
+  it('shows a direction override in the session’s name as one', () => {
+    const sentence = sourceSentence({ ...TERMINAL.source, session_title: 'SW1 \u202eevil', peer: 'lab:\u2067x' });
+    expect(sentence).toBe('Read by the engine from the terminal session “SW1 \ufffdevil” (lab:\ufffdx).');
+  });
+
   it('names the session the engine read', () => {
     expect(sourceSentence(TERMINAL.source)).toBe(
       'Read by the engine from the terminal session “Ops/SW1” (lab:Ops/SW1).',
@@ -510,6 +585,18 @@ describe('before an item is deleted', () => {
     expect(text).toContain('not attached to any incident');
     expect(text).not.toContain('tombstone');
   });
+
+  it('shows a direction override in a name as one, so the warning cannot be turned around by it', () => {
+    // Synthetic: a title with an unterminated right-to-left override, which
+    // the engine stores as it was typed.
+    const text = deleteWarning(
+      { ...TERMINAL, title: 'Shown as a right-to-left \u202eoverride', incident_ids: ['i3'] },
+      [{ id: 'i3', title: 'Uplink \u2066down' }],
+    );
+    expect(text).toContain('“Shown as a right-to-left \ufffdoverride” and its content will be gone. This cannot be undone.');
+    expect(text).toContain('“Uplink \ufffddown”');
+    expect(text).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+  });
 });
 
 // ------------------------------------------------------------------- a drawing
@@ -558,6 +645,23 @@ describe('a file made from an item', () => {
     expect(evidenceFilename(TERMINAL, 'txt')).toBe('ops-sw1-last-25-lines-lks55ph2ugbxlatu.txt');
     expect(evidenceFilename({ id: 'a1', title: '../../etc/passwd' }, 'svg')).toBe('etc-passwd-a1.svg');
     expect(evidenceFilename({ id: 'a1', title: '···' }, 'png')).toBe('evidence-a1.png');
+  });
+
+  it('keeps the id whole in the name of a chart’s picture and numbers, however long the title', () => {
+    // The finding's own case: the chart cut `<title> <id>` at sixty characters.
+    const long = { id: 'f5t4yumy5sioaxdz', title: 'Uplink utilisation on the core switches during the evening peak' };
+    const stem = evidenceStem(long);
+    expect(stem).toBe('uplink-utilisation-on-the-core-switches-dur-f5t4yumy5sioaxdz');
+    expect(stem.length).toBeLessThanOrEqual(60);
+    // The chart runs the name through `fileStem` again: it comes out as it went in.
+    expect(fileStem(stem)).toBe(stem);
+    // Two long titles that begin alike are two names.
+    const other = evidenceStem({ ...long, id: 'p3a3zncp3kim7kpb' });
+    expect(other).not.toBe(stem);
+    // A short title is whole, and a title with nothing to keep is the id alone.
+    expect(evidenceStem({ id: 'p3a3zncp3kim7kpb', title: 'SW1 cpu' })).toBe('sw1-cpu-p3a3zncp3kim7kpb');
+    expect(evidenceStem({ id: 'a1', title: '···' })).toBe('evidence-a1');
+    expect(fileStem(evidenceStem({ id: 'a1', title: '-'.repeat(80) }))).toBe('evidence-a1');
   });
 });
 

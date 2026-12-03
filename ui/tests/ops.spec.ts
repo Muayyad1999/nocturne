@@ -556,6 +556,21 @@ test('a report states what it covers, and counts the rows the engine counted', a
     timeout: 30_000,
   });
 
+  // A kept report downloads in the format it was kept in, under that
+  // format's own extension, whatever the toolbar shows by then.
+  await page.getByRole('combobox', { name: 'Report' }).selectOption('inventory');
+  await page.getByRole('combobox', { name: 'Format' }).selectOption('html');
+  await page.getByRole('button', { name: 'Keep this report' }).click();
+  await expect(page.getByRole('button', { name: 'Keep this report' })).toBeDisabled({ timeout: 30_000 });
+  for (const toolbar of ['csv', 'markdown']) {
+    await page.getByRole('combobox', { name: 'Format' }).selectOption(toolbar);
+    const saving = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download', exact: true }).click();
+    const file = await saving;
+    expect(file.suggestedFilename()).toMatch(/^inventory-\d{8}-\d{4}\.html$/);
+    expect((await readFile(await file.path(), 'utf8')).startsWith('<!doctype html>')).toBe(true);
+  }
+
   expect(console.messages).toEqual([]);
 });
 
@@ -908,6 +923,22 @@ test('text is shown as it was printed, with its control characters visible and o
   await expect(page.getByTestId('evidence-source')).toContainText('Supplied by a person');
   await expect(page.getByText('ticket NET-431')).toBeVisible();
 
+  // A direction override typed into the title and the note is shown the way
+  // the body shows one: as the replacement character, not as a title that
+  // reads backwards.
+  const turned = await rpc<EvidenceWithBody>('evidence.add_text', {
+    text: 'show clock',
+    title: 'Shown as a right-to-left \u202eoverride',
+    note: 'from the \u2067console',
+  });
+  expect(turned.title).toContain('\u202e');
+  await goTo(page, evidenceUrl(turned.id));
+  await expect(page.getByTestId('evidence-title')).toHaveText('Shown as a right-to-left \ufffdoverride', {
+    timeout: 30_000,
+  });
+  await expect(page.getByText('from the \ufffdconsole')).toBeVisible();
+  expect(await page.locator('main').innerText()).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+
   expect(console.messages).toEqual([]);
 });
 
@@ -1014,7 +1045,7 @@ test('a chart is drawn again from the stored points, with its gap left as a gap 
   const savingCsv = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Save numbers as CSV' }).click();
   const csvFile = await savingCsv;
-  expect(csvFile.suggestedFilename()).toMatch(/^sw2-reachability-around-the-pause-.*\.csv$/);
+  expect(csvFile.suggestedFilename()).toBe(`sw2-reachability-around-the-pause-${kept.id}.csv`);
   const csv = (await readFile(await csvFile.path(), 'utf8')).trimEnd().split('\r\n');
   expect(csv[0]).toBe('time_utc,up');
   expect(csv.slice(1).map((row) => row.split(','))).toEqual(
@@ -1026,7 +1057,7 @@ test('a chart is drawn again from the stored points, with its gap left as a gap 
   const savingPng = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Save as PNG' }).click();
   const pngFile = await savingPng;
-  expect(pngFile.suggestedFilename()).toMatch(/\.png$/);
+  expect(pngFile.suggestedFilename()).toBe(`sw2-reachability-around-the-pause-${kept.id}.png`);
   const picture = pngSize(await readFile(await pngFile.path()));
   const plot = await figure.locator('canvas').evaluate((canvas: HTMLCanvasElement) => ({
     width: canvas.width,
@@ -1219,6 +1250,24 @@ test('the list filters and searches in the engine, pages by its cursor, and says
   await expect(coverage).toContainText('not the content of an item');
   await page.getByRole('button', { name: 'Clear the filters' }).click();
   await expect(rows).toHaveCount(50, { timeout: 30_000 });
+
+  // ---- an older page of one kind, then the Evidence tab chosen again: the
+  // list is opened afresh, from its newest, and no cursor taken under the
+  // old filter is sent with the new one.
+  await page.getByRole('combobox', { name: 'Kind' }).selectOption('text');
+  await page.getByRole('searchbox', { name: 'Search evidence' }).fill('port check');
+  await expect(rows).toHaveCount(50, { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Older evidence' }).click();
+  await expect(coverage).toContainText('the oldest that match', { timeout: 30_000 });
+  await page.getByRole('tablist', { name: 'Operations' }).getByRole('tab', { name: 'Evidence' }).click();
+  await expect(page).toHaveURL(/#\/ops\/evidence$/);
+  await expect(page.getByRole('combobox', { name: 'Kind' })).toHaveValue('');
+  await expect(page.getByRole('searchbox', { name: 'Search evidence' })).toHaveValue('');
+  await expect(coverage).toContainText('The newest 50 items; older ones exist and are not shown.', {
+    timeout: 30_000,
+  });
+  expect(await drawn()).toEqual(everything.slice(0, 50).map((item) => item.id));
+  await expect(page.getByRole('button', { name: 'Back to the newest' })).toHaveCount(0);
 
   expect(console.messages).toEqual([]);
 });

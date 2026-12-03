@@ -11,7 +11,7 @@
 //! the entry put an id in the detail, and a joined title only where that
 //! record still exists.
 
-use nocturne_app::store::{LogEntry, LogQuery};
+use nocturne_app::store::{LogEntry, LogQuery, Store};
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppBuilder, AppResult};
 use serde::Deserialize;
@@ -19,6 +19,62 @@ use serde_json::{Value, json};
 
 use crate::records::{self, Kind};
 use crate::refs::{Devices, Ref};
+
+/// What the ISP ledger's audit actions start with (`isp.customer.save`,
+/// `isp.invoice.void`, …).
+pub(crate) const LEDGER: &str = "isp.";
+
+/// Whether an audit action is the ISP ledger's paperwork.
+///
+/// A customer's account, an invoice or a payment is not something that
+/// happened to the network, so the views of this feature that are about the
+/// network — an incident's timeline, the overview's activity — take none in.
+/// The trail itself (`audit.search`) still shows them to a person: that is
+/// where the ledger says its details are to be found.
+pub fn is_ledger(action: &str) -> bool {
+    action.starts_with(LEDGER)
+}
+
+/// The newest `want` audit entries that `query` matches with the ledger's
+/// left out, and whether the trail may hold more of them than that.
+///
+/// The store cannot leave a prefix out, so the trail is read a page at a
+/// time and the ledger's entries are passed over here. Leaving them out
+/// after a read of `want` would let a busy ledger push the network's own
+/// entries off the end. Entries the ledger wrote before it stopped filing
+/// customers under the device that serves them are still in the trail,
+/// under that device, with a customer's name in the sentence.
+pub fn network_entries(
+    store: &Store,
+    query: &LogQuery,
+    want: u32,
+) -> AppResult<(Vec<LogEntry>, bool)> {
+    let mut kept: Vec<LogEntry> = Vec::new();
+    let mut before_id = query.before_id;
+    for _ in 0..MAX_PAGES {
+        let page = store.log_query(&LogQuery {
+            before_id,
+            limit: Some(PAGE),
+            ..query.clone()
+        })?;
+        let exhausted = (page.len() as u32) < PAGE;
+        before_id = page.last().map(|entry| entry.id);
+        for entry in page {
+            if is_ledger(&entry.source) {
+                continue;
+            }
+            if kept.len() as u32 == want {
+                return Ok((kept, true));
+            }
+            kept.push(entry);
+        }
+        if exhausted {
+            return Ok((kept, false));
+        }
+    }
+    // The pages ran out before the trail did, so there may be more.
+    Ok((kept, true))
+}
 
 /// The fields features put ids in, and what kind of record each names.
 const REFERENCE_FIELDS: [(&str, &str); 11] = [
@@ -99,6 +155,8 @@ pub struct SearchParams {
 /// How many entries are read from the store per page while a filter that the
 /// store cannot express is applied in this process.
 const PAGE: u32 = 500;
+/// How many such pages one read goes through before it gives up and says so.
+const MAX_PAGES: usize = 20;
 
 pub fn search(app: &App, params: &SearchParams) -> AppResult<Value> {
     let limit = params.limit.unwrap_or(100).clamp(1, 1_000);
@@ -137,7 +195,7 @@ pub fn search(app: &App, params: &SearchParams) -> AppResult<Value> {
     let mut has_more = false;
     if post_filtered {
         let mut before_id = params.before_id;
-        for _ in 0..20 {
+        for _ in 0..MAX_PAGES {
             let page = read_page(before_id, PAGE)?;
             let exhausted = (page.len() as u32) < PAGE;
             before_id = page.last().map(|entry| entry.id);

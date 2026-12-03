@@ -28,7 +28,7 @@ independently `null` when its source is unavailable:
   backups: { devices_with_backup, devices_without, changed_24h, oldest_backup_at }?,        // config.devices
   compliance: { score_pct, failing_devices, run_at }?,                                      // compliance.results
   jobs: { running: [..], failed_24h },
-  activity: [ {ts, kind, text, device_id?, ref?} ..20 ],                                    // merged audit + alerts + changes, newest first
+  activity: [ {ts, kind, text, device_id?, ref?} ..20 ],                                    // merged audit + alerts + changes, newest first; never the ISP ledger's audit entries (see Incidents)
   insights: { open, top: [..5] }?,                                                           // insights.list
   generated_at }
 ```
@@ -47,6 +47,18 @@ struct Incident { id, title, severity: sev1|sev2|sev3|sev4, state: open|mitigate
 ```
 
 `gap` is a source that could not be read, at the time of the attempt.
+
+A `log` entry from the audit trail is an entry filed under one of the
+incident's devices in its window — never one of the ISP ledger's (`isp.*`):
+a customer's account and its invoices are not part of a network incident's
+history, and what the ledger wrote before it named customers by id carries
+their names and the reasons somebody typed. Such an entry gathered by an
+earlier version is left out of every incident as it is read, and taken off
+the stored incidents (their search text included, so `incidents.list
+{query}` and `search.query` cannot find an incident by a customer's name)
+when the feature starts, recorded once as `incidents.forget_ledger` with the
+incident ids and a count. The trail itself (`audit.search`) still holds the
+ledger's entries for a person to read.
 `evidence` is an attached evidence item, at the time it was captured: `id`
 is `evidence:<evidence id>`, `text` is the item's title, `ref` is `{type:
 "evidence", id}` — a reference, never the item's text. An `evidence` entry
@@ -60,7 +72,7 @@ without a `ref` is a tombstone: the item was deleted, and `text` says when
 | `incidents.note` | `{id, text, ts?}` → adds a timeline note. At most 64 KiB (see "Free text is capped") |
 | `incidents.link` | `{id, alert_ids?, change_ids?, device_ids?}` → links and pulls the linked items' own events into the timeline (alert fired/acked/resolved, change applied/rolled back) at their real timestamps |
 | `incidents.suggest_links` | `{id}` → alerts, changes and config changes on the incident's devices inside its time window that are not linked yet — "this switch's config changed 4 minutes before the outage" is the single most useful thing an incident tool can say |
-| `incidents.export` | `{id, format: markdown\|csv\|html\|json}` → a post-incident review document (summary, impact, timeline table, root cause, follow-ups) ending in **Appendix: evidence**: every attached item with its id, kind, capture time, source, session, device, lab label, line count, size and SHA-256, and its content — text preformatted and escaped for the format, a drawing as an `<img>` with a `data:` address in HTML (described, not embedded, elsewhere), a chart as one row per series. In CSV a title, a fact or a paragraph that a spreadsheet would take for a formula is quoted out, like a line of output. At most 4 MiB of evidence goes into one document; an item past that is listed with its facts and a statement that its content was left out |
+| `incidents.export` | `{id, format: markdown\|csv\|html\|json}` → a post-incident review document (summary, impact, timeline table, root cause, follow-ups) ending in **Appendix: evidence**: every attached item with its id, kind, capture time, source, session, device, lab label, line count, size and SHA-256, and its content — text preformatted and escaped for the format, a drawing as an `<img>` with a `data:` address in HTML (described, not embedded, elsewhere), a chart as one row per series under the period it was asked for, whose longest gap counts an empty start or end of the period (the end no later than the capture: what came after it could not have been recorded yet). In CSV a title, a fact or a paragraph that a spreadsheet would take for a formula is quoted out, like a line of output. At most 4 MiB of evidence goes into one document; an item past that is listed with its facts and a statement that its content was left out |
 
 Event: `incidents.changed`.
 
@@ -158,7 +170,7 @@ what that one leaves to the implementation, and it is contract too.
 | `evidence.capture_terminal` | `{session_id, lines?: 200, title?}` → `Evidence` with `body`. `lines` is 1 to 10,000 |
 | `evidence.capture_log` | `{name, offset?: 0, limit?: 262144, title?}` → `Evidence` with `body`. `limit` is at most 262,144 bytes; `source.note` says which bytes of the log were read, as the read reported them: it starts at the beginning of the line `offset` falls in, which can be earlier than `offset` |
 | `evidence.capture_topology` | `{view?, layer?, filter?, include_endpoints?, title?}` → `Evidence` with `body` |
-| `evidence.capture_chart` | `{series: [{device_id, metric, instance?}], since, until, step_s?, title?}` → `Evidence` with `body`. Every device must be in the inventory |
+| `evidence.capture_chart` | `{series: [{device_id, metric, instance?}], since, until, step_s?, title?}` → `Evidence` with `body`. Every device must be in the inventory. A series that comes back without a point is asked after with `metrics.series` (once per device), which lists what the device holds raw samples of — the last two days — and one it does not list is looked for over all the monitor keeps (`metrics.query_many`, 400 days back, a point a day): one with no point at all is refused `not_found`, in words, with `details: {device_id, metric, instance}` — a name nobody records is not a period in which nothing was recorded, and a series that went quiet days ago is not a name nobody records |
 | `evidence.add_text` | `{text, title, session_id?, device_id?, note?}` → `Evidence` with `body`; `source.from` is `operator`. `session_id` is recorded whether or not the session can still be found, so it has to be shaped like an id (at most 64 letters, digits, `-`, `_`, `.`, `:`) or the call is `invalid` |
 | `evidence.list` | `{kind?, device_id?, incident_id?, query?, limit?: 50, cursor?}` → `{items: [Evidence without body], next_cursor?}`, newest first, at most 200 a page. `query` is matched against the title, the device, the session and the note, not the content |
 | `evidence.get` | `{id}` → `Evidence` with `body` |
@@ -183,12 +195,32 @@ for each incident whose timeline moved.
 
 * `lines` is present for the three text kinds only; `bytes` and `sha256` are
   of the body as stored (for a chart, of its JSON).
+* A series' `longest_gap_ms` is the longest stretch between two of its
+  points. The empty start or end of the period is in `first_at` and
+  `last_at` against `since` and `until` — for a device that went silent, it
+  is the outage itself — and whoever shows a chart counts it as a gap, up to
+  `captured_at` at the latest: a period that runs on past the capture has no
+  hole after it.
 * **Redaction.** `nocturne_ai::Redactor`'s rules, the `config.secrets`
   patterns of every loaded device type, the secrets of every stored
   credential wherever they appear, and every value the rules recognised
   wherever else it occurs in the same item. The title, the note, the name
   and the far end of the session, the names and strings of a chart and the
-  recorded parameters pass it too. A device type's pattern is applied one
+  recorded parameters pass it too — a session log's name after the session's
+  title, because the terminal makes the one from the other. The terminal's
+  file name holds a secret of the title in a form that need not be the value
+  found there (`Cisco123!` as `Cisco123`, `$1$mERr$…` as `1_mERr_…`, or cut
+  short at eighty characters), so when the title's redaction hid anything,
+  the part of the name made from the title is made again from the title as
+  kept, placeholders whole: `2026-11/R1_enable_secret_<secret:1>-20261123-052400.log`.
+  A name not of the terminal's shape (`<YYYY-MM>/<title>-<started>.log`)
+  then keeps nothing but that (`R1_enable_secret_<secret:1>.log`). The vault's
+  layer is all or nothing: while the vault is locked, or when a stored
+  credential's secret cannot be decrypted, every capture, `add_text` and
+  `rename` is refused `unavailable` with what to do (unlock it; repair or
+  delete that credential) and nothing is stored. An item is never redacted
+  again, so one kept without that layer would keep a stored password that
+  no rule recognises where it stands, under the word "redacted". A device type's pattern is applied one
   line at a time (it is written for a line of configuration; across a line
   break a pattern for `password: value` takes the word after a `Password:`
   prompt), and a placeholder already in the text is never cut in two by a

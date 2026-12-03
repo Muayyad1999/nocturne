@@ -59,6 +59,7 @@ pub fn init(builder: &mut AppBuilder) {
     records::ensure_schema(builder.store())
         .expect("the operations record's own tables can be created");
     evidence::ensure_schema(builder.store()).expect("the table of evidence bodies can be created");
+    builder.on_start(incidents::forget_ledger_entries_at_start);
     overview::register(builder);
     incidents::register(builder);
     handover::register(builder);

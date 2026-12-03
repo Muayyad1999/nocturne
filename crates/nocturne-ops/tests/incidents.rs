@@ -722,3 +722,325 @@ async fn a_device_added_later_brings_its_own_history_with_it() {
     );
     assert_eq!(widened["devices"].as_array().unwrap().len(), 2);
 }
+
+// ------------------------------------------------------------ the ISP ledger
+
+/// What the ISP ledger wrote into the audit trail before it named customers
+/// by id (commit 51fe820 to cc98ecd, recorded from `nocturne-isp`'s
+/// `customer.save` and `customer.state` as they were): the customer's name
+/// and the reason somebody typed in the sentence, filed under the network
+/// device that serves the customer. Such entries are still in every trail
+/// that was written then.
+fn ledger_lines_of_old(app: &nocturne_app::App, device_id: &str) {
+    app.audit(
+        "isp.customer.save",
+        Some(device_id),
+        "Added customer Jane Doe (USD)",
+        json!({"customer_id": "cust-1", "name": "Jane Doe", "currency": "USD"}),
+    );
+    app.audit(
+        "isp.customer.state",
+        Some(device_id),
+        "Set Jane Doe from active to suspended (unpaid since March, rang her on 0770 123 4567)",
+        json!({"customer_id": "cust-1", "from": "active", "to": "suspended",
+               "reason": "unpaid since March, rang her on 0770 123 4567"}),
+    );
+}
+
+/// What a line about a customer is made of: none of it may be read into
+/// anything this feature makes.
+const CUSTOMER: [&str; 3] = ["Jane Doe", "0770 123 4567", "unpaid since March"];
+
+fn holds_the_customer(text: &str) -> Option<&'static str> {
+    CUSTOMER.into_iter().find(|said| text.contains(said))
+}
+
+#[tokio::test]
+async fn an_incident_gathers_no_line_of_the_isp_ledger_and_no_search_or_document_finds_one() {
+    let lab = lab(&["TOWER3"], With::all()).await;
+    let app = &lab.app;
+    let tower = lab.id("TOWER3");
+    let since = now_ms() - 1;
+    ledger_lines_of_old(app, &tower);
+    // Something that did happen to the device, filed under it the same way:
+    // the timeline is gathered, just not from the ledger.
+    app.audit(
+        "terminal.open",
+        Some(&tower),
+        "Opened a terminal session to TOWER3",
+        json!({"session_id": "s1"}),
+    );
+
+    let created = rpc(
+        app,
+        "incidents.create",
+        json!({"title": "TOWER3 sector down", "started_at": hours_ago(1), "device_ids": [tower]}),
+    )
+    .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let synced = rpc(app, "incidents.sync", json!({"id": id})).await;
+    let linked = rpc(
+        app,
+        "incidents.link",
+        json!({"id": id, "device_ids": [tower]}),
+    )
+    .await;
+    let read = rpc(app, "incidents.get", json!({"id": id})).await;
+    for (what, incident) in [
+        ("create", &created),
+        ("sync", &synced),
+        ("link", &linked),
+        ("get", &read),
+    ] {
+        let opened = incident["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| {
+                entry["source"]["evidence"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("`terminal.open`")
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "{what}: the device's own audit entry is on the timeline: {:?}",
+                    ids(incident)
+                )
+            });
+        assert_eq!(opened["kind"], "command");
+        let text = incident.to_string();
+        assert_eq!(holds_the_customer(&text), None, "{what}: {text}");
+        assert!(!text.contains("`isp."), "{what}: {text}");
+    }
+
+    // The search over incidents is the one a model may be handed: it must
+    // not say which incident a guessed name or number is in.
+    for guess in ["jane", "Jane Doe", "0770", "suspended", "unpaid"] {
+        let listed = rpc(app, "incidents.list", json!({"query": guess})).await;
+        assert_eq!(
+            listed["incidents"],
+            json!([]),
+            "`{guess}` found an incident"
+        );
+        let searched = rpc(app, "search.query", json!({"q": guess})).await;
+        assert_eq!(
+            searched["incidents"],
+            json!([]),
+            "`{guess}` found an incident"
+        );
+    }
+    // And the search does work: the device's own line is found.
+    let found = rpc(
+        app,
+        "incidents.list",
+        json!({"query": "opened a terminal session"}),
+    )
+    .await;
+    assert_eq!(found["incidents"][0]["id"], json!(id));
+
+    // Nothing made from the record reads the ledger either.
+    for format in ["markdown", "csv", "html", "json"] {
+        let review = rpc(
+            app,
+            "incidents.export",
+            json!({"id": id, "format": format, "utc_offset_minutes": 0}),
+        )
+        .await;
+        let content = review["content"].as_str().unwrap();
+        assert!(
+            content.contains("Opened a terminal session"),
+            "{format}: {content}"
+        );
+        assert_eq!(holds_the_customer(content), None, "{format}: {content}");
+    }
+    let overview = rpc(app, "overview.get", json!({})).await;
+    let activity = overview["activity"].to_string();
+    assert!(activity.contains("Opened a terminal session"), "{activity}");
+    assert_eq!(holds_the_customer(&activity), None, "{activity}");
+    let handover = rpc(app, "handover.generate", json!({"since": since})).await;
+    assert_eq!(
+        holds_the_customer(&handover.to_string()),
+        None,
+        "{handover}"
+    );
+    let saved = rpc(app, "handover.save", json!({"since": since, "notes": ""})).await;
+    let exported = rpc(
+        app,
+        "handover.export",
+        json!({"id": saved["id"], "format": "markdown"}),
+    )
+    .await;
+    assert_eq!(
+        holds_the_customer(&exported.to_string()),
+        None,
+        "{exported}"
+    );
+
+    // The trail itself still has them, for a person to read there.
+    let trail = rpc(app, "audit.search", json!({"action": "isp."})).await;
+    assert_eq!(trail["entries"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn ledger_lines_an_earlier_version_stored_on_a_timeline_are_gone_after_a_restart() {
+    use nocturne_app::{AppBuilder, AppConfig};
+    use nocturne_ops::model::{Entry, EntryKind, Incident, Provenance};
+    use nocturne_ops::records::{self, Kind, Record};
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let start = || -> Option<nocturne_app::App> {
+        let mut builder = match AppBuilder::new(AppConfig::at(dir.path())) {
+            Ok(builder) => builder,
+            // The instance before this one is still letting go of the
+            // directory.
+            Err(err) if err.code == "conflict" => return None,
+            Err(err) => panic!("the app cannot start: {}", err.message),
+        };
+        nocturne_app::init(&mut builder);
+        nocturne_ops::init(&mut builder);
+        Some(builder.build())
+    };
+    let restart = || async {
+        for _ in 0..500 {
+            if let Some(app) = start() {
+                return app;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the directory was never let go of");
+    };
+
+    let app = start().expect("the first start");
+    let tower = rpc(
+        &app,
+        "devices.create",
+        json!({"name": "TOWER3", "address": "192.0.2.3"}),
+    )
+    .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let created = rpc(
+        &app,
+        "incidents.create",
+        json!({"title": "TOWER3 sector down", "started_at": hours_ago(1), "device_ids": [tower]}),
+    )
+    .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    rpc(
+        &app,
+        "incidents.note",
+        json!({"id": id, "text": "The sector came back by itself."}),
+    )
+    .await;
+
+    // The incident as a version before this one stored it: the two lines of
+    // the ledger gathered onto its timeline, its search text made from them.
+    let body = records::body(app.store(), Kind::Incident, &id)
+        .unwrap()
+        .expect("the incident is stored");
+    let mut stored: Incident = serde_json::from_str(&body).unwrap();
+    let now = now_ms();
+    for (log_id, action, message) in [
+        (
+            5,
+            "isp.customer.save",
+            "Added customer Jane Doe (USD) (TOWER3)",
+        ),
+        (
+            6,
+            "isp.customer.state",
+            "Set Jane Doe from active to suspended (unpaid since March, rang her on 0770 123 4567) (TOWER3)",
+        ),
+    ] {
+        stored.timeline.push(Entry {
+            id: format!("audit:{log_id}"),
+            ts: now,
+            kind: EntryKind::Log,
+            text: message.into(),
+            reference: None,
+            author: String::new(),
+            source: Provenance::read(
+                "store.logs",
+                format!("audit entry {log_id} (`{action}`)"),
+                now,
+            ),
+        });
+    }
+    let entries = stored.timeline.len();
+    records::save(
+        app.store(),
+        Kind::Incident,
+        &Record {
+            id: id.clone(),
+            sort: stored.started_at,
+            facet: format!("{}:{}", stored.state.as_str(), stored.severity.as_str()),
+            head: serde_json::to_string(&stored.head()).unwrap(),
+            search: stored.search_text(),
+            body: serde_json::to_string(&stored).unwrap(),
+            links: stored.links(),
+        },
+    )
+    .unwrap();
+    // As stored, the search finds the name: that is the way in.
+    assert_eq!(
+        rpc(&app, "incidents.list", json!({"query": "jane"})).await["incidents"][0]["id"],
+        json!(id)
+    );
+    // Read, the incident already holds neither line.
+    let read = rpc(&app, "incidents.get", json!({"id": id})).await;
+    assert_eq!(holds_the_customer(&read.to_string()), None, "{read}");
+    assert_eq!(read["timeline"].as_array().unwrap().len(), entries - 2);
+    app.shutdown();
+    drop(app);
+
+    let app = restart().await;
+    for guess in ["jane", "0770", "unpaid"] {
+        assert_eq!(
+            rpc(&app, "incidents.list", json!({"query": guess})).await["incidents"],
+            json!([]),
+            "`{guess}` still finds the incident after a restart"
+        );
+    }
+    let listed = rpc(&app, "incidents.list", json!({})).await;
+    assert_eq!(listed["incidents"][0]["entries"], json!(entries - 2));
+    let read = rpc(&app, "incidents.get", json!({"id": id})).await;
+    assert!(read.to_string().contains("The sector came back by itself."));
+    assert_eq!(holds_the_customer(&read.to_string()), None, "{read}");
+    let stored = records::body(app.store(), Kind::Incident, &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(holds_the_customer(&stored), None, "{stored}");
+
+    // Said once in the trail, by count, with nothing of what was taken off.
+    let trail = rpc(
+        &app,
+        "audit.search",
+        json!({"action": "incidents.forget_ledger"}),
+    )
+    .await;
+    let recorded = &trail["entries"];
+    assert_eq!(recorded.as_array().unwrap().len(), 1, "{trail}");
+    assert_eq!(
+        recorded[0]["detail"],
+        json!({"incident_ids": [id], "entries": 2})
+    );
+    assert_eq!(
+        holds_the_customer(&recorded.to_string()),
+        None,
+        "{recorded}"
+    );
+
+    // A third start finds nothing more to do, and says nothing.
+    app.shutdown();
+    drop(app);
+    let app = restart().await;
+    let trail = rpc(
+        &app,
+        "audit.search",
+        json!({"action": "incidents.forget_ledger"}),
+    )
+    .await;
+    assert_eq!(trail["entries"].as_array().unwrap().len(), 1);
+}

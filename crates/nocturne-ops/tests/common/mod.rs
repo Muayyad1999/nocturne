@@ -482,6 +482,23 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
             }
             Ok(Value::Array(answers))
         });
+        stub!(builder, "metrics.series", |app, params| {
+            // As `nocturne-monitor` answers: the device's series that have a
+            // sample, each with its newest. A series row with no sample in it
+            // (which `metrics.query_many` leaves behind for any name it is
+            // asked about) is not listed.
+            let device_id = params["device_id"].as_str().unwrap_or_default();
+            let mut listed = Vec::new();
+            for (metric, instance) in app.store().series_of(device_id)? {
+                let series = app.store().series_id(device_id, &metric, &instance)?;
+                if let Some((at, value)) = app.store().sample_latest(series)? {
+                    listed.push(
+                        json!({"metric": metric, "instance": instance, "latest": [at, value]}),
+                    );
+                }
+            }
+            Ok(Value::Array(listed))
+        });
     }
     testing::lab(builder, names).await
 }

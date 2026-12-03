@@ -1026,17 +1026,16 @@ async fn a_send_is_recorded_by_name_place_size_and_hash_and_never_by_what_it_sai
     events.wait_for(&two, "SW2>").await;
 
     let secret = "Zq7-hunter2-Xk";
-    let id = id_of(
-        &save(
-            app,
-            json!({
-                "name": "Local user",
-                "text": "username {{user}} privilege 15 secret {{password}}\n",
-                "profile": "test_ios",
-            }),
-        )
-        .await,
-    );
+    let saved = save(
+        app,
+        json!({
+            "name": "Local user",
+            "text": "username {{user}} privilege 15 secret {{password}}\n",
+            "profile": "test_ios",
+        }),
+    )
+    .await;
+    let id = id_of(&saved);
     let values = json!({"user": "ops", "password": secret});
     let rendered = call(
         app,
@@ -1065,7 +1064,9 @@ async fn a_send_is_recorded_by_name_place_size_and_hash_and_never_by_what_it_sai
             "name": "Local user",
             "profile": "test_ios",
             "lines": 1,
-            "sha256": rendered["sha256"],
+            // Which version of the snippet: its text as saved, placeholders
+            // and all, which the list shows anybody anyway.
+            "template_sha256": sha256(saved["text"].as_str().expect("the saved text")),
             "sessions": [{
                 "session_id": one,
                 "title": "SW1",
@@ -1108,7 +1109,22 @@ async fn a_send_is_recorded_by_name_place_size_and_hash_and_never_by_what_it_sai
         .filter(|event| event.topic != "terminal.output")
         .map(|event| event.payload.to_string())
         .collect();
-    for forbidden in [secret, "privilege 15", "username ops", "{{password}}"] {
+    // Nor the hash of the text as it was typed: with the snippet, which the
+    // list hands anybody, that hash lets a password be guessed offline until
+    // one renders to it.
+    let typed_hash = rendered["sha256"].as_str().expect("a hash").to_string();
+    assert_eq!(
+        typed_hash,
+        sha256(&format!("username ops privilege 15 secret {secret}")),
+        "the hash a guesser would aim at"
+    );
+    for forbidden in [
+        secret,
+        "privilege 15",
+        "username ops",
+        "{{password}}",
+        typed_hash.as_str(),
+    ] {
         assert!(
             !audit.contains(forbidden),
             "{forbidden} is in the audit trail"

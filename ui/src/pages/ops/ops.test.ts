@@ -27,6 +27,7 @@ import {
   incidentDuration,
   instant,
   jobProgress,
+  keptReportFilename,
   mergeTimeline,
   periodChoice,
   readSection,
@@ -533,6 +534,30 @@ describe('a report', () => {
 });
 
 // ---------------------------------------------------------------------- links
+
+describe('a kept report, downloaded', () => {
+  // A kept report's own fields, as `reports.get` returns them (the content left out).
+  const kept = { kind: 'inventory', format: 'html', generated_at: Date.UTC(2026, 10, 23, 8, 5, 30) };
+  const local = new Date(kept.generated_at);
+  const two = (value: number) => String(value).padStart(2, '0');
+  const stamp = `${local.getFullYear()}${two(local.getMonth() + 1)}${two(local.getDate())}-${two(local.getHours())}${two(local.getMinutes())}`;
+
+  it('is named after its own format, whatever the toolbar shows', () => {
+    expect(keptReportFilename(kept)).toBe(`inventory-${stamp}.html`);
+  });
+
+  it('has the extension the engine gives each format, Markdown as .md', () => {
+    expect(keptReportFilename({ ...kept, format: 'markdown' })).toBe(`inventory-${stamp}.md`);
+    expect(keptReportFilename({ ...kept, format: 'csv' })).toBe(`inventory-${stamp}.csv`);
+    expect(keptReportFilename({ ...kept, format: 'json' })).toBe(`inventory-${stamp}.json`);
+  });
+
+  it('is saved as text in a format this version does not know, rather than under an extension that lies', () => {
+    expect(keptReportFilename({ ...kept, format: 'pdf' })).toBe(`inventory-${stamp}.txt`);
+    expect(keptReportFilename({ ...kept, kind: '../../x' })).toBe(`x-${stamp}.html`);
+    expect(keptReportFilename({ ...kept, kind: '' })).toBe(`report-${stamp}.html`);
+  });
+});
 
 describe('links out of the record', () => {
   it('sends each kind of reference somewhere it can be checked', () => {

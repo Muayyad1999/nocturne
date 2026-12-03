@@ -179,8 +179,12 @@ pub(super) async fn send(app: &App, params: SendParams) -> AppResult<SendResult>
     }
 
     // The record of what was sent where. The name, the places, the size and
-    // the hash — never the text and never the values, which is where a
-    // password typed into a variable would be.
+    // which version of the snippet — never the text and never the values,
+    // which is where a password typed into a variable would be. Not even a
+    // hash of the text as typed: the snippet itself is no secret (the list
+    // shows it), so with it that hash would let anybody who can read the
+    // trail try passwords against it until one fits. The hash of the
+    // snippet as saved, placeholders and all, holds no value.
     let titles: Vec<&str> = sessions
         .iter()
         .map(|(_, info)| info.title.as_str())
@@ -233,7 +237,7 @@ pub(super) async fn send(app: &App, params: SendParams) -> AppResult<SendResult>
             "name": snippet.name,
             "profile": snippet.profile,
             "lines": lines,
-            "sha256": sha256,
+            "template_sha256": template::sha256_hex(&snippet.text),
             "sessions": sessions.iter().map(|(_, info)| json!({
                 "session_id": info.id,
                 "title": info.title,

@@ -123,10 +123,10 @@ guess.
 * **A payment is never invented.** Nothing marks an invoice paid except a
   recorded payment, and nothing adjusts a balance except a recorded entry.
 * **Every mutation is audited** (`audit(...)`), because this is money. An
-  entry's message is the line other features repeat — an incident's
-  timeline takes in every entry filed under one of its devices, a log search
-  hands messages on — so it **names a customer by id and carries nothing
-  anybody typed**: no name, no reason (for a state change, a void, a reissue,
+  entry's message is the line other features may repeat — a log search hands
+  messages on, and a person's export of the trail carries them; incident
+  timelines and the assistant's tools leave the ledger's entries out — so it
+  **names a customer by id and carries nothing anybody typed**: no name, no reason (for a state change, a void, a reissue,
   a voided payment or credit note, a credit note itself), no line
   description, no payment method. Those are in the entry's detail, where a
   person reading the trail finds them. A customer's own entries are filed

@@ -19,7 +19,7 @@
  */
 
 import { FileCheck2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { Evidence, EvidenceKind } from '@/api/types/ops';
 import { Badge } from '@/design/Badge';
@@ -38,11 +38,27 @@ import { formatTimestamp } from '@/lib/time';
 import { useDevices, useEvidenceList, useIncidents } from './data';
 import { EvidenceItem } from './EvidenceItem';
 import styles from './Evidence.module.css';
-import { KINDS, KIND_LABEL, KIND_MEANING, isEvidenceKind, isOperatorSupplied, listCoverage } from './evidenceReading';
+import {
+  KINDS,
+  KIND_LABEL,
+  KIND_MEANING,
+  isEvidenceKind,
+  isOperatorSupplied,
+  listCoverage,
+  visibleText,
+} from './evidenceReading';
 import opsStyles from './Ops.module.css';
 import { instant } from './ops';
 
 const PAGE = 50;
+
+/** No older page asked for: the list from its newest. */
+const NEWEST: readonly string[] = [];
+
+/** The three filters the address holds, as one value to compare. */
+function filterKey(kind: string | null, device: string | null, attached: string | null): string {
+  return JSON.stringify([kind ?? '', device ?? '', attached ?? '']);
+}
 
 /**
  * Below this width of the list (1280 with the assistant dock open is about
@@ -94,8 +110,6 @@ export function EvidenceTab() {
 function EvidenceList() {
   const [search, setSearch] = useSearchParams();
   const [query, setQuery] = useState('');
-  // The cursors of the pages walked so far: the last one is the page on screen.
-  const [cursors, setCursors] = useState<string[]>([]);
   const [box, roomy] = useAtLeast(ROOMY);
 
   // The three filters live in the address, so "the evidence on this incident"
@@ -103,6 +117,25 @@ function EvidenceList() {
   const kind = isEvidenceKind(search.get('kind')) ? (search.get('kind') as EvidenceKind) : null;
   const deviceId = search.get('device');
   const incidentId = search.get('attached');
+
+  // The cursors of the pages walked so far — the last one is the page on
+  // screen — together with the filters they were walked under. A cursor is a
+  // place in one list: sent with other filters it reads from the middle of
+  // a different list, so once the filters are not those any more, by
+  // whatever road they changed, the list is read from its newest again.
+  const walkedUnder = JSON.stringify([filterKey(kind, deviceId, incidentId), query.trim()]);
+  const [paging, setPaging] = useState<{ under: string; cursors: readonly string[] }>({
+    under: walkedUnder,
+    cursors: NEWEST,
+  });
+  const cursors = paging.under === walkedUnder ? paging.cursors : NEWEST;
+  const setCursors = (next: readonly string[]) => setPaging({ under: walkedUnder, cursors: next });
+
+  // The filters this list itself put into the address. A change of them that
+  // is not one of these came from elsewhere — the tab chosen again, the
+  // palette's "Open the evidence", a link — and is a list opened afresh: the
+  // search box, the one filter the address does not hold, is emptied too.
+  const asked = useRef<string[]>([]);
 
   // What the three selects show. The address follows, but the router applies
   // an address change as a transition, and React puts a controlled select
@@ -114,6 +147,9 @@ function EvidenceList() {
   const [shown, setShown] = useState({ kind: kind ?? '', device: deviceId ?? '', attached: incidentId ?? '' });
   useEffect(() => {
     setShown({ kind: kind ?? '', device: deviceId ?? '', attached: incidentId ?? '' });
+    const ours = asked.current.indexOf(filterKey(kind, deviceId, incidentId));
+    if (ours >= 0) asked.current = asked.current.slice(ours + 1);
+    else setQuery('');
   }, [kind, deviceId, incidentId]);
 
   const setFilter = (name: 'kind' | 'device' | 'attached', value: string) => {
@@ -125,11 +161,14 @@ function EvidenceList() {
         const next = new URLSearchParams(current);
         if (value === '') next.delete(name);
         else next.set(name, value);
+        const key = filterKey(next.get('kind'), next.get('device'), next.get('attached'));
+        const was = filterKey(current.get('kind'), current.get('device'), current.get('attached'));
+        // Only a change: the same address again moves nothing to wait for.
+        if (key !== was && asked.current.at(-1) !== key) asked.current.push(key);
         return next;
       },
       { replace: true },
     );
-    setCursors([]);
   };
 
   const cursor = cursors.at(-1);
@@ -181,11 +220,11 @@ function EvidenceList() {
           <Link
             className={opsStyles.clip}
             to={`/ops/evidence?item=${encodeURIComponent(row.id)}`}
-            title={row.title}
+            title={visibleText(row.title)}
             data-testid="evidence-row"
             data-evidence={row.id}
           >
-            {row.title}
+            {visibleText(row.title)}
           </Link>
         </span>
       ),
@@ -237,7 +276,7 @@ function EvidenceList() {
         return (
           <span className={styles.titleCell}>
             <Link className={opsStyles.clip} to={`/ops/incidents?incident=${encodeURIComponent(first)}`}>
-              {incidentTitle(first) ?? `incident ${first}`}
+              {visibleText(incidentTitle(first) ?? `incident ${first}`)}
             </Link>
             {row.incident_ids.length > 1 && (
               <Badge variant="outline" title={`Attached to ${plural(row.incident_ids.length, 'incident')}`}>
@@ -265,10 +304,7 @@ function EvidenceList() {
         <SearchInput
           aria-label="Search evidence"
           value={query}
-          onChange={(value) => {
-            setQuery(value);
-            setCursors([]);
-          }}
+          onChange={setQuery}
           placeholder="Search titles, devices, sessions and notes"
           className={styles.search}
         />
@@ -317,7 +353,7 @@ function EvidenceList() {
           )}
           {incidents.data?.incidents.map((incident) => (
             <option key={incident.id} value={incident.id}>
-              On: {incident.title}
+              On: {visibleText(incident.title)}
             </option>
           ))}
         </Select>

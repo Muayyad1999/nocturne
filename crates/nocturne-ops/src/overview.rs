@@ -491,14 +491,20 @@ fn incidents_part(app: &App) -> AppResult<Value> {
 
 // ----------------------------------------------------------------- activity
 
-/// The audit trail's newest entries as activity lines.
+/// The audit trail's newest entries as activity lines. The ISP ledger's are
+/// not activity on the network, and what it wrote before it named customers
+/// by id would put their names and the reasons somebody typed on the screen
+/// a shift starts with (see [`crate::audit::is_ledger`]).
 fn audit_feed(app: &App, now: i64, devices: &Devices) -> AppResult<Vec<Value>> {
-    let entries = app.store().log_query(&LogQuery {
-        stream: Some("audit".into()),
-        since: Some(now - 7 * DAY_MS),
-        limit: Some(40),
-        ..LogQuery::default()
-    })?;
+    let (entries, _) = crate::audit::network_entries(
+        app.store(),
+        &LogQuery {
+            stream: Some("audit".into()),
+            since: Some(now - 7 * DAY_MS),
+            ..LogQuery::default()
+        },
+        40,
+    )?;
     Ok(entries
         .iter()
         .map(|entry| {

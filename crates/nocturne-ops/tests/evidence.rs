@@ -866,6 +866,8 @@ async fn a_chart_keeps_the_points_and_the_holes_exactly_as_they_came() {
     // Two polls answered, three missed altogether, two failed, two answered.
     reachability(app, &one, start, "11...0011");
     reachability(app, &hardware, start, "1");
+    // SW2 is polled, but not in the period: half an hour before it.
+    reachability(app, &two, start - 30 * 60_000, "1");
     let asked = json!({
         "series": [{"device_id": one, "metric": "up"}, {"device_id": two, "metric": "up"}],
         "since": start,
@@ -899,7 +901,7 @@ async fn a_chart_keeps_the_points_and_the_holes_exactly_as_they_came() {
                     "points": 6, "first_at": start, "last_at": start + 8 * 60_000,
                     "longest_gap_ms": 4 * 60_000, "step_s": 60, "rollup": "raw",
                 },
-                // A series nothing was ever recorded for is there, and empty.
+                // A series with nothing recorded in the period is there, and empty.
                 {
                     "device_id": two, "device": "SW2", "lab": true, "metric": "up", "instance": "",
                     "points": 0, "step_s": 60, "rollup": "raw",
@@ -953,6 +955,448 @@ async fn a_chart_keeps_the_points_and_the_holes_exactly_as_they_came() {
         .code,
         "invalid"
     );
+}
+
+/// A metric name nobody records comes back from the monitor as a series
+/// with no points, like one with nothing in the period. Kept, it would read
+/// as a device that was silent the whole time.
+#[tokio::test]
+async fn a_chart_of_a_series_the_device_has_never_recorded_is_refused_in_words() {
+    let lab = lab(&["SW1", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let (one, two) = (lab.id("SW1"), lab.id("SW2"));
+    let start = hours_ago(1) / 60_000 * 60_000;
+    reachability(app, &one, start, "1111");
+    let period =
+        |series: Value| json!({"series": series, "since": start, "until": start + 600_000});
+
+    // A misspelt metric on a device that records others.
+    let err = refused(
+        app,
+        "evidence.capture_chart",
+        period(
+            json!([{"device_id": one, "metric": "up"}, {"device_id": one, "metric": "cpu.pcnt"}]),
+        ),
+    )
+    .await;
+    assert_eq!(err.code, "not_found", "{}", err.message);
+    assert!(
+        err.message.ends_with("Nothing was stored."),
+        "{}",
+        err.message
+    );
+    assert!(
+        err.message
+            .contains("SW1 has no samples of `cpu.pcnt` in this period")
+            && err.message.contains("not something SW1 records")
+            && err.message.contains("`metrics.series`")
+            && err.message.contains("Nothing was stored"),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        err.details,
+        Some(json!({"device_id": one, "metric": "cpu.pcnt", "instance": ""}))
+    );
+    // A device that has never been polled at all, with an instance.
+    let err = refused(
+        app,
+        "evidence.capture_chart",
+        period(json!([{"device_id": two, "metric": "if.in_bps", "instance": "Gi0/1"}])),
+    )
+    .await;
+    assert_eq!(err.code, "not_found");
+    assert!(
+        err.message
+            .contains("SW2 has no samples of `if.in_bps` (instance `Gi0/1`)"),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        rpc(app, "evidence.list", json!({})).await["items"],
+        json!([]),
+        "nothing was stored"
+    );
+    assert!(
+        audit_trail(app)
+            .lines()
+            .all(|line| !line.contains("evidence.capture_chart"))
+    );
+
+    // The monitor is asked about a device once, and only when a series of it
+    // came back empty.
+    fixture(app).calls.lock().clear();
+    let kept = call(
+        app,
+        "evidence.capture_chart",
+        period(json!([{"device_id": one, "metric": "up"}])),
+    )
+    .await;
+    assert_eq!(kept["body"]["coverage"]["points"], 4);
+    assert_eq!(fixture(app).called("metrics.series"), 0);
+
+    // A series the device records, with nothing in the period, is kept as
+    // the empty series it is: that is a fact about the period.
+    let later = start + 2 * 3_600_000;
+    let silent = call(
+        app,
+        "evidence.capture_chart",
+        json!({"series": [{"device_id": one, "metric": "up"}, {"device_id": one, "metric": "up"}],
+               "since": later, "until": later + 600_000}),
+    )
+    .await;
+    assert_eq!(silent["body"]["coverage"]["series"][0]["points"], 0);
+    assert_eq!(fixture(app).called("metrics.series"), 1);
+
+    // A build whose monitor cannot say what a device records cannot tell the
+    // two apart, and keeps nothing.
+    fixture(app).fail("metrics.series");
+    let err = refused(
+        app,
+        "evidence.capture_chart",
+        json!({"series": [{"device_id": one, "metric": "up"}], "since": later, "until": later + 600_000}),
+    )
+    .await;
+    assert_eq!(err.code, "unavailable", "{}", err.message);
+    assert!(
+        err.message.contains("`metrics.series` failed"),
+        "{}",
+        err.message
+    );
+}
+
+/// What the monitor lists as a device's series is what it holds raw samples
+/// of, and the store keeps raw samples for two days. A series that went
+/// quiet before that still has its roll-ups, and a period in which it
+/// recorded nothing is the evidence of that silence — a switch whose CPU
+/// stopped answering on Friday, charted for the weekend on Monday. It is
+/// kept as the empty series it is, not refused as a name never recorded.
+#[tokio::test]
+async fn a_chart_of_a_series_that_went_quiet_days_before_is_kept_empty_not_refused_as_unrecorded() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    const HOUR: i64 = 3_600_000;
+    // `cpu.pct` recorded for a day until five days ago, as the hourly
+    // roll-ups keep it once its raw samples have aged out.
+    let series = app.store().series_id(&one, "cpu.pct", "").unwrap();
+    let quiet_since = (now_ms() - 5 * 24 * HOUR) / HOUR * HOUR;
+    app.store()
+        .with(|conn| {
+            for back in 0..24 {
+                conn.execute(
+                    "INSERT INTO rollups (series_id, res, bucket, min, max, avg, count) VALUES (?1, 3600, ?2, 3.0, 9.0, 5.0, 12)",
+                    [series, quiet_since - back * HOUR],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let since = now_ms() - 2 * 24 * HOUR;
+    let kept = call(
+        app,
+        "evidence.capture_chart",
+        json!({"series": [{"device_id": one, "metric": "cpu.pct"}], "since": since, "until": since + 6 * HOUR}),
+    )
+    .await;
+    assert_eq!(kept["body"]["coverage"]["series"][0]["points"], 0);
+    assert_eq!(kept["body"]["coverage"]["points"], 0);
+
+    // A name that has neither raw samples nor roll-ups is still refused.
+    let err = refused(
+        app,
+        "evidence.capture_chart",
+        json!({"series": [{"device_id": one, "metric": "cpu.pcnt"}], "since": since, "until": since + 6 * HOUR}),
+    )
+    .await;
+    assert_eq!(err.code, "not_found", "{}", err.message);
+}
+
+/// The terminal names a session's log after the session's title, so a
+/// secret somebody typed into the title is in the name too.
+#[tokio::test]
+async fn the_name_of_a_session_log_is_redacted_like_the_title_it_was_made_from() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let mut events = app.subscribe();
+    let title = format!("SW1 password 7 {TYPE_7}");
+    let name = format!("2026-11/{}-20261123-052400.log", terminal_log_stem(&title));
+    let log = "2026-11-23T05:24:00.000+02:00 SW1#show clock\n2026-11-23T05:24:01.000+02:00 *05:24:01.000 UTC Mon Nov 23 2026\n";
+    fixture(app).session_logs.lock().push((
+        json!({
+            "name": name, "device_id": lab.id("SW1"), "title": title, "kind": "sim",
+            "started_at": 1, "ended_at": 2, "size": log.len(), "active": false,
+        }),
+        log.to_string(),
+    ));
+
+    let item = call(app, "evidence.capture_log", json!({"name": name})).await;
+    let hidden = item["source"]["params"]["name"].as_str().unwrap();
+    assert!(
+        hidden.starts_with("2026-11/SW1_password_7_<secret:")
+            && hidden.ends_with("-20261123-052400.log"),
+        "{hidden}"
+    );
+    assert_eq!(
+        item["source"]["session_title"]
+            .as_str()
+            .unwrap()
+            .replace(TYPE_7, ""),
+        item["source"]["session_title"].as_str().unwrap()
+    );
+    let incident_id = incident(app, &lab.id("SW1")).await;
+    call(
+        app,
+        "evidence.attach",
+        json!({"id": item["id"], "incident_id": incident_id}),
+    )
+    .await;
+    let timeline = call(app, "incidents.get", json!({"id": incident_id})).await;
+    assert!(
+        timeline
+            .to_string()
+            .contains("session log `2026-11/SW1_password_7_<secret:"),
+        "the timeline's evidence column names the log as stored: {timeline}"
+    );
+    let since = now_ms() - 60_000;
+    let everywhere = [
+        item.to_string(),
+        call(app, "evidence.list", json!({})).await.to_string(),
+        timeline.to_string(),
+        call(
+            app,
+            "incidents.export",
+            json!({"id": incident_id, "format": "markdown"}),
+        )
+        .await
+        .to_string(),
+        call(app, "handover.generate", json!({"since": since}))
+            .await
+            .to_string(),
+        audit_trail(app),
+        drain(&mut events)
+            .iter()
+            .map(|event| format!("{} {}\n", event.topic, event.payload))
+            .collect(),
+    ];
+    for (index, text) in everywhere.iter().enumerate() {
+        assert!(!text.contains(TYPE_7), "place {index}: {text}");
+    }
+    assert!(
+        audit_trail(app).contains("Kept 2 lines of session log `2026-11/SW1_password_7_<secret:")
+    );
+
+    // Deleting it leaves a tombstone that names the log the same way.
+    call(app, "evidence.delete", json!({"id": item["id"]})).await;
+    let after = call(app, "incidents.get", json!({"id": incident_id})).await;
+    assert!(!after.to_string().contains(TYPE_7), "{after}");
+}
+
+/// What the terminal makes of a title is not the title: it turns every
+/// character a file name cannot hold into `_` and cuts the name at eighty.
+/// A secret with a `!` or a `$` in it, or one the cut ran through, is in the
+/// name in a form that is not the value the title's redaction found — and a
+/// short one is not distinctive enough to be chased anywhere by value. Each
+/// of them is hidden in the name because it was hidden in the title.
+#[tokio::test]
+async fn whatever_was_hidden_in_a_session_title_is_hidden_in_the_log_name_the_terminal_made_of_it()
+{
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let log = "2026-11-23T05:24:00.000+02:00 SW1#show clock\n";
+    // Synthetic titles; each with the pieces of its secret that the name
+    // holds. The last is long enough for the cut to fall inside the secret.
+    let cases: [(&str, &[&str]); 4] = [
+        ("R1 enable secret Cisco123!", &["Cisco123"]),
+        ("SW1 password 7 cisco12", &["cisco12"]),
+        (
+            "SW1 enable secret 5 $1$mERr$hx5rVt7rPNoS4wqbXKX7m0",
+            &["mERr", "hx5rVt7rPNoS4wqbXKX7m0"],
+        ),
+        (
+            "Core switch maintenance window session for the data centre enable secret Winter2026Strong",
+            &["Winter2"],
+        ),
+    ];
+    for (index, (title, pieces)) in cases.iter().enumerate() {
+        let stem = terminal_log_stem(title);
+        let name = format!("2026-11/{stem}-20261123-05240{index}.log");
+        for piece in *pieces {
+            assert!(name.contains(piece), "the case is what it says: {name}");
+        }
+        fixture(app).session_logs.lock().push((
+            json!({
+                "name": name, "device_id": lab.id("SW1"), "title": title, "kind": "sim",
+                "started_at": 1, "ended_at": 2, "size": log.len(), "active": false,
+            }),
+            log.to_string(),
+        ));
+        let item = call(app, "evidence.capture_log", json!({"name": name})).await;
+        let session_title = item["source"]["session_title"].as_str().unwrap();
+        assert!(
+            session_title.contains("<secret:"),
+            "the title's own redaction found the secret: {session_title}"
+        );
+        let stored = item["source"]["params"]["name"].as_str().unwrap();
+        assert!(
+            stored.starts_with("2026-11/")
+                && stored.ends_with(&format!("-20261123-05240{index}.log")),
+            "the name still says which log it was: {stored}"
+        );
+        let everywhere = format!("{item}\n{}", audit_trail(app));
+        for piece in *pieces {
+            assert!(
+                !everywhere.contains(piece),
+                "`{piece}` of `{title}` got out through the log's name: {stored}"
+            );
+        }
+    }
+
+    // A name not of the shape the terminal gives one keeps nothing but the
+    // title as kept: what else in it came from the title cannot be told.
+    let title = "R1 enable secret Cisco123!";
+    let name = "imported/R1_enable_secret_Cisco123.txt";
+    fixture(app).session_logs.lock().push((
+        json!({
+            "name": name, "device_id": lab.id("SW1"), "title": title, "kind": "sim",
+            "started_at": 1, "ended_at": 2, "size": log.len(), "active": false,
+        }),
+        log.to_string(),
+    ));
+    let item = call(app, "evidence.capture_log", json!({"name": name})).await;
+    let stored = item["source"]["params"]["name"].as_str().unwrap();
+    assert!(
+        stored.starts_with("R1_enable_secret_<secret:") && stored.ends_with(">.log"),
+        "{stored}"
+    );
+    assert!(!format!("{item}\n{}", audit_trail(app)).contains("Cisco123"));
+}
+
+/// The vault holds the secrets of the stored credentials, and the layer of
+/// redaction that hides them wherever they stand cannot run while it is
+/// locked. Evidence is never redacted again, so nothing is kept then.
+#[tokio::test]
+async fn while_the_vault_is_locked_nothing_is_kept_that_a_stored_secret_could_be_in() {
+    const PASSWORD: &str = "Zq9xLm2Vb7Kp";
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    rpc(
+        app,
+        "credentials.create",
+        json!({"name": "core", "username": "ops", "password": PASSWORD}),
+    )
+    .await;
+    // Where no rule would know it for a password.
+    let text = format!(
+        "%LINK-3-UPDOWN: Interface {PASSWORD}, changed state to up\nbackup.sh --target 10.0.0.1 {PASSWORD}"
+    );
+    let kept = call(
+        app,
+        "evidence.add_text",
+        json!({"text": text, "title": "pasted"}),
+    )
+    .await;
+    assert_eq!(
+        kept["body"]["text"],
+        "%LINK-3-UPDOWN: Interface <secret:1>, changed state to up\nbackup.sh --target 10.0.0.1 <secret:1>"
+    );
+    *fixture(app).topology_svg.lock() =
+        format!("<svg xmlns=\"http://www.w3.org/2000/svg\"><title>{PASSWORD}</title></svg>");
+    *fixture(app).metrics_answer.lock() = Some(json!([{"points": [[1, 1.0]], "label": PASSWORD}]));
+
+    rpc(app, "vault.set_password", json!({"new": "Correct-Horse-9"})).await;
+    rpc(app, "vault.lock", json!({})).await;
+    let mut events = app.subscribe();
+    for (method, params) in [
+        (
+            "evidence.add_text",
+            json!({"text": text, "title": "pasted while locked"}),
+        ),
+        ("evidence.capture_topology", json!({})),
+        (
+            "evidence.capture_chart",
+            json!({"series": [{"device_id": lab.id("SW1"), "metric": "up"}], "since": 0, "until": 10}),
+        ),
+        (
+            "evidence.rename",
+            json!({"id": kept["id"], "title": format!("now {PASSWORD}")}),
+        ),
+    ] {
+        let err = refused(app, method, params).await;
+        assert_eq!(err.code, "unavailable", "{method}: {}", err.message);
+        assert!(
+            err.message.contains("the credential vault is locked")
+                && err.message.contains("unlock the vault"),
+            "{method}: {}",
+            err.message
+        );
+    }
+    assert!(
+        drain(&mut events)
+            .iter()
+            .all(|event| event.topic != "evidence.changed")
+    );
+    let listed = rpc(app, "evidence.list", json!({})).await;
+    assert_eq!(
+        listed["items"].as_array().unwrap().len(),
+        1,
+        "only what was kept before"
+    );
+    assert_eq!(
+        listed["items"][0]["title"], "pasted",
+        "and the rename did not happen"
+    );
+    assert!(!whole_database(app).contains(PASSWORD));
+}
+
+/// A secret that will not decrypt — a database copied without its key — is
+/// a secret nobody can look for: the item is not made, and the refusal names
+/// the credential.
+#[tokio::test]
+async fn a_stored_secret_that_cannot_be_decrypted_stops_a_capture_and_says_which_credential() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let credential = rpc(
+        app,
+        "credentials.create",
+        json!({"name": "branch routers", "username": "ops", "password": "Zq9xLm2Vb7Kp"}),
+    )
+    .await;
+    let id = credential["id"].as_str().unwrap();
+    app.store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE secrets SET ciphertext = X'00' WHERE id = ?1",
+                [format!("cred:{id}:password")],
+            )
+        })
+        .unwrap();
+    let err = refused(
+        app,
+        "evidence.add_text",
+        json!({"text": "backup.sh Zq9xLm2Vb7Kp", "title": "pasted"}),
+    )
+    .await;
+    assert_eq!(err.code, "unavailable", "{}", err.message);
+    assert!(
+        err.message.contains("`branch routers` cannot be read")
+            && err.message.contains("Nothing was stored"),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        rpc(app, "evidence.list", json!({})).await["items"],
+        json!([])
+    );
+
+    // Without that credential there is nothing left that cannot be read.
+    rpc(app, "credentials.delete", json!({"id": id})).await;
+    call(
+        app,
+        "evidence.add_text",
+        json!({"text": "show clock", "title": "fine"}),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -2035,6 +2479,25 @@ fn key_block() -> String {
     )
 }
 
+/// A session title as `nocturne-terminal` puts it into the name of the
+/// session's log (`sessionlog.rs`, `sanitise`): letters, digits and
+/// `. - _ @ + =` kept, every other run of characters one `_`, the ends
+/// trimmed. Ops does not depend on that crate, so the rule is written here.
+fn terminal_log_stem(title: &str) -> String {
+    let mut stem = String::new();
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | '@' | '+' | '=') {
+            stem.push(ch);
+        } else if !stem.ends_with('_') {
+            stem.push('_');
+        }
+    }
+    stem.trim_matches(|ch| matches!(ch, '_' | '.' | '-'))
+        .chars()
+        .take(80)
+        .collect()
+}
+
 /// A configuration with one of each kind of secret in it (synthetic).
 fn secret_config() -> String {
     format!(
@@ -2163,7 +2626,14 @@ async fn an_enable_secret_a_community_a_type_7_password_and_a_key_get_out_throug
         .map(|(index, line)| format!("2026-11-13T05:24:{:02}.000+02:00 {line}\n", index % 60))
         .collect();
     let stamp = "2026-11-13T05:24:00.000+02:00 ".len();
-    let name = "2026-11/SW1-20261113-052400.log";
+    // Named as the terminal names the log of a session with that title: the
+    // title that was typed is in the name.
+    let name = format!(
+        "2026-11/{}-20261113-052400.log",
+        terminal_log_stem(&session_title)
+    );
+    assert!(name.contains(TYPE_7), "{name}");
+    let name = name.as_str();
     fixture(app).session_logs.lock().push((
         json!({
             "name": name, "device_id": device, "title": session_title, "kind": "sim",
@@ -3167,6 +3637,98 @@ async fn a_chart_with_times_at_the_ends_of_the_number_line_is_kept_and_exported(
             "{format}"
         );
     }
+}
+
+/// A review states the period a chart was asked for, and its longest gap
+/// counts the period's empty end: a series that stops minutes into two
+/// hours — a device that went silent — has its silence there, not between
+/// two of its points. What came after the capture could not have been
+/// recorded yet, so it is no gap.
+#[tokio::test]
+async fn a_review_counts_the_empty_end_of_a_charts_period_and_not_the_time_after_the_capture() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    const MINUTE: i64 = 60_000;
+    let start = hours_ago(3) / MINUTE * MINUTE;
+    // Polled for five minutes, then nothing.
+    reachability(app, &one, start, "11111");
+    let last = start + 4 * MINUTE;
+    let silent = call(
+        app,
+        "evidence.capture_chart",
+        json!({"series": [{"device_id": one, "metric": "up"}], "since": start, "until": start + 120 * MINUTE}),
+    )
+    .await;
+    // The same series over a period that runs on an hour past the capture.
+    let running_on = call(
+        app,
+        "evidence.capture_chart",
+        json!({"series": [{"device_id": one, "metric": "up"}], "since": start, "until": now_ms() + 60 * MINUTE}),
+    )
+    .await;
+    let incident_id = incident(app, &one).await;
+    for item in [&silent, &running_on] {
+        call(
+            app,
+            "evidence.attach",
+            json!({"id": item["id"], "incident_id": incident_id}),
+        )
+        .await;
+    }
+    let review = call(
+        app,
+        "incidents.export",
+        json!({"id": incident_id, "format": "json", "utc_offset_minutes": 0}),
+    )
+    .await;
+    let document: Value = serde_json::from_str(review["content"].as_str().unwrap()).unwrap();
+    let exhibits = document["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|section| section["kind"] == "evidence")
+        .expect("an appendix of evidence")["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let exhibit = |item: &Value| {
+        exhibits
+            .iter()
+            .find(|exhibit| exhibit["facts"]["Evidence"] == item["id"])
+            .cloned()
+            .expect("the item is in the appendix")
+    };
+
+    let zone = nocturne_ops::timefmt::Zone::resolve(Some(0)).unwrap();
+    let shown = exhibit(&silent);
+    assert_eq!(
+        shown["facts"]["Period"],
+        json!(format!(
+            "{} to {}",
+            zone.rfc3339(start),
+            zone.rfc3339(start + 120 * MINUTE)
+        ))
+    );
+    assert_eq!(shown["rows"][0]["points"], json!(5));
+    assert_eq!(
+        shown["rows"][0]["longest_gap"],
+        json!(120 * MINUTE - 4 * MINUTE),
+        "from the last point to the end of the period"
+    );
+
+    // Its points are bucketed by the monitor for the longer period, so its
+    // last one is read from what was kept.
+    let captured = running_on["captured_at"].as_i64().unwrap();
+    let kept_last = running_on["body"]["coverage"]["series"][0]["last_at"]
+        .as_i64()
+        .unwrap();
+    assert!((start..=last).contains(&kept_last), "{kept_last}");
+    assert_eq!(
+        exhibit(&running_on)["rows"][0]["longest_gap"],
+        json!(captured - kept_last),
+        "from the last point to the capture, not to an end that had not come yet"
+    );
 }
 
 // ------------------------------------------------- silence, and a restart

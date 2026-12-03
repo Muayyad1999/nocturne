@@ -260,11 +260,17 @@ confirmation, only the hash of what was confirmed.
    connection stalled or dropped between the check and the typing; what the
    others received cannot be taken back, so the answer says who got it.
 7. One audit entry, `terminal.snippet.send`: the snippet's id, name and
-   device type, `lines`, `sha256`, `sessions: [{session_id, title, device_id,
-   lab, sent}]` and `device_ids`. The entry's device is set when everything
-   went to one inventory device. Never the text and never the values. This
-   entry is the record of what was sent where — and of where it was not:
-   when no session took the text the summary says so instead of "Sent".
+   device type, `lines`, `template_sha256` (the SHA-256 of the snippet's
+   `text` as saved, placeholders and all: which version was sent),
+   `sessions: [{session_id, title, device_id, lab, sent}]` and `device_ids`.
+   The entry's device is set when everything went to one inventory device.
+   Never the text, never the values, and no hash of the text as typed: the
+   snippet is listed to anybody, so with it such a hash would let whoever
+   reads the trail (a copy of the database, a forwarded audit stream) try
+   passwords against it offline until one fits. The typed text's hash goes
+   back only to the caller, in `render` and in a `conflict`. This entry is
+   the record of what was sent where — and of where it was not: when no
+   session took the text the summary says so instead of "Sent".
 
 It types into a person's terminal, so it belongs on the assistant's
 never-reachable list.

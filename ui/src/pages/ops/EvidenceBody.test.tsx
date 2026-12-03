@@ -17,10 +17,26 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EvidenceWithBody } from '@/api/types/ops';
-import { TEXT_PAGE_LINES } from './evidenceReading';
+import { fileStem } from '@/lib/capture';
+import { TEXT_PAGE_LINES, gapSentence, storedChart } from './evidenceReading';
 import { EvidenceBodyView } from './EvidenceBody';
+
+/** What the chart a stored chart is drawn with was given, each time it was drawn. */
+interface ChartGiven {
+  timestamps: number[];
+  exportMenu?: { filename?: string; note?: string };
+}
+const chartGiven: ChartGiven[] = [];
+
+// The chart is stood in for, to see what it is handed; no other test here draws one.
+vi.mock('@/design/TimeSeriesChart', () => ({
+  TimeSeriesChart: (props: ChartGiven) => {
+    chartGiven.push(props);
+    return null;
+  },
+}));
 
 /** Synthetic and hostile: everything a drawing could carry that must never run. */
 const HOSTILE_SVG = [
@@ -247,5 +263,72 @@ describe('the files that show evidence', () => {
     expect(capture.match(/image\/svg\+xml/g)).toHaveLength(1);
     expect(capture).toContain('`data:image/svg+xml;base64,${');
     expect(capture).not.toContain('createObjectURL');
+  });
+});
+
+describe('a stored chart, handed to the chart that draws it', () => {
+  // A real capture (`evidence.capture_chart` on a lab switch): one sample in
+  // ten minutes, read six seconds before the capture, in a period that runs
+  // on after it. The long title is synthetic.
+  const SAMPLE = 1795386599000;
+  const chart = item(
+    {
+      type: 'chart',
+      series: [
+        { device_id: '7u5ygdhiejg4mfx3', metric: 'cpu.pct', instance: '', points: [[SAMPLE, 2.0]], step_s: 1, rollup: 'raw' },
+      ],
+      coverage: {
+        since: 1795386021633,
+        until: 1795386621633,
+        points: 1,
+        series: [
+          {
+            device_id: '7u5ygdhiejg4mfx3',
+            device: 'Ops/SW1',
+            lab: true,
+            metric: 'cpu.pct',
+            instance: '',
+            points: 1,
+            first_at: SAMPLE,
+            last_at: SAMPLE,
+            step_s: 1,
+            rollup: 'raw',
+          },
+        ],
+      },
+    },
+    {
+      id: 'f5t4yumy5sioaxdz',
+      kind: 'chart',
+      title: 'Uplink utilisation on the core switches during the evening peak',
+      captured_at: SAMPLE + 6_000,
+      source: { from: 'metrics.query_many', device_id: '7u5ygdhiejg4mfx3', device: 'Ops/SW1', lab: true },
+    },
+  );
+  const drawn = (): ChartGiven => {
+    chartGiven.length = 0;
+    render(chart);
+    const last = chartGiven.at(-1);
+    if (!last) throw new Error('the chart was never drawn');
+    return last;
+  };
+
+  it('saves its picture and numbers under a name that ends in the whole id, however long the title', () => {
+    const name = drawn().exportMenu?.filename ?? '';
+    expect(name.endsWith(`-${chart.id}`)).toBe(true);
+    // The chart makes a file name of it with `fileStem`, which cuts at sixty.
+    expect(fileStem(name)).toBe(name);
+  });
+
+  it('spans the period from its start to the capture, and says the empty stretches are gaps', () => {
+    const given = drawn();
+    if (chart.body.type !== 'chart') throw new Error('a chart');
+    expect(given.timestamps[0]).toBe(chart.body.coverage.since);
+    // Not to the end asked for: nothing after the capture could have been recorded.
+    expect(given.timestamps.at(-1)).toBe(chart.captured_at);
+    const sentence = gapSentence(storedChart(chart.body, chart.captured_at));
+    expect(sentence).toContain('nothing was recorded then');
+    expect(given.exportMenu?.note).toBe(sentence);
+    expect(document.querySelector('[data-testid="evidence-gaps"]')?.textContent).toBe(sentence);
   });
 });

@@ -48,7 +48,7 @@ import {
   useTerminalSessions,
 } from './data';
 import styles from './Evidence.module.css';
-import { KIND_LABEL, failure, isOperatorSupplied, listCoverage } from './evidenceReading';
+import { KIND_LABEL, failure, isOperatorSupplied, listCoverage, visibleText } from './evidenceReading';
 import opsStyles from './Ops.module.css';
 
 type Mode = 'pick' | 'terminal' | 'text';
@@ -91,7 +91,7 @@ export function AttachEvidenceDialog({ incident, author, onClose }: AttachEviden
         incident_id: incident.id,
         ...(author.trim() === '' ? {} : { author: author.trim() }),
       });
-      toast.success('Attached to the timeline', { description: item.title });
+      toast.success('Attached to the timeline', { description: visibleText(item.title) });
       onClose();
       return true;
     } catch (error) {
@@ -122,14 +122,14 @@ export function AttachEvidenceDialog({ incident, author, onClose }: AttachEviden
       open
       onClose={onClose}
       title="Attach evidence"
-      description={`To “${incident.title}”. A reference goes on the timeline at the time the evidence was captured; the content is kept under Evidence.`}
+      description={`To “${visibleText(incident.title)}”. A reference goes on the timeline at the time the evidence was captured; the content is kept under Evidence.`}
       size="lg"
     >
       <div className={styles.attachBody}>
         {kept ? (
           <>
             <p className={styles.refused} role="alert">
-              <b>Kept, but not attached.</b> “{kept.title}” is stored under Evidence.{' '}
+              <b>Kept, but not attached.</b> “{visibleText(kept.title)}” is stored under Evidence.{' '}
               {refused?.message ?? 'Attaching it to this incident did not happen.'}
             </p>
             <div className={opsStyles.row}>
@@ -220,7 +220,7 @@ function Pick({
                 disabled: already,
                 label: (
                   <span className={styles.pickTitle}>
-                    {item.title}
+                    {visibleText(item.title)}
                     <Badge tone="info" variant="outline">
                       {KIND_LABEL[item.kind] ?? item.kind}
                     </Badge>
@@ -309,7 +309,7 @@ function FromSession({
           <option value="">Choose a session</option>
           {list.map((session) => (
             <option key={session.id} value={session.id}>
-              {session.title}
+              {visibleText(session.title)}
               {session.lab ? ' (lab)' : ''}
               {session.state === 'open' ? '' : ` — ${session.state}`}
             </option>

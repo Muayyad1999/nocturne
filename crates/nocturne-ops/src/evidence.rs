@@ -696,7 +696,7 @@ pub async fn capture_terminal(app: &App, params: CaptureTerminalParams) -> AppRe
     if printed.len() > 2 * MAX_TEXT_BYTES {
         text_fits(printed.len(), INSTEAD)?;
     }
-    let redactor = EvidenceRedactor::open(app);
+    let redactor = EvidenceRedactor::open(app)?;
     let text = redactor.text(printed);
     text_fits(text.len(), INSTEAD)?;
     let kept = text.lines().count();
@@ -807,16 +807,25 @@ pub async fn capture_log(app: &App, params: CaptureLogParams) -> AppResult<Value
             params.name, params.offset
         )));
     }
-    let redactor = EvidenceRedactor::open(app);
+    let redactor = EvidenceRedactor::open(app)?;
     let text = redactor.text(read);
     text_fits(text.len(), "read a smaller piece of the log (`limit`)")?;
+    let kept_title = session_title.as_deref().map(|title| redactor.line(title));
+    let name = log_name(
+        &params.name,
+        session_title.as_deref().zip(kept_title.as_deref()),
+        &redactor,
+    );
+    let session_title = kept_title;
     let kept = text.lines().count();
     let title = title_of(
         params.title.as_deref(),
         || {
             format!(
                 "{} — {kept} lines of the session log",
-                session_title.as_deref().unwrap_or(file)
+                session_title
+                    .as_deref()
+                    .unwrap_or_else(|| name.rsplit('/').next().unwrap_or(&name))
             )
         },
         &redactor,
@@ -844,25 +853,86 @@ pub async fn capture_log(app: &App, params: CaptureLogParams) -> AppResult<Value
         Draft {
             kind: EvidenceKind::Log,
             title,
-            message: format!(
-                "Kept {kept} lines of session log `{}` as evidence",
-                params.name
-            ),
+            message: format!("Kept {kept} lines of session log `{name}` as evidence"),
             source: Source {
                 from: "terminal.logs.read".into(),
                 session_id: None,
-                session_title: session_title.map(|title| redactor.line(&title)),
+                session_title,
                 device_id,
                 device: device.map(|device| device.name),
                 peer: None,
                 lab,
-                params: Some(json!({"name": params.name, "offset": params.offset, "limit": limit})),
+                params: Some(json!({"name": name, "offset": params.offset, "limit": limit})),
                 note,
             },
             body: Body::Text { text },
             action: "evidence.capture_log",
         },
     )
+}
+
+/// The name of a session's log, as an item keeps it.
+///
+/// The terminal names a log after its session, `<YYYY-MM>/<title>-<started>.log`
+/// with the title made fit for a file name (`terminal.md`): every character
+/// a file name cannot hold turned into `_`, the whole cut at eighty. So what
+/// the title gives away the name gives away too, and not always as the value
+/// the redactor found in the title, to be looked for wherever it stands:
+/// `Cisco123!` is `Cisco123` in the name, `$1$mERr$…` is `1_mERr_…`, and the
+/// cut can leave half a secret behind. When the title's redaction hid
+/// anything, the part of the name made from the title is therefore made
+/// again from the title as it is kept, placeholders and all; a name that is
+/// not of that shape keeps nothing else. A title that gave nothing away
+/// leaves the name to the redactor, like any other string.
+fn log_name(name: &str, title: Option<(&str, &str)>, redactor: &EvidenceRedactor) -> String {
+    let Some((_, kept)) = title.filter(|(asked, kept)| asked != kept) else {
+        return redactor.line(name);
+    };
+    static SHAPE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let shape = SHAPE.get_or_init(|| {
+        regex::Regex::new(r"^(?P<month>\d{4}-\d{2}/)?.+-(?P<started>\d{8}-\d{6}(?:-\d+)?)\.log$")
+            .expect("a valid pattern")
+    });
+    let stem = file_name_of(kept);
+    match shape.captures(name) {
+        Some(parts) => format!(
+            "{}{stem}-{}.log",
+            parts.name("month").map_or("", |month| month.as_str()),
+            &parts["started"]
+        ),
+        None => format!("{stem}.log"),
+    }
+}
+
+/// A title as the terminal makes it part of a file name — letters, digits
+/// and `. - _ @ + =` kept, every other run of characters one `_`, the ends
+/// trimmed — except that a placeholder is kept whole, so the name still says
+/// which of the item's values stood there.
+fn file_name_of(title: &str) -> String {
+    static PLACEHOLDER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let placeholder = PLACEHOLDER
+        .get_or_init(|| regex::Regex::new(r"<secret:\d+(?::weak)?>").expect("a valid pattern"));
+    let plain = |name: &mut String, text: &str| {
+        for ch in text.chars() {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | '@' | '+' | '=') {
+                name.push(ch);
+            } else if !name.ends_with('_') {
+                name.push('_');
+            }
+        }
+    };
+    let mut name = String::new();
+    let mut at = 0;
+    for found in placeholder.find_iter(title) {
+        plain(&mut name, &title[at..found.start()]);
+        name.push_str(found.as_str());
+        at = found.end();
+    }
+    plain(&mut name, &title[at..]);
+    match name.trim_matches(|ch| matches!(ch, '_' | '.' | '-')) {
+        "" => "session".to_string(),
+        trimmed => trimmed.to_string(),
+    }
 }
 
 // --------------------------------------------------------- capture_topology
@@ -972,7 +1042,7 @@ pub async fn capture_topology(app: &App, params: CaptureTopologyParams) -> AppRe
     if drawn.len() > 2 * MAX_SVG_BYTES {
         fits(drawn.len())?;
     }
-    let redactor = EvidenceRedactor::open(app);
+    let redactor = EvidenceRedactor::open(app)?;
     let svg = redactor.svg(drawn);
     fits(svg.len())?;
     let title = title_of(
@@ -1037,6 +1107,129 @@ fn times(series: &Value) -> Option<Vec<i64>> {
         .collect()
 }
 
+/// The `(metric, instance)` series a device has samples of, as the monitor
+/// lists them.
+async fn recorded_series(
+    app: &App,
+    device_id: &str,
+    what: &str,
+) -> AppResult<BTreeSet<(String, String)>> {
+    let answer = ask(app, "metrics.series", json!({"device_id": device_id}), what).await?;
+    let listed = sources::list("metrics.series", answer, "series")
+        .map_err(|gap| AppError::unavailable(format!("{what}: {}", gap.message)))?;
+    listed
+        .iter()
+        .map(|row| {
+            let metric = row
+                .get("metric")
+                .and_then(Value::as_str)
+                .ok_or_else(|| malformed("metrics.series", "a series without `metric`", what))?;
+            let instance = row
+                .get("instance")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Ok((metric.to_string(), instance.to_string()))
+        })
+        .collect()
+}
+
+/// How far back the store keeps a series' hourly roll-ups (`nocturne-app`,
+/// `store.rs`): the furthest a series can have been recorded and still be
+/// known to the monitor.
+const ROLLUPS_KEPT_MS: i64 = 400 * 86_400_000;
+
+/// Whether the monitor holds any point of a series, as far back as it keeps
+/// any, read at one point a day.
+async fn recorded_before(app: &App, asked: &SeriesRef, what: &str) -> AppResult<bool> {
+    let now = now_ms();
+    let answer = ask(
+        app,
+        "metrics.query_many",
+        json!({
+            "series": [asked],
+            "since": now - ROLLUPS_KEPT_MS,
+            "until": now,
+            "step_s": 86_400,
+        }),
+        what,
+    )
+    .await?;
+    let answered = sources::list("metrics.query_many", answer, "series")
+        .map_err(|gap| AppError::unavailable(format!("{what}: {}", gap.message)))?;
+    let points = answered.first().and_then(times).ok_or_else(|| {
+        malformed(
+            "metrics.query_many",
+            "no `[time, value]` points for the series asked after",
+            what,
+        )
+    })?;
+    Ok(!points.is_empty())
+}
+
+/// Refuse a series its device has never recorded.
+///
+/// The monitor answers a name nobody records the way it answers a series
+/// with nothing in the period: no points. The second is evidence — nothing
+/// was recorded then — and the first is not a series at all, which kept
+/// would read as the device having been silent the whole time. So for every
+/// series that came back empty the monitor is asked what that device
+/// records, once per device, and a series it does not list is looked for
+/// over all the monitor keeps before it is called one nobody records.
+/// `coverage` holds the names as they would be stored, redacted, and that is
+/// how the refusal names them.
+async fn unrecorded(
+    app: &App,
+    wanted: &[SeriesRef],
+    coverage: &Coverage,
+    what: &str,
+) -> AppResult<()> {
+    let mut recorded: std::collections::BTreeMap<&str, BTreeSet<(String, String)>> =
+        std::collections::BTreeMap::new();
+    for (asked, covered) in wanted.iter().zip(&coverage.series) {
+        if covered.points > 0 {
+            continue;
+        }
+        if !recorded.contains_key(asked.device_id.as_str()) {
+            let series = recorded_series(app, &asked.device_id, what).await?;
+            recorded.insert(asked.device_id.as_str(), series);
+        }
+        let key = (
+            asked.metric.clone(),
+            asked.instance.clone().unwrap_or_default(),
+        );
+        if recorded
+            .get(asked.device_id.as_str())
+            .is_some_and(|series| series.contains(&key))
+        {
+            continue;
+        }
+        // The monitor lists what a device holds raw samples of, and the
+        // store keeps those two days. A series that went quiet before that
+        // keeps its roll-ups, and a period in which it recorded nothing is
+        // the evidence of that silence, not a name nobody records.
+        if recorded_before(app, asked, what).await? {
+            continue;
+        }
+        let instance = if covered.instance.is_empty() {
+            String::new()
+        } else {
+            format!(" (instance `{}`)", covered.instance)
+        };
+        let message = format!(
+            "{device} has no samples of `{metric}`{instance} in this period, and the monitor has no series of that name for it: it is not something {device} records, so a chart of it would be empty for want of a series, not for want of samples. `metrics.series` lists what {device} records. Nothing was stored.",
+            device = covered.device,
+            metric = covered.metric,
+        );
+        // `AppError::not_found` would put "was not found" after the sentence.
+        return Err(AppError::new("not_found", message).with_details(json!({
+            "device_id": asked.device_id,
+            "metric": covered.metric,
+            "instance": covered.instance,
+        })));
+    }
+    Ok(())
+}
+
 pub async fn capture_chart(app: &App, params: CaptureChartParams) -> AppResult<Value> {
     const WHAT: &str = "evidence cannot be captured from the stored samples";
     if params.series.is_empty() {
@@ -1084,7 +1277,7 @@ pub async fn capture_chart(app: &App, params: CaptureChartParams) -> AppResult<V
         ));
     }
 
-    let redactor = EvidenceRedactor::open(app);
+    let redactor = EvidenceRedactor::open(app)?;
     let mut coverage = Coverage {
         since: params.since,
         until: params.until,
@@ -1124,6 +1317,7 @@ pub async fn capture_chart(app: &App, params: CaptureChartParams) -> AppResult<V
                 .map(|rollup| redactor.line(rollup)),
         });
     }
+    unrecorded(app, &params.series, &coverage, WHAT).await?;
     if coverage.points > MAX_POINTS {
         return Err(refuse(
             "points",
@@ -1266,7 +1460,7 @@ pub async fn add_text(app: &App, params: AddTextParams) -> AppResult<Value> {
     let lab = session.as_ref().is_some_and(|session| session.lab)
         || device.as_ref().is_some_and(|device| device.lab.is_some());
 
-    let redactor = EvidenceRedactor::open(app);
+    let redactor = EvidenceRedactor::open(app)?;
     let text = redactor.text(&params.text);
     text_fits(text.len(), INSTEAD)?;
     let title = title_of(Some(params.title.as_str()), String::new, &redactor)?;
@@ -1437,7 +1631,7 @@ pub fn rename(app: &App, params: &RenameParams) -> AppResult<Evidence> {
     let title = title_of(
         Some(params.title.as_str()),
         String::new,
-        &EvidenceRedactor::open(app),
+        &EvidenceRedactor::open(app)?,
     )?;
     let (evidence, was, incidents) = records::transaction(app.store(), |tx| {
         let mut evidence = load_in(tx, &params.id)?;
@@ -1732,7 +1926,22 @@ pub fn exhibits(app: &App, incident: &Incident, zone: &Zone) -> AppResult<Vec<Ex
                         Body::Text { text } => Content::Pre(text),
                         Body::Svg { svg } => Content::Drawing(svg),
                         Body::Chart { series, coverage } => {
-                            Content::Table(chart_table(&series, &coverage, zone))
+                            // First and last are read against the period, and
+                            // without it a series that stops early looks whole.
+                            facts.push((
+                                "Period".into(),
+                                format!(
+                                    "{} to {}",
+                                    zone.rfc3339(coverage.since),
+                                    zone.rfc3339(coverage.until)
+                                ),
+                            ));
+                            Content::Table(chart_table(
+                                &series,
+                                &coverage,
+                                evidence.captured_at,
+                                zone,
+                            ))
                         }
                     }
                 }
@@ -1750,9 +1959,31 @@ pub fn exhibits(app: &App, incident: &Incident, zone: &Zone) -> AppResult<Vec<Ex
     Ok(exhibits)
 }
 
+/// The longest stretch of the period in which a series has no point: between
+/// two of its points, or at either end of the period. The stored
+/// `longest_gap_ms` is only the first, and a series that stops an hour into a
+/// day — a device that went silent, the outage itself — has none of those.
+/// For this the period ends at the capture, as the interface draws it: what
+/// came after could not have been recorded yet, so it is no gap.
+fn longest_without_a_point(covered: &SeriesCoverage, coverage: &Coverage, captured_at: i64) -> i64 {
+    let end = coverage.until.min(captured_at);
+    match (covered.first_at, covered.last_at) {
+        (Some(first), Some(last)) => [
+            covered.longest_gap_ms.unwrap_or(0),
+            first.saturating_sub(coverage.since),
+            end.saturating_sub(last),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+        .max(0),
+        _ => end.saturating_sub(coverage.since).max(0),
+    }
+}
+
 /// A chart's series as rows: what was measured, how much of it there is and
 /// between which values it moved. The points themselves stay in the item.
-fn chart_table(series: &[Value], coverage: &Coverage, zone: &Zone) -> Table {
+fn chart_table(series: &[Value], coverage: &Coverage, captured_at: i64, zone: &Zone) -> Table {
     let mut table = Table::new(&[
         ("device", "Device"),
         ("metric", "Metric"),
@@ -1791,7 +2022,7 @@ fn chart_table(series: &[Value], coverage: &Coverage, zone: &Zone) -> Table {
             Cell::maybe(covered.last_at.map(|at| Cell::time(zone, at))),
             Cell::maybe(extreme(f64::min)),
             Cell::maybe(extreme(f64::max)),
-            Cell::maybe(covered.longest_gap_ms.map(Cell::duration)),
+            Cell::duration(longest_without_a_point(covered, coverage, captured_at)),
         ]);
     }
     table

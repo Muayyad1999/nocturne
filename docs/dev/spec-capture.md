@@ -133,7 +133,7 @@ A snippet is still `{id, name, text, profile?, tags}`. What is new:
 | Method | Params → Result |
 |---|---|
 | `terminal.snippets.render` | `{id, values: {name: String}}` → `{text, lines, sha256, variables}` — strict: a missing value without a default, or a value for a variable the snippet does not have, is `invalid`; a value containing a line break or a control character is refused, so a value cannot smuggle in a second command |
-| `terminal.snippets.send` | `{id, values, session_ids: [..], expect_sha256}` → `{sent: [{session_id, lines}], failed: [{session_id, code, message}]}` — renders again on the server, refuses when the hash is not the one the person confirmed, types the text into those sessions, and audits the snippet's name, the sessions, the devices, the line count and the hash — never the text and never the values. That audit entry is the record of what was sent where |
+| `terminal.snippets.send` | `{id, values, session_ids: [..], expect_sha256}` → `{sent: [{session_id, lines}], failed: [{session_id, code, message}]}` — renders again on the server, refuses when the hash is not the one the person confirmed, types the text into those sessions, and audits the snippet's name, the sessions, the devices, the line count and the hash of the snippet as saved (placeholders, no values) — never the text, never the values, and no hash of the text as typed. That audit entry is the record of what was sent where |
 | `terminal.snippets.export` | → `{format: "nocturne.snippets/1", snippets: [..]}` |
 | `terminal.snippets.import` | `{document, on_conflict: skip \| replace \| rename, dry_run?}` → `{created, replaced, skipped, renamed, problems: [..], applied, dry_run}` — the whole document or none of it |
 

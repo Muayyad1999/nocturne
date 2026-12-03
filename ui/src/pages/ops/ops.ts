@@ -49,6 +49,7 @@ import type {
   IncidentsSuggestResult,
   JobRef,
   Ref,
+  SavedReport,
   SuggestedConfigChange,
   TimelineEntry,
   TimelineKind,
@@ -833,6 +834,32 @@ export function reportCoverage(report: GeneratedReport): string[] {
     lines.push(`${plural(report.rows, 'row')} of data.`);
   }
   return lines;
+}
+
+/** The extension the engine gives each format (`render.rs`, `Format::extension`). */
+const EXTENSION: Readonly<Record<string, string>> = {
+  markdown: 'md',
+  html: 'html',
+  csv: 'csv',
+  json: 'json',
+};
+
+/**
+ * What a kept report is saved as. The engine names a report it generates
+ * (`inventory-20261123-0805.md`) but not one it kept, so the name is made the
+ * same way here — from the kept report's own format and the time it was
+ * generated, never from the format the toolbar happens to show, which can be
+ * another one by then and would save HTML as `.csv`. A format this version
+ * does not know is saved as text rather than under an extension that lies.
+ */
+export function keptReportFilename(report: Pick<SavedReport, 'kind' | 'format' | 'generated_at'>): string {
+  const at = new Date(report.generated_at);
+  const two = (value: number) => String(value).padStart(2, '0');
+  const stamp = Number.isNaN(at.getTime())
+    ? String(report.generated_at)
+    : `${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}`;
+  const kind = report.kind.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '') || 'report';
+  return `${kind}-${stamp}.${EXTENSION[report.format] ?? 'txt'}`;
 }
 
 // ----------------------------------------------------------------------- audit

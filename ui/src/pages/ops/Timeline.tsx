@@ -49,7 +49,7 @@ import { Tooltip } from '@/design/Tooltip';
 import { formatCount, formatDuration, plural } from '@/lib/format';
 import { formatDate, formatTime, formatTimestamp } from '@/lib/time';
 import { UnavailableNote } from './Unavailable';
-import { attachedEvidenceId, isTombstone } from './evidenceReading';
+import { attachedEvidenceId, isTombstone, visibleText } from './evidenceReading';
 import {
   ENTRY_TONE,
   ENTRY_WORD,
@@ -282,12 +282,16 @@ function EntryRow({
       <div className={styles.body}>
         <p className={styles.text}>
           {tombstone && <Icon icon={FileX2} size={13} className={styles.tombstoneIcon} />}
+          {/* Every entry is a record from somewhere — a title typed into a
+              session, an alert, an evidence item — and shown as the engine's
+              documents show it: a direction override in it reads as one,
+              rather than turning the line around. */}
           {to ? (
             <Link to={to} className={styles.textLink}>
-              {entry.text}
+              {visibleText(entry.text)}
             </Link>
           ) : (
-            entry.text
+            visibleText(entry.text)
           )}
         </p>
         <p className={styles.meta}>
@@ -389,10 +393,10 @@ function SuggestionRow({
         <p className={styles.text}>
           {suggestion.to ? (
             <Link to={suggestion.to} className={styles.textLink}>
-              {suggestion.text}
+              {visibleText(suggestion.text)}
             </Link>
           ) : (
-            suggestion.text
+            visibleText(suggestion.text)
           )}
           {suggestion.lab && <LabPill />}
         </p>

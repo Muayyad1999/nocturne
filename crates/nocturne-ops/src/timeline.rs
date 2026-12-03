@@ -425,6 +425,32 @@ fn audit_kind(action: &str) -> EntryKind {
 /// How many audit entries one device may contribute to one timeline.
 const AUDIT_PER_DEVICE: u32 = 200;
 
+/// Where an audit entry came from, as its timeline entry records it.
+fn audit_evidence(entry: &LogEntry) -> String {
+    format!("audit entry {} (`{}`)", entry.id, entry.source)
+}
+
+/// The action of the audit entry a timeline entry was read from, read back
+/// out of what [`audit_evidence`] wrote; `None` for any other entry.
+fn audit_action(entry: &Entry) -> Option<&str> {
+    if !entry.id.starts_with("audit:") || entry.source.from != "store.logs" {
+        return None;
+    }
+    let (_, action) = entry
+        .source
+        .evidence
+        .strip_prefix("audit entry ")?
+        .split_once(" (`")?;
+    action.strip_suffix("`)")
+}
+
+/// Whether a timeline entry is a line of the ISP ledger's audit trail.
+/// Versions before this one gathered them like any other entry filed under
+/// one of the incident's devices, and stored them on its timeline.
+pub fn from_ledger(entry: &Entry) -> bool {
+    audit_action(entry).is_some_and(crate::audit::is_ledger)
+}
+
 /// Whether an audit entry is this incident's own paperwork.
 fn about_this_incident(entry: &LogEntry, incident_id: &str) -> bool {
     entry
@@ -450,14 +476,15 @@ fn audit_entry(entry: &LogEntry, devices: &Devices, now: i64) -> Entry {
         reference: crate::audit::refs_of(entry).into_iter().next(),
         // `App::audit` records no actor, so there is nobody to name here.
         author: String::new(),
-        source: Provenance::read(
-            "store.logs",
-            format!("audit entry {} (`{}`)", entry.id, entry.source),
-            now,
-        ),
+        source: Provenance::read("store.logs", audit_evidence(entry), now),
     }
 }
 
+/// The audit entries filed under the incident's devices in its window. The
+/// ISP ledger's are not among them: a customer's account and its invoices
+/// are not part of a network incident's history, and what the ledger wrote
+/// before it named customers by id carries their names and the reasons
+/// somebody typed.
 fn audit_of(app: &App, incident: &Incident, devices: &Devices, now: i64, out: &mut Gathered) {
     let window = incident.window(now);
     for device_id in &incident.device_ids {
@@ -466,16 +493,14 @@ fn audit_of(app: &App, incident: &Incident, devices: &Devices, now: i64, out: &m
             device_id: Some(device_id.clone()),
             since: Some(window.since),
             until: Some(window.until),
-            limit: Some(AUDIT_PER_DEVICE + 1),
             ..LogQuery::default()
         };
-        match app.store().log_query(&query) {
-            Ok(entries) => {
-                let cut = entries.len() as u32 > AUDIT_PER_DEVICE;
+        match crate::audit::network_entries(app.store(), &query, AUDIT_PER_DEVICE) {
+            Ok((entries, cut)) => {
+                let kept = entries.len();
                 out.entries.extend(
                     entries
                         .iter()
-                        .take(AUDIT_PER_DEVICE as usize)
                         // This incident's own audit entries say the same
                         // things as its `status` entries, from one step
                         // further away. Another incident's belong here.
@@ -487,10 +512,17 @@ fn audit_of(app: &App, incident: &Incident, devices: &Devices, now: i64, out: &m
                         id: format!("gap:audit:{device_id}"),
                         ts: now,
                         kind: EntryKind::Gap,
-                        text: format!(
-                            "More than {AUDIT_PER_DEVICE} audit entries were recorded against {} in this window; only the newest {AUDIT_PER_DEVICE} are on the timeline.",
-                            devices.name(device_id)
-                        ),
+                        text: if kept as u32 == AUDIT_PER_DEVICE {
+                            format!(
+                                "More than {AUDIT_PER_DEVICE} audit entries were recorded against {} in this window; only the newest {AUDIT_PER_DEVICE} are on the timeline.",
+                                devices.name(device_id)
+                            )
+                        } else {
+                            format!(
+                                "The audit trail of {} in this window is longer than one read goes through; only the newest {kept} of its entries are on the timeline.",
+                                devices.name(device_id)
+                            )
+                        },
                         reference: None,
                         author: String::new(),
                         source: Provenance::read(
@@ -807,5 +839,41 @@ mod tests {
             ..entry
         };
         assert_eq!(audit_entry(&bare, &devices(), 8_000).reference, None);
+    }
+
+    #[test]
+    fn a_line_of_the_ledger_on_a_timeline_is_known_by_the_record_it_was_read_from() {
+        let read = |action: &str| {
+            audit_entry(
+                &LogEntry {
+                    id: 6,
+                    ts: 3_000,
+                    stream: "audit".into(),
+                    device_id: Some("d1".into()),
+                    severity: Some(6),
+                    source: action.into(),
+                    message: "Set Jane Doe from active to suspended".into(),
+                    body: None,
+                },
+                &devices(),
+                8_000,
+            )
+        };
+        assert!(from_ledger(&read("isp.customer.state")));
+        assert!(from_ledger(&read("isp.invoice.void")));
+        assert!(!from_ledger(&read("changes.apply")));
+        assert!(!from_ledger(&read("ispy.thing")), "a prefix, dot included");
+        // The same words typed by a person are a note, not a line of the trail.
+        let typed = note_entry(
+            "n1",
+            "audit entry 6 (`isp.customer.state`)",
+            "mo",
+            3_000,
+            8_000,
+        );
+        assert!(!from_ledger(&typed));
+        let mut disguised = read("isp.customer.state");
+        disguised.source.from = "operator".into();
+        assert!(!from_ledger(&disguised));
     }
 }

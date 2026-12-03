@@ -50,7 +50,105 @@ fn record(incident: &Incident) -> AppResult<Record> {
 }
 
 pub(crate) fn parse(body: &str) -> AppResult<Incident> {
-    serde_json::from_str(body).map_err(AppError::from)
+    let mut incident: Incident = serde_json::from_str(body)?;
+    forget_ledger(&mut incident);
+    Ok(incident)
+}
+
+/// Take off the timeline the lines of the ISP ledger's audit trail that a
+/// version before this one gathered onto it; returns how many there were.
+///
+/// Every read of a stored incident goes through [`parse`], so nothing shown
+/// or made from one holds such a line — `incidents.get`, the review, the
+/// assistant's reading of an incident — and the next write stores the
+/// incident without them. The search text of an incident nobody writes again
+/// is put right by [`forget_ledger_entries`] when the feature starts.
+fn forget_ledger(incident: &mut Incident) -> usize {
+    let before = incident.timeline.len();
+    incident
+        .timeline
+        .retain(|entry| !timeline::from_ledger(entry));
+    before - incident.timeline.len()
+}
+
+/// What [`forget_ledger_entries`] did.
+#[derive(Debug, Default)]
+pub struct Forgotten {
+    /// The incidents it rewrote, as a list shows them now.
+    pub incidents: Vec<IncidentHead>,
+    /// The timeline entries it took off, over all of them.
+    pub entries: usize,
+}
+
+/// Rewrite every stored incident whose timeline holds a line of the ISP
+/// ledger's audit trail, without it. Its head (the entry count) and its
+/// search text go with it: a search for a customer's name must not find the
+/// incident a line about that customer was once gathered onto.
+pub fn forget_ledger_entries(store: &nocturne_app::store::Store) -> AppResult<Forgotten> {
+    records::transaction(store, |tx| {
+        let mut forgotten = Forgotten::default();
+        // Every such line names its action in its evidence (`audit entry 6
+        // (`isp.customer.state`)`), which is in the stored body as written:
+        // the incidents to look at are found in SQL, not by parsing them all.
+        let marker = format!("(`{}", crate::audit::LEDGER);
+        for id in tx.holding(Kind::Incident, &marker)? {
+            let Some(body) = tx.body(Kind::Incident, &id)? else {
+                continue;
+            };
+            let mut incident: Incident = serde_json::from_str(&body)?;
+            let removed = forget_ledger(&mut incident);
+            if removed == 0 {
+                continue;
+            }
+            // Nobody edited it, so `updated_at` stays what it was.
+            tx.put(Kind::Incident, &record(&incident)?)?;
+            forgotten.entries += removed;
+            forgotten.incidents.push(incident.head());
+        }
+        Ok(forgotten)
+    })
+}
+
+/// [`forget_ledger_entries`] at start, announced and recorded. A failure is
+/// logged and does not stop the application: every read leaves the lines
+/// out regardless, and only the search text of an untouched incident would
+/// still hold them.
+pub fn forget_ledger_entries_at_start(app: &App) {
+    match forget_ledger_entries(app.store()) {
+        Ok(forgotten) if forgotten.incidents.is_empty() => {}
+        Ok(forgotten) => {
+            for head in &forgotten.incidents {
+                app.publish("incidents.changed", head);
+            }
+            let ids: Vec<&str> = forgotten
+                .incidents
+                .iter()
+                .map(|head| head.id.as_str())
+                .collect();
+            app.audit(
+                "incidents.forget_ledger",
+                None,
+                format!(
+                    "Took {} of the ISP ledger's audit trail off the timeline of {}: a customer's account is not part of a network incident's history",
+                    if forgotten.entries == 1 {
+                        "1 line".to_string()
+                    } else {
+                        format!("{} lines", forgotten.entries)
+                    },
+                    if ids.len() == 1 {
+                        "1 incident".to_string()
+                    } else {
+                        format!("{} incidents", ids.len())
+                    }
+                ),
+                json!({"incident_ids": ids, "entries": forgotten.entries}),
+            );
+        }
+        Err(err) => tracing::warn!(
+            error = %err.message,
+            "the ISP ledger's lines could not be taken off the stored incidents; reads leave them out regardless"
+        ),
+    }
 }
 
 pub fn load(app: &App, id: &str) -> AppResult<Incident> {

@@ -95,13 +95,20 @@ pub(crate) struct Rendered {
 }
 
 impl Rendered {
-    /// SHA-256 of the text, in hex: what a person confirmed, pinned.
+    /// SHA-256 of the text, in hex: what a person confirmed, pinned. The
+    /// values are in it, so it goes back to the person who typed them and
+    /// is never stored: a guess at a password can be tested against it.
     pub fn sha256(&self) -> String {
-        sha2::Sha256::digest(self.text.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        sha256_hex(&self.text)
     }
+}
+
+/// SHA-256 of `text` as UTF-8, in lower-case hex.
+pub(crate) fn sha256_hex(text: &str) -> String {
+    sha2::Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Every line ending as one `\n`: CRLF, a bare carriage return and LF.
