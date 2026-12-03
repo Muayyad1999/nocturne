@@ -13,6 +13,7 @@ mod config_qos;
 mod config_sub;
 mod exec;
 mod help;
+mod radio;
 pub(crate) mod runcfg;
 pub(crate) mod show;
 
@@ -36,6 +37,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) out: String,
     pub(crate) error: bool,
     pub(crate) touched: bool,
+    /// The change was stored the moment it was made (a lab radio setting):
+    /// the running configuration is no more unsaved than it was.
+    pub(crate) stored: bool,
     pub(crate) next: Next,
     /// The command is not valid here after all: report it as invalid input.
     pub(crate) invalid: bool,
@@ -155,7 +159,7 @@ const KINDS: [GrammarKind; 14] = [
     GrammarKind::PolicyMap,
     GrammarKind::PolicyClass,
 ];
-const ROLES: [Role; 3] = [Role::Router, Role::L2Switch, Role::L3Switch];
+const ROLES: [Role; 4] = [Role::Router, Role::L2Switch, Role::L3Switch, Role::Radio];
 
 fn build(kind: GrammarKind, role: Role) -> Grammar<Handler> {
     let table = match kind {
@@ -623,11 +627,12 @@ impl IosShell {
             out: String::new(),
             error: false,
             touched: false,
+            stored: false,
             next: Next::Prompt,
             invalid: false,
         };
         run(&mut cx, args);
-        let (invalid, touched) = (cx.invalid, cx.touched);
+        let (invalid, touched, stored) = (cx.invalid, cx.touched, cx.stored);
         let reply = Reply {
             out: cx.out,
             error: cx.error,
@@ -636,7 +641,7 @@ impl IosShell {
         };
         if touched {
             node.last_config_change = Some(fx.now);
-            node.unsaved = true;
+            node.unsaved |= !stored;
         }
         if invalid {
             return Reply {

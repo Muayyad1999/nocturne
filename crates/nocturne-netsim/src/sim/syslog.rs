@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use crate::api::LabEvent;
+use crate::catalog::Role;
 use crate::device::config::Timestamps;
 use crate::sim::fx::Fx;
 use crate::sim::node::Node;
@@ -46,8 +47,9 @@ impl Node {
             Timestamps::Off => String::new(),
             Timestamps::Uptime => format!("{}: ", age_compact(self.uptime(now))),
             Timestamps::Datetime { msec } => {
-                // The asterisk marks a clock that was never set.
-                let star = if self.clock_offset_ms.is_none() {
+                // The asterisk marks a clock that was never set; the lab
+                // radio's clock is the lab's, which always is.
+                let star = if self.clock_offset_ms.is_none() && self.role() != Role::Radio {
                     "*"
                 } else {
                     ""

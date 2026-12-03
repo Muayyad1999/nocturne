@@ -59,6 +59,7 @@ pub(crate) fn version(node: &Node, now: SimTime) -> String {
         (IfKind::FastEthernet, "FastEthernet"),
         (IfKind::GigabitEthernet, "Gigabit Ethernet"),
         (IfKind::TenGigabitEthernet, "Ten Gigabit Ethernet"),
+        (IfKind::Dot11Radio, "802.11 Radio"),
     ] {
         match count(kind) {
             0 => {}
@@ -102,6 +103,20 @@ pub(crate) fn inventory(node: &Node) -> String {
 }
 
 pub(crate) fn clock(node: &Node, now: SimTime) -> String {
+    if node.model.role == Role::Radio {
+        // The lab radio's own form, not IOS's and not ISO: `02:33:00 UTC Mon Jan 1 2024`.
+        let t = DateTime::from_unix_ms(node.clock_ms(now));
+        return format!(
+            "{:02}:{:02}:{:02} UTC {} {} {} {}\n",
+            t.hour,
+            t.min,
+            t.sec,
+            t.weekday_name(),
+            t.month_name(),
+            t.day,
+            t.year
+        );
+    }
     let (zone, offset_ms) = match &node.cfg.clock_timezone {
         Some(tz) => (
             tz.name.clone(),

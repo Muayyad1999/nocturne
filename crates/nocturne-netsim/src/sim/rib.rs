@@ -122,7 +122,7 @@ impl Node {
         match self.role() {
             Role::Router | Role::Cloud => self.cfg.ip_routing,
             Role::L3Switch => self.cfg.ip_routing,
-            Role::L2Switch | Role::Host | Role::Bridge => false,
+            Role::L2Switch | Role::Host | Role::Bridge | Role::Radio => false,
         }
     }
 

@@ -34,7 +34,9 @@ pub(crate) fn apply_startup(world: &mut World, id: NodeId) {
     world.with_node(id, |node, fx| {
         if let Some(text) = node.startup.clone() {
             let mut shell = IosShell::automation(Mode::Config);
+            node.booting = true;
             node.boot_errors = apply_lines(&mut shell, node, fx, &text);
+            node.booting = false;
         } else {
             node.boot_errors.clear();
         }

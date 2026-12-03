@@ -116,6 +116,27 @@ fn rate_at(spec: &FlowSpec, elapsed: SimTime) -> f64 {
     }
 }
 
+/// The radio cable each lab radio port carries, where it carries exactly
+/// one. A radio port has no single cable of its own; a root with several
+/// stations is left out, because how their traffic shares the air is not
+/// modelled.
+fn air_ports(world: &World) -> BTreeMap<(NodeId, IfId), LinkId> {
+    let mut carried: BTreeMap<(NodeId, IfId), Vec<LinkId>> = BTreeMap::new();
+    for (id, link) in &world.links {
+        if link.is_radio() && link.up {
+            carried.entry(link.a).or_default().push(*id);
+            carried.entry(link.b).or_default().push(*id);
+        }
+    }
+    carried
+        .into_iter()
+        .filter_map(|(port, links)| match links.as_slice() {
+            [one] => Some((port, *one)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Credit `amount` to a counter, carrying the fractional part over.
 fn credit(carry: &mut f64, amount: f64) -> u64 {
     let total = *carry + amount;
@@ -308,6 +329,8 @@ pub(crate) fn tick(world: &mut World) {
         });
     }
 
+    let air = air_ports(world);
+
     // Lay each flow out as a chain of stages, and sort it into the classes of
     // the policies it meets. Marking by `set dscp` travels with the traffic.
     let mut plans: BTreeMap<Point, Option<qos::Level>> = BTreeMap::new();
@@ -342,6 +365,7 @@ pub(crate) fn tick(world: &mut World) {
                 let loss = if output {
                     node.and_then(|n| n.ifs.get(&port))
                         .and_then(|state| state.link)
+                        .or_else(|| air.get(&(node_id, port)).copied())
                         .and_then(|link| world.links.get(&link))
                         .map_or(0.0, |link| f64::from(link.loss_percent) / 100.0)
                 } else {
@@ -506,7 +530,9 @@ pub(crate) fn tick(world: &mut World) {
                     state.counters.out_pkts += credit(&mut carry[3], octets / AVERAGE_PACKET_BYTES);
                     if_rates.entry((stage.node, stage.port)).or_default().1 += sent;
                     let full = state.full_duplex;
-                    let link_id = state.link;
+                    let link_id = state
+                        .link
+                        .or_else(|| air.get(&(stage.node, stage.port)).copied());
                     if let Some(link_id) = link_id
                         && let Some(link) = world.links.get(&link_id)
                     {
@@ -560,7 +586,9 @@ pub(crate) fn tick(world: &mut World) {
                     };
                     state.counters.in_octets += (arriving * dt / 8.0) as u64;
                     state.counters.in_pkts += (arriving * dt / 8.0 / AVERAGE_PACKET_BYTES) as u64;
-                    if let Some(link_id) = state.link
+                    if let Some(link_id) = state
+                        .link
+                        .or_else(|| air.get(&(stage.node, stage.port)).copied())
                         && let Some(link) = world.links.get(&link_id)
                     {
                         let entry = link_rates.entry(link_id).or_default();

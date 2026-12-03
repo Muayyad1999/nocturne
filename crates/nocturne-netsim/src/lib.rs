@@ -17,6 +17,6 @@ mod util;
 mod views;
 
 pub use api::*;
-pub use catalog::catalog;
+pub use catalog::{catalog, radio_catalog};
 pub use demo::{demo_campus, examples};
 pub use lab::Lab;

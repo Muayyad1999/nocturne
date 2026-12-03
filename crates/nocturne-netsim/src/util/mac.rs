@@ -27,6 +27,15 @@ impl Mac {
         )
     }
 
+    /// `02:4e:43:00:01:02`, the form the lab radio prints.
+    pub(crate) fn colon(self) -> String {
+        let b = self.0;
+        format!(
+            "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+            b[0], b[1], b[2], b[3], b[4], b[5]
+        )
+    }
+
     /// `00-50-79-66-68-01`, the form used by the host shell.
     pub(crate) fn dashed(self) -> String {
         let b = self.0;

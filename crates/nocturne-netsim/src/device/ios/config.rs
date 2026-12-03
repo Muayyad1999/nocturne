@@ -287,6 +287,43 @@ pub(crate) fn table(role: Role) -> Table {
         c("end", "Exit from configure mode", end),
         c("exit", "Exit from configure mode", end),
     ];
+    if role == Role::Radio {
+        // A bridge managed on BVI1: who it is, who may log in, where it logs
+        // and what it says over SNMP, its default gateway, and its radio.
+        const RADIO_CONFIG: [&str; 28] = [
+            "hostname",
+            "enable secret",
+            "enable password",
+            "service password-encryption",
+            "service timestamps",
+            "version",
+            "boot-start-marker",
+            "boot-end-marker",
+            "ip domain-lookup",
+            "ip domain lookup",
+            "ip domain-name",
+            "ip domain name",
+            "ip name-server",
+            "username",
+            "banner",
+            "line ",
+            "crypto key",
+            "ip ssh version",
+            "ip default-gateway",
+            "logging",
+            "ntp server",
+            "snmp-server",
+            "cdp run",
+            "lldp run",
+            "aaa",
+            "interface <if>",
+            "end",
+            "exit",
+        ];
+        t.retain(|cmd| RADIO_CONFIG.iter().any(|p| cmd.pattern.starts_with(p)));
+        t.extend(crate::device::ios::radio::config_table());
+        return t;
+    }
     t.extend(crate::device::ios::config_qos::global_table());
     if role != Role::L2Switch {
         t.extend(vec![

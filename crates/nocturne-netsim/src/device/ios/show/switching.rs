@@ -115,6 +115,8 @@ pub(crate) fn mac_table(node: &Node, now: SimTime, a: &Args) -> String {
     out.push_str("Vlan    Mac Address       Type        Ports\n----    -----------       --------    -----\n");
     let mut count = 0;
     for (vlan, mac, entry) in node.macs.rows(now) {
+        // A transparent bridge keys untagged frames as 0; they are VLAN 1's.
+        let vlan = if vlan == 0 { 1 } else { vlan };
         let keep = only_vlan.is_none_or(|v| v == vlan)
             && only_port.is_none_or(|p| p == entry.port)
             && only_mac.is_none_or(|m| m == mac)

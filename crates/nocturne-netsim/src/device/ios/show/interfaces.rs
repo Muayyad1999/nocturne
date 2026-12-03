@@ -19,6 +19,7 @@ pub(crate) fn hardware(id: IfId) -> &'static str {
         IfKind::GigabitEthernet => "Gigabit Ethernet",
         IfKind::TenGigabitEthernet => "Ten Gigabit Ethernet",
         IfKind::Dot11Radio => "802.11 Radio",
+        IfKind::Bvi => "BVI",
         IfKind::Vlan => "EtherSVI",
     }
 }

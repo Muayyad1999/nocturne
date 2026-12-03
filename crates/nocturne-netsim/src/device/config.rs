@@ -1030,6 +1030,8 @@ pub(crate) struct DeviceConfig {
     pub(crate) ssh_version: Option<u8>,
     /// Accepted-and-stored global lines, verbatim, by position in the output.
     pub(crate) stored: Vec<(Slot, String)>,
+    /// The lab radio's settings, by radio port.
+    pub(crate) radios: BTreeMap<IfId, crate::device::radio::RadioSettings>,
 }
 
 impl DeviceConfig {
@@ -1044,9 +1046,16 @@ impl DeviceConfig {
                 Role::L2Switch | Role::L3Switch => {
                     cfg.l2 = Some(Switchport::new(SwMode::DynamicAuto))
                 }
-                Role::Host | Role::Cloud | Role::Bridge => {}
+                Role::Host | Role::Cloud | Role::Bridge | Role::Radio => {}
             }
             interfaces.insert(*port, cfg);
+        }
+        let mut radios = BTreeMap::new();
+        if model.role == Role::Radio {
+            interfaces.insert(IfId::bvi(1), IfConfig::new());
+            for port in model.ports.iter().filter(|p| p.kind == IfKind::Dot11Radio) {
+                radios.insert(*port, crate::device::radio::RadioSettings::factory());
+            }
         }
         let mut vlans = BTreeMap::new();
         if model.is_switch() {
@@ -1110,6 +1119,7 @@ impl DeviceConfig {
             lldp_run: false,
             ssh_version: None,
             stored: Vec::new(),
+            radios,
         }
     }
 
@@ -1272,9 +1282,12 @@ impl DeviceConfig {
 /// Can a logical interface of this kind be created on demand on this model?
 pub(crate) fn can_create(model: &Model, id: IfId) -> bool {
     match (id.kind, id.is_sub()) {
-        (IfKind::Loopback, false) => model.is_network_os(),
+        (IfKind::Loopback, false) => model.is_network_os() && model.role != Role::Radio,
         (IfKind::Vlan, false) => model.is_switch() && (1..=4094).contains(&id.number()),
         (IfKind::PortChannel, false) => model.is_switch() && (1..=48).contains(&id.number()),
+        // The lab radio's one bridge: `no interface BVI1` must not leave it
+        // with no way to be managed again short of a reload.
+        (IfKind::Bvi, false) => model.role == Role::Radio && id.number() == 1,
         (_, true) => {
             id.kind.is_physical()
                 && model.ports.contains(&id.parent())

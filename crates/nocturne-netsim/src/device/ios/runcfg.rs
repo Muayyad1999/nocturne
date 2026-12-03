@@ -375,6 +375,13 @@ pub(crate) fn render(node: &Node) -> String {
     if !cfg.policy_maps.is_empty() {
         line("!");
     }
+    // A lab radio: one line per radio, every property (`device/radio.rs`).
+    for (port, settings) in &cfg.radios {
+        line(&settings.export(*port));
+    }
+    if !cfg.radios.is_empty() {
+        line("!");
+    }
     for (id, iface) in &cfg.interfaces {
         line(&format!("interface {}", id.name()));
         for text in interface_lines(node, *id, iface) {
@@ -724,7 +731,9 @@ pub(crate) fn interface_lines(node: &Node, id: IfId, cfg: &IfConfig) -> Vec<Stri
             if native { " native" } else { "" }
         ));
     }
-    if cfg.l2.is_none() && cfg.channel_group.is_none() {
+    // A radio bridge's ports carry no address of their own: BVI1 does.
+    let addressable = role != Role::Radio || id.kind == IfKind::Bvi;
+    if cfg.l2.is_none() && cfg.channel_group.is_none() && addressable {
         for addr in &cfg.secondary {
             out.push(format!("ip address {} {} secondary", addr.ip, addr.mask()));
         }

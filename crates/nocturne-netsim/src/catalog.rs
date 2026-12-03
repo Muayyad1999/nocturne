@@ -20,6 +20,10 @@ pub(crate) enum Role {
     Cloud,
     /// Transparent bridge without spanning tree or CLI (access point).
     Bridge,
+    /// The lab radio: a transparent bridge of its wired port and its radio,
+    /// managed on `BVI1`, with an IOS-style command line and radio settings
+    /// that take effect and are stored the moment they are accepted.
+    Radio,
 }
 
 #[derive(Debug)]
@@ -47,7 +51,10 @@ impl Model {
 
     /// Runs the IOS-style network operating system.
     pub(crate) fn is_network_os(&self) -> bool {
-        matches!(self.role, Role::Router | Role::L2Switch | Role::L3Switch)
+        matches!(
+            self.role,
+            Role::Router | Role::L2Switch | Role::L3Switch | Role::Radio
+        )
     }
 }
 
@@ -166,6 +173,26 @@ fn build() -> Vec<Model> {
             version: "",
             capabilities: "T",
         },
+        // An access point to the lab and an IOS-style device to the inventory,
+        // so that code matching every kind of node needs no new arm for it.
+        Model {
+            id: "radio-bridge",
+            kind: NodeKind::AccessPoint,
+            role: Role::Radio,
+            label: "Radio bridge",
+            description: "Point-to-point radio bridge: its wired port and its radio bridged, managed on BVI1. \
+                          Radio settings are exec lines (`radio Dot11Radio0 set ...`) that take effect and are \
+                          stored at once.",
+            ports: vec![
+                IfId::new(GigabitEthernet, &[0]),
+                IfId::new(Dot11Radio, &[0]),
+            ],
+            cli: CliKind::Ios,
+            platform: "NV-RADIO-BRIDGE",
+            image: "NVOS-RADIO-K9",
+            version: "1.4(2)R",
+            capabilities: "T",
+        },
         host(
             "pc",
             NodeKind::Pc,
@@ -239,18 +266,38 @@ pub(crate) fn model(id: &str) -> Option<&'static Model> {
     models().iter().find(|m| m.id == id)
 }
 
-/// Every model a lab can contain, in palette order.
+fn info(m: &Model) -> ModelInfo {
+    ModelInfo {
+        id: m.id.to_string(),
+        kind: m.kind,
+        label: m.label.to_string(),
+        description: m.description.to_string(),
+        interfaces: m.ports.iter().map(|p| p.name()).collect(),
+        cli: m.cli,
+    }
+}
+
+/// Every model a lab can contain, in palette order, except the lab radio.
+///
+/// The lab's palette, the model chooser of a twin and its mapping of nodes to
+/// inventory devices read this list. The chooser breaks ties toward the model
+/// with the fewest ports, so a two-port radio here would become the twin of
+/// any device whose ports match nothing: the radio is offered by
+/// [`radio_catalog`] instead. A lab file that names it builds it all the same.
 pub fn catalog() -> Vec<ModelInfo> {
     models()
         .iter()
-        .map(|m| ModelInfo {
-            id: m.id.to_string(),
-            kind: m.kind,
-            label: m.label.to_string(),
-            description: m.description.to_string(),
-            interfaces: m.ports.iter().map(|p| p.name()).collect(),
-            cli: m.cli,
-        })
+        .filter(|m| m.role != Role::Radio)
+        .map(info)
+        .collect()
+}
+
+/// The lab radio's models, which [`catalog`] leaves out.
+pub fn radio_catalog() -> Vec<ModelInfo> {
+    models()
+        .iter()
+        .filter(|m| m.role == Role::Radio)
+        .map(info)
         .collect()
 }
 
@@ -299,5 +346,23 @@ mod tests {
         assert_eq!(get("printer").cli, CliKind::None);
         assert_eq!(get("firewall").kind, NodeKind::Firewall);
         assert_eq!(get("pc").cli, CliKind::Host);
+    }
+
+    #[test]
+    fn the_lab_radio_is_offered_on_its_own_and_never_by_the_catalog() {
+        assert!(
+            catalog().iter().all(|m| m.id != "radio-bridge"),
+            "the twin chooser and the palette read catalog()"
+        );
+        let radios = radio_catalog();
+        assert_eq!(radios.len(), 1);
+        let radio = &radios[0];
+        assert_eq!(
+            (radio.id.as_str(), radio.kind, radio.cli),
+            ("radio-bridge", NodeKind::AccessPoint, CliKind::Ios)
+        );
+        assert_eq!(radio.interfaces, ["GigabitEthernet0", "Dot11Radio0"]);
+        // A lab file that names it still builds it.
+        assert!(model("radio-bridge").is_some());
     }
 }

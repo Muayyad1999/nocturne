@@ -6,8 +6,8 @@ use std::net::Ipv4Addr;
 use crate::api::{
     CableKind, CliKind, ConfigLineResult, ConfigOutcome, ConsoleId, Endpoint, Fault, FaultId,
     FlowId, FlowSpec, FlowState, HostConfig, LabError, LabEvent, LabSnapshot, LabSpec, LinkId,
-    LinkSpec, NodeId, NodeMetrics, NodeSpec, NodeTables, NoteSpec, PduKind, ProbeResult, SimTime,
-    TraceId,
+    LinkSpec, NodeId, NodeMetrics, NodeOptions, NodeSpec, NodeTables, NoteSpec, PduKind,
+    ProbeResult, SimTime, TraceId,
 };
 use crate::device::cli::{Console, Next, Reply, Shell, Tag};
 use crate::device::config::Vlan;
@@ -125,6 +125,7 @@ impl Lab {
                 n.host = Some(host.clone());
             }
             n.powered = node.powered;
+            n.options = node.options.clone();
             if node.powered {
                 lab.world.boot(id);
             }
@@ -184,6 +185,7 @@ impl Lab {
                     .filter(|_| n.model.is_switch())
                     .map(vlan_dat_text),
                 rsa_key_bits: n.rsa_bits,
+                options: n.options.clone(),
             })
             .collect();
         let mut links: Vec<(LinkId, LinkSpec)> = self
@@ -348,7 +350,9 @@ impl Lab {
         Ok(())
     }
 
-    /// Full names of the node's interfaces that have no cable.
+    /// Full names of the node's interfaces that have no cable. A lab radio's
+    /// radio port can take more than one radio cable; it is listed while it
+    /// has none.
     pub fn free_interfaces(&self, id: NodeId) -> Vec<String> {
         let Some(node) = self.world.nodes.get(&id) else {
             return Vec::new();
@@ -357,8 +361,29 @@ impl Lab {
             .ports
             .iter()
             .filter(|port| node.ifs.get(port).is_some_and(|s| s.link.is_none()))
+            .filter(|port| self.world.air_links(id, **port).is_empty())
             .map(|port| port.name())
             .collect()
+    }
+
+    /// How a node behaves where the real platform is not known.
+    pub fn node_options(&self, id: NodeId) -> Option<NodeOptions> {
+        self.world.nodes.get(&id).map(|n| n.options.clone())
+    }
+
+    /// Change a node's options. They take effect from the next command or
+    /// event that reads them; nothing already accepted is undone.
+    pub fn set_node_options(&mut self, id: NodeId, options: NodeOptions) -> Result<(), LabError> {
+        let node = self
+            .world
+            .nodes
+            .get_mut(&id)
+            .ok_or(LabError::UnknownNode(id))?;
+        node.options = options;
+        self.world.mark_dirty(id);
+        self.world.reconcile();
+        self.pump();
+        Ok(())
     }
 
     pub fn node_by_name(&self, name: &str) -> Option<NodeId> {

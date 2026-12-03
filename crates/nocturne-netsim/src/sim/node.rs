@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
-use crate::api::{HostConfig, LinkId, NodeId, NodeKind, SimTime};
+use crate::api::{HostConfig, LinkId, NodeId, NodeKind, NodeOptions, SimTime};
 use crate::catalog::{Model, Role};
 use crate::device::config::{DeviceConfig, L3Addr, SwMode, Vlan};
 use crate::ifname::{IfId, IfKind};
@@ -17,6 +17,7 @@ use crate::sim::nat::Nat;
 use crate::sim::neighbors::Neighbors;
 use crate::sim::ospf::Ospf;
 use crate::sim::procs::Procs;
+use crate::sim::radio::RadioRun;
 use crate::sim::rib::Rib;
 use crate::sim::rip::Rip;
 use crate::sim::stp::Stp;
@@ -191,6 +192,12 @@ pub(crate) struct Node {
     pub(crate) rsa_bits: Option<u16>,
     /// Extra CPU load from `HighCpu` faults, in percent.
     pub(crate) cpu_fault: u8,
+    /// What each radio is doing (the lab radio), by radio port.
+    pub(crate) radio_run: BTreeMap<IfId, RadioRun>,
+    /// How the simulated node behaves where the real platform is not known.
+    pub(crate) options: NodeOptions,
+    /// The startup configuration is being applied: what it sets is already stored.
+    pub(crate) booting: bool,
 }
 
 impl Node {
@@ -238,6 +245,9 @@ impl Node {
             boot_errors: Vec::new(),
             rsa_bits: None,
             cpu_fault: 0,
+            radio_run: BTreeMap::new(),
+            options: NodeOptions::default(),
+            booting: false,
         };
         for (index, port) in model.ports.iter().enumerate() {
             let mac = base_mac.offset(index as u32 + 1);
@@ -253,6 +263,9 @@ impl Node {
 
     /// "router", "switch", "host", ... for plain-English explanations.
     pub(crate) fn noun(&self) -> &'static str {
+        if self.role() == Role::Radio {
+            return "radio bridge";
+        }
         match self.model.kind {
             NodeKind::Router => "router",
             NodeKind::Switch | NodeKind::L3Switch => "switch",
@@ -276,6 +289,9 @@ impl Node {
     pub(crate) fn mac_for(&self, id: IfId) -> Mac {
         match id.kind {
             IfKind::Vlan => self.base_mac.offset(0x40),
+            // Its own address, not a port's: the one a bridge on the way
+            // learns the radio by.
+            IfKind::Bvi => self.base_mac.offset(0x48 + id.number()),
             IfKind::Loopback => Mac::ZERO,
             IfKind::PortChannel => self
                 .cfg
@@ -296,11 +312,15 @@ impl Node {
 
     /// Does this interface take part in IP (routed port, SVI, loopback, sub-interface)?
     pub(crate) fn is_l3(&self, id: IfId) -> bool {
-        self.role() != Role::Bridge
-            && self
+        match self.role() {
+            Role::Bridge => false,
+            // The radio bridge's ports are bridge ports; it is managed on BVI1.
+            Role::Radio => id.kind == IfKind::Bvi && self.cfg.iface(id).is_some(),
+            _ => self
                 .cfg
                 .iface(id)
-                .is_some_and(|cfg| cfg.l2.is_none() && cfg.channel_group.is_none())
+                .is_some_and(|cfg| cfg.l2.is_none() && cfg.channel_group.is_none()),
+        }
     }
 
     /// Primary address in effect on an interface (static, or learned by DHCP).
@@ -421,8 +441,14 @@ impl Node {
 
     /// Device clock in milliseconds since the Unix epoch.
     pub(crate) fn clock_ms(&self, now: SimTime) -> i64 {
-        let base = crate::util::clock::EPOCH_1993 * 1000
-            + (now.saturating_sub(self.boot_time) / 1000) as i64;
+        // The lab radio's clock is the lab's own time, counted from
+        // 1 January 2024: a restart does not reset it.
+        let base = if self.role() == Role::Radio {
+            crate::util::clock::EPOCH_2024 * 1000 + (now / 1000) as i64
+        } else {
+            crate::util::clock::EPOCH_1993 * 1000
+                + (now.saturating_sub(self.boot_time) / 1000) as i64
+        };
         base.saturating_add(self.clock_offset_ms.unwrap_or(0))
     }
 

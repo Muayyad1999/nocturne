@@ -25,6 +25,7 @@ pub(crate) mod port;
 pub(crate) mod probe;
 pub(crate) mod procs;
 pub(crate) mod qos;
+pub(crate) mod radio;
 pub(crate) mod reconcile;
 pub(crate) mod rib;
 pub(crate) mod rip;
@@ -65,9 +66,25 @@ pub(crate) struct Link {
     /// Flow-driven rates in bits per second, per direction.
     pub(crate) bps_ab: u64,
     pub(crate) bps_ba: u64,
+    /// A radio cable: since when its two ends have heard each other (it was
+    /// laid, or a fault on it cleared).
+    pub(crate) air_since: SimTime,
+    /// A radio cable: a fault held it down when the medium last looked.
+    pub(crate) air_blocked: bool,
 }
 
 impl Link {
+    pub(crate) fn is_radio(&self) -> bool {
+        matches!(self.cable, CableKind::Radio { .. })
+    }
+
+    pub(crate) fn path_loss_db(&self) -> f64 {
+        match self.cable {
+            CableKind::Radio { path_loss_db } => path_loss_db,
+            _ => 0.0,
+        }
+    }
+
     pub(crate) fn other_end(&self, node: NodeId, port: IfId) -> Option<(NodeId, IfId)> {
         if self.a == (node, port) {
             Some(self.b)
@@ -109,6 +126,10 @@ pub(crate) enum Event {
     FlowTick,
     Flap {
         fault: FaultId,
+    },
+    /// A radio is due to find a root at this instant.
+    Radio {
+        at: SimTime,
     },
 }
 
@@ -206,6 +227,8 @@ pub(crate) struct World {
     pub(crate) lossless: bool,
     /// Source of unique keys for CLI sessions.
     pub(crate) session_keys: u64,
+    /// Instants at which the radio medium has a wake-up queued.
+    pub(crate) radio_wakeups: BTreeSet<SimTime>,
 }
 
 impl World {
@@ -245,6 +268,7 @@ impl World {
             scratch: false,
             lossless: false,
             session_keys: 0,
+            radio_wakeups: BTreeSet::new(),
         }
     }
 
@@ -374,9 +398,27 @@ impl World {
         let Some(node) = self.nodes.get_mut(&node_id) else {
             return;
         };
+        let radio = radio::is_radio_port(node, port);
         let Some(state) = node.ifs.get_mut(&port) else {
             return;
         };
+        if radio {
+            // The air: the frame goes to every radio this one is linked with
+            // (a root's stations), or to the one station it is meant for.
+            if !state.carrier {
+                state.counters.out_discards += 1;
+                return;
+            }
+            state.counters.out_pkts += 1;
+            state.counters.out_octets += frame.wire_len();
+            state.counters.last_out = Some(now);
+            let targets = self.air_targets(node_id, port, frame.dst);
+            // The air has no duplex to mismatch: a radio sends as full duplex.
+            for link_id in targets {
+                self.send_on(link_id, node_id, port, true, frame.clone());
+            }
+            return;
+        }
         let Some(link_id) = state.link.filter(|_| state.carrier) else {
             state.counters.out_discards += 1;
             return;
@@ -385,6 +427,19 @@ impl World {
         state.counters.out_octets += frame.wire_len();
         state.counters.last_out = Some(now);
         let sender_full = state.full_duplex;
+        self.send_on(link_id, node_id, port, sender_full, frame);
+    }
+
+    /// Put a frame on one link: lost to a fault, or on its way to the far end.
+    fn send_on(
+        &mut self,
+        link_id: LinkId,
+        node_id: NodeId,
+        port: IfId,
+        sender_full: bool,
+        frame: Frame,
+    ) {
+        let now = self.now;
         let Some(link) = self.links.get(&link_id) else {
             return;
         };
@@ -491,6 +546,9 @@ impl World {
         let Some((from, _)) = link.other_end(node_id, port) else {
             return;
         };
+        if link.is_radio() {
+            self.radio_heard(node_id, port, frame.src, link_id);
+        }
         let mut fx = self.fx();
         if fx.watching(&frame) {
             let from_name = self
@@ -577,6 +635,10 @@ impl World {
             }
             Event::FlowTick => flows::tick(self),
             Event::Flap { fault } => faults::flap(self, fault),
+            Event::Radio { at } => {
+                self.radio_wakeups.remove(&at);
+                self.radio_solve();
+            }
         }
     }
 

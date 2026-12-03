@@ -25,6 +25,7 @@ fn cdp_port(name: &str) -> String {
                 IfKind::Loopback => "Loo",
                 IfKind::Vlan => "Vla",
                 IfKind::Dot11Radio => "Dot",
+                IfKind::Bvi => "BVI",
             };
             format!(
                 "{kind} {}",

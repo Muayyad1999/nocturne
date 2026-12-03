@@ -11,8 +11,13 @@ impl World {
             | Fault::PacketLoss { link, .. }
             | Fault::Flapping { link, .. }
             | Fault::DuplexMismatch { link } => {
-                if !self.links.contains_key(link) {
+                let Some(l) = self.links.get(link) else {
                     return Err(LabError::UnknownLink(*link));
+                };
+                if l.is_radio() && matches!(fault, Fault::DuplexMismatch { .. }) {
+                    return Err(LabError::Unsupported(
+                        "a radio cable has no duplex to mismatch".to_string(),
+                    ));
                 }
             }
             Fault::InterfaceErrors {

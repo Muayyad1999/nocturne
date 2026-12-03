@@ -24,7 +24,7 @@ impl Node {
         let total: u64 = match self.role() {
             Role::Router | Role::Cloud => 512 << 20,
             Role::L3Switch => 512 << 20,
-            Role::L2Switch | Role::Bridge => 256 << 20,
+            Role::L2Switch | Role::Bridge | Role::Radio => 256 << 20,
             Role::Host => 4096 << 20,
         };
         let tables = (self.rib.routes.len() + self.arp.rows(u64::MAX / 2).len()) as u64 * 2048

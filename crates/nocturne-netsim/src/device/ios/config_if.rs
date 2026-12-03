@@ -290,7 +290,34 @@ pub(crate) fn table(role: Role) -> Table {
             ));
         }
     }
+    if role == Role::Radio {
+        // Bridge ports take a description and a shutdown; the address is BVI1's.
+        const RADIO_INTERFACE: [&str; 8] = [
+            "description",
+            "shutdown",
+            "ip address ~",
+            "cdp enable",
+            "lldp transmit",
+            "lldp receive",
+            "exit",
+            "end",
+        ];
+        t.retain(|cmd| RADIO_INTERFACE.iter().any(|p| cmd.pattern.starts_with(p)));
+        for cmd in &mut t {
+            if cmd.pattern.starts_with("ip address ~") {
+                cmd.run = bvi_ip_address;
+            }
+        }
+    }
     t
+}
+
+/// The radio bridge is addressed on its BVI only; its ports are bridge ports.
+fn bvi_ip_address(cx: &mut Cx, a: &Args) {
+    if selection(cx).iter().any(|id| id.kind != IfKind::Bvi) {
+        return cx.invalid();
+    }
+    ip_address(cx, a);
 }
 
 // ------------------------------------------------------------------ helpers

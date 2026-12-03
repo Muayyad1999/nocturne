@@ -64,6 +64,11 @@ pub struct NodeSpec {
     pub powered: bool,              // default true
     pub startup_config: Option<String>,  // network devices: CLI config text
     pub host: Option<HostConfig>,        // end hosts
+    pub options: NodeOptions,            // left out of the file while all are off
+}
+#[serde(default)]
+pub struct NodeOptions {          // how the node behaves where the real platform is not known;
+    pub accepts_disallowed: bool, // read by the lab radio only (see *The lab radio*)
 }
 #[serde(default)]
 pub struct HostConfig {
@@ -77,7 +82,8 @@ pub struct HostConfig {
 }
 pub struct LinkSpec { pub a: Endpoint, pub b: Endpoint, pub cable: CableKind }
 pub struct Endpoint { pub node: String, pub interface: String }   // by node *name*
-pub enum CableKind { Auto, Copper, Fiber, Console }                // serde: lowercase
+pub enum CableKind { Auto, Copper, Fiber, Console,                 // serde: lowercase
+                     Radio { path_loss_db: f64 } }                 // {"radio": {"path_loss_db": 78.0}}
 pub struct NoteSpec { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub text: String, pub color: String }
 pub struct FlowSpec {             // background traffic that moves interface counters
     pub name: String,
@@ -101,7 +107,8 @@ pub struct ModelInfo {
     pub cli: CliKind,             // Ios | Host | None
 }
 pub enum NodeKind { Router, Switch, L3Switch, Firewall, AccessPoint, Pc, Laptop, Server, Printer, Phone, Cloud, Nms }
-pub fn catalog() -> Vec<ModelInfo>;
+pub fn catalog() -> Vec<ModelInfo>;        // every model but the lab radio
+pub fn radio_catalog() -> Vec<ModelInfo>;  // the lab radio's model, which catalog() leaves out
 
 // ---------------------------------------------------------------- the lab
 impl Lab {
@@ -118,6 +125,8 @@ impl Lab {
     pub fn rename_node(&mut self, id: NodeId, name: &str) -> Result<(), LabError>;
     pub fn move_node(&mut self, id: NodeId, x: f32, y: f32);
     pub fn set_power(&mut self, id: NodeId, on: bool);                     // off: running config lost, on: boots startup
+    pub fn node_options(&self, id: NodeId) -> Option<NodeOptions>;
+    pub fn set_node_options(&mut self, id: NodeId, options: NodeOptions) -> Result<(), LabError>;
     pub fn set_host_config(&mut self, id: NodeId, cfg: HostConfig) -> Result<(), LabError>;
     pub fn host_config(&self, id: NodeId) -> Option<HostConfig>;
     pub fn add_link(&mut self, a: NodeId, a_if: &str, b: NodeId, b_if: &str, cable: CableKind) -> Result<LinkId, LabError>;
@@ -271,6 +280,7 @@ forwards them straight to the UI as JSON.
 | `switch-l3` | L3Switch | `GigabitEthernet1/0/1`–`1/0/24`, `TenGigabitEthernet1/1/1`–`1/1/4` | `ip routing`, SVIs, `no switchport` |
 | `firewall` | Firewall | `GigabitEthernet0/0`–`0/3` | router personality (ACL/NAT focus), different icon |
 | `ap` | AccessPoint | `GigabitEthernet0` + `Dot11Radio0` | transparent bridge; no CLI |
+| `radio-bridge` | AccessPoint | `GigabitEthernet0` + `Dot11Radio0` (+ `BVI1`) | the lab radio (below); IOS-style CLI; **not in `catalog()`**, offered by `radio_catalog()` |
 | `pc`, `laptop`, `printer`, `phone` | hosts | `Ethernet0` | host shell (not printer/phone) |
 | `server` | Server | `Ethernet0` | host shell + services |
 | `cloud` | Cloud | `Ethernet0`–`Ethernet3` | "the Internet": answers for its `extra_ips`, routes between its ports |
@@ -546,6 +556,241 @@ re-marking policers, `match protocol` (NBAR), CoS/precedence, control-plane
 policing, policies on logical interfaces, the effect of NAT or tunnels on
 classification, and anything sub-second (bursts inside a tick).
 
+## The lab radio
+
+A point-to-point radio bridge, built to be the same kind of thing as the radio
+platform the radio-link feature serves first, so that passing in a lab says
+something about it (`docs/dev/spec-radio.md`, *The lab*, is the contract this
+section builds). Its scan, its radar wait, the RF environment and the air's
+sources, its revert schedule, marks, the clock step and the other node
+options come in later deliveries of that plan; what is below is all there is
+now.
+
+**The model.** `radio-bridge`: an `AccessPoint` with an IOS-style command
+line (`cli: ios`) and a role of the simulator's own, so that code matching
+every kind of node needs no new arm for it. It is **not in `catalog()`**: the
+lab's palette, the model chooser of a twin and its mapping of nodes to
+inventory devices read that list, and the chooser breaks ties toward the model
+with the fewest ports, so a two-port radio there would become the twin of any
+device whose ports match nothing. `radio_catalog()` offers it, and a lab file
+that names it builds it like any other model. New nodes are named `RB1`,
+`RB2`, ...
+
+* `GigabitEthernet0` and `Dot11Radio0` are the two ports of one transparent
+  bridge (no spanning tree, tags untouched, learning per tag, entries forgotten
+  after 300 s). The radio is managed on the bridge's own interface `BVI1`
+  (`Hardware is BVI`, its own MAC, distinct from both ports'), which takes
+  `ip address`; `ip default-gateway` gives it a default route. The bridge,
+  not a port under it, is what the radio sends its own traffic by, so its
+  ARP entries are on `BVI1` and the radios it talks across learn the BVI's
+  MAC: the one the reach walk looks for. `no interface BVI1` removes it and
+  `interface BVI1` makes it again; there is no other BVI.
+* Configuration mode has what a bridge has: hostname, enable, users, lines,
+  banners, SSH keys, logging, NTP and SNMP servers, `ip default-gateway`,
+  `cdp`/`lldp run`, and on an interface `description`, `shutdown`, `cdp`/`lldp`
+  and (on `BVI1` only) `ip address`. Nothing of switching, routing
+  protocols, NAT, DHCP, access lists or QoS; `clock set` and `clock timezone`
+  neither (its clock is the lab's).
+* Reads: `show version` (`NVOS-RADIO-K9`, version `1.4(2)R`, the uptime of the
+  last boot), `show interfaces`, `show ip interface [brief]`, `show arp`,
+  `show ip route` (its table: the connected subnet of `BVI1` and the default
+  route; it routes nothing), `show mac address-table` (untagged frames under
+  VLAN 1), `show running-config`, `show startup-config`, `show clock`, `show
+  cdp`/`lldp`, the health reads, and `show radio ...` below.
+
+**Settings.** One exec line each, at the privileged prompt; a success prints
+nothing:
+
+```
+radio <if> set role {root|non-root|off}
+radio <if> set ssid <word>                   # 1-32 of A-Z a-z 0-9 . _ -
+radio <if> set key <word>                    # 1-63 of the same
+radio <if> set channel {<MHz>|auto}          # the control frequency; stored and ignored on a non-root
+radio <if> set width {20|40|80}
+radio <if> set offset {0|10|-10|30|-30}      # centre minus control
+radio <if> set scan-list {default|<MHz>}[,{default|<MHz>}...]   # up to 64 entries; <MHz> is four or five digits
+radio <if> set country {zz|zx}
+radio <if> set regulatory {normal|test}
+radio <if> set max-stations <1-2007>
+radio <if> set tx-power <0-30>               # dBm
+```
+
+`<if>` is any spelling of the radio's interface (`Dot11Radio0`, `do0`).
+Refusals are the dialect's and change nothing: `% unknown radio` (not a radio
+of this node), `% invalid value` (not a value the property takes), and `%
+channel 5123 is not allowed in country zz` when a change of the channel, the
+width, the country or the regulatory mode would put the radio on a channel
+its country does not list at its width (any other setting is never refused
+for the channel). The node option `accepts_disallowed` makes the radio take
+such a change instead, and go `down`: the worst outcome the RouterOS manual
+describes. A width and an offset
+that make no channel (an offset other than 0 at 20 MHz, other than ±10 at 40,
+other than ±10 or ±30 at 80) are taken, and a root on them is `down` until
+they do. `default` may stand among frequencies in a scan list
+(`default,5745,5795`), as on the platform the lab radio stands for: it is
+what preparing a station whose list is `default` writes.
+
+A setting takes effect and is **stored the moment it is accepted**: there is
+no configuration mode to enter and nothing to save. The radio's line in the
+startup configuration is rewritten at once (created where there was none) and
+every other line of it is left as it was, so an unsaved hostname is still
+lost at a reload while the radio keeps its settings. `erase startup-config`
+and a reload give a factory radio: `role=off ssid=nocturne key=nocturne
+channel=auto width=20 offset=0 scan-list=default country=zz regulatory=normal
+max-stations=1 tx-power=20`. A device loads what it stored: a channel its
+country does not allow (taken while the node accepted it, or written so in a
+lab file) comes back after a restart with every other setting of the line,
+and the radio is `down` on it; booting refuses no radio line for its channel.
+
+**The export line.** `show running-config` prints one line per radio, before
+the interfaces, every property in this order, as `name=value` pairs after the
+interface:
+
+```
+radio Dot11Radio0 role=root ssid=TOWERS key=7Q2xLab channel=5745 width=40 offset=10 scan-list=default country=zz regulatory=normal max-stations=1 tx-power=23
+```
+
+No value is ever empty or holds a space, so a find-all of
+`(?P<key>[a-z-]+)=(?P<value>\S+)` takes it apart, as the lab profile's
+`line_parser` does. The line is also a configuration-mode command: a device
+boots from it, and typed in configuration mode it sets every property it
+names at once (all or nothing, refused as above; a property named twice is
+`% invalid value`). **The key is printed in the configuration (`show
+running-config`, `show startup-config`, `write terminal`) and in no other
+read, refusal or event.** A startup line the device rejects at boot is
+handed back as it was written by `Lab::startup_errors`, key and all: it is
+the lab's own configuration text.
+
+**Reads.**
+
+```
+NAME#show radio brief
+Interface    Role      State      Channel  Width
+Dot11Radio0  root      up         5745     40
+
+NAME#show radio Dot11Radio0
+interface: Dot11Radio0
+role: root
+state: up
+ssid: TOWERS
+address: 02:4e:43:cd:b0:02
+channel: 5745
+width: 40
+offset: 10
+configured-channel: 5745
+scan-list: default
+country: zz
+regulatory: normal
+tx-power: 23
+noise-floor: -92
+stations: 1
+max-stations: 1
+root-address:
+
+NAME#show radio peers
+Interface    Address            Name     Signal  Remote  Noise  SNR  TxRate  RxRate  Uptime
+Dot11Radio0  02:4e:43:cd:b1:02  TOWER-B  -58     -55     -92    34   360.0   360.0   603
+
+NAME#show radio channels Dot11Radio0
+Channel  Widths    MaxPower  Flags
+5180     20,40,80  20        indoor
+...
+5825     20        30        -
+
+NAME#show radio scan-list Dot11Radio0
+5745,5765,5785
+
+NAME#show clock
+00:10:08 UTC Mon Jan 1 2024
+```
+
+* `state` is `up` (a root serving, a non-root associated), `searching` (a
+  non-root not associated) or `down` (off, shut down, powered off, or a root
+  that cannot serve). `channel` is the control frequency the radio is on now
+  (`-` in the brief, empty in the detail, when it is on none); `width` and
+  `offset` are its settings, on a non-root too; `configured-channel` and
+  `scan-list` are as set; `root-address` is the root of an associated
+  non-root; `stations` counts its registered peers; `noise-floor` is the
+  floor of the channel it is on, empty when it is on none.
+* `show radio peers` lists every registered peer, with no peer the header
+  only. `Name` is the peer's hostname; `Signal` what this end receives,
+  `Remote` what the peer receives from it; `TxRate` and `RxRate` in Mbit/s;
+  `Uptime` in seconds since the association.
+* `show radio channels` lists what the radio's country allows, with the
+  widths each control channel may be used at, its power limit and its mark
+  (`indoor`, `radar`, or `-`). The countries are the lab's own and invented:
+  `zz` (5180-5240 indoor at 20 dBm; 5260-5320 radar at 23; 5500-5700 radar
+  at 27; 5745-5805 at 30; 5825 at 30, 20 MHz only) and `zx` (5180-5240
+  indoor at 17; 5745-5825 at 24, 5825 20 MHz only). In `regulatory=test` the
+  list is every 5 MHz from 4900 to 6100 at 30 dBm with no marks: a
+  conformance-testing mode tunes whatever the card can.
+* `show radio scan-list` prints the list the radio walks: the entries in the
+  order written, `default` standing for every channel of the table in the
+  table's order and a frequency kept only where the table allows it; each
+  channel once, where it first comes. Nothing when no entry is left.
+* `show clock` is the lab's simulated time counted from Monday 1 January
+  2024, 00:00:00, in this form and no other (not IOS's, not ISO). A restart
+  does not reset it, and the radio's log lines carry the same time.
+* The key is in none of these, nor in any other read but the configuration.
+  On a node without a radio (a router, a switch) every `show radio ...`
+  answers `% no radio`, which a profile reads as the radio being absent
+  rather than the read failing.
+
+**The radio medium.** `CableKind::Radio { path_loss_db }` (0 to 200 dB; 78 when
+a lab file leaves it out) is the air between two radio ports of lab radios,
+and joins nothing else: a wired cable never reaches such a port, and a radio
+cable never reaches another. A radio port can take any number of radio
+cables, one for each radio it can hear, but not two to the same radio. A
+radio cable carries frames only while one of its ends is associated with the
+other (`LinkView.up`, `LinkState` events); `LinkDown`, `Flapping` and
+`PacketLoss` act on it as on a wire (a faulted cable is out of hearing),
+`DuplexMismatch` is refused.
+
+**Association**, every instant an exact function of the event that caused it:
+
+* A root **serves** on its channel (`auto`: the first channel of its list its
+  table allows at its width) from the instant it last started: power-on,
+  `no shutdown`, or a change of role, name, key, channel, width, offset,
+  country or regulatory mode. A non-root **searches** from the instant it
+  last started, or lost its root, or (while it searches) had its walked list
+  changed.
+* A non-root finds a root that it hears, that has its name and key, that
+  serves on a channel of its walked list and that has room for one more
+  station, `2 s × (the channel's position in the list, from 1) + 3 s` after
+  the latest of: the root began serving (or had room again after being
+  full), the non-root began searching, and the two began to hear each other
+  (the cable was laid, or a fault on it cleared). A non-root whose list does
+  not hold the channel never finds it. Of several roots it takes the one it
+  finds first; found at one instant, the one whose channel is earlier in its
+  list.
+* An association holds while both radios stay as they were and the cable is
+  not faulted. When the root starts again (a retune is a start), every
+  station searches again from that instant, and **follows** the root when its
+  walk reaches the new channel: `2 s × position + 3 s` later. A scan-list
+  change does not drop an association that holds.
+* A root takes at most `max-stations` stations; when the setting is lowered
+  the stations that joined last leave first.
+* Each find is an event in the world's queue at its own instant, never a
+  check that runs on a tick, so one `advance` and a thousand that add up to
+  it give the same instants. `settle` waits while a find is due.
+
+**What each end hears.** In integer hundredths of a dB: the signal at one end
+is the other end's power on the channel (its `tx-power`, lowered to the
+channel's limit in its own table) less the path loss; the noise is the
+thermal floor of the channel's width, from the engine's default bins of
+-101 dBm per 5 MHz (-94.98, -91.97 and -88.96 dBm at 20, 40 and 80 MHz,
+written as a table); the rate of each direction is that of the highest
+modulation whose signal-to-noise threshold the receiving end meets, from the
+engine's default table (`snr_req`, `bits`, `nsd`, two streams, 4 µs symbols;
+0 below the lowest). The air has no sources yet, so nothing else raises the
+noise, and nothing yet drops a link whose signal-to-noise is too low. The
+radio port's speed stays nominal, so flows across a radio cable are not held
+to its rate.
+
+A root with several stations sends a frame to the station its destination was
+last heard from (or to all of them), and relays nothing between two of its
+stations. Flows through such a root are not counted on its radio cables.
+
 ## CLI: line discipline
 
 The console is a raw byte stream, exactly like a serial console or an SSH shell:
@@ -562,7 +807,8 @@ The console is a raw byte stream, exactly like a serial console or an SSH shell:
   Incomplete → `% Incomplete command.`
 * Interface names accept every usual short form and optional space
   (`g0/1`, `gi0/1`, `gig 0/1`, `GigabitEthernet0/1`, `fa0/1`, `te1/1/1`,
-  `po1`, `vl10`, `lo0`) and are normalised to the full name.
+  `po1`, `vl10`, `lo0`, `do0`, `Dot11Radio 0`, `bvi1`) and are normalised to
+  the full name.
 * Output lines end with `\r\n`. Paging: with `terminal length N` > 0 (default
   24), long output stops at ` --More-- `; space = next page, Enter = next line,
   `q` = quit, and the `--More--` text is erased the way IOS does it

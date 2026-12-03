@@ -7,6 +7,7 @@
 //! rule is simply: change anything, mark the node dirty.
 
 use crate::api::{LabEvent, LinkId, NodeId};
+use crate::catalog::Role;
 use crate::device::config::{ChannelMode, Duplex, IfConfig, SwMode};
 use crate::ifname::{IfId, IfKind};
 use crate::sim::World;
@@ -40,6 +41,12 @@ impl World {
                 }
                 budget -= 1;
                 self.reconcile_node(id);
+            }
+            // The radio medium follows from what the nodes now are, and its
+            // verdict (a radio up or down) is a change for the nodes again.
+            self.radio_solve();
+            if !self.dirty.is_empty() && budget > 0 {
+                continue;
             }
             if !self.ospf_dirty {
                 break;
@@ -448,6 +455,8 @@ impl Node {
         match id.kind {
             _ if id.is_sub() => self.is_up(id.parent()) && cfg.dot1q.is_some(),
             IfKind::Loopback => true,
+            // A bridge's own interface is up while any of its ports is.
+            IfKind::Bvi => self.ifs.iter().any(|(port, s)| port.is_physical() && s.up),
             IfKind::PortChannel => self
                 .cfg
                 .channel_members(id.number())
@@ -468,7 +477,17 @@ impl Node {
 
     /// Forget dynamic state that referred to interfaces which are now down.
     fn prune_tables(&mut self) {
-        let l2_ports = self.l2_ports();
+        // The radio bridge's ports are bridge ports without switch-port
+        // configuration: what it learned stays while the port is up.
+        let l2_ports = if self.role() == Role::Radio {
+            self.ifs
+                .iter()
+                .filter(|(port, s)| port.is_physical() && s.up)
+                .map(|(port, _)| *port)
+                .collect()
+        } else {
+            self.l2_ports()
+        };
         self.macs.retain_ports(&l2_ports);
         let live: Vec<IfId> = self
             .ifs

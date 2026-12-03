@@ -4,6 +4,7 @@
 pub(crate) mod interfaces;
 pub(crate) mod protocols;
 pub(crate) mod qos;
+pub(crate) mod radio;
 pub(crate) mod routing;
 pub(crate) mod switching;
 pub(crate) mod system;
@@ -429,5 +430,47 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
             c("show vtp status", "VTP domain status", emit!(|cx: &mut Cx| switching::vtp_status(cx.n))),
         ]);
     }
+    if role == Role::Radio {
+        t.retain(|cmd| RADIO_SHOWS.iter().any(|p| cmd.pattern.starts_with(p)));
+        t.extend(radio::table(true));
+    } else {
+        t.extend(radio::table(false));
+    }
     t
 }
+
+/// What a radio bridge can show besides its radio: itself, its interfaces,
+/// addresses, routes and bridge table. Nothing of switching, routing
+/// protocols, NAT or QoS, which it does not have.
+const RADIO_SHOWS: [&str; 30] = [
+    "show version",
+    "show inventory",
+    "show clock",
+    "show users",
+    "show history",
+    "show flash",
+    "show logging",
+    "show privilege",
+    "show sessions",
+    "show ntp",
+    "show snmp",
+    "show ssh",
+    "show ip ssh",
+    "show line",
+    "show processes cpu",
+    "show memory statistics",
+    "show environment",
+    "show cdp",
+    "show lldp",
+    "show ip interface",
+    "show interfaces [<if>]",
+    "show interfaces description",
+    "show interfaces counters",
+    "show arp",
+    "show ip arp",
+    "show ip route",
+    "show running-config",
+    "show startup-config",
+    "show mac address-table",
+    "show mac-address-table",
+];

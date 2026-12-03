@@ -121,7 +121,9 @@ fn wanted(route: &Route, a: &Args) -> bool {
 }
 
 pub(crate) fn ip_route(node: &Node, now: SimTime, a: &Args) -> String {
-    if !node.routes_packets() {
+    // The lab radio prints its table (connected, and its default gateway as a
+    // route), as the platform it stands for does, though it routes nothing.
+    if !node.routes_packets() && node.role() != crate::catalog::Role::Radio {
         // A layer-2 switch has no routing table, only a default gateway.
         let gateway = node
             .cfg

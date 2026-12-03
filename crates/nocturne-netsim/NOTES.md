@@ -125,3 +125,29 @@ Spec: `docs/dev/spec-netsim.md` (*Quality of service*) and `docs/dev/spec-qos.md
   modification time (or `touch` it). Cargo decides by mtime, and a file put back with its
   old one leaves the *broken* build in the shared target directory for every crate that
   depends on this one.
+
+## The lab radio (delivery C1 of the radio-link build)
+
+Spec: `docs/dev/spec-netsim.md` (*The lab radio*) and `docs/dev/spec-radio.md` (*The lab*).
+
+* Model `radio-bridge`: `NodeKind::AccessPoint`, `CliKind::Ios`, private `Role::Radio`. Kept out
+  of `catalog()` (the lab's twin chooser and palette read it), offered by `radio_catalog()`.
+* Settings model and country tables: `device/radio.rs` (`RadioSettings`, in `DeviceConfig.radios`).
+  Command line: `device/ios/radio.rs` (`radio <if> set`, the export line in config mode, and
+  `store`, which rewrites the radio line of the startup configuration at once; `Node.booting`
+  stops it rewriting what it is booting from). Reads: `device/ios/show/radio.rs`.
+* Medium: `sim/radio.rs`. A radio cable is a `Link` with `CableKind::Radio`; a radio port keeps
+  `IfState.link = None` and may have several. `World::radio_solve` runs inside `reconcile` and on
+  `Event::Radio` wake-ups: radios restart when their `Signature` changes, associations that no
+  longer hold drop, due finds are made, the next find of each searching radio is scheduled at its
+  exact instant, and links, carriers and the peers table follow. Idempotent; never a tick.
+* The air in C1 is noise-free: thermal floor by width, rates from the engine's default table.
+  C2 adds `scan`, the RF environment, the 10 s drop and radar; C3 the schedules, marks, the two
+  time forms, the other node options (`NodeOptions`) and the faults.
+* Tests: `tests/radio.rs` (the six named in the spec, the fuzz test, and what they rest on).
+* Review (3 Dec): a scan list may hold `default` among frequencies (`ScanEntry`; preparing a
+  station whose list is `default` writes `default,5745,5795`); booting loads a stored radio line
+  whose channel the country refuses (`Node.booting` in `take`), so a restart keeps every setting;
+  `BVI1` can be made again after `no interface BVI1`. Tests added for each, and for the instants
+  the walk counts from (root, search, air), a root restarting on its own channel, which station
+  a lowered `max-stations` sends away, the clock across a restart, and the key in every read.

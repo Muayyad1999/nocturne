@@ -13,11 +13,13 @@ pub(crate) enum IfKind {
     GigabitEthernet,
     TenGigabitEthernet,
     Dot11Radio,
+    /// A bridge's own interface (`BVI1`): where the lab radio is managed.
+    Bvi,
     Vlan,
 }
 
 impl IfKind {
-    const ALL: [IfKind; 8] = [
+    const ALL: [IfKind; 9] = [
         IfKind::Loopback,
         IfKind::PortChannel,
         IfKind::Ethernet,
@@ -25,6 +27,7 @@ impl IfKind {
         IfKind::GigabitEthernet,
         IfKind::TenGigabitEthernet,
         IfKind::Dot11Radio,
+        IfKind::Bvi,
         IfKind::Vlan,
     ];
 
@@ -37,6 +40,7 @@ impl IfKind {
             IfKind::GigabitEthernet => "GigabitEthernet",
             IfKind::TenGigabitEthernet => "TenGigabitEthernet",
             IfKind::Dot11Radio => "Dot11Radio",
+            IfKind::Bvi => "BVI",
             IfKind::Vlan => "Vlan",
         }
     }
@@ -50,6 +54,7 @@ impl IfKind {
             IfKind::GigabitEthernet => "Gi",
             IfKind::TenGigabitEthernet => "Te",
             IfKind::Dot11Radio => "Do",
+            IfKind::Bvi => "BV",
             IfKind::Vlan => "Vl",
         }
     }
@@ -61,7 +66,7 @@ impl IfKind {
             IfKind::FastEthernet => 100,
             IfKind::TenGigabitEthernet => 10_000,
             IfKind::Dot11Radio => 54,
-            IfKind::Loopback | IfKind::PortChannel | IfKind::Vlan => 0,
+            IfKind::Loopback | IfKind::PortChannel | IfKind::Bvi | IfKind::Vlan => 0,
         }
     }
 
@@ -114,6 +119,10 @@ impl IfId {
 
     pub(crate) fn port_channel(n: u32) -> IfId {
         IfId::new(IfKind::PortChannel, &[n])
+    }
+
+    pub(crate) fn bvi(n: u32) -> IfId {
+        IfId::new(IfKind::Bvi, &[n])
     }
 
     /// The single number of a one-level interface (`Vlan10` → 10, `Loopback0` → 0).
@@ -175,8 +184,14 @@ impl IfId {
     /// typed with a space between them; callers join the two tokens first.
     pub(crate) fn parse(text: &str) -> Option<IfId> {
         let text = text.trim();
-        let split = text.find(|c: char| c.is_ascii_digit())?;
+        // `Dot11Radio` has digits in its name: they are not its numbers.
+        const RADIO: &str = "dot11radio";
+        let split = match text.get(..RADIO.len()) {
+            Some(head) if head.eq_ignore_ascii_case(RADIO) => RADIO.len(),
+            _ => text.find(|c: char| c.is_ascii_digit())?,
+        };
         let (word, numbers) = text.split_at(split);
+        let numbers = numbers.trim_start();
         let kind = IfKind::from_abbrev(word.trim())?;
         let (path, sub) = match numbers.split_once('.') {
             Some((path, sub)) => (path, Some(sub)),
@@ -205,8 +220,9 @@ impl IfId {
 
     /// Is `word` (no digits) a valid, possibly abbreviated, interface type name?
     pub(crate) fn is_type_word(word: &str) -> bool {
-        word.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
-            && IfKind::from_abbrev(word).is_some()
+        word.eq_ignore_ascii_case("dot11radio")
+            || word.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+                && IfKind::from_abbrev(word).is_some()
     }
 }
 
@@ -250,6 +266,10 @@ mod tests {
         assert_eq!(IfId::parse("vl10").unwrap().name(), "Vlan10");
         assert_eq!(IfId::parse("lo0").unwrap().name(), "Loopback0");
         assert_eq!(IfId::parse("e0").unwrap().name(), "Ethernet0");
+        assert_eq!(IfId::parse("bvi1").unwrap().name(), "BVI1");
+        for radio in ["do0", "Do0", "Dot11Radio0", "dot11radio 0", "DOT11RADIO0"] {
+            assert_eq!(IfId::parse(radio).unwrap().name(), "Dot11Radio0", "{radio}");
+        }
         assert_eq!(
             IfId::parse("g0/0.10").unwrap().name(),
             "GigabitEthernet0/0.10"

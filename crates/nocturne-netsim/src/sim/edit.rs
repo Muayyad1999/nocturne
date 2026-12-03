@@ -4,7 +4,7 @@
 use std::net::Ipv4Addr;
 
 use crate::api::{CableKind, CliKind, Fault, LabError, LinkId, NodeId, NodeKind};
-use crate::catalog::{self, Model};
+use crate::catalog::{self, Model, Role};
 use crate::device::config::DeviceConfig;
 use crate::ifname::IfId;
 use crate::sim::node::Node;
@@ -46,7 +46,11 @@ impl World {
     }
 
     fn unique_name(&self, model: &Model) -> String {
-        let prefix = name_prefix(model.kind);
+        let prefix = if model.role == Role::Radio {
+            "RB"
+        } else {
+            name_prefix(model.kind)
+        };
         // "Internet" reads better without a number while it is the only one.
         if model.kind == NodeKind::Cloud && self.node_by_name(prefix).is_none() {
             return prefix.to_string();
@@ -110,7 +114,7 @@ impl World {
                     || n.rip_converging(self.now)
                     || n.hsrp_converging(self.now)
                     || n.dhcp_converging())
-        })
+        }) || self.radio_converging()
     }
 
     pub(crate) fn remove_node(&mut self, id: NodeId) -> Result<(), LabError> {
@@ -159,7 +163,7 @@ impl World {
         Ok(())
     }
 
-    fn physical_port(&self, node: NodeId, name: &str) -> Result<IfId, LabError> {
+    fn physical_port(&self, node: NodeId, name: &str, radio: bool) -> Result<IfId, LabError> {
         let n = self.nodes.get(&node).ok_or(LabError::UnknownNode(node))?;
         let unknown = || LabError::UnknownInterface {
             node: n.name.clone(),
@@ -171,6 +175,21 @@ impl World {
             .get(&id)
             .filter(|_| id.is_physical() && n.model.ports.contains(&id))
             .ok_or_else(unknown)?;
+        // The air reaches a lab radio's radio port and nothing else, and a
+        // wire never does: the medium decides when that port carries frames.
+        let radio_port = crate::sim::radio::is_radio_port(n, id);
+        if radio != radio_port {
+            return Err(LabError::Unsupported(if radio {
+                format!(
+                    "a radio cable joins two radio ports of radio bridges, and {} {} is not one",
+                    n.name,
+                    id.name()
+                )
+            } else {
+                format!("{} {} takes radio cables only", n.name, id.name())
+            }));
+        }
+        // A radio port hears every radio it has a cable to; a wired port takes one cable.
         if state.link.is_some() {
             return Err(LabError::InterfaceInUse {
                 node: n.name.clone(),
@@ -194,8 +213,26 @@ impl World {
         if cable == CableKind::Console {
             return self.add_console_link(a, a_if, b, b_if);
         }
-        let port_a = self.physical_port(a, a_if)?;
-        let port_b = self.physical_port(b, b_if)?;
+        let radio = matches!(cable, CableKind::Radio { .. });
+        if let CableKind::Radio { path_loss_db } = cable
+            && !(path_loss_db.is_finite() && (0.0..=200.0).contains(&path_loss_db))
+        {
+            return Err(LabError::InvalidSpec(format!(
+                "a radio cable's path loss is 0 to 200 dB, not {path_loss_db}"
+            )));
+        }
+        let port_a = self.physical_port(a, a_if, radio)?;
+        let port_b = self.physical_port(b, b_if, radio)?;
+        let twice = self.links.values().any(|l| {
+            l.is_radio()
+                && ((l.a == (a, port_a) && l.b == (b, port_b))
+                    || (l.a == (b, port_b) && l.b == (a, port_a)))
+        });
+        if twice {
+            return Err(LabError::Unsupported(
+                "these two radios already have a radio cable between them".to_string(),
+            ));
+        }
         let id = self.next_link;
         self.next_link += 1;
         self.links.insert(
@@ -211,10 +248,15 @@ impl World {
                 duplex_fault: false,
                 bps_ab: 0,
                 bps_ba: 0,
+                air_since: self.now,
+                air_blocked: false,
             },
         );
         for (node, port) in [(a, port_a), (b, port_b)] {
-            if let Some(state) = self.nodes.get_mut(&node).and_then(|n| n.ifs.get_mut(&port)) {
+            // A radio port keeps no single cable: the medium says which carries.
+            if !radio
+                && let Some(state) = self.nodes.get_mut(&node).and_then(|n| n.ifs.get_mut(&port))
+            {
                 state.link = Some(id);
             }
             self.mark_dirty(node);
@@ -283,7 +325,9 @@ impl World {
         }
         let link = self.links.remove(&id).ok_or(LabError::UnknownLink(id))?;
         for (node, port) in [link.a, link.b] {
-            if let Some(state) = self.nodes.get_mut(&node).and_then(|n| n.ifs.get_mut(&port)) {
+            if !link.is_radio()
+                && let Some(state) = self.nodes.get_mut(&node).and_then(|n| n.ifs.get_mut(&port))
+            {
                 state.link = None;
                 state.peer = None;
                 state.carrier = false;
@@ -431,6 +475,7 @@ impl Node {
         self.log.clear();
         self.forwarded = 0;
         self.last_config_change = None;
+        self.radio_run.clear();
         self.ifs.retain(|id, _| id.is_physical());
         for state in self.ifs.values_mut() {
             let (mac, link, speed) = (state.mac, state.link, state.speed);

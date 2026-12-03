@@ -7,6 +7,9 @@ use crate::api::SimTime;
 
 /// Unix seconds of 1993-03-01 00:00:00 UTC (a Monday).
 pub(crate) const EPOCH_1993: i64 = 730_944_000;
+/// Unix seconds of 2024-01-01 00:00:00 UTC (a Monday): where the lab radio's
+/// clock starts.
+pub(crate) const EPOCH_2024: i64 = 1_704_067_200;
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",

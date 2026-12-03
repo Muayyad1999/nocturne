@@ -212,6 +212,7 @@ fn lab_spec(model: &Model, t: &Topology) -> LabSpec {
             host: dev.host.clone(),
             vlan_dat: None,
             rsa_key_bits: dev.is_network_device().then_some(RSA_BITS),
+            options: Default::default(),
         })
         .collect();
     let links: Vec<LinkSpec> = t

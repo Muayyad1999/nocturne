@@ -19,7 +19,7 @@ impl Node {
             self.advert_rx(fx, port, &advert, &frame);
             return;
         }
-        if self.role() == Role::Bridge {
+        if matches!(self.role(), Role::Bridge | Role::Radio) {
             self.bridge_rx(fx, port, frame);
             return;
         }
@@ -131,6 +131,7 @@ impl Node {
         }
         match iface.kind {
             IfKind::Vlan => self.switch_tx_from_cpu(fx, iface.number() as u16, frame),
+            IfKind::Bvi => self.bridge_tx_from_cpu(fx, frame),
             IfKind::Loopback => {}
             _ if iface.is_sub() => {
                 if let Some((vlan, native)) = self.cfg.iface(iface).and_then(|cfg| cfg.dot1q) {
@@ -142,15 +143,37 @@ impl Node {
         }
     }
 
-    /// Transparent bridging (access point): learn, forward or flood, tags untouched.
+    /// Transparent bridging (access point, radio bridge): learn, forward or
+    /// flood, tags untouched. The radio bridge's own untagged traffic goes to
+    /// its BVI.
     fn bridge_rx(&mut self, fx: &mut Fx, port: IfId, mut frame: Frame) {
         frame.meta.hops = frame.meta.hops.saturating_add(1);
         if frame.meta.hops > crate::sim::switching::MAX_BRIDGE_HOPS {
             return;
         }
         let vlan = frame.tag.unwrap_or(0);
-        if !frame.src.is_multicast() {
-            self.macs.learn(vlan, frame.src, port, fx.now);
+        let learned = !frame.src.is_multicast() && self.macs.learn(vlan, frame.src, port, fx.now);
+        if learned && self.role() == Role::Radio {
+            fx.changed = true;
+        }
+        let bvi = IfId::bvi(1);
+        if self.role() == Role::Radio && frame.tag.is_none() && self.is_up(bvi) {
+            let mine = frame.dst == self.mac_for(bvi);
+            if mine || frame.dst.is_multicast() {
+                let mut copy = frame.clone();
+                if mine {
+                    copy.meta.via = fx.note(self.id, PacketEventKind::Forwarded, &copy, Some(bvi), None, || {
+                        format!(
+                            "The destination MAC {} belongs to the radio bridge's own interface BVI1, so the frame is handed to its management.",
+                            copy.dst
+                        )
+                    });
+                }
+                self.l3_rx(fx, bvi, copy);
+            }
+            if mine {
+                return;
+            }
         }
         let known = (!frame.dst.is_multicast())
             .then(|| self.macs.lookup(vlan, frame.dst, fx.now))
@@ -161,16 +184,37 @@ impl Node {
             None => self
                 .ifs
                 .iter()
-                .filter(|(id, s)| **id != port && s.up)
+                .filter(|(id, s)| **id != port && id.is_physical() && s.up)
                 .map(|(id, _)| *id)
                 .collect(),
         };
+        let noun = self.noun();
         frame.meta.via = fx.note(self.id, PacketEventKind::Forwarded, &frame, None, None, || {
             format!(
-                "The access point bridges the frame transparently between its wired and radio sides ({}).",
+                "The {noun} bridges the frame transparently between its wired and radio sides ({}).",
                 if out.is_empty() { "no other port needs it".to_string() } else { short_list(&out) }
             )
         });
+        for p in out {
+            fx.tx.push((p, frame.clone()));
+        }
+    }
+
+    /// A frame the radio bridge sends from BVI1: to the port its destination
+    /// was learned on, or out of every port that is up.
+    fn bridge_tx_from_cpu(&mut self, fx: &mut Fx, frame: Frame) {
+        let known = (!frame.dst.is_multicast())
+            .then(|| self.macs.lookup(0, frame.dst, fx.now))
+            .flatten();
+        let out: Vec<IfId> = match known {
+            Some(p) => vec![p],
+            None => self
+                .ifs
+                .iter()
+                .filter(|(id, s)| id.is_physical() && s.up)
+                .map(|(id, _)| *id)
+                .collect(),
+        };
         for p in out {
             fx.tx.push((p, frame.clone()));
         }

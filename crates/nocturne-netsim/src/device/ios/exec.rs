@@ -125,6 +125,21 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
             clear_port_security,
         ));
     }
+    if role == Role::Radio {
+        // A bridge has no NAT, OSPF, DHCP server, access lists or port
+        // security to clear, and its clock is the lab's.
+        const NOT_ON_A_RADIO: [&str; 7] = [
+            "clear ip nat",
+            "clear ip ospf",
+            "clear ip dhcp",
+            "clear access-list",
+            "clear ip access-list",
+            "clear port-security",
+            "clock set",
+        ];
+        t.retain(|cmd| !NOT_ON_A_RADIO.iter().any(|p| cmd.pattern.starts_with(p)));
+        t.extend(crate::device::ios::radio::exec_table());
+    }
     t
 }
 
@@ -447,6 +462,7 @@ pub(crate) fn answer(
                 out: String::new(),
                 error: false,
                 touched: false,
+                stored: false,
                 next: Next::Prompt,
                 invalid: false,
             };
@@ -478,6 +494,7 @@ pub(crate) fn answer(
                     out: String::new(),
                     error: false,
                     touched: false,
+                    stored: false,
                     next: Next::Prompt,
                     invalid: false,
                 };

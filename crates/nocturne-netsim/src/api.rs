@@ -94,6 +94,11 @@ pub struct NodeSpec {
     /// the configuration; without it SSH to the device is refused.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rsa_key_bits: Option<u16>,
+    /// Addition to the contract: options of the simulated node itself. Left out
+    /// of the saved lab while every option is off, so older files load and
+    /// save unchanged.
+    #[serde(skip_serializing_if = "NodeOptions::is_default")]
+    pub options: NodeOptions,
 }
 
 impl Default for NodeSpec {
@@ -108,7 +113,27 @@ impl Default for NodeSpec {
             host: None,
             vlan_dat: None,
             rsa_key_bits: None,
+            options: NodeOptions::default(),
         }
+    }
+}
+
+/// How a simulated node behaves where nobody knows how the real platform it
+/// stands for behaves, so that a test can try each answer. Every option is off
+/// by default. Only the lab radio (`radio_catalog`) reads them; other nodes
+/// keep them and ignore them.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct NodeOptions {
+    /// A `radio ... set` the radio's country does not allow is accepted, and
+    /// the radio goes `down` instead of refusing it: the worst outcome the
+    /// RouterOS manual describes for a disallowed frequency.
+    pub accepts_disallowed: bool,
+}
+
+impl NodeOptions {
+    pub fn is_default(&self) -> bool {
+        *self == NodeOptions::default()
     }
 }
 
@@ -144,7 +169,8 @@ pub struct Endpoint {
     pub interface: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Not `Eq`: a radio cable carries its loss as a float.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum CableKind {
     #[default]
@@ -154,6 +180,22 @@ pub enum CableKind {
     /// Out-of-band console cable between the well-known ports `Console` (network
     /// device) and `RS232` (host). Never carries frames.
     Console,
+    /// Addition to the contract: the air between two radio ports of lab radios
+    /// (`{"radio": {"path_loss_db": 78.0}}`). The signal at one end is the other
+    /// end's transmit power less `path_loss_db`. It carries frames only while
+    /// one of its ends is associated with the other; a radio port may have
+    /// several, one for each radio it can hear.
+    Radio {
+        #[serde(default = "default_path_loss_db")]
+        path_loss_db: f64,
+    },
+}
+
+/// A few kilometres between two dish antennas: -55 dBm at 23 dBm of power.
+pub const DEFAULT_PATH_LOSS_DB: f64 = 78.0;
+
+fn default_path_loss_db() -> f64 {
+    DEFAULT_PATH_LOSS_DB
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]

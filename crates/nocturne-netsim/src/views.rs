@@ -13,11 +13,17 @@ use crate::sim::node::Node;
 use crate::sim::rib::Source;
 use crate::sim::stp::PortRole;
 
-fn light(node: &Node, id: IfId) -> Light {
+fn light(world: &World, node: &Node, id: IfId) -> Light {
     let Some(state) = node.ifs.get(&id) else {
         return Light::Off;
     };
-    if !node.powered || state.link.is_none() {
+    // A radio port has no single cable: it is lit while any reaches it.
+    let cabled = if crate::sim::radio::is_radio_port(node, id) {
+        !world.air_links(node.id, id).is_empty()
+    } else {
+        state.link.is_some()
+    };
+    if !node.powered || !cabled {
         return Light::Off;
     }
     if !state.up {
@@ -51,11 +57,12 @@ fn mode(node: &Node, id: IfId) -> String {
         },
         (None, Role::Host) => "host".to_string(),
         (None, Role::Bridge) => String::new(),
+        (None, Role::Radio) if id.kind != crate::ifname::IfKind::Bvi => String::new(),
         (None, _) => "routed".to_string(),
     }
 }
 
-fn node_view(node: &Node) -> NodeView {
+fn node_view(world: &World, node: &Node) -> NodeView {
     NodeView {
         id: node.id,
         name: node.name.clone(),
@@ -73,10 +80,17 @@ fn node_view(node: &Node) -> NodeView {
             .map(|(id, cfg)| IfView {
                 name: id.name(),
                 short: id.short(),
-                link: node.ifs.get(id).and_then(|s| s.link),
+                link: node.ifs.get(id).and_then(|s| s.link).or_else(|| {
+                    // A radio port: the radio cable it carries, else its first.
+                    let air = world.air_links(node.id, *id);
+                    air.iter()
+                        .copied()
+                        .find(|l| world.links.get(l).is_some_and(|l| l.up))
+                        .or(air.first().copied())
+                }),
                 admin_up: !cfg.shutdown,
                 oper_up: node.is_up(*id),
-                light: light(node, *id),
+                light: light(world, node, *id),
                 ip: node
                     .addr(*id)
                     .filter(|_| node.is_l3(*id))
@@ -95,10 +109,17 @@ pub(crate) fn snapshot(world: &World, notes: &[NoteSpec]) -> LabSnapshot {
         .iter()
         .map(|(id, link)| {
             let end_light = |(node, port): (u32, IfId)| {
-                world
-                    .nodes
-                    .get(&node)
-                    .map_or(Light::Off, |n| light(n, port))
+                let Some(n) = world.nodes.get(&node) else {
+                    return Light::Off;
+                };
+                // A radio cable is lit by what it carries, not by its ports,
+                // which other radio cables may keep lit.
+                match (link.is_radio(), link.up, n.powered) {
+                    (true, true, true) => Light::Green,
+                    (true, false, true) => Light::Red,
+                    (true, _, false) => Light::Off,
+                    (false, ..) => light(world, n, port),
+                }
             };
             LinkView {
                 id: *id,
@@ -138,7 +159,7 @@ pub(crate) fn snapshot(world: &World, notes: &[NoteSpec]) -> LabSnapshot {
         name: world.name.clone(),
         description: world.description.clone(),
         now: world.now,
-        nodes: world.nodes.values().map(node_view).collect(),
+        nodes: world.nodes.values().map(|n| node_view(world, n)).collect(),
         links,
         notes: notes.to_vec(),
     }
