@@ -13,8 +13,8 @@ use nocturne_app::util::now_ms;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::boundary;
 use super::{DEVICE_ARG, Tool, ToolCtx, ToolOk, device_ref, not_in_build, params, schema, unread};
+use super::{boundary, ledger};
 use crate::shape::{self, Table};
 use crate::view::Link;
 
@@ -245,7 +245,7 @@ struct ContextParams {
 /// characters, one at least, and how many were left out. Each part of an
 /// answer made of several lists is cut for itself, so that a long one
 /// cannot push the next one's heading out of the result.
-fn listed(items: &[Value], limit: usize, room: usize, row: impl Fn(&Value) -> String) -> String {
+fn listed<T>(items: &[T], limit: usize, room: usize, row: impl Fn(&T) -> String) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mut used = 0;
     for item in items.iter().take(limit) {
@@ -320,6 +320,24 @@ async fn log_context(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
         )
         .await?;
 
+    // An entry asked for by its id is read from whichever stream holds it,
+    // the audit trail's too, and the window is drawn around its device: one
+    // of the ISP ledger's would say where and when the ledger wrote about a
+    // customer. Read after the answer came back, as the gate reads the
+    // setting.
+    let open = ctx.ledger_open();
+    let center = &around["center"];
+    if center.is_object() {
+        let whose = ledger::log_entry(center);
+        if whose != ledger::Audited::Other {
+            return Err(ledger::refused(
+                input.entry_id.unwrap_or_default(),
+                whose,
+                open,
+            ));
+        }
+    }
+
     let mut out = vec![format!(
         "Window: {} to {} ({minutes} minute(s) either side){}{}.",
         shape::iso(around["since"].as_i64().unwrap_or_default()),
@@ -333,22 +351,30 @@ async fn log_context(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
             interface => format!(", the entry is about {interface}"),
         },
     )];
-    if around["center"].is_object() {
-        out.push(format!("Centred on: {}", log_line(&around["center"])));
+    if center.is_object() {
+        out.push(format!("Centred on: {}", log_line(center)));
     }
 
-    // Oldest first: this is read as a sequence of events.
-    let mut entries = around["entries"].as_array().cloned().unwrap_or_default();
-    entries.sort_by_key(|entry| (entry["ts"].as_i64(), entry["id"].as_i64()));
+    // Oldest first: this is read as a sequence of events. The lines and the
+    // signals are of the syslog and event streams; what is the ledger's is
+    // still decided entry by entry, not by what a stream is expected to hold.
+    let mut every = around["entries"].as_array().cloned().unwrap_or_default();
+    every.sort_by_key(|entry| (entry["ts"].as_i64(), entry["id"].as_i64()));
+    let entries = ledger::sift(&every, ledger::log_entry);
     let more = around["has_more"].as_bool() == Some(true);
-    out.push(if entries.is_empty() {
+    out.push(if every.is_empty() {
         "Log lines: none stored in the window (a device that does not send its log here has \
          none to show)."
             .to_string()
+    } else if entries.kept.is_empty() {
+        format!(
+            "Log lines: none of the {} in the window can be shown here.",
+            every.len()
+        )
     } else {
         format!(
             "Log lines, oldest first ({}{}):\n{}",
-            entries.len(),
+            entries.kept.len(),
             if more {
                 ", and the window holds more than were read — shorten it to see them all"
             } else {
@@ -357,7 +383,12 @@ async fn log_context(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
             // Half of the result for the lines themselves; the rest is for
             // what happened beside them.
             shape::cap_text(
-                &entries.iter().map(log_line).collect::<Vec<_>>().join("\n"),
+                &entries
+                    .kept
+                    .iter()
+                    .map(|entry| log_line(entry))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
                 ctx.caps().chars / 2
             )
         )
@@ -372,14 +403,20 @@ async fn log_context(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
             bursts_table(&bursts, rows.min(10)).render_within(room)
         ));
     }
-    let signals = around["signals"].as_array().cloned().unwrap_or_default();
-    if !signals.is_empty() {
+    let raised = around["signals"].as_array().cloned().unwrap_or_default();
+    let signals = ledger::sift(&raised, ledger::log_entry);
+    if !signals.kept.is_empty() {
         out.push(format!(
             "Signals log rules raised in the window ({}):\n{}",
-            signals.len(),
-            listed(&signals, rows.min(20), room, log_line)
+            signals.kept.len(),
+            listed(&signals.kept, rows.min(20), room, |entry| log_line(entry))
         ));
     }
+    let left_out = ledger::notes(
+        entries.ledger + signals.ledger,
+        entries.unattributed + signals.unattributed,
+        open,
+    );
 
     out.push(borrowed(
         "Alerts",
@@ -428,15 +465,24 @@ async fn log_context(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
         ctx.link(Link::device(id));
     }
     Ok(ToolOk::new(
-        // One block around all of it: the log lines are a device's words,
-        // and the titles of alerts and changes are other people's. Every
-        // part was cut to its own share above, so that each keeps its
-        // heading; the cut here is only for what that leaves over.
-        shape::data_block(
-            "log lines, alerts and changes around one moment",
-            &shape::cap_text(&out.join("\n\n"), ctx.caps().chars * 3 / 2),
+        format!(
+            "{}{}",
+            // One block around all of it: the log lines are a device's
+            // words, and the titles of alerts and changes are other
+            // people's. Every part was cut to its own share above, so that
+            // each keeps its heading; the cut here is only for what that
+            // leaves over.
+            shape::data_block(
+                "log lines, alerts and changes around one moment",
+                &shape::cap_text(&out.join("\n\n"), ctx.caps().chars * 3 / 2),
+            ),
+            // The tool's own counts, outside the block.
+            left_out
+                .iter()
+                .map(|said| format!("\n\n{said}"))
+                .collect::<String>(),
         ),
-        format!("{} log line(s) around the moment", entries.len()),
+        format!("{} log line(s) around the moment", every.len()),
     ))
 }
 

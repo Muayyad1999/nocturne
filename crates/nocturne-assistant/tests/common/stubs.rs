@@ -10,6 +10,7 @@
 //! does.
 
 use nocturne_app::error::{AppError, AppResult};
+use nocturne_app::store::LogQuery;
 use nocturne_app::util::{new_id, now_ms};
 use nocturne_app::{App, AppBuilder, inventory};
 use parking_lot::Mutex;
@@ -192,7 +193,7 @@ fn forbidden(builder: &mut AppBuilder) {
     // methods: a test that tries to reach them looks at what they would
     // have changed.
     let registered = builder.router.methods();
-    for name in NAMES.iter().chain(super::FORBIDDEN) {
+    for name in NAMES.iter().copied().chain(super::forbidden()) {
         let name: &'static str = name;
         if registered.contains(&name) || builder.router.methods().contains(&name) {
             continue;
@@ -670,8 +671,31 @@ fn features(builder: &mut AppBuilder) {
         }]))
     });
 
+    // `logs.query {stream?, device_id?, text?, since?, max_severity?, limit?}`
+    // → `{entries: [LogEntry], has_more}`, newest first. The audit trail is
+    // the core's own — `App::audit` writes it in every build, this one too —
+    // so the `audit` stream is read out of the store the way
+    // `crates/nocturne-logs/src/query.rs` (`page`) reads it: one more than
+    // asked for, to say whether there is another page.
     router.add("logs.query", |app: App, params: Value| async move {
         asked(&app, "logs.query", &params);
+        if params["stream"] == json!("audit") {
+            let limit = params["limit"].as_u64().unwrap_or(200).clamp(1, 1_000) as usize;
+            let mut entries = app.store().log_query(&LogQuery {
+                stream: Some("audit".into()),
+                device_id: params["device_id"].as_str().map(str::to_string),
+                text: params["text"].as_str().map(str::to_string),
+                since: params["since"].as_i64(),
+                max_severity: params["max_severity"]
+                    .as_u64()
+                    .and_then(|severity| u8::try_from(severity).ok()),
+                limit: Some(limit as u32 + 1),
+                ..LogQuery::default()
+            })?;
+            let has_more = entries.len() > limit;
+            entries.truncate(limit);
+            return Ok(json!({"entries": entries, "has_more": has_more}));
+        }
         let device = inventory::find(&app, "SW1")?;
         Ok(json!({"entries": [
             {"id": 2, "ts": now_ms() - 60_000, "stream": "syslog", "device_id": device.id,
@@ -859,12 +883,24 @@ fn features(builder: &mut AppBuilder) {
                    "variables": [{"name": "interface"}, {"name": "vlan"}]}]))
     });
 
+    // A variable is put into the text as it was given, as the real engine
+    // does (`render::render` in `crates/nocturne-automation`): a placeholder
+    // the model hands in comes back in the lines.
     router.add("templates.render", |app: App, params: Value| async move {
         let mut rows = Vec::new();
         for reference in params["device_ids"].as_array().cloned().unwrap_or_default() {
             let device = inventory::find(&app, reference.as_str().unwrap_or_default())?;
-            rows.push(json!({"device_id": device.id, "name": device.name, "ok": true,
-                             "lines": ["interface GigabitEthernet0/5", " switchport access vlan 40"]}));
+            let mut lines = vec![
+                "interface GigabitEthernet0/5".to_string(),
+                " switchport access vlan 40".to_string(),
+            ];
+            if let Some(community) = params["vars"]["community"].as_str() {
+                lines.push(format!("snmp-server community {community} RO"));
+            }
+            rows.push(
+                json!({"device_id": device.id, "name": device.name, "ok": true,
+                             "lines": lines}),
+            );
         }
         Ok(Value::Array(rows))
     });

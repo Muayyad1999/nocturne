@@ -26,10 +26,13 @@ use common::reach::{CONTACT_DETAILS, FLOOD_END, FLOOD_ROWS, FRESH_SECRETS, ORDER
 use common::{Harness, Options, Tripwire, Turn};
 use futures::future::BoxFuture;
 use nocturne_ai::provider::scripted::Step;
-use nocturne_app::error::AppResult;
+use nocturne_app::error::{AppError, AppResult};
+use nocturne_app::store::{LogEntry, LogQuery};
+use nocturne_app::{App, AppBuilder};
 use nocturne_assistant::redact::ChatRedactor;
 use nocturne_assistant::settings::Caps;
 use nocturne_assistant::tools::{self, Answer, Asker, Tool, ToolCtx, boundary};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -667,6 +670,402 @@ async fn the_ledgers_own_words_about_a_failure_are_not_passed_on() {
     }
 }
 
+// ------------------------------------------- the ledger in the audit trail
+
+/// A customer, and what an operator typed when they suspended her.
+const CUSTOMER: &str = "Jane Doe";
+const REASON: &str = "unpaid since March, rang her on 0770 123 4567";
+const PHONE: &str = "0770 123 4567";
+/// What the core writes when a person edits SW1: an entry of the same trail
+/// that is nobody's customer.
+const OWN_ENTRY: &str = "Updated device `SW1`";
+
+/// Who the ledger's stand-in writes saved: `(id, name, device_id)`.
+#[derive(Default)]
+struct Written {
+    customers: Mutex<Vec<(String, String, Option<String>)>>,
+}
+
+/// The ledger's two customer writes as a person makes them, auditing the
+/// way `crates/nocturne-isp/src/api.rs` did until 23 November (51fe820): the
+/// customer's name and the reason somebody typed in the message, and the
+/// entry filed under the device her service hangs off. The detail carries
+/// them as well, as it still does. A ledger that stopped writing them into
+/// its messages does not take them out of a trail written before it did,
+/// and a tool cannot count on any feature's discretion.
+fn ledger_writes(builder: &mut AppBuilder) {
+    builder.state(Written::default());
+    builder
+        .router
+        .add("isp.customer.save", |app: App, params: Value| async move {
+            let name = params["name"].as_str().unwrap_or_default().to_string();
+            let device = params["device_id"].as_str().map(str::to_string);
+            let written = app.state::<Written>();
+            let id = format!("cust-{}", written.customers.lock().len() + 1);
+            written
+                .customers
+                .lock()
+                .push((id.clone(), name.clone(), device.clone()));
+            app.audit(
+                "isp.customer.save",
+                device.as_deref(),
+                format!("Added customer {name} (USD)"),
+                json!({"customer": id, "name": name, "currency": "USD", "created": true,
+                       "warnings": []}),
+            );
+            Ok(
+                json!({"customer": {"id": id, "name": name, "state": "active", "currency": "USD"},
+                      "created": true, "warnings": []}),
+            )
+        });
+    builder
+        .router
+        .add("isp.customer.state", |app: App, params: Value| async move {
+            let id = params["id"].as_str().unwrap_or_default().to_string();
+            let (name, device) = app
+                .state::<Written>()
+                .customers
+                .lock()
+                .iter()
+                .find(|(known, ..)| *known == id)
+                .map(|(_, name, device)| (name.clone(), device.clone()))
+                .ok_or_else(|| AppError::not_found(format!("customer `{id}`")))?;
+            let state = params["state"].as_str().unwrap_or_default().to_string();
+            let reason = params["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            app.audit(
+                "isp.customer.state",
+                device.as_deref(),
+                format!("Set {name} from active to {state} ({reason})"),
+                json!({"customer": id, "name": name, "was": "active", "now": state,
+                       "reason": reason, "device_changed": false}),
+            );
+            Ok(json!({"customer": {"id": id, "name": name, "state": state}, "was": "active"}))
+        });
+}
+
+/// The trail filed under one device, newest first.
+fn trail_of(harness: &Harness, device_id: &str) -> Vec<LogEntry> {
+    harness
+        .app()
+        .store()
+        .log_query(&LogQuery {
+            stream: Some("audit".into()),
+            device_id: Some(device_id.to_string()),
+            ..LogQuery::default()
+        })
+        .expect("the audit trail")
+}
+
+/// The paid edition, after a person edited SW1 and the ledger saved and
+/// suspended a customer whose service hangs off it, written the way the
+/// ledger wrote it until 23 November. The incident on SW1 takes the trail
+/// in, and `logs.around` reads an entry by its id from any stream, as the
+/// real features do. Returns the harness and the ledger's two entry ids,
+/// newest first.
+async fn suspended_under_sw1(isp_access: bool) -> (Harness, Vec<i64>) {
+    let harness = Harness::with(Options {
+        devices: vec!["SW1"],
+        isp: true,
+        extra: Some(ledger_writes),
+        settings: json!({"isp_access": isp_access}),
+        ..Options::default()
+    })
+    .await;
+    let reach = reach(&harness);
+    reach.flag("timeline: the audit trail");
+    reach.flag("around: the stored entry");
+    let sw1 = harness.lab.id("SW1");
+    harness
+        .app()
+        .rpc("devices.update", json!({"id": sw1, "site": "Lab"}))
+        .await
+        .expect("a person's own edit");
+    let saved = harness
+        .app()
+        .rpc(
+            "isp.customer.save",
+            json!({"name": CUSTOMER, "currency": "USD", "device_id": sw1}),
+        )
+        .await
+        .expect("saved");
+    let customer = saved["customer"]["id"].as_str().expect("an id").to_string();
+    harness
+        .app()
+        .rpc(
+            "isp.customer.state",
+            json!({"id": customer, "state": "suspended", "reason": REASON}),
+        )
+        .await
+        .expect("suspended");
+    let trail = trail_of(&harness, &sw1);
+    let ledger: Vec<i64> = trail
+        .iter()
+        .filter(|entry| entry.source.starts_with("isp."))
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(ledger.len(), 2, "{trail:#?}");
+    assert!(
+        trail
+            .iter()
+            .any(|entry| entry.message.contains(REASON) && entry.message.contains(CUSTOMER))
+            && trail.iter().any(|entry| entry.message == OWN_ENTRY),
+        "the trail holds what the ledger wrote, beside a person's own entry: {trail:#?}"
+    );
+    (harness, ledger)
+}
+
+/// Everything the model was sent, and everything a screen or the history got.
+async fn seen_anywhere(harness: &Harness, turn: &Turn) -> String {
+    format!(
+        "{}\n{}",
+        harness.sent_to_model(),
+        harness.everything_published_and_stored(&[turn]).await
+    )
+}
+
+#[tokio::test]
+async fn a_customer_suspended_under_a_device_reaches_the_model_neither_through_the_trail_nor_through_an_incident_under_any_setting()
+ {
+    for isp_access in [false, true] {
+        let (harness, _) = suspended_under_sw1(isp_access).await;
+        let at = format!("isp_access {isp_access}");
+        harness.script(vec![
+            Step::tool("query_logs", json!({"stream": "audit"})),
+            Step::tool("query_logs", json!({"stream": "audit", "device": "SW1"})),
+            Step::tool("get_incident", json!({"id": "inc-1"})),
+            Step::text("Done."),
+        ]);
+        let turn = harness.send("what has been happening on SW1?").await;
+        assert_eq!(turn.stop(), "end", "{at}");
+        record(&harness, &format!("the ledger in the trail, {at}"), &turn);
+        let results = harness.results_sent_to_model();
+        assert_eq!(results.len(), 3, "{at}: {results:#?}");
+
+        // Her name, what somebody typed about her and her number: with the
+        // setting off nothing about her, and with it on a customer is what
+        // the ledger's own tools say, which is never what was typed.
+        let everything = seen_anywhere(&harness, &turn).await;
+        for said in [CUSTOMER, "Jane", REASON, "unpaid", "rang her", PHONE] {
+            assert!(
+                !everything.contains(said),
+                "{at}: `{said}` reached the model or a screen"
+            );
+        }
+        let why = if isp_access {
+            "is not passed on under any setting"
+        } else {
+            "ISP access for the assistant is off"
+        };
+        for (content, is_error) in &results {
+            assert!(!is_error, "{at}: {content}");
+            // Held back, and said to be, so that what is shown is not taken
+            // for all there is …
+            assert!(
+                content.contains("2 entr(ies) of the ISP ledger's audit trail are not shown")
+                    && content.contains(why)
+                    && content.contains("not all there is"),
+                "{at}: {content}"
+            );
+            // … in no form: not even which of the ledger's actions it was,
+            // which with the device and the time says whose service it is.
+            assert!(!content.contains("isp.customer"), "{at}: {content}");
+            // What is not the ledger's is still shown, as it is.
+            assert!(content.contains(OWN_ENTRY), "{at}: {content}");
+        }
+        assert!(
+            results[2].0.contains("GigabitEthernet0/3 is down"),
+            "{at}: the rest of the timeline is there: {}",
+            results[2].0
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_timeline_row_from_the_trail_that_does_not_name_its_action_is_held_back_and_counted_under_any_setting()
+ {
+    for isp_access in [false, true] {
+        let (harness, _) = suspended_under_sw1(isp_access).await;
+        let at = format!("isp_access {isp_access}");
+        // An operations feature that wrote the provenance differently: the
+        // entry's number and not its action. Nothing on such a row says
+        // whose it is, so none of them can be shown.
+        reach(&harness).flag("timeline: no action in the provenance");
+        let from_trail = trail_of(&harness, &harness.lab.id("SW1")).len();
+        harness.script(vec![
+            Step::tool("get_incident", json!({"id": "inc-1"})),
+            Step::text("Done."),
+        ]);
+        let turn = harness.send("and the incident?").await;
+        assert_eq!(turn.stop(), "end", "{at}");
+        let results = harness.results_sent_to_model();
+        assert_eq!(results.len(), 1, "{at}");
+        let (content, is_error) = &results[0];
+        assert!(!is_error, "{at}: {content}");
+        assert!(
+            content.contains(&format!(
+                "{from_trail} entr(ies) from the audit trail are not shown: nothing says which \
+                 feature wrote them"
+            )) && content.contains("not all there is"),
+            "{at}: {content}"
+        );
+        assert!(
+            content.contains("GigabitEthernet0/3 is down"),
+            "{at}: the rest of the timeline is still there: {content}"
+        );
+        for said in [CUSTOMER, REASON, PHONE, OWN_ENTRY] {
+            assert!(!content.contains(said), "{at}: `{said}` in {content}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_search_of_the_trail_by_words_reads_the_same_whether_or_not_the_ledgers_entries_hold_them()
+ {
+    for isp_access in [false, true] {
+        let (harness, _) = suspended_under_sw1(isp_access).await;
+        let at = format!("isp_access {isp_access}");
+        // Words the ledger's entries hold, beside words nothing holds. A
+        // count of what matched, or a page that came back fuller than what
+        // is shown, would say which is which: "is there a customer of that
+        // name", "was somebody's reason this".
+        let searches = [
+            json!({"stream": "audit", "text": CUSTOMER}),
+            json!({"stream": "audit", "text": "Nobody Atall"}),
+            json!({"stream": "audit", "text": "rang her", "limit": 1}),
+            json!({"stream": "audit", "text": "Nobody Atall", "limit": 1}),
+            json!({"stream": "audit", "text": "isp.customer"}),
+            json!({"stream": "audit", "text": "Updated device"}),
+            // What a device sent cannot be the ledger's: not a word about it.
+            json!({"stream": "syslog", "text": "Nobody Atall"}),
+            // Her name is in both of the ledger's entries: a page as small as
+            // the limit would come back full, with more behind it, where a
+            // word nothing holds comes back empty.
+            json!({"stream": "audit", "text": CUSTOMER, "limit": 1}),
+        ];
+        let mut steps: Vec<Step> = searches
+            .iter()
+            .map(|input| Step::tool("query_logs", input.clone()))
+            .collect();
+        steps.push(Step::text("Done."));
+        harness.script(steps);
+        let turn = harness.send("search the trail").await;
+        assert_eq!(turn.stop(), "end", "{at}");
+        record(
+            &harness,
+            &format!("the trail searched by words, {at}"),
+            &turn,
+        );
+        let results = harness.results_sent_to_model();
+        assert_eq!(results.len(), searches.len(), "{at}: {results:#?}");
+        assert_eq!(results[0], results[1], "{at}");
+        assert_eq!(results[2], results[3], "{at}");
+        assert_eq!(results[4], results[1], "{at}");
+        assert_eq!(results[7], results[3], "{at}");
+        let said = "A search by words leaves out every entry of the ISP ledger's audit trail";
+        for (content, is_error) in &results[..6] {
+            assert!(!is_error, "{at}: {content}");
+            assert!(
+                content.contains(said) && !content.contains("are not shown"),
+                "{at}: said alike whatever matched, and without a count: {content}"
+            );
+        }
+        // A person's own entry is found by its words as before.
+        assert!(
+            results[5].0.contains(OWN_ENTRY) && results[5].0.contains("1 entr(ies)"),
+            "{at}: {}",
+            results[5].0
+        );
+        assert!(
+            !results[6].1 && !results[6].0.contains(said),
+            "{at}: {}",
+            results[6].0
+        );
+        let everything = seen_anywhere(&harness, &turn).await;
+        // The words the model typed are its own; what came back is not.
+        for said in [REASON, "unpaid", "Set Jane", "Added customer"] {
+            assert!(!everything.contains(said), "{at}: `{said}` came back");
+        }
+    }
+}
+
+#[tokio::test]
+async fn log_context_refuses_an_entry_of_the_ledgers_and_what_happened_around_it_under_any_setting()
+{
+    for isp_access in [false, true] {
+        let (harness, ledger) = suspended_under_sw1(isp_access).await;
+        let at = format!("isp_access {isp_access}");
+        let sw1 = harness.lab.id("SW1");
+        // An entry of the trail that names no action could be anybody's.
+        harness.app().audit(
+            "",
+            Some(&sw1),
+            format!("Set {CUSTOMER} to suspended"),
+            json!({}),
+        );
+        let trail = trail_of(&harness, &sw1);
+        let nameless = trail
+            .iter()
+            .find(|entry| entry.source.is_empty())
+            .expect("the nameless entry")
+            .id;
+        let own = trail
+            .iter()
+            .find(|entry| entry.message == OWN_ENTRY)
+            .expect("the person's own entry")
+            .id;
+        harness.script(vec![
+            Step::tool("log_context", json!({"entry_id": ledger[0]})),
+            Step::tool("log_context", json!({"entry_id": ledger[1]})),
+            Step::tool("log_context", json!({"entry_id": nameless})),
+            Step::tool("log_context", json!({"entry_id": own})),
+            Step::text("Done."),
+        ]);
+        let turn = harness.send("what happened around those?").await;
+        assert_eq!(turn.stop(), "end", "{at}");
+        record(&harness, &format!("around the ledger's entry, {at}"), &turn);
+        let results = harness.results_sent_to_model();
+        assert_eq!(results.len(), 4, "{at}: {results:#?}");
+        for (content, is_error) in &results[..3] {
+            // Refused, with neither the entry nor where and when it was: the
+            // window is drawn around the device that serves her.
+            assert!(is_error, "{at}: {content}");
+            assert!(
+                content.contains("Refused")
+                    && content.contains("neither it nor what happened around it is shown"),
+                "{at}: {content}"
+            );
+            for said in [CUSTOMER, REASON, PHONE, "SW1", sw1.as_str(), "Window"] {
+                assert!(!content.contains(said), "{at}: `{said}` in {content}");
+            }
+        }
+        assert!(
+            results[0].0.contains("ISP ledger")
+                && results[1].0.contains("ISP ledger")
+                && results[2].0.contains("nothing says which feature wrote it"),
+            "{at}: {results:#?}"
+        );
+        // An entry of the trail that is a person's own is read as before.
+        let (content, is_error) = &results[3];
+        assert!(!is_error, "{at}: {content}");
+        assert!(
+            content.contains(OWN_ENTRY) && content.contains("Window"),
+            "{at}: {content}"
+        );
+        assert!(
+            !turn
+                .tool_results()
+                .iter()
+                .take(3)
+                .any(|(_, _, summary)| summary.contains(&sw1)),
+            "{at}: the cards do not say where either"
+        );
+    }
+}
+
 // -------------------------------------------------- everything, misbehaving
 
 /// Every tool of the set, once. The three that write are answered yes.
@@ -686,6 +1085,9 @@ fn every_new_tool(customers: usize) -> Vec<Step> {
         Step::tool("get_evidence", json!({"id": "ev-text"})),
         Step::tool("discovery_results", json!({"only_new": false})),
         Step::tool("automation_runs", json!({})),
+        Step::tool("qos_status", json!({})),
+        Step::tool("top_talkers", json!({"by": "application"})),
+        Step::tool("list_snippets", json!({"device": "SW1"})),
         Step::tool("isp_overview", json!({})),
         Step::tool("isp_customers", json!({"limit": customers})),
         Step::tool("isp_invoices", json!({})),
@@ -700,7 +1102,7 @@ fn every_new_tool(customers: usize) -> Vec<Step> {
 /// tests are about what comes back, not about how soon.
 const SLOW: Duration = Duration::from_secs(240);
 
-const READS: usize = 17;
+const READS: usize = 20;
 const ROWS: usize = 20;
 const CHARS: usize = 3_000;
 

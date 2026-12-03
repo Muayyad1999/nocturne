@@ -10,8 +10,8 @@ use nocturne_app::util::now_ms;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::boundary;
 use super::{DEVICE_ARG, Tool, ToolCtx, ToolOk, device_ref, params, schema};
+use super::{boundary, ledger};
 use crate::shape::{self, Table};
 use crate::view::Link;
 
@@ -376,24 +376,52 @@ struct LogParams {
     limit: Option<usize>,
 }
 
+/// How many entries a search by words that can meet the audit trail reads:
+/// the most `logs.query` hands back. Its own page, not the model's limit, so
+/// that whether it came back full says nothing about what was left out of
+/// it — short of a thousand matches.
+const SEARCH_PAGE: usize = 1_000;
+
 async fn query_logs(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
     let input: LogParams = params(input)?;
     let hours = input.hours.unwrap_or(24.0).clamp(0.1, 2_160.0);
     let since = now_ms() - (hours * 3_600_000.0) as i64;
     let device_id = device_id_of(ctx, input.device.as_deref()).await?;
+    let limit = input.limit.unwrap_or(ctx.caps().rows).clamp(1, 200);
+    // The logs feature's own default, named here: whether a search can meet
+    // the audit trail is decided by what was asked, before anything is read.
+    let stream = input.stream.unwrap_or_else(|| "syslog".into());
+    let searched = input
+        .text
+        .as_deref()
+        .is_some_and(|text| !text.trim().is_empty())
+        && ledger::reaches_the_trail(&stream);
     let found = ctx
         .rpc(
             boundary::LOGS_QUERY,
             json!({
-                "stream": input.stream, "device_id": device_id, "text": input.text,
+                "stream": stream, "device_id": device_id, "text": input.text,
                 "since": since, "max_severity": input.max_severity,
-                "limit": input.limit.unwrap_or(ctx.caps().rows).min(200),
+                "limit": if searched { SEARCH_PAGE } else { limit },
             }),
         )
         .await?;
     let entries = found["entries"].as_array().cloned().unwrap_or_default();
+    // The audit trail holds the ISP ledger's entries too, and with them what
+    // the ledger wrote about a customer.
+    let sifted = ledger::sift(&entries, ledger::log_entry);
+    let shown = &sifted.kept[..sifted.kept.len().min(limit)];
+    let more = found["has_more"].as_bool() == Some(true) || sifted.kept.len() > limit;
+    // A search by words is counted by what it shows and says the same about
+    // the ledger whatever it matched; any other query is counted whole, with
+    // what it left out said.
+    let (counted, left_out) = if searched {
+        (shown.len(), vec![ledger::NOT_SEARCHED.to_string()])
+    } else {
+        (entries.len(), sifted.notes(ctx.ledger_open()))
+    };
     let mut lines = Vec::new();
-    for entry in entries.iter().take(ctx.caps().rows) {
+    for entry in shown.iter().take(ctx.caps().rows) {
         lines.push(format!(
             "{} [{}] {} {}",
             shape::iso(entry["ts"].as_i64().unwrap_or_default()),
@@ -405,25 +433,30 @@ async fn query_logs(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
             shape::one_line(&shape::text_of(entry, "message"), 240),
         ));
     }
-    let body = if lines.is_empty() {
-        "No log entries match.".to_string()
-    } else {
+    let body = if !lines.is_empty() {
         shape::data_block(
             "log entries, newest first",
             &shape::cap_text(&lines.join("\n"), ctx.caps().chars),
         )
+    } else if searched || entries.is_empty() {
+        "No log entries match.".to_string()
+    } else {
+        "None of them can be shown here.".to_string()
     };
     Ok(ToolOk::new(
         format!(
-            "{} entr(ies) in the last {hours} hour(s){}.\n\n{body}",
-            entries.len(),
-            if found["has_more"].as_bool() == Some(true) {
+            "{counted} entr(ies) in the last {hours} hour(s){}.{}\n\n{body}",
+            if more {
                 ", and there are older ones"
             } else {
                 ""
-            }
+            },
+            left_out
+                .iter()
+                .map(|said| format!(" {said}"))
+                .collect::<String>(),
         ),
-        format!("{} log line(s)", entries.len()),
+        format!("{counted} log line(s)"),
     ))
 }
 

@@ -17,8 +17,8 @@ use nocturne_app::util::now_ms;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::boundary;
 use super::{DEVICE_ARG, Tool, ToolCtx, ToolOk, device_ref, params, schema};
+use super::{boundary, ledger};
 use crate::shape::{self, Table};
 use crate::view::Link;
 
@@ -346,15 +346,25 @@ async fn get_incident(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
         ));
     }
 
-    let mut timeline = incident["timeline"].as_array().cloned().unwrap_or_default();
+    let every = incident["timeline"].as_array().cloned().unwrap_or_default();
+    // A sync takes in every audit entry filed under one of the incident's
+    // devices, the ISP ledger's among them, with the entry's message as the
+    // row's text.
+    let sifted = ledger::sift(&every, ledger::timeline_row);
+    let mut timeline = sifted.kept.clone();
     timeline.sort_by_key(|entry| entry["ts"].as_i64());
     let gaps = incident["gaps"].as_u64().unwrap_or(0);
     let rows = ctx.caps().rows.min(timeline.len()).max(1);
     // A line gets its share of the timeline's half; a long entry is cut at
     // its end, where the provenance is, rather than dropped.
-    let line = |entry: &Value| timeline_line(entry, ((chars / 2) / rows).clamp(60, 600));
-    out.push(if timeline.is_empty() {
+    let line = |entry: &&Value| timeline_line(entry, ((chars / 2) / rows).clamp(60, 600));
+    out.push(if every.is_empty() {
         "Timeline: no entries yet.".to_string()
+    } else if timeline.is_empty() {
+        format!(
+            "Timeline: none of its {} entr(ies) can be shown here.",
+            every.len()
+        )
     } else if timeline.len() <= rows {
         format!(
             "Timeline, oldest first ({} entr(ies)):\n{}",
@@ -389,15 +399,25 @@ async fn get_incident(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
              was gathered. What happened there is unknown, not nothing."
         ));
     }
+    // The tool's own words, made of counts: outside the block, where nothing
+    // a record holds can be.
+    let left_out = sifted.notes(ctx.ledger_open());
     Ok(ToolOk::new(
-        shape::data_block(
-            &format!("incident {}: what people recorded", input.id),
-            &out.join("\n\n"),
+        format!(
+            "{}{}",
+            shape::data_block(
+                &format!("incident {}: what people recorded", input.id),
+                &out.join("\n\n"),
+            ),
+            left_out
+                .iter()
+                .map(|said| format!("\n\n{said}"))
+                .collect::<String>(),
         ),
         format!(
             "{} — {} timeline entr(ies)",
             shape::truncate(&title, 60),
-            timeline.len()
+            every.len()
         ),
     ))
 }

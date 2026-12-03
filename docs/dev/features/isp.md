@@ -136,8 +136,9 @@ guess.
   A phone number, an e-mail address, a postal address, an account code and a
   note never reach a model, under any setting: `nocturne-ai::redact` is for
   device configurations, so the assistant's tools pass on only the fields
-  they name. By default they pass on counts and states and nothing about any
-  one customer. An operator who switches the assistant's `isp_access` setting
+  they name. By default they pass on nothing of the ledger at all: no
+  customer, no invoice and no total. An operator who switches the assistant's
+  `isp_access` setting
   on (off by default) lets it see, per customer, an id, the name, the state,
   the plan and the balance, and invoices by number, state and amount; that is
   the whole of it, and it is written in
@@ -350,15 +351,17 @@ test reads the schema back to keep it that way. TypeScript:
    invoiced in the currency it was agreed in, so a customer whose currency
    moved from under their plan would be left out of every billing run. A
    customer who has a plan and no ledger can be deleted and created again.
-10. **`isp.summary` is the assistant's method.** It carries counts, states and
-    per-currency money and no name, code, phone number, email address, street
-    or note; a test fails if any of those appear in it. It is the only method
-    of this feature an assistant tool may call while the assistant's
-    `isp_access` setting is off, which is the default. With it on, the
-    assistant's ledger tools also read `isp.customers`, `isp.subscriptions`,
-    `isp.arrears` and `isp.invoices`, and pass on an allow-list of fields
-    (never contact details, codes or notes); the methods themselves are
-    unchanged and no method of this feature that writes is reachable.
+10. **The assistant reads the ledger only when a person lets it.**
+    `isp.summary` carries counts, states and per-currency money and no name,
+    code, phone number, email address, street or note; a test fails if any
+    of those appear in it. While the assistant's `isp_access` setting is off,
+    which is the default, no method of this feature is reachable from any
+    assistant tool, `isp.summary` included: the model gets nothing of the
+    ledger, not even a total. With it on, the assistant's ledger tools read
+    `isp.summary`, `isp.customers`, `isp.subscriptions`, `isp.arrears` and
+    `isp.invoices`, and pass on an allow-list of fields (never contact
+    details, codes or notes); the methods themselves are unchanged and no
+    method of this feature that writes is reachable.
 11. **Every check-then-write is one transaction** (`db::atomically`, over the
     core's `Store::transaction`). `App::rpc` runs handlers on several threads,
     so two operators — or one request and its retry — can land at the same

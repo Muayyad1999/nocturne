@@ -19,9 +19,14 @@
 //! a model allowed to use it could ask "is there a customer with this phone
 //! number" and learn the answer from the count. The name filter here is
 //! therefore applied again on this side, to names only.
+//!
+//! What the ledger wrote into the audit trail reaches other tools through
+//! other features — the trail itself, an entry by its id, an incident's
+//! timeline. Those tools leave the ledger's entries out under any setting
+//! and say how many: the end of this file.
 
 use futures::StreamExt;
-use nocturne_app::error::AppResult;
+use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::now_ms;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -571,4 +576,352 @@ async fn isp_invoices(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
         ),
         format!("{} invoice(s)", invoices.len().min(rows)),
     ))
+}
+
+// ------------------------------------------- what the ledger wrote, elsewhere
+
+// The ledger audits what it does, and other features hand the audit trail
+// on to tools that are not the ledger's: `logs.query` reads it,
+// `logs.around` reads any stored entry by its id, and an incident's timeline
+// takes in every entry filed under one of the incident's devices
+// (`incidents.get`). Until 23 November the ledger wrote a customer's name,
+// the reason somebody typed for suspending her and an invoice line's
+// description into its messages, and filed her entries under the device
+// that serves her; a trail written then still says so, and a trail is not
+// cleaned by a later version of the feature that wrote it. With
+// `isp_access` off none of it is the model's; with it on, a customer is what
+// the ledger's own tools pass on, and where her service is and what was
+// typed about her are not among that — nor is an entry's action with its
+// time, which beside a device's history says whose service it is. So the
+// tools that meet these entries pass on none of them, under any setting,
+// and say how many they left out and why: a list with holes in it that does
+// not say so is read as complete.
+
+/// Whose a record repeated from the audit trail is, as far as the ledger
+/// goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Audited {
+    /// Not the ledger's: shown as it is.
+    Other,
+    /// One of the ledger's entries.
+    Ledger,
+    /// From the audit trail, with nothing to say which feature wrote it: it
+    /// could be the ledger's, so it is not shown either.
+    Unattributed,
+}
+
+/// The ledger's actions are its methods' names: `isp.…`.
+fn is_ledger_action(action: &str) -> bool {
+    action
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("isp."))
+}
+
+fn of_action(action: Option<&str>) -> Audited {
+    match action.map(str::trim).filter(|action| !action.is_empty()) {
+        Some(action) if is_ledger_action(action) => Audited::Ledger,
+        Some(_) => Audited::Other,
+        None => Audited::Unattributed,
+    }
+}
+
+/// A stored log entry (`LogEntry`). An entry of the `audit` stream is the
+/// ledger's when its action — its `source` — is one of the ledger's
+/// methods. A line of another stream whose sender calls itself `isp.…` is a
+/// device's. An entry that does not say
+/// which stream it is in is judged as if it were in the trail, and one there
+/// that names no action could be anybody's.
+pub(super) fn log_entry(entry: &Value) -> Audited {
+    let in_trail = entry["stream"]
+        .as_str()
+        .is_none_or(|stream| stream.trim().eq_ignore_ascii_case("audit"));
+    if in_trail {
+        of_action(entry["source"].as_str())
+    } else {
+        Audited::Other
+    }
+}
+
+/// ``audit entry <n> (`<action>`)`` — the provenance the operations feature
+/// gives a timeline row it read from the trail (`audit_entry` in
+/// `crates/nocturne-ops/src/timeline.rs`) — as `(n, action)`. Anything else,
+/// and an action with a backquote in it, is not that.
+fn audit_provenance(evidence: &str) -> Option<(&str, &str)> {
+    let (number, rest) = evidence
+        .trim()
+        .strip_prefix("audit entry ")?
+        .split_once(' ')?;
+    let action = rest.strip_prefix("(`")?.strip_suffix("`)")?;
+    let plain = !number.is_empty() && number.chars().all(|char| char.is_ascii_digit());
+    (plain && !action.contains('`')).then_some((number, action))
+}
+
+/// A row of an incident's timeline. A row read from the trail has the id
+/// `audit:<n>` or was read from `store.logs`, and the entry's action is
+/// written only in its provenance. A row from the trail whose provenance does
+/// not name the action in that one form, or names another entry than the
+/// row's id, cannot be told from the ledger's and is `Unattributed`. The
+/// trail's own gaps (it could not be read, or was cut) are the operations
+/// feature's sentences, not an entry's.
+pub(super) fn timeline_row(row: &Value) -> Audited {
+    let id = row["id"].as_str().unwrap_or_default();
+    let source = &row["source"];
+    let entry = id.strip_prefix("audit:");
+    let from_trail =
+        entry.is_some() || source["from"].as_str().map(str::trim) == Some("store.logs");
+    if !from_trail || (entry.is_none() && row["kind"].as_str() == Some("gap")) {
+        return Audited::Other;
+    }
+    match audit_provenance(source["evidence"].as_str().unwrap_or_default()) {
+        Some((number, action)) if entry.is_none_or(|own| own == number) => of_action(Some(action)),
+        _ => Audited::Unattributed,
+    }
+}
+
+/// A list of records from the trail, sifted for a model.
+pub(super) struct Sifted<'a> {
+    /// What may be shown, in the order given.
+    pub kept: Vec<&'a Value>,
+    /// The ledger's, left out.
+    pub ledger: usize,
+    /// From the trail with nothing to say whose, left out.
+    pub unattributed: usize,
+}
+
+/// Keep what is not the ledger's, and count what is left out.
+pub(super) fn sift(items: &[Value], whose: fn(&Value) -> Audited) -> Sifted<'_> {
+    let mut sifted = Sifted {
+        kept: Vec::new(),
+        ledger: 0,
+        unattributed: 0,
+    };
+    for item in items {
+        match whose(item) {
+            Audited::Other => sifted.kept.push(item),
+            Audited::Ledger => sifted.ledger += 1,
+            Audited::Unattributed => sifted.unattributed += 1,
+        }
+    }
+    sifted
+}
+
+impl Sifted<'_> {
+    /// What goes beneath the list: see [`notes`].
+    pub fn notes(&self, open: bool) -> Vec<String> {
+        notes(self.ledger, self.unattributed, open)
+    }
+}
+
+/// Why the ledger's entries are not shown, as `open` (the `isp_access`
+/// setting) has it.
+fn why(open: bool) -> &'static str {
+    if open {
+        "what the ledger writes there can hold what somebody typed about a customer and which \
+         device serves them, so it is not passed on under any setting; the ledger's own tools \
+         say what may be said about its customers"
+    } else {
+        "ISP access for the assistant is off (`isp_access` in its settings)"
+    }
+}
+
+/// The tool's own sentences about what it left out: how many, and why.
+/// Counts only, and nothing of what was left out. They go outside the data
+/// block, where nothing a record holds can be.
+pub(super) fn notes(ledger: usize, unattributed: usize, open: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if ledger > 0 {
+        notes.push(format!(
+            "{ledger} entr(ies) of the ISP ledger's audit trail are not shown: {}. What is shown \
+             is not all there is.",
+            why(open)
+        ));
+    }
+    if unattributed > 0 {
+        notes.push(format!(
+            "{unattributed} entr(ies) from the audit trail are not shown: nothing says which \
+             feature wrote them, and the ISP ledger's are not passed on. What is shown is not \
+             all there is."
+        ));
+    }
+    notes
+}
+
+/// Whether a query of `stream` can answer with entries of the audit trail:
+/// every stream but the three that devices and log rules write. `""` and `*` are
+/// every stream at once.
+pub(super) fn reaches_the_trail(stream: &str) -> bool {
+    !["syslog", "trap", "event"]
+        .iter()
+        .any(|other| stream.trim().eq_ignore_ascii_case(other))
+}
+
+/// Said under every search by words that can meet the trail, whatever it
+/// found. What a search matched is an answer about the words of what it
+/// matched, so a count of the ledger's entries that matched — or a page that
+/// came back fuller than what is shown — would tell whether a customer of
+/// that name, or that reason, is in the ledger. None is given, and this
+/// sentence does not depend on whether any matched.
+pub(super) const NOT_SEARCHED: &str = "A search by words leaves out every entry of the ISP \
+     ledger's audit trail, and every audit entry that does not say which feature wrote it, \
+     without counting them: how many matched would say what they hold. Search without `text` to \
+     have them counted.";
+
+/// The refusal of an entry asked for by its id that is the ledger's, or
+/// that nobody can tell is not (`whose`). Neither the entry nor the window
+/// around it is shown: the window is drawn around the device that serves a
+/// customer.
+pub(super) fn refused(entry_id: i64, whose: Audited, open: bool) -> AppError {
+    AppError::forbidden(match whose {
+        Audited::Unattributed => format!(
+            "Log entry {entry_id} is in the audit trail and nothing says which feature wrote it; \
+             the ISP ledger's entries are not passed on, so neither it nor what happened around \
+             it is shown."
+        ),
+        _ => format!(
+            "Log entry {entry_id} is one of the ISP ledger's audit entries, so neither it nor \
+             what happened around it is shown: {}.",
+            why(open)
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_entry_is_the_ledgers_by_its_action_in_the_trail_and_nobodys_when_it_names_none() {
+        let entry = |stream: Value, source: Value| json!({"stream": stream, "source": source});
+        let audit = |source: Value| log_entry(&entry(json!("audit"), source));
+        assert_eq!(audit(json!("isp.customer.state")), Audited::Ledger);
+        assert_eq!(audit(json!(" ISP.invoice.void ")), Audited::Ledger);
+        assert_eq!(audit(json!("device.update")), Audited::Other);
+        // `isp` alone, or a word that starts like it, is not the ledger's.
+        assert_eq!(audit(json!("ispell.run")), Audited::Other);
+        assert_eq!(audit(json!("")), Audited::Unattributed);
+        assert_eq!(audit(Value::Null), Audited::Unattributed);
+        // A device that calls itself `isp.core1` sends syslog, not the ledger.
+        assert_eq!(
+            log_entry(&entry(json!("syslog"), json!("isp.core1"))),
+            Audited::Other
+        );
+        // Not saying which stream is not "not the trail".
+        assert_eq!(
+            log_entry(&entry(Value::Null, json!("isp.invoice.void"))),
+            Audited::Ledger
+        );
+        assert_eq!(
+            log_entry(&entry(json!(7), json!(""))),
+            Audited::Unattributed
+        );
+    }
+
+    #[test]
+    fn a_timeline_row_is_the_ledgers_by_the_action_its_provenance_names_and_nobodys_without_one() {
+        let row = |id: &str, kind: &str, from: &str, evidence: &str| {
+            json!({"id": id, "kind": kind, "text": "Set Jane Doe from active to suspended",
+                   "source": {"from": from, "evidence": evidence, "gathered_at": 1}})
+        };
+        let trail =
+            |id: &str, evidence: &str| timeline_row(&row(id, "log", "store.logs", evidence));
+        assert_eq!(
+            trail("audit:6", "audit entry 6 (`isp.customer.state`)"),
+            Audited::Ledger
+        );
+        assert_eq!(
+            trail("audit:7", "audit entry 7 (`device.update`)"),
+            Audited::Other
+        );
+        assert_eq!(
+            timeline_row(&row(
+                "audit:8",
+                "command",
+                "store.logs",
+                "audit entry 8 (`devices.exec`)"
+            )),
+            Audited::Other
+        );
+        // The number and no action, another entry's number, no number, an
+        // action that closes its own quotes, nothing at all: nobody can tell
+        // whose, so nobody's.
+        for evidence in [
+            "audit entry 6",
+            "audit entry 9 (`device.update`)",
+            "audit entry (`device.update`)",
+            "audit entry 6 (`device.update` `isp.customer.state`)",
+            "audit entry 6 (``)",
+            "",
+        ] {
+            assert_eq!(
+                trail("audit:6", evidence),
+                Audited::Unattributed,
+                "{evidence}"
+            );
+        }
+        // From the trail by where it was read, with no id to compare.
+        assert_eq!(
+            trail("entry-6", "audit entry 6 (`isp.customer.save`)"),
+            Audited::Ledger
+        );
+        assert_eq!(trail("entry-6", "audit entry 6"), Audited::Unattributed);
+        // The trail's own gaps, and rows from anywhere else, are not entries.
+        assert_eq!(
+            timeline_row(&row(
+                "gap:audit:failed",
+                "gap",
+                "store.logs",
+                "the database is locked"
+            )),
+            Audited::Other
+        );
+        assert_eq!(
+            timeline_row(&row(
+                "alert:a1:fired",
+                "alert",
+                "alerts.get",
+                "alert `a1`: started_at"
+            )),
+            Audited::Other
+        );
+    }
+
+    #[test]
+    fn what_is_left_out_is_counted_and_said_why_with_nothing_of_what_it_was() {
+        let items = vec![
+            json!({"stream": "audit", "source": "isp.customer.save", "message": "Added customer Jane Doe"}),
+            json!({"stream": "audit", "source": "isp.customer.state", "message": "Set Jane Doe"}),
+            json!({"stream": "audit", "source": "device.update", "message": "Updated device `SW1`"}),
+            json!({"stream": "audit", "source": "", "message": "Jane again"}),
+        ];
+        let sifted = sift(&items, log_entry);
+        assert_eq!(sifted.kept, vec![&items[2]]);
+        assert_eq!((sifted.ledger, sifted.unattributed), (2, 1));
+        for open in [false, true] {
+            let notes = sifted.notes(open).join(" ");
+            assert!(
+                notes.contains("2 entr(ies) of the ISP ledger's audit trail are not shown")
+                    && notes.contains("1 entr(ies) from the audit trail are not shown")
+                    && notes.contains("not all there is")
+                    && !notes.contains("Jane")
+                    && !notes.contains("isp.customer"),
+                "{notes}"
+            );
+            assert_eq!(
+                notes.contains("ISP access for the assistant is off"),
+                !open,
+                "{notes}"
+            );
+        }
+        assert!(sift(&items[2..3], log_entry).notes(false).is_empty());
+    }
+
+    #[test]
+    fn only_the_streams_devices_and_rules_write_are_searched_without_meeting_the_trail() {
+        for stream in ["syslog", "trap", "event", " Syslog "] {
+            assert!(!reaches_the_trail(stream), "{stream}");
+        }
+        for stream in ["audit", "", "*", "AUDIT", "anything else"] {
+            assert!(reaches_the_trail(stream), "{stream}");
+        }
+    }
 }
