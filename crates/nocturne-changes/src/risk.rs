@@ -6,7 +6,10 @@
 //! lines (NTP, logging, SNMP location). Anything that removes configuration,
 //! anything Nocturne could not predict, anything on a device type that has
 //! never been checked against real hardware, and anything that cannot be
-//! undone automatically is more than that.
+//! undone automatically is more than that. QoS is never low, not even a
+//! policy that only marks traffic: a marking decides which queue the traffic
+//! takes on every link after this one, so re-marking an access port can
+//! starve another device's voice two hops away.
 
 use std::collections::BTreeSet;
 
@@ -258,6 +261,26 @@ mod tests {
         ]);
         let risk = assess(&inputs(&commands, &[]));
         assert_eq!(risk.level, RiskLevel::Low, "{:?}", risk.reasons);
+    }
+
+    #[test]
+    fn qos_is_never_low_even_when_it_only_marks_traffic() {
+        // An access port, no protected resource in sight: this level is all
+        // that stops the assistant re-marking a port by itself.
+        for commands in [
+            lines(&["class-map match-any voice", " match dscp ef"]),
+            lines(&["policy-map mark", " class voice", "  set dscp ef"]),
+            lines(&[
+                "policy-map mark",
+                " class class-default",
+                "  set dscp default",
+            ]),
+            lines(&["interface GigabitEthernet0/2", " service-policy input mark"]),
+            lines(&["interface GigabitEthernet0/2", " mls qos trust dscp"]),
+        ] {
+            let risk = assess(&inputs(&commands, &[]));
+            assert_ne!(risk.level, RiskLevel::Low, "{commands:?}");
+        }
     }
 
     #[test]

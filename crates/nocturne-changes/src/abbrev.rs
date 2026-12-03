@@ -30,32 +30,98 @@ pub enum Verdict {
     Unknown(String),
 }
 
+fn miscased(token: &str, lower: &str) -> Verdict {
+    Verdict::Refuse(format!(
+        "`{token}` must be written in lower case (`{lower}`): Nocturne sends configuration exactly as it is written here and compares it with what the device prints back"
+    ))
+}
+
+fn abbreviation(token: &str, candidates: &[&str]) -> Verdict {
+    match candidates {
+        [] => Verdict::Unknown(token.to_string()),
+        [one] => Verdict::Refuse(format!(
+            "`{token}` is an abbreviation of `{one}`; write the keyword out in full. \
+             A change is read by people and compared with the device afterwards, so Nocturne will not guess what an abbreviation meant."
+        )),
+        many => Verdict::Refuse(format!(
+            "`{token}` is an abbreviation ({}); write the keyword out in full.",
+            many.iter()
+                .map(|keyword| format!("`{keyword}`"))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        )),
+    }
+}
+
 /// Examine the leading keywords of one configuration line.
 pub fn inspect(line: &str) -> Verdict {
     let line = line.trim();
     let mut skip_next = false;
-    for raw in line.split_whitespace() {
+    // Keywords that may stand between a `NAMED` keyword and the name.
+    let mut qualifiers: &[&str] = &[];
+    // The keyword before this word: `cos` is the word itself only where a
+    // marking is meant (see `COS_AFTER`).
+    let mut previous: Option<String> = None;
+    let mut words = line.split_whitespace().peekable();
+    while let Some(raw) = words.next() {
+        let token = raw.trim_end_matches(',');
         if skip_next {
+            // `class-map match-any NAME`, `service-policy output NAME`: the
+            // name is the word after the qualifier, which is a keyword.
+            let lower = token.to_ascii_lowercase();
+            if qualifiers.contains(&lower.as_str()) {
+                if token != lower {
+                    return miscased(token, &lower);
+                }
+                qualifiers = &[];
+                continue;
+            }
+            // A qualifier cut short with the name still to come
+            // (`service-policy inp WAN`, `class-map match-an VOICE`) is an
+            // abbreviation like any other: the device completes it, so it is
+            // not what the device prints back, and the line that attaches a
+            // policy is not recognised as one by the rules that read it. A
+            // last word is the name: a child policy (`service-policy in`).
+            let cut: Vec<&str> = qualifiers
+                .iter()
+                .copied()
+                .filter(|qualifier| qualifier.starts_with(&lower) && *qualifier != lower)
+                .collect();
+            if !cut.is_empty() && words.peek().is_some() {
+                return abbreviation(token, &cut);
+            }
             // The word after `username` (and friends) is a name somebody chose.
             skip_next = false;
+            qualifiers = &[];
             continue;
         }
-        let token = raw.trim_end_matches(',');
         if token.is_empty() {
             return Verdict::Full;
         }
         let lower = token.to_ascii_lowercase();
-        if is_keyword(&lower) {
+        // `cos` is also the start of `cost` (`ip ospf cost`, `spanning-tree
+        // cost`): anywhere a marking is not meant it is that abbreviation,
+        // refused as it always was.
+        let cut_cost = lower == "cos"
+            && !previous
+                .as_deref()
+                .is_some_and(|word| COS_AFTER.contains(&word));
+        if is_keyword(&lower) && !cut_cost {
             if token != lower {
-                return Verdict::Refuse(format!(
-                    "`{token}` must be written in lower case (`{lower}`): Nocturne sends configuration exactly as it is written here and compares it with what the device prints back"
-                ));
+                return miscased(token, &lower);
             }
-            if FREE_TEXT.contains(&lower.as_str()) {
+            if FREE_TEXT.contains(&lower.as_str()) || VALUES.contains(&lower.as_str()) {
                 // The rest of the line is a value chosen by a human.
                 return Verdict::Full;
             }
             skip_next = NAMED.contains(&lower.as_str());
+            qualifiers = match lower.as_str() {
+                "class-map" => &["match-any", "match-all"],
+                "service-policy" => &["input", "output"],
+                "access-group" => &["name"],
+                _ => &[],
+            };
+            previous = Some(lower);
             continue;
         }
         if !token
@@ -65,46 +131,52 @@ pub fn inspect(line: &str) -> Verdict {
             // A value: an interface name, an address, a number, a label.
             return Verdict::Full;
         }
-        let candidates: Vec<&&str> = KEYWORDS
+        let candidates: Vec<&str> = KEYWORDS
             .iter()
-            .filter(|keyword| keyword.starts_with(&lower) && **keyword != lower)
+            .copied()
+            .filter(|keyword| keyword.starts_with(&lower) && *keyword != lower)
             .take(4)
             .collect();
-        return match candidates.as_slice() {
-            [] => Verdict::Unknown(token.to_string()),
-            [one] => Verdict::Refuse(format!(
-                "`{token}` is an abbreviation of `{one}`; write the keyword out in full. \
-                 A change is read by people and compared with the device afterwards, so Nocturne will not guess what an abbreviation meant."
-            )),
-            many => Verdict::Refuse(format!(
-                "`{token}` is an abbreviation ({}); write the keyword out in full.",
-                many.iter()
-                    .map(|keyword| format!("`{keyword}`"))
-                    .collect::<Vec<_>>()
-                    .join(" or ")
-            )),
-        };
+        return abbreviation(token, &candidates);
     }
     Verdict::Full
 }
+
+/// The keywords `cos` follows where it means a class-of-service marking:
+/// `match cos`, `set cos`, `mls qos trust cos`, `mls qos cos 5`.
+const COS_AFTER: &[&str] = &["match", "set", "trust", "qos"];
 
 fn is_keyword(lower: &str) -> bool {
     KEYWORDS.binary_search(&lower).is_ok()
 }
 
-/// Keywords after which the next word is a name, not a keyword.
+/// Keywords after which the next word is a name, not a keyword. A class or a
+/// policy is named by whoever wrote it, in any case: `class voice`,
+/// `service-policy input int` (after an optional qualifier, see `inspect`).
+/// So is an access list, which is as often named after what it does
+/// (`ip access-list extended DROP`, `ip access-group POLICE in`, `match
+/// access-group name DSCP`) as after a word of the QoS vocabulary.
 const NAMED: &[&str] = &[
     "username",
     "vrf",
     "route-map",
+    "class",
     "class-map",
     "policy-map",
+    "service-policy",
+    "extended",
+    "standard",
+    "access-group",
     "prefix-list",
     "keychain",
     "tacacs-server",
     "radius-server",
     "track",
 ];
+
+/// Keywords after which the rest of the line is values: markings by number
+/// or name (`match dscp ef af41`, `set cos 5`), whatever words they are.
+const VALUES: &[&str] = &["dscp", "cos", "precedence"];
 
 /// Keywords after which the rest of the line is free text.
 const FREE_TEXT: &[&str] = &[
@@ -147,6 +219,7 @@ const KEYWORDS: &[&str] = &[
     "auto",
     "auto-cost",
     "aux",
+    "average",
     "backup",
     "bandwidth",
     "banner",
@@ -159,14 +232,18 @@ const KEYWORDS: &[&str] = &[
     "cdp",
     "channel-group",
     "channel-protocol",
+    "cir",
     "class",
+    "class-default",
     "class-map",
     "clock",
     "comment",
     "con",
+    "conform-action",
     "connected",
     "console",
     "contact",
+    "cos",
     "cost",
     "crypto",
     "dead-interval",
@@ -185,6 +262,8 @@ const KEYWORDS: &[&str] = &[
     "domain-lookup",
     "domain-name",
     "dot1q",
+    "drop",
+    "dscp",
     "duplex",
     "dynamic",
     "edge",
@@ -193,12 +272,14 @@ const KEYWORDS: &[&str] = &[
     "end",
     "eq",
     "errdisable",
+    "exceed-action",
     "except",
     "exec",
     "exec-timeout",
     "exit",
     "export",
     "extended",
+    "fair-queue",
     "filter",
     "first",
     "flowcontrol",
@@ -251,11 +332,14 @@ const KEYWORDS: &[&str] = &[
     "mac",
     "mac-address",
     "match",
+    "match-all",
+    "match-any",
     "max",
     "maximum",
     "maximum-paths",
     "md5",
     "member",
+    "mls",
     "mode",
     "monitor",
     "motd",
@@ -285,10 +369,12 @@ const KEYWORDS: &[&str] = &[
     "passive-interface",
     "password",
     "peer",
+    "percent",
     "permit",
     "pim",
     "poe",
     "point-to-point",
+    "police",
     "policy",
     "policy-map",
     "port",
@@ -298,10 +384,12 @@ const KEYWORDS: &[&str] = &[
     "power",
     "pppoe",
     "pre-shared-key",
+    "precedence",
     "preempt",
     "prefix-list",
     "primary",
     "priority",
+    "priority-queue",
     "private-vlan",
     "privilege",
     "protocol",
@@ -309,13 +397,17 @@ const KEYWORDS: &[&str] = &[
     "pvst",
     "qos",
     "queue",
+    "queue-limit",
     "radius",
+    "random-detect",
     "range",
     "rapid-pvst",
     "rate",
+    "rate-limit",
     "receive",
     "redistribute",
     "redundancy",
+    "remaining",
     "remark",
     "remote-as",
     "remove",
@@ -387,6 +479,7 @@ const KEYWORDS: &[&str] = &[
     "uplinkfast",
     "username",
     "version",
+    "violate-action",
     "vlan",
     "vlans",
     "voice",
@@ -473,6 +566,125 @@ mod tests {
         ));
         // A label in capitals is a value, not a keyword.
         assert_eq!(inspect("ip access-list extended WEB"), Verdict::Full);
+    }
+
+    #[test]
+    fn a_class_or_policy_name_is_a_name_in_any_case() {
+        // The word after `class-map` used to be skipped as the name, and for
+        // `class-map match-any NAME` that word is `match-any`: the name was
+        // then examined as a keyword — refused in capitals, unknown in lower
+        // case, and refused outright where it looked like an abbreviation.
+        for line in [
+            "class-map match-any voice",
+            "class-map match-all voice",
+            "class-map match-any VOICE",
+            "class-map voice",
+            "policy-map voice",
+            "class voice",
+            "class VOICE",
+            "class net",
+            "class class-default",
+            "service-policy output voice",
+            "service-policy input int",
+            "service-policy WAN-EDGE",
+            "no class-map match-any int",
+        ] {
+            assert_eq!(inspect(line), Verdict::Full, "{line}");
+        }
+        // The qualifier is a keyword like any other.
+        assert!(matches!(
+            inspect("class-map MATCH-ANY voice"),
+            Verdict::Refuse(message) if message.contains("lower case")
+        ));
+    }
+
+    #[test]
+    fn the_words_of_modular_qos_are_words_not_abbreviations_of_others() {
+        for line in [
+            "set cos 5",
+            "match cos 3 4",
+            "match dscp ef af41",
+            "match ip dscp cs5",
+            "set dscp ef",
+            "match precedence 5",
+            "priority percent 10",
+            "bandwidth remaining percent 30",
+            "shape average 50000000",
+            "police cir 8000 conform-action transmit exceed-action drop",
+            "conform-action transmit",
+            "exceed-action drop",
+            "violate-action drop",
+            "random-detect",
+            "fair-queue",
+            "queue-limit 64 packets",
+            "mls qos",
+            "mls qos trust dscp",
+            "priority-queue out",
+            "rate-limit output 8000 1500 2000 conform-action transmit exceed-action drop",
+        ] {
+            assert_eq!(inspect(line), Verdict::Full, "{line}");
+        }
+        // Cut short, they are still refused.
+        assert!(matches!(inspect("pol 8000"), Verdict::Refuse(_)));
+        assert!(matches!(inspect("shape av 8000"), Verdict::Refuse(_)));
+    }
+
+    #[test]
+    fn the_new_words_let_nothing_through_that_was_refused_before() {
+        // Each of these was refused before the QoS words were known, and is
+        // still: a qualifier cut short in front of the name is an
+        // abbreviation, not the name, and `cos` outside a marking is the
+        // start of `cost`. The device would complete each one, so what it
+        // prints back is not what was sent.
+        for (line, full) in [
+            ("service-policy inp WAN-EDGE", "`input`"),
+            ("service-policy i WAN-EDGE", "`input`"),
+            ("service-policy o WAN-EDGE", "`output`"),
+            ("service-policy outp shape", "`output`"),
+            ("class-map match-an VOICE", "`match-any`"),
+            ("class-map m VOICE", "`match-any` or `match-all`"),
+            ("ip ospf cos 10", "`cost`"),
+            ("spanning-tree cos 19", "`cost`"),
+        ] {
+            match inspect(line) {
+                Verdict::Refuse(message) => assert!(message.contains(full), "{line}: {message}"),
+                other => panic!("`{line}` is let through: {other:?}"),
+            }
+        }
+        // As a name — the last word, a child policy — such a word is a name.
+        for line in [
+            "service-policy in",
+            "service-policy o",
+            "class-map m",
+            "match cos 5",
+            "set cos 5",
+            "mls qos trust cos",
+            "mls qos cos 5",
+        ] {
+            assert_eq!(inspect(line), Verdict::Full, "{line}");
+        }
+    }
+
+    #[test]
+    fn an_access_list_named_like_a_qos_word_is_a_name() {
+        // `drop`, `police`, `dscp` and `cos` are keywords now; an access list
+        // is often named after what it is for, in capitals.
+        for line in [
+            "ip access-list extended DROP",
+            "ip access-list standard POLICE",
+            "ip access-list extended dscp",
+            "ip access-group DROP in",
+            "ip access-group 101 out",
+            "match access-group name DSCP",
+            "match access-group 101",
+        ] {
+            assert_eq!(inspect(line), Verdict::Full, "{line}");
+        }
+        // What follows the name is still read.
+        assert!(matches!(
+            inspect("ip access-group DROP i"),
+            Verdict::Refuse(message) if message.contains("abbreviation")
+        ));
     }
 
     #[test]

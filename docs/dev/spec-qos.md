@@ -263,7 +263,8 @@ rollback like everything else.
   `remaining`, `average`, `random-detect`, `fair-queue`, `queue-limit`,
   `conform-action`, `exceed-action`, `violate-action`, `precedence`,
   `class-default`, `mls`, `priority-queue`, `rate-limit` are words, not
-  abbreviations of something else.
+  abbreviations of something else (`cos` where a marking is meant, after
+  `match`, `set`, `trust` or `qos`; elsewhere it is still `cost` cut short).
 * **Risk and protection.** Two protected kinds: `qos_on_management` — a
   `service-policy`, `police`, `shape` or `rate-limit` landing on the
   interface Nocturne reaches the device through, or a RouterOS `/queue` line
@@ -272,11 +273,18 @@ rollback like everything else.
   allow-list.
 * **Verify.** When a plan attaches or changes a policy and the platform
   collects `qos`, the kind is read after the apply and the policy must be
-  attached where the plan put it. Where the kind is unsupported the check is
-  reported as not run, never as passed.
-* **Rollback.** A policy is detached before it is removed. A changed
-  policy-map is an ordered section that is rebuilt; that path is tested with
-  a policy-map on the fake device, not only with access lists.
+  attached where the plan put it. Where the kind is unsupported, or the read
+  fails, the check is reported as not run (`not_run: true`), never as passed.
+* **Rollback.** A policy is detached before it is removed. A policy-map
+  whose classes change order is an ordered section that is rebuilt (one
+  whose classes keep their order is edited in place); that path is tested with
+  a policy-map on the lab simulator, which refuses what IOS refuses, not only
+  with access lists (the fake device holds one level of configuration and
+  cannot hold a policy map's classes).
+
+The order the commands are put in, what planning refuses and why, and where
+each protected kind lands are in `docs/dev/features/changes.md` ("Quality of
+service").
 
 Built-in configuration templates (data, in the template library): a
 voice/video/critical/best-effort policy for a WAN uplink (IOS MQC), a shaped
