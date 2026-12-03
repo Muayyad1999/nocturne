@@ -32,8 +32,8 @@ Contents:
 | `detect` | Recognise the device from SNMP, its SSH banner or one probe command |
 | `cli` | Log in, keep its place in the output, drive the pager, notice a refused command |
 | `config` | Fetch the configuration, diff two fetches, apply lines, save, arm a dead-man switch |
-| `policy` | Tell a read from a change before anything is sent — the AI and the automation never get past this |
-| `collect` | Fill the common model: interfaces, neighbours, VLANs, MAC table, ARP, routes, health, inventory, per-class QoS statistics |
+| `policy` | Tell a read from a change, or from a command that interrupts service, before anything is sent — the AI and the automation never get past this |
+| `collect` | Fill the common model: interfaces, neighbours, VLANs, MAC table, ARP, routes, health, inventory, per-class QoS statistics, radios and their peers |
 | `snmp` | Read CPU, memory and temperature without a login |
 
 Everything is optional. A profile with nothing but a prompt and a read-only
@@ -45,8 +45,10 @@ Two rules run through the whole format:
 * **Nothing is invented.** A command that fails is reported as failed. A field
   the device does not print is left empty, never filled with a guess.
 * **Default deny.** A command is a change unless `policy.read_only` recognises
-  it. Collectors may only run commands that come out read-only, and a profile
-  that breaks that rule is rejected when it is loaded, not when it is run.
+  it, and a command on `policy.disruptive` or `policy.dangerous` is never
+  read-only, whatever `read_only` says. Collectors may only run commands that
+  come out read-only, and a profile that breaks that rule is rejected when it
+  is loaded, not when it is run.
 
 ## Where profiles live
 
@@ -428,6 +430,7 @@ identifies it just as well. If nothing matches, the session stays on
 | Key | Meaning |
 |---|---|
 | `read_only` | Patterns for commands that only display things. Everything else is a change. |
+| `disruptive` | Patterns for commands that change no configuration but interrupt service while they run: a radio survey, which takes the radio off the air. |
 | `dangerous` | Patterns for commands that can take the device, its configuration or its software away: `reload`, `erase`, `format`, `delete`, `write erase`, `/system reset-configuration`, a factory reset. |
 | `shell` | `true` when the CLI is a POSIX shell: `|`, `&&`, `||` and `&` then chain separate commands, each classified on its own, and a line with a redirection or a command substitution is never read-only. |
 
@@ -435,6 +438,33 @@ Patterns are matched case-insensitively against the trimmed command. On a
 network CLI, `|` is an output filter, so `show run | include vlan` stays
 read-only — but `| redirect`, `| tee`, `| save` and the like write somewhere
 and make it a change.
+
+The four classes go from harmless to worst — read-only, change, disruptive,
+dangerous — and a line with several commands on it is as bad as its worst
+command. `dangerous` and `disruptive` are tested before `read_only`, so a
+command on both lists is never read-only. That matters for a survey, which
+often looks like a read to a pattern written for reads:
+
+```yaml
+# profile
+id: example_survey
+name: Example (a survey is not a read)
+description: A radio whose `monitor` only displays, while `monitor scan` takes it off the air.
+maturity: experimental
+policy:
+  read_only: ['^radio (?:print|monitor)\b']
+  disruptive: ['^radio monitor scan\b', '^radio align\b']
+```
+
+Here `radio monitor wlan1` is read-only and `radio monitor scan wlan1` is
+disruptive, though both match `read_only`. Nothing that runs reads ever sends
+a disruptive command: collectors, detection probes, the assistant, schedules
+and playbooks refuse it as they refuse any command that is not read-only, and
+a profile whose `collect` step or detection probe runs one is refused when
+it is loaded. The reason its classification gives is that it takes the
+radio off the air and can only be run as a survey. List every command that takes the
+device off the air, including those the vendor says nothing about: a command
+left off the list is taken for whatever `read_only` makes of it.
 
 Write the read-only patterns tightly. `^/ip route print` is read-only;
 `^/ip route print file=routes` writes a file and must not be. Because there
@@ -444,8 +474,9 @@ arguments the read action really takes.
 ### `collect`
 
 A map from kind to a list of steps. The kinds are `facts`, `interfaces`,
-`neighbors`, `vlans`, `mac_table`, `arp`, `routes`, `health`, `inventory` and
-`qos`; `facts` and `health` are one row, the rest are tables.
+`neighbors`, `vlans`, `mac_table`, `arp`, `routes`, `health`, `inventory`,
+`qos`, `radio` and `radio_peers`; `facts` and `health` are one row, the rest
+are tables.
 
 | Key of a step | Meaning |
 |---|---|
@@ -468,7 +499,10 @@ What happens when things go wrong is fixed, and worth knowing:
   an empty table;
 * if one step failed but another produced rows, the kind is kept and a
   **partial** problem says what is missing;
-* a row that does not fit the model is dropped and counted, not patched up;
+* a row that does not fit the model is dropped and counted, not patched up,
+  and the problem quotes the row's fields of the model, nothing else it
+  carried; a table none of whose rows fits is **failed**, not empty, and
+  nothing is stored;
 * a number that does not fit in 64 bits — printed that large, or the sum of
   two that are — is left out and counted, never cut down to the largest
   number that does fit;
@@ -517,6 +551,99 @@ knows only what may stand before the first interface (nothing, the two lines
 of `exec prompt timestamp`, a log message) and stops at anything else, and it
 insists on the order interface → attached policy → class, so that a class is
 never filed under a name left over from the interface before it.
+
+### Four fields that tell how traffic reaches a device
+
+Four optional fields of the common kinds are there for telling, from the
+routes, ARP and bridge tables of the devices on the way, whether the way
+between Nocturne and a device crosses a radio link. Map them where the
+platform prints them and leave them out where it does not: left out, each
+means "not read", never a value. A VLAN whose parent was not read is not a
+VLAN that rides on nothing, and a bond whose members were not read is not a
+bond without members.
+
+| Field | Meaning |
+|---|---|
+| `interfaces.parent` | The interface a VLAN interface rides on (RouterOS: `interface=` of `/interface vlan`). |
+| `interfaces.members` | A bond's members, as a list (RouterOS: `slaves=` of `/interface bonding`): `"slaves \| split(',') if slaves else none"`. The collector keeps no empty value, so a bond whose listing names no member reads as one whose members were not read; the reach walk treats the two alike. |
+| `mac_table.bridge` | The bridge whose table holds the entry (RouterOS: `bridge=` of `/interface bridge host`). Entries of two bridges are never compared. |
+| `routes.active` | Whether the device forwards by the route now (RouterOS: the `A` flag). Where it is left out, every route listed counts. |
+
+Under `interface_names: cisco`, `parent`, `members` and `bridge`, and a
+radio's `virtual_of`, are expanded to their long form like `name`, so that
+they join up with it. A radio's `default_name` is kept as printed: it is
+what the device's own export calls the radio.
+
+### The `radio` and `radio_peers` kinds
+
+`radio` is one row per radio interface; `radio_peers` is one row per peer
+registered on one. They are two kinds, not one, because a master can hold
+several peers and the two reads fail independently.
+
+A `radio` row must say three things, or it is dropped and counted as a
+problem:
+
+| Field | Meaning |
+|---|---|
+| `interface` | The radio interface. |
+| `stack` | Which of the platform's radio stacks the row was read from (RouterOS: `wireless`, `wifi`, `w60g`). |
+| `role` | `master` (the end that owns the frequency: an access point, a bridge), `slave` (the end that looks for it: a station) or `other` (a mode that is neither, such as a sniffer or an alignment mode). Map the platform's mode words onto these three, and give nothing when the mode was not read: any other word is refused, and a mode nobody read is not `other`. |
+
+Everything else is optional, and a figure the device does not print is left
+out, never written as zero:
+
+| Field | Meaning |
+|---|---|
+| `default_name` | The factory name the configuration export addresses the radio by. |
+| `mode` | The platform's own word for the mode. |
+| `single_peer` | The master serves one station only (its mode, or a cap of one read from the device). |
+| `virtual_of` | The physical radio a virtual interface sits on; `none` for a physical one. |
+| `enabled`, `mac`, `ssid`, `band` | As the device prints them. |
+| `bssid` | A station's own statement of the access point it is connected to. |
+| `name` | What the peer sees this radio as. |
+| `protocol` | `802.11`, `nv2`, `nstreme`. |
+| `state`, `radar_wait` | The live status word, and whether it is one of the words for waiting out a radar check. |
+| `frequency_mhz` | The control frequency in use now. |
+| `width_mhz`, `offset_mhz` | The width of the whole channel, and its centre minus the control frequency (may be negative). |
+| `configured_frequency`, `configured_width` | As written in the configuration: a number, `auto`, a channel name. |
+| `scan_list` | A station's list of places to look, as written (`default,5560`). |
+| `scan_numbers`, `scan_opaque` | The plain frequencies in that list, comma separated, and the entries that are not plain frequencies (`default`, a list name, a range). |
+| `scan_effective` | The list the device says it will walk, where it prints one. |
+| `country`, `regulatory_mode`, `installation` | The regulatory settings, as written. |
+| `tx_power_dbm`, `noise_floor_dbm` | Where the platform prints them. |
+| `peers` | How many peers are registered. |
+| `auto_channel` | The radio chooses its own channel. |
+| `managed_by` | What else owns the radio's settings (`capsman`, `nv2-sync`); `none` when nothing does. |
+
+**"No" is an answer.** Where a field answers a question, map the device's
+"no" to a value too: `managed_by: none`, `virtual_of: none`, `auto_channel:
+false`. Left out, the field says "not read", and a radio whose answer was not
+read is never taken for one that said no.
+
+A `radio_peers` row must name its `interface` and the peer's `peer_mac`; a
+row without the MAC is dropped and counted as a problem. The rest is
+optional: `peer_name`, `signal_dbm` (what this end receives), `signal_chains`
+(per chain, `-61,-63`), `remote_signal_dbm` (what the peer says it
+receives), `noise_floor_dbm`, `snr_db`, `tx_rate_bps`, `rx_rate_bps`,
+`tx_mcs`, `rx_mcs`, `tx_quality_pct`, `rx_quality_pct`, `quality_kind`,
+`tx_frames`, `tx_retries`, `uptime_s` and `distance_m`. Two of them need
+care:
+
+* `quality_kind` says what the quality figures are: `ccq`, where 100 is good,
+  or `per`, an error rate, where 0 is good. Fill it wherever you fill them; an
+  error rate is never read as a quality.
+* `tx_retries` is retransmitted frames, derived from the platform's counters
+  by your expression. Leave it out where the protocol gives those counters no
+  such meaning.
+
+Ask the device for the properties you map and nothing else (RouterOS:
+`proplist=`): some platforms print a wireless passphrase in a full listing.
+
+What a profile cannot write yet: a step runs its command once per device,
+so a command that has to be run once for each radio (RouterOS's
+`/interface wireless monitor wlan1 once`) has no step to go in; and a
+platform without a radio package answers the read with an error, which is a
+failed read like any other, not an empty table.
 
 ### `snmp`
 
@@ -935,7 +1062,9 @@ prompts.yml     exec / user / config prompts that must be recognised,
 errors.yml      exec.rejected / exec.clean (and config.*): output that must be caught as a
                 refusal, and output that must not. A `rejected` entry may name the exact
                 `error:` line that has to be reported.
-policy.yml      read_only / change / dangerous: commands with the class they must get
+policy.yml      read_only / change / disruptive / dangerous: commands with the class they must
+                get; a profile with `policy.disruptive` or `policy.dangerous` patterns lists at
+                least one command under each
 detect.yml      banner / snmp / probe, each with `match` and `reject`, judged against the
                 whole pack: evidence that must select this profile, and evidence that must not
 captures/<case>/
@@ -1060,7 +1189,8 @@ anonymise and cite it.
       alone the output that merely sounds alarming.
 - [ ] Every read-only command a NOC engineer uses daily classifies as
       read-only; nothing that changes state does. Destructive commands are in
-      `dangerous`.
+      `dangerous`; commands that take the device off the air while they run
+      without changing anything (a radio survey) are in `disruptive`.
 - [ ] `config.ignore` makes two fetches of an untouched device compare equal.
 - [ ] `config.guard` is filled in, or its absence is explained in a comment.
 - [ ] Each collector checked against real output of several devices — a

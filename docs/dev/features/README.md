@@ -68,7 +68,7 @@ profiles::register(builder, yaml)                                   // a feature
 connect::open(app, &device, &OpenOptions{cols, rows, term}) -> AppResult<nocturne_transport::Connection>      // raw byte stream
 connect::cli(app, device_id, CliOptions::default()) -> AppResult<Cli>                                           // logged in, enabled, paging off
 Cli::{read(cmd) -> CommandOutput   // refuses anything the platform policy does not class read-only
-     classify(cmd) -> Classification{class: ReadOnly|Change|Dangerous, reason},
+     classify(cmd) -> Classification{class: ReadOnly|Change|Disruptive|Dangerous, reason},   // Disruptive: changes nothing, interrupts service (a radio survey); refused like any non-read
      session() -> &mut nocturne_drivers::session::CliSession   // exec / configure / save / fetch_config — unchecked: for the change engine only
      hostname(), take_transcript(), close().await, device, platform, info}
 connect::exec(app, device_id, &[commands]) -> AppResult<Vec<CommandOutput>>    // read-only batch;  connect::verifier(app) for ad-hoc SSH
@@ -82,7 +82,7 @@ let job = jobs::start(app, JobSpec::new("config.backup", "Back up 12 devices").d
 });
 return Ok(jobs::started(&job));                                                 // RPC result {job_id}; UI follows `jobs.changed` / `jobs.log`
 
-// collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos)
+// collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos, radio, radio_peers)
 collect::run(app, device_id, &[Kind]) -> AppResult<Snapshot>       // over a new CLI session; stores what it read, publishes `collect.updated`
 collect::run_on(app, &mut cli, &[Kind]) -> AppResult<Snapshot>     // over a session you already hold
 collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind, collected_at, source, rows: Vec<Value>, unverified: bool}>>

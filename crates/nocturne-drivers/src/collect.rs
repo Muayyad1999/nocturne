@@ -53,7 +53,9 @@
 //!   [`ProblemCode::Failed`] quotes every step's error.
 //! * A row that cannot be read into the model is dropped, and a field whose
 //!   expression fails is left out; each is counted in a `Partial` problem
-//!   that quotes the first error.
+//!   that quotes the first error. A table none of whose rows could be read
+//!   into the model is not a table with no rows: the kind is `None` and the
+//!   problem is `Failed`.
 //! * The collector only runs commands the platform's policy classifies as
 //!   read-only. Anything else is a bug in the profile and fails the step
 //!   without touching the device.
@@ -82,8 +84,8 @@ use serde_json::Value;
 use crate::expr::{Context, Expressions};
 use crate::ifname;
 use crate::model::{
-    ArpEntry, Facts, Health, Interface, InventoryItem, Kind, MacEntry, Neighbor, QosClass, Route,
-    Vlan,
+    ArpEntry, Facts, Health, Interface, InventoryItem, Kind, MacEntry, Neighbor, QosClass, Radio,
+    RadioPeer, Route, Vlan,
 };
 use crate::parse::{self, Row};
 use crate::policy::CommandClass;
@@ -205,6 +207,13 @@ pub struct Snapshot {
     // one written before this field existed must still be readable.
     #[serde(default)]
     pub qos: Option<Vec<QosClass>>,
+    /// `Some(vec![])` is a device with no radio; `None` is a read that was
+    /// not made or did not work.
+    #[serde(default)]
+    pub radio: Option<Vec<Radio>>,
+    /// `Some(vec![])` is no peer registered on any radio.
+    #[serde(default)]
+    pub radio_peers: Option<Vec<RadioPeer>>,
     pub problems: Vec<Problem>,
     pub steps: Vec<StepReport>,
 }
@@ -241,6 +250,8 @@ impl Snapshot {
             Kind::Health => self.health.is_some(),
             Kind::Inventory => self.inventory.is_some(),
             Kind::Qos => self.qos.is_some(),
+            Kind::Radio => self.radio.is_some(),
+            Kind::RadioPeers => self.radio_peers.is_some(),
         }
     }
 
@@ -268,6 +279,8 @@ impl Snapshot {
             Kind::Health => one(&self.health),
             Kind::Inventory => many(&self.inventory),
             Kind::Qos => many(&self.qos),
+            Kind::Radio => many(&self.radio),
+            Kind::RadioPeers => many(&self.radio_peers),
         }
     }
 
@@ -669,8 +682,21 @@ impl Outputs<'_> {
     async fn get(&mut self, platform: &Platform, command: &str) -> Result<String, String> {
         let verdict = platform.policy.classify(command);
         if verdict.class != CommandClass::ReadOnly {
+            // The disruptive and dangerous lists are tested before the
+            // read-only one, so widening `policy.read_only` cannot help there.
+            let fix = match verdict.class {
+                CommandClass::Disruptive => {
+                    "a command on its `policy.disruptive` list is never collected, so use another command"
+                }
+                CommandClass::Dangerous => {
+                    "a command on its `policy.dangerous` list is never collected, so use another command"
+                }
+                CommandClass::ReadOnly | CommandClass::Change => {
+                    "fix the command or the profile's `policy.read_only` list"
+                }
+            };
             return Err(format!(
-                "not run: collectors only run read-only commands, and {}. This is a mistake in the `{}` profile: fix the command or the profile's `policy.read_only` list",
+                "not run: collectors only run read-only commands, and {}. This is a mistake in the `{}` profile: {fix}",
                 verdict.reason,
                 platform.id()
             ));
@@ -975,7 +1001,8 @@ impl Names {
 }
 
 /// Read rows into the model and put them in the snapshot. Rows that do not
-/// fit are dropped and counted in one `Partial` problem.
+/// fit are dropped and counted in one `Partial` problem; when none of them
+/// fits, the kind is `None` and the problem is `Failed`.
 fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>) {
     fn typed<T: DeserializeOwned>(rows: Vec<Row>, model: &Row) -> (Vec<T>, usize, Option<String>) {
         let mut out = Vec::with_capacity(rows.len());
@@ -983,7 +1010,17 @@ fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>) {
         let mut first = None;
         for mut row in rows {
             stringify_free_form(&mut row, model);
-            let shown = Value::Object(row.clone()).to_string();
+            // Only the model's own fields can be why a row does not fit, so
+            // only they are quoted. A row passed through whole (an empty
+            // `map`) carries every key the device printed, and a radio's
+            // listing prints its passphrase.
+            let shown = Value::Object(
+                row.iter()
+                    .filter(|(field, _)| model.contains_key(*field))
+                    .map(|(field, value)| (field.clone(), value.clone()))
+                    .collect(),
+            )
+            .to_string();
             match serde_json::from_value::<T>(Value::Object(row)) {
                 Ok(item) => out.push(item),
                 Err(err) => {
@@ -1000,10 +1037,13 @@ fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>) {
 
     let model = kind.empty_row();
     let total = rows.len();
+    // Rows were read and not one of them could be understood: that is not a
+    // device with none, and storing an empty table would say it is (a radio
+    // whose every row lacks its role would vanish from the reach walk).
     macro_rules! many {
         ($field:ident) => {{
             let (items, dropped, first) = typed(rows, &model);
-            snapshot.$field = Some(items);
+            snapshot.$field = (!items.is_empty() || dropped == 0).then_some(items);
             (dropped, first)
         }};
     }
@@ -1025,18 +1065,25 @@ fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>) {
         Kind::Routes => many!(routes),
         Kind::Inventory => many!(inventory),
         Kind::Qos => many!(qos),
+        Kind::Radio => many!(radio),
+        Kind::RadioPeers => many!(radio_peers),
     };
     if let Some(first) = first {
         let single = kind.is_single_row();
         snapshot.problems.push(Problem {
             kind,
-            code: if single {
+            code: if single || dropped == total {
                 ProblemCode::Failed
             } else {
                 ProblemCode::Partial
             },
             message: if single {
                 format!("the collected values do not fit the model: {first}")
+            } else if dropped == total {
+                format!(
+                    "no row fits the model ({} read), so nothing was stored; first: {first}",
+                    plural(total, "row"),
+                )
             } else {
                 format!(
                     "{dropped} of {} did not fit the model and {} dropped; first: {first}",
@@ -1578,9 +1625,384 @@ Vlan10 is down, mtu 9000, address 10.0.10.1/24
         assert!(
             snapshot.problems[1]
                 .message
-                .contains("disruptive or destructive"),
+                .contains("can take the device, its configuration or its software away")
+                && snapshot.problems[1]
+                    .message
+                    .contains("never collected, so use another command"),
             "{}",
             snapshot.problems[1].message
+        );
+    }
+
+    #[tokio::test]
+    async fn a_collector_refuses_a_disruptive_command() {
+        // A survey that a broad read-only pattern also covers. The loader
+        // refuses a collect step that runs one…
+        const SURVEYING: &str = r#"
+id: surveying
+name: Surveying
+policy:
+  read_only: ['^show\b']
+  disruptive: ['^show radio scan\b']
+collect:
+  interfaces:
+    - command: show radio scan wlan1
+      parser: {regex: '(?m)^(?P<name>\S+)$'}
+      map: {name: name}
+"#;
+        let mut registry = Registry::empty();
+        let refused = registry
+            .add(SURVEYING, Origin::Builtin)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("collect.interfaces[0].command: collectors may only run read-only commands, and `show radio scan wlan1` takes the radio off the air")
+                && refused.contains("never collected, whatever `policy.read_only` says"),
+            "{refused}"
+        );
+
+        // …and the collector does not send one that reaches it some other
+        // way: here the policy is tightened after the profile was loaded.
+        let loaded = registry.add(PROFILE, Origin::Builtin).unwrap();
+        registry.remove("acme");
+        let platform = Platform {
+            policy: crate::policy::Policy::new(&[r"^show\b"], &[r"^reload\b"])
+                .unwrap()
+                .disruptive(&[r"^show interfaces$"])
+                .unwrap(),
+            ..Arc::try_unwrap(loaded).ok().unwrap()
+        };
+        let collector = Collector::new(registry.expressions());
+        // The device would answer it: only the policy stands in the way.
+        let mut device = Recorded::new()
+            .with("show version", VERSION)
+            .with("show interfaces", INTERFACES);
+        let snapshot = collector
+            .collect(&mut device, &platform, &[Kind::Facts, Kind::Interfaces])
+            .await;
+        let sent = device.commands_run();
+        assert!(
+            sent.iter().any(|command| command == "show version")
+                && !sent.iter().any(|command| command == "show interfaces"),
+            "{sent:?}"
+        );
+        assert!(snapshot.facts.is_some() && snapshot.interfaces.is_none());
+        assert_eq!(
+            codes(&snapshot, Kind::Interfaces),
+            vec![ProblemCode::Failed]
+        );
+        let message = &snapshot
+            .problems_for(Kind::Interfaces)
+            .next()
+            .unwrap()
+            .message;
+        assert!(
+            message.contains(&format!(
+                "`show interfaces` {}",
+                crate::policy::DISRUPTIVE_REFUSAL
+            )) && message.contains("its `policy.disruptive` list is never collected"),
+            "{message}"
+        );
+        let report = snapshot
+            .steps
+            .iter()
+            .find(|step| step.command == "show interfaces")
+            .unwrap();
+        assert!(!report.ok && report.error.is_some(), "{report:?}");
+    }
+
+    #[test]
+    fn every_kind_is_listed_spelled_alike_and_kept_in_its_own_field() {
+        // The core stores, lists and forgets collected data by `Kind::ALL`:
+        // a kind a snapshot can hold and the list lacks would be read and
+        // never kept. A profile's `collect:` key and an RPC's `kind` are the
+        // serde name, a stored collection's is `as_str`.
+        let empty = serde_json::to_value(Snapshot::default()).unwrap();
+        let mut held: Vec<&str> = empty
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|field| !matches!(*field, "problems" | "steps"))
+            .collect();
+        let mut listed: Vec<&str> = Kind::ALL.iter().map(|kind| kind.as_str()).collect();
+        held.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(held, listed);
+        for kind in Kind::ALL {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+            assert_eq!(
+                serde_json::from_value::<Kind>(json!(kind.as_str())).unwrap(),
+                kind
+            );
+            let mut fields = serde_json::Map::new();
+            let none = if kind.is_single_row() {
+                json!({})
+            } else {
+                json!([])
+            };
+            fields.insert(kind.as_str().to_string(), none);
+            fields.insert("problems".to_string(), json!([]));
+            fields.insert("steps".to_string(), json!([]));
+            let read: Snapshot = serde_json::from_value(Value::Object(fields)).unwrap();
+            for other in Kind::ALL {
+                assert_eq!(read.has(other), other == kind, "{kind} read, {other} asked");
+                assert_eq!(read.rows(other).is_some(), other == kind, "{kind}, {other}");
+            }
+        }
+    }
+
+    /// A radio read end to end, on synthetic text written for this test.
+    #[tokio::test]
+    async fn a_radio_read_keeps_the_rows_that_say_what_they_are_and_counts_the_rest() {
+        // The role table knows two modes; the third is not guessed into one.
+        const RADIO_OS: &str = r#"
+id: radio_os
+name: Radio OS
+interface_names: verbatim
+policy:
+  read_only: ['^radio (?:print|peers)$']
+collect:
+  radio:
+    - command: radio print
+      parser: {regex: '(?m)^(?P<name>\S+) mode=(?P<mode>\S+)(?: freq=(?P<freq>\d+))?$'}
+      map:
+        interface: name
+        stack: "'wireless'"
+        role: "'master' if mode == 'ap-bridge' else 'slave' if mode == 'station' else none"
+        mode: mode
+        frequency_mhz: freq
+        managed_by: "'none'"
+  radio_peers:
+    - command: radio peers
+      parser: {regex: '(?m)^(?P<radio>\S+)(?: mac=(?P<mac>\S+))? signal=(?P<signal>-?\d+)$'}
+      map: {interface: radio, peer_mac: mac, signal_dbm: signal}
+"#;
+        let mut registry = Registry::empty();
+        let platform = registry.add(RADIO_OS, Origin::Builtin).unwrap();
+        let collector = Collector::new(registry.expressions());
+        let mut device = Recorded::new()
+            .with(
+                "radio print",
+                "wlan1 mode=ap-bridge freq=5180\nwlan2 mode=station\nwlan3 mode=sniffer\n",
+            )
+            .with(
+                "radio peers",
+                "wlan1 mac=4C:5E:0C:11:22:33 signal=-61\nwlan1 signal=-70\n",
+            );
+        let snapshot = collector
+            .collect(&mut device, &platform, &[Kind::Radio, Kind::RadioPeers])
+            .await;
+
+        let radios = snapshot.radio.as_ref().expect("the radio read worked");
+        assert_eq!(
+            radios
+                .iter()
+                .map(|radio| (radio.interface.as_str(), radio.role, radio.frequency_mhz))
+                .collect::<Vec<_>>(),
+            vec![
+                ("wlan1", crate::model::RadioRole::Master, Some(5180)),
+                ("wlan2", crate::model::RadioRole::Slave, None),
+            ],
+            "a frequency the station did not print is absent"
+        );
+        let stored = snapshot.rows(Kind::Radio).unwrap();
+        assert_eq!(
+            (
+                &stored[1]["role"],
+                &stored[1]["frequency_mhz"],
+                &stored[1]["managed_by"]
+            ),
+            (&json!("slave"), &json!(null), &json!("none"))
+        );
+        let peers = snapshot.radio_peers.as_ref().expect("the peer read worked");
+        assert_eq!(
+            peers
+                .iter()
+                .map(|peer| (peer.peer_mac.as_str(), peer.signal_dbm))
+                .collect::<Vec<_>>(),
+            vec![("4C:5E:0C:11:22:33", Some(-61))]
+        );
+
+        let problems: Vec<(Kind, ProblemCode, &str)> = snapshot
+            .problems
+            .iter()
+            .map(|problem| (problem.kind, problem.code, problem.message.as_str()))
+            .collect();
+        assert_eq!(problems.len(), 2, "{problems:#?}");
+        assert!(
+            problems[0].0 == Kind::Radio
+                && problems[0].1 == ProblemCode::Partial
+                && problems[0].2.starts_with(
+                    "1 of 3 rows did not fit the model and was dropped; first: missing field `role`"
+                )
+                && problems[0].2.contains("wlan3"),
+            "{problems:#?}"
+        );
+        assert!(
+            problems[1].0 == Kind::RadioPeers
+                && problems[1].1 == ProblemCode::Partial
+                && problems[1].2.starts_with(
+                    "1 of 2 rows did not fit the model and was dropped; first: missing field `peer_mac`"
+                ),
+            "{problems:#?}"
+        );
+    }
+
+    /// Rows that were read and of which not one could be understood are not
+    /// a device with none of them.
+    #[test]
+    fn a_table_none_of_whose_rows_fit_is_a_failed_read_not_an_empty_one() {
+        let rows = |rows: Vec<Value>| -> Vec<Row> {
+            rows.into_iter()
+                .filter_map(|row| row.as_object().cloned())
+                .collect()
+        };
+        let mut snapshot = Snapshot::default();
+        store(
+            &mut snapshot,
+            Kind::Radio,
+            rows(vec![
+                json!({"interface": "wlan1", "stack": "wireless", "mode": "ap-bridge"}),
+                json!({"interface": "wlan2", "stack": "wireless", "mode": "station"}),
+            ]),
+        );
+        assert!(!snapshot.has(Kind::Radio), "{:?}", snapshot.radio);
+        assert_eq!(codes(&snapshot, Kind::Radio), vec![ProblemCode::Failed]);
+        assert!(
+            snapshot.problems[0]
+                .message
+                .starts_with("no row fits the model (2 rows read), so nothing was stored; first: missing field `role`"),
+            "{}",
+            snapshot.problems[0].message
+        );
+
+        // No row at all is an answer: no peer is registered.
+        let mut snapshot = Snapshot::default();
+        store(&mut snapshot, Kind::RadioPeers, Vec::new());
+        assert_eq!(snapshot.radio_peers, Some(vec![]));
+        assert_eq!(snapshot.problems, vec![]);
+    }
+
+    #[test]
+    fn a_dropped_row_is_quoted_by_the_fields_of_the_model_only() {
+        // A step with an empty `map` passes the parsed row through whole,
+        // passphrase and all. The row cannot say its role and is dropped, and
+        // the problem that says so travels on into job logs and events.
+        let mut snapshot = Snapshot::default();
+        let row = json!({
+            "interface": "wlan1",
+            "stack": "wifi",
+            "mode": "ap",
+            "security.passphrase": "correct-horse-battery",
+        });
+        store(
+            &mut snapshot,
+            Kind::Radio,
+            vec![row.as_object().cloned().unwrap()],
+        );
+        let message = &snapshot.problems[0].message;
+        assert!(
+            message.contains("missing field `role`")
+                && message.contains("\"interface\":\"wlan1\"")
+                && message.contains("\"mode\":\"ap\""),
+            "{message}"
+        );
+        assert!(!message.contains("correct-horse"), "{message}");
+    }
+
+    /// The fields the reach walk joins on interface names are spelled the way
+    /// `Interface.name` is, and a radio's factory name is kept as printed.
+    #[tokio::test]
+    async fn the_reach_fields_are_spelled_like_the_interfaces_they_name() {
+        // Names the Cisco rules know, so that a spelling changes.
+        const NAMES: &str = r#"
+id: names_os
+name: Names OS
+policy:
+  read_only: ['^show\b']
+collect:
+  interfaces:
+    - command: show interfaces
+      parser: {regex: '(?m)^(?P<name>\S+)(?: on (?P<parent>\S+))?(?: of (?P<members>\S+))?$'}
+      map:
+        name: name
+        parent: parent
+        members: "members | split(',') if members else none"
+  mac_table:
+    - command: show mac
+      parser: {regex: '(?m)^(?P<mac>\S+) (?P<port>\S+) (?P<bridge>\S+)$'}
+      map: {mac: mac, interface: port, bridge: bridge}
+  radio:
+    - command: show radio
+      parser: {regex: '(?m)^(?P<name>\S+) (?P<factory>\S+) (?P<on>\S+)$'}
+      map: {interface: name, default_name: factory, virtual_of: on, stack: "'test'", role: "'master'"}
+"#;
+        let mut registry = Registry::empty();
+        let platform = registry.add(NAMES, Origin::Builtin).unwrap();
+        let collector = Collector::new(registry.expressions());
+        let mut device = Recorded::new()
+            .with(
+                "show interfaces",
+                "Vl10 on Gi0/1\nPo1 of Gi0/2,Gi0/3\nGi0/1\n",
+            )
+            .with("show mac", "aaaa.bbbb.cccc Gi0/2 Vl10\n")
+            .with("show radio", "Gi0/5 Gi0/5 none\nGi0/6 Gi0/6 Gi0/5\n");
+        let snapshot = collector
+            .collect(
+                &mut device,
+                &platform,
+                &[Kind::Interfaces, Kind::MacTable, Kind::Radio],
+            )
+            .await;
+        assert_eq!(snapshot.problems, vec![]);
+
+        let interfaces = snapshot.interfaces.as_ref().unwrap();
+        assert_eq!(
+            interfaces
+                .iter()
+                .map(|row| (
+                    row.name.as_str(),
+                    row.parent.as_deref(),
+                    row.members.clone()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("Vlan10", Some("GigabitEthernet0/1"), None),
+                (
+                    "Port-channel1",
+                    None,
+                    Some(vec![
+                        "GigabitEthernet0/2".to_string(),
+                        "GigabitEthernet0/3".to_string()
+                    ])
+                ),
+                ("GigabitEthernet0/1", None, None),
+            ]
+        );
+        let entry = &snapshot.mac_table.as_ref().unwrap()[0];
+        assert_eq!(
+            (entry.interface.as_str(), entry.bridge.as_deref()),
+            ("GigabitEthernet0/2", Some("Vlan10"))
+        );
+        let radios = snapshot.radio.as_ref().unwrap();
+        assert_eq!(
+            radios
+                .iter()
+                .map(|radio| (
+                    radio.interface.as_str(),
+                    radio.default_name.as_deref(),
+                    radio.virtual_of.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("GigabitEthernet0/5", Some("Gi0/5"), Some("none")),
+                (
+                    "GigabitEthernet0/6",
+                    Some("Gi0/6"),
+                    Some("GigabitEthernet0/5")
+                ),
+            ]
         );
     }
 

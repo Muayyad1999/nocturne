@@ -233,6 +233,7 @@ pub fn mac(vlan: u64, address: &str, interface: &str) -> MacEntry {
         mac: address.to_string(),
         interface: interface.to_string(),
         kind: "dynamic".into(),
+        ..MacEntry::default()
     }
 }
 

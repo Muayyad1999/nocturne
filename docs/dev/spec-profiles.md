@@ -63,6 +63,8 @@ pub struct Snapshot {
     pub health: Option<Health>,
     pub inventory: Option<Vec<InventoryItem>>,
     pub qos: Option<Vec<QosClass>>,         // `Some(vec![])` = no policy attached; `None` = not read
+    pub radio: Option<Vec<Radio>>,          // `Some(vec![])` = no radio; rows in spec-radio.md
+    pub radio_peers: Option<Vec<RadioPeer>>, // `Some(vec![])` = no peer registered
     pub problems: Vec<Problem>,
     pub steps: Vec<StepReport>,
 }
@@ -121,7 +123,12 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   step succeeded the kind is kept and a `Partial` problem recorded.
 * Rows become model structs through serde (`model.rs` has lenient
   deserialisers). A row that does not deserialise is dropped and counted in
-  one `Partial` problem per kind that quotes the first offending row's error.
+  one `Partial` problem per kind that quotes the first offending row's error,
+  with the row's fields of the model only (a row an empty `map` passed
+  through carries every key the device printed, a passphrase among them on
+  a radio's listing). When rows were read and none deserialises, the kind is
+  `None` and the problem `Failed`: an empty table would say the device has
+  none.
 * Numbers are exact or absent. The `num` filter keeps whole numbers exact up
   to `u64::MAX` (a counter in the upper half of 64 bits is not rounded
   through a float), a sum that leaves that range is a field error (the field
@@ -134,13 +141,17 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   characters with a note of how many were left out: both quote device
   output, and a device can print a line of any length.
 * Interface names are canonicalised (`ifname::long`) in every model field
-  that holds one (`Interface.name`, `Neighbor.local_interface`,
-  `MacEntry.interface`, `ArpEntry.interface`, `Route.interface`, …) so the
-  topology builder can join them.
+  that holds one (`Interface.name`, `Interface.parent`, `Interface.members`,
+  `Neighbor.local_interface`, `MacEntry.interface`, `MacEntry.bridge`,
+  `ArpEntry.interface`, `Route.interface`, `Radio.virtual_of`, …) so the
+  topology builder can join them. A radio's `default_name` is kept as
+  printed: the device's own export addresses the radio by it.
 * The collector never runs a command the platform's policy does not classify
   as read-only (`Platform::policy().is_read_only(cmd)`); such a step is a
   profile bug: fail it with a message that says so. Profile validation
   (`Registry::add`) should reject it up front — add that check there too.
+  A command on `policy.disruptive` or `policy.dangerous` is never read-only,
+  so for one of those the message does not suggest widening `read_only`.
 * `Registry::add` must also check every `map`/`when` expression compiles and
   every explicitly named ntc template exists, and report all problems at once.
 
@@ -223,19 +234,36 @@ Every non-abstract profile fills, as far as the platform allows:
   patterns, the platform's dead-man switch as `guard` (`reload in` on IOS,
   `commit confirmed` on Junos, Safe Mode is interactive-only on RouterOS — say
   so instead of faking one), extra `secrets` patterns.
-* `policy`: `read_only` and `dangerous` patterns for this CLI (default-deny:
-  anything not recognised as read-only is a change). `dangerous` covers what
-  can take a device or its config away (`reload`, `erase`, `format`, `delete`
-  of system files, `write erase`, `/system reset-configuration`, `debug all`,
-  factory reset, …).
+* `policy`: `read_only`, `disruptive` and `dangerous` patterns for this CLI
+  (default-deny: anything not recognised as read-only is a change).
+  `dangerous` covers what can take a device or its config away (`reload`,
+  `erase`, `format`, `delete` of system files, `write erase`,
+  `/system reset-configuration`, `debug all`, factory reset, …).
+  `disruptive` covers what changes no configuration but interrupts service
+  while it runs: a radio survey (`spec-radio.md`, "A command that interrupts
+  service"). The classes are ordered `ReadOnly < Change < Disruptive <
+  Dangerous`, a line is as bad as its worst command, and both lists are
+  tested before `read_only`, dangerous first: a command on the disruptive and
+  the read-only list is disruptive. Its `reason` is the command followed by
+  `policy::DISRUPTIVE_REFUSAL` ("takes the radio off the air; it can only be
+  run as a survey, from Monitoring → Radio links"), which is what a refusal
+  of one says in place of "go through a change".
 * `collect`: as many kinds as the platform exposes — `facts`, `interfaces`
   (state, description, MAC, MTU, speed/duplex, IPs, VLAN/mode where
   applicable, counters), `neighbors` (LLDP and the vendor protocol — CDP,
   MNDP…), `vlans`, `mac_table`, `arp`, `routes`, `health` (CPU, memory,
   temperature, uptime), `inventory` (modules, transceivers, PSUs, fans with
   serials), `qos` (per-class statistics of the policies in force: the row is
-  `model::QosClass`, specified in `spec-qos.md`). Prefer one robust command
-  per kind; add optional steps for enrichment.
+  `model::QosClass`, specified in `spec-qos.md`), `radio` and `radio_peers`
+  (one row per radio interface and per registered peer: `model::Radio` and
+  `model::RadioPeer`, specified in `spec-radio.md`, "The reads"; a row
+  without its `interface`, `stack` and `role`, or a peer without its
+  `peer_mac`, is dropped and counted as `Partial`). Four optional fields of
+  the common kinds serve the reach walk of `spec-radio.md`:
+  `Interface.parent` (the interface a VLAN rides on), `Interface.members` (a
+  bond's), `MacEntry.bridge` and `Route.active`; absent means not read, and
+  no profile has to fill them. Prefer one robust command per kind; add
+  optional steps for enrichment.
 * `snmp`: OIDs for CPU / memory / temperature of that vendor.
 
 Sources to consult for facts (commands, prompts, behaviours — not code to
@@ -256,7 +284,8 @@ A data-driven harness so that adding a profile's tests needs no Rust:
 crates/nocturne-drivers/tests/profiles/<profile_id>/
   prompts.yml            # lines that MUST be recognised as exec / user / config prompts, and lines that MUST NOT
   errors.yml             # sample rejected-command outputs (exec and config) that MUST be detected, and clean outputs that MUST NOT
-  policy.yml             # commands with the class they must get: read_only / change / dangerous
+  policy.yml             # commands with the class they must get: read_only / change / disruptive / dangerous;
+                         #   a profile with disruptive or dangerous patterns lists at least one command under each
   detect.yml             # banners / sysDescr / sysObjectID / probe outputs that must (or must not) select this profile
   captures/<case>/       # one directory per recorded device
     <command slug>.txt   #   raw output of each command the collectors run (real captures; note the source in SOURCE.md)

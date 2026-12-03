@@ -222,9 +222,16 @@ pub fn policy(subject: &mut Subject<'_>) {
             "the profile has `policy.dangerous` patterns but `dangerous` lists no command",
         );
     }
+    if !platform.profile.policy.disruptive.is_empty() && cases.disruptive.is_empty() {
+        subject.fail(
+            FILE,
+            "the profile has `policy.disruptive` patterns but `disruptive` lists no command",
+        );
+    }
     for (label, commands, wanted) in [
         ("read_only", &cases.read_only, CommandClass::ReadOnly),
         ("change", &cases.change, CommandClass::Change),
+        ("disruptive", &cases.disruptive, CommandClass::Disruptive),
         ("dangerous", &cases.dangerous, CommandClass::Dangerous),
     ] {
         for command in commands {
@@ -248,6 +255,7 @@ fn class_name(class: CommandClass) -> &'static str {
     match class {
         CommandClass::ReadOnly => "read_only",
         CommandClass::Change => "change",
+        CommandClass::Disruptive => "disruptive",
         CommandClass::Dangerous => "dangerous",
     }
 }

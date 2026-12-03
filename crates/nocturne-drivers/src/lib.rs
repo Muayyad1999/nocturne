@@ -16,8 +16,9 @@
 //!   pager redraws) into plain text.
 //! * [`hier`] — parses configuration into a tree and computes the exact
 //!   commands that turn one configuration into another.
-//! * [`policy`] — classifies a command as read-only, state-changing or
-//!   dangerous before anything is sent.
+//! * [`policy`] — classifies a command as read-only, state-changing,
+//!   disruptive (it interrupts service while it runs) or dangerous before
+//!   anything is sent.
 
 pub mod collect;
 pub mod detect;

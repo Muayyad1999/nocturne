@@ -58,6 +58,9 @@ pub enum Rejected {
 pub struct PolicyCases {
     pub read_only: Vec<String>,
     pub change: Vec<String>,
+    /// Commands that must come out disruptive: changing no configuration,
+    /// interrupting service while they run.
+    pub disruptive: Vec<String>,
     pub dangerous: Vec<String>,
 }
 

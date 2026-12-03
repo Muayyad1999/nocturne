@@ -308,6 +308,10 @@ pub struct Guard {
 #[serde(default, deny_unknown_fields)]
 pub struct PolicySpec {
     pub read_only: Vec<String>,
+    /// Commands that change no configuration but interrupt service while they
+    /// run (a radio survey). Tested before `read_only`: a command on both is
+    /// disruptive. See [`Policy::disruptive`].
+    pub disruptive: Vec<String>,
     pub dangerous: Vec<String>,
     /// The CLI is a POSIX shell: `|`, `&&`, `||` and `&` chain commands that
     /// are each classified, and a redirection or substitution is never
@@ -1170,7 +1174,9 @@ impl Platform {
         }
 
         let (policy, policy_usable) =
-            match Policy::new(&profile.policy.read_only, &profile.policy.dangerous) {
+            match Policy::new(&profile.policy.read_only, &profile.policy.dangerous)
+                .and_then(|policy| policy.disruptive(&profile.policy.disruptive))
+            {
                 Ok(policy) => (policy.shell(profile.policy.shell), true),
                 Err(err) => {
                     problems.push(format!(
@@ -1308,9 +1314,25 @@ fn check_step(
     } else if let Some(policy) = policy {
         // The collector refuses anything that is not read-only, so say it now.
         let verdict = policy.classify(command);
-        if verdict.class != crate::policy::CommandClass::ReadOnly {
+        let listed_on = |list: &str| {
+            // These lists are tested before `read_only`, so no read-only
+            // pattern can let the command through: do not suggest one.
+            format!(
+                "a command on the `policy.{list}` list is never collected, whatever `policy.read_only` says, so use another command"
+            )
+        };
+        let fix = match verdict.class {
+            crate::policy::CommandClass::ReadOnly => None,
+            crate::policy::CommandClass::Change => Some(
+                "add a `policy.read_only` pattern that covers it or use another command"
+                    .to_string(),
+            ),
+            crate::policy::CommandClass::Disruptive => Some(listed_on("disruptive")),
+            crate::policy::CommandClass::Dangerous => Some(listed_on("dangerous")),
+        };
+        if let Some(fix) = fix {
             problems.push(format!(
-                "{at}.command: collectors may only run read-only commands, and {}; add a `policy.read_only` pattern that covers it or use another command",
+                "{at}.command: collectors may only run read-only commands, and {}; {fix}",
                 verdict.reason
             ));
         }
@@ -2535,5 +2557,30 @@ snmp:
             serde_json::json!({"oid": "1.3.6.1.4.1.14988.1.1.3.10.0", "scale": 0.1}),
             "a scale set on an entry made from a bare OID is not dropped"
         );
+    }
+
+    #[test]
+    fn a_probe_that_takes_the_radio_off_the_air_is_refused_at_load() {
+        // A probe is sent to devices nobody has identified yet, and a survey
+        // that a broad read-only pattern also covers is not a read.
+        const PROBING: &str = r#"
+id: probing
+name: Probing
+policy:
+  read_only: ['^show\b']
+  disruptive: ['^show radio scan\b']
+detect:
+  probes:
+    - command: show radio scan wlan1
+      matches: 'Radio OS'
+"#;
+        let mut registry = Registry::empty();
+        let err = registry.add(PROBING, Origin::User).unwrap_err().to_string();
+        assert!(
+            err.contains("detect.probes[0].command: a probe must be read-only, and `show radio scan wlan1` takes the radio off the air"),
+            "{err}"
+        );
+        let reading = PROBING.replace("show radio scan wlan1", "show radio status");
+        assert!(registry.add(&reading, Origin::User).is_ok());
     }
 }

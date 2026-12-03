@@ -5,12 +5,16 @@
 //! The rule is default-deny: a command is read-only only if it matches the
 //! platform's read-only list and does nothing sneaky afterwards (writing to a
 //! file through a pipe, chaining a second command). Everything else is a
-//! change, and a short list of commands is destructive enough to be called
-//! out separately.
+//! change. Two short lists are called out separately, and both are tested
+//! before the read-only list: commands that interrupt service while they run
+//! without changing any configuration (disruptive), and commands that can take
+//! the device, its configuration or its software away (dangerous).
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+/// What a command does, from harmless to worst. The order is what
+/// [`Policy::classify`] goes by: a line is as bad as its worst part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommandClass {
@@ -18,9 +22,21 @@ pub enum CommandClass {
     ReadOnly,
     /// Changes device state or configuration.
     Change,
-    /// Disruptive or destructive: reload, erase, format, factory reset…
+    /// Changes no configuration, but interrupts service while it runs: a
+    /// radio survey takes the radio off the air. Not a read, so nothing that
+    /// reads may send it; not configuration, so it does not belong in a
+    /// change either.
+    Disruptive,
+    /// Can take the device, its configuration or its software away: reload,
+    /// erase, format, factory reset…
     Dangerous,
 }
+
+/// What follows a disruptive command's name wherever it is refused
+/// (`` `<command>` takes the radio off the air; … ``). The usual advice, to go
+/// through a change, is wrong for a command no change can carry.
+pub const DISRUPTIVE_REFUSAL: &str =
+    "takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Classification {
@@ -33,6 +49,7 @@ pub struct Classification {
 #[derive(Clone, Debug)]
 pub struct Policy {
     read_only: Vec<Regex>,
+    disruptive: Vec<Regex>,
     dangerous: Vec<Regex>,
     /// The command line is a shell line (see [`Policy::shell`]).
     shell: bool,
@@ -41,20 +58,35 @@ pub struct Policy {
 /// Output modifiers that write somewhere instead of just filtering.
 const WRITING_PIPES: &[&str] = &["redirect", "tee", "append", "save", "file", "copy", "email"];
 
+/// Patterns are matched case-insensitively against the trimmed command.
+fn compile<S: AsRef<str>>(patterns: &[S]) -> Result<Vec<Regex>, regex::Error> {
+    patterns
+        .iter()
+        .map(|pattern| Regex::new(&format!("(?i){}", pattern.as_ref())))
+        .collect()
+}
+
 impl Policy {
     /// Patterns are matched case-insensitively against the trimmed command.
     pub fn new<S: AsRef<str>>(read_only: &[S], dangerous: &[S]) -> Result<Policy, regex::Error> {
-        let compile = |patterns: &[S]| -> Result<Vec<Regex>, regex::Error> {
-            patterns
-                .iter()
-                .map(|pattern| Regex::new(&format!("(?i){}", pattern.as_ref())))
-                .collect()
-        };
         Ok(Policy {
             read_only: compile(read_only)?,
+            disruptive: Vec::new(),
             dangerous: compile(dangerous)?,
             shell: false,
         })
+    }
+
+    /// Commands that change no configuration but interrupt service while they
+    /// run (`policy.disruptive`).
+    ///
+    /// They are tested before the read-only list, as the dangerous ones are,
+    /// so a command on both lists is disruptive: a survey can look like a
+    /// read (`/interface wireless align monitor wlan1` matches a broad
+    /// `monitor` pattern) and must never be taken for one.
+    pub fn disruptive<S: AsRef<str>>(mut self, patterns: &[S]) -> Result<Policy, regex::Error> {
+        self.disruptive = compile(patterns)?;
+        Ok(self)
     }
 
     /// Treat command lines as shell command lines (Linux and other platforms
@@ -117,13 +149,38 @@ impl Policy {
         self.classify(command).class == CommandClass::ReadOnly
     }
 
+    /// Dangerous before disruptive, and both before the read-only list: a
+    /// command takes the worst class any list gives it.
+    fn listed(&self, command: &str) -> Option<Classification> {
+        if self
+            .dangerous
+            .iter()
+            .any(|pattern| pattern.is_match(command))
+        {
+            return Some(Classification {
+                class: CommandClass::Dangerous,
+                reason: format!(
+                    "`{command}` can take the device, its configuration or its software away"
+                ),
+            });
+        }
+        if self
+            .disruptive
+            .iter()
+            .any(|pattern| pattern.is_match(command))
+        {
+            return Some(Classification {
+                class: CommandClass::Disruptive,
+                reason: format!("`{command}` {DISRUPTIVE_REFUSAL}"),
+            });
+        }
+        None
+    }
+
     fn classify_one(&self, command: &str) -> Classification {
         let (head, pipes) = split_pipes(command);
-        if self.dangerous.iter().any(|pattern| pattern.is_match(head)) {
-            return Classification {
-                class: CommandClass::Dangerous,
-                reason: format!("`{head}` is disruptive or destructive"),
-            };
+        if let Some(listed) = self.listed(head) {
+            return listed;
         }
         if !self.read_only.iter().any(|pattern| pattern.is_match(head)) {
             return Classification {
@@ -161,15 +218,10 @@ impl Policy {
 
     /// One simple shell command: no pipes or control operators left in it.
     fn classify_shell(&self, command: &str) -> Classification {
-        if self
-            .dangerous
-            .iter()
-            .any(|pattern| pattern.is_match(command))
-        {
-            return Classification {
-                class: CommandClass::Dangerous,
-                reason: format!("`{command}` is disruptive or destructive"),
-            };
+        // Before the substitutions: a redirection makes a read a change, and
+        // a listed command is worse than a change.
+        if let Some(listed) = self.listed(command) {
+            return listed;
         }
         if let Some(found) = SHELL_ACTIVE.iter().find(|token| command.contains(**token)) {
             return Classification {
@@ -507,6 +559,117 @@ mod tests {
             cli.classify("cat /proc/meminfo | sh").class,
             CommandClass::ReadOnly
         );
+    }
+
+    #[test]
+    fn disruptive_sorts_between_change_and_dangerous() {
+        use CommandClass::{Change, Dangerous, Disruptive, ReadOnly};
+        assert!(ReadOnly < Change && Change < Disruptive && Disruptive < Dangerous);
+        assert_eq!(serde_json::to_value(Disruptive).unwrap(), "disruptive");
+
+        // A line is as bad as its worst part, so the order is what decides a
+        // line that mixes them, whichever part comes first.
+        let policy = Policy::new(&[r"^show\b"], &[r"^reload\b"])
+            .unwrap()
+            .disruptive(&[r"^survey\b"])
+            .unwrap();
+        for (line, class) in [
+            ("show version ; survey wlan1", Disruptive),
+            ("configure terminal ; survey wlan1", Disruptive),
+            ("survey wlan1 ; configure terminal", Disruptive),
+            ("survey wlan1 ; reload", Dangerous),
+            ("reload ; survey wlan1", Dangerous),
+            ("show version ; configure terminal", Change),
+        ] {
+            assert_eq!(policy.classify(line).class, class, "{line}");
+        }
+
+        // One command on the disruptive and the dangerous list is dangerous,
+        // the worse of the two, on a network CLI and in a shell alike.
+        let both = Policy::new(&[r"^show\b"], &[r"^survey\s+all\b"])
+            .unwrap()
+            .disruptive(&[r"^survey\b"])
+            .unwrap();
+        let verdict = both.classify("survey all");
+        assert_eq!(verdict.class, Dangerous, "{verdict:?}");
+        assert_eq!(
+            verdict.reason,
+            "`survey all` can take the device, its configuration or its software away"
+        );
+        assert_eq!(both.classify("survey wlan1").class, Disruptive);
+        assert_eq!(both.shell(true).classify("survey all").class, Dangerous);
+    }
+
+    #[test]
+    fn a_command_on_both_lists_is_disruptive_not_read_only() {
+        use crate::profile::{Origin, Registry};
+        // The read-only patterns are as broad as RouterOS's are: `monitor`
+        // reads, and so, by the pattern, does `align monitor`, which takes
+        // the card into alignment mode.
+        const PROFILE: &str = r#"
+id: radio_os
+name: Radio OS
+policy:
+  read_only:
+    - '^/?[\w\-]+(?:\s+[\w\-]+)*\s+monitor\s+[\w\-,.]+(?:\s+once)?\s*$'
+    - '^/?[\w\-]+(?:\s+[\w\-]+)*\s+print(?:\s+detail)?\s*$'
+  disruptive:
+    - '^/?interface\s+wireless\s+(?:scan|align)\b'
+"#;
+        let mut registry = Registry::empty();
+        let platform = registry.add(PROFILE, Origin::User).unwrap();
+        let policy = platform.policy();
+        assert!(policy.is_read_only("/interface wireless monitor wlan1 once"));
+        assert!(policy.is_read_only("/interface wireless print detail"));
+        let survey = "/interface wireless align monitor wlan1";
+        let verdict = policy.classify(survey);
+        assert_eq!(verdict.class, CommandClass::Disruptive, "{verdict:?}");
+        // The words a person reads wherever it is refused, as the
+        // specification gives them.
+        assert_eq!(
+            verdict.reason,
+            "`/interface wireless align monitor wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links"
+        );
+        assert_eq!(verdict.reason, format!("`{survey}` {DISRUPTIVE_REFUSAL}"));
+        assert!(!policy.is_read_only(survey));
+
+        // Behind an output filter on a network CLI, the command is still what
+        // decides.
+        let cli = Policy::new(&[r"^show\b"], &[r"^reload\b"])
+            .unwrap()
+            .disruptive(&[r"^show radio scan\b"])
+            .unwrap();
+        assert_eq!(
+            cli.classify("show radio scan wlan1 | include 5180").class,
+            CommandClass::Disruptive
+        );
+        assert_eq!(
+            cli.classify("show radio status wlan1 | include 5180").class,
+            CommandClass::ReadOnly
+        );
+
+        // The same where the command line is a shell, where a redirection
+        // would otherwise decide first.
+        let shell = Policy::new(&[r"^radioctl\s+(?:status|survey)\b"], &[r"^reboot\b"])
+            .unwrap()
+            .disruptive(&[r"^radioctl\s+survey\b"])
+            .unwrap()
+            .shell(true);
+        for (line, class) in [
+            ("radioctl status wlan0", CommandClass::ReadOnly),
+            ("radioctl survey wlan0", CommandClass::Disruptive),
+            ("radioctl survey wlan0 > /tmp/x", CommandClass::Disruptive),
+            (
+                "radioctl status wlan0 && radioctl survey wlan0",
+                CommandClass::Disruptive,
+            ),
+            (
+                "radioctl status wlan0 | radioctl survey wlan0",
+                CommandClass::Disruptive,
+            ),
+        ] {
+            assert_eq!(shell.classify(line).class, class, "{line}");
+        }
     }
 
     #[test]

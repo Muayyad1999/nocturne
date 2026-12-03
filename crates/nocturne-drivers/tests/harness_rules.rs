@@ -1,4 +1,5 @@
-//! The rules of the profile test harness about where a capture comes from.
+//! The rules of the profile test harness about where a capture comes from,
+//! and about what `policy.yml` must show of a profile's command policy.
 //!
 //! `tests/profiles.rs` runs the harness over the built-in pack, where every
 //! rule is expected to hold — which says nothing about whether a rule would
@@ -91,10 +92,16 @@ fn scratch(name: &str) -> PathBuf {
 /// Run the harness over `PROFILE` with the given claims and capture files,
 /// and return what it found wrong.
 async fn failures(name: &str, claims: &str, extra: Vec<(String, String)>) -> Vec<String> {
+    failures_of(name, &PROFILE.replace("{claims}", claims), extra).await
+}
+
+/// The same over a profile of the test's own, and files that may replace the
+/// shared ones.
+async fn failures_of(name: &str, profile: &str, extra: Vec<(String, String)>) -> Vec<String> {
     let mut registry = Registry::empty();
     registry
         // As a built-in: only those may say `verified`.
-        .add(&PROFILE.replace("{claims}", claims), Origin::Builtin)
+        .add(profile, Origin::Builtin)
         .expect("the test profile loads");
     let root = scratch(name);
     let files = base()
@@ -271,6 +278,69 @@ async fn a_capture_says_where_it_comes_from_once() {
     let unknown = qos_case("lab", "origin: borrowed\n", "Written by hand.\n");
     let found = failures("unknown-origin", VERIFIED_BUT_QOS, unknown).await;
     assert!(mentions(&found, "borrowed"), "{found:#?}");
+}
+
+/// `policy.yml` shows a profile's disruptive list at work, as it does the
+/// dangerous one: a profile that has the list names a command it catches, and
+/// every command named there comes out disruptive.
+#[tokio::test(start_paused = true)]
+async fn a_profile_with_disruptive_commands_must_show_them_classed_disruptive() {
+    let profile = PROFILE.replace("{claims}", "").replace(
+        r"  read_only: ['^show\s+\S']",
+        r"  read_only: ['^show\s+\S']
+  disruptive: ['^show radio scan\b']",
+    );
+    let with_policy = |policy: &str| {
+        let mut files = qos_case("lab", "origin: synthetic\n", "Written by hand.\n");
+        files.push(("policy.yml".to_string(), policy.to_string()));
+        files
+    };
+    const READS_AND_CHANGES: &str = "read_only: ['show version']\nchange: ['configure terminal']\n";
+
+    let shown = with_policy(&format!(
+        "{READS_AND_CHANGES}disruptive: ['show radio scan wlan1']\n"
+    ));
+    let found = failures_of("disruptive-shown", &profile, shown).await;
+    assert_eq!(found, Vec::<String>::new());
+
+    let found = failures_of(
+        "disruptive-unshown",
+        &profile,
+        with_policy(READS_AND_CHANGES),
+    )
+    .await;
+    assert!(
+        mentions(
+            &found,
+            "the profile has `policy.disruptive` patterns but `disruptive` lists no command"
+        ),
+        "{found:#?}"
+    );
+
+    let missed = with_policy(&format!(
+        "{READS_AND_CHANGES}disruptive: ['show radio status wlan1']\n"
+    ));
+    let found = failures_of("disruptive-missed", &profile, missed).await;
+    assert!(
+        mentions(
+            &found,
+            "disruptive: `show radio status wlan1` is classified read_only"
+        ),
+        "{found:#?}"
+    );
+
+    // On both lists, it is not a read.
+    let as_a_read = with_policy(
+        "read_only: ['show radio scan wlan1']\nchange: ['configure terminal']\ndisruptive: ['show radio scan wlan2']\n",
+    );
+    let found = failures_of("disruptive-as-a-read", &profile, as_a_read).await;
+    assert!(
+        mentions(
+            &found,
+            "read_only: `show radio scan wlan1` is classified disruptive"
+        ),
+        "{found:#?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
