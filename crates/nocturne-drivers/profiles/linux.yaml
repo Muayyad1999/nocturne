@@ -333,4 +333,9 @@ snmp:
   temperature:
     - oid: 1.3.6.1.4.1.2021.13.16.2.1.3         # lmTempSensorsValue: "The temperature of this sensor in mC"
       signed: true
+      # Not the MIB's but the kernel's "no reading": -274000 is
+      # THERMAL_TEMP_INVALID (include/linux/thermal.h), and -273150, absolute
+      # zero, is what the thermal zone of a virtual machine reports (seen from
+      # the net-snmp agent of a GitHub Actions Ubuntu runner, 3 Dec 2026).
+      absent: [-274000, -273150]
       scale: 0.001

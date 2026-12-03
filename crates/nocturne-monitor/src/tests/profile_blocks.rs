@@ -385,6 +385,29 @@ async fn linux_temperatures_are_thousandths_of_a_degree() {
     assert!(harness.open_alerts().is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_linux_thermal_zone_with_no_reading_is_left_out_and_is_no_problem() {
+    let harness = Harness::new().await;
+    harness.only_rule("builtin.temperature_high").await;
+    // As net-snmp masks them into this Gauge32: -274000 is the kernel's
+    // THERMAL_TEMP_INVALID and -273150 (absolute zero) is what a virtual
+    // machine's thermal zone reports; neither is a temperature.
+    let cells = column(
+        "1.3.6.1.4.1.2021.13.16.2.1.3",
+        &[
+            ("1", gauge(4_294_693_296)),
+            ("2", gauge(4_294_694_146)),
+            ("3", gauge(41_000)),
+        ],
+    );
+    let poll = read(&harness, "linux", &cells).await;
+    assert_eq!(sensors(&poll), named(&[("3", 41.0)]));
+    assert_eq!(
+        poll.sources.snmp.error, None,
+        "a sensor with no reading is not a problem with the read"
+    );
+}
+
 // ------------------------------------------------------------------ Cisco
 
 const CPM_CPU_TOTAL_1MIN_REV: &str = "1.3.6.1.4.1.9.9.109.1.1.1.1.7";
