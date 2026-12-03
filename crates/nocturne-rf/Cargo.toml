@@ -8,6 +8,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+# Only to pin the wire shape of the types the change engine and the radio
+# feature store and answer.
+serde_json.workspace = true
 
 [lints]
 workspace = true
