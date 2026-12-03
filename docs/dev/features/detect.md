@@ -26,7 +26,14 @@ silent.
   snoozes. There is no second inbox. `<key>` is what tells two findings of
   one detection apart: `config`, `reload`, `<host>:<port>:<presented
   fingerprint>`, `views`, `credential_saved` / `credential_deleted` /
-  `master_password`, `vault` / `server`, and the change id. The alert is
+  `master_password_set` / `master_password_changed` /
+  `master_password_removed` (`master_password` for an entry that does not
+  say which), `vault` / `server`, and the change id. Findings that say
+  different things never share a key — the same thing again, with a new
+  count, may: it is counted on the open alert. The alert list keeps an open
+  alert's title, and a rise in severity reaches no channel, so a removed
+  master password raised under the key of an open "was set" alert would
+  read "was set" and tell nobody. The alert is
   raised as `{rule: "Detection: <name>", device_id?, severity, title, detail,
   dedup_key}`; `detail` is the sentence saying what it was decided from.
 * It never changes a device, never drafts a change by itself, and never
@@ -69,6 +76,7 @@ silent.
 | `unplanned_reload` | medium | `logs.signal` with `kind: "reload"`, against `changes.list {device_id}`, the core's jobs of a kind that can change a device (`changes.apply`, `changes.rollback`, `automation.ansible`) and, for a simulated device, the lab's own record of restarting it (audit entries `labs.start`, `labs.reset`, `labs.node.config_set` naming its lab) | "<device> restarted and nothing Nocturne was doing explains it" | a reload on a device that sends no syslog; why it restarted |
 | `host_key_changed` | critical | `connect.host_key_changed {host, port, known, presented}` | "<device> presented a different SSH host key" with both fingerprints | a key that changed between two connections to a device nobody connects to; whether the device was re-keyed or the connection intercepted |
 | `unredacted_config_views` | medium | the audit trail: `config.view_unredacted` entries | "<n> unredacted configuration views in <m> minutes" | who: there are no users (below); an unredacted export to disk, which is one `config.export` entry however many devices it covers |
+| `unredacted_terminal_views` | medium | the audit trail: `terminal.view_unredacted` entries — a session's scrollback (`terminal.snapshot`) or a page of a session log (`terminal.logs.read`) read with `redact: false` | "<n> unredacted terminal views in <m> minutes" — held to the `unredacted_views` threshold, counted apart from the configuration views | who; what a person sees in an open terminal as the device prints it (that is the session, not a read of anything kept); a session log copied off the disk |
 | `secrets_changed` | info | the audit trail: `credential.save {change, secrets_added, secrets_replaced, secrets_removed}`, `credential.delete`, `vault.set_password {change}` | the secrets of a stored credential were changed (added, replaced or removed) or a credential was deleted; the vault's master password was set, changed or removed (`high` for removed). A new credential is not a hit | a save recorded before the audit entry said what it changed |
 | `failed_unlocks` | high | the audit trail: `vault.wrong_password` entries, and `server.token_refused {bad_token}` entries | "<n> wrong vault passwords in <m> minutes", or "<n> requests to the server with a wrong access token in <m> minutes" — counted apart | an attacker who guesses right the first time; requests with no token at all (recorded, not counted: a scanner is not a guess) |
 | `protected_change_outside_window` | info | `changes.changed` for a finished change with protected hits, against `maintenance.list` | "<change> touched protected resources on <device> outside any maintenance window" | a device whose change `failed`: the summary does not say whether anything was sent to it; when each device of a long change was done: the change is judged at the moment all of it finished |
@@ -159,9 +167,13 @@ count. The same log line received twice is not two sightings: a line with
 the same text from the same device within ten seconds of the one last
 reported (a duplicated datagram, a device that logs to two addresses which
 both end here) is folded into it. The text is compared by a fingerprint
-kept in memory and is stored nowhere. The two detections that count (`unredacted_config_views`,
-`failed_unlocks`) start again from nothing after a hit: the sixth view after
-a hit on the fifth is the first of the next five.
+kept in memory and is stored nowhere. The detections that count (`unredacted_config_views`,
+`unredacted_terminal_views`, `failed_unlocks`) start again from nothing
+after a hit: the sixth view after a hit on the fifth is the first of the
+next five. Where the count starts is read from the stored hits — for
+`failed_unlocks` from the newest hit *of the same kind*, read back however
+many hits of the other kind are newer, so a day of a scanner's server hits
+cannot make the vault's five already reported count again.
 
 **There are no users.** Nocturne has one operator identity per instance, so
 "who" in a detection is whatever the device said (`by`, `from`), never a
@@ -176,7 +188,9 @@ a scan check in insights, not a reaction to a log line.
 
 Settings section `detect`: `{ enabled: true, grace_minutes: 15,
 unredacted_views: {count: 5, window_min: 10}, failed_unlocks: {count: 5,
-window_min: 5}, disabled: [id] }`. Read with values that would make a
+window_min: 5}, disabled: [id] }`. `unredacted_views` is the threshold of
+both unredacted-view detections, each counting its own entries. Read with
+values that would make a
 detection meaningless brought into range: a count of at least 1, a window of
 1 to 1440 minutes, a grace of 0 to 1440. It is read key by key:
 `settings.set` stores whatever it is given, and a value of the wrong type
@@ -186,7 +200,7 @@ must not switch back on what was switched off.
 | Method | Params → Result |
 |---|---|
 | `detections.list` | → `[{id, name, description, severity, decided_from, cannot_see, enabled, available, unavailable_reason?, last_hit_at?, hits_24h, last_error?: {at, message}}]`, in catalogue order |
-| `detections.set_enabled` | `{id, enabled}` → the entry; audited (`detections.set_enabled {id, enabled}`) when it changes something. `invalid` for an id that is not in the catalogue; `conflict` for switching one on while `enabled` is off as a whole (the entry would still read `enabled: false`) |
+| `detections.set_enabled` | `{id, enabled}` → the entry; audited (`detections.set_enabled {id, enabled}`) when it changes something. `invalid` for an id that is not in the catalogue; `conflict` for switching one on while `enabled` is off as a whole (the entry would still read `enabled: false`). The switch is decided from the section as it is stored at the moment it is written, with no other settings write in between (`settings::update`): switches moved at the same moment all stay where they were put, and the trail records exactly the ones that moved |
 | `detections.recent` | `{id?, device_id?, since?, limit?: 100}` → `[Hit]` newest first; `limit` 1–1000; `invalid` for an unknown `id` |
 
 ```rust
@@ -209,12 +223,16 @@ Availability is decided from the method table, once: `changes.list`,
 `logs.rules.list` (the rules are what publish `logs.signal` and
 `logs.config_changed`) and the config feature by `config.backup` (the backup
 is what publishes `config.changed`, and the same feature writes
-`config.view_unredacted`). `unplanned_config_change` needs `changes.list`
+`config.view_unredacted`) and the terminal feature by `terminal.snapshot`
+(one of the two reads that write `terminal.view_unredacted`; the other is
+`terminal.logs.read`). `unplanned_config_change` needs `changes.list`
 and at least one of the two that report a change (a backup that differs is
 judged with `config.versions`, which the same feature registers; were it
 missing, the check is recorded as not made); `unplanned_reload` needs
 the logs feature and `changes.list`; `unredacted_config_views` the config
-feature; `protected_change_outside_window` `changes.list` and
+feature; `unredacted_terminal_views` the terminal feature ("the terminal
+feature is not in this build, so nothing records an unredacted read of a
+terminal or a session log"); `protected_change_outside_window` `changes.list` and
 `maintenance.list`. The other three need only the core. `alerts.raise` is
 where a hit goes, never what it is decided from: no detection is unavailable
 for lack of it.
@@ -227,7 +245,7 @@ Evidence, by detection (fields with nothing to say are left out):
 | `unplanned_config_change` (backup) | `{decided_from: "backup", kind, version_id, previous_id, between: {from, to}, lines_added, lines_removed, changes_checked, nearest_change?, grace_minutes}` — `from` is when the earlier version was last fetched unchanged, `to` when the later one was first fetched |
 | `unplanned_reload` | `{decided_from: "log", log_entry_id, rule_id, stream?, via?, changes_checked, nearest_change?, jobs_checked, grace_minutes, caution?}` |
 | `host_key_changed` | `{decided_from: "connect.host_key_changed", host, port, known: {algorithm, fingerprint, first_seen}, presented: {algorithm, fingerprint}, device_ids: [..], host_key_policy, connection: refused \| went_ahead}` |
-| `unredacted_config_views` | `{decided_from: "audit", action, count, window_min, audit_entry_ids: [..50], through_audit_id, device_ids: [..], who}` |
+| `unredacted_config_views`, `unredacted_terminal_views` | `{decided_from: "audit", action, count, window_min, audit_entry_ids: [..50], through_audit_id, device_ids: [..], who}` — `action` is `config.view_unredacted` or `terminal.view_unredacted`; a terminal opened to an address the inventory does not have names no device |
 | `secrets_changed` | `{decided_from: "audit", action, audit_entry_id, who}` |
 | `failed_unlocks` | `{decided_from: "audit", what: vault \| server, action, count, window_min, audit_entry_ids: [..50], through_audit_id, from?: [address]}` |
 | `protected_change_outside_window` | `{decided_from: "changes.changed", change_id, state, finished_at, devices: [{device_id, protected_hits}], devices_no_longer_in_inventory: [..], windows_checked, grace_minutes}` |
@@ -296,7 +314,11 @@ it reports itself unavailable, with the reason, when its source method is
 absent; a source that fails is a recorded failed check and accuses nobody;
 a hit lands in the `event` stream; `alerts.raise` being absent loses nothing
 but the alert. A lab device's hit is labelled `lab` and raised for that
-device with no `notify` of its own. The core and the server test their own
+device with no `notify` of its own. A removed master password is an alert of
+its own after one that said it was set; wrong vault passwords already
+reported are not counted again behind a hundred and one newer server hits;
+five detections switched off at the same moment all stay off, thirty times
+over, with one audit entry each. The core and the server test their own
 halves: a wrong master password is audited and what was tried is not; a
 flood of refused requests is one entry a minute.
 

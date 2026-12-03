@@ -47,7 +47,17 @@ The two are separate applications and can be installed side by side, but
 they open the **same** data — one inventory, whichever of them you start —
 and only one of them can be open at a time. Start the second while the first
 is open and it says it cannot start because Nocturne is already running with
-that data folder; close the first. **Settings → About** says which version
+that data folder; close the first.
+
+**Take both editions from the same release.** A newer one upgrades the data
+the first time it opens it, and an older one then refuses to start until it
+is upgraded too. Nothing is lost: before upgrading, Nocturne keeps a copy of
+the data as it was beside it (`nocturne.db.schema-<n>` in the data folder
+below), and the older one's refusal says how to start it on that copy.
+The copy needs about as much free space as the data takes; without it
+Nocturne upgrades nothing and says how much room to make. Only the copy
+made by the latest upgrade is kept: the next upgrade replaces it.
+**Settings → About** says which version
 you have, and in the ISP edition it lists `isp` under "What this build
 contains". On Linux `nocturne --version` (`nocturne-isp --version`) says the
 same in a terminal.

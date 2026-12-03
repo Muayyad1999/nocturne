@@ -97,25 +97,35 @@ struct SetEnabledParams {
 
 fn set_enabled(app: &App, params: &SetEnabledParams) -> AppResult<Entry> {
     let detection = known(&params.id)?;
-    let before = Settings::load(app);
-    // Taking it off the list would change nothing anybody could see: the
-    // entry would still read `enabled: false`.
-    if params.enabled && !before.enabled {
-        return Err(AppError::conflict(
-            "detections are switched off as a whole (`enabled` in the `detect` settings); switch them on there before switching one on",
-        ));
-    }
-    let mut disabled: Vec<String> = before
-        .disabled
-        .iter()
-        .filter(|id| id.as_str() != detection.id)
-        .cloned()
-        .collect();
-    if !params.enabled {
-        disabled.push(detection.id.to_string());
-    }
-    if disabled != before.disabled {
-        nocturne_app::settings::set_value(app, settings::SECTION, json!({ "disabled": disabled }))?;
+    // Decided from the section as it is when it is written, with no other
+    // write in between: switches moved at the same moment all stay where
+    // they were put, and the trail records the ones that really moved.
+    let mut switched = false;
+    nocturne_app::settings::update(app, settings::SECTION, |current| {
+        let before = Settings::from_value(current);
+        // Taking it off the list would change nothing anybody could see:
+        // the entry would still read `enabled: false`.
+        if params.enabled && !before.enabled {
+            return Err(AppError::conflict(
+                "detections are switched off as a whole (`enabled` in the `detect` settings); switch them on there before switching one on",
+            ));
+        }
+        let mut disabled: Vec<String> = before
+            .disabled
+            .iter()
+            .filter(|id| id.as_str() != detection.id)
+            .cloned()
+            .collect();
+        if !params.enabled {
+            disabled.push(detection.id.to_string());
+        }
+        if disabled == before.disabled {
+            return Ok(None);
+        }
+        switched = true;
+        Ok(Some(json!({ "disabled": disabled })))
+    })?;
+    if switched {
         app.audit(
             "detections.set_enabled",
             None,

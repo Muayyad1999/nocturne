@@ -20,6 +20,7 @@
 //! are expected to hand them straight to a transport, never to the UI, a log
 //! or a model.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -273,25 +274,72 @@ impl Vault {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        // Write-then-rename so a crash cannot leave a half-written key file.
-        let temporary = path.with_extension("key.tmp");
-        std::fs::write(&temporary, serde_json::to_vec_pretty(file)?)?;
-        restrict_permissions(&temporary);
-        std::fs::rename(&temporary, path)?;
+        replace_durably(path, &serde_json::to_vec_pretty(file)?)?;
         Ok(())
     }
 }
 
-#[cfg(unix)]
-fn restrict_permissions(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+/// Put `bytes` in place of the file at `path` so that, whatever happens to
+/// the machine meanwhile, the file then holds either what it held before or
+/// all of `bytes`.
+///
+/// A key file that is empty after a power cut is a vault nobody can open
+/// again, and a file system may write a rename to the disk before the data
+/// it names (APFS and NTFS give no order; ext4 only by a heuristic). So the
+/// bytes go into a new file of their own, which is synced and only then
+/// renamed into place.
+fn replace_durably(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = path.with_extension("key.tmp");
+    // Left by an interrupted write, or by anybody who can write here.
+    // Opening it again would keep its permissions and follow it if it is a
+    // link, so it goes, and the file is made new.
+    match std::fs::remove_file(&temporary) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // Private from its first byte. Windows has no mode bits: the file
+    // inherits the per-user ACL of the application data directory.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if let Err(err) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(err);
+    }
+    sync_directory(path);
+    Ok(())
 }
 
-#[cfg(not(unix))]
-fn restrict_permissions(_path: &Path) {
-    // Windows: the file inherits the per-user ACL of the application data directory.
+/// Make the new name itself survive a power cut. The file is in place by
+/// now, so a directory that cannot be synced (some file systems refuse) is
+/// said in the log rather than reported as a key file that was not written.
+#[cfg(unix)]
+fn sync_directory(path: &Path) {
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    if let Err(err) = std::fs::File::open(dir).and_then(|dir| dir.sync_all()) {
+        tracing::warn!(%err, dir = %dir.display(), "the directory of the vault key file could not be synced");
+    }
 }
+
+/// Windows cannot sync a directory without `unsafe`; NTFS journals the
+/// rename, and the data it names was synced before it.
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) {}
 
 fn derive(password: &str, salt: &[u8]) -> AppResult<Zeroizing<[u8; KEY_LEN]>> {
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
@@ -483,6 +531,43 @@ mod tests {
             reopened.get("s").unwrap().unwrap().as_str(),
             "kept across restarts"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_key_is_written_into_a_new_private_file_never_into_one_left_lying_there() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("vault.key");
+        // What an interrupted write, or somebody who can write into the
+        // data directory, may have left where the key is first written.
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "nothing of the vault").unwrap();
+        std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.path().join("vault.key.tmp")).unwrap();
+
+        let vault = Vault::open(
+            Arc::new(Store::open(&dir.path().join("n.db")).unwrap()),
+            Some(&key_path),
+        )
+        .unwrap();
+        vault.put("s", "value").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&elsewhere).unwrap(),
+            "nothing of the vault",
+            "the key went through the link it found"
+        );
+        let metadata = std::fs::symlink_metadata(&key_path).unwrap();
+        assert!(metadata.is_file(), "the key file is a file of its own");
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        assert!(!dir.path().join("vault.key.tmp").exists());
+        let reopened = Vault::open(
+            Arc::new(Store::open(&dir.path().join("n.db")).unwrap()),
+            Some(&key_path),
+        )
+        .unwrap();
+        assert_eq!(reopened.get("s").unwrap().unwrap().as_str(), "value");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! The detections decided from the audit trail: `unredacted_config_views`,
-//! `secrets_changed` and `failed_unlocks`.
+//! `unredacted_terminal_views`, `secrets_changed` and `failed_unlocks`.
 //!
 //! The trail has no actor. Nocturne has one operator identity per instance,
 //! so none of these can say who — only what was done, how often, and which
@@ -11,13 +11,18 @@ use nocturne_app::App;
 use nocturne_app::store::{LogEntry, LogQuery};
 
 use super::compact;
-use crate::catalogue::{FAILED_UNLOCKS, SECRETS_CHANGED, UNREDACTED_CONFIG_VIEWS};
-use crate::hits::{self, Wanted};
-use crate::model::{Finding, Severity};
+use crate::catalogue::{
+    FAILED_UNLOCKS, SECRETS_CHANGED, UNREDACTED_CONFIG_VIEWS, UNREDACTED_TERMINAL_VIEWS,
+};
+use crate::hits;
+use crate::model::{Finding, Hit, Severity};
 use crate::settings::{Settings, Threshold};
 use crate::sources::Gap;
 
 pub const VIEW_UNREDACTED: &str = "config.view_unredacted";
+/// A terminal's scrollback or a session log read with its secrets showing
+/// (`nocturne-terminal/src/api.rs`, `snapshot`; `src/logs.rs`, `read`).
+pub const TERMINAL_VIEW_UNREDACTED: &str = "terminal.view_unredacted";
 pub const CREDENTIAL_SAVE: &str = "credential.save";
 pub const CREDENTIAL_DELETE: &str = "credential.delete";
 pub const VAULT_SET_PASSWORD: &str = "vault.set_password";
@@ -29,6 +34,7 @@ pub fn is_watched(action: &str) -> bool {
     matches!(
         action,
         VIEW_UNREDACTED
+            | TERMINAL_VIEW_UNREDACTED
             | CREDENTIAL_SAVE
             | CREDENTIAL_DELETE
             | VAULT_SET_PASSWORD
@@ -72,24 +78,17 @@ fn entries(app: &App, action: &str, since: i64, until: i64) -> Result<Vec<LogEnt
 /// A threshold that has been reported starts again from nothing: the sixth
 /// view after a hit on the fifth is the first of the next five, not another
 /// hit. This is read from the stored hits rather than remembered, so a
-/// restart does not report the same entries twice.
+/// restart does not report the same entries twice. With `what`, only a hit
+/// of that kind is a mark, however many of the other kind are newer. Hits of
+/// one kind are recorded in the order their entries were judged, so the
+/// newest has counted furthest.
 fn already_counted(app: &App, detection: &str, what: Option<&str>, since: i64) -> Result<i64, Gap> {
-    let earlier = hits::recent(
-        app,
-        &Wanted {
-            detection: Some(detection),
-            since: Some(since),
-            limit: 100,
-            ..Wanted::default()
-        },
-    )
+    let through = |hit: &Hit| hit.evidence["through_audit_id"].as_i64();
+    let newest = hits::newest(app, detection, since, |hit| {
+        what.is_none_or(|what| hit.evidence["what"] == what) && through(hit).is_some()
+    })
     .map_err(|err| Gap::failed("the stored hits", err.message))?;
-    Ok(earlier
-        .iter()
-        .filter(|hit| what.is_none_or(|what| hit.evidence["what"] == what))
-        .filter_map(|hit| hit.evidence["through_audit_id"].as_i64())
-        .max()
-        .unwrap_or(0))
+    Ok(newest.as_ref().and_then(through).unwrap_or(0))
 }
 
 fn ids(entries: &[&LogEntry]) -> Vec<i64> {
@@ -102,17 +101,33 @@ fn ids(entries: &[&LogEntry]) -> Vec<i64> {
         .collect()
 }
 
-/// `unredacted_config_views`: `<n> unredacted configuration views in <m>
-/// minutes`.
+/// `unredacted_config_views` and `unredacted_terminal_views`: `<n>
+/// unredacted configuration views in <m> minutes`, or terminal views. Both
+/// are held to the one threshold setting, and counted apart.
 pub fn unredacted_views(
     app: &App,
     settings: &Settings,
     entry: &LogEntry,
 ) -> Result<Option<Finding>, Gap> {
+    let (detection, action, viewed, recorded) = match entry.source.as_str() {
+        VIEW_UNREDACTED => (
+            UNREDACTED_CONFIG_VIEWS,
+            VIEW_UNREDACTED,
+            "configuration",
+            "every view of a configuration with its secrets showing is recorded",
+        ),
+        TERMINAL_VIEW_UNREDACTED => (
+            UNREDACTED_TERMINAL_VIEWS,
+            TERMINAL_VIEW_UNREDACTED,
+            "terminal",
+            "every read of a terminal's output or of a session log with its secrets showing is recorded",
+        ),
+        _ => return Ok(None),
+    };
     let threshold = settings.unredacted_views;
     let since = entry.ts - threshold.window_ms();
-    let counted = already_counted(app, UNREDACTED_CONFIG_VIEWS, None, since)?;
-    let views = entries(app, VIEW_UNREDACTED, since, entry.ts)?;
+    let counted = already_counted(app, detection, None, since)?;
+    let views = entries(app, action, since, entry.ts)?;
     let fresh: Vec<&LogEntry> = views.iter().filter(|view| view.id > counted).collect();
     if (fresh.len() as u64) < u64::from(threshold.count) {
         return Ok(None);
@@ -124,19 +139,19 @@ pub fn unredacted_views(
     devices.sort_unstable();
     devices.dedup();
     Ok(Some(Finding {
-        detection: UNREDACTED_CONFIG_VIEWS,
+        detection,
         at: entry.ts,
         // It is about the reader, not about any one device.
         device_id: None,
         severity: Severity::Medium,
         title: format!(
-            "{} unredacted configuration views in {} minutes",
+            "{} unredacted {viewed} views in {} minutes",
             fresh.len(),
             threshold.window_min
         ),
         evidence: json!({
             "decided_from": "audit",
-            "action": VIEW_UNREDACTED,
+            "action": action,
             "count": fresh.len(),
             "window_min": threshold.window_min,
             "audit_entry_ids": ids(&fresh),
@@ -145,9 +160,7 @@ pub fn unredacted_views(
             "who": NO_USERS,
         }),
         key: "views".into(),
-        detail: format!(
-            "Decided from the audit trail: every view of a configuration with its secrets showing is recorded. {NO_USERS}"
-        ),
+        detail: format!("Decided from the audit trail: {recorded}. {NO_USERS}"),
     }))
 }
 
@@ -197,23 +210,27 @@ pub fn secrets_changed(entry: &LogEntry) -> Option<Finding> {
                 .as_ref()
                 .and_then(|body| body["change"].as_str())
                 .unwrap_or_default();
+            // A key of its own for each: the alert list keeps an open
+            // alert's title and announces it once, so a removal raised under
+            // the key of an open "was set" alert would read "was set" and
+            // reach nobody.
             match change {
                 // Without it the key file holds the vault key in the clear:
                 // the one change here that weakens something.
                 "removed" => (
                     "The vault's master password was removed".to_string(),
                     Severity::High,
-                    "master_password",
+                    "master_password_removed",
                 ),
                 "changed" => (
                     "The vault's master password was changed".to_string(),
                     Severity::Info,
-                    "master_password",
+                    "master_password_changed",
                 ),
                 "set" => (
                     "The vault's master password was set".to_string(),
                     Severity::Info,
-                    "master_password",
+                    "master_password_set",
                 ),
                 // Asked to remove a password that was not there: nothing
                 // about the vault's secrets changed.
@@ -387,17 +404,28 @@ mod tests {
 
     #[test]
     fn only_a_removed_master_password_is_more_than_information() {
-        for (change, severity, word) in [
-            ("set", Severity::Info, "was set"),
-            ("changed", Severity::Info, "was changed"),
-            ("removed", Severity::High, "was removed"),
+        for (change, severity, word, key) in [
+            ("set", Severity::Info, "was set", "master_password_set"),
+            (
+                "changed",
+                Severity::Info,
+                "was changed",
+                "master_password_changed",
+            ),
+            (
+                "removed",
+                Severity::High,
+                "was removed",
+                "master_password_removed",
+            ),
         ] {
             let finding =
                 secrets_changed(&entry(VAULT_SET_PASSWORD, Some(json!({"change": change}))))
                     .unwrap();
             assert_eq!(finding.severity, severity, "{change}");
             assert!(finding.title.ends_with(word), "{}", finding.title);
-            assert_eq!(finding.key, "master_password");
+            // Each its own alert, so none is shown under another's title.
+            assert_eq!(finding.key, key);
         }
     }
 

@@ -9,10 +9,17 @@
 //! stream (syslog, traps, audit trail, events) and **config** snapshots
 //! (compressed, de-duplicated by content hash). Secrets are stored encrypted
 //! in their own table and only the [`Vault`](crate::vault::Vault) reads them.
+//!
+//! A commit is on the disk when it returns (WAL, `synchronous=FULL`) —
+//! all but the monitor's samples, series and roll-ups, which its next poll
+//! writes again ([`Store::samples_insert`]). Data that a newer schema is
+//! about to upgrade is first copied beside the database
+//! (`nocturne.db.schema-<n>`), so the build that wrote it can still be
+//! pointed at it; the copy an upgrade makes replaces the earlier ones.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -190,28 +197,44 @@ impl Store {
         }
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Store::init(conn)
+        // FULL syncs the log at every commit. Under NORMAL it is synced only
+        // at checkpoints, and SQLite documents that a transaction committed
+        // that way can roll back after a power cut or an OS crash: an
+        // invoice number already handed to a customer would be handed out
+        // again, an approval or an audit entry would be gone. The cost at
+        // the monitor's write rate is measured in `docs/ARCHITECTURE.md`.
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        Store::init(conn, Some(path))
     }
 
     pub fn in_memory() -> AppResult<Store> {
-        Store::init(Connection::open_in_memory()?)
+        Store::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(conn: Connection) -> AppResult<Store> {
+    /// `path` is the database file, `None` for one in memory.
+    fn init(conn: Connection, path: Option<&Path>) -> AppResult<Store> {
         conn.busy_timeout(std::time::Duration::from_secs(10))?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version as usize > SCHEMA.len() {
-            return Err(AppError::conflict(format!(
-                "this data was written by a newer version of Nocturne (schema {version}); upgrade the application"
-            )));
+            return Err(AppError::conflict(newer_data(version, path)));
         }
+        let kept = match path {
+            Some(path) if version > 0 && (version as usize) < SCHEMA.len() => {
+                Some(keep_copy(&conn, path, version)?)
+            }
+            _ => None,
+        };
         for (index, migration) in SCHEMA.iter().enumerate().skip(version as usize) {
             conn.execute_batch(&format!(
                 "BEGIN;\n{migration}\nPRAGMA user_version = {};\nCOMMIT;",
                 index + 1
             ))?;
+        }
+        // Only once the upgrade has gone through: one that failed half way
+        // leaves every copy there was.
+        if let (Some(path), Some(kept)) = (path, kept) {
+            prune_copies(path, &kept);
         }
         Ok(Store {
             conn: Mutex::new(conn),
@@ -231,6 +254,28 @@ impl Store {
     ) -> AppResult<T> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
+        let value = work(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    /// Like [`transaction`](Self::transaction), for what the monitor writes
+    /// again at its next poll — samples, the series they belong to, their
+    /// roll-ups. The commit is not synced by itself (`synchronous=NORMAL`)
+    /// but by the next commit that is, or the next checkpoint: a power cut
+    /// can cost its last seconds, a gap in a chart and never a wrong value.
+    /// Synced one by one, the series a device's first polls create — one
+    /// per metric and interface, each its own commit — were 94% of the
+    /// syncs a lab of 20 switches made in the minutes after it started
+    /// (`docs/ARCHITECTURE.md`, Data).
+    fn relaxed<T>(
+        &self,
+        work: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> AppResult<T> {
+        let conn = self.conn.lock();
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        let mut conn = SyncedAfter(conn);
+        let tx = conn.0.transaction()?;
         let value = work(&tx)?;
         tx.commit()?;
         Ok(value)
@@ -499,12 +544,12 @@ impl Store {
         if let Some(id) = self.series_cache.lock().get(&key) {
             return Ok(*id);
         }
-        let id = self.with(|conn| {
-            conn.execute(
+        let id = self.relaxed(|tx| {
+            tx.execute(
                 "INSERT OR IGNORE INTO series (device_id, metric, instance) VALUES (?1, ?2, ?3)",
                 params![device_id, metric, instance],
             )?;
-            conn.query_row(
+            tx.query_row(
                 "SELECT id FROM series WHERE device_id = ?1 AND metric = ?2 AND instance = ?3",
                 params![device_id, metric, instance],
                 |row| row.get(0),
@@ -528,7 +573,7 @@ impl Store {
         if samples.is_empty() {
             return Ok(());
         }
-        self.transaction(|tx| {
+        self.relaxed(|tx| {
             let mut statement = tx.prepare_cached(
                 "INSERT OR REPLACE INTO samples (series_id, ts, value) VALUES (?1, ?2, ?3)",
             )?;
@@ -603,7 +648,7 @@ impl Store {
     /// Fold raw samples into 5-minute and hourly roll-ups and drop what has
     /// aged out. Idempotent; meant to run every few minutes.
     pub fn samples_maintain(&self, now: i64) -> AppResult<()> {
-        self.transaction(|tx| {
+        self.relaxed(|tx| {
             // Complete 5-minute buckets from raw samples (recomputing recent ones is harmless).
             tx.execute(
                 "INSERT OR REPLACE INTO rollups (series_id, res, bucket, min, max, avg, count)
@@ -740,6 +785,217 @@ impl Store {
             )
         })?;
         Ok(())
+    }
+}
+
+/// Where the data as schema `version` left it is kept: beside the database,
+/// named after the schema it holds.
+fn copy_path(path: &Path, version: i64) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".schema-{version}"));
+    path.with_file_name(name)
+}
+
+/// Where a copy is written before it is whole.
+fn partial_path(copy: &Path) -> PathBuf {
+    let mut partial = copy.as_os_str().to_owned();
+    partial.push(".partial");
+    PathBuf::from(partial)
+}
+
+/// The folder that holds the database.
+fn folder_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    }
+}
+
+/// How large a copy of the database can be: the file and its log.
+fn database_size(path: &Path) -> u64 {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    [path, Path::new(&log)]
+        .iter()
+        .filter_map(|file| std::fs::metadata(file).ok())
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
+/// `52 KB`, `3.2 GB`: a size as a file manager shows it, rounded up, since
+/// it says how much room to make.
+fn readable_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1_000 {
+        return format!("{bytes} bytes");
+    }
+    let mut size = bytes as f64 / 1_000.0;
+    let mut unit = 0;
+    // Above 999 a unit would round up to "1000": say it in the next one.
+    while size > 999.0 && unit + 1 < UNITS.len() {
+        size /= 1_000.0;
+        unit += 1;
+    }
+    if size < 10.0 {
+        format!("{:.1} {}", (size * 10.0).ceil() / 10.0, UNITS[unit])
+    } else {
+        format!("{:.0} {}", size.ceil(), UNITS[unit])
+    }
+}
+
+/// Make the names just made in the database's folder survive a power cut,
+/// not only the data they name. Windows cannot sync a folder without
+/// `unsafe`; NTFS journals the rename.
+#[cfg(unix)]
+fn sync_folder(path: &Path) -> std::io::Result<()> {
+    std::fs::File::open(folder_of(path))?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_folder(_path: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Copy the data, as it is, beside the database before a migration
+/// upgrades it, and say where it is.
+///
+/// Both editions open the same data folder but are installed and updated
+/// apart, and once one of them has upgraded the data the other refuses it
+/// until it is upgraded too ([`newer_data`]). The copy is the way back. It
+/// is a snapshot taken through SQLite, because the last commits may still
+/// be in the write-ahead log where a copy of the file alone would miss
+/// them. It is written under another name, synced, renamed, and the rename
+/// synced before anything is upgraded: an interrupted copy is never
+/// mistaken for a whole one, and a power cut cannot leave upgraded data
+/// whose copy was never on the disk. Without a copy there is no upgrade:
+/// the migration would take the way back with it. Only the newest copy is
+/// kept ([`prune_copies`]).
+fn keep_copy(conn: &Connection, path: &Path, version: i64) -> AppResult<PathBuf> {
+    let copy = copy_path(path, version);
+    let partial = partial_path(&copy);
+    let folder = folder_of(path);
+    let Some(target) = partial.to_str() else {
+        return Err(AppError::internal(format!(
+            "this version of Nocturne upgrades the data in {} and first keeps a copy of it as it was, which SQLite can only write into a folder whose path is valid Unicode. This one's is not, so nothing was upgraded or changed: move the data folder to a path that is, and start Nocturne on it with --data-dir or NOCTURNE_DATA_DIR",
+            folder.display()
+        )));
+    };
+    let failed = |reason: String| {
+        AppError::internal(format!(
+            "this version of Nocturne upgrades the data in {folder} (schema {version} to {to}) and first keeps a copy of it as it was, {copy}. The copy could not be made ({reason}), so nothing was upgraded or changed. It needs up to {size} free on the disk that holds {folder}: make room there and start Nocturne again",
+            folder = folder.display(),
+            to = SCHEMA.len(),
+            copy = copy.display(),
+            size = readable_size(database_size(path)),
+        ))
+    };
+    match std::fs::remove_file(&partial) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(failed(err.to_string())),
+    }
+    tracing::info!(
+        copy = %copy.display(),
+        from = version,
+        to = SCHEMA.len(),
+        "keeping a copy of the data before upgrading it"
+    );
+    let copied = conn
+        .execute("VACUUM INTO ?1", params![target])
+        .map_err(|err| err.to_string())
+        .and_then(|_| {
+            // Through a handle that may write: Windows flushes a file only
+            // for one (FlushFileBuffers needs write access) and refuses a
+            // read-only handle with "Access is denied".
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&partial)
+                .and_then(|file| file.sync_all())
+                .and_then(|()| std::fs::rename(&partial, &copy))
+                .map_err(|err| err.to_string())
+        });
+    if let Err(reason) = copied {
+        let _ = std::fs::remove_file(&partial);
+        return Err(failed(reason));
+    }
+    // The copy is in place and whole by now; a folder that refuses to be
+    // synced (some network file systems do) must not stop every start.
+    if let Err(err) = sync_folder(path) {
+        tracing::warn!(%err, folder = %folder.display(), "the data folder could not be synced after the copy was put in place");
+    }
+    Ok(copy)
+}
+
+/// Delete the copies earlier upgrades made, and whatever an interrupted copy
+/// left, once an upgrade has gone through with a copy of its own (`kept`).
+///
+/// Each is as large as the database was, so kept they would pile up, one
+/// per upgrade. The newest is the one worth keeping: the data as it was just
+/// before the latest upgrade, which the build that wrote it can still open.
+/// A file is only taken for a copy when its whole name says so —
+/// `nocturne.db.schema-<n>`, or that with `.partial` while it was written.
+fn prune_copies(path: &Path, kept: &Path) {
+    let (Some(name), Some(kept)) = (path.file_name(), kept.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.schema-", name.to_string_lossy());
+    let entries = match std::fs::read_dir(folder_of(path)) {
+        Ok(entries) => entries,
+        Err(err) => {
+            tracing::warn!(%err, "the data folder could not be read for older copies of the data");
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let file = entry.file_name();
+        let is_copy = file
+            .to_str()
+            .and_then(|file| file.strip_prefix(&prefix))
+            .map(|rest| rest.strip_suffix(".partial").unwrap_or(rest))
+            .is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        if file == kept || !is_copy {
+            continue;
+        }
+        let older = entry.path();
+        match std::fs::remove_file(&older) {
+            Ok(()) => tracing::info!(copy = %older.display(), "deleted an older copy of the data"),
+            Err(err) => {
+                tracing::warn!(%err, copy = %older.display(), "an older copy of the data could not be deleted")
+            }
+        }
+    }
+}
+
+/// Why data a newer build wrote is refused, and where the copy that build
+/// made for this one is, when there is one.
+fn newer_data(version: i64, path: Option<&Path>) -> String {
+    let mut message = format!(
+        "this data was written by a newer version of Nocturne (schema {version}); upgrade the application"
+    );
+    let copy = path
+        .map(|path| copy_path(path, SCHEMA.len() as i64))
+        .filter(|copy| copy.is_file());
+    if let Some(copy) = copy {
+        message.push_str(&format!(
+            ". The data as it was before that version upgraded it is kept in {}: to go back to it with this version, copy it into an empty folder as `nocturne.db`, together with `vault.key`, and start Nocturne on that folder (`--data-dir` or NOCTURNE_DATA_DIR). What was done since the upgrade is not in it",
+            copy.display()
+        ));
+    }
+    message
+}
+
+/// The connection, set back to syncing every commit when this is dropped,
+/// however the work it was lent for ended: left at NORMAL, every later
+/// commit would silently be one a power cut can undo.
+struct SyncedAfter<'a>(parking_lot::MutexGuard<'a, Connection>);
+
+impl Drop for SyncedAfter<'_> {
+    fn drop(&mut self) {
+        if let Err(err) = self.0.pragma_update(None, "synchronous", "FULL") {
+            tracing::error!(%err, "the database could not be set back to syncing every commit");
+        }
     }
 }
 
@@ -919,6 +1175,258 @@ mod tests {
         assert_eq!(store.count("things").unwrap(), 1);
         store.kv_delete("theme").unwrap();
         assert_eq!(store.kv_get::<String>("theme").unwrap(), None);
+    }
+
+    fn schema_of(path: &Path) -> i64 {
+        Connection::open(path)
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn copies_beside(path: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with("nocturne.db.schema-"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Data as a build that knew only the first migration left it.
+    fn earlier_schema(path: &Path) {
+        Connection::open(path)
+            .unwrap()
+            .execute_batch(&format!(
+                "BEGIN;\n{}\nPRAGMA user_version = 1;\nCOMMIT;",
+                SCHEMA[0]
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn an_upgrade_keeps_the_copy_it_made_and_deletes_the_older_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nocturne.db");
+        earlier_schema(&path);
+        // What earlier upgrades left, each as large as the database was: a
+        // copy, and the start of one that was cut off. This build knows two
+        // schemas; the number stands for any earlier one.
+        for name in ["nocturne.db.schema-0", "nocturne.db.schema-0.partial"] {
+            std::fs::write(dir.path().join(name), b"an older copy").unwrap();
+        }
+        // Not a copy, whatever it is called.
+        std::fs::write(dir.path().join("nocturne.db.schema-notes"), b"mine").unwrap();
+
+        drop(Store::open(&path).unwrap());
+
+        assert_eq!(schema_of(&path), SCHEMA.len() as i64);
+        assert_eq!(
+            copies_beside(&path),
+            ["nocturne.db.schema-1", "nocturne.db.schema-notes"],
+            "one copy at a time, however many upgrades there were"
+        );
+        assert_eq!(schema_of(&dir.path().join("nocturne.db.schema-1")), 1);
+    }
+
+    #[test]
+    fn the_room_a_copy_needs_is_said_as_a_file_manager_would_and_never_less() {
+        assert_eq!(readable_size(999), "999 bytes");
+        assert_eq!(readable_size(1_000), "1.0 KB");
+        assert_eq!(readable_size(41_001), "42 KB");
+        assert_eq!(readable_size(999_500), "1.0 MB");
+        assert_eq!(readable_size(3_210_000_000), "3.3 GB");
+        assert_eq!(readable_size(12_000_000_000_000), "12 TB");
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_made_upgrades_nothing_and_says_what_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nocturne.db");
+        earlier_schema(&path);
+        // In the way of the copy's name, so the copy is written in full and
+        // then cannot be put in place: the last step a full disk can fail.
+        let obstacle = dir.path().join("nocturne.db.schema-1");
+        std::fs::create_dir(&obstacle).unwrap();
+        std::fs::write(obstacle.join("inside"), b"untouched").unwrap();
+
+        let refused = Store::open(&path).err().expect("no copy, no upgrade");
+        assert_eq!(refused.code, "internal");
+        // Why, and what to do, in the sentence the server prints and the
+        // desktop shows in its "cannot start" dialog.
+        for said in [
+            obstacle.display().to_string(),
+            "could not be made".to_string(),
+            "nothing was upgraded or changed".to_string(),
+            format!("free on the disk that holds {}", dir.path().display()),
+            "start Nocturne again".to_string(),
+        ] {
+            assert!(
+                refused.message.contains(&said),
+                "`{said}` in: {}",
+                refused.message
+            );
+        }
+        assert_eq!(schema_of(&path), 1, "not upgraded");
+        assert_eq!(
+            copies_beside(&path),
+            ["nocturne.db.schema-1"],
+            "nothing left that could pass for a copy: only what was in the way"
+        );
+        assert_eq!(
+            std::fs::read(obstacle.join("inside")).unwrap(),
+            b"untouched"
+        );
+
+        // Once the way is clear the same start goes through.
+        std::fs::remove_dir_all(&obstacle).unwrap();
+        drop(Store::open(&path).unwrap());
+        assert_eq!(schema_of(&path), SCHEMA.len() as i64);
+        assert_eq!(schema_of(&obstacle), 1);
+    }
+
+    #[test]
+    fn a_commit_reaches_the_disk_before_it_returns() {
+        // What a power cut can undo is not observable from a test, so the
+        // setting that decides it is: with WAL and `synchronous=NORMAL` a
+        // committed transaction can roll back after a power cut or an OS
+        // crash, and a number handed out in it be handed out again.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("nocturne.db")).unwrap();
+        let (journal, synchronous): (String, i64) = store
+            .with(|conn| {
+                Ok((
+                    conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?,
+                    conn.query_row("PRAGMA synchronous", [], |row| row.get(0))?,
+                ))
+            })
+            .unwrap();
+        assert_eq!(journal, "wal");
+        assert_eq!(synchronous, 2, "FULL: the log is synced at every commit");
+    }
+
+    #[test]
+    fn what_the_monitor_writes_again_leaves_every_other_commit_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("nocturne.db")).unwrap();
+        let synchronous = |store: &Store| -> i64 {
+            store
+                .with(|conn| conn.query_row("PRAGMA synchronous", [], |row| row.get(0)))
+                .unwrap()
+        };
+
+        let series = store.series_id("dev1", "if.in_bps", "Gi0/1").unwrap();
+        store.samples_insert(&[(series, now_ms(), 1.0)]).unwrap();
+        store.samples_maintain(now_ms()).unwrap();
+        assert_eq!(store.sample_latest(series).unwrap().unwrap().1, 1.0);
+        assert_eq!(synchronous(&store), 2, "back to FULL after the telemetry");
+
+        // However the work in between ends.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = store.relaxed(|_| -> rusqlite::Result<()> { panic!("a fault mid-write") });
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(synchronous(&store), 2, "back to FULL after a panic");
+        assert!(
+            store
+                .relaxed(|_| Err::<(), _>(rusqlite::Error::InvalidQuery))
+                .is_err()
+        );
+        assert_eq!(synchronous(&store), 2, "back to FULL after an error");
+    }
+
+    #[test]
+    fn data_of_an_earlier_schema_is_copied_beside_itself_before_it_is_upgraded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nocturne.db");
+        // What a build that knew only the first migration left behind, with
+        // its last write still in the log: a copy of the file alone would
+        // not have it.
+        let earlier = Connection::open(&path).unwrap();
+        earlier.pragma_update(None, "journal_mode", "WAL").unwrap();
+        earlier
+            .pragma_update(None, "wal_autocheckpoint", 0)
+            .unwrap();
+        earlier
+            .execute_batch(&format!(
+                "BEGIN;\n{}\nPRAGMA user_version = 1;\nCOMMIT;",
+                SCHEMA[0]
+            ))
+            .unwrap();
+        earlier
+            .execute(
+                "INSERT INTO kv (key, value) VALUES ('kept', '\"as it was\"')",
+                [],
+            )
+            .unwrap();
+
+        let store = Store::open(&path).unwrap();
+        drop(earlier);
+        store.kv_set("kept", &"after the upgrade").unwrap();
+        drop(store);
+
+        assert_eq!(schema_of(&path), SCHEMA.len() as i64);
+        assert_eq!(copies_beside(&path), ["nocturne.db.schema-1"]);
+        // The copy is the data as the earlier build knew it, and that build
+        // opens it: its schema, its last write, nothing written since.
+        let copy = dir.path().join("nocturne.db.schema-1");
+        assert_eq!(schema_of(&copy), 1);
+        let kept: String = Connection::open(&copy)
+            .unwrap()
+            .query_row("SELECT value FROM kv WHERE key = 'kept'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "\"as it was\"");
+
+        // Data that is already current has nothing to keep a copy of.
+        drop(Store::open(&path).unwrap());
+        assert_eq!(copies_beside(&path), ["nocturne.db.schema-1"]);
+        let fresh = tempfile::tempdir().unwrap();
+        drop(Store::open(&fresh.path().join("nocturne.db")).unwrap());
+        assert_eq!(
+            copies_beside(&fresh.path().join("nocturne.db")),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn data_of_a_newer_schema_is_refused_and_the_copy_this_build_can_open_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nocturne.db");
+        drop(Store::open(&path).unwrap());
+        let newer = SCHEMA.len() + 1;
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", newer as i64)
+            .unwrap();
+        let refused = Store::open(&path).err().expect("newer data is refused");
+        assert_eq!(refused.code, "conflict");
+        assert!(
+            refused.message.contains(&format!("schema {newer}")),
+            "{}",
+            refused.message
+        );
+        assert!(!refused.message.contains("copy"), "{}", refused.message);
+
+        // The newer build kept the data as it was for this one.
+        std::fs::write(
+            dir.path()
+                .join(format!("nocturne.db.schema-{}", SCHEMA.len())),
+            b"",
+        )
+        .unwrap();
+        let refused = Store::open(&path).err().expect("newer data is refused");
+        assert!(
+            refused
+                .message
+                .contains(&format!("nocturne.db.schema-{}", SCHEMA.len())),
+            "{}",
+            refused.message
+        );
+        assert!(refused.message.contains("vault.key"), "{}", refused.message);
+        assert_eq!(schema_of(&path), newer as i64, "refused, so not touched");
     }
 
     #[test]

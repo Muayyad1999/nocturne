@@ -25,8 +25,48 @@ pub(crate) fn create_dir(dir: &Path) -> io::Result<()> {
 }
 
 /// Create `path` with `contents`. Fails with `AlreadyExists` instead of
-/// touching a file that is already there.
+/// touching a file that is already there, and nobody finds the file before
+/// all of `contents` is in it.
+///
+/// Made in place and then written, the token file could be read empty —
+/// by `nocturne-server token`, or by a server starting at the same moment —
+/// and the reader then said to delete a token that was fine. So it is
+/// written in full under another name and linked to its own: a link
+/// appears with the content already in it, and only where the name is free.
 pub(crate) fn create_new(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let temporary = temporary_sibling(path);
+    // Left behind by a process that died between the two steps below.
+    let _ = fs::remove_file(&temporary);
+    write_new(&temporary, contents)?;
+    let linked = fs::hard_link(&temporary, path);
+    let _ = fs::remove_file(&temporary);
+    match linked {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Err(err),
+        // A file system without hard links (FAT, some network shares): made
+        // in place, the way it was before.
+        Err(_) => write_new(path, contents)?,
+    }
+    sync_directory(path);
+    Ok(())
+}
+
+/// Replace `path` with `contents` in one step, so a reader never sees half a file.
+pub(crate) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let temporary = temporary_sibling(path);
+    // Left behind by a process that died between the two steps below.
+    let _ = fs::remove_file(&temporary);
+    write_new(&temporary, contents)?;
+    fs::rename(&temporary, path).inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
+    })?;
+    sync_directory(path);
+    Ok(())
+}
+
+/// Make `path` with `contents`, private from its first byte and on the disk
+/// before this returns. Fails with `AlreadyExists` if it is there already.
+fn write_new(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -39,16 +79,24 @@ pub(crate) fn create_new(path: &Path, contents: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Replace `path` with `contents` in one step, so a reader never sees half a file.
-pub(crate) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let temporary = temporary_sibling(path);
-    // Left behind by a process that died between the two steps below.
-    let _ = fs::remove_file(&temporary);
-    create_new(&temporary, contents)?;
-    fs::rename(&temporary, path).inspect_err(|_| {
-        let _ = fs::remove_file(&temporary);
-    })
+/// Make a new name in the directory survive a power cut, not only the data
+/// it names. The file is in place either way, so a directory that cannot
+/// be synced (some file systems refuse) is not an error.
+#[cfg(unix)]
+fn sync_directory(path: &Path) {
+    let dir = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    if let Err(err) = fs::File::open(dir).and_then(|dir| dir.sync_all()) {
+        tracing::debug!(dir = %dir.display(), %err, "the directory could not be synced");
+    }
 }
+
+/// Windows cannot sync a directory without `unsafe`; NTFS journals the
+/// rename, and the data it names was synced before it.
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) {}
 
 fn temporary_sibling(path: &Path) -> PathBuf {
     let mut name = std::ffi::OsString::from(".");
@@ -96,6 +144,23 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"first");
         #[cfg(unix)]
         assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn create_new_leaves_only_the_file_and_a_second_caller_finds_the_first_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secret");
+        create_new(&path, b"first\n").unwrap();
+        assert_eq!(
+            create_new(&path, b"second\n").unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"first\n");
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["secret"], "no temporary file is left behind");
     }
 
     #[test]

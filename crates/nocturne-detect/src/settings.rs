@@ -64,24 +64,28 @@ fn number(value: &Value, low: u32, high: u32) -> Option<u32> {
 }
 
 impl Settings {
-    /// The settings as stored, with values that would make a detection
-    /// meaningless brought into range: a threshold of zero would fire on
-    /// nothing at all, and a window of zero could never be met.
+    /// The settings as stored (see [`from_value`](Self::from_value)).
+    pub fn load(app: &App) -> Settings {
+        match nocturne_app::settings::get_value(app, SECTION) {
+            Ok(stored) => Settings::from_value(&stored),
+            Err(err) => {
+                tracing::error!(%err, "the detect settings cannot be read; using the defaults");
+                Settings::default()
+            }
+        }
+    }
+
+    /// The section as `settings.get` reads it, with values that would make a
+    /// detection meaningless brought into range: a threshold of zero would
+    /// fire on nothing at all, and a window of zero could never be met.
     ///
     /// Read key by key. `settings.set` stores whatever it is handed, and if
     /// one value of the wrong type made the whole section unreadable, a
     /// mistyped number would silently switch back on everything that had
     /// been switched off: a key that cannot be read takes its own default,
     /// and the others stay as they are.
-    pub fn load(app: &App) -> Settings {
+    pub fn from_value(stored: &Value) -> Settings {
         let defaults = Settings::default();
-        let stored = match nocturne_app::settings::get_value(app, SECTION) {
-            Ok(stored) => stored,
-            Err(err) => {
-                tracing::error!(%err, "the detect settings cannot be read; using the defaults");
-                return defaults;
-            }
-        };
         let threshold = |key: &str, default: Threshold| Threshold {
             count: number(&stored[key]["count"], 1, u32::MAX).unwrap_or(default.count),
             window_min: number(&stored[key]["window_min"], 1, 24 * 60)

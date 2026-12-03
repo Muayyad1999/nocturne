@@ -12,14 +12,14 @@ cargo fmt -p nocturne-detect -- --check
 
 ## Status
 
-Built: the seven detections, the `detect` settings section,
+Built: the eight detections, the `detect` settings section,
 `detections.list` / `.set_enabled` / `.recent`, the events `detections.hit`
 and `detections.changed`. Not registered in `nocturne-suite` by this crate's
 author; the suite's end-to-end test (a lab switch changed from its console)
 is still to be written there.
 
 ```
-src/catalogue.rs        the seven entries, and why one cannot run in a build
+src/catalogue.rs        the eight entries, and why one cannot run in a build
 src/sources.rs          the other features by method name: data | absent | failed
 src/planned.rs          the one definition of "no approved change"
 src/checks/*            one module per source: config_change, reload, host_key, audit, protected
@@ -83,6 +83,26 @@ src/tests/*             behaviour tests through App::rpc, with fakes for the oth
   registers (`logs.rules.list`, `config.backup`). If one of those is ever
   renamed, the detections that lean on it turn unavailable — loudly, with the
   name in the reason — rather than silently never firing.
+* **Unredacted terminal reads are their own detection**
+  (`unredacted_terminal_views`, added on 3 Dec): `terminal.view_unredacted`
+  entries — a scrollback or a session-log page read with `redact: false` —
+  counted like the configuration views, against the same `unredacted_views`
+  threshold, apart from them. The terminal feature is recognised by
+  `terminal.snapshot`.
+* **One key per kind of finding.** The alert list keeps an open alert's
+  title and announces an alert once, so findings that say different things
+  must not share a dedup key (the same thing again with a new count may):
+  the master password's set, changed and removed have one each (the review
+  of 23 Nov found a removal folded, silently, into an open "was set"
+  alert).
+* **A switch is decided where it is written.** `detections.set_enabled`
+  computes the new `disabled` list and whether to audit inside
+  `nocturne_app::settings::update`, so two switches at once cannot both
+  start from the same list.
+* **Where a count starts is the newest hit of that kind.** `failed_unlocks`
+  reads hits back until it finds one of the kind it counts (`hits::newest`);
+  it used to take the hundred newest of both kinds and filter afterwards, and
+  a scanner's server hits hid the vault's mark.
 * **Maintenance scope and recurrence are restated**, not linked
   (`checks/protected.rs`). A recurrence other than `weekly` is a failed
   check, not a one-off window.
@@ -126,7 +146,7 @@ src/tests/*             behaviour tests through App::rpc, with fakes for the oth
 
 ## How it was checked
 
-99 tests: the pure parts by themselves (`planned`, the window and scope
+106 tests: the pure parts by themselves (`planned`, the window and scope
 arithmetic, the catalogue's availability table, the settings' ranges) and
 every detection through `App::rpc` and published events. `src/tests/wire.rs`
 pins the field names of every method and event (`-- --nocapture` prints one

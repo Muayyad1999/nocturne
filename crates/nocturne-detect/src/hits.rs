@@ -163,17 +163,65 @@ pub struct Wanted<'a> {
 
 /// Hits, newest first.
 pub fn recent(app: &App, wanted: &Wanted<'_>) -> AppResult<Vec<Hit>> {
-    let exact = wanted.detection.map(source);
+    let mut hits: Vec<Hit> = Vec::new();
+    if wanted.limit == 0 {
+        return Ok(hits);
+    }
+    scan(
+        app,
+        wanted.detection,
+        wanted.device_id,
+        wanted.since,
+        |hit| {
+            hits.push(hit);
+            hits.len() < wanted.limit
+        },
+    )?;
+    Ok(hits)
+}
+
+/// The newest hit of `detection` since `since` that `matches`.
+///
+/// Read back a page at a time until one is found, however many that do not
+/// match are newer: `failed_unlocks` files vault and server hits under one
+/// id, and a scanner guessing tokens all day buries the vault's last hit
+/// under hundreds of its own.
+pub fn newest(
+    app: &App,
+    detection: &str,
+    since: i64,
+    matches: impl Fn(&Hit) -> bool,
+) -> AppResult<Option<Hit>> {
+    let mut found = None;
+    scan(app, Some(detection), None, Some(since), |hit| {
+        if matches(&hit) {
+            found = Some(hit);
+            return false;
+        }
+        true
+    })?;
+    Ok(found)
+}
+
+/// Hand hits to `take`, newest first, until it answers `false` or there are
+/// no more.
+fn scan(
+    app: &App,
+    detection: Option<&str>,
+    device_id: Option<&str>,
+    since: Option<i64>,
+    mut take: impl FnMut(Hit) -> bool,
+) -> AppResult<()> {
+    let exact = detection.map(source);
     // The store narrows by substring; the exact source is checked here, a
     // page at a time, so a narrow filter over a long stream still fills up.
     let needle = exact.clone().unwrap_or_else(|| source(""));
-    let mut hits: Vec<Hit> = Vec::new();
     let mut before_id: Option<i64> = None;
-    while hits.len() < wanted.limit {
+    loop {
         let page = app.store().log_query(&LogQuery {
             stream: Some(STREAM.into()),
-            device_id: wanted.device_id.map(str::to_string),
-            since: wanted.since,
+            device_id: device_id.map(str::to_string),
+            since,
             text: Some(needle.clone()),
             before_id,
             limit: Some(PAGE),
@@ -186,21 +234,17 @@ pub fn recent(app: &App, wanted: &Wanted<'_>) -> AppResult<Vec<Hit>> {
                 Some(exact) => &entry.source == exact,
                 None => entry.source.starts_with(&needle),
             };
-            if !ours {
-                continue;
-            }
-            if let Some(hit) = parse(entry) {
-                hits.push(hit);
-                if hits.len() == wanted.limit {
-                    break;
-                }
+            if ours
+                && let Some(hit) = parse(entry)
+                && !take(hit)
+            {
+                return Ok(());
             }
         }
         if exhausted {
-            break;
+            return Ok(());
         }
     }
-    Ok(hits)
 }
 
 /// Detection id → how many hits since `since`.

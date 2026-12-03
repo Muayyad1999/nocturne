@@ -79,6 +79,7 @@ async fn the_list_is_the_fixed_catalogue_and_says_what_each_is_decided_from() {
             "unplanned_reload",
             "host_key_changed",
             "unredacted_config_views",
+            "unredacted_terminal_views",
             "secrets_changed",
             "failed_unlocks",
             "protected_change_outside_window",
@@ -91,7 +92,7 @@ async fn the_list_is_the_fixed_catalogue_and_says_what_each_is_decided_from() {
     assert_eq!(
         severities,
         [
-            "high", "medium", "critical", "medium", "info", "high", "info"
+            "high", "medium", "critical", "medium", "medium", "info", "high", "info"
         ]
     );
     for entry in list {
@@ -149,6 +150,7 @@ async fn a_build_with_only_the_core_lists_what_it_cannot_run_and_why() {
             ("unplanned_reload", false),
             ("host_key_changed", true),
             ("unredacted_config_views", false),
+            ("unredacted_terminal_views", false),
             ("secrets_changed", true),
             ("failed_unlocks", true),
             ("protected_change_outside_window", false),
@@ -237,6 +239,69 @@ async fn switching_a_detection_off_is_audited_announced_kept_and_silences_it() {
         .await
         .unwrap();
     assert_eq!(audit["entries"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn detections_switched_off_at_the_same_moment_all_stay_off_as_the_trail_says() {
+    let world = world(Build::FULL).await;
+    let app = &world.app;
+    let ids = [
+        UNPLANNED_CONFIG_CHANGE,
+        HOST_KEY_CHANGED,
+        UNREDACTED_CONFIG_VIEWS,
+        SECRETS_CHANGED,
+        FAILED_UNLOCKS,
+    ];
+    let mut wanted = ids.to_vec();
+    wanted.sort_unstable();
+
+    for trial in 0..30 {
+        set(app, json!({"disabled": []})).await;
+        // Several people, or a script, each switching one off.
+        let start = std::sync::Arc::new(tokio::sync::Barrier::new(ids.len()));
+        let switches: Vec<_> = ids
+            .into_iter()
+            .map(|id| {
+                let (app, start) = (app.clone(), start.clone());
+                tokio::spawn(async move {
+                    start.wait().await;
+                    app.rpc(
+                        "detections.set_enabled",
+                        json!({"id": id, "enabled": false}),
+                    )
+                    .await
+                    .unwrap()
+                })
+            })
+            .collect();
+        for switch in switches {
+            assert_eq!(switch.await.unwrap()["enabled"], false);
+        }
+        let stored = app
+            .rpc("settings.get", json!({"section": "detect"}))
+            .await
+            .unwrap();
+        let mut disabled: Vec<&str> = stored["disabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        disabled.sort_unstable();
+        assert_eq!(
+            disabled, wanted,
+            "trial {trial}: every one was answered as switched off"
+        );
+    }
+    // And the trail records exactly the switches that were made.
+    let audit = app
+        .rpc(
+            "audit.list",
+            json!({"text": "detections.set_enabled", "limit": 1000}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(audit["entries"].as_array().unwrap().len(), 30 * ids.len());
 }
 
 #[tokio::test]

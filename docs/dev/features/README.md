@@ -96,6 +96,8 @@ RPC: collect.get {id, kind, previous?} -> Stored | null / collect.status {id} ->
 
 // settings.rs
 settings::declare(builder, "section", &Defaults);  settings::get::<T>(app, "section");  RPC settings.get/set/all;  event settings.changed
+settings::update(app, "section", |current| Ok(Some(patch)))       // decide a change from what is stored, with no other settings write in between
+settings::check_writes(builder, "section", check)                 // refuse a write before anything of it is stored
 
 // util.rs
 util::{now_ms(), new_id(), matches_query(haystack, query)}

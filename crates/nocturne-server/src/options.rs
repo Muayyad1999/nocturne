@@ -49,17 +49,29 @@ impl ServerOptions {
     /// earlier to fail before they start the application.
     pub fn validate(&self) -> anyhow::Result<()> {
         token::validate(&self.token).context("the access token cannot be used")?;
-        if self.tls.is_none() && !is_loopback(self.bind.ip()) && !self.allow_insecure_http {
-            bail!(
-                "refusing to serve plain HTTP on {}: the access token and every device password \
-                 typed into the UI would cross the network in clear text. Serve HTTPS \
-                 (--tls-cert with --tls-key, or --tls-self-signed), bind to 127.0.0.1 and reach \
-                 it through an SSH tunnel, or pass --allow-insecure-http to accept the risk",
-                self.bind
-            );
-        }
-        Ok(())
+        check_exposure(self.bind, self.tls.is_some(), self.allow_insecure_http)
     }
+}
+
+/// The part of [`ServerOptions::validate`] that is about the network: plain
+/// HTTP is refused on an address other machines can reach unless that risk
+/// was accepted. For a front end that has to judge it before it has the
+/// token and the certificate, which may be in a data directory it cannot
+/// touch yet.
+pub fn check_exposure(
+    bind: SocketAddr,
+    tls: bool,
+    allow_insecure_http: bool,
+) -> anyhow::Result<()> {
+    if !tls && !is_loopback(bind.ip()) && !allow_insecure_http {
+        bail!(
+            "refusing to serve plain HTTP on {bind}: the access token and every device password \
+             typed into the UI would cross the network in clear text. Serve HTTPS \
+             (--tls-cert with --tls-key, or --tls-self-signed), bind to 127.0.0.1 and reach \
+             it through an SSH tunnel, or pass --allow-insecure-http to accept the risk"
+        );
+    }
+    Ok(())
 }
 
 // The token is a secret: keep it out of anything that formats the options.

@@ -1,4 +1,4 @@
-//! The catalogue: seven detections, fixed.
+//! The catalogue: eight detections, fixed.
 //!
 //! This is deliberately a table in the source and not a rule language. Each
 //! entry says what it is decided from and what it cannot see, in words that
@@ -12,6 +12,7 @@ pub const UNPLANNED_CONFIG_CHANGE: &str = "unplanned_config_change";
 pub const UNPLANNED_RELOAD: &str = "unplanned_reload";
 pub const HOST_KEY_CHANGED: &str = "host_key_changed";
 pub const UNREDACTED_CONFIG_VIEWS: &str = "unredacted_config_views";
+pub const UNREDACTED_TERMINAL_VIEWS: &str = "unredacted_terminal_views";
 pub const SECRETS_CHANGED: &str = "secrets_changed";
 pub const FAILED_UNLOCKS: &str = "failed_unlocks";
 pub const PROTECTED_CHANGE_OUTSIDE_WINDOW: &str = "protected_change_outside_window";
@@ -28,7 +29,7 @@ pub struct Detection {
     pub cannot_see: &'static str,
 }
 
-pub const CATALOGUE: [Detection; 7] = [
+pub const CATALOGUE: [Detection; 8] = [
     Detection {
         id: UNPLANNED_CONFIG_CHANGE,
         name: "Unplanned configuration change",
@@ -60,6 +61,14 @@ pub const CATALOGUE: [Detection; 7] = [
         severity: Severity::Medium,
         decided_from: "The audit trail: `config.view_unredacted` entries, counted over a window.",
         cannot_see: "Who: Nocturne has one operator identity, not users. An unredacted export to disk, which is one audit entry (`config.export`) however many devices it covers.",
+    },
+    Detection {
+        id: UNREDACTED_TERMINAL_VIEWS,
+        name: "Repeated unredacted terminal views",
+        description: "Terminal output or session logs were read with their secrets showing, several times in a short while.",
+        severity: Severity::Medium,
+        decided_from: "The audit trail: `terminal.view_unredacted` entries — a session's scrollback (`terminal.snapshot`) or a page of a session log (`terminal.logs.read`) read with `redact: false` — counted over a window, with the threshold of the configuration views.",
+        cannot_see: "Who: Nocturne has one operator identity, not users. What a person sees in an open terminal as the device prints it: that is the session itself, not a read of anything kept. A session log copied off the disk.",
     },
     Detection {
         id: SECRETS_CHANGED,
@@ -114,6 +123,9 @@ pub fn unavailable_reason(id: &str, features: &Features) -> Option<String> {
         UNREDACTED_CONFIG_VIEWS if !features.config => {
             "the config feature is not in this build, so nothing records an unredacted view".to_string()
         }
+        UNREDACTED_TERMINAL_VIEWS if !features.terminal => {
+            "the terminal feature is not in this build, so nothing records an unredacted read of a terminal or a session log".to_string()
+        }
         PROTECTED_CHANGE_OUTSIDE_WINDOW if !features.changes => {
             "the change engine is not in this build, so no change is ever applied (`changes.changed`)".to_string()
         }
@@ -156,6 +168,7 @@ mod tests {
             alerts: true,
             logs: true,
             config: true,
+            terminal: true,
         };
         for detection in &CATALOGUE {
             assert_eq!(unavailable_reason(detection.id, &all), None);

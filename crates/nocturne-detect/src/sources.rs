@@ -26,6 +26,11 @@ pub const LOGS_PROBE: &str = "logs.rules.list";
 /// The backup job is what publishes `config.changed`, and the same feature
 /// writes the `config.view_unredacted` audit entries.
 pub const CONFIG_PROBE: &str = "config.backup";
+/// The terminal feature writes `terminal.view_unredacted` when a session's
+/// scrollback (`terminal.snapshot`) or a page of a session log
+/// (`terminal.logs.read`) is read with its secrets showing; it is recognised
+/// by the first.
+pub const TERMINAL_PROBE: &str = "terminal.snapshot";
 /// Where the config feature says when it last fetched a version unchanged,
 /// which the core's own record of a version does not hold.
 pub const CONFIG_VERSIONS: &str = "config.versions";
@@ -43,6 +48,7 @@ pub struct Features {
     pub alerts: bool,
     pub logs: bool,
     pub config: bool,
+    pub terminal: bool,
 }
 
 /// The method table cannot change after the application is built, so this is
@@ -57,6 +63,7 @@ pub fn features(app: &App) -> Features {
             alerts: has(ALERTS_RAISE),
             logs: has(LOGS_PROBE),
             config: has(CONFIG_PROBE),
+            terminal: has(TERMINAL_PROBE),
         }
     })
 }

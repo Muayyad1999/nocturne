@@ -29,6 +29,7 @@ pub struct Build {
     pub alerts: bool,
     pub logs: bool,
     pub config: bool,
+    pub terminal: bool,
 }
 
 impl Build {
@@ -38,6 +39,7 @@ impl Build {
         alerts: true,
         logs: true,
         config: true,
+        terminal: true,
     };
     /// Nothing but the core and this feature.
     pub const CORE: Build = Build {
@@ -46,6 +48,7 @@ impl Build {
         alerts: false,
         logs: false,
         config: false,
+        terminal: false,
     };
 }
 
@@ -224,6 +227,16 @@ fn register_fakes(builder: &mut AppBuilder, build: Build) -> Fakes {
                         .collect::<Vec<Value>>())
                 }
             });
+    }
+    if build.terminal {
+        // Only its presence is read: the terminal feature is recognised by
+        // one of the two reads that audit `terminal.view_unredacted`.
+        builder.router.add(
+            "terminal.snapshot",
+            |_app: App, _params: Value| async move {
+                Ok(json!({"text": "", "lines": 0, "redacted": false}))
+            },
+        );
     }
     fakes
 }

@@ -23,18 +23,12 @@ struct Running {
 impl Running {
     /// Start on a free port in `data_dir` and wait for the line it prints.
     fn start(data_dir: &Path) -> Running {
-        let mut child = Command::new(BINARY)
-            .args(["--data-dir", &data_dir.display().to_string(), "--port", "0"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the server binary runs");
+        Running::start_with(data_dir, &[])
+    }
 
-        // The first line of standard output is the address, and nothing else
-        // goes there, so a script can read it.
-        let mut stdout = child.stdout.take().expect("stdout");
-        let line = read_line(&mut stdout, Duration::from_secs(30))
-            .unwrap_or_else(|| panic!("the server printed no address"));
+    /// The same with more arguments.
+    fn start_with(data_dir: &Path, more: &[&str]) -> Running {
+        let (child, line) = spawn_and_read_line(data_dir, more, &[]);
         let url = line
             .split_whitespace()
             .find(|word| word.starts_with("http"))
@@ -60,6 +54,24 @@ impl Drop for Running {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Start `serve` on a free port in `data_dir` and read the first line of its
+/// standard output: the address, and nothing else goes there, so a script
+/// can read it.
+fn spawn_and_read_line(data_dir: &Path, more: &[&str], env: &[(&str, &str)]) -> (Child, String) {
+    let mut child = Command::new(BINARY)
+        .args(["--data-dir", &data_dir.display().to_string(), "--port", "0"])
+        .args(more)
+        .envs(env.iter().copied())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the server binary runs");
+    let mut stdout = child.stdout.take().expect("stdout");
+    let line = read_line(&mut stdout, Duration::from_secs(30))
+        .unwrap_or_else(|| panic!("the server printed no address"));
+    (child, line)
 }
 
 /// Read one line, giving up after `patience`.
@@ -318,4 +330,94 @@ fn two_instances_cannot_share_a_data_directory() {
         err.to_lowercase().contains("already running"),
         "the refusal should say why: {err}"
     );
+}
+
+#[test]
+fn a_start_refused_because_the_directory_is_in_use_leaves_its_certificate_and_token_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _first = Running::start_with(dir.path(), &["--tls-self-signed"]);
+    let files = ["server-cert.pem", "server-key.pem", "server.token"];
+    let before: Vec<Vec<u8>> = files
+        .iter()
+        .map(|name| std::fs::read(dir.path().join(name)).unwrap())
+        .collect();
+
+    // Another address: the stored certificate does not name it, so a start
+    // that got as far as the certificate would replace it.
+    let (code, out, err) = run(&[
+        "--data-dir",
+        &dir.path().display().to_string(),
+        "--tls-self-signed",
+        "--bind",
+        "127.0.0.2",
+        "--port",
+        "0",
+    ]);
+    assert_ne!(code, 0, "the second instance must refuse");
+    assert!(err.to_lowercase().contains("already running"), "{err}");
+    assert_eq!(out, "", "nothing is announced");
+    assert!(
+        !err.contains("fingerprint"),
+        "no certificate was made or announced: {err}"
+    );
+    for (name, before) in files.iter().zip(before) {
+        assert_eq!(
+            std::fs::read(dir.path().join(name)).unwrap(),
+            before,
+            "{name} was rewritten by a start that was refused"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_refused_because_the_directory_is_in_use_writes_nothing_into_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // The desktop application, say: it holds the directory and keeps no
+    // token and no certificate there.
+    let app = nocturne_suite::start(nocturne_suite::AppConfig::at(dir.path())).unwrap();
+
+    let (code, _, err) = run(&[
+        "--data-dir",
+        &dir.path().display().to_string(),
+        "--tls-self-signed",
+        "--port",
+        "0",
+    ]);
+    assert_ne!(code, 0, "the directory is in use");
+    assert!(err.to_lowercase().contains("already running"), "{err}");
+    for name in [
+        "server.token",
+        "server-cert.pem",
+        "server-key.pem",
+        "server.json",
+    ] {
+        assert!(
+            !dir.path().join(name).exists(),
+            "{name} was written by a start that was refused"
+        );
+    }
+    app.shutdown();
+}
+
+#[test]
+fn a_token_the_operator_supplied_is_not_printed_back() {
+    let supplied = "supplied-token-1234567890";
+    for (more, env) in [
+        (&["--token", supplied][..], &[][..]),
+        (&[][..], &[("NOCTURNE_TOKEN", supplied)][..]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut child, line) = spawn_and_read_line(dir.path(), more, env);
+        let _ = child.kill();
+        let _ = child.wait();
+        // Under a service manager standard output is a log; the operator
+        // already has the token, so the line is the address alone.
+        assert!(!line.contains(supplied), "{line}");
+        assert!(!line.contains("#token="), "{line}");
+        let url = line
+            .split_whitespace()
+            .find(|word| word.starts_with("http://127.0.0.1:"))
+            .unwrap_or_else(|| panic!("no address in `{line}`"));
+        assert!(url.ends_with('/'), "{line}");
+    }
 }

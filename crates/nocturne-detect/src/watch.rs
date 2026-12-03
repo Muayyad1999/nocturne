@@ -17,7 +17,7 @@ use nocturne_app::{App, Event};
 
 use crate::catalogue::{
     self, FAILED_UNLOCKS, HOST_KEY_CHANGED, PROTECTED_CHANGE_OUTSIDE_WINDOW, SECRETS_CHANGED,
-    UNPLANNED_CONFIG_CHANGE, UNPLANNED_RELOAD, UNREDACTED_CONFIG_VIEWS,
+    UNPLANNED_CONFIG_CHANGE, UNPLANNED_RELOAD, UNREDACTED_CONFIG_VIEWS, UNREDACTED_TERMINAL_VIEWS,
 };
 use crate::checks::{self, audit};
 use crate::model::Finding;
@@ -26,7 +26,7 @@ use crate::sources::{self, Gap};
 use crate::{DetectState, hits, rpc};
 
 /// Events waiting to be judged. They are rare (a configuration change, an
-/// audit entry of six particular kinds), so a queue this long that fills up
+/// audit entry of seven particular kinds), so a queue this long that fills up
 /// means the judge is stuck, and the listener says so rather than wait.
 const QUEUE: usize = 1_024;
 
@@ -179,6 +179,10 @@ async fn audited(app: &App, settings: &Settings, payload: &Value) {
         audit::VIEW_UNREDACTED if runs(app, settings, UNREDACTED_CONFIG_VIEWS) => {
             let checked = audit::unredacted_views(app, settings, &entry);
             conclude(app, UNREDACTED_CONFIG_VIEWS, checked).await;
+        }
+        audit::TERMINAL_VIEW_UNREDACTED if runs(app, settings, UNREDACTED_TERMINAL_VIEWS) => {
+            let checked = audit::unredacted_views(app, settings, &entry);
+            conclude(app, UNREDACTED_TERMINAL_VIEWS, checked).await;
         }
         audit::CREDENTIAL_SAVE | audit::CREDENTIAL_DELETE | audit::VAULT_SET_PASSWORD
             if runs(app, settings, SECRETS_CHANGED) =>

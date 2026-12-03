@@ -130,6 +130,70 @@ A single SQLite database in the data directory:
 | Time series | raw samples with 5-minute and 1-hour roll-ups, retention per tier |
 | Configuration versions | compressed, de-duplicated by hash |
 
+**Durability.** WAL with `synchronous=FULL`: a commit is on the disk
+before it returns. Under `NORMAL` the log is synced only at checkpoints,
+and SQLite documents that a transaction committed that way can roll back
+after a power cut or an OS crash (not after Nocturne alone crashes): an
+invoice number already handed to a customer would be handed out again, an
+approval or an audit entry would be gone. The one exception is the
+monitor's telemetry — samples, the series they belong to, their roll-ups —
+which its next poll writes again: those commits are synced by the next
+commit that is, or at the next checkpoint, so a power cut can cost their
+last seconds (a gap in a chart, never a wrong value).
+
+What it costs was measured on 3 Dec 2026: a lab of 20 simulated switches,
+monitored, in a debug `nocturne-server` on a shared 4-core VM whose disk
+acknowledges a flush in 25–150 µs (real disks are slower); syncs counted
+with strace over 120 s while a client made two `settings.set` writes and
+two `detections.list` reads a second (its writes are ~118 of the synced
+commits a minute):
+
+| Syncs a minute | 1–3 min after the lab started | 5–7 min after |
+|---|---|---|
+| `NORMAL` (before) | 13.5 | 1.5 |
+| `FULL` for every commit | 1,626 | 323 |
+| `FULL`, telemetry relaxed (now) | 313 | 303 |
+
+A second run of the shipped setting on a later build of the same day, by
+the review, counted 313 a minute in the first window again.
+
+With every commit synced, 94% of the syncs in the first minutes were the
+creation of one metric series each (attributed with gdb at the sync), which
+is why telemetry is relaxed. As built, the lab and its monitor make about
+three synced commits a second (~190 a minute): on a disk where a flush takes
+1 ms that is ~0.2 s of syncing a minute, on a spinning disk at 10 ms ~2 s,
+during which the store's one connection is held. `settings.set` p50/p95 was
+2.4/3.4 ms under `NORMAL` and 3.2/7.1 ms as built (the machine was building
+other crates meanwhile, so these are indicative). The per-poll writes that
+are not telemetry (the device's record and state, collected tables) are
+synced like everything else, and scale with the inventory.
+
+**Upgrades.** Before a migration upgrades data of an earlier schema, the
+database is copied beside itself as `nocturne.db.schema-<n>` (a `VACUUM
+INTO` snapshot, which includes what is still in the log, written as
+`….partial`, synced, renamed into place and the folder synced); without the
+copy nothing is upgraded. A copy that cannot be made — a disk too full for
+it, say — stops the start with a sentence that names the copy, the reason,
+and how much room to make on which disk, and leaves the data and the folder
+as they were (the server prints it; the desktop shows it in its "cannot
+start" dialog). Once an upgrade has gone through, the copies earlier
+upgrades made and anything an interrupted copy left are deleted: one copy
+at a time, the newest, never one per upgrade. A build that finds data of a
+newer schema refuses it, changes nothing, and names the copy made for its
+own schema when there is one.
+
+**The vault key file** is replaced by writing a new file — private from its
+first byte, never one found lying there — syncing it, renaming it over the
+old one and syncing the directory: after a power cut it is the old key file
+or the new one, never an empty one. (Windows cannot sync a directory
+without `unsafe`; there the rename's own durability is left to NTFS.)
+
+**Settings** are written one at a time: a write reads the section, merges
+its keys in and stores the result under one lock, and a feature that
+decides its change from what is stored does so under that lock
+(`settings::update`, used by `detections.set_enabled`), so two writes at
+once cannot both start from the same value.
+
 ## Process model
 
 Async Rust on tokio. The core owns the event bus and a cancellation token

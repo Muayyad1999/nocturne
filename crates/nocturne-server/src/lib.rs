@@ -52,7 +52,7 @@ pub mod tls;
 pub mod token;
 mod ui;
 
-pub use options::{DEFAULT_PORT, ServerOptions, Timing, Tls};
+pub use options::{DEFAULT_PORT, ServerOptions, Timing, Tls, check_exposure};
 pub use server::{ServerHandle, serve, serve_with_timing};
 pub use ui::ui_is_embedded;
 

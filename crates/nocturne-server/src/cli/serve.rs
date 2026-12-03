@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Context;
-use nocturne_server::{ServerOptions, Tls, data_dir, instance, tls, token};
+use nocturne_server::{ServerOptions, Tls, check_exposure, data_dir, instance, tls, token};
 use nocturne_suite::AppConfig;
 use tracing_subscriber::EnvFilter;
 
@@ -60,13 +60,40 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     // Before anything is announced: a stop request must never hit the default handler.
     let mut signals = Signals::install().context("could not listen for stop requests")?;
 
-    let token = match args.token.filter(|token| !token.is_empty()) {
-        Some(token) => token,
-        None => token::load_or_create(&data_dir)?,
-    };
-    let tls = match (args.tls_cert, args.tls_key) {
+    let supplied_token = args.token.filter(|token| !token.is_empty());
+    let tls_files = match (args.tls_cert, args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::Files { cert, key }),
-        _ if args.tls_self_signed => {
+        _ => None,
+    };
+    let self_signed = tls_files.is_none() && args.tls_self_signed;
+    // Refuse a dangerous configuration before the database is even opened.
+    check_exposure(
+        bind,
+        tls_files.is_some() || self_signed,
+        args.allow_insecure_http,
+    )?;
+    if let Some(token) = &supplied_token {
+        token::validate(token).context("the access token cannot be used")?;
+    }
+
+    // `remote_users`: whoever calls this server may sit anywhere (a loopback
+    // port is one SSH tunnel away from the network), so the application
+    // withholds what only makes sense at the machine itself.
+    //
+    // Starting it takes the data directory's lock, and the token file and
+    // the self-signed pair live in that directory too: they are read and
+    // made only once the lock is held. A second start on a directory in use
+    // then fails before it touches either — it used to replace the running
+    // server's certificate first, which that server then took up at its
+    // next restart under a fingerprint nobody had trusted.
+    let app = nocturne_suite::start(AppConfig::at(&data_dir).remote_users())
+        .context("could not start Nocturne")?;
+    let prepared = (|| -> anyhow::Result<ServerOptions> {
+        let token = match supplied_token.clone() {
+            Some(token) => token,
+            None => token::load_or_create(&data_dir)?,
+        };
+        let tls = if self_signed {
             let certificate = tls::self_signed(&data_dir, bind.ip())?;
             // Not a log line: it must be visible whatever the log level is.
             eprintln!(
@@ -79,25 +106,27 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
                 certificate.fingerprint
             );
             Some(certificate.into())
+        } else {
+            tls_files
+        };
+        let options = ServerOptions {
+            bind,
+            token,
+            tls,
+            allow_insecure_http: args.allow_insecure_http,
+            ui_dir: args.ui_dir,
+        };
+        options.validate()?;
+        Ok(options)
+    })();
+    let options = match prepared {
+        Ok(options) => options,
+        Err(err) => {
+            app.shutdown();
+            return Err(err);
         }
-        _ => None,
     };
-    let options = ServerOptions {
-        bind,
-        token,
-        tls,
-        allow_insecure_http: args.allow_insecure_http,
-        ui_dir: args.ui_dir,
-    };
-    // Refuse a dangerous configuration before the database is even opened.
-    options.validate()?;
     let serves_built_in_ui = options.ui_dir.is_none();
-
-    // `remote_users`: whoever calls this server may sit anywhere (a loopback
-    // port is one SSH tunnel away from the network), so the application
-    // withholds what only makes sense at the machine itself.
-    let app = nocturne_suite::start(AppConfig::at(&data_dir).remote_users())
-        .context("could not start Nocturne")?;
     let server = match nocturne_server::serve(app.clone(), options).await {
         Ok(server) => server,
         Err(err) => {
@@ -106,7 +135,14 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         }
     };
     let _instance = instance::publish(&data_dir, &server.base_url())?;
-    print_line(&format!("Nocturne is listening on {}", server.url()));
+    // A token the operator supplied is one they have already, and under a
+    // service manager standard output is a log anybody allowed to read the
+    // journal can read: the line then carries the address alone.
+    let link = match supplied_token {
+        Some(_) => server.base_url(),
+        None => server.url(),
+    };
+    print_line(&format!("Nocturne is listening on {link}"));
 
     if serves_built_in_ui && !nocturne_server::ui_is_embedded() {
         tracing::warn!(

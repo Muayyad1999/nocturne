@@ -1566,7 +1566,7 @@ test('the catalogue states what each detection is decided from and what it canno
   await openApp(page, '/monitoring/logs?pane=detections', { backend });
 
   const catalogue = page.getByRole('list', { name: 'Detection catalogue' });
-  await expect(catalogue.getByRole('listitem')).toHaveCount(7);
+  await expect(catalogue.getByRole('listitem')).toHaveCount(8);
   const config = catalogue.locator('[data-detection="unplanned_config_change"]');
   await expect(config).toContainText('Unplanned configuration change');
   await expect(config).toContainText('high');
@@ -1862,7 +1862,7 @@ test('a build that can list but not change shows every list and no control that 
   await expect(page.getByRole('table', { name: 'Flow exporters' })).toHaveCount(0);
 
   await openPane(page, 'Detections');
-  await expect(page.getByRole('list', { name: 'Detection catalogue' }).getByRole('listitem')).toHaveCount(7);
+  await expect(page.getByRole('list', { name: 'Detection catalogue' }).getByRole('listitem')).toHaveCount(8);
   await expect(page.getByRole('list', { name: 'Detection catalogue' }).getByRole('switch')).toHaveCount(0);
   await expect(page.getByRole('table', { name: 'Recent detection hits' })).toHaveCount(0);
 

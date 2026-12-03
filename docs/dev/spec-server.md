@@ -47,6 +47,19 @@ Auth: a bearer token, compared in constant time. Missing/wrong → `401`
 with `WWW-Authenticate: Bearer`. The token is: `--token`, else
 `NOCTURNE_TOKEN`, else the content of `<data-dir>/server.token`, which is
 created on first start with 32 random bytes (hex) and mode `0600` on Unix.
+The file is written in full under another name and linked into place, so
+nobody (`nocturne-server token`, another start) ever reads it empty (on a
+file system without hard links it is made in place, as before).
+
+`serve` reads and makes nothing in the data directory before the
+application holds its lock: the token file and the self-signed pair are
+read or made only after `nocturne_suite::start` has locked the directory. A
+start that finds the directory in use therefore fails ("already running")
+having touched neither — it used to replace the running server's
+certificate first, which that server took up at its next restart under a
+fingerprint nobody had trusted. What can be judged from the command line
+alone (plain HTTP on a reachable address, a supplied token's form) is still
+refused before the database is opened.
 
 ## Security requirements
 
@@ -75,7 +88,8 @@ created on first start with 32 random bytes (hex) and mode `0600` on Unix.
   `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`.
 * The token never appears in logs. Log lines for requests show method, path
   (query stripped), status, duration, and for RPC the RPC method name — never
-  params or results.
+  params or results. Under a service manager standard output is a log too,
+  so a token the operator supplied is not printed there (below).
 * A panic in a handler must not take the server down (catch-panic layer →
   `500` with `code: "internal"`).
 
@@ -128,7 +142,12 @@ nocturne-server token [--data-dir DIR]          # print the token (creates it if
   running instance without arguments.
 * On start it prints exactly one line to stdout with the URL to open, e.g.
   `Nocturne is listening on http://127.0.0.1:7878/#token=…` (stdout only;
-  logs go to stderr), so scripts can capture it. `--open` opens the browser.
+  logs go to stderr), so scripts can capture it. The link carries the token
+  only when the token came from `<data-dir>/server.token`: one supplied with
+  `--token` or `NOCTURNE_TOKEN` is the operator's already, and the line is
+  then the address alone (`Nocturne is listening on
+  http://127.0.0.1:7878/`). `--open` opens the browser with the token
+  either way.
 * `call` is a small scripting client: prints the result as pretty JSON on
   stdout and exits 0, or prints `error [code]: message` on stderr and exits 1
   when the method ran and failed, or 2 when it never ran at all (the server

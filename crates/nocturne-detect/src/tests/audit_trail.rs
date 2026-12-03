@@ -333,11 +333,60 @@ async fn the_master_password_being_set_or_changed_is_information_and_removed_is_
             ),
         ]
     );
-    let raised = world
+    // One alert for each kind of change, so none is shown under the title
+    // of another.
+    for (key, severity) in [("set", "info"), ("changed", "info"), ("removed", "high")] {
+        let raised = world
+            .fakes
+            .raised_with(&format!("detect:secrets_changed:-:master_password_{key}"));
+        assert_eq!(raised.len(), 1, "{key}");
+        assert_eq!(raised[0]["severity"], severity, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn a_removed_master_password_is_an_alert_of_its_own_not_a_count_on_the_one_that_said_set() {
+    let world = world_on_disk(Build::FULL).await;
+    let app = &world.app;
+
+    // Set, and nobody resolves an alert that only says so.
+    app.rpc("vault.set_password", json!({"new": "correct horse"}))
+        .await
+        .unwrap();
+    app.rpc("vault.set_password", json!({"current": "correct horse"}))
+        .await
+        .unwrap();
+    settle(app).await;
+
+    // The alert list keeps an open alert's title and sends one notice per
+    // alert: a removal raised under the key of the open "set" alert would
+    // read "was set" and tell nobody.
+    let raised: Vec<(String, String, String)> = world
         .fakes
-        .raised_with("detect:secrets_changed:-:master_password");
-    assert_eq!(raised.len(), 3);
-    assert_eq!(raised[2]["severity"], "high");
+        .raised
+        .lock()
+        .iter()
+        .filter(|params| {
+            params["title"]
+                .as_str()
+                .unwrap()
+                .contains("master password")
+        })
+        .map(|params| {
+            (
+                params["dedup_key"].as_str().unwrap().to_string(),
+                params["title"].as_str().unwrap().to_string(),
+                params["severity"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(raised.len(), 2, "{raised:#?}");
+    assert_eq!(raised[1].1, "The vault's master password was removed");
+    assert_eq!(raised[1].2, "high");
+    assert_ne!(
+        raised[1].0, raised[0].0,
+        "the removal is not folded into the alert that said the password was set"
+    );
 }
 
 // ---------------------------------------------------------- failed_unlocks
@@ -506,6 +555,197 @@ async fn wrong_passwords_and_wrong_tokens_are_counted_apart() {
     assert_eq!(hits.len(), 2, "{hits:#?}");
     assert_eq!(hits[0]["evidence"]["what"], "vault");
     assert_eq!(hits[0]["evidence"]["count"], 5);
+}
+
+#[tokio::test]
+async fn wrong_passwords_already_reported_are_not_counted_again_behind_a_hundred_server_hits() {
+    let world = world(Build::FULL).await;
+    let app = &world.app;
+    set(
+        app,
+        json!({"failed_unlocks": {"count": 5, "window_min": 1440}}),
+    )
+    .await;
+    let wrong_password = || {
+        app.audit(
+            "vault.wrong_password",
+            None,
+            "Refused a wrong password for the credential vault",
+            json!({"method": "vault.unlock"}),
+        )
+    };
+    let by_kind = |hits: &[Value], what: &str| -> usize {
+        hits.iter()
+            .filter(|hit| hit["evidence"]["what"] == what)
+            .count()
+    };
+
+    for _ in 0..5 {
+        wrong_password();
+    }
+    settle(app).await;
+    let hits = recent(app, json!({"id": FAILED_UNLOCKS, "limit": 1000})).await;
+    assert_eq!(by_kind(&hits, "vault"), 1, "{hits:#?}");
+
+    // A day-long window and a scanner guessing tokens all day: a hundred
+    // and one server hits, every one of them newer than the vault's. Each
+    // minute's entry is judged before the next is written, as a minute
+    // apart they would be.
+    for _ in 0..101 {
+        refused(app, 5, 0, &["203.0.113.9"]);
+        settle(app).await;
+    }
+    let hits = recent(app, json!({"id": FAILED_UNLOCKS, "limit": 1000})).await;
+    assert_eq!(by_kind(&hits, "server"), 101);
+
+    // One more wrong password is the first of the next five, not the sixth
+    // of the five already reported.
+    wrong_password();
+    settle(app).await;
+    let hits = recent(app, json!({"id": FAILED_UNLOCKS, "limit": 1000})).await;
+    let vault: Vec<&Value> = hits
+        .iter()
+        .filter(|hit| hit["evidence"]["what"] == "vault")
+        .collect();
+    assert_eq!(vault.len(), 1, "{vault:#?}");
+}
+
+// ----------------------------------------------- unredacted_terminal_views
+
+const TERMINAL_VIEWS: &str = "unredacted_terminal_views";
+
+/// What the terminal feature audits for a read with the secrets showing:
+/// a session's scrollback (`nocturne-terminal/src/api.rs`, `snapshot`) or a
+/// page of a session log (`src/logs.rs`, `read`).
+fn read_unredacted(app: &App, device_id: Option<&str>, from_log: bool) {
+    let (what, detail) = if from_log {
+        (
+            "session log",
+            json!({"source": "log", "name": "SW1-20261203.log", "offset": 0, "bytes": 4096}),
+        )
+    } else {
+        (
+            "terminal output",
+            json!({"source": "snapshot", "session_id": "s1", "title": "SW1", "lines": 40}),
+        )
+    };
+    app.audit(
+        "terminal.view_unredacted",
+        device_id,
+        format!("Viewed unredacted {what} of `SW1`"),
+        detail,
+    );
+}
+
+#[tokio::test]
+async fn the_fifth_unredacted_terminal_read_in_ten_minutes_is_a_hit_of_its_own() {
+    let world = world(Build::FULL).await;
+    let app = &world.app;
+    let sw1 = world.device("SW1", "10.0.0.1").await;
+
+    // Four of each: eight reads with the secrets showing, and neither kind
+    // has reached five.
+    for n in 0..4 {
+        viewed(app, &sw1);
+        read_unredacted(app, Some(&sw1), n % 2 == 1);
+    }
+    settle(app).await;
+    assert_eq!(hits_of(app, TERMINAL_VIEWS).await, Vec::<Value>::new());
+    assert_eq!(
+        hits_of(app, UNREDACTED_CONFIG_VIEWS).await,
+        Vec::<Value>::new()
+    );
+
+    // A session opened to an address the inventory does not have.
+    read_unredacted(app, None, true);
+    settle(app).await;
+    let hits = hits_of(app, TERMINAL_VIEWS).await;
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    let hit = &hits[0];
+    assert_eq!(hit["title"], "5 unredacted terminal views in 10 minutes");
+    assert_eq!(hit["severity"], "medium");
+    assert_eq!(hit.get("device_id"), None);
+    assert_eq!(hit["evidence"]["action"], "terminal.view_unredacted");
+    assert_eq!(hit["evidence"]["count"], 5);
+    assert_eq!(hit["evidence"]["window_min"], 10);
+    assert_eq!(hit["evidence"]["device_ids"], json!([sw1]));
+    let mut named: Vec<i64> = hit["evidence"]["audit_entry_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_i64().unwrap())
+        .collect();
+    named.sort_unstable();
+    assert_eq!(named, audit_ids(app, "terminal.view_unredacted"));
+    assert_eq!(
+        hit["evidence"]["who"],
+        "Nocturne has one operator identity, not users, so this cannot say who."
+    );
+    assert_eq!(
+        world
+            .fakes
+            .raised_with("detect:unredacted_terminal_views:-:views")
+            .len(),
+        1
+    );
+    // The configuration views are counted on their own: still four.
+    assert_eq!(
+        hits_of(app, UNREDACTED_CONFIG_VIEWS).await,
+        Vec::<Value>::new()
+    );
+}
+
+#[tokio::test]
+async fn terminal_reads_are_held_to_the_same_threshold_setting_as_configuration_views() {
+    let world = world(Build::FULL).await;
+    let app = &world.app;
+    set(
+        app,
+        json!({"unredacted_views": {"count": 2, "window_min": 3}}),
+    )
+    .await;
+
+    read_unredacted(app, None, false);
+    read_unredacted(app, None, true);
+    settle(app).await;
+
+    let hits = hits_of(app, TERMINAL_VIEWS).await;
+    assert_eq!(hits.len(), 1, "{hits:#?}");
+    assert_eq!(hits[0]["title"], "2 unredacted terminal views in 3 minutes");
+
+    // Switched off, it is silent, and the configuration views are not.
+    app.rpc(
+        "detections.set_enabled",
+        json!({"id": TERMINAL_VIEWS, "enabled": false}),
+    )
+    .await
+    .unwrap();
+    read_unredacted(app, None, false);
+    read_unredacted(app, None, true);
+    settle(app).await;
+    assert_eq!(hits_of(app, TERMINAL_VIEWS).await.len(), 1);
+}
+
+#[tokio::test]
+async fn without_the_terminal_feature_terminal_reads_are_unavailable_with_the_reason() {
+    let world = world(Build {
+        terminal: false,
+        ..Build::FULL
+    })
+    .await;
+    let app = &world.app;
+    let entry = listed(app, TERMINAL_VIEWS).await;
+    assert_eq!(entry["available"], false);
+    assert_eq!(
+        entry["unavailable_reason"],
+        "the terminal feature is not in this build, so nothing records an unredacted read of a terminal or a session log"
+    );
+    // Whatever writes the entries, an unavailable detection does not judge them.
+    for _ in 0..5 {
+        read_unredacted(app, None, false);
+    }
+    settle(app).await;
+    assert_eq!(hits_of(app, TERMINAL_VIEWS).await, Vec::<Value>::new());
 }
 
 #[tokio::test]

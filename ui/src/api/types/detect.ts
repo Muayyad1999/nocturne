@@ -40,6 +40,7 @@ export type DetectionId =
   | 'unplanned_reload'
   | 'host_key_changed'
   | 'unredacted_config_views'
+  | 'unredacted_terminal_views'
   | 'secrets_changed'
   | 'failed_unlocks'
   | 'protected_change_outside_window';
@@ -157,7 +158,7 @@ export interface HostKeyEvidence {
   connection: 'refused' | 'went_ahead';
 }
 
-/** `unredacted_config_views`. */
+/** `unredacted_config_views` and `unredacted_terminal_views` (`action` says which). */
 export interface UnredactedViewsEvidence {
   decided_from: 'audit';
   action: string;
