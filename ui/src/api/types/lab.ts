@@ -354,7 +354,12 @@ export interface LabSpeed {
 
 /** `labs.speed` {@link LabsSpeedParams} → {@link LabSpeed} */
 
-/** `labs.reset` {@link LabIdParams} → {@link LabView}; every node reboots from its startup-config */
+/**
+ * `labs.reset` {@link LabIdParams} → {@link LabView}; every node reboots from its startup-config.
+ * Until it answers, whatever needs the lab's simulator (`labs.get` included) is refused at once
+ * with `unavailable`, "the lab `<name>` is being reset; …"; a stop or delete meanwhile makes it
+ * answer `conflict`.
+ */
 
 /** `labs.catalog` — no parameters → {@link ModelInfo}[] */
 
@@ -628,8 +633,12 @@ export interface LabLinkRow {
   link: number;
   a: LabLinkEnd;
   b: LabLinkEnd;
-  /** Always false while the lab is stopped. */
-  up: boolean;
+  /**
+   * Always false while the lab is stopped. `null` while it runs but is being
+   * reset: every node is rebooting and nothing can be asked, so whether the
+   * link is up is not known — show it as such, never as down.
+   */
+  up: boolean | null;
   running: boolean;
 }
 
@@ -737,7 +746,10 @@ export interface TraceStarted {
 
 export interface LabsPacketsParams {
   lab_id: string;
-  /** Only events after this sequence number. */
+  /**
+   * Only events after this sequence number ("after" modulo 2³², as `seq`
+   * wraps). Every event kept when left out.
+   */
   after_seq?: number;
   /** Default 500, at most 5000. */
   limit?: number;
@@ -746,7 +758,10 @@ export interface LabsPacketsParams {
 /** What `labs.packets` answers. */
 export interface PacketPage {
   events: PacketEvent[];
-  /** Pass as `after_seq` next time. */
+  /**
+   * Pass as `after_seq` next time: the last event's `seq`, or the `after_seq`
+   * asked with when nothing is newer.
+   */
   next_seq: number;
 }
 
@@ -756,7 +771,7 @@ export interface PacketEvent {
   trace?: number | null;
   /** Identity of the PDU: the same while it is forwarded, routed or translated. */
   pdu: number;
-  /** Lab-wide and strictly increasing. */
+  /** Lab-wide, one more for each event; wraps from 4294967295 to 0. */
   seq: number;
   /** Simulated time, microseconds. */
   time: number;
@@ -1020,6 +1035,7 @@ export interface LabsTickLink {
 export interface LabsPacketsEvent {
   lab_id: string;
   events: PacketEvent[];
+  /** The last event's `seq`: what `labs.packets` takes as `after_seq` to carry on. */
   next_seq: number;
 }
 

@@ -101,22 +101,19 @@ pub async fn open(app: &App, reference: &LabRef, cols: u16, rows: u16) -> AppRes
     // A deleted lab is a `not_found`, not a silently started empty one.
     let record = model::load(app, &reference.lab_id)?;
     let lab = runtime::start(app, &record.id).await?;
-    let node = lab
-        .with(|sim| sim.node_by_name(&reference.node))
-        .ok_or_else(|| {
+    // Refused at once, saying so, while the lab is being reset.
+    let (node, console) = lab.try_with(|sim| {
+        let node = sim.node_by_name(&reference.node).ok_or_else(|| {
             AppError::not_found(format!(
                 "node `{}` in lab `{}`",
                 reference.node,
                 record.name()
             ))
         })?;
-    let console = lab
-        .with(|sim| {
-            let console = sim.console_open(node)?;
-            sim.console_resize(console, cols.max(1), rows.max(1));
-            Ok::<ConsoleId, nocturne_netsim::LabError>(console)
-        })
-        .map_err(model::sim_error)?;
+        let console = sim.console_open(node).map_err(model::sim_error)?;
+        sim.console_resize(console, cols.max(1), rows.max(1));
+        Ok((node, console))
+    })?;
 
     let info = ConnectionInfo {
         kind: Some(TransportKind::Sim),
@@ -138,18 +135,30 @@ async fn bridge(
     let mut wake = lab.wake();
     // Cancelled when the lab stops and when this node is removed.
     let closing = lab.register_console(node);
+    // Input read but not typed yet. It waits here while the lab is being
+    // reset, and nothing more is read meanwhile, so the rest waits in the
+    // connection: the console is not closed and loses no keystroke.
+    let mut held: Option<Input> = None;
     let reason = loop {
-        let output = lab.with(|sim| sim.console_output(console));
-        if !output.is_empty()
-            && backend
-                .output
-                .send(Output::Data(output.into()))
-                .await
-                .is_err()
-        {
-            // The application dropped its reader: nothing left to say.
-            break None;
+        if let Some(input) = held.take() {
+            held = type_in(&lab, node, console, input);
         }
+        let away = match lab.with(|sim| sim.console_output(console)) {
+            Ok(output) => {
+                if !output.is_empty()
+                    && backend
+                        .output
+                        .send(Output::Data(output.into()))
+                        .await
+                        .is_err()
+                {
+                    // The application dropped its reader: nothing left to say.
+                    break None;
+                }
+                false
+            }
+            Err(_) => true,
+        };
         tokio::select! {
             _ = closing.cancelled() => break Some(if lab.cancel.is_cancelled() {
                 lab.closing_reason()
@@ -158,32 +167,52 @@ async fn bridge(
             }),
             // The sender lives in the lab this task holds, so this only ends
             // if something went very wrong; treat it as the lab being gone.
+            // Bumped by every tick, and when a reset gives the simulator back.
             woken = wake.changed() => if woken.is_err() {
                 break Some(lab.closing_reason());
             },
-            input = backend.input.recv() => match input {
-                Some(Input::Data(bytes)) => {
-                    let paused = lab.speed() <= 0.0;
-                    lab.with(|sim| {
-                        sim.console_input(console, &bytes);
-                        if !paused {
-                            sim.advance(INPUT_STEP_US);
-                        }
-                    });
-                    // The typing may have been `write memory`, which no
-                    // device announces.
-                    lab.measure(node);
-                }
-                // A break on a console line is what Ctrl-C is to the device.
-                Some(Input::Break) => lab.with(|sim| sim.console_input(console, &[0x03])),
-                Some(Input::Resize { cols, rows }) => {
-                    lab.with(|sim| sim.console_resize(console, cols.max(1), rows.max(1)));
-                }
+            input = backend.input.recv(), if held.is_none() && !away => match input {
                 Some(Input::Close) | None => break None,
+                Some(input) => held = Some(input),
             },
         }
     };
     closing.cancel();
-    lab.with(|sim| sim.console_close(console));
+    lab.close_console(console);
     let _ = backend.output.send(Output::Closed { reason }).await;
+}
+
+/// Type one input on the console; the input back when the lab is being reset
+/// and it has to wait.
+fn type_in(
+    lab: &RunningLab,
+    node: nocturne_netsim::NodeId,
+    console: ConsoleId,
+    input: Input,
+) -> Option<Input> {
+    let typed = match &input {
+        Input::Data(bytes) => {
+            let paused = lab.speed() <= 0.0;
+            let typed = lab.with(|sim| {
+                sim.console_input(console, bytes);
+                if !paused {
+                    sim.advance(INPUT_STEP_US);
+                }
+            });
+            if typed.is_ok() {
+                // The typing may have been `write memory`, which no device
+                // announces.
+                lab.measure(node);
+            }
+            typed
+        }
+        // A break on a console line is what Ctrl-C is to the device.
+        Input::Break => lab.with(|sim| sim.console_input(console, &[0x03])),
+        Input::Resize { cols, rows } => {
+            let (cols, rows) = ((*cols).max(1), (*rows).max(1));
+            lab.with(|sim| sim.console_resize(console, cols, rows))
+        }
+        Input::Close => Ok(()),
+    };
+    typed.is_err().then_some(input)
 }

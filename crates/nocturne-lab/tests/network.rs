@@ -223,7 +223,8 @@ async fn capture_and_trace_arrive_in_order() {
         assert!(!row["summary"].as_str().unwrap().is_empty());
         assert!(!row["decision"].as_str().unwrap().is_empty());
     }
-    assert_eq!(packets["next_seq"].as_u64().unwrap(), last + 1);
+    // What to pass as `after_seq` to carry on after the last one.
+    assert_eq!(packets["next_seq"].as_u64().unwrap(), last);
     let traced: Vec<&Value> = rows
         .iter()
         .filter(|row| row["trace"].as_u64() == Some(trace_id))

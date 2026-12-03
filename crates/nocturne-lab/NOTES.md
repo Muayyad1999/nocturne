@@ -48,10 +48,36 @@ CARGO_TARGET_DIR=/home/user/.cache/nocturne-target/features cargo fmt -p nocturn
 * **One `parking_lot::Mutex<Lab>` per running lab**, reached only through
   `RunningLab::with`. The guard is `!Send`, so "never held across an await" is
   guaranteed by the compiler rather than by discipline.
+* **Nothing long under that mutex or on the runtime.** A reset (power-cycle every
+  node, settle) goes through `RunningLab::away`: the `Lab` is taken *out* of the
+  mutex onto a blocking thread, which puts it back itself (so a client that went
+  away cannot strand it). Meanwhile `with` refuses at once (`unavailable`, "the lab
+  `X` is being reset…"), the ticker skips its ticks, console bridges stop reading
+  input (nothing is lost; it is typed when the lab is back, woken by `wake`) and
+  close their consoles later through `close_console`, and `spec()` answers from the
+  specification captured when it went (a reset changes nothing in it), so stop,
+  export and `labs.links` still answer. A parking-lot wait from an async task is
+  what used to park every worker (reset + ticker + bridges) and stop the app.
+* **Starting** takes no lock on the running fast path. Otherwise a per-lab gate
+  (`LabsState.gates`, a tokio mutex) makes two starts of one lab one, and a `Place`
+  in `LabsState.loading` counts a loading lab against `max_running`. Devices are
+  synced before the lab is inserted, so a failed sync leaves no ticker-less lab.
+* **Settling is sliced**: `settle()` hands `Lab::settle` 250 ms of simulated time
+  at a time, the simulator's own settle step, so the lab passes the same instants
+  and ends in the same state as with one call, and checks the lab's token between
+  slices (stop, delete, app shutdown: the runtime would otherwise wait for the
+  blocking thread on exit). `Lab::settle` pumps the consoles when it returns, so
+  an open console gets its log lines slice by slice (same lines, more blank lines
+  between groups). A slice of any other length stops at other instants: the unit
+  test runs the campus from six phases to catch that.
+* **Capture sequence numbers wrap** (netsim's u32): compare with `follows()`
+  (less than 2³¹ ahead), never with `<`/`>`. `next_seq` is what `after_seq` takes
+  next: the last event's `seq`.
 * **Ticker**: one task per running lab; `tokio::time::interval(tick_ms)` advances
   `tick_ms × speed × 1000` µs of simulated time, drains `take_events`, then does all
   the I/O (syslog, events, autosave) with the lock released. Consoles are woken by a
-  `watch` channel bumped at the end of every tick.
+  `watch` channel bumped at the end of every tick. A tick that finds the simulator
+  away (a reset) is skipped whole.
 * **Console latency**: input is applied to the simulator at once, followed by 2 ms of
   simulated time (unless the lab is paused) and an immediate output drain, so an echo
   never waits for a tick.

@@ -27,7 +27,44 @@ clock; this crate gives it a life: real-time ticking, consoles as
   After loading, `settle()` so STP/OSPF/DHCP are converged before the user
   looks. Stopped labs cost nothing. At most 8 labs run at once (setting).
 * All access to a `Lab` goes through one lock with short critical sections;
-  nothing awaits while holding it.
+  nothing awaits while holding it, and nothing long runs under it or on the
+  async runtime. Loading a lab and letting it converge (`labs.start`, or the
+  first console opened on a stopped lab) and rebooting every node of it
+  (`labs.reset`) run on a blocking thread: on a lab of a few hundred routers
+  that is minutes, and nothing about another lab, nor anything else in the
+  application, waits for it. The settle is done in slices of 250 ms of
+  simulated time, the simulator's own settling step, so a lab ends in the
+  same state as with one long settle, whatever the speed of the machine (a
+  console open through a reset prints the devices' log messages slice by
+  slice, as they come, rather than all at the end); and shutting the
+  application down, or stopping or deleting a lab being reset, abandons the
+  work between two slices.
+* **Starting** a lab that already runs waits for nothing (every console
+  opened on a lab starts it this way). Starts of different labs go side by
+  side; two starts of the same lab make one running lab, the second waiting
+  for the first and answering with it. A lab being loaded already counts
+  against the limit of labs that run at once, so two starts side by side
+  cannot both take the last place: one of them is refused (`conflict`).
+* **While a lab is being reset** its simulator is away on that blocking
+  thread, and whatever needs it is **refused at once** — `unavailable`, "the
+  lab `<name>` is being reset; try again once every node has rebooted" —
+  rather than made to wait: `labs.get` (and `labs.start`, whose answer is the
+  same view), `labs.update`, the `labs.node.*`, `labs.link.*`, probe,
+  connectivity, capture, trace, flow and fault methods, a second
+  `labs.reset`, and opening a new console on it (so a terminal, a
+  collection, a backup or a change session to one of its devices, or a
+  client of an exposed port, fails at once, in those words). What does not
+  need the simulator is answered as usual: `labs.list`, `labs.speed`,
+  `labs.packets`, `labs.export` and `labs.duplicate` (from the lab's
+  specification, which a reset does not change), `labs.links` (that lab's
+  links with `up: null`), `labs.expose`/`exposed`/`unexpose`, `labs.stop`
+  and `labs.delete`. Stopping or deleting the lab gives the reset up: a stop
+  writes the specification back and reports no unsaved node (every node was
+  being rebooted from its saved configuration), and the reset answers
+  `conflict`, "the lab `<name>` was not reset: the lab was stopped". Consoles
+  already open on it stay open: what is typed meanwhile waits, nothing is
+  lost, and it is typed once every node has rebooted, the reboot showing on
+  the console as it would on hardware.
 * **Consoles**: this crate implements `connect::SimConnector` and registers
   it at init (`builder.get::<ConnectState>().set_sim_connector(..)`):
   `open(LabRef)` → `console_open` → `Connection::pair`; input is applied
@@ -81,7 +118,7 @@ clock; this crate gives it a life: real-time ticking, consoles as
 | `labs.delete` / `labs.duplicate {id, name}` | |
 | `labs.import` | `{name?, spec: LabSpec | text (JSON or YAML)}` → `LabView`; validation errors name the node/link |
 | `labs.export` | `{id, format: json|yaml}` → `{text}` (a `LabSpec`, shareable) |
-| `labs.start` / `labs.stop` / `labs.speed {id, speed}` / `labs.reset {id}` (reboot every node from its startup-config) | |
+| `labs.start` / `labs.stop` / `labs.speed {id, speed}` / `labs.reset {id}` (reboot every node from its startup-config) | `labs.start` and `labs.reset` → `LabView`; `labs.stop` → `{id, running, unsaved_nodes}`; `labs.speed` → `{id, speed}`. While a reset runs, see *While a lab is being reset* above |
 | `labs.catalog` | → `[ModelInfo]` |
 | `labs.examples` | → `[{id, name, description, nodes, teaches}]` |
 | `labs.node.add` | `{lab_id, model, name?, x, y}` → `NodeView` |
@@ -92,10 +129,10 @@ clock; this crate gives it a life: real-time ticking, consoles as
 | `labs.node.tables` | `{lab_id, node}` → `NodeTables`; `labs.node.metrics` → `NodeMetrics` |
 | `labs.link.add` | `{lab_id, a: {node, interface?}, b: {node, interface?}, cable?}` → `LinkView` — a missing interface picks the first free one that suits the cable; refusals explain (no free port, same node, interface busy) |
 | `labs.link.remove` | `{lab_id, link}` |
-| `labs.links` | `{lab_id?}` → links of running/stored labs as `{a: {device_id, interface}, b: {..}, up}` (the topology feature's source of truth for lab nodes) |
+| `labs.links` | `{lab_id?}` → links of running/stored labs as `{lab_id, lab, link, a: {device_id, node, interface}, b: {..}, up, running}` (the topology feature's source of truth for lab nodes). `up` is `false` while the lab is stopped, and `null` (unknown) while it runs but is being reset: its links are still listed then, from its specification |
 | `labs.probe` | `{lab_id, from, to, kind: ping|tcp, port?}` → `ProbeResult` (instant; `to` = node name or IP) |
 | `labs.connectivity` | `{lab_id, nodes?: [..]}` → `{nodes: [..], matrix: [[{ok, reason}]], reachable_pct}` — every host/SVI to every other, the before/after check for a rehearsal |
-| `labs.capture` | `{lab_id, on}`; `labs.trace {lab_id, from, to, pdu: icmp|tcp|udp, port?}` → `{trace_id}`; `labs.packets {lab_id, after_seq?, limit?}` → `{events: [PacketEvent], next_seq}` |
+| `labs.capture` | `{lab_id, on}`; `labs.trace {lab_id, from, to, pdu: icmp|tcp|udp, port?}` → `{trace_id}`; `labs.packets {lab_id, after_seq?, limit?}` → `{events: [PacketEvent], next_seq}`: the events after `after_seq` (without it, every one kept), oldest first; `next_seq` is what to pass as `after_seq` next time — the last event's `seq`, or the `after_seq` asked with when nothing is newer. `seq` is the simulator's u32 and wraps after 2³² captured events; "after" is taken modulo 2³² (less than 2³¹ ahead), so capture and paging carry on across the wrap |
 | `labs.flow.add` | `{lab_id, flow: FlowSpec}` → `{flow_id}` — background traffic (moves counters, lights up utilisation). `FlowSpec` = `{name, src, dst_ip, bps, pattern?: "constant" \| {sine: {period_s}} \| {burst: {on_s, off_s}}, enabled?: true, dscp?: 0-63}`. `dscp` is the marking the traffic carries (46 = EF), which a simulated device's QoS policy classifies on (`docs/dev/spec-qos.md`); leave it out for traffic that states none. It is absent from every result and from the lab document when unset — not `null`, not 0 — so documents written before it existed load and export unchanged. A value above 63 is refused, here and in `labs.import`, naming the flow |
 | `labs.flow.remove` | `{lab_id, flow_id}` |
 | `labs.flow.list` | `{lab_id}` → `[{id, flow: FlowSpec, state: {active, current_bps, delivered_octets, path: [node], reason}}]` — `current_bps` is what the flow offers; `delivered_octets` is what arrived, after whatever a policy or a full interface on the path dropped |
@@ -110,8 +147,10 @@ Events (contract): `labs.changed {lab_id, reason: created|updated|deleted|
 started|stopped|topology|node|config}`, `labs.tick {lab_id, sim_time,
 links: [{id, up, a_light, b_light, bps_ab, bps_ba}]}` (≤ 4 per second per
 running lab, only while something changed), `labs.packets {lab_id, events,
-next_seq}` (capture on; batched ≤ 10 per second), `labs.trace_done
-{lab_id, trace_id, ok, summary}`.
+next_seq}` (capture on; batched ≤ 10 per second; each event once, across
+the sequence-number wrap too; `next_seq` is the last event's `seq`, what
+`labs.packets` takes as `after_seq` to carry on from the batch),
+`labs.trace_done {lab_id, trace_id, ok, summary}`.
 
 ## Tests
 
@@ -139,3 +178,19 @@ the transport client; link/add/remove validation messages; import/export
 round trip; ticker behaviour with speed 0 and 16×; 8-lab cap; a lab deleted
 while a console is open closes it cleanly; twin from hand-built collected
 data + a small config, with the accepted/rejected accounting checked.
+Busy labs (`tests/busy.rs`, on a two-worker runtime, against a ring of
+OSPF routers whose start and reset take seconds): while one lab is being
+reset, `app.info`, `devices.list`, another lab's `labs.get` and a console
+on another lab answer without waiting for it; calls about the lab being
+reset are refused at once in the words above, while `labs.links` and
+`labs.export` answer, and a console open on it answers once the reset is
+over; a stop gives a reset up (and a reset of a lab with no node to
+power-cycle gives up in the settle itself); while a large lab starts, a new
+session on another running lab and the start of another lab do not wait
+for it; two starts of one lab make one running lab; a lab being loaded
+counts against the limit; the campus reset twice, side by side, ends in
+the same state (clock, canvas, every device's tables). The sliced settle
+against one long settle, from six phases of a slice, loaded and rebooted
+with a console on every device. Capture across the sequence-number wrap
+(events numbered from just below 2³²), and paging with `next_seq` loses
+nothing, from a page or from a published batch.

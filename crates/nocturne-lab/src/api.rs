@@ -26,7 +26,7 @@ fn node_of(sim: &Lab, name: &str) -> AppResult<NodeId> {
 /// throw-away simulator, which shows it exactly as a start would.
 fn read<T>(app: &App, id: &str, look: impl FnOnce(&mut Lab) -> AppResult<T>) -> AppResult<T> {
     match runtime::running(app, id) {
-        Some(lab) => lab.with(look),
+        Some(lab) => lab.try_with(look),
         None => {
             let record = model::load(app, id)?;
             let mut sim = Lab::from_spec(&record.spec).map_err(model::sim_error)?;
@@ -40,11 +40,11 @@ fn view(app: &App, id: &str) -> AppResult<LabView> {
     let running = runtime::running(app, id);
     let (mut snapshot, sim_time, unsaved, speed, capture) = match &running {
         Some(lab) => {
-            let (snapshot, sim_time) = lab.with(|sim| (sim.snapshot(), sim.now()));
+            let (snapshot, sim_time) = lab.with(|sim| (sim.snapshot(), sim.now()))?;
             (
                 snapshot,
                 sim_time,
-                lab.unsaved_nodes(),
+                lab.unsaved_nodes()?,
                 lab.speed(),
                 lab.capture(),
             )
@@ -459,7 +459,9 @@ struct LinkRow {
     link: u32,
     a: LinkEndRow,
     b: LinkEndRow,
-    up: bool,
+    /// `false` while the lab is stopped; `None` (unknown) while it runs but
+    /// is being reset, when every node is rebooting and nothing can be asked.
+    up: Option<bool>,
     running: bool,
 }
 
@@ -540,15 +542,19 @@ async fn update(app: &App, params: UpdateParams) -> AppResult<LabView> {
     if let Some(description) = params.description {
         record.spec.description = description;
     }
-    if let Some(notes) = params.notes {
+    if let Some(notes) = &params.notes {
         record.spec.notes = notes.clone();
-        if let Some(lab) = runtime::running(app, &record.id) {
-            lab.with(|sim| sim.set_notes(notes));
-        }
     }
     if let Some(lab) = runtime::running(app, &record.id) {
+        // In one go, before anything is stored: refused whole while the lab
+        // is being reset.
         let description = record.spec.description.clone();
-        lab.with(|sim| sim.set_description(&description));
+        lab.with(|sim| {
+            if let Some(notes) = params.notes {
+                sim.set_notes(notes);
+            }
+            sim.set_description(&description);
+        })?;
     }
     model::save(app, &mut record)?;
     // The devices are named after the lab.
@@ -588,35 +594,17 @@ async fn duplicate(app: &App, params: DuplicateParams) -> AppResult<LabView> {
     create_record(app, spec, "labs.duplicate")
 }
 
-fn reset(app: &App, id: &str) -> AppResult<LabView> {
-    let settle = model::settings(app).settle_s.clamp(1, 600) * 1_000_000;
+async fn reset(app: &App, id: &str) -> AppResult<LabView> {
+    let record = model::load(app, id)?;
+    // A stopped lab boots every node from its startup configuration when it
+    // starts: there is nothing to do to it.
     if let Some(lab) = runtime::running(app, id) {
-        lab.with(|sim| {
-            let nodes: Vec<NodeId> = sim.snapshot().nodes.iter().map(|node| node.id).collect();
-            let powered: Vec<NodeId> = sim
-                .snapshot()
-                .nodes
-                .iter()
-                .filter(|node| node.powered)
-                .map(|node| node.id)
-                .collect();
-            for node in &nodes {
-                sim.set_power(*node, false);
-            }
-            for node in powered {
-                sim.set_power(node, true);
-            }
-            sim.settle(settle);
-        });
-        lab.baseline_all();
-        lab.touch();
-    } else {
-        model::load(app, id)?;
+        runtime::reset(app, &lab, record.name()).await?;
     }
     app.audit(
         "labs.reset",
         None,
-        format!("Reset lab `{}`", model::load(app, id)?.name()),
+        format!("Reset lab `{}`", record.name()),
         json!({"lab_id": id}),
     );
     runtime::publish_changed(app, id, "topology");
@@ -679,7 +667,7 @@ fn set_node_config(app: &App, params: ConfigSetParams) -> AppResult<ConfigSetRes
         })
     })?;
     if let Some(lab) = runtime::running(app, &params.lab_id)
-        && let Some(node) = lab.with(|sim| sim.node_by_name(&params.node))
+        && let Ok(Some(node)) = lab.with(|sim| sim.node_by_name(&params.node))
     {
         lab.forget_baseline(node);
     }
@@ -769,28 +757,30 @@ fn links(app: &App, lab_id: Option<&str>) -> AppResult<Vec<LinkRow>> {
     for record in records {
         let device_ids = devices::device_ids(app, &record.id)?;
         let running = runtime::running(app, &record.id);
-        let live: Vec<LinkView> = running
-            .as_ref()
-            .map(|lab| lab.with(|sim| sim.snapshot().links))
-            .unwrap_or_default();
-        let names: BTreeMap<NodeId, String> = running
-            .as_ref()
-            .map(|lab| {
+        // What the running simulator shows; nothing while a reset has it.
+        // The cabling is still listed from the specification then, because a
+        // map of every lab must not lose them all while one is being reset.
+        let live: Option<(Vec<LinkView>, BTreeMap<NodeId, String>)> =
+            running.as_ref().and_then(|lab| {
                 lab.with(|sim| {
-                    sim.snapshot()
+                    let snapshot = sim.snapshot();
+                    let names = snapshot
                         .nodes
                         .into_iter()
                         .map(|node| (node.id, node.name))
-                        .collect()
+                        .collect();
+                    (snapshot.links, names)
                 })
-            })
-            .unwrap_or_default();
+                .ok()
+            });
         let (_, spec) = runtime::current_spec(app, &record.id)?;
         for (index, link) in spec.links.iter().enumerate() {
             let id = index as u32 + 1;
-            let found = live.iter().find(|live| {
-                names.get(&live.a).map(String::as_str) == Some(link.a.node.as_str())
-                    && live.a_if == link.a.interface
+            let found = live.as_ref().and_then(|(links, names)| {
+                links.iter().find(|live| {
+                    names.get(&live.a).map(String::as_str) == Some(link.a.node.as_str())
+                        && live.a_if == link.a.interface
+                })
             });
             let end = |node: &str, interface: &str| LinkEndRow {
                 device_id: device_ids.get(node).cloned(),
@@ -803,7 +793,10 @@ fn links(app: &App, lab_id: Option<&str>) -> AppResult<Vec<LinkRow>> {
                 link: found.map(|link| link.id).unwrap_or(id),
                 a: end(&link.a.node, &link.a.interface),
                 b: end(&link.b.node, &link.b.interface),
-                up: found.is_some_and(|link| link.up),
+                up: match (&running, &live) {
+                    (Some(_), None) => None,
+                    _ => Some(found.is_some_and(|link| link.up)),
+                },
                 running: running.is_some(),
             });
         }
@@ -813,7 +806,7 @@ fn links(app: &App, lab_id: Option<&str>) -> AppResult<Vec<LinkRow>> {
 
 fn probe(app: &App, params: ProbeParams) -> AppResult<ProbeResult> {
     let lab = runtime::require_running(app, &params.lab_id)?;
-    lab.with(|sim| {
+    lab.try_with(|sim| {
         let from = node_of(sim, &params.from)?;
         let to = target_address(sim, &params.to)?;
         match params.kind.as_str() {
@@ -857,7 +850,7 @@ async fn connectivity(app: &App, params: ConnectivityParams) -> AppResult<Connec
                 })
                 .collect(),
         }
-    });
+    })?;
     if let Some(wanted) = &params.nodes {
         for name in wanted {
             if !targets.iter().any(|(_, node, _)| node == name) {
@@ -888,7 +881,7 @@ async fn connectivity(app: &App, params: ConnectivityParams) -> AppResult<Connec
                 continue;
             }
             // One probe per lock: the ticker and the consoles keep running.
-            let result = lab.with(|sim| sim.probe_ping(*from, *address));
+            let result = lab.with(|sim| sim.probe_ping(*from, *address))?;
             total += 1;
             ok += usize::from(result.ok);
             row.push(Cell {
@@ -925,7 +918,7 @@ fn trace(app: &App, params: TraceParams) -> AppResult<Value> {
             )));
         }
     };
-    let trace = lab.with(|sim| {
+    let trace = lab.try_with(|sim| {
         let from = node_of(sim, &params.from)?;
         let to = target_address(sim, &params.to)?;
         sim.start_trace(from, to, pdu).map_err(model::sim_error)
@@ -1016,7 +1009,7 @@ pub fn init(builder: &mut AppBuilder) {
         Ok(json!({"id": params.id, "speed": speed}))
     });
     router.add("labs.reset", |app: App, params: IdParams| async move {
-        reset(&app, &params.id)
+        reset(&app, &params.id).await
     });
     router.add("labs.catalog", |_app: App, _: NoParams| async move {
         Ok(catalog())
@@ -1114,9 +1107,10 @@ pub fn init(builder: &mut AppBuilder) {
         |app: App, params: NodeParams| async move {
             let node_name = params.node.clone();
             let running = runtime::running(&app, &params.lab_id);
-            let removed = running
-                .as_ref()
-                .and_then(|lab| lab.with(|sim| sim.node_by_name(&node_name)));
+            let removed = match &running {
+                Some(lab) => lab.with(|sim| sim.node_by_name(&node_name))?,
+                None => None,
+            };
             runtime::edit(&app, &params.lab_id, move |sim| {
                 let node = node_of(sim, &node_name)?;
                 sim.remove_node(node).map_err(model::sim_error)
@@ -1150,7 +1144,7 @@ pub fn init(builder: &mut AppBuilder) {
         "labs.node.tables",
         |app: App, params: NodeParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
-            lab.with(|sim| {
+            lab.try_with(|sim| {
                 let node = node_of(sim, &params.node)?;
                 sim.node_tables(node).map_err(model::sim_error)
             })
@@ -1160,7 +1154,7 @@ pub fn init(builder: &mut AppBuilder) {
         "labs.node.metrics",
         |app: App, params: NodeParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
-            lab.with(|sim| {
+            lab.try_with(|sim| {
                 let node = node_of(sim, &params.node)?;
                 sim.metrics(node).map_err(model::sim_error)
             })
@@ -1202,7 +1196,7 @@ pub fn init(builder: &mut AppBuilder) {
         "labs.capture",
         |app: App, params: CaptureParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
-            lab.set_capture(params.on);
+            lab.set_capture(params.on)?;
             Ok(json!({"capture": params.on}))
         },
     );
@@ -1214,7 +1208,7 @@ pub fn init(builder: &mut AppBuilder) {
         |app: App, params: PacketsParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
             let limit = params.limit.unwrap_or(500).clamp(1, 5_000) as usize;
-            let (events, next_seq) = lab.packets(params.after_seq.unwrap_or(0), limit);
+            let (events, next_seq) = lab.packets(params.after_seq, limit);
             Ok(json!({"events": events, "next_seq": next_seq}))
         },
     );
@@ -1223,7 +1217,7 @@ pub fn init(builder: &mut AppBuilder) {
         "labs.flow.add",
         |app: App, params: FlowAddParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
-            let id = lab.with(|sim| sim.add_flow(params.flow).map_err(model::sim_error))?;
+            let id = lab.try_with(|sim| sim.add_flow(params.flow).map_err(model::sim_error))?;
             lab.touch();
             Ok(json!({"flow_id": id}))
         },
@@ -1232,14 +1226,14 @@ pub fn init(builder: &mut AppBuilder) {
         "labs.flow.remove",
         |app: App, params: FlowRemoveParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
-            lab.with(|sim| sim.remove_flow(params.flow_id));
+            lab.with(|sim| sim.remove_flow(params.flow_id))?;
             lab.touch();
             Ok(json!({"removed": true}))
         },
     );
     router.add("labs.flow.list", |app: App, params: LabParams| async move {
         let lab = runtime::require_running(&app, &params.lab_id)?;
-        let flows = lab.with(|sim| sim.flows());
+        let flows = lab.with(|sim| sim.flows())?;
         Ok(flows
             .into_iter()
             .map(|(id, spec, state)| json!({"id": id, "flow": spec, "state": state}))
@@ -1251,7 +1245,7 @@ pub fn init(builder: &mut AppBuilder) {
         |app: App, params: FaultInjectParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
             let fault = params.fault.clone();
-            let id = lab.with(|sim| sim.inject(fault).map_err(model::sim_error))?;
+            let id = lab.try_with(|sim| sim.inject(fault).map_err(model::sim_error))?;
             app.audit(
                 "labs.fault.inject",
                 None,
@@ -1269,7 +1263,7 @@ pub fn init(builder: &mut AppBuilder) {
         "labs.fault.clear",
         |app: App, params: FaultClearParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
-            lab.with(|sim| sim.clear_fault(params.fault_id));
+            lab.with(|sim| sim.clear_fault(params.fault_id))?;
             runtime::publish_changed(&app, &params.lab_id, "topology");
             Ok(json!({"cleared": true}))
         },
@@ -1278,7 +1272,7 @@ pub fn init(builder: &mut AppBuilder) {
         "labs.fault.list",
         |app: App, params: LabParams| async move {
             let lab = runtime::require_running(&app, &params.lab_id)?;
-            let faults = lab.with(|sim| sim.faults());
+            let faults = lab.with(|sim| sim.faults())?;
             Ok(faults
                 .into_iter()
                 .map(|(id, fault)| json!({"id": id, "fault": fault}))

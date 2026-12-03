@@ -3,9 +3,16 @@
 //!
 //! Every access to the simulator goes through [`RunningLab::with`], which holds
 //! a plain mutex for as long as one synchronous call takes and no longer;
-//! nothing in this module awaits while holding it.
+//! nothing in this module awaits while holding it. What takes long on a large
+//! lab — loading it and letting it converge, rebooting every node of it — is
+//! never done under that mutex nor on the async runtime: it runs on a blocking
+//! thread, and a running lab's simulator is taken out of the mutex for as long
+//! as it needs ([`RunningLab::away`]). Meanwhile whatever needs the simulator
+//! is refused at once, in words that say why, so that no task of the runtime
+//! ever waits on a lab that is busy.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -14,12 +21,12 @@ use nocturne_app::store::LogEntry;
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_netsim::{
-    CliKind, Lab, LabEvent, LabSnapshot, LabSpec, Light, LinkId, NodeId, PacketEvent,
+    CliKind, ConsoleId, Lab, LabEvent, LabSnapshot, LabSpec, Light, LinkId, NodeId, PacketEvent,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use serde_json::json;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::devices;
@@ -35,14 +42,33 @@ const CHANGED_EVENT_MS: i64 = 250;
 const PACKET_EVENT_MS: i64 = 100;
 /// Packet events in one `labs.packets` batch.
 const PACKET_BATCH: usize = 500;
+/// Simulated time handed to `Lab::settle` at a time: one of the simulator's
+/// own settling steps (250 ms). Settled a slice at a time, a lab stops at
+/// exactly the instants one long `settle` would and ends in the same state —
+/// a pure function of the lab, never of how fast this machine is — and the
+/// work can be abandoned between two slices. Only a console open through it
+/// notices: it prints the log messages slice by slice, as a device does,
+/// rather than all of them at the end.
+const SETTLE_SLICE_US: u64 = 250_000;
 
 // --------------------------------------------------------------------- state
 
 #[derive(Default)]
 pub struct LabsState {
-    labs: Mutex<HashMap<String, Arc<RunningLab>>>,
-    /// Held while a lab is being loaded, so two callers cannot start the same one.
-    starting: tokio::sync::Mutex<()>,
+    labs: Mutex<Labs>,
+}
+
+#[derive(Default)]
+struct Labs {
+    running: HashMap<String, Arc<RunningLab>>,
+    /// Labs being loaded. They count against `max_running` from the moment
+    /// they start loading, so two starts side by side cannot both take the
+    /// last place.
+    loading: HashSet<String>,
+    /// One gate per lab, held while that lab is being started: a second start
+    /// of the same lab waits for the first and then finds it running, while
+    /// starts of different labs never wait for one another.
+    gates: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
 /// What a node's configuration looked like when it last booted, so that
@@ -55,18 +81,30 @@ struct NodeSave {
     running: u64,
 }
 
+/// A node's running and startup configurations, hashed; `None` for a node
+/// that cannot show them (powered off, no command line).
+type Measure = (NodeId, Option<(u64, u64)>);
+
 struct Packets {
     events: VecDeque<PacketEvent>,
     capacity: usize,
-    /// One past the highest sequence number seen.
-    next_seq: u32,
-    /// One past the highest sequence number already sent in a `labs.packets` event.
-    sent_seq: u32,
+    /// The sequence number of the latest event seen.
+    last_seq: Option<u32>,
+    /// The sequence number of the latest event sent in a `labs.packets` event.
+    sent_seq: Option<u32>,
+}
+
+/// Whether the simulator numbered `seq` after `mark`. Its numbers are a u32
+/// that wraps, so "after" means "less than half the number space ahead",
+/// which holds for any two events in the buffer (it keeps 200,000 at most).
+fn follows(seq: u32, mark: u32) -> bool {
+    let ahead = seq.wrapping_sub(mark);
+    ahead != 0 && ahead < 1 << 31
 }
 
 pub struct RunningLab {
     pub id: String,
-    lab: Mutex<Lab>,
+    sim: Mutex<Sim>,
     speed: RwLock<f32>,
     capture: AtomicBool,
     packets: Mutex<Packets>,
@@ -80,7 +118,8 @@ pub struct RunningLab {
     /// can be closed with it.
     consoles: Mutex<Vec<(NodeId, CancellationToken)>>,
     dirty: AtomicBool,
-    /// Bumped at the end of every tick: consoles wake up and drain their output.
+    /// Bumped at the end of every tick, and when the simulator comes back
+    /// from a reset: consoles wake up and drain their output.
     wake: watch::Sender<u64>,
     /// What open consoles are told when `cancel` fires.
     closing: RwLock<String>,
@@ -88,12 +127,142 @@ pub struct RunningLab {
     pub cancel: CancellationToken,
 }
 
+/// Where a running lab's simulator is.
+enum Sim {
+    Here(Lab),
+    /// On a blocking thread, for work that takes long ([`RunningLab::away`]).
+    Away(Away),
+}
+
+struct Away {
+    /// What a caller that needs the simulator is told meanwhile.
+    refusal: String,
+    /// The lab as a specification at the moment it went. A reset, the work
+    /// that takes it away, reboots every node from exactly this and changes
+    /// nothing in it, so this is what a stop writes back and what an export
+    /// shows meanwhile.
+    spec: LabSpec,
+    /// Consoles that closed meanwhile, closed in the simulator when it is back.
+    closed: Vec<ConsoleId>,
+}
+
 impl RunningLab {
-    /// Run `f` against the simulator. Keep it short: this blocks the ticker,
-    /// every console of the lab and every other caller.
-    pub fn with<T>(&self, f: impl FnOnce(&mut Lab) -> T) -> T {
-        let mut lab = self.lab.lock();
-        f(&mut lab)
+    fn new(id: String, lab: Lab, settings: &Settings, cancel: CancellationToken) -> RunningLab {
+        let (wake, _) = watch::channel(0);
+        RunningLab {
+            id,
+            sim: Mutex::new(Sim::Here(lab)),
+            speed: RwLock::new(settings.default_speed.clamp(0.0, 16.0)),
+            capture: AtomicBool::new(false),
+            packets: Mutex::new(Packets {
+                events: VecDeque::new(),
+                capacity: settings.capture_events.clamp(100, 200_000) as usize,
+                last_seq: None,
+                sent_seq: None,
+            }),
+            devices: RwLock::new(HashMap::new()),
+            saves: Mutex::new(HashMap::new()),
+            measure: Mutex::new(Vec::new()),
+            consoles: Mutex::new(Vec::new()),
+            dirty: AtomicBool::new(false),
+            wake,
+            closing: RwLock::new("the lab was stopped".to_string()),
+            cancel,
+        }
+    }
+
+    /// Run `f` against the simulator. Keep it short: the ticker, every
+    /// console of the lab and every other caller wait for it. While the
+    /// simulator is away (a reset) this refuses at once, saying why, rather
+    /// than wait.
+    pub fn with<T>(&self, f: impl FnOnce(&mut Lab) -> T) -> AppResult<T> {
+        match &mut *self.sim.lock() {
+            Sim::Here(lab) => Ok(f(lab)),
+            Sim::Away(away) => Err(AppError::unavailable(away.refusal.clone())),
+        }
+    }
+
+    /// [`RunningLab::with`] for work that can fail itself.
+    pub fn try_with<T>(&self, f: impl FnOnce(&mut Lab) -> AppResult<T>) -> AppResult<T> {
+        self.with(f)?
+    }
+
+    /// Do `work` on the simulator on a blocking thread, however long it takes,
+    /// and put the simulator back when it is done. Meanwhile nothing waits for
+    /// it: whatever needs it is refused with `refusal`, the ticker skips its
+    /// ticks, and the consoles hold their input until it is back. `work` is
+    /// handed the lab's token, which fires when the lab is stopped or deleted
+    /// or the application shuts down, so that it can give up.
+    ///
+    /// The simulator is put back by the blocking thread itself, so it comes
+    /// back even if the caller stops waiting (a client that went away).
+    pub async fn away<T: Send + 'static>(
+        self: &Arc<Self>,
+        refusal: String,
+        work: impl FnOnce(&mut Lab, &CancellationToken) -> T + Send + 'static,
+    ) -> AppResult<T> {
+        let mut lab = {
+            let mut sim = self.sim.lock();
+            let going = Sim::Away(Away {
+                refusal,
+                spec: LabSpec::default(),
+                closed: Vec::new(),
+            });
+            match std::mem::replace(&mut *sim, going) {
+                Sim::Here(lab) => {
+                    if let Sim::Away(away) = &mut *sim {
+                        away.spec = lab.to_spec();
+                    }
+                    lab
+                }
+                Sim::Away(already) => {
+                    let refused = AppError::unavailable(already.refusal.clone());
+                    *sim = Sim::Away(already);
+                    return Err(refused);
+                }
+            }
+        };
+        let me = Arc::clone(self);
+        let cancel = self.cancel.clone();
+        let (done, outcome) = oneshot::channel();
+        tokio::task::spawn_blocking(move || {
+            // A failing simulator must not take the lab with it: it is put
+            // back as the failure left it, as it would have been had the work
+            // been done in place.
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| work(&mut lab, &cancel)));
+            me.put_back(lab);
+            let _ = done.send(result);
+        });
+        match outcome.await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(_)) => Err(AppError::internal(
+                "the simulator failed part way; the lab is as the failure left it",
+            )),
+            Err(_) => Err(AppError::unavailable("the application is shutting down")),
+        }
+    }
+
+    fn put_back(&self, mut lab: Lab) {
+        {
+            let mut sim = self.sim.lock();
+            if let Sim::Away(away) = &mut *sim {
+                for console in away.closed.drain(..) {
+                    lab.console_close(console);
+                }
+            }
+            *sim = Sim::Here(lab);
+        }
+        // The consoles held their input for this.
+        self.wake.send_modify(|seen| *seen = seen.wrapping_add(1));
+    }
+
+    /// The lab as a specification: from the simulator, or while a reset has
+    /// it, as it was when the reset began (which is what the reset restores).
+    pub fn spec(&self) -> LabSpec {
+        match &*self.sim.lock() {
+            Sim::Here(lab) => lab.to_spec(),
+            Sim::Away(away) => away.spec.clone(),
+        }
     }
 
     pub fn speed(&self) -> f32 {
@@ -108,12 +277,13 @@ impl RunningLab {
         self.capture.load(Ordering::Relaxed)
     }
 
-    pub fn set_capture(&self, on: bool) {
+    pub fn set_capture(&self, on: bool) -> AppResult<()> {
+        self.with(|lab| lab.set_capture(on))?;
         self.capture.store(on, Ordering::Relaxed);
-        self.with(|lab| lab.set_capture(on));
         if !on {
             self.packets.lock().events.clear();
         }
+        Ok(())
     }
 
     /// The lab's specification has changed and should be written back.
@@ -133,6 +303,15 @@ impl RunningLab {
         consoles.retain(|(_, open)| !open.is_cancelled());
         consoles.push((node, token.clone()));
         token
+    }
+
+    /// Close a console in the simulator: now, or if a reset has the
+    /// simulator, as soon as it is back.
+    pub fn close_console(&self, console: ConsoleId) {
+        match &mut *self.sim.lock() {
+            Sim::Here(lab) => lab.console_close(console),
+            Sim::Away(away) => away.closed.push(console),
+        }
     }
 
     /// Close the consoles open on a node (it is about to disappear).
@@ -157,26 +336,41 @@ impl RunningLab {
         self.closing.read().clone()
     }
 
-    /// Packet events after `after_seq`, oldest first, and the sequence number
-    /// to ask for next time.
-    pub fn packets(&self, after_seq: u32, limit: usize) -> (Vec<PacketEvent>, u32) {
-        let packets = self.packets.lock();
-        let events: Vec<PacketEvent> = packets
+    /// Keep packet events that came out of the simulator for the inspector.
+    fn record_packets(&self, events: Vec<PacketEvent>) {
+        let Some(last) = events.last().map(|event| event.seq) else {
+            return;
+        };
+        let mut buffer = self.packets.lock();
+        buffer.events.extend(events);
+        buffer.last_seq = Some(last);
+        let excess = buffer.events.len().saturating_sub(buffer.capacity);
+        buffer.events.drain(..excess);
+    }
+
+    /// Packet events after `after_seq` (every one kept, without it), oldest
+    /// first, and what to pass as `after_seq` next time: the last one's
+    /// sequence number or, when there is nothing newer, the one asked after.
+    pub fn packets(&self, after_seq: Option<u32>, limit: usize) -> (Vec<PacketEvent>, u32) {
+        let buffer = self.packets.lock();
+        let events: Vec<PacketEvent> = buffer
             .events
             .iter()
-            .filter(|event| event.seq > after_seq)
+            .filter(|event| after_seq.is_none_or(|mark| follows(event.seq, mark)))
             .take(limit)
             .cloned()
             .collect();
         let next = events
             .last()
-            .map(|event| event.seq.saturating_add(1))
-            .unwrap_or(packets.next_seq);
+            .map(|event| event.seq)
+            .or(after_seq)
+            .or(buffer.last_seq)
+            .unwrap_or(0);
         (events, next)
     }
 
     /// Nodes whose running configuration a restart would lose.
-    pub fn unsaved_nodes(&self) -> Vec<String> {
+    pub fn unsaved_nodes(&self) -> AppResult<Vec<String>> {
         let saves = self.saves.lock().clone();
         let mut names: Vec<String> = self.with(|lab| {
             lab.snapshot()
@@ -189,9 +383,9 @@ impl RunningLab {
                 })
                 .map(|node| node.name)
                 .collect()
-        });
+        })?;
         names.sort();
-        names
+        Ok(names)
     }
 
     /// Look at this node's saved state again on the next tick.
@@ -210,52 +404,64 @@ impl RunningLab {
     }
 
     fn refresh_saves(&self, nodes: &[NodeId]) {
-        let measured: Vec<(NodeId, Option<(u64, u64)>)> = self.with(|lab| {
-            nodes
-                .iter()
-                .map(|&node| {
-                    let measure = match (lab.running_config(node), lab.startup_config(node)) {
-                        (Ok(running), Ok(startup)) => Some((hash(&running), hash(&startup))),
-                        _ => None,
-                    };
-                    (node, measure)
-                })
-                .collect()
-        });
-        let mut saves = self.saves.lock();
-        for (node, measure) in measured {
-            let Some((running, startup)) = measure else {
-                saves.remove(&node);
-                continue;
-            };
-            let entry = saves.entry(node).or_insert(NodeSave {
-                startup,
-                baseline: running,
-                running,
-            });
-            if entry.startup != startup {
-                // The node was saved (or its startup-config was replaced):
-                // from now on this is what a restart would reproduce.
-                entry.startup = startup;
-                entry.baseline = running;
-            }
-            entry.running = running;
+        // While a reset has the simulator there is nothing to look at, and the
+        // reset takes every baseline again when it is done.
+        if let Ok(measured) = self.with(|lab| measure_configs(lab, nodes)) {
+            store_measures(&mut self.saves.lock(), measured);
         }
     }
 
-    /// Take the baseline for every node, after a load or a reset.
-    pub fn baseline_all(&self) {
-        self.saves.lock().clear();
-        let nodes: Vec<NodeId> = self.with(|lab| {
-            lab.snapshot()
-                .nodes
-                .into_iter()
-                .filter(|node| node.cli == CliKind::Ios)
-                .map(|node| node.id)
-                .collect()
-        });
-        self.refresh_saves(&nodes);
+    /// Take every node's baseline again, from what each showed just after
+    /// all of them booted (a load or a reset).
+    fn rebaseline(&self, measured: Vec<Measure>) {
+        let mut saves = self.saves.lock();
+        saves.clear();
+        store_measures(&mut saves, measured);
     }
+}
+
+fn store_measures(saves: &mut HashMap<NodeId, NodeSave>, measured: Vec<Measure>) {
+    for (node, measure) in measured {
+        let Some((running, startup)) = measure else {
+            saves.remove(&node);
+            continue;
+        };
+        let entry = saves.entry(node).or_insert(NodeSave {
+            startup,
+            baseline: running,
+            running,
+        });
+        if entry.startup != startup {
+            // The node was saved (or its startup-config was replaced):
+            // from now on this is what a restart would reproduce.
+            entry.startup = startup;
+            entry.baseline = running;
+        }
+        entry.running = running;
+    }
+}
+
+fn measure_configs(lab: &Lab, nodes: &[NodeId]) -> Vec<Measure> {
+    nodes
+        .iter()
+        .map(|&node| {
+            let measure = match (lab.running_config(node), lab.startup_config(node)) {
+                (Ok(running), Ok(startup)) => Some((hash(&running), hash(&startup))),
+                _ => None,
+            };
+            (node, measure)
+        })
+        .collect()
+}
+
+/// The nodes that have configurations to compare.
+fn configured_nodes(lab: &Lab) -> Vec<NodeId> {
+    lab.snapshot()
+        .nodes
+        .into_iter()
+        .filter(|node| node.cli == CliKind::Ios)
+        .map(|node| node.id)
+        .collect()
 }
 
 fn hash(text: &str) -> u64 {
@@ -265,14 +471,57 @@ fn hash(text: &str) -> u64 {
     hasher.finish()
 }
 
+/// `Lab::settle(max_us)`, a slice at a time so that it can be abandoned:
+/// `false` when `cancel` fired first (the lab was stopped or deleted, or the
+/// application is shutting down), which on a large lab saves minutes of work
+/// nobody would see, and lets the application exit without waiting for them.
+fn settle(sim: &mut Lab, max_us: u64, cancel: &CancellationToken) -> bool {
+    let deadline = sim.now().saturating_add(max_us);
+    loop {
+        if cancel.is_cancelled() {
+            return false;
+        }
+        let before = sim.now();
+        if before >= deadline {
+            return true;
+        }
+        let slice = SETTLE_SLICE_US.min(deadline - before);
+        sim.settle(slice);
+        // `settle` stops short of its deadline only once the network is quiet.
+        if sim.now() < before + slice {
+            return true;
+        }
+    }
+}
+
+/// Power every node off, and the ones that were on back on, so that each
+/// boots from its startup configuration; `false` when `cancel` fired first.
+fn reboot_every_node(sim: &mut Lab, cancel: &CancellationToken) -> bool {
+    let nodes = sim.snapshot().nodes;
+    for node in &nodes {
+        if cancel.is_cancelled() {
+            return false;
+        }
+        sim.set_power(node.id, false);
+    }
+    for node in nodes.iter().filter(|node| node.powered) {
+        if cancel.is_cancelled() {
+            return false;
+        }
+        sim.set_power(node.id, true);
+    }
+    true
+}
+
 // ------------------------------------------------------------------ starting
 
 pub fn running(app: &App, id: &str) -> Option<Arc<RunningLab>> {
-    app.state::<LabsState>().labs.lock().get(id).cloned()
-}
-
-pub fn running_count(app: &App) -> usize {
-    app.state::<LabsState>().labs.lock().len()
+    app.state::<LabsState>()
+        .labs
+        .lock()
+        .running
+        .get(id)
+        .cloned()
 }
 
 /// The running lab, or a refusal that says to start it.
@@ -287,63 +536,99 @@ pub fn require_running(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
     )))
 }
 
-/// Start a lab if it is not running already. Loading, booting every device and
-/// settling the control plane happens off the async runtime.
+/// A place among the labs that may run at once, held while a lab loads and
+/// given back if the load fails or is abandoned.
+struct Place {
+    state: Arc<LabsState>,
+    id: String,
+}
+
+impl Place {
+    fn take(state: &Arc<LabsState>, record: &LabRecord, limit: usize) -> AppResult<Place> {
+        let mut labs = state.labs.lock();
+        if labs.running.len() + labs.loading.len() >= limit {
+            return Err(AppError::conflict(format!(
+                "{limit} labs already run at once; stop one before starting `{}`",
+                record.name()
+            )));
+        }
+        labs.loading.insert(record.id.clone());
+        Ok(Place {
+            state: Arc::clone(state),
+            id: record.id.clone(),
+        })
+    }
+
+    /// The lab is loaded: it runs now, in the place it held.
+    fn fill(self, lab: Arc<RunningLab>) {
+        // Released before `self` is dropped, which takes the same lock.
+        {
+            let mut labs = self.state.labs.lock();
+            labs.loading.remove(&self.id);
+            labs.running.insert(self.id.clone(), lab);
+        }
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.state.labs.lock().loading.remove(&self.id);
+    }
+}
+
+/// Start a lab if it is not running already; the running lab.
+///
+/// A lab that runs is returned at once, waiting for nothing: every console
+/// opened on a lab comes this way. Loading, booting every device and
+/// settling the control plane, minutes for a large lab, happen on a blocking
+/// thread behind a gate of that lab's own, so a start holds up nothing about
+/// another lab: not its consoles, not its start.
 pub async fn start(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
+    if let Some(lab) = running(app, id) {
+        return Ok(lab);
+    }
     let state = app.state::<LabsState>();
-    let _guard = state.starting.lock().await;
+    let gate = Arc::clone(state.labs.lock().gates.entry(id.to_string()).or_default());
+    let _turn = gate.lock().await;
+    // Another start of this lab may have finished while this one waited.
     if let Some(lab) = running(app, id) {
         return Ok(lab);
     }
     let record = model::load(app, id)?;
     let settings = model::settings(app);
-    let limit = settings.max_running.max(1) as usize;
-    if running_count(app) >= limit {
-        return Err(AppError::conflict(format!(
-            "{limit} labs already run at once; stop one before starting `{}`",
-            record.name()
-        )));
-    }
+    let place = Place::take(&state, &record, settings.max_running.max(1) as usize)?;
 
     let spec = record.spec.clone();
     let settle_us = settings.settle_s.clamp(1, 600).saturating_mul(1_000_000);
     let realistic = settings.realistic_timers;
+    // The lab's own token from the first moment, so that shutting the
+    // application down abandons a long settle rather than waiting for it.
+    let cancel = app.shutdown_token().child_token();
+    let abandon = cancel.clone();
     let built = tokio::task::spawn_blocking(move || {
         let mut lab = Lab::from_spec(&spec)?;
         lab.set_realistic_timers(realistic);
-        lab.settle(settle_us);
-        Ok::<Lab, nocturne_netsim::LabError>(lab)
+        if !settle(&mut lab, settle_us, &abandon) {
+            return Ok(None);
+        }
+        let measured = measure_configs(&lab, &configured_nodes(&lab));
+        Ok::<_, nocturne_netsim::LabError>(Some((lab, measured)))
     })
     .await
     .map_err(|err| AppError::internal(format!("the lab could not be loaded: {err}")))?
     .map_err(model::sim_error)?;
+    let Some((built, measured)) = built else {
+        return Err(AppError::unavailable("the application is shutting down"));
+    };
 
-    let (wake, _) = watch::channel(0);
-    let lab = Arc::new(RunningLab {
-        id: record.id.clone(),
-        lab: Mutex::new(built),
-        speed: RwLock::new(settings.default_speed.clamp(0.0, 16.0)),
-        capture: AtomicBool::new(false),
-        packets: Mutex::new(Packets {
-            events: VecDeque::new(),
-            capacity: settings.capture_events.clamp(100, 200_000) as usize,
-            next_seq: 0,
-            sent_seq: 0,
-        }),
-        devices: RwLock::new(HashMap::new()),
-        saves: Mutex::new(HashMap::new()),
-        measure: Mutex::new(Vec::new()),
-        consoles: Mutex::new(Vec::new()),
-        dirty: AtomicBool::new(false),
-        wake,
-        closing: RwLock::new("the lab was stopped".to_string()),
-        cancel: app.shutdown_token().child_token(),
-    });
-    lab.baseline_all();
-    state.labs.lock().insert(record.id.clone(), lab.clone());
+    let lab = Arc::new(RunningLab::new(record.id.clone(), built, &settings, cancel));
+    lab.rebaseline(measured);
     // The devices may need creating (a lab that was imported while stopped).
+    // Before the lab is seen to run, so that a failure here leaves no lab
+    // running without a ticker.
     devices::sync(app, &record)?;
     refresh_devices(app, &lab, &record)?;
+    place.fill(lab.clone());
 
     app.spawn("labs.ticker", ticker(app.clone(), lab.clone()));
     app.audit(
@@ -356,6 +641,39 @@ pub async fn start(app: &App, id: &str) -> AppResult<Arc<RunningLab>> {
     Ok(lab)
 }
 
+/// Reboot every node of a running lab from its startup configuration and let
+/// the network converge again. On a large lab that is minutes, spent on a
+/// blocking thread: meanwhile the lab refuses whatever needs its simulator,
+/// saying it is being reset, its consoles wait, and nothing else does.
+pub async fn reset(app: &App, lab: &Arc<RunningLab>, name: &str) -> AppResult<()> {
+    let settle_us = model::settings(app)
+        .settle_s
+        .clamp(1, 600)
+        .saturating_mul(1_000_000);
+    let refusal =
+        format!("the lab `{name}` is being reset; try again once every node has rebooted");
+    let me = Arc::clone(lab);
+    let finished = lab
+        .away(refusal, move |sim, cancel| {
+            if !reboot_every_node(sim, cancel) || !settle(sim, settle_us, cancel) {
+                return false;
+            }
+            // Before the simulator is back, so that no tick in between sees
+            // the old baselines against the new configurations.
+            me.rebaseline(measure_configs(sim, &configured_nodes(sim)));
+            true
+        })
+        .await?;
+    if !finished {
+        return Err(AppError::conflict(format!(
+            "the lab `{name}` was not reset: {}",
+            lab.closing_reason()
+        )));
+    }
+    lab.touch();
+    Ok(())
+}
+
 /// Stop a lab: its specification is written back first, so what was saved on a
 /// console survives and an unsaved running configuration does not.
 pub fn stop(app: &App, id: &str) -> AppResult<Vec<String>> {
@@ -363,9 +681,11 @@ pub fn stop(app: &App, id: &str) -> AppResult<Vec<String>> {
     let Some(lab) = running(app, id) else {
         return Ok(Vec::new());
     };
-    let unsaved = lab.unsaved_nodes();
+    // Refused only while a reset has the simulator, and then every node is
+    // rebooting from its saved configuration: nothing unsaved is left to lose.
+    let unsaved = lab.unsaved_nodes().unwrap_or_default();
     save_spec(app, &lab)?;
-    app.state::<LabsState>().labs.lock().remove(id);
+    app.state::<LabsState>().labs.lock().running.remove(id);
     lab.close("the lab was stopped");
     app.audit(
         "labs.stop",
@@ -379,7 +699,12 @@ pub fn stop(app: &App, id: &str) -> AppResult<Vec<String>> {
 
 /// Stop a lab without writing anything back (it is about to be deleted).
 pub fn discard(app: &App, id: &str, reason: &str) {
-    let lab = app.state::<LabsState>().labs.lock().remove(id);
+    let state = app.state::<LabsState>();
+    let lab = {
+        let mut labs = state.labs.lock();
+        labs.gates.remove(id);
+        labs.running.remove(id)
+    };
     if let Some(lab) = lab {
         lab.close(reason);
     }
@@ -389,7 +714,7 @@ pub fn discard(app: &App, id: &str, reason: &str) {
 /// and description the record holds (the simulator has no setter for the name).
 pub fn save_spec(app: &App, lab: &RunningLab) -> AppResult<()> {
     let mut record = model::load(app, &lab.id)?;
-    let mut spec = lab.with(|lab| lab.to_spec());
+    let mut spec = lab.spec();
     spec.name = record.spec.name.clone();
     spec.description = record.spec.description.clone();
     if record.spec == spec {
@@ -425,7 +750,7 @@ pub fn refresh_devices(app: &App, lab: &RunningLab, record: &LabRecord) -> AppRe
             .iter()
             .filter_map(|(node, device)| Some((sim.node_by_name(node)?, device.clone())))
             .collect()
-    });
+    })?;
     *lab.devices.write() = by_id;
     Ok(())
 }
@@ -587,6 +912,11 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
                 sim_time: sim.now(),
             }
         });
+        // A reset has the simulator: there is nothing to advance, and the
+        // consoles wait for it to come back rather than for a tick.
+        let Ok(step) = step else {
+            continue;
+        };
 
         // Everything below runs with the simulator unlocked.
         let mut changed_nodes: Vec<NodeId> = Vec::new();
@@ -646,16 +976,7 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
             changed_nodes.dedup();
             lab.refresh_saves(&changed_nodes);
         }
-        if !packets.is_empty() {
-            let mut buffer = lab.packets.lock();
-            for event in packets {
-                buffer.next_seq = buffer.next_seq.max(event.seq.saturating_add(1));
-                buffer.events.push_back(event);
-            }
-            while buffer.events.len() > buffer.capacity {
-                buffer.events.pop_front();
-            }
-        }
+        lab.record_packets(packets);
         if now - last_packet_event >= PACKET_EVENT_MS {
             last_packet_event = now;
             publish_packets(&app, &lab);
@@ -702,26 +1023,23 @@ fn tick_period(settings: &Settings) -> Duration {
 fn publish_packets(app: &App, lab: &RunningLab) {
     let pending: Vec<PacketEvent> = {
         let mut buffer = lab.packets.lock();
-        let from = buffer.sent_seq;
+        let sent = buffer.sent_seq;
         let batch: Vec<PacketEvent> = buffer
             .events
             .iter()
-            .filter(|event| event.seq >= from)
+            .filter(|event| sent.is_none_or(|sent| follows(event.seq, sent)))
             .take(PACKET_BATCH)
             .cloned()
             .collect();
         if let Some(last) = batch.last() {
-            buffer.sent_seq = last.seq.saturating_add(1);
+            buffer.sent_seq = Some(last.seq);
         }
         batch
     };
-    if pending.is_empty() {
+    // What `labs.packets` takes as `after_seq` to carry on from this batch.
+    let Some(next_seq) = pending.last().map(|event| event.seq) else {
         return;
-    }
-    let next_seq = pending
-        .last()
-        .map(|event| event.seq.saturating_add(1))
-        .unwrap_or_default();
+    };
     app.publish(
         "labs.packets",
         &json!({"lab_id": lab.id, "events": pending, "next_seq": next_seq}),
@@ -739,7 +1057,7 @@ pub fn publish_changed(app: &App, lab_id: &str, reason: &str) {
 /// validation rule is the simulator's own.
 pub fn edit<T>(app: &App, id: &str, change: impl FnOnce(&mut Lab) -> AppResult<T>) -> AppResult<T> {
     if let Some(lab) = running(app, id) {
-        let outcome = lab.with(change)?;
+        let outcome = lab.try_with(change)?;
         lab.touch();
         return Ok(outcome);
     }
@@ -760,7 +1078,7 @@ pub fn current_spec(app: &App, id: &str) -> AppResult<(LabRecord, LabSpec)> {
     let record = model::load(app, id)?;
     let spec = match running(app, id) {
         Some(lab) => {
-            let mut spec = lab.with(|sim| sim.to_spec());
+            let mut spec = lab.spec();
             spec.name = record.spec.name.clone();
             spec.description = record.spec.description.clone();
             spec
@@ -862,6 +1180,274 @@ mod tests {
         assert_eq!(of("dev-b").len(), 3);
         // The pipeline owns them: nothing was also written around it.
         assert_eq!(stored(&app).len(), 0);
+    }
+
+    /// A captured event as the simulator numbers it.
+    fn captured(seq: u32) -> PacketEvent {
+        PacketEvent {
+            trace: None,
+            pdu: u64::from(seq),
+            seq,
+            time: 0,
+            kind: nocturne_netsim::PacketEventKind::Forwarded,
+            at: 1,
+            from: None,
+            link: None,
+            protocol: "ICMP".into(),
+            summary: format!("frame {seq}"),
+            layers: Vec::new(),
+            decision: "forwarded".into(),
+            interface: String::new(),
+            parent: 0,
+        }
+    }
+
+    /// A running lab with nothing in it, whose capture buffer the tests fill
+    /// the way the ticker does.
+    async fn running_empty_lab() -> (App, Arc<RunningLab>) {
+        let mut builder = nocturne_app::testing::builder();
+        crate::init(&mut builder);
+        let app = builder.build();
+        let view = app
+            .rpc("labs.create", json!({"name": "Capture"}))
+            .await
+            .unwrap();
+        let id = view["id"].as_str().unwrap().to_string();
+        app.rpc("labs.start", json!({ "id": id })).await.unwrap();
+        let lab = running(&app, &id).expect("the lab runs");
+        (app, lab)
+    }
+
+    fn seqs(events: &serde_json::Value) -> Vec<u64> {
+        events
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["seq"].as_u64().unwrap())
+            .collect()
+    }
+
+    /// Every `labs.packets` event for `lab` until `last` has been published.
+    async fn published_until(
+        events: &mut tokio::sync::broadcast::Receiver<nocturne_app::Event>,
+        lab: &str,
+        last: u64,
+    ) -> Vec<u64> {
+        let mut published = Vec::new();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !published.contains(&last) {
+            match tokio::time::timeout_at(deadline, events.recv()).await {
+                Ok(Ok(event))
+                    if event.topic == "labs.packets" && event.payload["lab_id"] == lab =>
+                {
+                    published.extend(seqs(&event.payload["events"]));
+                }
+                Ok(Ok(_)) => {}
+                other => panic!("seq {last} was never published, only {published:?}: {other:?}"),
+            }
+        }
+        published
+    }
+
+    #[tokio::test]
+    async fn capture_carries_on_across_the_sequence_number_wrap() {
+        let (app, lab) = running_empty_lab().await;
+        let mut events = app.subscribe();
+        // The simulator numbers captured events with a u32 that wraps; this
+        // lab is about to pass it.
+        let max = u64::from(u32::MAX);
+        lab.record_packets((u32::MAX - 2..=u32::MAX).map(captured).collect());
+        let before = published_until(&mut events, &lab.id, max).await;
+        assert_eq!(before, vec![max - 2, max - 1, max]);
+
+        lab.record_packets((0..=2).map(captured).collect());
+        let after = published_until(&mut events, &lab.id, 2).await;
+        assert_eq!(
+            after,
+            vec![0, 1, 2],
+            "the events after the wrap are published, each once"
+        );
+
+        // Polling carries on across the wrap as well.
+        let page = app
+            .rpc(
+                "labs.packets",
+                json!({"lab_id": lab.id, "after_seq": u32::MAX - 1}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(seqs(&page["events"]), vec![max, 0, 1, 2]);
+        let next = page["next_seq"].clone();
+        lab.record_packets(vec![captured(3)]);
+        let page = app
+            .rpc("labs.packets", json!({"lab_id": lab.id, "after_seq": next}))
+            .await
+            .unwrap();
+        assert_eq!(seqs(&page["events"]), vec![3]);
+        // Asked for everything, the buffer comes oldest first.
+        let all = app
+            .rpc("labs.packets", json!({ "lab_id": lab.id }))
+            .await
+            .unwrap();
+        assert_eq!(
+            seqs(&all["events"]),
+            vec![max - 2, max - 1, max, 0, 1, 2, 3]
+        );
+    }
+
+    #[tokio::test]
+    async fn polling_from_the_next_seq_it_was_given_misses_nothing() {
+        let (app, lab) = running_empty_lab().await;
+        lab.record_packets((1..=3).map(captured).collect());
+        let first = app
+            .rpc("labs.packets", json!({"lab_id": lab.id, "limit": 2}))
+            .await
+            .unwrap();
+        assert_eq!(seqs(&first["events"]), vec![1, 2]);
+        // `next_seq` is what to pass as `after_seq` next time.
+        let second = app
+            .rpc(
+                "labs.packets",
+                json!({"lab_id": lab.id, "after_seq": first["next_seq"]}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(seqs(&second["events"]), vec![3]);
+        let third = app
+            .rpc(
+                "labs.packets",
+                json!({"lab_id": lab.id, "after_seq": second["next_seq"]}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(seqs(&third["events"]), Vec::<u64>::new());
+        lab.record_packets(vec![captured(4)]);
+        let fourth = app
+            .rpc(
+                "labs.packets",
+                json!({"lab_id": lab.id, "after_seq": third["next_seq"]}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(seqs(&fourth["events"]), vec![4]);
+    }
+
+    #[tokio::test]
+    async fn carrying_on_from_a_published_batch_misses_nothing() {
+        let (app, lab) = running_empty_lab().await;
+        let mut events = app.subscribe();
+        lab.record_packets((1..=3).map(captured).collect());
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        let batch = loop {
+            match tokio::time::timeout_at(deadline, events.recv()).await {
+                Ok(Ok(event))
+                    if event.topic == "labs.packets"
+                        && event.payload["lab_id"] == lab.id.as_str() =>
+                {
+                    break event.payload;
+                }
+                Ok(Ok(_)) => {}
+                other => panic!("no labs.packets batch was published: {other:?}"),
+            }
+        };
+        assert_eq!(seqs(&batch["events"]), vec![1, 2, 3]);
+        // A client that saw the batch polls on from the `next_seq` it carried.
+        lab.record_packets(vec![captured(4)]);
+        let page = app
+            .rpc(
+                "labs.packets",
+                json!({"lab_id": lab.id, "after_seq": batch["next_seq"]}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(seqs(&page["events"]), vec![4]);
+    }
+
+    #[tokio::test]
+    async fn a_reset_gives_up_while_settling_once_the_lab_is_stopped() {
+        // A lab with no node has nothing to power-cycle, so this is the
+        // settle's own giving up: on a large lab the settle is where nearly
+        // all of a reset's minutes go.
+        let (app, lab) = running_empty_lab().await;
+        let clock = lab.with(|sim| sim.now()).unwrap();
+        lab.close("the lab was stopped");
+        let err = reset(&app, &lab, "Capture")
+            .await
+            .expect_err("a stopped lab is not settled for nobody");
+        assert_eq!(err.code, "conflict", "{err:?}");
+        assert!(
+            err.message.contains("was not reset: the lab was stopped"),
+            "{err:?}"
+        );
+        assert_eq!(lab.with(|sim| sim.now()).unwrap(), clock, "not one slice");
+    }
+
+    #[test]
+    fn settling_a_slice_at_a_time_ends_where_one_long_settle_does() {
+        // The campus converges spanning tree, OSPF, HSRP and DHCP: loaded,
+        // then with every node rebooted, as a reset does. Each round lets
+        // the lab run a little first, so that the network goes quiet at a
+        // different point of a slice each time: a slice that is not the
+        // simulator's own settling step stops somewhere else in some of them.
+        let loaded = Lab::from_spec(&nocturne_netsim::demo_campus()).unwrap();
+        let never = CancellationToken::new();
+        for run_first_us in [0, 40_000, 90_000, 130_000, 170_000, 210_000] {
+            let mut whole = loaded.clone();
+            whole.advance(run_first_us);
+            let mut sliced = whole.clone();
+            let mut consoles = Vec::new();
+            for reboot in [false, true] {
+                if reboot {
+                    whole.advance(run_first_us);
+                    sliced.advance(run_first_us);
+                    // A console open on every device through the reset.
+                    for node in configured_nodes(&whole) {
+                        let console = whole.console_open(node).unwrap();
+                        assert_eq!(sliced.console_open(node).unwrap(), console);
+                        consoles.push(console);
+                    }
+                    assert!(reboot_every_node(&mut whole, &never));
+                    assert!(reboot_every_node(&mut sliced, &never));
+                }
+                let from = whole.now();
+                whole.settle(60_000_000);
+                assert!(settle(&mut sliced, 60_000_000, &never));
+                assert!(
+                    whole.now() - from < 60_000_000,
+                    "the campus goes quiet before the deadline, so the slices must stop where it does"
+                );
+                let round = format!("{run_first_us} µs first, rebooted: {reboot}");
+                assert_eq!(sliced.now(), whole.now(), "{round}");
+                assert_eq!(sliced.snapshot(), whole.snapshot(), "{round}");
+                assert_eq!(sliced.take_events(), whole.take_events(), "{round}");
+                // A console prints what it was told after every slice, as a
+                // device prints log messages as they come, rather than all of
+                // them at the end: the same lines, only grouped differently.
+                let lines = |output: Vec<u8>| -> Vec<String> {
+                    String::from_utf8_lossy(&output)
+                        .split("\r\n")
+                        .filter(|line| !line.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                };
+                for &console in &consoles {
+                    assert_eq!(
+                        lines(sliced.console_output(console)),
+                        lines(whole.console_output(console)),
+                        "{round}: console {console}"
+                    );
+                }
+            }
+        }
+
+        // Told to stop, it gives up before the next slice.
+        let mut stopping = loaded.clone();
+        let stopped = CancellationToken::new();
+        stopped.cancel();
+        let before = stopping.now();
+        assert!(!reboot_every_node(&mut stopping, &stopped));
+        assert!(!settle(&mut stopping, 60_000_000, &stopped));
+        assert_eq!(stopping.now(), before);
     }
 
     #[tokio::test]

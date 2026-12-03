@@ -85,6 +85,57 @@ pub async fn until_rpc(
     }
 }
 
+/// A ring of `routers` routers running OSPF, the shape the bug hunt measured:
+/// every router's start or reset makes the whole ring reconverge, so the
+/// time a start or a reset takes grows quickly with the number of routers
+/// (a second or two for 60 in a test build; for 200 with the simulator
+/// optimised, 12 to 20 seconds on a busy four-core machine).
+pub fn ring_spec(name: &str, routers: usize) -> Value {
+    // The /30 of link `k`, end 1 or 2.
+    let address = |k: usize, end: usize| {
+        let base = k * 4;
+        format!(
+            "10.{}.{}.{}",
+            (base >> 16) & 255,
+            (base >> 8) & 255,
+            (base & 255) + end
+        )
+    };
+    let nodes: Vec<Value> = (0..routers)
+        .map(|i| {
+            let left = (i + routers - 1) % routers;
+            let config = format!(
+                "hostname R{i}\n\
+                 interface Loopback0\n ip address 10.250.{}.{} 255.255.255.255\n\
+                 interface GigabitEthernet0/0\n ip address {} 255.255.255.252\n no shutdown\n\
+                 interface GigabitEthernet0/1\n ip address {} 255.255.255.252\n no shutdown\n\
+                 router ospf 1\n network 10.0.0.0 0.255.255.255 area 0\n",
+                i >> 8,
+                i & 255,
+                address(i, 1),
+                address(left, 2)
+            );
+            json!({"name": format!("R{i}"), "model": "router",
+                   "x": (i % 30) as f64 * 60.0, "y": (i / 30) as f64 * 60.0,
+                   "powered": true, "startup_config": config})
+        })
+        .collect();
+    let links: Vec<Value> = (0..routers)
+        .map(|i| {
+            json!({"a": {"node": format!("R{i}"), "interface": "GigabitEthernet0/0"},
+                   "b": {"node": format!("R{}", (i + 1) % routers), "interface": "GigabitEthernet0/1"}})
+        })
+        .collect();
+    json!({"name": name, "nodes": nodes, "links": links, "seed": 7})
+}
+
+/// Import a ring of `routers` routers (stopped); its view.
+pub async fn import_ring(app: &App, name: &str, routers: usize) -> Value {
+    app.rpc("labs.import", json!({"spec": ring_spec(name, routers)}))
+        .await
+        .expect("the ring is imported")
+}
+
 /// Why the simulated-host profile did not load, if it did not.
 pub async fn profile_problems(app: &App) -> Value {
     app.rpc(
