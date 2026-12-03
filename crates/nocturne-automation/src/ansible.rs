@@ -520,6 +520,20 @@ pub async fn export(app: &App, params: ExportParams) -> AppResult<Value> {
     }))
 }
 
+fn refused_for_hidden_values(title: &str, hidden: u64) -> AppError {
+    let what = match hidden {
+        0 => "hidden values".to_string(),
+        1 => "1 hidden value".to_string(),
+        n => format!("{n} hidden values"),
+    };
+    AppError::invalid(format!(
+        "`{title}` holds {what} (a password, a key or a community): a playbook would carry \
+         each one either in clear text or as a placeholder the device would take as the \
+         value itself, so it is not exported. Apply it through the change pipeline, which \
+         sends the real value to the device and keeps it out of every record"
+    ))
+}
+
 async fn lines_from_change(
     app: &App,
     change_id: &str,
@@ -538,6 +552,16 @@ async fn lines_from_change(
         .and_then(Value::as_str)
         .unwrap_or("Nocturne change")
         .to_string();
+    // The change engine answers with every password, key and community hidden
+    // (`<secret:N>`, `<hidden>`): the real values never leave it except to the
+    // device. A playbook can carry neither form. With the placeholder, Ansible
+    // would set the placeholder itself as the device's password or community;
+    // with the real value, the secret would sit in a file. So a change that
+    // holds a hidden value is not exported at all.
+    let hidden = change.get("hidden").and_then(Value::as_u64).unwrap_or(0);
+    if hidden > 0 {
+        return Err(refused_for_hidden_values(&title, hidden));
+    }
     let targets = change
         .get("targets")
         .and_then(Value::as_array)
@@ -564,6 +588,15 @@ async fn lines_from_change(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        // An older engine, or one that does not count what it hid, still marks
+        // each hidden value in the line itself; a line can never carry these
+        // marks honestly, because the engine refuses them in what a person writes.
+        if lines
+            .iter()
+            .any(|line| line.contains("<secret:") || line.contains("<hidden>"))
+        {
+            return Err(refused_for_hidden_values(&title, 0));
+        }
         if lines.is_empty() {
             return Err(AppError::invalid(format!(
                 "there are no commands to export for `{}`: plan the change first (an \
@@ -587,8 +620,11 @@ async fn lines_from_template(
 ) -> AppResult<(String, Vec<(Device, Vec<String>)>)> {
     let template = templates::get(app, template_id)?;
     let devices = select::resolve(app, &params.select)?;
+    // The same refusal `templates.apply` gives: an exported playbook pushes
+    // these lines with the module of each device's own platform.
+    templates::written_for(app, &template, &devices)?;
     let vars = templates::bind(&template.variables, &params.vars)?;
-    let rendered = templates::render_for(app, &template.body, &devices, &vars);
+    let rendered = templates::render_all(app, template.body.clone(), devices.clone(), vars).await?;
     let mut per_device = Vec::new();
     for item in rendered {
         let device = devices

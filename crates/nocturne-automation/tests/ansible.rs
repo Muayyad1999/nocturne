@@ -171,6 +171,65 @@ async fn a_change_exports_as_a_playbook_and_an_inventory_with_no_secret_in_eithe
 }
 
 #[tokio::test]
+async fn a_change_that_holds_a_hidden_secret_is_not_exported_in_clear_or_as_a_placeholder() {
+    let lab = lab(&["SW1"]).await;
+    let credential = credential(&lab, "s3cret-ansible-pw").await;
+    let device = real_device(&lab, "SW-A", &credential).await;
+
+    // The change engine answers a change with its secrets hidden. Exported as
+    // it is, the playbook would set the community to the text `<secret:1>`.
+    let marked = lab
+        .app
+        .rpc(
+            "changes.create",
+            json!({"title": "SNMP", "targets": [{
+                "device_id": device,
+                "intent": {"type": "lines", "lines": ["snmp-server community <secret:1> RO"]}
+            }]}),
+        )
+        .await
+        .expect("the stub change");
+    let refused = lab
+        .app
+        .rpc(
+            "ansible.export_playbook",
+            json!({"change_id": marked["change_id"]}),
+        )
+        .await
+        .expect_err("a line with a hidden value is not exported");
+    assert_eq!(refused.code, "invalid");
+    assert!(
+        refused.message.contains("hidden values") && refused.message.contains("change pipeline"),
+        "the refusal says why and what to do instead: {}",
+        refused.message
+    );
+
+    // The engine also counts what it hid: lines that look clean are not what
+    // would be sent when that count is above zero.
+    lab.app
+        .state::<common::Changes>()
+        .records
+        .lock()
+        .expect("lock")
+        .push(json!({
+            "id": "counted",
+            "title": "Users",
+            "hidden": 2,
+            "targets": [{"device_id": device, "plan": {"commands": ["username ops privilege 15"]}}]
+        }));
+    let refused = lab
+        .app
+        .rpc("ansible.export_playbook", json!({"change_id": "counted"}))
+        .await
+        .expect_err("a change whose answer hid two values is not exported");
+    assert!(
+        refused.message.contains("2 hidden values"),
+        "{}",
+        refused.message
+    );
+}
+
+#[tokio::test]
 async fn a_template_exports_as_a_playbook_too_and_an_unmappable_platform_is_unsupported() {
     let lab = lab(&["SW1"]).await;
     let credential = credential(&lab, "s3cret-ansible-pw").await;
@@ -213,6 +272,30 @@ async fn a_template_exports_as_a_playbook_too_and_an_unmappable_platform_is_unsu
     assert_eq!(err.code, "unsupported");
     assert!(
         err.message.contains("test_ios") && err.message.contains("cisco_ios"),
+        "{}",
+        err.message
+    );
+}
+
+#[tokio::test]
+async fn a_template_is_not_exported_for_a_device_it_is_not_written_for() {
+    // The playbook would push RouterOS lines with the IOS module: the same
+    // refusal `templates.apply` gives.
+    let lab = lab(&["SW1"]).await;
+    let credential = credential(&lab, "s3cret-ansible-pw").await;
+    real_device(&lab, "SW-A", &credential).await;
+    let err = lab
+        .app
+        .rpc(
+            "ansible.export_playbook",
+            json!({"template_id": "routeros_ntp_client", "device_ids": ["SW-A"],
+                   "vars": {"servers": ["192.0.2.1"]}}),
+        )
+        .await
+        .expect_err("RouterOS lines for an IOS device");
+    assert_eq!(err.code, "invalid");
+    assert!(
+        err.message.contains("mikrotik_routeros") && err.message.contains("SW-A (cisco_ios)"),
         "{}",
         err.message
     );

@@ -669,3 +669,101 @@ async fn a_second_run_does_not_touch_a_device_the_first_is_still_working_on() {
         "the lease is released when the run ends"
     );
 }
+
+#[tokio::test]
+async fn a_template_step_written_for_another_device_type_fails_that_device_and_drafts_nothing() {
+    // The lab switch is a test device type, and `ios_ntp` is written for
+    // `cisco_ios`: `templates.apply` refuses that, and so must a playbook.
+    let lab = lab(&["SW1"]).await;
+    let yaml = r#"
+name: NTP everywhere
+steps:
+  - name: NTP
+    template:
+      id: ios_ntp
+      vars: { servers: [192.0.2.1] }
+"#;
+    let started = lab
+        .app
+        .rpc("playbooks.run", json!({"yaml": yaml, "filter": {}}))
+        .await
+        .expect("playbooks.run");
+    let run_id = started["run_id"].as_str().expect("run id").to_string();
+    common::finished(&lab.app, &started).await;
+
+    let run = lab
+        .app
+        .rpc("playbooks.run_get", json!({"run_id": run_id}))
+        .await
+        .expect("playbooks.run_get");
+    let result = &run["results"][0];
+    assert_eq!(result["state"], json!("failed"), "{result}");
+    let error = result["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("cisco_ios") && error.contains("test_ios"),
+        "{error}"
+    );
+    assert!(
+        lab.app
+            .state::<Changes>()
+            .created
+            .lock()
+            .expect("lock")
+            .is_empty(),
+        "no change was drafted"
+    );
+}
+
+#[tokio::test]
+async fn devices_rendering_at_the_same_time_are_refused_only_for_what_they_write() {
+    // Twenty devices worked on at once, each rendering a template that takes
+    // a moment (the empty loop) before it writes one short line, so all twenty
+    // are rendering at the same time. Twenty short lines are nowhere near what
+    // one run may render: not one device may be refused for it.
+    let names: Vec<String> = (1..=20).map(|n| format!("SW{n}")).collect();
+    let lab = lab(&names.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "automation", "value": {"concurrency": 64}}),
+        )
+        .await
+        .expect("settings.set");
+    lab.app
+        .rpc(
+            "templates.save",
+            json!({"id": "slow", "name": "Slow", "kind": "config",
+                   "body": "{% for i in range(100000) %}{% endfor %}hostname {{ device.name }}"}),
+        )
+        .await
+        .expect("templates.save");
+    let yaml = "name: Slow\nsteps:\n  - name: Hostname\n    template:\n      id: slow\n";
+    let started = lab
+        .app
+        .rpc("playbooks.run", json!({"yaml": yaml, "filter": {}}))
+        .await
+        .expect("playbooks.run");
+    let run_id = started["run_id"].as_str().expect("run id").to_string();
+    common::finished(&lab.app, &started).await;
+
+    let refused: Vec<String> = results(&lab.app, &run_id)
+        .await
+        .iter()
+        .filter(|result| result["state"] != json!("ok"))
+        .map(|result| format!("{}: {}", result["name"], result["error"]))
+        .collect();
+    assert!(refused.is_empty(), "{refused:#?}");
+    let created = lab
+        .app
+        .state::<Changes>()
+        .created
+        .lock()
+        .expect("lock")
+        .clone();
+    assert_eq!(created.len(), 1);
+    assert_eq!(
+        created[0]["targets"].as_array().expect("targets").len(),
+        20,
+        "a line for every device"
+    );
+}
