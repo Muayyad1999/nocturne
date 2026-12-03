@@ -26,7 +26,31 @@ pub(super) struct Listener {
     seen: Arc<Mutex<Seen>>,
 }
 
+/// How the listener answers one request.
+#[derive(Clone, Debug)]
+pub(super) struct Answer {
+    pub(super) status: u16,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) body: String,
+}
+
+impl Answer {
+    pub(super) fn status(status: u16) -> Answer {
+        Answer {
+            status,
+            headers: Vec::new(),
+            body: "ok".into(),
+        }
+    }
+}
+
 pub(super) async fn listen(statuses: Vec<u16>) -> Listener {
+    answering(statuses.into_iter().map(Answer::status).collect()).await
+}
+
+/// A listener that answers each request with the next of `answers`; once
+/// they run out, 200.
+pub(super) async fn answering(answers: Vec<Answer>) -> Listener {
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();
     let seen = Arc::new(Mutex::new(Seen::default()));
@@ -75,12 +99,23 @@ pub(super) async fn listen(statuses: Vec<u16>) -> Listener {
                 seen.requests
                     .push((path, serde_json::from_str(body).unwrap_or(Value::Null)));
             }
-            let status = statuses.get(answered).copied().unwrap_or(200);
+            let answer = answers
+                .get(answered)
+                .cloned()
+                .unwrap_or_else(|| Answer::status(200));
             answered += 1;
+            let headers: String = answer
+                .headers
+                .iter()
+                .map(|(name, value)| format!("{name}: {value}\r\n"))
+                .collect();
             let _ = stream
                 .write_all(
                     format!(
-                        "HTTP/1.1 {status} X\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                        "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{}",
+                        answer.status,
+                        answer.body.len(),
+                        answer.body
                     )
                     .as_bytes(),
                 )
@@ -142,7 +177,7 @@ pub(super) async fn harness_with_a_channel() -> (Harness, Arc<ManualClock>, List
     harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "hook", "kind": "webhook", "url": listener.url}),
+            json!({"name": "hook", "kind": "webhook", "url": listener.url, "own_network": true}),
         )
         .await;
     (harness, clock, listener)
@@ -279,7 +314,7 @@ async fn a_webhook_channel_posts_to_the_url_in_the_vault() {
     let channel = harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "NOC Slack", "kind": "slack", "url": listener.url}),
+            json!({"name": "NOC Slack", "kind": "slack", "url": listener.url, "own_network": true}),
         )
         .await;
     assert_eq!(channel["has_secret"], true);
@@ -332,7 +367,8 @@ async fn the_back_off_between_attempts_is_one_second_then_five() {
     let started = harness.now();
     let error = notify::deliver_with_retries(&harness.app, &channel, &alert(), Stage::Firing)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("no URL"), "{error}");
     assert_eq!(
         harness.now() - started,
@@ -350,7 +386,7 @@ async fn a_failing_channel_is_retried_against_the_real_transport() {
     let channel = harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "flaky", "kind": "webhook", "url": listener.url}),
+            json!({"name": "flaky", "kind": "webhook", "url": listener.url, "own_network": true}),
         )
         .await;
     let stored: crate::model::Channel = harness
@@ -384,7 +420,7 @@ async fn a_channel_that_never_answers_is_recorded_without_its_url() {
     let channel = harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "broken", "kind": "slack", "url": listener.url}),
+            json!({"name": "broken", "kind": "slack", "url": listener.url, "own_network": true}),
         )
         .await;
     let error = harness
@@ -437,14 +473,14 @@ async fn an_alert_reaches_every_enabled_channel_above_its_severity() {
     harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "everything", "kind": "webhook", "url": loud.url,
+            json!({"name": "everything", "kind": "webhook", "url": loud.url, "own_network": true,
                    "min_severity": "info"}),
         )
         .await;
     harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "pager", "kind": "webhook", "url": quiet.url,
+            json!({"name": "pager", "kind": "webhook", "url": quiet.url, "own_network": true,
                    "min_severity": "critical"}),
         )
         .await;
@@ -452,7 +488,7 @@ async fn an_alert_reaches_every_enabled_channel_above_its_severity() {
     harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "disabled", "kind": "webhook", "url": off.url, "enabled": false}),
+            json!({"name": "disabled", "kind": "webhook", "url": off.url, "own_network": true, "enabled": false}),
         )
         .await;
 
@@ -481,7 +517,7 @@ async fn a_muted_alert_is_recorded_and_not_sent() {
     harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "hook", "kind": "webhook", "url": listener.url}),
+            json!({"name": "hook", "kind": "webhook", "url": listener.url, "own_network": true}),
         )
         .await;
     let now = harness.now();
@@ -580,7 +616,7 @@ async fn the_raw_request_carries_nothing_but_the_payload() {
     let channel = harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "hook", "kind": "webhook", "url": listener.url}),
+            json!({"name": "hook", "kind": "webhook", "url": listener.url, "own_network": true}),
         )
         .await;
     harness
@@ -602,8 +638,9 @@ async fn the_raw_request_carries_nothing_but_the_payload() {
     );
 }
 
-/// A relay that accepts one message and reports every line it was sent.
-async fn smtp_relay() -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>) {
+/// A relay that accepts one message and reports every line it was sent. It
+/// offers AUTH PLAIN and no STARTTLS.
+pub(super) async fn smtp_relay() -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -651,6 +688,10 @@ async fn smtp_relay() -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>) {
     (address, seen)
 }
 
+/// A relay on loopback that takes mail without a log-in. A channel that logs
+/// in does so only after STARTTLS, which a relay without a certificate the
+/// platform trusts cannot offer; the encrypted log-in is checked in
+/// [`crate::smtp`], against a relay whose certificate the test trusts.
 #[tokio::test]
 async fn an_email_channel_hands_the_alert_to_a_relay() {
     let harness = Harness::new().await;
@@ -658,14 +699,14 @@ async fn an_email_channel_hands_the_alert_to_a_relay() {
     let channel = harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "NOC mail", "kind": "email", "password": "hunter2",
+            json!({"name": "NOC mail", "kind": "email",
                    "email": {"host": address.ip().to_string(), "port": address.port(),
-                             "starttls": "never", "username": "noc",
+                             "starttls": "never", "username": "",
                              "from": "nocturne@example.net",
                              "to": ["noc@example.net", "oncall@example.net"]}}),
         )
         .await;
-    assert_eq!(channel["has_secret"], true);
+    assert_eq!(channel["has_secret"], false);
     assert!(channel["email"]["port"].as_u64().unwrap() > 0);
 
     let sent = harness
@@ -685,11 +726,9 @@ async fn an_email_channel_hands_the_alert_to_a_relay() {
         "{lines:?}"
     );
     assert!(
-        lines.iter().any(|line| line.starts_with("AUTH PLAIN ")),
+        !lines.iter().any(|line| line.starts_with("AUTH")),
         "{lines:?}"
     );
-    // The password is base64 inside the AUTH line and nowhere else in the clear.
-    assert!(!lines.iter().any(|line| line.contains("hunter2")));
 }
 
 // ------------------------------------------------ muting, decided when due

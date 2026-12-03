@@ -5,6 +5,11 @@
 //! written straight on tokio and tokio-rustls so that e-mail notifications
 //! need no C toolchain and no OpenSSL — the one condition the specification
 //! put on shipping them at all.
+//!
+//! It logs in only on a session that STARTTLS has encrypted. AUTH PLAIN and
+//! LOGIN send the password as base64, which is no disguise, so on a plain
+//! session they would hand it to anybody on the way; a channel that has a
+//! user name and finds no encryption stops before AUTH and sends nothing.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,12 +85,20 @@ impl Session {
     }
 
     async fn command(&mut self, line: &str, expect: u16) -> Result<String, String> {
+        let verb = line.split(' ').next().unwrap_or(line);
+        self.step(line, expect, verb).await
+    }
+
+    /// Send `line` and expect `expect`; a refusal names the step as `what`.
+    /// The steps of a log-in are named rather than quoted: their lines are
+    /// the user name and the password, and a refusal is written into the
+    /// channel's `last_error` and the event log.
+    async fn step(&mut self, line: &str, expect: u16, what: &str) -> Result<String, String> {
         self.write(&format!("{line}\r\n")).await?;
         let (code, text) = self.read_reply().await?;
         if code / 100 != expect / 100 {
-            let verb = line.split(' ').next().unwrap_or(line);
             return Err(format!(
-                "the mail server refused {verb}: {}",
+                "the mail server refused {what}: {}",
                 text.trim().replace('\n', "; ")
             ));
         }
@@ -102,12 +115,23 @@ fn header_safe(value: &str, what: &str) -> Result<String, String> {
 }
 
 pub async fn send(mail: &Mail, timeout: Duration) -> Result<(), String> {
-    tokio::time::timeout(timeout, exchange(mail))
+    send_trusting(mail, timeout, None).await
+}
+
+/// [`send`], with STARTTLS checking the server's certificate against `tls`
+/// instead of the platform's store when it is given. That is how a test's
+/// relay, whose certificate no platform knows, is checked all the same.
+pub(crate) async fn send_trusting(
+    mail: &Mail,
+    timeout: Duration,
+    tls: Option<Arc<rustls::ClientConfig>>,
+) -> Result<(), String> {
+    tokio::time::timeout(timeout, exchange(mail, tls))
         .await
         .map_err(|_| format!("the mail server {} did not answer in time", mail.host))?
 }
 
-async fn exchange(mail: &Mail) -> Result<(), String> {
+async fn exchange(mail: &Mail, tls: Option<Arc<rustls::ClientConfig>>) -> Result<(), String> {
     let from = header_safe(&mail.from, "sender address")?;
     if mail.to.is_empty() {
         return Err("the channel has nobody to send to".into());
@@ -138,27 +162,32 @@ async fn exchange(mail: &Mail) -> Result<(), String> {
         ));
     }
     let capabilities = session.command("EHLO nocturne", 250).await?;
+    let offered = capabilities.to_ascii_uppercase().contains("STARTTLS");
 
     let wants_tls = match mail.starttls.as_str() {
         "never" => false,
         "required" => true,
         // auto
-        _ => capabilities.to_ascii_uppercase().contains("STARTTLS"),
+        _ => offered,
     };
-    let capabilities = if wants_tls {
-        if !capabilities.to_ascii_uppercase().contains("STARTTLS") && mail.starttls == "required" {
+    let (capabilities, encrypted) = if wants_tls {
+        if !offered {
             return Err(format!(
                 "the mail server {host} does not offer STARTTLS, and this channel requires it"
             ));
         }
         session.command("STARTTLS", 220).await?;
-        upgrade(&mut session, &host).await?;
-        session.command("EHLO nocturne", 250).await?
+        upgrade(&mut session, &host, tls).await?;
+        (session.command("EHLO nocturne", 250).await?, true)
     } else {
-        capabilities
+        (capabilities, false)
     };
 
     if !mail.username.is_empty() {
+        if !encrypted {
+            let _ = session.command("QUIT", 221).await;
+            return Err(not_logged_in(mail, &host));
+        }
         authenticate(&mut session, mail, &capabilities).await?;
     }
 
@@ -176,16 +205,46 @@ async fn exchange(mail: &Mail) -> Result<(), String> {
     Ok(())
 }
 
-async fn upgrade(session: &mut Session, host: &str) -> Result<(), String> {
+/// Why a channel with a user name did not log in on a session that is not
+/// encrypted, in words a person can act on.
+fn not_logged_in(mail: &Mail, host: &str) -> String {
+    let why = if mail.starttls == "never" {
+        "this channel is set never to use STARTTLS".to_string()
+    } else {
+        format!("the mail server {host} does not offer STARTTLS")
+    };
+    let remedy = if mail.starttls == "never" {
+        "Set STARTTLS to `auto` or `required`"
+    } else {
+        "Have the server offer STARTTLS"
+    };
+    format!(
+        "{why}, so this channel did not log in: its user name and password would have crossed the network as text anybody on the way can read. Nothing was sent. {remedy}, or clear the user name and password if the server takes mail without a log-in"
+    )
+}
+
+/// The platform's own certificate check: what every real channel uses.
+fn platform_tls() -> Result<rustls::ClientConfig, String> {
     let provider = crate::crypto_provider();
     let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
         .map_err(|err| format!("the system certificate store could not be read: {err}"))?;
-    let config = rustls::ClientConfig::builder_with_provider(provider)
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|err| format!("TLS could not be set up: {err}"))?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
+        .with_no_client_auth())
+}
+
+async fn upgrade(
+    session: &mut Session,
+    host: &str,
+    tls: Option<Arc<rustls::ClientConfig>>,
+) -> Result<(), String> {
+    let config = match tls {
+        Some(config) => config,
+        None => Arc::new(platform_tls()?),
+    };
     let name = rustls::pki_types::ServerName::try_from(host.to_string())
         .map_err(|_| format!("`{host}` is not a name a certificate can be checked against"))?;
     // The server is forbidden from sending anything between its 220 and the
@@ -196,7 +255,7 @@ async fn upgrade(session: &mut Session, host: &str) -> Result<(), String> {
         BufReader::new(Box::new(placeholder) as Box<dyn Duplex>),
     )
     .into_inner();
-    let tls = TlsConnector::from(Arc::new(config))
+    let tls = TlsConnector::from(config)
         .connect(name, plain)
         .await
         .map_err(|err| format!("the TLS handshake with {host} failed: {err}"))?;
@@ -214,15 +273,19 @@ async fn authenticate(
     if mechanisms.contains("AUTH") && mechanisms.contains("PLAIN") {
         let secret = BASE64.encode(format!("\0{}\0{password}", mail.username));
         session
-            .command(&format!("AUTH PLAIN {secret}"), 235)
+            .step(&format!("AUTH PLAIN {secret}"), 235, "the log-in")
             .await?;
     } else if mechanisms.contains("AUTH") && mechanisms.contains("LOGIN") {
         session.command("AUTH LOGIN", 334).await?;
         session
-            .command(&BASE64.encode(mail.username.as_bytes()), 334)
+            .step(
+                &BASE64.encode(mail.username.as_bytes()),
+                334,
+                "the user name",
+            )
             .await?;
         session
-            .command(&BASE64.encode(password.as_bytes()), 235)
+            .step(&BASE64.encode(password.as_bytes()), 235, "the password")
             .await?;
     } else {
         return Err(format!(
@@ -347,18 +410,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_message_goes_through_a_relay_with_plain_authentication() {
+    async fn a_message_goes_through_a_relay_that_takes_mail_without_a_log_in() {
         let (address, handle) = relay(false).await;
         let mut mail = mail();
         mail.host = address.ip().to_string();
         mail.port = address.port();
-        mail.username = "noc".into();
-        mail.password = Some("pw".into());
         send(&mail, Duration::from_secs(5)).await.unwrap();
         let seen = handle.await.unwrap();
         assert!(seen.iter().any(|line| line == "EHLO nocturne"));
         assert!(
-            seen.iter().any(|line| line.starts_with("AUTH PLAIN ")),
+            !seen.iter().any(|line| line.starts_with("AUTH")),
             "{seen:?}"
         );
         assert!(
@@ -367,8 +428,168 @@ mod tests {
         );
         assert!(seen.contains(&"RCPT TO:<noc@example.net>".to_string()));
         assert!(seen.contains(&"Subject: CORE1 is down".to_string()));
-        // The password never appears in the clear.
-        assert!(!seen.iter().any(|line| line.contains("pw")));
+    }
+
+    /// A relay that offers STARTTLS with a certificate made on the spot, and
+    /// a client configuration that trusts it the way the platform's store
+    /// trusts a real server's. Every line it is sent is recorded, prefixed
+    /// `tls: ` once the session is encrypted. It offers `mechanisms` after
+    /// STARTTLS, and refuses the password when `refuse` says so.
+    async fn tls_relay(
+        mechanisms: &'static str,
+        refuse: bool,
+    ) -> (
+        std::net::SocketAddr,
+        tokio::task::JoinHandle<Vec<String>>,
+        Arc<rustls::ClientConfig>,
+    ) {
+        use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+        params
+            .subject_alt_names
+            .push(rcgen::SanType::IpAddress([127, 0, 0, 1].into()));
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+        let certificate = params.self_signed(&key).unwrap();
+        let server = rustls::ServerConfig::builder_with_provider(crate::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certificate.der().clone()],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+            )
+            .unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(certificate.der().clone()).unwrap();
+        let client = rustls::ClientConfig::builder_with_provider(crate::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut reader: BufReader<Box<dyn Duplex>> = BufReader::new(Box::new(tcp));
+            let mut seen = Vec::new();
+            let (mut encrypted, mut in_data) = (false, false);
+            // Where an AUTH LOGIN exchange has got to: 1 after the user
+            // name was asked for, 2 after the password was.
+            let mut login = 0;
+            let _ = reader.get_mut().write_all(b"220 relay ready\r\n").await;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                    break;
+                }
+                let line = line.trim_end_matches(['\r', '\n']).to_string();
+                seen.push(format!("{}{line}", if encrypted { "tls: " } else { "" }));
+                if in_data {
+                    if line == "." {
+                        in_data = false;
+                        let _ = reader.get_mut().write_all(b"250 queued\r\n").await;
+                    }
+                    continue;
+                }
+                let refusal = "535 5.7.8 authentication failed\r\n";
+                let reply = match (login, line.split(' ').next().unwrap_or("")) {
+                    (1, _) => {
+                        login = 2;
+                        "334 UGFzc3dvcmQ6\r\n".to_string()
+                    }
+                    (2, _) => {
+                        login = 0;
+                        (if refuse { refusal } else { "235 ok\r\n" }).to_string()
+                    }
+                    (_, "EHLO") if encrypted => format!("250-relay\r\n250 AUTH {mechanisms}\r\n"),
+                    (_, "EHLO") => "250-relay\r\n250 STARTTLS\r\n".to_string(),
+                    (_, "STARTTLS") => {
+                        let _ = reader.get_mut().write_all(b"220 go ahead\r\n").await;
+                        let (placeholder, _other) = tokio::io::duplex(1);
+                        let plain = std::mem::replace(
+                            &mut reader,
+                            BufReader::new(Box::new(placeholder) as Box<dyn Duplex>),
+                        )
+                        .into_inner();
+                        let Ok(tls) = acceptor.accept(plain).await else {
+                            break;
+                        };
+                        reader = BufReader::new(Box::new(tls) as Box<dyn Duplex>);
+                        encrypted = true;
+                        continue;
+                    }
+                    (_, "AUTH") if line == "AUTH LOGIN" => {
+                        login = 1;
+                        "334 VXNlcm5hbWU6\r\n".to_string()
+                    }
+                    (_, "AUTH") if refuse => refusal.to_string(),
+                    (_, "AUTH") => "235 ok\r\n".to_string(),
+                    (_, "DATA") => {
+                        in_data = true;
+                        "354 go ahead\r\n".to_string()
+                    }
+                    (_, "QUIT") => "221 bye\r\n".to_string(),
+                    _ => "250 ok\r\n".to_string(),
+                };
+                let _ = reader.get_mut().write_all(reply.as_bytes()).await;
+                if line == "QUIT" {
+                    break;
+                }
+            }
+            seen
+        });
+        (address, handle, Arc::new(client))
+    }
+
+    #[tokio::test]
+    async fn after_starttls_the_log_in_and_the_message_go_over_the_encrypted_session() {
+        for starttls in ["auto", "required"] {
+            let (address, handle, trust) = tls_relay("PLAIN LOGIN", false).await;
+            let mut mail = mail();
+            mail.host = address.ip().to_string();
+            mail.port = address.port();
+            mail.starttls = starttls.into();
+            mail.username = "noc".into();
+            mail.password = Some("pw-31337".into());
+            send_trusting(&mail, Duration::from_secs(5), Some(trust))
+                .await
+                .unwrap_or_else(|error| panic!("{starttls}: {error}"));
+            let seen = handle.await.unwrap();
+            assert_eq!(
+                seen[..2],
+                ["EHLO nocturne".to_string(), "STARTTLS".to_string()],
+                "{starttls}: nothing but these before the handshake: {seen:?}"
+            );
+            assert!(
+                seen.iter().any(|line| line.starts_with("tls: AUTH PLAIN ")),
+                "{starttls}: {seen:?}"
+            );
+            assert!(
+                seen.contains(&"tls: MAIL FROM:<nocturne@example.net>".to_string()),
+                "{starttls}: {seen:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_password_is_named_and_never_repeated() {
+        let (address, _handle, trust) = tls_relay("LOGIN", true).await;
+        let mut mail = mail();
+        mail.host = address.ip().to_string();
+        mail.port = address.port();
+        mail.starttls = "required".into();
+        mail.username = "noc".into();
+        mail.password = Some("pw-31337".into());
+        let error = send_trusting(&mail, Duration::from_secs(5), Some(trust))
+            .await
+            .unwrap_err();
+        assert!(error.contains("refused the password"), "{error}");
+        for secret in ["pw-31337".to_string(), BASE64.encode("pw-31337")] {
+            assert!(!error.contains(&secret), "{error}");
+        }
     }
 
     #[tokio::test]
@@ -380,6 +601,46 @@ mod tests {
         let error = send(&mail, Duration::from_secs(5)).await.unwrap_err();
         assert!(error.contains("MAIL"), "{error}");
         assert!(error.contains("no relaying"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn auto_does_not_log_in_to_a_server_that_offers_no_starttls() {
+        let (address, handle) = relay(false).await;
+        let mut mail = mail();
+        mail.host = address.ip().to_string();
+        mail.port = address.port();
+        mail.starttls = "auto".into();
+        mail.username = "noc".into();
+        mail.password = Some("pw-31337".into());
+        let error = send(&mail, Duration::from_secs(5)).await.unwrap_err();
+        assert!(error.contains("does not offer STARTTLS"), "{error}");
+        assert!(error.contains("did not log in"), "{error}");
+        let seen = handle.await.unwrap();
+        assert!(
+            !seen.iter().any(|line| line.starts_with("AUTH")),
+            "the password stayed here: {seen:?}"
+        );
+        assert!(
+            !seen.iter().any(|line| line.starts_with("MAIL")),
+            "and nothing was sent: {seen:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn never_does_not_log_in_either() {
+        let (address, handle) = relay(false).await;
+        let mut mail = mail();
+        mail.host = address.ip().to_string();
+        mail.port = address.port();
+        mail.username = "noc".into();
+        mail.password = Some("pw-31337".into());
+        let error = send(&mail, Duration::from_secs(5)).await.unwrap_err();
+        assert!(error.contains("did not log in"), "{error}");
+        let seen = handle.await.unwrap();
+        assert!(
+            !seen.iter().any(|line| line.starts_with("AUTH")),
+            "{seen:?}"
+        );
     }
 
     #[tokio::test]

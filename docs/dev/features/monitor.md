@@ -153,6 +153,17 @@ announced at all (see Notifications). `qos_interval_s` (30 s to a day) and
 `qos_max_series` (0 to 10,000; 0 is a table and no series) are the QoS
 read's cadence and its series cap (see QoS).
 
+**Reading the series never writes one.** `Store::series_id` creates the
+row it is asked about, which is right for a poll writing a sample and
+wrong for anything that only looks: a row left behind by a read reads
+afterwards as a series that exists. So a series row is created only where a
+sample is written (`poll::write_samples`), and every read — `metrics.query`
+and `query_many`, the RTT baseline of the alert rules, `alerts.rules.test`
+— finds a series with `metrics::recorded_series`, which creates nothing and
+counts a series as recorded only while it holds a point at some resolution
+(rows that earlier reads left empty are not). `metrics.series` and
+`metrics.top` list only series holding samples.
+
 ## QoS
 
 What each class of each attached policy is doing. The contract shared with
@@ -503,8 +514,8 @@ until the check's own next run, on its own schedule.
 | `monitor.interfaces` | `{device_id?, filter?, problem_only?, sort?, limit?, cursor?}` → `[IfStatus{device_id, device, name, description, admin_up, oper_up, speed_bps, in_bps, out_bps, util_pct, in_err_ps, out_err_ps, at}]` |
 | `monitor.qos` | `{device_id?, interface?, problem_only?, limit?: 200, cursor?}` → `{rows: [QosStatus], next_cursor, coverage: {devices: [{device_id, state: ok\|unsupported\|failed\|never, at?, unverified, series_capped, error?, classes, series}]}}` — the current QoS table, one row per class, by device and then in the stable class order. `interface` is matched by any spelling of the name (`Gi0/1`), and `""` asks for the classes attached to no interface. `limit` at most 5,000; `next_cursor` is `null` after the last page and is otherwise passed back as `cursor` (`invalid` for anything else); a read that lands between two pages neither repeats nor skips a class that is there before and after it. The coverage is of the device named, or of every device monitoring watches and any other it still holds a read of, and comes with every page. `not_found` for an unknown device. See QoS |
 | `monitor.ifindex` | `{device_id}` → `{at?, interfaces: [{index, name}]}` — the SNMP ifIndex of each interface the agent named, sorted by index, with when the map was last read. `at` is absent (not null) and the list empty for a device that was never read over SNMP. `not_found` for an unknown device. For the trap and flow decoders |
-| `metrics.query` | `{device_id, metric, instance?, since, until?, step_s?}` → `{points: [[t, v]..], step_s, rollup: raw|5m|1h}` (gaps are gaps) |
-| `metrics.query_many` | `{series: [{device_id, metric, instance?}], since, until?, step_s?}` |
+| `metrics.query` | `{device_id, metric, instance?, since, until?, step_s?}` → `{device_id, metric, instance, points: [[t, v]..], step_s, rollup: raw|5m|1h, recorded: bool}` (gaps are gaps). `recorded` says which of two empty answers an empty `points` is: `true` — the series is held and nothing in it falls in this window; `false` — the store holds no point of it at any resolution (the device never recorded it, or all it recorded has aged out), so nothing is known, which is not a quiet window. A read never writes: asking for a series nobody records creates no series row (Polling, *Reading the series never writes one*) |
+| `metrics.query_many` | `{series: [{device_id, metric, instance?}], since, until?, step_s?}` → `[Series]`, the `metrics.query` shape, `recorded` included, in the order asked (at most 200). A device that does not exist is a series with `recorded: false`, not an error |
 | `metrics.series` | `{device_id}` → `[{metric, instance, latest: [t, v]?}]` |
 | `metrics.top` | `{metric, limit?: 10, filter?}` → highest current values across devices/interfaces ("top talkers", "hottest", "busiest CPU") |
 | `alerts.list` | `{state?: firing|acknowledged|resolved|open, severity?, device_id?, since?, limit?, cursor?}` → `[Alert]` |
@@ -521,7 +532,7 @@ until the check's own next run, on its own schedule.
 | `checks.kinds` | → what a form can offer: each kind with its default timeout and whether it sees certificates |
 | `alerts.summary` | → `{open, by_severity, newest}` |
 | `maintenance.list` / `.save` / `.delete` | windows that mute alerts: `{id, name, scope, starts_at, ends_at, recurring?: weekly}` |
-| `notify.channels.list` / `.save` / `.delete` / `.test` | |
+| `notify.channels.list` / `.save` / `.delete` / `.test` | `.list` → `[Channel & {refused: String?}]` by name; `refused` is why nothing is sent to the channel as it is stored (the words of `nothing was sent: <why>`), or `null`. `.save {id?, name, kind, enabled?, min_severity?, email?, url?, password?, own_network?}` → `Channel`. `url` (the URL kinds) and `password` (e-mail) go to the vault and are never returned: absent leaves what is stored, `""` clears it. A refusal is `invalid` with `details.field` naming the field it is about (`name`, `kind`, `url`, `own_network`, `host`, `from`, `to`, `starttls`); nothing is written when a save is refused. `.test {id}` → `{sent: true, attempts}`, or `unavailable` saying what happened in words; when the channel as stored may not be sent to, the message starts `nothing was sent:` and says why, and no attempt is made. See Notifications, below |
 
 ```rust
 struct Alert { id, rule_id?, rule_name, device_id?, device?, instance?, severity: info|low|medium|high|critical,
@@ -742,6 +753,74 @@ in the vault (`monitor:channel:<id>:secret`), never in documents. A
 notification failure is retried with back-off (3×) and recorded, never blocks
 polling. `notify.channels.test` sends a clearly marked test message.
 
+```rust
+struct Channel { id, name, kind: webhook|slack|teams|discord|email, enabled, min_severity,
+    email?: {host, port, starttls: auto|required|never, username, from, to: [String]},
+    own_network: bool,      // the webhook's receiver is on the person's own network; false by default, always false for e-mail
+    has_secret: bool, last_sent_at?, last_error?, created_at, updated_at }
+```
+
+**Where a notification may go.** A webhook URL is usually the receiver's
+token, and an e-mail channel holds a mail account's password: both are
+secrets, and these rules keep them, and the alerts, from anybody nobody sent
+them to. They are the log forwarder's rules (`docs/dev/features/logs.md`),
+written again because a feature does not link to another.
+
+* *No proxy.* A webhook is posted straight to its receiver, whatever proxy
+  the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) or the system
+  names: a proxy is told where each request goes, the whole of an `http://`
+  URL. A channel has no proxy setting.
+* *No redirect.* A 3xx is the channel's failure, worded with its status and
+  the host it pointed to — `the channel answered HTTP 307, a redirect to
+  hooks.example.net, which is not followed` — never the address it gave,
+  which can carry a token, nor the answer's text, which usually repeats it.
+  An alert goes only to the URL that was given.
+* *`http://` only on your own network.* A URL kind's URL is `https://`, or
+  `http://` with `own_network: true` — the person's statement that the
+  receiver is on their own network, where the URL and the alert crossing it
+  as text is their call. An `http://` URL with a user name or password in it
+  is refused always. The URL has to be complete (a host, no spaces); it is
+  trimmed when saved. These are checked against the URL the channel will
+  have once saved — the one given or the one stored, read trimmed as
+  delivery reads it, since saves before this one kept a pasted newline — so
+  taking the mark away from a stored `http://` URL is refused like giving
+  one without it, and ticking it is enough to bring such a channel back
+  without typing the URL again. `own_network: true` on an e-mail channel is
+  refused.
+* *No stand-in client.* A webhook client that cannot be built is a failed
+  delivery (`the HTTP client could not be set up`), never the library's
+  default client, which would use the proxy and follow the redirects.
+* *No log-in in clear.* An e-mail channel logs in (AUTH PLAIN or LOGIN,
+  whose base64 is no disguise) only on a session STARTTLS has encrypted.
+  `starttls: auto` against a server that offers no STARTTLS sends nothing:
+  the channel did not log in, and its test says so in words. `never` with a
+  user name or a password (given or stored) is refused when the channel is
+  saved; `never` without either is a relay that takes mail without a log-in,
+  and is fine. Implicit TLS (SMTPS, port 465) is not supported.
+* *No kind change between e-mail and a webhook.* The vault holds a password
+  for one and a URL for the other, and either would be handed to a server
+  nobody gave it to. Among the URL kinds the kind can change.
+* *Errors say what happened, never the secret.* A refusal from the far end
+  is quoted (its first 200 characters: `invalid_payload`, `Unknown
+  Webhook`), unless it repeats a part of the URL that could be its token —
+  `Cannot POST /hooks/T0/B1/<token>` — and then it is not. A refused log-in
+  step is named (`the password`), never quoted.
+
+A channel stored before a rule existed and breaking it — an `http://`
+webhook nobody marked, an e-mail channel set to `never` with a user name —
+is not sent to rather than silently used. Its test answers `unavailable`
+with `nothing was sent: <why>`; each delivery records the same in
+`last_error` and writes `Nothing was sent to the notification channel
+`<name>`: <why>` to the event log. Such a refusal is not retried: it depends
+on the channel as stored, and only an edit changes it. The audit entry of
+the test says `A test message to `<name>` was not sent`. So that nobody
+learns of it from the first alert that was lost, `notify.channels.list`
+gives each channel `refused`: the same `<why>`, worked out for each answer
+from the channel as stored, or `null` — and the channel screen shows it.
+A save that succeeds drops a `last_error` that was such a refusal: it has
+just passed the rules the refusal named, and the stale words would tell the
+person to do what they have just done.
+
 Events (contract): `devices.state` (from the core), `monitor.polled
 {device_id, at, ok}`, `monitor.interfaces {device_id}` (interface table
 changed), `monitor.qos.updated {device_id}` (what `monitor.qos` answers for
@@ -835,7 +914,27 @@ directory); a counter cleared
 on the device
 (CLI text and 64-bit SNMP) as a gap; the CLI fallback keeping its counters
 while SNMP is on and failing; notification payloads per channel kind against a local
-HTTP listener, retries, secrets not in documents/events. Service checks:
+HTTP listener, retries, secrets not in documents/events; a webhook reaching its
+receiver and not a proxy the environment names (this test binary started again
+with `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` pointing at a listener that
+notes who comes), a 307 not followed and the test naming the host and not the
+address, an `http://` URL refused at save without `own_network` and with a
+user name or password always, a channel stored before that rule not sent to
+with its test, each delivery, the event log and the audit entry saying why and
+no retry, an answer that repeats the URL not quoted, no kind change between
+e-mail and a webhook, a refused save leaving the vault as it was; SMTP logging
+in only after STARTTLS (against a relay whose certificate the test makes and
+trusts), `auto` against a server without STARTTLS and `never` sending nothing
+and no AUTH, `never` with a user name or password refused at save, a refused
+password named and not quoted; a channel stored before the rule listed with
+`refused`, then brought back by ticking `own_network` alone (its URL stored
+with a pasted newline included) with the stale refusal gone from
+`last_error`; an e-mail channel stored set to `never` with a user name not
+even greeting its server; a webhook client that cannot be built not replaced
+by the library's default; a read of a series nobody records creating no
+row and answering `recorded: false`, apart from a recorded series quiet in
+the window and one held only as roll-ups; the RTT baseline rule judging a
+poll whose measurements were never stored and creating no series. Service checks:
 every state against servers the test starts on loopback on an
 OS-chosen port — a TCP listener, an HTTP server, a hand-built DNS responder,
 an SNTP responder whose clock is deliberately wrong, and TLS servers whose

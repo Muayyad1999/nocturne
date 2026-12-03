@@ -296,12 +296,32 @@ export interface Channel {
   /** Alerts below this severity are not sent to this channel. */
   min_severity: Severity;
   email: EmailSettings | null;
+  /**
+   * The person said this webhook's receiver is on their own network: the one
+   * thing that lets its URL be `http://`. `false` by default, always `false`
+   * for e-mail. A channel stored with an `http://` URL and this off is not
+   * sent to; its test says why.
+   */
+  own_network: boolean;
   has_secret: boolean;
   last_sent_at: number | null;
   /** Why the last attempt failed. Never contains the URL or the password. */
   last_error: string | null;
   created_at: number;
   updated_at: number;
+}
+
+/** A channel as `notify.channels.list` answers it. */
+export interface ChannelRow extends Channel {
+  /**
+   * Why nothing is sent to this channel as it is stored — the words its test
+   * gives after `nothing was sent:` — or `null` when nothing stops it. Only a
+   * channel saved before a rule existed can have one (an `http://` webhook not
+   * marked `own_network`, an e-mail channel set to log in without STARTTLS),
+   * since a save refuses what breaks a rule; it is worked out for each answer,
+   * so a list shows it before any alert is lost.
+   */
+  refused: string | null;
 }
 
 
@@ -844,6 +864,13 @@ export interface MetricSeries {
   /** Seconds each point covers. */
   step_s: number;
   rollup: Rollup;
+  /**
+   * Which of two empty answers an empty `points` is. `true`: the series is
+   * held, and nothing in it falls in this window. `false`: nothing of it is
+   * held at any resolution — the device never recorded it, or all of it has
+   * aged out — so nothing is known, which is not a quiet window.
+   */
+  recorded: boolean;
 }
 
 export interface SeriesSummary {
@@ -1137,10 +1164,29 @@ export interface ChannelSaveParams {
   /**
    * The webhook URL, for every kind but `email`. Stored in the vault and
    * never returned. Absent leaves what is stored; an empty string clears it.
+   * `https://`, or `http://` with `own_network`; never `http://` with a user
+   * name or password in it.
    */
   url?: string;
   /** The SMTP password, same rules. */
   password?: string;
+  /**
+   * The webhook's receiver is on your own network, which lets its URL be
+   * `http://`. Absent leaves what is stored (off for a new channel). Only
+   * `false` is accepted for e-mail, so leave it out there.
+   */
+  own_network?: boolean;
+}
+
+/** The fields of the channel form a refusal of `notify.channels.save` can be about. */
+export type ChannelField = 'name' | 'kind' | 'url' | 'own_network' | 'host' | 'from' | 'to' | 'starttls';
+
+/**
+ * `details` of an `invalid` from `notify.channels.save`: which field the
+ * refusal is about, so a form can show it beside that field.
+ */
+export interface ChannelSaveRefusal {
+  field: ChannelField;
 }
 
 export interface IdParams {
@@ -1307,11 +1353,13 @@ export interface CheckKindInfo {
  */
 /**
  * `metrics.query` — one series over a time range, gaps left as gaps.
- * `MetricQueryParams` → `MetricSeries`.
+ * `MetricQueryParams` → `MetricSeries`. A read never writes: asking for a
+ * series nobody records creates nothing, and answers `recorded: false`.
  */
 /**
  * `metrics.query_many` — several series over one range, in the order asked.
- * `MetricQueryManyParams` → `MetricSeries[]`.
+ * `MetricQueryManyParams` → `MetricSeries[]`. A device that does not exist
+ * is a series with `recorded: false`, not an error.
  */
 /**
  * `metrics.series` — which series a device has, with their newest value.
@@ -1369,10 +1417,14 @@ export interface CheckKindInfo {
  * `MaintenanceWindow`.
  */
 /** `maintenance.delete` — delete a window. `IdParams` → `Deleted`. */
-/** `notify.channels.list` — every channel, by name. No params → `Channel[]`. */
+/**
+ * `notify.channels.list` — every channel, by name, each with why nothing is
+ * sent to it as stored, if something stops it. No params → `ChannelRow[]`.
+ */
 /**
  * `notify.channels.save` — create or change a channel; the URL or password
- * goes to the vault. `ChannelSaveParams` → `Channel`.
+ * goes to the vault. `ChannelSaveParams` → `Channel`. A refusal is `invalid`
+ * with `details` a `ChannelSaveRefusal`; a refused save writes nothing.
  */
 /**
  * `notify.channels.delete` — delete a channel and its secret. `IdParams` →
@@ -1380,8 +1432,11 @@ export interface CheckKindInfo {
  */
 /**
  * `notify.channels.test` — send a clearly marked test message.
- * `IdParams` → `ChannelTestResult`; `unavailable` when it could not be
- * delivered after three attempts.
+ * `IdParams` → `ChannelTestResult`; `unavailable`, saying what happened in
+ * words, when it could not be delivered after three attempts — or at once,
+ * with a message that starts `nothing was sent:`, when the channel as stored
+ * may not be sent to (an `http://` URL not marked `own_network`, an e-mail
+ * channel that would log in without encryption).
  */
 
 // ------------------------------------------------------------------- events

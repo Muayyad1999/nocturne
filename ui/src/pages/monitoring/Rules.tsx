@@ -12,7 +12,7 @@ import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   AlertRule,
   AlertRuleSaveParams,
-  Channel,
+  ChannelRow,
   ChannelTestResult,
   Deleted,
   IdParams,
@@ -310,7 +310,7 @@ function MaintenanceWindows() {
 // ---------------------------------------------------------------- channels
 
 function Channels() {
-  const [editing, setEditing] = useState<Channel | 'new' | null>(null);
+  const [editing, setEditing] = useState<ChannelRow | 'new' | null>(null);
   const channels = useChannels();
   const remove = useRpcMutation<Deleted, IdParams>('notify.channels.delete', { invalidates: ['notify.'] });
   const test = useRpcMutation<ChannelTestResult, IdParams>('notify.channels.test', {
@@ -318,7 +318,7 @@ function Channels() {
     errorToast: 'The test message could not be delivered',
   });
 
-  const columns: TableColumn<Channel>[] = [
+  const columns: TableColumn<ChannelRow>[] = [
     {
       id: 'name',
       header: 'Channel',
@@ -329,6 +329,11 @@ function Channels() {
           <span className={styles.cellText}>{channel.name}</span>
           <Badge variant="outline">{channel.kind}</Badge>
           {!channel.enabled && <Badge tone="idle">Off</Badge>}
+          {channel.refused && (
+            <Badge tone="crit" title={`Nothing is sent to this channel: ${channel.refused}`}>
+              Sends nothing
+            </Badge>
+          )}
         </span>
       ),
     },

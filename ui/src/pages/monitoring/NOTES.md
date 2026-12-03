@@ -20,7 +20,8 @@ Charts.tsx           the metric explorer
 Rules.tsx            alert rules + maintenance windows + channels
 RuleDrawer.tsx       the rule editor, with "test against what is stored"
 MaintenanceDrawer.tsx  one window
-ChannelDrawer.tsx    one channel; its secret is write-only
+ChannelDrawer.tsx    one channel; its secret is write-only; says when nothing is sent to it (component tested)
+channelForm.ts       what the channel form sends; which field a refusal is about (unit tested)
 SecretField.tsx      "Set / Not set", Replace, Clear          (a copy, see below)
 MetricChart.tsx      TimeSeriesChart + the gap bookkeeping
 RangePicker.tsx      how far back the charts under it look

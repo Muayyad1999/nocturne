@@ -6,13 +6,20 @@
  * returned, so the field shows only whether one is set and offers Replace and
  * Clear. Leaving it alone sends nothing at all, which is what keeps a save of
  * the name from wiping the URL.
+ *
+ * The backend decides what may be saved — an `http://` URL only for a
+ * receiver marked as being on your own network, never with a user name or
+ * password in it; no log-in with STARTTLS `never` — and names the field a
+ * refusal is about. The refusal is shown beside that field (`channelForm.ts`).
  */
 
 import { Save, Send } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useRpcMutation } from '@/api/hooks';
 import type {
   Channel,
+  ChannelField,
+  ChannelRow,
   ChannelKind,
   ChannelSaveParams,
   ChannelTestResult,
@@ -20,6 +27,7 @@ import type {
   Severity,
 } from '@/api/types/monitor';
 import { Button } from '@/design/Button';
+import { Checkbox } from '@/design/Checkbox';
 import { Drawer } from '@/design/Drawer';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
@@ -27,6 +35,7 @@ import { Select } from '@/design/Select';
 import { Switch } from '@/design/Switch';
 import { TagInput } from '@/design/TagInput';
 import { formatCount } from '@/lib/format';
+import { channelSaveParams, refusalField } from './channelForm';
 import styles from './Monitoring.module.css';
 import { SecretField } from './SecretField';
 import { SEVERITIES, severityLabel } from './vocab';
@@ -49,7 +58,7 @@ const EMPTY_EMAIL: EmailSettings = {
 };
 
 export interface ChannelDrawerProps {
-  channel: Channel | null;
+  channel: ChannelRow | null;
   onClose: () => void;
 }
 
@@ -61,6 +70,8 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
   const [email, setEmail] = useState<EmailSettings>(channel?.email ?? EMPTY_EMAIL);
   /** `undefined` leaves the stored secret alone; `''` clears it. */
   const [secret, setSecret] = useState<string | undefined>(undefined);
+  const [ownNetwork, setOwnNetwork] = useState(channel?.own_network ?? false);
+  const ownNetworkHelp = useId();
 
   const save = useRpcMutation<Channel, ChannelSaveParams>('notify.channels.save', {
     invalidates: ['notify.'],
@@ -75,6 +86,15 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
   const isEmail = kind === 'email';
   const hasSecret = channel?.has_secret ?? false;
   const willHaveSecret = secret === undefined ? hasSecret : secret !== '';
+
+  // A refusal stays beside its field until the next save, or until that is
+  // changed — then it is about something that is no longer there.
+  const refused = refusalField(save.error);
+  const errorOf = (field: ChannelField) => (refused === field ? save.error?.message : undefined);
+  const edited = <T,>(set: (value: T) => void) => (value: T) => {
+    if (save.error) save.reset();
+    set(value);
+  };
 
   return (
     <Drawer
@@ -101,15 +121,16 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
             disabled={name.trim() === '' || (!isEmail && !willHaveSecret)}
             onClick={() =>
               save.mutate(
-                {
-                  ...(channel ? { id: channel.id } : {}),
-                  name: name.trim(),
+                channelSaveParams({
+                  id: channel?.id,
+                  name,
                   kind,
                   enabled,
                   min_severity: minSeverity,
-                  ...(isEmail ? { email } : {}),
-                  ...(secret === undefined ? {} : isEmail ? { password: secret } : { url: secret }),
-                },
+                  email,
+                  secret,
+                  own_network: ownNetwork,
+                }),
                 { onSuccess: onClose },
               )
             }
@@ -120,8 +141,23 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
       }
     >
       <div className={styles.form}>
-        {save.error && <p className={styles.error}>{save.error.message}</p>}
-        {test.error && <p className={styles.error}>{test.error.message}</p>}
+        {/* Before any alert is lost: a channel saved before a rule existed
+            and breaking it is not sent to, and this says what to change. */}
+        {channel?.refused && (
+          <p className={styles.error} role="status">
+            Nothing is sent to this channel as it is saved: {channel.refused}.
+          </p>
+        )}
+        {save.error && refused === null && (
+          <p className={styles.error} role="alert">
+            {save.error.message}
+          </p>
+        )}
+        {test.error && (
+          <p className={styles.error} role="alert">
+            {test.error.message}
+          </p>
+        )}
         {test.data?.sent && (
           <p className={styles.testResult} role="status">
             Test message delivered
@@ -129,12 +165,12 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
           </p>
         )}
 
-        <Field label="Name" required>
+        <Field label="Name" required error={errorOf('name')}>
           <Input
             aria-label="Name"
             placeholder="Night shift"
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => edited(setName)(event.target.value)}
           />
         </Field>
 
@@ -146,13 +182,14 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
                 ? 'Fixed once the channel exists: the vault holds either a URL or a password for it, not both.'
                 : undefined
             }
+            error={errorOf('kind')}
           >
             <Select
               aria-label="Kind"
               value={kind}
               disabled={Boolean(channel)}
               options={KINDS.map((entry) => ({ value: entry.value, label: entry.label }))}
-              onChange={(event) => setKind(event.target.value as ChannelKind)}
+              onChange={(event) => edited(setKind)(event.target.value as ChannelKind)}
             />
           </Field>
           <Field label="Only from" hint="Alerts below this severity are not sent to this channel.">
@@ -171,12 +208,12 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
         {isEmail ? (
           <>
             <div className={styles.row}>
-              <Field label="SMTP host" required>
+              <Field label="SMTP host" required error={errorOf('host')}>
                 <Input
                   aria-label="SMTP host"
                   mono
                   value={email.host}
-                  onChange={(event) => setEmail({ ...email, host: event.target.value })}
+                  onChange={(event) => edited(setEmail)({ ...email, host: event.target.value })}
                 />
               </Field>
               <Field label="Port">
@@ -187,7 +224,11 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
                   onChange={(event) => setEmail({ ...email, port: Number(event.target.value) || 587 })}
                 />
               </Field>
-              <Field label="STARTTLS">
+              <Field
+                label="STARTTLS"
+                hint="A log-in is only ever made after STARTTLS: with Never, leave the user name and password empty."
+                error={errorOf('starttls')}
+              >
                 <Select
                   aria-label="STARTTLS"
                   value={email.starttls}
@@ -196,7 +237,7 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
                     { value: 'required', label: 'Required' },
                     { value: 'never', label: 'Never' },
                   ]}
-                  onChange={(event) => setEmail({ ...email, starttls: event.target.value })}
+                  onChange={(event) => edited(setEmail)({ ...email, starttls: event.target.value })}
                 />
               </Field>
             </div>
@@ -205,23 +246,23 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
                 <Input
                   aria-label="Username"
                   value={email.username}
-                  onChange={(event) => setEmail({ ...email, username: event.target.value })}
+                  onChange={(event) => edited(setEmail)({ ...email, username: event.target.value })}
                 />
               </Field>
-              <Field label="From" required>
+              <Field label="From" required error={errorOf('from')}>
                 <Input
                   aria-label="From"
                   placeholder="nocturne@example.com"
                   value={email.from}
-                  onChange={(event) => setEmail({ ...email, from: event.target.value })}
+                  onChange={(event) => edited(setEmail)({ ...email, from: event.target.value })}
                 />
               </Field>
             </div>
-            <Field label="To" required hint="One or more addresses; press Enter after each.">
+            <Field label="To" required hint="One or more addresses; press Enter after each." error={errorOf('to')}>
               <TagInput
                 aria-label="To"
                 value={email.to}
-                onChange={(to) => setEmail({ ...email, to })}
+                onChange={(to) => edited(setEmail)({ ...email, to })}
                 placeholder="oncall@example.com"
               />
             </Field>
@@ -230,24 +271,41 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
               help="The SMTP password, kept in the vault."
               isSet={hasSecret}
               value={secret}
-              onChange={setSecret}
-              onReset={() => setSecret(undefined)}
+              onChange={edited(setSecret)}
+              onReset={() => edited(setSecret)(undefined)}
             />
           </>
         ) : (
-          <SecretField
-            label="Webhook URL"
-            help={
-              kind === 'webhook'
-                ? 'Where the JSON is posted. It is a secret: it is kept in the vault and never shown again.'
-                : 'The incoming-webhook URL. It is the secret itself: anyone holding it can post to that channel.'
-            }
-            placeholder="https://…"
-            isSet={hasSecret}
-            value={secret}
-            onChange={setSecret}
-            onReset={() => setSecret(undefined)}
-          />
+          <>
+            <SecretField
+              label="Webhook URL"
+              help={
+                kind === 'webhook'
+                  ? 'Where the JSON is posted. It is a secret: it is kept in the vault and never shown again.'
+                  : 'The incoming-webhook URL. It is the secret itself: anyone holding it can post to that channel.'
+              }
+              placeholder="https://…"
+              isSet={hasSecret}
+              value={secret}
+              onChange={edited(setSecret)}
+              onReset={() => edited(setSecret)(undefined)}
+              error={errorOf('url')}
+            />
+            <div className={styles.stackTight}>
+              <Checkbox
+                checked={ownNetwork}
+                aria-describedby={ownNetworkHelp}
+                aria-invalid={refused === 'own_network' || undefined}
+                onChange={(event) => edited(setOwnNetwork)(event.target.checked)}
+              >
+                The receiver is on my own network
+              </Checkbox>
+              <p id={ownNetworkHelp} className={refused === 'own_network' ? styles.error : styles.hint}>
+                {errorOf('own_network') ??
+                  'Only then may the URL start with http://. Over http:// the URL — which lets anyone post to the receiver — and every alert cross the network as text anybody on the way can read. A user name or password in an http:// URL is refused either way. Leave this off for Slack, Teams, Discord and anything on the internet.'}
+              </p>
+            </div>
+          </>
         )}
 
         <Switch checked={enabled} onChange={(event) => setEnabled(event.target.checked)}>

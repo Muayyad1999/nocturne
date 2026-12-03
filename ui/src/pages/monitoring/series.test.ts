@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import type { MetricSeries } from '@/api/types/monitor';
-import { alignSeries, range, RANGES } from './series';
+import { alignSeries, range, RANGES, unrecorded } from './series';
 
-function series(points: [number, number][], step_s = 10, instance = ''): MetricSeries {
-  return { device_id: 'd1', metric: 'cpu.pct', instance, points, step_s, rollup: 'raw' };
+function series(points: [number, number][], step_s = 10, instance = '', recorded = true): MetricSeries {
+  return { device_id: 'd1', metric: 'cpu.pct', instance, points, step_s, rollup: 'raw', recorded };
 }
 
 const MINUTE = 60_000;
@@ -96,6 +96,26 @@ describe('aligning metric series for a chart', () => {
 
     expect(gaps).toEqual([]);
     expect(timestamps).toEqual([0, MINUTE]);
+  });
+});
+
+describe('lines nothing is held for', () => {
+  const lines = ['CPU', 'Inlet temperature', 'Memory'];
+
+  test('only a line the backend says it holds nothing of is one, not a quiet one', () => {
+    const answers = [
+      series([[0, 12]]),
+      series([], 10, 'inlet', false),
+      // Recorded, and nothing in this window: a quiet stretch, said by the gaps.
+      series([]),
+    ];
+
+    expect(unrecorded(lines, answers)).toEqual(['Inlet temperature']);
+  });
+
+  test('a line with no answer yet is not called unrecorded: that is not known', () => {
+    expect(unrecorded(lines, [])).toEqual([]);
+    expect(unrecorded(lines, [series([], 10, '', false)])).toEqual(['CPU']);
   });
 });
 

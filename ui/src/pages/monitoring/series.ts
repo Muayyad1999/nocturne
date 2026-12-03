@@ -96,6 +96,18 @@ export function alignSeries(answers: readonly MetricSeries[]): AlignedSeries {
   return { timestamps, values, gaps, spacing };
 }
 
+/**
+ * The lines nothing is held for at all: the backend answered
+ * `recorded: false` for them. Their empty `points` is not a quiet stretch —
+ * nothing is known about them — so the chart says so apart from its gaps. A
+ * line whose answer has not come yet is not one: that is not known either
+ * way. `answers` are in the order of `lines`, which is the order
+ * `metrics.query_many` answers in.
+ */
+export function unrecorded<T>(lines: readonly T[], answers: readonly MetricSeries[]): T[] {
+  return lines.filter((_, index) => answers[index]?.recorded === false);
+}
+
 /** The time ranges the charts offer. */
 export interface Range {
   id: string;

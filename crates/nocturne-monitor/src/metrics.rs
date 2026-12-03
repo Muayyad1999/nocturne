@@ -5,6 +5,12 @@
 //! buckets that have something in them, so a period when a device was not
 //! answering comes back as missing points rather than as zeros, and a graph
 //! drawn from them shows a hole.
+//!
+//! And reads do not write. `Store::series_id` creates the series row it is
+//! asked about, which is right for the poll that writes the first sample and
+//! wrong for anything that only looks: a row left behind by a read reads
+//! afterwards as a series that exists. Reads find a series with
+//! [`recorded_series`] instead.
 
 use std::collections::BTreeMap;
 
@@ -12,7 +18,7 @@ use nocturne_app::store::Point;
 use nocturne_app::{App, AppError, AppResult, Router, inventory, util};
 
 use crate::state::MonitorState;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 /// Mirrors the store's own choice of resolution (`store.rs`): raw samples are
@@ -124,6 +130,35 @@ pub struct Series {
     pub step_s: i64,
     /// `raw`, `5m` or `1h`: which resolution the points came from.
     pub rollup: &'static str,
+    /// Whether the store holds any point of this series, at any resolution.
+    /// `false` with no `points` is "nothing is known": the device never
+    /// recorded it, or all it recorded has aged out. `true` with no `points`
+    /// is a window in which nothing was recorded.
+    pub recorded: bool,
+}
+
+/// The id of a series that holds a point at some resolution, or `None`.
+///
+/// Never creates the row, unlike `Store::series_id`. A row alone is not
+/// enough: reads before this one created rows for whatever they were asked
+/// about, and those rows hold nothing.
+pub fn recorded_series(
+    app: &App,
+    device_id: &str,
+    metric: &str,
+    instance: &str,
+) -> AppResult<Option<i64>> {
+    app.store().with(|conn| {
+        conn.query_row(
+            "SELECT s.id FROM series s
+             WHERE s.device_id = ?1 AND s.metric = ?2 AND s.instance = ?3
+               AND (EXISTS (SELECT 1 FROM samples m WHERE m.series_id = s.id)
+                    OR EXISTS (SELECT 1 FROM rollups r WHERE r.series_id = s.id))",
+            params![device_id, metric, instance],
+            |row| row.get(0),
+        )
+        .optional()
+    })
 }
 
 /// Which resolution a range will be answered from, and how wide its buckets
@@ -190,9 +225,14 @@ fn query_one(
         _ => DEFAULT_POINTS,
     };
     let (rollup, step) = resolution(since, until, max_points, app.state::<MonitorState>().now());
-    let store = app.store();
-    let series_id = store.series_id(device_id, metric, instance)?;
-    let points: Vec<Point> = store.samples_query(series_id, since, until, max_points as usize)?;
+    let series_id = recorded_series(app, device_id, metric, instance)?;
+    let points: Vec<Point> = match series_id {
+        Some(series_id) => {
+            app.store()
+                .samples_query(series_id, since, until, max_points as usize)?
+        }
+        None => Vec::new(),
+    };
     Ok(Series {
         device_id: device_id.to_string(),
         metric: metric.to_string(),
@@ -203,6 +243,7 @@ fn query_one(
             .collect(),
         step_s: step,
         rollup,
+        recorded: series_id.is_some(),
     })
 }
 

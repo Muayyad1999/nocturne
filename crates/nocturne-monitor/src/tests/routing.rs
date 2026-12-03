@@ -20,7 +20,7 @@ async fn channel(harness: &Harness, name: &str) -> (String, Listener) {
     let saved = harness
         .rpc(
             "notify.channels.save",
-            json!({"name": name, "kind": "webhook", "url": listener.url}),
+            json!({"name": name, "kind": "webhook", "url": listener.url, "own_network": true}),
         )
         .await;
     (saved["id"].as_str().expect("an id").to_string(), listener)
@@ -847,7 +847,7 @@ async fn an_alert_the_rules_raise_about_a_lab_device_is_kept_quiet_the_same_way(
         .app
         .rpc(
             "notify.channels.save",
-            json!({"name": "hook", "kind": "webhook", "url": listener.url}),
+            json!({"name": "hook", "kind": "webhook", "url": listener.url, "own_network": true}),
         )
         .await
         .unwrap();

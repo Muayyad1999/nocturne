@@ -664,7 +664,9 @@ fn rtt_median(app: &App, device_id: &str, window_s: u64, now: i64) -> AppResult<
     let window = i64::try_from(window_s)
         .unwrap_or(86_400)
         .saturating_mul(1_000);
-    let series = app.store().series_id(device_id, "icmp.rtt_ms", "")?;
+    let Some(series) = metrics::recorded_series(app, device_id, "icmp.rtt_ms", "")? else {
+        return Ok(None);
+    };
     let points = app
         .store()
         .samples_query(series, now - window, now, 1_000)?;

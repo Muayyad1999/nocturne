@@ -8,6 +8,7 @@ mod check_history;
 mod check_watching;
 mod checks;
 mod counters;
+mod delivery;
 mod health;
 mod ifindex;
 mod lifecycle;

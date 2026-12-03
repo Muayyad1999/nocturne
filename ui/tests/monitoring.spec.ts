@@ -401,7 +401,7 @@ test.describe('rules, windows and channels', () => {
     expect(console.messages, backend.log()).toEqual([]);
   });
 
-  test('a channel keeps its secret and still proves it works', async ({ page }) => {
+  test('a channel keeps its secret, takes http:// only for a receiver on your own network, and proves it works', async ({ page }) => {
     const console = watchConsole(page);
     const posts: string[] = [];
     const hook: Server = createServer((request, response) => {
@@ -428,7 +428,25 @@ test.describe('rules, windows and channels', () => {
       // Write-only: the field knows only whether a secret is set.
       await expect(drawer.getByText('Not set')).toBeVisible();
       await drawer.getByRole('button', { name: 'Set…' }).click();
-      await drawer.getByLabel('Webhook URL').fill(`http://127.0.0.1:${port}/alerts`);
+      const url = drawer.getByLabel('Webhook URL');
+      await url.fill(`http://127.0.0.1:${port}/alerts`);
+
+      // Plain http:// is refused until the receiver is said to be on this
+      // network, and the engine's refusal is shown beside the URL — in words,
+      // without the URL in them.
+      const ownNetwork = drawer.getByRole('checkbox', { name: 'The receiver is on my own network' });
+      await expect(ownNetwork).not.toBeChecked();
+      await expect(ownNetwork).toHaveAccessibleDescription(/Only then may the URL start with http:\/\//);
+      await drawer.getByRole('button', { name: 'Save' }).click();
+      await expect(url).toHaveAttribute('aria-invalid', 'true');
+      await expect(url).toHaveAccessibleDescription(/the webhook URL is http:\/\/.*own network/);
+      expect(await url.evaluate((input) => (input as HTMLInputElement).value)).toBe(`http://127.0.0.1:${port}/alerts`);
+      await expect(drawer.getByText(`127.0.0.1:${port}`)).toHaveCount(0);
+      expect(posts).toEqual([]);
+
+      // Said, the refusal goes, and the channel is kept.
+      await ownNetwork.check();
+      await expect(url).not.toHaveAttribute('aria-invalid', 'true');
       await drawer.getByRole('button', { name: 'Save' }).click();
 
       const row = page
@@ -438,11 +456,12 @@ test.describe('rules, windows and channels', () => {
       await expect(row).toContainText('Set');
 
       // Reopening it shows "Set", never the URL — the backend does not have it
-      // to give, and the page does not pretend otherwise.
+      // to give, and the page does not pretend otherwise — and the box as saved.
       await row.getByRole('cell', { name: /Test hook/ }).dblclick();
       const again = page.getByRole('dialog', { name: 'Edit Test hook' });
       await expect(again.getByText('Set', { exact: true })).toBeVisible();
       await expect(again.getByText(`127.0.0.1:${port}`)).toHaveCount(0);
+      await expect(again.getByRole('checkbox', { name: 'The receiver is on my own network' })).toBeChecked();
 
       await again.getByRole('button', { name: 'Send a test message' }).click();
       await expect(again.getByText(/Test message delivered/)).toBeVisible();

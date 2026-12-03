@@ -436,6 +436,12 @@ pub struct Channel {
     /// Alerts below this severity are not sent to this channel.
     pub min_severity: Severity,
     pub email: Option<EmailSettings>,
+    /// The person said this webhook's receiver is on their own network,
+    /// which is the one thing that lets its URL be `http://`. Off by
+    /// default, and always off for e-mail. Without it an `http://` URL is
+    /// refused when the channel is saved, and a channel stored with one
+    /// before that rule is not sent to.
+    pub own_network: bool,
     /// Whether a URL / password is stored for this channel.
     pub has_secret: bool,
     pub last_sent_at: Option<i64>,

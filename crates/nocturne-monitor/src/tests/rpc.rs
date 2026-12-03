@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::testing::{AgentData, AgentIf, Harness};
 
@@ -273,6 +273,140 @@ async fn metrics_queries_return_points_a_step_and_the_resolution_used() {
             .unwrap_err()
             .code,
         "not_found"
+    );
+}
+
+/// A read leaves the store as it found it. Asking for a series nobody records
+/// — a chart, the assistant, a person typing a name — used to create its row,
+/// and anything that later asked which series exist took that row for a
+/// measurement. And the answer says which of the two empty answers it is:
+/// nothing in this window, or nothing at all.
+#[tokio::test]
+async fn reading_a_series_nobody_records_writes_nothing_and_is_told_from_a_quiet_window() {
+    let harness = Harness::new().await;
+    let id = harness.device("SW1", "10.0.0.1", json!({})).await;
+    let store = harness.app.store();
+    let rows = || -> i64 {
+        store
+            .with(|conn| conn.query_row("SELECT COUNT(*) FROM series", [], |row| row.get(0)))
+            .unwrap()
+    };
+    let now = nocturne_app::util::now_ms();
+    // Recorded, two hours ago, and not since.
+    let cpu = store.series_id(&id, "cpu.pct", "").unwrap();
+    store
+        .samples_insert(&[(cpu, now - 2 * 3_600_000, 12.0)])
+        .unwrap();
+    // A row with nothing in it, as a read made before this one would have
+    // left behind. A row is not a measurement.
+    store.series_id(&id, "mem.pct", "").unwrap();
+    let before = rows();
+
+    let window = json!({"since": now - 3_600_000, "until": now});
+    let ask = async |metric: &str, instance: &str| {
+        let mut params = window.clone();
+        params["device_id"] = json!(id);
+        params["metric"] = json!(metric);
+        params["instance"] = json!(instance);
+        harness.rpc("metrics.query", params).await
+    };
+    let quiet = ask("cpu.pct", "").await;
+    let never = [ask("temp.c", "inlet").await, ask("mem.pct", "").await];
+    let mut params = window.clone();
+    params["series"] = json!([
+        {"device_id": id, "metric": "cpu.pct"},
+        {"device_id": id, "metric": "qos.queue_drop_ps", "instance": "Gi0/1|out|WAN/VOICE"},
+        {"device_id": "no-such-device", "metric": "cpu.pct"},
+    ]);
+    let many = harness.rpc("metrics.query_many", params).await;
+    assert_eq!(rows(), before, "a read wrote no series row");
+
+    assert_eq!(quiet["points"], json!([]));
+    assert_eq!(quiet["recorded"], true, "recorded, and quiet in this hour");
+    for answer in &never {
+        assert_eq!(answer["points"], json!([]), "{answer}");
+        assert_eq!(
+            answer["recorded"], false,
+            "nothing held at all is not a quiet hour: {answer}"
+        );
+    }
+    let recorded: Vec<&Value> = many
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|series| &series["recorded"])
+        .collect();
+    assert_eq!(recorded, [&json!(true), &json!(false), &json!(false)]);
+}
+
+/// Raw samples age out after two days and the roll-ups made from them stay
+/// for weeks. A series held only as roll-ups is recorded: a week's chart
+/// draws them, and the last hour is quiet rather than unknown.
+#[tokio::test]
+async fn a_series_held_only_as_roll_ups_is_recorded() {
+    let harness = Harness::new().await;
+    let id = harness.device("SW1", "10.0.0.1", json!({})).await;
+    let store = harness.app.store();
+    let now = nocturne_app::util::now_ms();
+    let series = store.series_id(&id, "uptime_s", "").unwrap();
+    let bucket = (now - 3 * 86_400_000) / 300_000 * 300_000;
+    store
+        .with(|conn| {
+            conn.execute(
+                "INSERT INTO rollups (series_id, res, bucket, min, max, avg, count)
+                 VALUES (?1, 300, ?2, 40.0, 42.0, 41.0, 5)",
+                rusqlite::params![series, bucket],
+            )
+        })
+        .unwrap();
+
+    let ask = async |since: i64| {
+        harness
+            .rpc(
+                "metrics.query",
+                json!({"device_id": id, "metric": "uptime_s", "since": since, "until": now}),
+            )
+            .await
+    };
+    let week = ask(now - 7 * 86_400_000).await;
+    assert_eq!(week["recorded"], true, "{week}");
+    assert_eq!(week["points"].as_array().map(Vec::len), Some(1), "{week}");
+    let hour = ask(now - 3_600_000).await;
+    assert_eq!(hour["recorded"], true, "{hour}");
+    assert_eq!(hour["points"], json!([]), "{hour}");
+}
+
+/// Judging the round-trip time against its baseline only looks at the
+/// store. A poll stores its measurements before the rules see them, so the
+/// series is there by then; this hands the rules a poll whose measurements
+/// were never stored, as any other caller of the rules could, and the rule
+/// still creates no series.
+#[tokio::test]
+async fn judging_round_trip_time_against_its_baseline_writes_no_series() {
+    let harness = Harness::new().await;
+    crate::rules::ensure_builtins(&harness.app).unwrap();
+    let id = harness.device("SW1", "10.0.0.1", json!({})).await;
+    let rows = || -> i64 {
+        harness
+            .app
+            .store()
+            .with(|conn| conn.query_row("SELECT COUNT(*) FROM series", [], |row| row.get(0)))
+            .unwrap()
+    };
+    let before = rows();
+    let poll = crate::poll::Poll {
+        device_id: id.clone(),
+        device: "SW1".into(),
+        at: nocturne_app::util::now_ms(),
+        ok: true,
+        measures: vec![crate::poll::Measure::new("icmp.rtt_ms", "", 4.2)],
+        ..Default::default()
+    };
+    crate::rules::evaluate(&harness.app, &poll).await;
+    assert_eq!(
+        rows(),
+        before,
+        "the rules read the store and wrote no series into it"
     );
 }
 

@@ -280,6 +280,20 @@ for (const theme of THEMES) {
       await shoot(page, theme, 'monitoring-channel');
       await page.keyboard.press('Escape');
 
+      // A plain http:// receiver nobody has said is on this network: the
+      // engine refuses it, and the refusal sits beside the URL, above the box
+      // that answers it.
+      await page.getByRole('button', { name: 'New channel' }).click();
+      const fresh = page.getByRole('dialog', { name: 'New notification channel' });
+      await fresh.getByRole('textbox', { name: 'Name', exact: true }).fill('Lab receiver');
+      await fresh.getByRole('combobox', { name: 'Kind' }).selectOption('webhook');
+      await fresh.getByRole('button', { name: 'Set…' }).click();
+      await fresh.getByLabel('Webhook URL').fill('http://192.0.2.10/hooks/lab');
+      await fresh.getByRole('button', { name: 'Save' }).click();
+      await fresh.getByText(/the webhook URL is http:\/\//).waitFor();
+      await shoot(page, theme, 'monitoring-channel-refused');
+      await page.keyboard.press('Escape');
+
       // A maintenance window.
       await page.getByRole('cell', { name: /Saturday patching/ }).dblclick();
       await page.getByRole('dialog').waitFor();

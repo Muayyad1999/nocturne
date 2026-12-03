@@ -109,7 +109,7 @@ async fn a_configuration_change_made_inside_a_window_is_announced_after_it_to_th
     let changes_id = harness
         .rpc(
             "notify.channels.save",
-            json!({"name": "changes", "kind": "webhook", "url": changes.url}),
+            json!({"name": "changes", "kind": "webhook", "url": changes.url, "own_network": true}),
         )
         .await["id"]
         .clone();
@@ -239,7 +239,7 @@ async fn a_notice_owed_when_the_application_is_closed_is_paid_once_by_the_next_o
         let app = start(evening);
         app.rpc(
             "notify.channels.save",
-            json!({"name": "hook", "kind": "webhook", "url": listener.url}),
+            json!({"name": "hook", "kind": "webhook", "url": listener.url, "own_network": true}),
         )
         .await
         .unwrap();

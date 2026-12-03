@@ -33,11 +33,13 @@ export interface SecretFieldProps {
   /** Go back to leaving the stored secret untouched. */
   onReset: () => void;
   placeholder?: string;
+  /** Why the backend refused what this field holds; shown in place of the help. */
+  error?: string;
 }
 
 type Mode = 'stored' | 'editing' | 'clearing';
 
-export function SecretField({ label, help, isSet, value, onChange, onReset, placeholder }: SecretFieldProps) {
+export function SecretField({ label, help, isSet, value, onChange, onReset, placeholder, error }: SecretFieldProps) {
   const [mode, setMode] = useState<Mode>('stored');
   const [visible, setVisible] = useState(false);
 
@@ -49,7 +51,7 @@ export function SecretField({ label, help, isSet, value, onChange, onReset, plac
 
   if (mode === 'clearing' && value === '') {
     return (
-      <Field label={label} hint={help}>
+      <Field label={label} hint={help} error={error}>
         <div className={styles.secret}>
           <span className={styles.clearing}>Will be removed when you save.</span>
           <Button size="sm" icon={Undo2} onClick={keep}>
@@ -62,7 +64,7 @@ export function SecretField({ label, help, isSet, value, onChange, onReset, plac
 
   if (mode !== 'editing') {
     return (
-      <Field label={label} hint={help}>
+      <Field label={label} hint={help} error={error}>
         <div className={styles.secret}>
           <span className={styles.cell}>
             <StatusDot tone={isSet ? 'ok' : 'idle'} label={isSet ? 'Set' : 'Not set'} />
@@ -93,6 +95,7 @@ export function SecretField({ label, help, isSet, value, onChange, onReset, plac
     <Field
       label={label}
       hint={isSet ? `${help ? `${help} ` : ''}The stored value is replaced when you save.` : help}
+      error={error}
     >
       <div className={styles.secretEdit}>
         <Input

@@ -12,7 +12,7 @@ import type { DeviceRow } from '@/api/types/core';
 import type {
   Alert,
   AlertSummary,
-  Channel,
+  ChannelRow,
   JobStarted,
   MaintenanceWindow,
   MonitorStatus,
@@ -64,7 +64,7 @@ export function useMaintenance() {
 }
 
 export function useChannels() {
-  return useRpc<Channel[]>('notify.channels.list', undefined, {
+  return useRpc<ChannelRow[]>('notify.channels.list', undefined, {
     invalidateOn: ['monitor.status_changed'],
   });
 }

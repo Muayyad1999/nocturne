@@ -6,13 +6,23 @@
 //! name and, for e-mail, the server and addresses; nothing else. Errors are
 //! written so that they never carry the URL either, so a failed delivery in
 //! the event log cannot leak it.
+//!
+//! Nor does the URL go anywhere but to its receiver. A webhook is posted
+//! with no proxy and follows no redirect; an `http://` URL is only used for
+//! a receiver the person marked as being on their own network
+//! (`Channel::own_network`), and never with a user name or password in it;
+//! an e-mail channel logs in only on a session STARTTLS has encrypted
+//! ([`crate::smtp`]). What breaks these rules is refused when the channel is
+//! saved, and a channel stored before a rule existed is not sent to: its
+//! test and each delivery say why ([`Undelivered::Refused`]).
 
+use std::fmt;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use nocturne_app::store::LogEntry;
 use nocturne_app::{App, AppError, AppResult, Router, util};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::db::{channel_secret_id, collections::CHANNELS};
@@ -25,6 +35,19 @@ const ATTEMPTS: u32 = 3;
 const BACKOFF: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(5)];
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 const SMTP_TIMEOUT: Duration = Duration::from_secs(30);
+/// How much of a refusal's answer is read. Only the first 200 characters are
+/// ever quoted; the rest is read so that a part of the URL further on can be
+/// noticed (`quotable`), and no further, whatever the receiver sends.
+const ANSWER_LIMIT: usize = 16 * 1024;
+
+/// Why a webhook URL may not be used. None of these repeats any part of it.
+const NOT_HTTP: &str =
+    "a webhook URL has to start with https:// (or http:// for a receiver on your own network)";
+const INCOMPLETE: &str = "the webhook URL is not a complete URL (https://host[:port]/path)";
+const CREDENTIALS_IN_CLEAR: &str = "the webhook URL is http:// and holds a user name or password, which would cross the network as text anybody on the way can read: use https://";
+const URL_IN_CLEAR: &str = "the webhook URL is http://, so the URL — for most receivers the secret that lets anyone post to them — and every alert would cross the network as text anybody on the way can read: use https://, or mark the receiver as being on your own network";
+/// Why an e-mail channel may not log in as it is set.
+const LOGIN_IN_CLEAR: &str = "with STARTTLS set to `never` an e-mail channel cannot log in: its user name and password would cross the network as text anybody on the way can read. Set STARTTLS to `auto` or `required`, or clear the user name and password if the server takes mail without a log-in";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -176,16 +199,40 @@ pub fn email_body(alert: &Alert, stage: Stage) -> String {
 
 // ----------------------------------------------------------------- delivery
 
-fn http() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        let _ = crate::crypto_provider();
-        reqwest::Client::builder()
-            .timeout(HTTP_TIMEOUT)
-            .user_agent(concat!("nocturne/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .unwrap_or_default()
-    })
+/// The client every webhook is posted with, or `None` if it could not be
+/// built.
+fn http() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            let _ = crate::crypto_provider();
+            webhook_client(reqwest::Client::builder())
+        })
+        .as_ref()
+}
+
+/// The webhook client `builder` makes, or `None` if it cannot make one.
+/// Never the library's default client instead: that one has both of the
+/// things this one leaves out, so a delivery would go out through a proxy
+/// and follow redirects for want of a client.
+pub(crate) fn webhook_client(builder: reqwest::ClientBuilder) -> Option<reqwest::Client> {
+    builder
+        .timeout(HTTP_TIMEOUT)
+        // Straight to the receiver. The HTTP client is built for this
+        // workspace to follow the proxy the environment or the system names
+        // (`HTTPS_PROXY` and the like), and a proxy is told where each
+        // request goes: the host of an https:// URL, the whole of an http://
+        // one, token and all. Nobody configured a proxy for a channel, so it
+        // gets none.
+        .no_proxy()
+        // An alert goes to the URL that was given and nowhere a reply points
+        // instead: a redirect would send it to another host, and a 307 or 308
+        // would send the body along. A redirect is the channel's failure
+        // (`redirected`).
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("nocturne/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .ok()
 }
 
 /// The secret of a channel: its URL, or its SMTP password.
@@ -196,22 +243,103 @@ fn secret(app: &App, channel: &Channel) -> AppResult<Option<String>> {
         .map(|secret| secret.to_string()))
 }
 
+/// The URL a webhook may be posted to, or why it may not: the rules that
+/// keep the URL and the alert where they were meant to go. Checked when the
+/// channel is saved and again before every delivery, so that a channel
+/// stored before a rule existed sends nothing either. The same rules as the
+/// log forwarder's, written again because a feature does not link to
+/// another.
+fn usable_url(url: &str, own_network: bool) -> Result<reqwest::Url, &'static str> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(NOT_HTTP);
+    }
+    let parsed = reqwest::Url::parse(url)
+        .ok()
+        .filter(|parsed| parsed.host_str().is_some_and(|host| !host.is_empty()));
+    let Some(parsed) = parsed else {
+        return Err(INCOMPLETE);
+    };
+    if parsed.scheme() == "http" {
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(CREDENTIALS_IN_CLEAR);
+        }
+        if !own_network {
+            return Err(URL_IN_CLEAR);
+        }
+    }
+    Ok(parsed)
+}
+
+/// Whether an e-mail channel set like this would log in on a session that is
+/// not encrypted. With `auto` that depends on the server, and the SMTP
+/// client refuses it there; with `never` it is certain.
+fn logs_in_in_clear(settings: &EmailSettings, has_password: bool) -> bool {
+    settings.starttls == "never" && (!settings.username.trim().is_empty() || has_password)
+}
+
+/// Why nothing is sent to `channel` as it is stored, or `None`: the checks
+/// `deliver` makes before it sends, made without sending. Only a channel
+/// stored before a rule existed can fail them — a save refuses what would —
+/// and after an upgrade nothing else shows it until an alert is lost.
+fn refusal(app: &App, channel: &Channel) -> AppResult<Option<&'static str>> {
+    Ok(match channel.kind {
+        // A password stored without a user name is never sent, so only the
+        // user name decides whether this would log in.
+        ChannelKind::Email => channel
+            .email
+            .as_ref()
+            .filter(|settings| logs_in_in_clear(settings, false))
+            .map(|_| LOGIN_IN_CLEAR),
+        _ => secret(app, channel)?
+            .filter(|url| !url.trim().is_empty())
+            .and_then(|url| usable_url(url.trim(), channel.own_network).err()),
+    })
+}
+
+/// How a refusal starts, wherever it is written.
+const NOTHING_SENT: &str = "nothing was sent: ";
+
+/// Why a notification did not go out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undelivered {
+    /// Nothing was sent: sending would have put the channel's secret, or the
+    /// alert, where nobody meant them to go. It depends on the channel as
+    /// stored and on nothing else, so it is not tried again; an edit of the
+    /// channel is what changes it.
+    Refused(String),
+    /// The channel was tried and the attempt failed.
+    Failed(String),
+}
+
+impl fmt::Display for Undelivered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Undelivered::Refused(why) => write!(f, "{NOTHING_SENT}{why}"),
+            Undelivered::Failed(error) => f.write_str(error),
+        }
+    }
+}
+
 /// One attempt. The error never contains the URL.
 pub async fn deliver(
     app: &App,
     channel: &Channel,
     alert: &Alert,
     stage: Stage,
-) -> Result<(), String> {
+) -> Result<(), Undelivered> {
     let secret = secret(app, channel)
-        .map_err(|err| err.message)?
+        .map_err(|err| Undelivered::Failed(err.message))?
         .filter(|secret| !secret.is_empty());
     match channel.kind {
         ChannelKind::Email => {
-            let settings = channel
-                .email
-                .clone()
-                .ok_or("this e-mail channel has no server set")?;
+            let settings = channel.email.clone().ok_or_else(|| {
+                Undelivered::Failed("this e-mail channel has no server set".into())
+            })?;
+            // A password stored without a user name is never sent, so only
+            // the user name decides whether this would log in.
+            if logs_in_in_clear(&settings, false) {
+                return Err(Undelivered::Refused(LOGIN_IN_CLEAR.into()));
+            }
             let mail = crate::smtp::Mail {
                 host: settings.host,
                 port: if settings.port == 0 {
@@ -231,38 +359,105 @@ pub async fn deliver(
                 subject: headline(alert, stage),
                 body: email_body(alert, stage),
             };
-            crate::smtp::send(&mail, SMTP_TIMEOUT).await
+            crate::smtp::send(&mail, SMTP_TIMEOUT)
+                .await
+                .map_err(Undelivered::Failed)
         }
         kind => {
-            let url = secret.ok_or("this channel has no URL set")?;
-            let response = http()
-                .post(&url)
+            let url =
+                secret.ok_or_else(|| Undelivered::Failed("this channel has no URL set".into()))?;
+            // Trimmed: a URL saved before saves trimmed it may end in a
+            // space or a newline, which the URL parser has always ignored.
+            let url = usable_url(url.trim(), channel.own_network)
+                .map_err(|why| Undelivered::Refused(why.into()))?;
+            let client = http()
+                .ok_or_else(|| Undelivered::Failed("the HTTP client could not be set up".into()))?;
+            let response = client
+                .post(url.clone())
                 .json(&body(kind, alert, stage))
                 .send()
                 .await
-                .map_err(|err| describe(&err))?;
+                .map_err(|err| Undelivered::Failed(describe(&err)))?;
             let status = response.status();
             if status.is_success() {
                 return Ok(());
             }
-            let detail = response
-                .text()
-                .await
-                .unwrap_or_default()
-                .chars()
-                .take(200)
-                .collect::<String>();
-            Err(format!(
+            if status.is_redirection() {
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok());
+                return Err(Undelivered::Failed(redirected(status, location, &url)));
+            }
+            let answer = answer_of(response).await;
+            Err(Undelivered::Failed(format!(
                 "the channel answered HTTP {}{}",
                 status.as_u16(),
-                if detail.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", detail.trim())
-                }
-            ))
+                quotable(&answer, &url)
+                    .map(|text| format!(": {text}"))
+                    .unwrap_or_default()
+            )))
         }
     }
+}
+
+/// A redirect, in words: its status and the host it points to. Not the
+/// address itself, which can carry a token of its own, and not the answer's
+/// text, which usually repeats the address.
+fn redirected(status: reqwest::StatusCode, location: Option<&str>, from: &reqwest::Url) -> String {
+    let host = location
+        .and_then(|location| from.join(location).ok())
+        .and_then(|target| {
+            target
+                .host_str()
+                .map(|host| host.chars().take(255).collect::<String>())
+        });
+    format!(
+        "the channel answered HTTP {}, a redirect{}, which is not followed: an alert goes only to the URL that was given",
+        status.as_u16(),
+        host.map(|host| format!(" to {host}")).unwrap_or_default()
+    )
+}
+
+/// The start of a refusal's answer, read no further than `ANSWER_LIMIT`.
+async fn answer_of(mut response: reqwest::Response) -> String {
+    let mut answer = Vec::new();
+    while answer.len() < ANSWER_LIMIT {
+        match response.chunk().await {
+            Ok(Some(chunk)) => answer.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+/// What of a refusal's answer is quoted in the error: its start, which is
+/// usually what says what is wrong (`invalid_payload`, `Unknown Webhook`) —
+/// unless the answer repeats any part of the URL that could be its secret.
+/// A receiver that answers "Cannot POST /hooks/T0/B1/<token>" would put the
+/// token into `last_error`, the event log and the screen.
+fn quotable(answer: &str, url: &reqwest::Url) -> Option<String> {
+    let text: String = answer.trim().chars().take(200).collect();
+    if text.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = url
+        .path_segments()
+        .into_iter()
+        .flatten()
+        .map(str::to_string)
+        .collect();
+    parts.extend(url.query_pairs().map(|(_, value)| value.into_owned()));
+    parts.extend(url.query().map(str::to_string));
+    parts.push(url.username().to_string());
+    parts.extend(url.password().map(str::to_string));
+    // Shorter than this is a word of a path (`api`, `hooks`), not a token,
+    // and would hide answers for nothing.
+    parts.retain(|part| part.chars().count() >= 6);
+    if parts.iter().any(|part| answer.contains(part.as_str())) {
+        return Some("(its answer repeated part of the URL, so it is not shown)".into());
+    }
+    Some(text)
 }
 
 /// Reqwest's own message carries the URL, so the failure is described from
@@ -272,8 +467,6 @@ fn describe(error: &reqwest::Error) -> String {
         "the channel did not answer in time".into()
     } else if error.is_connect() {
         "the channel could not be reached".into()
-    } else if error.is_redirect() {
-        "the channel redirected too many times".into()
     } else if error.is_body() || error.is_decode() {
         "the channel's answer could not be read".into()
     } else {
@@ -281,21 +474,23 @@ fn describe(error: &reqwest::Error) -> String {
     }
 }
 
-/// Deliver with back-off. Returns the last error if every attempt failed.
+/// Deliver with back-off. Returns the last error if every attempt failed,
+/// and a refusal at once: trying again would find the same.
 pub async fn deliver_with_retries(
     app: &App,
     channel: &Channel,
     alert: &Alert,
     stage: Stage,
-) -> Result<u32, String> {
-    let mut last = String::new();
+) -> Result<u32, Undelivered> {
+    let mut last = Undelivered::Failed(String::new());
     for attempt in 0..ATTEMPTS {
         if attempt > 0 {
             tokio::time::sleep(BACKOFF[(attempt as usize - 1).min(BACKOFF.len() - 1)]).await;
         }
         match deliver(app, channel, alert, stage).await {
             Ok(()) => return Ok(attempt + 1),
-            Err(error) => last = error,
+            Err(refused @ Undelivered::Refused(_)) => return Err(refused),
+            Err(failed) => last = failed,
         }
     }
     Err(last)
@@ -377,7 +572,13 @@ pub fn send(app: &App, alert: &Alert, stage: Stage, audience: &Audience) {
     }
 }
 
-fn record(app: &App, channel: &Channel, alert: &Alert, stage: Stage, outcome: Result<u32, String>) {
+fn record(
+    app: &App,
+    channel: &Channel,
+    alert: &Alert,
+    stage: Stage,
+    outcome: Result<u32, Undelivered>,
+) {
     let now = app.state::<MonitorState>().now();
     let mut stored: Channel = match app.store().get(CHANNELS, &channel.id) {
         Ok(Some(stored)) => stored,
@@ -389,8 +590,8 @@ fn record(app: &App, channel: &Channel, alert: &Alert, stage: Stage, outcome: Re
             stored.last_error = None;
             tracing::debug!(channel = %stored.name, attempts, "notification sent");
         }
-        Err(error) => {
-            stored.last_error = Some(error.clone());
+        Err(undelivered) => {
+            stored.last_error = Some(undelivered.to_string());
             let _ = app.store().log_append(&LogEntry {
                 id: 0,
                 ts: now,
@@ -398,10 +599,16 @@ fn record(app: &App, channel: &Channel, alert: &Alert, stage: Stage, outcome: Re
                 device_id: alert.device_id.clone(),
                 severity: Some(4),
                 source: "monitor".into(),
-                message: format!(
-                    "The notification channel `{}` could not be reached after {ATTEMPTS} attempts: {error}",
-                    stored.name
-                ),
+                message: match undelivered {
+                    Undelivered::Refused(why) => format!(
+                        "Nothing was sent to the notification channel `{}`: {why}",
+                        stored.name
+                    ),
+                    Undelivered::Failed(error) => format!(
+                        "The notification channel `{}` could not be reached after {ATTEMPTS} attempts: {error}",
+                        stored.name
+                    ),
+                },
                 body: Some(json!({
                     "channel_id": stored.id,
                     "kind": stored.kind,
@@ -433,6 +640,10 @@ pub struct SaveParams {
     pub url: Option<String>,
     /// The SMTP password, same rules.
     pub password: Option<String>,
+    /// The webhook's receiver is on the person's own network, which lets its
+    /// URL be `http://`. Absent leaves what is stored (off for a new
+    /// channel); only `false` is accepted for e-mail.
+    pub own_network: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -440,39 +651,54 @@ pub struct IdParams {
     pub id: String,
 }
 
+/// A channel as `notify.channels.list` answers it.
+#[derive(Debug, Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    channel: Channel,
+    /// Why nothing is sent to this channel as it is stored — the words its
+    /// test gives after `nothing was sent:` — or `None`. Worked out for each
+    /// answer, never stored.
+    refused: Option<&'static str>,
+}
+
+/// A refusal of `notify.channels.save`, with the field of the form it is
+/// about in `details.field`, so a form can show it beside that field.
+fn refused(field: &'static str, message: impl Into<String>) -> AppError {
+    AppError::invalid(message).with_details(json!({"field": field}))
+}
+
 fn validate(params: &SaveParams) -> AppResult<()> {
     if params.name.trim().is_empty() {
-        return Err(AppError::invalid("give the notification channel a name"));
-    }
-    if let Some(url) = &params.url
-        && !url.is_empty()
-        && !(url.starts_with("https://") || url.starts_with("http://"))
-    {
-        return Err(AppError::invalid(
-            "a webhook URL has to start with https:// (or http:// on your own network)",
-        ));
+        return Err(refused("name", "give the notification channel a name"));
     }
     if params.kind == ChannelKind::Email {
         let email = params
             .email
             .as_ref()
-            .ok_or_else(|| AppError::invalid("an e-mail channel needs a server and addresses"))?;
+            .ok_or_else(|| refused("host", "an e-mail channel needs a server and addresses"))?;
         if email.host.trim().is_empty() {
-            return Err(AppError::invalid("give the e-mail channel an SMTP server"));
+            return Err(refused("host", "give the e-mail channel an SMTP server"));
         }
         if email.from.trim().is_empty() {
-            return Err(AppError::invalid(
-                "give the e-mail channel a sender address",
-            ));
+            return Err(refused("from", "give the e-mail channel a sender address"));
         }
         if email.to.iter().all(|address| address.trim().is_empty()) {
-            return Err(AppError::invalid(
+            return Err(refused(
+                "to",
                 "give the e-mail channel at least one recipient",
             ));
         }
         if !["", "auto", "required", "never"].contains(&email.starttls.as_str()) {
-            return Err(AppError::invalid(
+            return Err(refused(
+                "starttls",
                 "STARTTLS is `auto`, `required` or `never`",
+            ));
+        }
+        if params.own_network == Some(true) {
+            return Err(refused(
+                "own_network",
+                "`own_network` is about a webhook's receiver: an e-mail channel is kept safe by STARTTLS instead",
             ));
         }
     }
@@ -488,29 +714,68 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
         }
         _ => None,
     };
+    if let Some(existing) = &existing
+        && existing.kind.is_webhook() != params.kind.is_webhook()
+    {
+        return Err(refused(
+            "kind",
+            "a channel cannot change between e-mail and a webhook: the vault holds a password for one and a URL for the other, and either would be handed to a server nobody gave it to. Make a new channel instead",
+        ));
+    }
     let id = existing
         .as_ref()
         .map(|channel| channel.id.clone())
         .unwrap_or_else(util::new_id);
+    let own_network = params.kind.is_webhook()
+        && params
+            .own_network
+            .or(existing.as_ref().map(|channel| channel.own_network))
+            .unwrap_or(false);
 
-    // The secret goes straight into the vault and never into the document.
-    let incoming = if params.kind == ChannelKind::Email {
+    // Everything is checked against the secret the channel will have once
+    // saved — the one given, or the one stored — before anything is
+    // written: a refused save leaves the vault as it was.
+    let key = channel_secret_id(&id);
+    let given = if params.kind == ChannelKind::Email {
         params.password.clone()
     } else {
-        params.url.clone()
+        params.url.as_deref().map(|url| url.trim().to_string())
     };
-    if let Some(secret) = incoming {
-        if secret.is_empty() {
-            app.vault().delete(&channel_secret_id(&id))?;
-        } else {
-            app.vault().put(&channel_secret_id(&id), &secret)?;
+    let stored = app.vault().get(&key)?;
+    let secret: Option<&str> = match given.as_deref() {
+        Some("") => None,
+        Some(given) => Some(given),
+        None => stored.as_ref().map(|stored| stored.as_str()),
+    };
+    if params.kind.is_webhook() {
+        // Trimmed as delivery trims it: a URL stored by a save from before
+        // saves trimmed may end in a newline. Refused for that, every edit of
+        // such a channel would fail over a URL the form does not show — the
+        // tick that lets an `http://` one send again included.
+        let Some(url) = secret.map(str::trim) else {
+            return Err(refused(
+                "url",
+                "a webhook channel needs the URL it posts to",
+            ));
+        };
+        // A space inside is a typing mistake the URL parser would quietly
+        // encode; found here rather than as a receiver that never answers.
+        if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(refused("url", INCOMPLETE));
         }
+        usable_url(url, own_network).map_err(|why| refused("url", why))?;
+    } else if let Some(email) = &params.email
+        && logs_in_in_clear(email, secret.is_some())
+    {
+        return Err(refused("starttls", LOGIN_IN_CLEAR));
     }
-    let has_secret = app.vault().get(&channel_secret_id(&id))?.is_some();
-    if params.kind.is_webhook() && !has_secret {
-        return Err(AppError::invalid(
-            "a webhook channel needs the URL it posts to",
-        ));
+    let has_secret = secret.is_some();
+
+    // The secret goes straight into the vault and never into the document.
+    match given.as_deref() {
+        Some("") => app.vault().delete(&key)?,
+        Some(given) => app.vault().put(&key, given)?,
+        None => {}
     }
 
     let channel = Channel {
@@ -528,11 +793,16 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
         email: params
             .email
             .or_else(|| existing.as_ref().and_then(|channel| channel.email.clone())),
+        own_network,
         has_secret,
         last_sent_at: existing.as_ref().and_then(|channel| channel.last_sent_at),
+        // A refusal recorded before is about the channel as it was, and this
+        // save has just passed the rules it named. Kept, it would go on
+        // telling the person to do what they have just done.
         last_error: existing
             .as_ref()
-            .and_then(|channel| channel.last_error.clone()),
+            .and_then(|channel| channel.last_error.clone())
+            .filter(|error| !error.starts_with(NOTHING_SENT)),
         created_at: existing
             .as_ref()
             .map(|channel| channel.created_at)
@@ -544,7 +814,7 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
         "notify.channel.save",
         None,
         format!("Saved the notification channel `{}`", channel.name),
-        json!({"id": channel.id, "kind": channel.kind}),
+        json!({"id": channel.id, "kind": channel.kind, "own_network": channel.own_network}),
     );
     app.publish(
         "monitor.status_changed",
@@ -576,7 +846,15 @@ pub fn register(router: &mut Router) {
         |app: App, _: nocturne_app::NoParams| async move {
             let mut channels: Vec<Channel> = app.store().list(CHANNELS)?;
             channels.sort_by_key(|channel| channel.name.to_lowercase());
-            Ok(channels)
+            channels
+                .into_iter()
+                .map(|channel| {
+                    Ok(Listed {
+                        refused: refusal(&app, &channel)?,
+                        channel,
+                    })
+                })
+                .collect::<AppResult<Vec<_>>>()
         },
     );
     router.add(
@@ -610,15 +888,20 @@ pub fn register(router: &mut Router) {
             let alert = test_alert(now);
             let outcome = deliver_with_retries(&app, &channel, &alert, Stage::Firing).await;
             record(&app, &channel, &alert, Stage::Firing, outcome.clone());
+            let refused = matches!(outcome, Err(Undelivered::Refused(_)));
             app.audit(
                 "notify.channel.test",
                 None,
-                format!("Sent a test message to `{}`", channel.name),
-                json!({"id": channel.id, "ok": outcome.is_ok()}),
+                if refused {
+                    format!("A test message to `{}` was not sent", channel.name)
+                } else {
+                    format!("Sent a test message to `{}`", channel.name)
+                },
+                json!({"id": channel.id, "ok": outcome.is_ok(), "refused": refused}),
             );
             match outcome {
                 Ok(attempts) => Ok(json!({"sent": true, "attempts": attempts})),
-                Err(error) => Err(AppError::unavailable(error)),
+                Err(undelivered) => Err(AppError::unavailable(undelivered.to_string())),
             }
         },
     );
