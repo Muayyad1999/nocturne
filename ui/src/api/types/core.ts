@@ -271,6 +271,23 @@ export interface ConnectionInfo {
   kind?: TransportKind | null;
   /** `10.0.0.1:22`, `COM3`, `lab:R1`. */
   peer: string;
+  /**
+   * Nocturne's own end of the TCP connection it opened to the device
+   * (`192.0.2.10:51234`, `[2001:db8::10]:51234`): the address the device sees
+   * the session come from, unless something on the way translates it.
+   * `null` where no socket of Nocturne's reaches the device (through a jump
+   * host, over a serial line, in a local shell, in a simulated session whose
+   * lab does not name its addresses) and where the operating system would
+   * not say; absent from an answer of a build that predates it. Both mean
+   * "not known".
+   */
+  local_addr?: string | null;
+  /**
+   * The device's end of that same connection, in the same form: the address
+   * `peer` was resolved to and reached (`peer` stays what was asked for, so a
+   * host name stays a name). `null` or absent in the same cases as `local_addr`.
+   */
+  peer_addr?: string | null;
   /** The SSH identification string, then the pre-authentication banner. */
   server_banner?: string | null;
   kex?: string | null;

@@ -56,6 +56,14 @@ mod unix {
     }
 
     #[tokio::test]
+    async fn a_local_shell_has_no_socket_ends_to_name() {
+        let mut conn = run(&sh("exit 0")).await;
+        assert_eq!(conn.info().local_addr, None);
+        assert_eq!(conn.info().peer_addr, None);
+        conn.until_closed().await;
+    }
+
+    #[tokio::test]
     async fn echo_runs_directly() {
         let params = LocalParams {
             program: Some("echo".to_owned()),

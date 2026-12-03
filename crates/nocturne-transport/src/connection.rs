@@ -72,8 +72,24 @@ pub enum TransportKind {
 #[serde(default)]
 pub struct ConnectionInfo {
     pub kind: Option<TransportKind>,
-    /// `"10.0.0.1:22"`, `"COM3"`, `"lab:R1"`.
+    /// `"10.0.0.1:22"`, `"COM3"`, `"lab:R1"`: what was asked for, as it was
+    /// given (a host name stays a name).
     pub peer: String,
+    /// Nocturne's own end of the TCP connection to the device, as the
+    /// operating system reports it (`"192.0.2.10:51234"`,
+    /// `"[2001:db8::10]:51234"`): the address the device sees the session
+    /// come from, unless something on the way translates it. This crate sets
+    /// it only for a socket it opened to the device itself (SSH or Telnet
+    /// with no jump host). `None` through a jump host, whose own socket is
+    /// the one the device sees; for serial and local sessions; and when the
+    /// operating system would not say. A session made with
+    /// [`Connection::pair`] carries whatever its maker put here (the
+    /// transport fills neither field for a simulated session).
+    pub local_addr: Option<String>,
+    /// The device's end of that same socket, in the same form: the address
+    /// `peer` was resolved to and reached. `None` in the same cases as
+    /// `local_addr`.
+    pub peer_addr: Option<String>,
     /// For SSH: the server identification string, followed — after a newline —
     /// by the pre-authentication banner when the server sent one.
     pub server_banner: Option<String>,
@@ -605,6 +621,39 @@ mod tests {
         let json = serde_json::to_value(&info).unwrap();
         assert_eq!(json["kind"], "telnet");
         assert_eq!(json["via"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn an_info_stored_before_the_socket_addresses_existed_reads_them_as_not_known() {
+        // Written by a build that had neither field.
+        let stored: ConnectionInfo = serde_json::from_str(
+            r#"{"kind":"ssh","peer":"router.example.net:22","legacy_crypto":false,"via":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(stored.local_addr, None);
+        assert_eq!(stored.peer_addr, None);
+
+        // The names are the contract: the core and the interface read them.
+        let info = ConnectionInfo {
+            local_addr: Some("192.0.2.10:51234".into()),
+            peer_addr: Some("[2001:db8::1]:22".into()),
+            ..stored
+        };
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["local_addr"], "192.0.2.10:51234");
+        assert_eq!(json["peer_addr"], "[2001:db8::1]:22");
+        let read: ConnectionInfo = serde_json::from_value(json).unwrap();
+        assert_eq!(read.local_addr.as_deref(), Some("192.0.2.10:51234"));
+        assert_eq!(read.peer_addr.as_deref(), Some("[2001:db8::1]:22"));
+    }
+
+    #[test]
+    fn a_socket_end_that_is_not_known_is_written_as_null() {
+        // A key that is missing means the answer came from a build before
+        // the fields existed; `null` is this build saying it does not know.
+        let json = serde_json::to_value(ConnectionInfo::default()).unwrap();
+        assert_eq!(json.get("local_addr"), Some(&serde_json::Value::Null));
+        assert_eq!(json.get("peer_addr"), Some(&serde_json::Value::Null));
     }
 
     #[test]

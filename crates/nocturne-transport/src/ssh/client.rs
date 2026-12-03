@@ -24,7 +24,7 @@ use crate::connection::{
 };
 use crate::drain;
 use crate::error::TransportError;
-use crate::net::host_port;
+use crate::net::{SocketEnds, host_port};
 use crate::pump::{Outcome, ReadEnd, WriteEnd, drive};
 use crate::relay::Relay;
 
@@ -329,11 +329,16 @@ pub(crate) struct Established {
     pub session: Arc<SessionInner>,
     /// Logging in needed a SHA-1 signature (`ssh-rsa`, `ssh-dss`).
     pub legacy_signature: bool,
+    /// The ends of our own socket to the server; neither is known when the
+    /// session runs over a tunnel or some other stream.
+    pub socket: SocketEnds,
 }
 
-/// Runs the SSH handshake and authentication over a connected byte stream.
+/// Runs the SSH handshake and authentication over a connected byte stream,
+/// whose ends `socket` names where it is our own socket.
 pub(crate) async fn establish<S>(
     stream: S,
+    socket: SocketEnds,
     endpoint: &Endpoint<'_>,
     policy: CryptoPolicy,
     options: &ConnectOptions,
@@ -370,6 +375,7 @@ where
         Ok(report) => Ok(Established {
             session: Arc::new(session),
             legacy_signature: report.legacy_signature,
+            socket,
         }),
         Err(error) => {
             session.disconnect().await;
@@ -514,6 +520,8 @@ impl SshSession {
             ConnectionInfo {
                 kind: Some(TransportKind::Ssh),
                 peer: host_port(&params.host, params.port),
+                local_addr: established.socket.local,
+                peer_addr: established.socket.peer,
                 server_banner: server_banner(state.server_id.as_deref(), state.banner.as_deref()),
                 legacy_crypto: negotiated.uses_legacy() || established.legacy_signature,
                 mac: negotiated.mac(),
@@ -552,8 +560,15 @@ impl SshSession {
             username: &params.username,
             auth: &params.auth,
         };
-        let established =
-            establish(stream, &endpoint, CryptoPolicy::Modern, &options, None).await?;
+        let established = establish(
+            stream,
+            SocketEnds::default(),
+            &endpoint,
+            CryptoPolicy::Modern,
+            &options,
+            None,
+        )
+        .await?;
         Ok(Self::over(established, Vec::new(), params, options.timeout))
     }
 

@@ -1,8 +1,8 @@
 //! A scripted lab device and helpers shared by the in-process tests.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -22,11 +22,22 @@ pub(crate) struct Lab {
     pub active: Arc<AtomicUsize>,
     /// Refuse every session.
     pub closed_for_business: bool,
+    /// The client address the server gave each session, refused ones
+    /// included, in order.
+    pub clients_seen: Mutex<Vec<SocketAddr>>,
 }
 
 impl Lab {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// Where the server saw each session come from, in order.
+    pub fn clients(&self) -> Vec<SocketAddr> {
+        self.clients_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Waits until no device session is left running.
@@ -46,11 +57,15 @@ impl Lab {
 impl SessionHandler for Lab {
     async fn open(
         &self,
-        _peer: SocketAddr,
+        peer: SocketAddr,
         user: Option<&str>,
         cols: u16,
         rows: u16,
     ) -> Option<Connection> {
+        self.clients_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(peer);
         if self.closed_for_business {
             return None;
         }

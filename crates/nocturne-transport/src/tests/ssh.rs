@@ -852,6 +852,108 @@ async fn a_peer_that_is_not_ssh_is_a_protocol_error() {
     assert_eq!(error.code(), "protocol", "{error}");
 }
 
+// ------------------------------------------- where the session comes from
+
+/// The one address the device saw a session come from.
+fn the_client(lab: &Lab) -> SocketAddr {
+    match lab.clients()[..] {
+        [client] => client,
+        ref clients => panic!("expected one session, the device saw {clients:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_session_names_the_address_the_device_sees_it_come_from() {
+    let (server, lab) = server(&[("admin", "secret")]).await;
+    let mut conn = login(&params(&server, "admin", password("secret"))).await;
+    conn.until(b"lab> ").await;
+
+    let info = conn.info();
+    assert_eq!(info.local_addr, Some(the_client(&lab).to_string()));
+    assert_eq!(info.peer_addr, Some(server.local_addr().to_string()));
+    conn.close().await;
+    lab.wait_idle().await;
+}
+
+#[tokio::test]
+async fn an_ipv6_session_names_both_ends_in_brackets() {
+    let Ok(probe) = TcpListener::bind("[::1]:0").await else {
+        eprintln!("skipping: no IPv6 on this machine");
+        return;
+    };
+    drop(probe);
+    let config = SshServerConfig {
+        bind: SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0)),
+        ..config(&[])
+    };
+    let (server, lab) = server_with(config, SshServerOptions::default()).await;
+    let port = server.local_addr().port();
+    let mut conn = guest(&server).await;
+    conn.until(b"lab> ").await;
+
+    // The form `peer` gives an IPv6 literal.
+    let info = conn.info();
+    assert_eq!(info.peer, format!("[::1]:{port}"));
+    assert_eq!(info.peer_addr.as_deref(), Some(info.peer.as_str()));
+    // Written out by hand rather than by `SocketAddr`'s own formatting,
+    // which would add a zone if the operating system reported one.
+    let client = the_client(&lab);
+    assert_eq!(
+        info.local_addr,
+        Some(format!("[{}]:{}", client.ip(), client.port()))
+    );
+    assert!(client.is_ipv6(), "{client}");
+    conn.close().await;
+    lab.wait_idle().await;
+}
+
+#[tokio::test]
+async fn through_a_jump_host_neither_end_is_named() {
+    let (bastion, _) = server_with(config(&[("jumper", "hop")]), jump_host()).await;
+    let (target, lab) = server(&[("admin", "secret")]).await;
+    let params = SshParams {
+        jump: vec![hop(&bastion, "jumper", password("hop"))],
+        ..params(&target, "admin", password("secret"))
+    };
+    let mut conn = login(&params).await;
+    conn.until(b"lab> ").await;
+
+    // The target saw the session come from the jump host's own socket, of
+    // which nothing on this side knows either end. Ours reaches only the
+    // jump host, and is not what the target sees.
+    let info = conn.info();
+    assert_eq!(info.via, [bastion.local_addr().to_string()]);
+    assert_eq!(info.local_addr, None);
+    assert_eq!(info.peer_addr, None);
+    conn.close().await;
+    lab.wait_idle().await;
+}
+
+#[tokio::test]
+async fn a_retry_with_the_legacy_set_names_the_socket_it_opened() {
+    // The modern attempt is turned away at the key exchange, before the
+    // device opens a session for it; `Auto` connects again, and only that
+    // second socket is one the device saw.
+    let (server, lab) = server_with(
+        config(&[("admin", "secret")]),
+        restricted(&Only::Kex(kex::DH_G14_SHA1)),
+    )
+    .await;
+    let params = SshParams {
+        legacy: LegacyCrypto::Auto,
+        ..params(&server, "admin", password("secret"))
+    };
+    let mut conn = login(&params).await;
+    conn.until(b"lab> ").await;
+
+    let info = conn.info();
+    assert!(info.legacy_crypto, "only the retry can have got in");
+    assert_eq!(info.local_addr, Some(the_client(&lab).to_string()));
+    assert_eq!(info.peer_addr, Some(server.local_addr().to_string()));
+    conn.close().await;
+    lab.wait_idle().await;
+}
+
 // -------------------------------------------------------------- jump hosts
 
 fn jump_host() -> SshServerOptions {

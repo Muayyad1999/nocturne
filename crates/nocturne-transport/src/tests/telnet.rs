@@ -84,6 +84,40 @@ async fn session_round_trip() {
 }
 
 #[tokio::test]
+async fn a_session_names_the_address_the_device_sees_it_come_from() {
+    let (server, lab) = server().await;
+    let mut conn = connect(&params(server.local_addr())).await;
+    conn.until(b"lab> ").await;
+
+    let clients = lab.clients();
+    assert_eq!(clients.len(), 1, "{clients:?}");
+    assert_eq!(conn.info().local_addr, Some(clients[0].to_string()));
+    assert_eq!(conn.info().peer_addr, Some(server.local_addr().to_string()));
+    conn.close().await;
+    lab.wait_idle().await;
+}
+
+#[tokio::test]
+async fn a_host_name_stays_a_name_beside_the_address_that_answered() {
+    // Listening on IPv4 only, where `localhost` often means `::1` first.
+    let (server, lab) = server().await;
+    let port = server.local_addr().port();
+    let params = TelnetParams {
+        host: "localhost".to_owned(),
+        port,
+        ..TelnetParams::default()
+    };
+    let mut conn = connect(&params).await;
+    conn.until(b"lab> ").await;
+
+    assert_eq!(conn.info().peer, format!("localhost:{port}"));
+    assert_eq!(conn.info().peer_addr, Some(server.local_addr().to_string()));
+    assert_eq!(conn.info().local_addr, Some(lab.clients()[0].to_string()));
+    conn.close().await;
+    lab.wait_idle().await;
+}
+
+#[tokio::test]
 async fn local_close_has_no_reason_and_ends_the_remote_session() {
     let (server, lab) = server().await;
     let (writer, reader) = connect(&params(server.local_addr())).await.inner.split();

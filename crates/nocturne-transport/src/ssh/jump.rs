@@ -11,7 +11,7 @@ use super::algorithms::CryptoPolicy;
 use super::client::{ConnectOptions, Endpoint, Established, SessionInner, establish, release};
 use super::{LegacyCrypto, MAX_JUMP_HOSTS, SshParams};
 use crate::error::TransportError;
-use crate::net::{self, host_port};
+use crate::net::{self, SocketEnds, host_port};
 
 /// Connects to the target of `params` through its jump hosts.
 ///
@@ -98,12 +98,17 @@ async fn attempt(
             let tunnel = hop
                 .open_tunnel(endpoint.host, endpoint.port, options.timeout)
                 .await?;
-            establish(tunnel, endpoint, policy, options, Some(hop)).await
+            // The socket that reaches this endpoint is the jump host's, and
+            // so is the address the endpoint sees the session come from:
+            // nothing of ours can name it.
+            let socket = SocketEnds::default();
+            establish(tunnel, socket, endpoint, policy, options, Some(hop)).await
         }
         None => {
             let stream = net::connect(endpoint.host, endpoint.port, options.timeout).await?;
+            let socket = SocketEnds::of(&stream);
             let (stream, kill_switch) = with_kill_switch(stream)?;
-            let result = establish(stream, endpoint, policy, options, None).await;
+            let result = establish(stream, socket, endpoint, policy, options, None).await;
             if result.is_err() {
                 // A handshake that was given up on leaves russh's session task
                 // waiting on the socket; closing it lets the task end.

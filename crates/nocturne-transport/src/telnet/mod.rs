@@ -70,9 +70,12 @@ impl Default for TelnetParams {
 pub async fn connect_telnet(params: &TelnetParams) -> Result<Connection, TransportError> {
     let timeout = Duration::from_millis(params.connect_timeout_ms.max(1));
     let stream = net::connect(&params.host, params.port, timeout).await?;
+    let ends = net::SocketEnds::of(&stream);
     let info = ConnectionInfo {
         kind: Some(TransportKind::Telnet),
         peer: net::host_port(&params.host, params.port),
+        local_addr: ends.local,
+        peer_addr: ends.peer,
         ..ConnectionInfo::default()
     };
     let (connection, backend) = Connection::pair(info, Connection::DEFAULT_BUFFER);

@@ -23,9 +23,12 @@ pub enum Output { Data(Bytes), Closed { reason: Option<String> } }
 pub enum TransportKind { Ssh, Telnet, Serial, Local, Sim }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]                           // a field missing from stored JSON reads as its default
 pub struct ConnectionInfo {
     pub kind: Option<TransportKind>,
-    pub peer: String,                       // "10.0.0.1:22", "COM3", "lab:R1"
+    pub peer: String,                       // "10.0.0.1:22", "COM3", "lab:R1": as asked for (a name stays a name)
+    pub local_addr: Option<String>,         // Nocturne's end of its own socket to the device: "192.0.2.10:51234"
+    pub peer_addr: Option<String>,          // the device's end of it, what `peer` reached: "[2001:db8::1]:22"
     pub server_banner: Option<String>,      // SSH identification string / pre-auth banner
     pub kex: Option<String>, pub cipher: Option<String>, pub mac: Option<String>,
     pub host_key_algorithm: Option<String>,
@@ -259,6 +262,45 @@ bytes pumped both ways until either side closes. `serve_telnet` negotiates
 `WILL ECHO` + `WILL SGA` (character mode) and pumps. Both must handle many
 concurrent sessions.
 
+**Where a session comes from (`local_addr`, `peer_addr`).** Where this crate
+opens a TCP socket to the device itself (SSH and Telnet with no jump host),
+`ConnectionInfo` names both ends of that socket as the operating system
+reports them once it is connected, before any protocol runs over it.
+`local_addr` is Nocturne's end: the address the device sees the session come
+from, unless something on the way translates it, which nothing on this side
+can see. `peer_addr` is the device's end: the address `peer` was resolved to
+and reached. A name may resolve to several addresses; `peer_addr` is the one
+that answered, and `peer` stays what was asked for, as given. With
+`LegacyCrypto::Auto` the retry opens a socket of its own, and its ends are
+the ones reported.
+
+Both are `ip:port` in the form `peer` gives an address (`192.0.2.10:51234`,
+`[2001:db8::10]:51234`), written as the address travels in packets: an IPv6
+zone (`%eth0`, `%3`) numbers an interface of this host and never reaches the
+device, so it is left out, and an IPv4 address that an IPv6 socket carries
+(`::ffff:192.0.2.1`) is written as the IPv4 address it is on the wire.
+
+Both are `None`:
+
+* through a jump host. The socket that reaches the device is the last jump
+  host's, the device sees the session come from that host, and nothing on
+  Nocturne's side can name either end of it. Nocturne's own socket to the
+  first hop is not recorded in their place: it is not what the device sees,
+  and a reader would take it for that. `via` says the session went through
+  jump hosts, and the reach walk (`spec-radio.md`, step 1 of "The walk") uses
+  neither field then;
+* for serial and local sessions, which have no socket;
+* for an end the operating system will not name (the call fails, as it does
+  on a socket already reset): never a stand-in, which would be read as the
+  address the device sees.
+
+A session made with `Connection::pair` carries whatever its maker puts in the
+two fields. The transport fills neither for a simulated session (`sim`); the
+lab and the core's fakes name the simulated addresses themselves
+(`spec-radio.md`: "In-band management", D3b). Because `ConnectionInfo` is
+`#[serde(default)]`, JSON stored before the fields existed reads both as
+`None`, "not known"; a `None` is written as `null`.
+
 ## Validation you must do
 
 1. In-process tests (run anywhere): client ↔ `serve_ssh` round trips (password
@@ -271,7 +313,16 @@ concurrent sessions.
    that holds a couple of kilobytes (the operating system's socket buffers
    must not be what makes it work) — our client with our server, and each of
    them with a plain russh peer that stops reading while it writes, so that
-   each end is shown to keep reading on its own.
+   each end is shown to keep reading on its own. Where a session comes from:
+   for SSH and Telnet, `local_addr` is the client address `serve_ssh` /
+   `serve_telnet` handed its session handler and `peer_addr` the address the
+   server listens on; a host name stays the name in `peer` while `peer_addr`
+   is the address that answered; over IPv6 both are bracketed (skipped where
+   the machine has no IPv6); a `LegacyCrypto::Auto` retry names its own
+   socket, the one the server's handler saw; through a jump host, for serial
+   and for a local shell both are `None`; a reset socket's peer is `None`, not
+   a stand-in; JSON without the fields reads them as `None`, and a `None` is
+   written as `null`.
 2. **Interoperability with real daemons on this machine** (skip, don't fail,
    when they are missing): start a private OpenSSH `sshd` on a high port
    (`/usr/sbin/sshd -D -e -f <temp config> -p <port>`, own host keys, a

@@ -23,6 +23,37 @@ pub(crate) fn host_port(host: &str, port: u16) -> String {
     }
 }
 
+/// Both ends of a TCP connection Nocturne opened, for
+/// [`ConnectionInfo::local_addr`](crate::ConnectionInfo::local_addr) and
+/// [`ConnectionInfo::peer_addr`](crate::ConnectionInfo::peer_addr).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SocketEnds {
+    pub local: Option<String>,
+    pub peer: Option<String>,
+}
+
+impl SocketEnds {
+    /// An end the operating system will not name stays `None`: whatever
+    /// stood in for it would be taken for the address a device sees the
+    /// session come from.
+    pub(crate) fn of(stream: &TcpStream) -> Self {
+        Self {
+            local: stream.local_addr().ok().map(on_the_wire),
+            peer: stream.peer_addr().ok().map(on_the_wire),
+        }
+    }
+}
+
+/// `ip:port` as the address travels in packets, bracketed for IPv6 like
+/// [`host_port`]. The zone of a link-local IPv6 address is left out: it
+/// numbers an interface of this host, the device never sees it, and a
+/// reader comparing addresses would trip over it. An IPv4 address that an
+/// IPv6 socket carries (`::ffff:192.0.2.1`) is written as the IPv4 address
+/// it is on the wire.
+pub(crate) fn on_the_wire(address: SocketAddr) -> String {
+    SocketAddr::new(address.ip().to_canonical(), address.port()).to_string()
+}
+
 /// Resolves `host` and connects to the first address that answers, within
 /// `timeout` overall.
 pub(crate) async fn connect(
@@ -122,6 +153,89 @@ mod tests {
         assert_eq!(host_port("router.lab", 2222), "router.lab:2222");
         assert_eq!(host_port("fe80::1", 22), "[fe80::1]:22");
         assert_eq!(host_port("[::1]", 22), "[::1]:22");
+    }
+
+    #[test]
+    fn an_address_is_written_as_it_travels() {
+        use std::net::SocketAddrV6;
+
+        let v4: SocketAddr = "192.0.2.10:51234".parse().unwrap();
+        assert_eq!(on_the_wire(v4), "192.0.2.10:51234");
+
+        // Bracketed exactly as `peer` writes an IPv6 literal.
+        let v6 = SocketAddr::V6(SocketAddrV6::new(
+            "2001:db8::10".parse().unwrap(),
+            51234,
+            0,
+            0,
+        ));
+        assert_eq!(on_the_wire(v6), "[2001:db8::10]:51234");
+        assert_eq!(on_the_wire(v6), host_port("2001:db8::10", 51234));
+        // A reader gets the address back with `SocketAddr`'s own parser.
+        for written in [v4, v6] {
+            assert_eq!(on_the_wire(written).parse::<SocketAddr>().unwrap(), written);
+        }
+
+        // The zone (interface 3 of this host) and the flow label are not
+        // part of the address the device sees.
+        let link_local = SocketAddr::V6(SocketAddrV6::new(
+            "fe80::1:2".parse().unwrap(),
+            22,
+            0x12345,
+            3,
+        ));
+        assert_eq!(link_local.to_string(), "[fe80::1:2%3]:22");
+        assert_eq!(on_the_wire(link_local), "[fe80::1:2]:22");
+
+        // An IPv4 address carried by an IPv6 socket is IPv4 on the wire.
+        let mapped = SocketAddr::V6(SocketAddrV6::new(
+            "::ffff:192.0.2.1".parse().unwrap(),
+            22,
+            0,
+            0,
+        ));
+        assert_eq!(on_the_wire(mapped), "192.0.2.1:22");
+    }
+
+    #[tokio::test]
+    async fn both_ends_of_a_socket_are_the_ones_its_far_end_sees_reversed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stream = connect("127.0.0.1", port, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let (accepted, client) = listener.accept().await.unwrap();
+        let ends = SocketEnds::of(&stream);
+        assert_eq!(ends.local, Some(client.to_string()));
+        assert_eq!(ends.peer, Some(accepted.local_addr().unwrap().to_string()));
+    }
+
+    /// Linux, where what a reset socket answers is known: it no longer has
+    /// a peer to name.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_end_the_operating_system_will_not_name_is_not_known() {
+        use tokio::io::AsyncReadExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut stream = connect("127.0.0.1", port, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let (accepted, _) = listener.accept().await.unwrap();
+        // A zero linger turns the close into a reset.
+        socket2::SockRef::from(&accepted)
+            .set_linger(Some(Duration::ZERO))
+            .unwrap();
+        drop(accepted);
+        let mut byte = [0u8; 1];
+        let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut byte))
+            .await
+            .expect("the reset should arrive");
+        assert!(read.is_err(), "{read:?}");
+        assert!(stream.peer_addr().is_err());
+
+        assert_eq!(SocketEnds::of(&stream).peer, None);
     }
 
     #[tokio::test]

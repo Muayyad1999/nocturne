@@ -91,6 +91,17 @@ async fn data_flows_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_serial_line_has_no_socket_ends_to_name() {
+    let (_device, path) = cable();
+    let Some(conn) = open(&path).await else {
+        return;
+    };
+    assert_eq!(conn.info().local_addr, None);
+    assert_eq!(conn.info().peer_addr, None);
+    conn.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn break_holds_the_line_for_a_quarter_second() {
     let (device, path) = cable();
     let Some(conn) = open(&path).await else {

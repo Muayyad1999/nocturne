@@ -119,7 +119,9 @@ env/cwd, exit status, close kills child. Serial: pty pair (unix).
   (Never → NoCommonAlgorithm). Time-based rekey disabled when the legacy set is in use.
 - Auth: probe with `none` first to learn server methods; Password → `password` method if offered, else
   keyboard-interactive; kbd-int answers every prompt, stops answering when the same prompt repeats.
-- Do not add fields to contract structs (ConnectionInfo, Backend, params) — others may build them literally.
+- Contract structs (ConnectionInfo, Backend, params) are built literally elsewhere: a new field is added only with
+  `#[serde(default)]` and every literal in the workspace updated in the same change, as `local_addr` and
+  `peer_addr` were (radio delivery D1, docs/dev/spec-transport.md).
 - `ConnectionWriter::close(&self)` returns `()` like `Connection::close`.
 
 ## Research findings (russh 0.65.1, read from ~/.cargo/registry/src/*/russh-0.65.1)

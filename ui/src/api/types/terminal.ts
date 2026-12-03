@@ -9,6 +9,8 @@
  * Specification: `docs/dev/features/terminal.md`.
  */
 
+import type { ConnectionInfo } from './core';
+
 // ---------------------------------------------------------------- sessions
 
 /** How a session reaches the far end. */
@@ -16,24 +18,12 @@ export type TransportKind = 'ssh' | 'telnet' | 'serial' | 'local' | 'sim';
 
 export type SessionState = 'connecting' | 'open' | 'closed';
 
-/** What the transport negotiated, as the transport crate reports it. */
-export interface ConnectionInfo {
-  kind?: TransportKind | null;
-  /** `10.0.0.1:22`, `COM3`, `lab:R1`. */
-  peer: string;
-  /** SSH identification string / pre-authentication banner. */
-  server_banner?: string | null;
-  kex?: string | null;
-  cipher?: string | null;
-  mac?: string | null;
-  host_key_algorithm?: string | null;
-  /** `SHA256:…` */
-  host_key_fingerprint?: string | null;
-  /** Negotiated only thanks to the legacy algorithm set. */
-  legacy_crypto: boolean;
-  /** Jump hosts traversed. */
-  via: string[];
-}
+/**
+ * What the transport negotiated, as the transport crate reports it. Declared
+ * once, in `core.ts`, because `devices.test` answers with the same struct and
+ * two copies drift apart.
+ */
+export type { ConnectionInfo };
 
 /** A terminal session as the UI sees it. */
 export interface SessionInfo {
