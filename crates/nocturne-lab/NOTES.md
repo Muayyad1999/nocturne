@@ -22,6 +22,7 @@ CARGO_TARGET_DIR=/home/user/.cache/nocturne-target/features cargo fmt -p nocturn
 | `devices.rs` | the `nocturne_sim_host` profile and inventory sync |
 | `expose.rs` | `labs.expose`/`exposed`/`unexpose` over the transport's SSH and Telnet servers |
 | `twin.rs` | `labs.twin`: a lab from collected data and backups, with the fidelity accounting |
+| `redact.rs` | hiding secrets in every configuration text that leaves a lab |
 | `api.rs` | every `labs.*` method |
 
 ## Decisions
@@ -35,6 +36,19 @@ CARGO_TARGET_DIR=/home/user/.cache/nocturne-target/features cargo fmt -p nocturn
   A device's lines go over in calls of at most `INGEST_LINES_PER_CALL` (the pipeline
   refuses more than 10,000 in one call whole); the unit tests beside `deliver_syslog`
   in `runtime.rs` cover the flood and the line of a node that has no device.
+* **Configuration text leaves a lab redacted** (`redact.rs`; spec: *Secrets*). The
+  simulator holds a twin's real configurations whole and knows nothing of secrets, so
+  `labs.node.config`, `labs.node.config_set`'s answer, `labs.export` and a twin's
+  refused lines are redacted here: the engine's rules (`nocturne-ai`, an engine, not
+  the config feature) plus the `config.secrets` patterns of `cisco_ios` and of
+  `LabRecord.source_profiles`, the twin's source device types (a duplicate copies
+  them). The config feature's construction, `realign` included, is written again from
+  the engine, because features do not link. A refused line is looked up in its whole
+  configuration redacted, not redacted alone (a key's body line is only base64), and
+  the device's answer is swapped in one pass so a placeholder is never searched again.
+  `redact: false` writes `labs.view_unredacted`; the detections feature counts
+  `config.view_unredacted` and `terminal.view_unredacted` only. Consoles are never
+  rewritten: they are the device, and every reader of a device reads through them.
 * **A flow's `dscp` needs no code here.** `labs.flow.*`, import and export pass
   `nocturne_netsim::FlowSpec` through as it is; the field is `Option<u8>` and is not
   serialised when unset, so old lab documents round-trip byte for byte.

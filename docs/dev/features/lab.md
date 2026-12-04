@@ -117,7 +117,7 @@ clock; this crate gives it a life: real-time ticking, consoles as
 | `labs.update` | `{id, name?, description?, notes?}` |
 | `labs.delete` / `labs.duplicate {id, name}` | |
 | `labs.import` | `{name?, spec: LabSpec | text (JSON or YAML)}` → `LabView`; validation errors name the node/link |
-| `labs.export` | `{id, format: json|yaml}` → `{text}` (a `LabSpec`, shareable) |
+| `labs.export` | `{id, format: json|yaml, redact?: true}` → `{text, redacted}` (a `LabSpec`, shareable; every node's `startup_config` redacted unless `redact: false`, which is audited — see *Secrets*) |
 | `labs.start` / `labs.stop` / `labs.speed {id, speed}` / `labs.reset {id}` (reboot every node from its startup-config) | `labs.start` and `labs.reset` → `LabView`; `labs.stop` → `{id, running, unsaved_nodes}`; `labs.speed` → `{id, speed}`. While a reset runs, see *While a lab is being reset* above |
 | `labs.catalog` | → `[ModelInfo]` |
 | `labs.examples` | → `[{id, name, description, nodes, teaches}]` |
@@ -125,7 +125,7 @@ clock; this crate gives it a life: real-time ticking, consoles as
 | `labs.node.update` | `{lab_id, node, name?, x?, y?, powered?, host?: HostConfig}` |
 | `labs.node.move` | `{lab_id, positions: {node: {x, y}}}` (drag; debounced autosave, no event storm) |
 | `labs.node.remove` | `{lab_id, node}` |
-| `labs.node.config` | `{lab_id, node, kind: running|startup}` → `{text}`; `labs.node.config_set {.., startup: text}` (replaces the startup-config and reboots the node) |
+| `labs.node.config` | `{lab_id, node, kind: running|startup, redact?: true}` → `{text, redacted}`; `labs.node.config_set {.., startup: text, redact?: true}` → `{text, accepted, rejected: [{line, error}], redacted}` (replaces the startup-config and reboots the node). Both redacted unless `redact: false`, which is audited — see *Secrets* |
 | `labs.node.tables` | `{lab_id, node}` → `NodeTables`; `labs.node.metrics` → `NodeMetrics` |
 | `labs.link.add` | `{lab_id, a: {node, interface?}, b: {node, interface?}, cable?}` → `LinkView` — a missing interface picks the first free one that suits the cable; refusals explain (no free port, same node, interface busy) |
 | `labs.link.remove` | `{lab_id, link}` |
@@ -141,7 +141,7 @@ clock; this crate gives it a life: real-time ticking, consoles as
 | `design.generate` | `Requirements` → `Design` (see `spec-design.md`; pure, nothing is created) |
 | `design.create_lab` | `{requirements | design, name?}` → `LabView` — creates the lab, starts it, runs `labs.connectivity`, and returns the validation result with it |
 | `design.export` | `{requirements, format: markdown|configs}` → the whole design as one document (what to change before deploying, sites, addressing, links, bill of materials, tests, every configuration, and why it is built this way), or `{configs: {device: config}, without_a_configuration: [...]}`. Takes the **requirements**, not a `Design`: generating is pure, so the design is reproduced rather than carried back and forth — a `Design` holds every configuration line of every device, which is exactly why `design.generate` does not return its lab. The `configs` form names the nodes that have no command line (hosts) instead of leaving them out. |
-| `labs.twin` | `{device_ids, name?}` → `{job_id}` — build a lab from real devices: nodes from collected facts/interfaces, links from collected neighbours, each node's startup-config from its latest backup **as far as the simulator accepts it**; the result reports, per node, lines accepted / rejected (with the rejected lines), so the user knows exactly how faithful the twin is. Never claims fidelity it does not have; refuses (with the reason) devices with no collected data or backup. |
+| `labs.twin` | `{device_ids, name?}` → `{job_id}` — build a lab from real devices: nodes from collected facts/interfaces, links from collected neighbours, each node's startup-config from its latest backup **as far as the simulator accepts it**; the result reports, per node, lines accepted / rejected (with the rejected lines, their secrets always redacted — see *Secrets*), so the user knows exactly how faithful the twin is. Never claims fidelity it does not have; refuses (with the reason) devices with no collected data or backup. |
 
 Events (contract): `labs.changed {lab_id, reason: created|updated|deleted|
 started|stopped|topology|node|config}`, `labs.tick {lab_id, sim_time,
@@ -151,6 +151,62 @@ next_seq}` (capture on; batched ≤ 10 per second; each event once, across
 the sequence-number wrap too; `next_seq` is the last event's `seq`, what
 `labs.packets` takes as `after_seq` to carry on from the batch),
 `labs.trace_done {lab_id, trace_id, ok, summary}`.
+
+## Secrets
+
+A twin's nodes boot from real devices' backups as they are: rehearsing a
+change needs the real lines, and the simulator keeps them whole and knows
+nothing of secrets. So the lab hides them, on every way a configuration's
+text leaves it for a person, a job record, an event or the assistant, with
+the redaction configuration views use (`config.md`): the engine's rules
+(`nocturne_ai::Redactor`) plus the `config.secrets` patterns of `cisco_ios`
+(the profile network nodes are driven with) and of the device types the
+configurations came from. A twin records its source devices' profiles on
+the lab it makes (`source_profiles` in the stored record), because some
+secrets are in forms only their own platform's patterns know (RouterOS's
+`tcp-md5-key=`); `labs.duplicate` keeps them, a lab file does not carry
+them. One redaction serves one answer, so a placeholder (`<secret:3>`) is
+the same value wherever it appears in that answer, and redacted text has as
+many lines as the text it was made from. It applies to every lab, a twin or
+not: a lab cannot tell a pasted or imported real configuration from a
+made-up one.
+
+* **Always redacted**: the rejected lines in `labs.twin`'s result, which is
+  its job record. A rejected line reads as it does in its node's whole
+  configuration redacted (a line from the middle of a multi-line key, which
+  alone is only base64, reads `<hidden>`), and the device's answer hides
+  whatever it quoted of the line (`% Ambiguous command:  "…"`) and every
+  value redacted in that configuration. The job's log lines, its events and
+  its audit entry carry names and counts, never configuration text.
+* **Redacted unless `redact: false`**: `labs.node.config`, the answer of
+  `labs.node.config_set` (the configuration and the rejected lines) and
+  `labs.export` (every node's `startup_config`). Each answer says
+  `redacted`. `redact: false` hands the text over whole, as `config.get`
+  does, and writes `labs.view_unredacted` to the audit trail — "Viewed
+  unredacted configuration of `<lab>/<node>`", with the node's device and
+  `{lab_id, node, read}`, or "Exported lab `<lab>` with its configurations
+  unredacted" with `{lab_id, format}` — naming what was read, never what it
+  held. A lab file exported redacted imports as a lab whose secrets are the
+  placeholders' text; a faithful copy is `labs.duplicate`, or an export with
+  `redact: false`.
+* **A console is the device.** `show running-config` or `show
+  startup-config` at a twin node's console prints the configuration as the
+  device holds it, secrets included, as the real router's console does. The
+  lab never rewrites what a device prints: the terminal, the collectors,
+  `config.backup` and the change pipeline read through the same console and
+  need the real lines. Nothing in the lab keeps what a console printed (no
+  event, log line or record of its own); what is kept of a session is the
+  terminal's (session logs and snapshots, redacted when read back,
+  `terminal.md`) and the evidence feature's (redacted on the way in), and a
+  backup of a lab device is the config feature's, redacted in its views.
+* The lab's store keeps its nodes' configurations whole, as the config
+  store keeps backups. The simulator's syslog lines (`%SYS-5-CONFIG_I`,
+  link and protocol messages), `labs.*` events, packet events, tables and
+  views carry no configuration text.
+* The assistant reaches none of the methods that return a configuration
+  (`labs.node.config`, `labs.node.config_set`, `labs.export`, `labs.twin`
+  are outside its allow-list); `jobs.get`, which it may call, is scrubbed by
+  its gate like every answer.
 
 ## Tests
 
@@ -178,6 +234,22 @@ the transport client; link/add/remove validation messages; import/export
 round trip; ticker behaviour with speed 0 and 16×; 8-lab cap; a lab deleted
 while a console is open closes it cleanly; twin from hand-built collected
 data + a small config, with the accepted/rejected accounting checked.
+Secrets (`tests/twin.rs`, `tests/persistence.rs`, `src/redact.rs`): a twin
+of an IOS router and a RouterOS router whose backups hold communities, a
+user's secret, TACACS+ and RADIUS keys and RouterOS passwords and keys, on
+lines the simulator takes and lines it refuses — no value in the job record
+(result and log), the events, the audit trail, the log store or any lab
+read (stopped, running, and of a duplicate), while the refused lines are
+still listed with placeholders and the accounting is exact, and a form only
+RouterOS's patterns know is hidden too; `redact: false` on
+`labs.node.config` and `labs.export` gives the real text and is audited with
+the node's device, a redacted read is not; `labs.node.config_set` answers
+redacted unless asked, and asking is audited; a person at a twin's console
+sees `show running-config` with its secrets and nothing the lab publishes
+or keeps holds them. Unit tests: a multi-line key keeps the line numbers
+after it and its refused lines read `<hidden>`; an answer quoting the
+refused line, whole or from a keyword on, is redacted; a value that is also
+part of a placeholder never takes the placeholder apart.
 Busy labs (`tests/busy.rs`, on a two-worker runtime, against a ring of
 OSPF routers whose start and reset take seconds): while one lab is being
 reset, `app.info`, `devices.list`, another lab's `labs.get` and a console

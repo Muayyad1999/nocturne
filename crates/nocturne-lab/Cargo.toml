@@ -16,6 +16,9 @@ nocturne-netsim.workspace = true
 nocturne-transport.workspace = true
 # Collected models and interface-name normalisation, for `labs.twin`.
 nocturne-drivers.workspace = true
+# The secret redaction configuration views use, for every configuration that
+# leaves a lab (`src/redact.rs`). An engine, not the config feature.
+nocturne-ai.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 async-trait.workspace = true

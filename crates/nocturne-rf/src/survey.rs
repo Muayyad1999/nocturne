@@ -619,7 +619,7 @@ impl Survey {
 /// Where a decoded network may sit. With its offset, or 20 MHz or narrower,
 /// one place; wider with no offset, every place its control channel could
 /// hold within it.
-fn placements(network: &SurveyNetwork) -> Vec<Channel> {
+pub(crate) fn placements(network: &SurveyNetwork) -> Vec<Channel> {
     let width = network.width_mhz.unwrap_or(CONTROL_WIDTH_MHZ);
     // Wider than any radio's, the width places it nowhere: it was decoded on
     // its control channel, and is heard there.

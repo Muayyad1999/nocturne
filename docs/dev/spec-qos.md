@@ -293,7 +293,13 @@ rollback like everything else.
   …`; the profile names each page), so a line the device refused is not
   taken as applied. Wording that is only remembered — a map "is being used",
   a policy "is already attached" — is not in its patterns; the planner
-  refuses those situations before anything is sent.
+  refuses those situations before anything is sent. It also refuses a
+  `priority percent` or `bandwidth percent` line after which a policy would
+  reserve more than 99 percent: sent, the device refuses it with the lines
+  before it already in. The refusal gives the shares at that line and the
+  way past — other shares, when the change would end over 99 too; the lines
+  that lower a share first, or two changes (it names the first), when only
+  the order goes over.
 * **Verify.** When a plan attaches or changes a policy and the platform
   collects `qos`, the kind is read after the apply and the policy must be
   attached where the plan put it. Where the kind is unsupported, or the read
@@ -303,7 +309,12 @@ rollback like everything else.
   whose classes keep their order is edited in place); that path is tested with
   a policy-map on the lab simulator, which refuses what IOS refuses, not only
   with access lists (the fake device holds one level of configuration and
-  cannot hold a policy map's classes).
+  cannot hold a policy map's classes). Inside a policy edited in place, a
+  class that goes and a share that comes down go before a share that goes
+  up, and an interface's `bandwidth` or a class's `shape` that goes up goes
+  before any share, so the way back never passes through more than the
+  device has to give. A rollback that still cannot put the device back
+  leaves the dead-man switch armed and says when it fires.
 
 The order the commands are put in, what planning refuses and why, and where
 each protected kind lands are in `docs/dev/features/changes.md` ("Quality of
@@ -319,10 +330,14 @@ exactly the markings given, and the access-port template takes the port's
 current input policy off first when it is named (`current_policy`), so a
 port can be re-marked or moved from `set` to `trust`. Both are rehearsed
 through the change pipeline on lab devices, the dead-man switch armed. A
-WAN re-run that moves share from one class to another can be refused half
-way (the policy may not reserve more than 99 percent after any line, and
-the template cannot know the old shares to lower them first); it is then
-rolled back to exactly what the device had, which is rehearsed too.
+WAN re-run that moves share from one class to another sets voice, video and
+critical data in that order without knowing the shares the device has, and
+can pass through more than 99 percent on the way (the policy may not
+reserve more after any line). Such a run is refused at planning, before
+anything is sent, with the change to run first — the share that comes down
+— and the run itself then goes through; a run whose shares would end over
+99, with a class somebody added by hand, is refused the same way. Both are
+rehearsed on a lab router.
 
 ## Flows, and what traffic is actually marked with
 

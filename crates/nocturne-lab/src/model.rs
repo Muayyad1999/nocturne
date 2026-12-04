@@ -64,6 +64,13 @@ pub struct LabRecord {
     pub spec: LabSpec,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The device types the configurations of this lab's nodes came from,
+    /// besides the one it drives them with: a twin boots its nodes from real
+    /// devices' backups, and only a device type's own `config.secrets`
+    /// patterns may know some of its secrets. Every configuration that leaves
+    /// the lab is redacted with them too (`redact.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub source_profiles: Vec<String>,
 }
 
 impl LabRecord {
@@ -74,6 +81,7 @@ impl LabRecord {
             spec,
             created_at: now,
             updated_at: now,
+            source_profiles: Vec::new(),
         }
     }
 

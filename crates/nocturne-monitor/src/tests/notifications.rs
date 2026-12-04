@@ -583,7 +583,15 @@ async fn channels_are_validated_and_their_secrets_removed_with_them() {
     );
 
     let listed = harness.rpc("notify.channels.list", json!({})).await;
-    assert_eq!(listed.as_array().unwrap().len(), 1);
+    // Beside the built-in screen channel every installation has.
+    let saved: Vec<&Value> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|channel| channel["id"] != notify::BUILTIN_SCREENS)
+        .collect();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["id"], json!(id));
     assert!(!serde_json::to_string(&listed).unwrap().contains("hunter2"));
 
     harness

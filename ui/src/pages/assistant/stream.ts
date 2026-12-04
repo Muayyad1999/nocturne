@@ -9,8 +9,13 @@
  *
  *   * events that arrive before the `ai.chats.get` answer are held, not
  *     dropped;
- *   * an event the snapshot already covers (`seq <= applied`) is ignored, so a
- *     reload can never show a sentence twice;
+ *   * an event this window has already applied is ignored, and so is one of a
+ *     turn whose stored message the snapshot holds, so a reload can never show
+ *     a sentence twice. The snapshot's `seq` alone covers nothing of the turn
+ *     that is running: that turn is not stored until it ends, so its events
+ *     are applied when they come, however the read that overtook them on the
+ *     way was numbered — a question the turn is waiting on included, which no
+ *     read could bring back;
  *   * a jump in `seq` means the window was not listening: `gap` is raised and
  *     the caller reads the chat again rather than rendering a hole;
  *   * the live turn is thrown away the moment the stored history contains the
@@ -97,8 +102,10 @@ export class ChatStream {
   private turnsInHistory = new Set<string>();
   private pendingUser: PendingUserMessage | null = null;
   private live: LiveTurn | null = null;
-  /** The last event number applied. */
+  /** The last event number this window applied, or passed over as stored. */
   private applied = 0;
+  /** The highest event number the last read was answered at. */
+  private covered = 0;
   private held: AiEventEnvelope[] = [];
   private attached = false;
   private gap = false;
@@ -114,7 +121,7 @@ export class ChatStream {
       pendingUser: this.pendingUser,
       live: this.live,
       gap: this.gap,
-      seq: this.applied,
+      seq: Math.max(this.applied, this.covered),
     };
   }
 
@@ -164,9 +171,9 @@ export class ChatStream {
         ? pending
         : this.joinedTurn;
 
-    // The snapshot's own number only ever moves forward: a read that answers
-    // after an event has already been applied must not re-open that event.
-    if (view.seq > this.applied) this.applied = view.seq;
+    // Only ever forward: a read that answers late must not re-open what an
+    // earlier one covered. What this window applied is kept apart from it.
+    if (view.seq > this.covered) this.covered = view.seq;
     this.gap = false;
     this.attached = true;
 
@@ -187,15 +194,19 @@ export class ChatStream {
       this.held.push(event);
       return;
     }
-    // Already on screen, or covered by the snapshot we read.
+    // Already on screen.
     if (event.seq <= this.applied) return;
-    if (event.seq > this.applied + 1) {
+    // The read vouches for everything up to its own number, so only a jump
+    // past that is a hole.
+    if (event.seq > Math.max(this.applied, this.covered) + 1) {
       // Something happened while nobody was listening. Only a fresh read can
       // say what, so nothing is rendered from here until it lands.
       this.gap = true;
       return;
     }
     this.applied = event.seq;
+    // In the stored history already, which says it whole.
+    if (event.seq <= this.covered && this.turnsInHistory.has(event.turn_id)) return;
     this.apply(event);
   }
 

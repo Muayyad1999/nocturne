@@ -45,7 +45,9 @@ backend contract for a screen is the feature spec named in its heading
   three doors, one sentence each — *Explore the demo network* (creates the
   demo campus lab: in ten seconds the user has devices, a topology, traffic,
   alerts and something safe to configure), *Add a device*, *Discover my
-  network*. No tour, no carousel.
+  network* (opens Discovery, where this machine's own networks are offered
+  as places to start; a build without `discovery.*` shows the other two
+  doors only). No tour, no carousel.
 * **Jobs**: the status bar shows running jobs (count + the newest one's
   progress); clicking opens a drawer with running and recent jobs, each with
   progress, log tail, result summary, Cancel. A finished job the user
@@ -106,6 +108,64 @@ outline, history timeline, diff between any two; Back up now);
 traps); **Data** (each collected kind as a table with its age and a
 Collect button; never-collected kinds say so); **Notes**. Tabs whose
 feature is absent are not shown.
+
+## Discovery — `discovery.md`
+
+"What is on my network?": the first question on a real network, and the one
+way besides typing that devices join the inventory. Reached from the rail
+(`/discovery`, `/discovery/:scan`), the Devices toolbar (*Discover*) and the
+first-run door. Two tabs: **Scans** and the **Ignore list**. Scans: a list
+of the scans kept (newest first: sweep or crawl, what it covered, its note,
+when, state, and what it found *when it ran* — labelled so, because the
+inventory has moved since) beside the open scan. Primary action **New
+scan**, a drawer with two kinds. *Sweep*: targets typed (blocks, ranges,
+addresses, names) or taken from `discovery.suggest` — this machine's own
+networks with their size, one too large for the settings or outside private
+space saying so instead of being one click away, and in server mode labelled
+as the server's networks, not the reader's; echo requests; TCP ports (the
+settings' list unless changed; empty means none); the SNMP credentials to
+try, **chosen by name** in the order tried (only credentials with SNMP
+access are offered; a community is never shown); SSH identification and
+reverse DNS; under *More*, rate, timeout, address cap, SNMP port and a note,
+each with the settings' bound beside it. *Crawl*: seed devices picked from
+the inventory (a LAB seed is labelled, and the drawer says its neighbours'
+addresses are simulated ones the engine will still probe on the real
+network), depth up to `max_crawl_depth`, SNMP credentials, ARP and routing
+tables, and *Add what is identified* — off by default, and spelled out
+when on. A refused scan (too large, public space, a bad target, nothing to
+probe with) shows the engine's sentence at the form, and nothing was sent.
+
+The open scan: header with the targets, kind, state, when, and the counters
+of the scan as it ran (planned, probed, answered, identified, probes sent).
+While it runs: the job's progress (`jobs.changed`), finds appearing as
+`discovery.found` arrives (and, past the engine's cap on those events, from
+`discovery.progress` and re-reads), the job log on request, and **Stop**
+(`jobs.cancel`; what was found is kept). The finds table: address (mono),
+how it answered (`via`, RTT), its own name (sysName) and its reverse-DNS
+name as two claims, what it is (the matched device type and how it
+matched, or *Unknown device* — never a guess from ports, MAC vendor or a
+name), open ports with what they said (as text), MAC and vendor, and its
+standing **now**: *New*, *In the inventory* (a link to the device) or
+*Ignored*. A crawl find also says who told us (device, table, interfaces,
+the name it reported) and the path from the seed; a candidate that answered
+no probe says so, and one already managed says it was not probed. A field
+nothing measured is empty, not "none". A row opens the find with every
+field's evidence. *Only new* and a search; a scan with more finds than one
+page states its coverage ("1 000 of 4 096") with *Load more*.
+
+Nothing joins the inventory without a person choosing it. Selecting finds
+offers **Add N…** — the preview (`discovery.preview`): site, role, tags,
+the CLI credential to attach (by name; it is not tried, that would be a
+login), a transport override, then the rows the engine would create (name,
+type, transport, SNMP monitoring) and every row it would skip with its
+reason; the button names the count and sends exactly the ticked addresses
+(`discovery.add` with an empty list means "every new find", so the screen
+never sends one). Afterwards: what was created, linked, and what was
+skipped and why. **Ignore N…** takes an optional note in a dialog; the
+Ignore list tab has the addresses, notes, when, and *Stop ignoring*.
+Deleting a scan asks first and says that devices added from it stay. A
+build without `discovery.*` says the feature is not in this build, and the
+*Discover* entry and the first-run door are left out.
 
 ## Terminal — `terminal.md`
 

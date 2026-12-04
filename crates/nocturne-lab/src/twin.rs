@@ -5,7 +5,9 @@
 //! backup — **as far as the simulator accepts it**. The result says, per node,
 //! which model it was put on, which interfaces that model does not have, and
 //! every configuration line the simulated device refused, so nobody has to
-//! guess how faithful the twin is.
+//! guess how faithful the twin is. The lab keeps the real lines; the refused
+//! lines in the result have their secrets hidden, because the result is the
+//! job's record, kept and shown to people.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,6 +23,7 @@ use serde_json::json;
 
 use crate::api::RejectedLine;
 use crate::model::{self, LabRecord};
+use crate::redact::Redaction;
 use crate::{devices, runtime};
 
 /// Interfaces that exist only in the configuration, not as ports.
@@ -52,6 +55,8 @@ pub struct TwinNode {
     pub config_source: String,
     pub config_lines: usize,
     pub accepted: usize,
+    /// Every line the simulated device refused, with what it said; their
+    /// secrets are placeholders.
     pub rejected: Vec<RejectedLine>,
     /// Real interfaces the chosen model has.
     pub interfaces_mapped: Vec<String>,
@@ -79,11 +84,24 @@ pub struct TwinLink {
 
 struct Source {
     device: Device,
+    /// The device type its configuration is written for, when it is known.
+    profile: Option<String>,
     facts: Option<Facts>,
     interfaces: Vec<Interface>,
     neighbors: Vec<Neighbor>,
     config: String,
     config_source: String,
+}
+
+/// The profile a device is set to, else the one detection found for it.
+fn profile_of(app: &App, device: &Device) -> Option<String> {
+    if !device.profile.is_empty() {
+        return Some(device.profile.clone());
+    }
+    nocturne_app::inventory::state_of(app, &device.id)
+        .ok()?
+        .detected_profile
+        .filter(|profile| !profile.is_empty())
 }
 
 fn gather(app: &App, device: Device) -> Result<Source, TwinRefusal> {
@@ -123,6 +141,7 @@ fn gather(app: &App, device: Device) -> Result<Source, TwinRefusal> {
         .map(|stored| stored.typed())
         .unwrap_or_default();
     Ok(Source {
+        profile: profile_of(app, &device),
         device,
         facts,
         interfaces,
@@ -240,7 +259,14 @@ fn match_node(neighbor: &Neighbor, names: &BTreeMap<String, String>) -> Option<S
     names.get(&device.to_lowercase()).cloned()
 }
 
-fn build(sources: Vec<Source>, name: &str) -> AppResult<(LabSpec, Vec<TwinNode>, Vec<TwinLink>)> {
+/// The lab, and what became of each device. The lab holds the devices'
+/// configurations as they are; what is said about them goes through
+/// `redaction`, because it is kept in the job record and shown to people.
+fn build(
+    sources: Vec<Source>,
+    name: &str,
+    redaction: &Redaction,
+) -> AppResult<(LabSpec, Vec<TwinNode>, Vec<TwinLink>)> {
     let mut taken = BTreeSet::new();
     let mut nodes = Vec::new();
     let mut plan: Vec<(String, Source, ModelInfo, Vec<String>, Vec<String>)> = Vec::new();
@@ -352,15 +378,13 @@ fn build(sources: Vec<Source>, name: &str) -> AppResult<(LabSpec, Vec<TwinNode>,
     let mut report = Vec::new();
     for (node, source, chosen, mapped, unmapped) in plan {
         let id = sim.node_by_name(&node);
-        let rejected: Vec<RejectedLine> = id
+        let refused: Vec<(String, String)> = id
             .map(|id| sim.startup_errors(id))
             .unwrap_or_default()
             .into_iter()
-            .map(|(line, error)| RejectedLine {
-                line,
-                error: error.trim().to_string(),
-            })
+            .map(|(line, error)| (line, error.trim().to_string()))
             .collect();
+        let rejected: Vec<RejectedLine> = redaction.refused(&source.config, refused);
         let total = source
             .config
             .lines()
@@ -420,8 +444,18 @@ pub fn init(router: &mut Router) {
             }
             let name = model::unique_name(&app, wanted_name.as_deref().unwrap_or("Twin"))?;
             ctx.status("Building the lab");
-            let (spec, nodes, links) = build(sources, &name)?;
+            let mut profiles: Vec<String> = Vec::new();
+            for profile in sources.iter().filter_map(|source| source.profile.clone()) {
+                if !profiles.contains(&profile) {
+                    profiles.push(profile);
+                }
+            }
+            // One redaction for the whole result, so that a placeholder is the
+            // same value on every node it appears on.
+            let redaction = Redaction::for_lab(&app, &profiles);
+            let (spec, nodes, links) = build(sources, &name, &redaction)?;
             let mut record = LabRecord::new(spec);
+            record.source_profiles = profiles;
             model::save(&app, &mut record)?;
             devices::sync(&app, &record)?;
             for node in &nodes {

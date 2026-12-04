@@ -11,6 +11,7 @@ import {
   GitPullRequestArrow,
   LayoutDashboard,
   Network,
+  Radar,
   Receipt,
   Server,
   Settings,
@@ -67,6 +68,7 @@ export const DESTINATIONS: readonly Destination[] = [
     group: 'operate',
     keywords: ['inventory', 'routers', 'switches', 'firewalls', 'hosts'],
   },
+  { id: 'discovery', path: '/discovery', label: 'Discovery', icon: Radar, group: 'operate', keywords: ['scan', 'sweep', 'find devices', 'crawl', 'neighbours', 'ignore list'] },
   {
     id: 'terminal',
     path: '/terminal',

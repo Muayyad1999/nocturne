@@ -227,6 +227,12 @@ pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
                     running.apply(&teardown, syntax);
                     out.commands.extend(teardown);
                 }
+                // What a share is carved from grows before any share does.
+                let room = make_room(&running.roots, &intended.roots);
+                if !room.is_empty() {
+                    running.apply(&room, syntax);
+                    out.commands.extend(room);
+                }
             }
             diff_level(&running.roots, &intended.roots, &mut Vec::new(), &mut out);
             out.leave_to(0);
@@ -574,6 +580,17 @@ fn diff_level(running: &[Node], intended: &[Node], path: &mut Vec<String>, out: 
         add_level(running, intended, path, out, false);
         return;
     }
+    // The classes of a policy map share what the interface has, and the
+    // device refuses any line after which they would reserve more than it
+    // allows: a class that goes, and a share that comes down, make room
+    // before anything takes more (`add_level` orders the rest). Sent in
+    // class order instead, a rollback that moves share back raised one class
+    // while another still held its share, and the device refused it half way.
+    if ios && is_policy_map(path) {
+        remove_level(running, intended, path, out, false);
+        add_level(running, intended, path, out, false);
+        return;
+    }
     // The allowed-VLAN list is a set spread over several lines; patch it as a set.
     let trunk_handled = diff_allowed_vlans(running, intended, path, out);
     add_level(running, intended, path, out, trunk_handled);
@@ -594,6 +611,8 @@ fn add_level(
     // has not seen yet.
     let order: Vec<&Node> = if out.grammar.syntax == Syntax::Ios && path.is_empty() {
         qos_first(intended)
+    } else if out.grammar.syntax == Syntax::Ios && is_policy_map(path) {
+        shares_down_first(running, intended)
     } else {
         intended.iter().collect()
     };
@@ -1326,6 +1345,11 @@ fn is_policy_class(path: &[String]) -> bool {
     path.len() == 2 && policy_map_name(&path[0]).is_some() && class_of(&path[1]).is_some()
 }
 
+/// Is `path` a policy map itself (the level of its classes)?
+fn is_policy_map(path: &[String]) -> bool {
+    path.len() == 1 && policy_map_name(&path[0]).is_some()
+}
+
 fn find_policy<'a>(nodes: &'a [Node], name: &str) -> Option<&'a Node> {
     nodes
         .iter()
@@ -1417,6 +1441,216 @@ fn policy_patchable(existing: &Node, intended: &Node) -> bool {
     let last_kept = new.iter().rposition(|name| old.contains(name));
     let first_added = new.iter().position(|name| !old.contains(name));
     !matches!((last_kept, first_added), (Some(kept), Some(added)) if added < kept)
+}
+
+/// What a policy's `priority` and `bandwidth` may reserve together, in
+/// percent: they "cannot exceed 99 percent of the total bandwidth available
+/// on the interface" (Cisco, QoS: Congestion Management Configuration Guide,
+/// "Low Latency Queueing with Priority Percentage Support"). The simulator
+/// refuses the line that goes over, as IOS does.
+const RESERVABLE_PERCENT: u64 = 99;
+
+/// What a class of a policy map reserves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Share {
+    Percent(u64),
+    Kbps(u64),
+}
+
+/// The share a `priority` or `bandwidth` line reserves: `priority percent
+/// 10`, `bandwidth 2000`, with or without a burst after it. `priority`
+/// without a rate polices nothing and reserves nothing; `bandwidth
+/// remaining` shares out what is left and reserves nothing either.
+fn share_of(line: &str) -> Option<(&str, Share)> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match words.as_slice() {
+        [verb @ ("priority" | "bandwidth"), "percent", value, ..] => {
+            Some((*verb, Share::Percent(value.parse().ok()?)))
+        }
+        [verb @ ("priority" | "bandwidth"), value, ..] => {
+            Some((*verb, Share::Kbps(value.parse().ok()?)))
+        }
+        _ => None,
+    }
+}
+
+/// The share a class reserves, and the line that reserves it: its priority
+/// rate when it has one, else its bandwidth guarantee — as the device counts
+/// a class that (wrongly) holds both.
+fn reservation(class: &Node) -> Option<(&str, Share)> {
+    let shares: Vec<(&str, Share, &str)> = class
+        .children
+        .iter()
+        .filter_map(|action| {
+            share_of(&action.text).map(|(verb, share)| (verb, share, action.text.as_str()))
+        })
+        .collect();
+    shares
+        .iter()
+        .find(|(verb, _, _)| *verb == "priority")
+        .or_else(|| shares.first())
+        .map(|(_, share, line)| (*line, *share))
+}
+
+/// The children of a policy map in the order their edits stay within what
+/// may be reserved: lines that are not classes, then the classes whose share
+/// comes down, those whose share stays, those whose share goes up, and the
+/// new classes last, in their order (the device adds a class at the end, so
+/// that is where they go whenever they are typed). The classes that go are
+/// taken out before all of these (`diff_level`). In that order no line
+/// leaves the policy reserving more than it does where the change starts or
+/// where it ends. A share that changes unit is taken for one that goes up:
+/// what it reserves cannot be told against the other.
+fn shares_down_first<'a>(running: &[Node], intended: &'a [Node]) -> Vec<&'a Node> {
+    let rank = |node: &Node| -> u8 {
+        if class_of(&node.text).is_none() {
+            return 0;
+        }
+        let Some(existing) = running.iter().find(|other| other.text == node.text) else {
+            return 4;
+        };
+        let old = reservation(existing).map(|(_, share)| share);
+        let new = reservation(node).map(|(_, share)| share);
+        match (old, new) {
+            (None, None) => 2,
+            (Some(_), None) => 1,
+            (None, Some(_)) => 3,
+            (Some(Share::Percent(old)), Some(Share::Percent(new)))
+            | (Some(Share::Kbps(old)), Some(Share::Kbps(new))) => match new.cmp(&old) {
+                std::cmp::Ordering::Less => 1,
+                std::cmp::Ordering::Equal => 2,
+                std::cmp::Ordering::Greater => 3,
+            },
+            (Some(_), Some(_)) => 3,
+        }
+    };
+    let mut order: Vec<&Node> = intended.iter().collect();
+    order.sort_by_key(|node| rank(node));
+    order
+}
+
+/// What each class of `policy` reserves in percent, in class order (a class
+/// that reserves nothing, or kbit/s, is not listed).
+fn percent_shares(tree: &ConfigTree, policy: &str) -> Vec<(String, u64)> {
+    find_policy(&tree.roots, policy)
+        .map(|node| {
+            node.children
+                .iter()
+                .filter_map(|class| {
+                    let name = class_of(&class.text)?;
+                    match reservation(class)? {
+                        (_, Share::Percent(percent)) => Some((name.to_string(), percent)),
+                        (_, Share::Kbps(_)) => None,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `priority percent N` or `bandwidth percent N`: a line that can take a
+/// policy over what it may reserve.
+fn sets_a_percentage(line: &str) -> bool {
+    matches!(share_of(line), Some((_, Share::Percent(_))))
+}
+
+/// The refusal for a share line after which its policy reserves more than
+/// may be reserved — with the way past, worked out from where the change
+/// starts (`start`) and where all of `commands` would take it.
+fn over_reserved(
+    start: &ConfigTree,
+    now: &ConfigTree,
+    path: &[String],
+    line: &str,
+    commands: &[String],
+) -> Option<String> {
+    if !is_policy_class(path) || !sets_a_percentage(line) {
+        return None;
+    }
+    let policy = policy_map_name(&path[0])?;
+    let here = percent_shares(now, policy);
+    let total: u64 = here.iter().map(|(_, percent)| percent).sum();
+    if total <= RESERVABLE_PERCENT {
+        return None;
+    }
+    let listed = |shares: &[(String, u64)]| {
+        shares
+            .iter()
+            .map(|(class, percent)| format!("{class} {percent}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut end = start.clone();
+    end.apply(commands, Syntax::Ios);
+    let before = percent_shares(start, policy);
+    let after = percent_shares(&end, policy);
+    let ends_at: u64 = after.iter().map(|(_, percent)| percent).sum();
+    let over = format!(
+        "after it `policy-map {policy}` would reserve {total} percent ({}), and the device takes {RESERVABLE_PERCENT} percent at most",
+        listed(&here)
+    );
+    if ends_at > RESERVABLE_PERCENT {
+        let kept: Vec<String> = after
+            .iter()
+            .filter(|share| before.contains(share))
+            .map(|(class, percent)| format!("{class} keeps {percent}"))
+            .collect();
+        return Some(format!(
+            "{over} — and it would still reserve {ends_at} percent once every line of this change is in: give the classes shares that add up to {RESERVABLE_PERCENT} percent at most{}",
+            if kept.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", kept.join(", "))
+            }
+        ));
+    }
+    // The change as a whole fits; its order does not. What comes down, sent
+    // first as a change of its own, makes room for the rest.
+    let lowered: Vec<String> = start
+        .qos_policy(policy)
+        .map(|node| {
+            node.children
+                .iter()
+                .filter_map(|class| {
+                    let name = class_of(&class.text)?;
+                    let (old_line, old) = reservation(class)?;
+                    let Share::Percent(old) = old else {
+                        return None;
+                    };
+                    let header = format!("policy-map {policy}");
+                    let Some(left) = end.qos_policy(policy).and_then(|node| {
+                        node.children.iter().find(|other| other.text == class.text)
+                    }) else {
+                        return Some(format!("`{header} / no class {name}`"));
+                    };
+                    let verb = first_word(old_line);
+                    match reservation(left) {
+                        Some((line, Share::Percent(new))) if new < old => {
+                            if first_word(line) == verb {
+                                Some(format!("`{header} / class {name} / {line}`"))
+                            } else {
+                                Some(format!(
+                                    "`{header} / class {name} / no {verb}` and `{line}`"
+                                ))
+                            }
+                        }
+                        Some((_, Share::Percent(_))) => None,
+                        _ => Some(format!("`{header} / class {name} / no {verb}`")),
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(if lowered.is_empty() {
+        format!(
+            "{over}; it ends at {ends_at} percent, but in this order a share goes up before another comes down: put the lines that lower a share before the ones that raise one"
+        )
+    } else {
+        format!(
+            "{over}; it ends at {ends_at} percent, but in this order a share goes up before another comes down: put the lines that lower a share before the ones that raise one, or run it as two changes, first {}, then this one",
+            lowered.join(", ")
+        )
+    })
 }
 
 /// The named code points of RFC 2474, 2597 and 3246, as the IOS family
@@ -1840,6 +2074,71 @@ fn mqc_teardown(running: &[Node], intended: &[Node], warnings: &mut Vec<String>)
     commands
 }
 
+/// `bandwidth N` on an interface, or `shape average R` in a class: what the
+/// shares of the policies applied there are carved from (kbit/s, bit/s).
+fn carved_from(node: &Node, verb: &str) -> Option<(u64, String)> {
+    node.children.iter().find_map(|line| {
+        let words: Vec<&str> = line.text.split_whitespace().collect();
+        let rate = match (verb, words.as_slice()) {
+            ("bandwidth", ["bandwidth", rate]) => rate,
+            ("shape", ["shape", "average", rate, ..]) => rate,
+            _ => return None,
+        };
+        Some((rate.parse().ok()?, line.text.clone()))
+    })
+}
+
+/// What has to grow before a remediation can give a share more: the
+/// `bandwidth` of an interface, which the policy attached there shares out,
+/// and the `shape` of a class, which the policy applied inside it shares
+/// out. Left in the usual order, a policy map (or a child, which goes before
+/// its parent) raised its share while the rate it is carved from was still
+/// the smaller one, and the device refused it. A rate that comes down stays
+/// where it falls: after the shares that come down with it.
+fn make_room(running: &[Node], intended: &[Node]) -> Vec<String> {
+    let mut commands = Vec::new();
+    for node in running {
+        let Some(wanted) = intended.iter().find(|other| other.text == node.text) else {
+            continue;
+        };
+        if node.text.starts_with("interface ") {
+            if let (Some((old, _)), Some((new, line))) = (
+                carved_from(node, "bandwidth"),
+                carved_from(wanted, "bandwidth"),
+            ) && new > old
+            {
+                commands.extend([node.text.clone(), line, "exit".into()]);
+            }
+            continue;
+        }
+        if policy_map_name(&node.text).is_none() {
+            continue;
+        }
+        let mut lines: Vec<String> = Vec::new();
+        for class in &node.children {
+            let Some(other) = wanted
+                .children
+                .iter()
+                .find(|other| other.text == class.text)
+            else {
+                continue;
+            };
+            if let (Some((old, _)), Some((new, line))) =
+                (carved_from(class, "shape"), carved_from(other, "shape"))
+                && new > old
+            {
+                lines.extend([class.text.clone(), line, "exit".into()]);
+            }
+        }
+        if !lines.is_empty() {
+            commands.push(node.text.clone());
+            commands.extend(lines);
+            commands.push("exit".into());
+        }
+    }
+    commands
+}
+
 /// Where a QoS policy is attached: by `section` (an interface, the control
 /// plane), for traffic leaving (`output`) or arriving.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1928,13 +2227,15 @@ impl ConfigTree {
     }
 }
 
-/// A hand-written line the device would refuse for a QoS reason that its
-/// answer may not make plain: removing a class map or policy map that is in
-/// use, naming one that does not exist yet, or attaching a second policy in
-/// one direction. The simulator's refusals of the first and the last are not
-/// worded so that the IOS device type's error patterns see them, so such a
-/// change would be sent, half refused and only caught by its verification;
-/// it is refused before anything is sent instead.
+/// A line the device would refuse for a QoS reason: removing a class map or
+/// policy map that is in use, naming one that does not exist yet, attaching
+/// a second policy in one direction, or a share after which its policy
+/// reserves more than 99 percent. The simulator's refusals of the first and
+/// the third are not worded so that the IOS device type's error patterns see
+/// them, so such a change would be sent, half refused and only caught by its
+/// verification; and a share refused half way leaves the lines before it on
+/// the device. Each is refused before anything is sent instead, with the way
+/// past it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QosRefusal {
     /// Index into the commands of the line the device would refuse.
@@ -1947,14 +2248,19 @@ pub struct QosRefusal {
 /// syntax).
 pub fn qos_refusal(running: &str, commands: &[String]) -> Option<QosRefusal> {
     let grammar = Grammar::for_syntax(Syntax::Ios);
-    let mut tree = ConfigTree::parse(running, Syntax::Ios);
+    let start = ConfigTree::parse(running, Syntax::Ios);
+    let mut tree = start.clone();
     let mut path: Vec<String> = Vec::new();
     let mut report = ApplyReport::default();
     for (index, raw) in commands.iter().enumerate() {
-        if let Some(message) = refusal_of(&tree, &path, raw.trim()) {
+        let line = raw.trim();
+        if let Some(message) = refusal_of(&tree, &path, line) {
             return Some(QosRefusal { index, message });
         }
         tree.apply_line(&mut path, raw, &grammar, &mut report);
+        if let Some(message) = over_reserved(&start, &tree, &path, line, commands) {
+            return Some(QosRefusal { index, message });
+        }
     }
     None
 }
@@ -3292,6 +3598,217 @@ interface GigabitEthernet0/1
                 "no policy-map WAN",
                 "no class-map match-any WAN-VOICE",
             ]),
+            None
+        );
+    }
+
+    /// A WAN policy with voice, video, critical data and a class somebody
+    /// added by hand, attached to a port: the configuration of the
+    /// review:qos-sim reproduction, with the shares a test gives it.
+    fn shares(voice: u32, video: u32, critical: u32, other: u32) -> String {
+        format!(
+            "class-map match-any VOICE\n match dscp ef\nclass-map match-any VIDEO\n match dscp af41\nclass-map match-any CRITICAL\n match dscp af21\nclass-map match-any OTHER\n match dscp cs1\npolicy-map WAN-EDGE\n class VOICE\n  priority percent {voice}\n class VIDEO\n  bandwidth percent {video}\n class CRITICAL\n  bandwidth percent {critical}\n class OTHER\n  bandwidth percent {other}\ninterface GigabitEthernet0/1\n service-policy output WAN-EDGE\n"
+        )
+    }
+
+    /// The most `policy` reserves, in percent, after any line of `commands`
+    /// sent to `running` — worked out here line by line from the tree, not
+    /// with the engine's own refusal check.
+    fn peak(running: &str, commands: &[String], policy: &str) -> u64 {
+        let header = format!("policy-map {policy}");
+        (0..=commands.len())
+            .map(|sent| {
+                let mut tree = ConfigTree::parse(running, Syntax::Ios);
+                tree.apply(&commands[..sent], Syntax::Ios);
+                tree.roots
+                    .iter()
+                    .filter(|node| node.text == header)
+                    .flat_map(|node| node.children.iter())
+                    .filter_map(|class| {
+                        class.children.iter().find_map(|action| {
+                            let words: Vec<&str> = action.text.split_whitespace().collect();
+                            match words.as_slice() {
+                                ["priority" | "bandwidth", "percent", value, ..] => {
+                                    value.parse::<u64>().ok()
+                                }
+                                _ => None,
+                            }
+                        })
+                    })
+                    .sum::<u64>()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn inside_a_policy_a_share_is_lowered_before_another_is_raised() {
+        // review:qos-sim: the way back from voice 10 / video 50 to voice 30 /
+        // video 10 raised voice first, in class order, and passed through
+        // 110 percent with the class added by hand: the device refused it,
+        // and the rollback stopped there twice.
+        let (before, after) = (shares(30, 10, 10, 20), shares(10, 50, 10, 20));
+        let back = reaches(&after, &before);
+        let at = |line: &str| back.iter().position(|sent| sent == line).unwrap();
+        assert!(
+            at("bandwidth percent 10") < at("priority percent 30"),
+            "{back:#?}"
+        );
+        // 90 where it starts, never more on the way.
+        assert_eq!(peak(&after, &back, "WAN-EDGE"), 90, "{back:#?}");
+        // The same the other way, and for every share moved at once.
+        let forth = reaches(&before, &after);
+        assert_eq!(peak(&before, &forth, "WAN-EDGE"), 90, "{forth:#?}");
+        let (low, high) = (shares(5, 5, 5, 80), shares(80, 5, 5, 5));
+        for (from, to) in [(&low, &high), (&high, &low)] {
+            let commands = reaches(from, to);
+            assert_eq!(peak(from, &commands, "WAN-EDGE"), 95, "{commands:#?}");
+        }
+        // A class that gives up its priority for a smaller guarantee frees
+        // what a class before it takes.
+        let from = shares(10, 60, 10, 10).replace("bandwidth percent 60", "priority percent 60");
+        let to = shares(50, 20, 10, 10);
+        let commands = reaches(&from, &to);
+        assert_eq!(peak(&from, &commands, "WAN-EDGE"), 90, "{commands:#?}");
+    }
+
+    #[test]
+    fn a_class_that_goes_frees_its_share_before_a_new_class_takes_one() {
+        // The class map stays (another policy may use it); only the class
+        // goes out of this policy, and another class comes in with its share.
+        let running = shares(40, 5, 5, 45);
+        let intended = running
+            .replace(
+                "class-map match-any OTHER\n",
+                "class-map match-any BULK\n match dscp cs2\nclass-map match-any OTHER\n",
+            )
+            .replace(
+                " class OTHER\n  bandwidth percent 45\n",
+                " class BULK\n  bandwidth percent 45\n",
+            );
+        let commands = reaches(&running, &intended);
+        let at = |line: &str| commands.iter().position(|sent| sent == line).unwrap();
+        assert!(at("no class OTHER") < at("class BULK"), "{commands:#?}");
+        assert_eq!(peak(&running, &commands, "WAN-EDGE"), 95, "{commands:#?}");
+    }
+
+    #[test]
+    fn what_a_share_is_carved_from_grows_before_the_share_does() {
+        // A share in kbit/s has to fit in the interface's `bandwidth`, and a
+        // child policy's in the `shape` of the class it sits in. Going back
+        // from a change that cut both, the policy (a policy map comes before
+        // the interface, a child before its parent) raised its share while
+        // the interface, or the shaper, still had the smaller rate: the
+        // simulator refuses it as IOS does (`I/f … requested bandwidth …
+        // Available only …`), and the rollback was left half done.
+        let before = "class-map match-any BULK\n match dscp cs1\npolicy-map P\n class BULK\n  bandwidth 15000\ninterface GigabitEthernet0/1\n bandwidth 20000\n service-policy output P\n";
+        let after = before
+            .replace("  bandwidth 15000", "  bandwidth 5000")
+            .replace(" bandwidth 20000", " bandwidth 10000");
+        let back = reaches(&after, before);
+        let at = |line: &str| back.iter().position(|sent| sent == line).unwrap();
+        assert!(at("bandwidth 20000") < at("bandwidth 15000"), "{back:#?}");
+        // The cut itself stays after the shares that come down with it.
+        let forth = reaches(before, &after);
+        let at = |line: &str| forth.iter().position(|sent| sent == line).unwrap();
+        assert!(at("bandwidth 5000") < at("bandwidth 10000"), "{forth:#?}");
+
+        let shaped = "class-map match-any BULK\n match dscp cs1\npolicy-map CHILD\n class BULK\n  bandwidth 15000\npolicy-map PARENT\n class class-default\n  shape average 20000000\n  service-policy CHILD\ninterface GigabitEthernet0/1\n service-policy output PARENT\n";
+        let cut = shaped
+            .replace("  bandwidth 15000", "  bandwidth 5000")
+            .replace("shape average 20000000", "shape average 10000000");
+        let back = reaches(&cut, shaped);
+        let at = |line: &str| back.iter().position(|sent| sent == line).unwrap();
+        assert!(
+            at("shape average 20000000") < at("bandwidth 15000"),
+            "{back:#?}"
+        );
+    }
+
+    #[test]
+    fn a_line_after_which_a_policy_reserves_more_than_99_percent_is_refused_with_the_way_past() {
+        let running = shares(10, 20, 60, 0).replace(" class OTHER\n  bandwidth percent 0\n", "");
+        let lines = |order: &[(&str, &str)]| -> Vec<String> {
+            let mut out = strings(&["policy-map WAN-EDGE"]);
+            for (class, share) in order {
+                out.push(format!("class {class}"));
+                out.push((*share).to_string());
+                out.push("exit".into());
+            }
+            out
+        };
+        // The WAN template run again to move share from critical data to
+        // voice sets voice first, and the device refuses that line.
+        let refused = qos_refusal(
+            &running,
+            &lines(&[
+                ("VOICE", "priority percent 50"),
+                ("VIDEO", "bandwidth percent 20"),
+                ("CRITICAL", "bandwidth percent 20"),
+            ]),
+        )
+        .expect("130 percent after voice");
+        assert_eq!(refused.index, 2);
+        for says in [
+            "`policy-map WAN-EDGE` would reserve 130 percent",
+            "VOICE 50, VIDEO 20, CRITICAL 60",
+            "it ends at 90 percent",
+            "`policy-map WAN-EDGE / class CRITICAL / bandwidth percent 20`",
+        ] {
+            assert!(
+                refused.message.contains(says),
+                "{says}: {}",
+                refused.message
+            );
+        }
+        // Lowered first, the same shares are taken.
+        assert_eq!(
+            qos_refusal(
+                &running,
+                &lines(&[
+                    ("CRITICAL", "bandwidth percent 20"),
+                    ("VOICE", "priority percent 50"),
+                    ("VIDEO", "bandwidth percent 20"),
+                ]),
+            ),
+            None
+        );
+        // A change that would end above 99 percent is refused whatever its
+        // order, and says which shares it does not set.
+        let refused = qos_refusal(
+            &shares(30, 10, 10, 20),
+            &lines(&[
+                ("VOICE", "priority percent 10"),
+                ("VIDEO", "bandwidth percent 50"),
+                ("CRITICAL", "bandwidth percent 30"),
+            ]),
+        )
+        .expect("110 percent at critical");
+        assert_eq!(refused.index, 8);
+        for says in [
+            "would reserve 110 percent",
+            "still reserve 110 percent once every line of this change is in",
+            "add up to 99 percent at most",
+            "OTHER keeps 20",
+        ] {
+            assert!(
+                refused.message.contains(says),
+                "{says}: {}",
+                refused.message
+            );
+        }
+        // A share in kbit/s is not a percentage of anything here, and taking a
+        // share away never goes over.
+        assert_eq!(
+            qos_refusal(
+                &running,
+                &strings(&[
+                    "policy-map WAN-EDGE",
+                    "class VOICE",
+                    "priority 50000",
+                    "no priority"
+                ]),
+            ),
             None
         );
     }

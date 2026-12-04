@@ -228,6 +228,62 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.blocks[0]).toMatchObject({ status: 'denied' });
   });
 
+  it('asks a question that a read overtook on its way, because the read cannot bring it back', () => {
+    // `ai.send` stores the message, which says the chat changed, and the
+    // window reads the chat again. That read can be answered after the turn
+    // has started a call and asked about it, and before either event has
+    // come down the socket: its `seq` then covers them, and it holds neither,
+    // since a running turn is not stored until it ends.
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.sent(TURN, 'read the version off core-rtr1');
+    stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 2, TURN));
+    stream.receive(
+      event(1, {
+        type: 'tool_start',
+        call_id: 'c1',
+        name: 'run_commands',
+        title: 'Run commands',
+        input_summary: 'devices: core-rtr1',
+      }),
+    );
+    stream.receive(
+      event(2, {
+        type: 'approval_needed',
+        call_id: 'c1',
+        name: 'run_commands',
+        title: 'Run commands',
+        detail: 'devices: core-rtr1 · commands: show version',
+      }),
+    );
+
+    expect(stream.snapshot().live?.approvals).toEqual([
+      {
+        call_id: 'c1',
+        name: 'run_commands',
+        title: 'Run commands',
+        detail: 'devices: core-rtr1 · commands: show version',
+      },
+    ]);
+    expect(stream.snapshot().live?.blocks[0]).toMatchObject({ type: 'tool', status: 'running' });
+    expect(stream.snapshot().live?.partial).toBe(false);
+    expect(stream.snapshot().gap).toBe(false);
+
+    // Answered in another window, the same: the end of the call is not in
+    // the next read either, and the question goes with it.
+    stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
+    stream.receive(
+      event(3, { type: 'tool_end', call_id: 'c1', status: 'denied', result_summary: 'denied by the user' }),
+    );
+    expect(stream.snapshot().live?.approvals).toEqual([]);
+    expect(stream.snapshot().live?.blocks[0]).toMatchObject({ status: 'denied' });
+
+    // What this window has applied is still applied once only.
+    stream.receive(event(3, { type: 'tool_end', call_id: 'c1', status: 'denied', result_summary: 'again' }));
+    expect(stream.snapshot().live?.blocks).toHaveLength(1);
+    expect(stream.snapshot().live?.blocks[0]).toMatchObject({ result_summary: 'denied by the user' });
+  });
+
   it('adds up the usage of every model call in the turn', () => {
     const stream = new ChatStream();
     stream.attach(view([], 0));
