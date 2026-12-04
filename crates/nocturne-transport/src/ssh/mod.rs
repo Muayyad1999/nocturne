@@ -9,6 +9,7 @@ mod auth;
 mod client;
 mod jump;
 mod keys;
+mod rekey;
 mod sftp;
 
 pub use client::{ExecOutput, SshSession, connect_ssh};
@@ -19,6 +20,9 @@ pub use sftp::{Sftp, SftpEntry};
 
 pub(crate) use algorithms::{CryptoPolicy, Role, preferred as preferred_algorithms};
 pub(crate) use keys::decode_private_key;
+#[cfg(test)]
+pub(crate) use rekey::RekeyPolicy;
+pub(crate) use rekey::at_key_limit as rekey_at_key_limit;
 
 /// Most hops a `ProxyJump` chain may have.
 pub(crate) const MAX_JUMP_HOSTS: usize = 5;

@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use russh::client;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, StatusCode};
@@ -16,6 +15,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use super::client::{SessionInner, release};
+use super::rekey::LeasedStream;
 use crate::error::TransportError;
 
 const COPY_BUFFER: usize = 64 * 1024;
@@ -62,7 +62,7 @@ impl fmt::Debug for Sftp {
 
 impl Sftp {
     pub(crate) async fn start(
-        stream: russh::ChannelStream<client::Msg>,
+        stream: LeasedStream,
         session: Arc<SessionInner>,
     ) -> Result<Sftp, TransportError> {
         let sftp = SftpSession::new(stream).await.map_err(sftp_error)?;

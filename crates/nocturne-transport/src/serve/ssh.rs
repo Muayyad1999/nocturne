@@ -7,7 +7,9 @@
 //! and a client that has nothing more to send (`ssh host < script`) shows up
 //! as `Input::Close` behind what it did send. When the device closes the
 //! session, the client is told exit status 0. `exec`, subsystems (SFTP) and
-//! forwarding are refused.
+//! forwarding are refused. The server answers the key re-exchanges its
+//! clients start, and starts one itself only once the keys have carried
+//! their limit (see `settings`).
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -33,12 +35,15 @@ use crate::connection::{Connection, ConnectionReader, Input, Output};
 use crate::drain;
 use crate::error::TransportError;
 use crate::relay::{Relay, Staging};
-use crate::ssh::{CryptoPolicy, Role, decode_private_key, preferred_algorithms};
+use crate::ssh::{
+    CryptoPolicy, Role, decode_private_key, preferred_algorithms, rekey_at_key_limit,
+};
 
 /// Terminal size assumed until the client says otherwise.
 const DEFAULT_SIZE: (u16, u16) = (80, 24);
 /// The receive window of a channel: what a client may send before the server
-/// has seen it. Consoles need little.
+/// has seen it. Consoles need little. (No window makes a key re-exchange
+/// started by this server safe: see [`settings`].)
 const WINDOW: u32 = 256 * 1024;
 /// The window while a device is behind on its input (see [`Congestion`]).
 const TRICKLE_WINDOW: u32 = 2;
@@ -121,6 +126,9 @@ pub(crate) struct SshServerOptions {
     /// Staged input at which a channel is closed, instead of
     /// [`INPUT_LIMIT`].
     pub input_limit: Option<usize>,
+    /// When the server starts key re-exchanges, instead of only at the key
+    /// limit (tests show with it what an earlier one would risk).
+    pub rekey_limits: Option<russh::Limits>,
 }
 
 /// Serves SSH on `config.bind`, bridging every shell to the connection the
@@ -218,6 +226,17 @@ fn settings(
         inactivity_timeout: None,
         keepalive_interval: Some(keepalive_interval),
         keepalive_max,
+        // The side that starts a key re-exchange takes, until the other
+        // side's KEXINIT arrives, at most 2 × WINDOW of its channel messages
+        // (russh's "pending" limit), and a client may have WINDOW in flight
+        // on each of up to MAX_CHANNELS channels: 4 MiB against 512 KiB. Both
+        // figures follow `window_size`, which is also every channel's first
+        // window, so no window closes the gap for more than one busy
+        // channel. The server therefore leaves re-keying to its clients
+        // (every common one re-keys; answering is safe), and starts one only
+        // for a client that let the keys carry their limit: past it, one key
+        // is not used, whatever that may cost the connection.
+        limits: options.rekey_limits.unwrap_or_else(rekey_at_key_limit),
         ..server::Config::default()
     });
     let shared = Arc::new(Shared {
@@ -821,4 +840,40 @@ async fn refuse_flood(client: ChannelReadHalf, sink: &ChannelWriteHalf<Msg>) {
         let _ = sink.close().await;
     };
     let _ = tokio::time::timeout(GOODBYE_TIMEOUT, hang_up).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nobody;
+
+    #[async_trait::async_trait]
+    impl SessionHandler for Nobody {
+        async fn open(
+            &self,
+            _peer: SocketAddr,
+            _user: Option<&str>,
+            _cols: u16,
+            _rows: u16,
+        ) -> Option<Connection> {
+            None
+        }
+    }
+
+    #[test]
+    fn the_server_starts_a_key_exchange_only_once_the_keys_have_carried_a_gibibyte() {
+        // It answers those its clients start; one it started could be ended
+        // by russh (see `settings`, and the test that shows it), so it starts
+        // one only where the alternative is to go on with spent keys.
+        let (config, _) = settings(
+            SshServerConfig::default(),
+            Arc::new(Nobody),
+            SshServerOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(config.limits.rekey_write_limit, 1 << 30);
+        assert_eq!(config.limits.rekey_read_limit, 1 << 30);
+        assert!(config.limits.rekey_time_limit > Duration::from_secs(86_400 * 365 * 100));
+    }
 }

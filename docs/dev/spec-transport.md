@@ -237,9 +237,101 @@ releases).**
   get through a connection that buffers next to nothing, whether or not the
   other end reads while it writes (OpenSSH does, a plain russh peer does
   not).
+* Keys are renewed before they have carried their limit, however many
+  channels are open, and a scheduled key re-exchange must not end the
+  session; see "Key re-exchanges" below.
 * SFTP via `russh-sftp` (add it to the crate's `Cargo.toml`).
 * Agent auth: implement if russh exposes a usable agent client on both Unix
   and Windows; otherwise return `Unsupported` on the missing platform.
+
+**Key re-exchanges.** The side that starts one keeps taking the other side's
+channel messages until that side's own KEXINIT arrives (they were sent before
+it knew), but russh 0.65 takes at most twice its configured `window_size` of
+them, counted as message payload (a channel's data plus 9 bytes of header, 13
+for extended data), and then ends the session with `Error::Pending`
+("Pending buffer limit reached"). The other side may have a whole window in
+flight on every channel, and every channel's first window is `window_size`:
+two channels with full windows pass the limit by their headers alone, three
+with two thirds of theirs. Only the side that starts an exchange is held to
+this; answering one is not. OpenSSH has no such limit: `sshd` re-keying with
+8 MB of Nocturne's input in flight on four channels, and `ssh` set to re-key
+every 64 KiB against `serve_ssh` while 8 MB of output came back, both carried
+on. But when Nocturne's client started the exchange with 8 MB of `sshd`'s
+output in flight on four channels, its own russh ended the session: whoever
+the peer, the limit is on the side that starts.
+
+What one set of keys may carry is a gibibyte either way, whatever the cipher
+(`rekey::KEY_LIMIT`). That is what OpenSSH allows the ciphers it treats as
+having 8-byte blocks, 3des-cbc (which the legacy set offers) and
+chacha20-poly1305 — OpenSSH 9.6's `ssh -v` says "rekey out after 134217728
+blocks" for both, and 4294967296 blocks of 16 bytes (64 GiB) for AES — and
+what RFC 4344 §3.2 advises for 64-bit block ciphers, for which renewing
+every 2^16 blocks (512 KiB) "may be too expensive". It also keeps a key far
+from 2^32 packets (RFC 4344 §3.1), at which chacha20-poly1305 would reuse a
+nonce: russh lets the sequence number wrap. Waiting for a safe moment must
+therefore end somewhere.
+
+* The client asks for new keys after half a gibibyte either way or an hour,
+  whichever comes first (with the legacy algorithm set on volume only),
+  counting the bytes russh reads and writes since the last completed
+  exchange, whichever side started it. russh's own automatic re-keying is
+  off: a due exchange is asked for only while at most one channel is open,
+  so that the server can have one window (2 MiB) in flight, half the 4 MiB
+  limit — headers included, unless the server cuts that window into packets
+  of fewer than 9 bytes each. A channel counts from before it is asked for
+  until the server closes it or Nocturne lets go of it, which it does only
+  once the channel's CLOSE is queued: also when a channel is given up on
+  while it is being set up (dropping a russh channel does not close it). The
+  server may still be sending on a channel Nocturne let go of until that
+  CLOSE reaches it, and russh never says when the server's answer arrives, so
+  after such a channel a ping round trip comes first: what the server sent
+  before answering it has arrived by then. With two or more channels open, a
+  due exchange waits until only one is left (in the application every
+  session has one: a shell, or the SFTP browser's channel; each jump host
+  carries one tunnel). If a channel's opening was given up on before the
+  answer came, or its CLOSE could not be queued within two seconds, it may be
+  open uncounted, and that session asks for no more scheduled exchanges.
+* Once the keys have carried a gibibyte either way, the client asks at once,
+  however many channels are open, without waiting for a ping or for a channel
+  being opened. A session with two busy channels and a server that never
+  re-keys would otherwise use one key for ever (a second shell open beside an
+  8 MiB flood: no exchange at all before this limit). If the server has more
+  than 4 MiB on its way at that moment — two or more channels with full
+  windows — russh ends the session (below): the price of never using a key
+  past its limit.
+* `serve_ssh` answers the exchanges its clients start, and starts one only
+  once the keys have carried a gibibyte either way (its russh limits; never
+  on time). russh counts payload, so a client that renews at a gibibyte by
+  its own count gets there first: OpenSSH with chacha20-poly1305, which
+  counts headers and padding too, and Nocturne's client, which counts what
+  crosses the wire and asks from half a gibibyte. Choosing a window that
+  makes an exchange the server starts safe cannot work. A client may have
+  `WINDOW` (256 KiB) in flight on each of up to `MAX_CHANNELS` (16) channels,
+  4 MiB, against a limit of 2 × `WINDOW` = 512 KiB; both follow the same
+  `window_size`, which is also every channel's first window
+  (`adjust_window` only sets the windows re-opened later), so N busy
+  channels have N/2 times the limit in flight whatever the window. Only a
+  client that lets its keys carry more meets the server's exchange (one that
+  never renews them, or OpenSSH with AES, which renews after 64 GiB), and
+  only with more than 512 KiB of input on its way at that moment does russh
+  end its connection.
+* Should russh end a session this way, every channel closes with
+  "connection lost: the SSH library ended the session during a key
+  re-exchange Nocturne started, as more data was in flight from the server
+  than it holds meanwhile" — never a generic failure. Nothing is reconnected
+  or sent again on its own: a command sent twice can apply a configuration
+  twice.
+* What Nocturne cannot prevent: a peer built on russh that starts an
+  exchange while Nocturne has several busy channels toward it may be ended
+  by its own russh. Nocturne then sees the connection closed ("connection
+  closed by remote host"), with no reason it can tell apart from any other.
+  Bounding what Nocturne keeps in flight across all channels would need
+  acknowledgements russh 0.65 does not give the application (a window
+  adjustment reaches the handler without its amount; a ping per batch would
+  stall against devices that never answer global requests). The cure is in
+  russh: hold the other side to the windows actually granted rather than to
+  2 × `window_size`, and let a client choose the windows it re-opens (its
+  `adjust_window` result is ignored today).
 
 **Telnet.** Proper option negotiation state (RFC 854/855/1143-style: never
 loop): accept server `WILL ECHO` / `WILL SGA`, answer `DO TTYPE` with the
@@ -313,7 +405,20 @@ lab and the core's fakes name the simulated addresses themselves
    that holds a couple of kilobytes (the operating system's socket buffers
    must not be what makes it work) — our client with our server, and each of
    them with a plain russh peer that stops reading while it writes, so that
-   each end is shown to keep reading on its own. Where a session comes from:
+   each end is shown to keep reading on its own. Key re-exchanges with
+   megabytes in flight, put there by a link that holds one direction back
+   while the exchange starts: one that falls due while four shells have a
+   window of output on the way waits, and happens once one shell is left;
+   shells closed with output still on the way hold it back until the ping
+   has come back; a channel given up on before the server answered holds
+   scheduled ones back; one session with one shell re-keys on volume, under
+   load, and on time, when idle; with a second shell open throughout, keys
+   are still renewed each time they reach their limit; a shell given up on
+   after its channel opened has the channel closed; a session russh ends
+   during one says so; and, as the reason `serve_ssh` starts one only at the
+   key limit, a server made to start one early with four shells' windows of
+   input in flight loses the connection (this test failing would mean russh
+   lifted the limit). Where a session comes from:
    for SSH and Telnet, `local_addr` is the client address `serve_ssh` /
    `serve_telnet` handed its session handler and `peer_addr` the address the
    server listens on; a host name stays the name in `peer` while `peer_addr`

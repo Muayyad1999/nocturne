@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use russh::keys::{Algorithm, EcdsaCurve, HashAlg};
-use russh::{AlgorithmKind, Limits, Preferred, cipher, client, compression, kex, mac};
+use russh::{AlgorithmKind, Preferred, cipher, client, compression, kex, mac};
 
 /// Which preference set a connection attempt uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,19 +153,11 @@ fn with_legacy<T: Clone>(modern: &[T], extra: &[T], legacy: bool) -> Vec<T> {
 
 /// russh client configuration for one connection attempt.
 pub(crate) fn client_config(policy: CryptoPolicy, keepalive: Option<Duration>) -> client::Config {
-    let (gex, limits) = match policy {
+    let gex = match policy {
         // OpenSSH's own floor is 2048 bits.
-        CryptoPolicy::Modern => (client::GexParams::new(2048, 3072, 8192), Limits::default()),
-        // Old CPUs take ages over large groups, and old firmware often
-        // mishandles a client-initiated re-key: keep the group small and only
-        // re-key on volume (like OpenSSH, which has no time limit by default).
-        CryptoPolicy::Legacy => (
-            client::GexParams::new(2048, 2048, 8192),
-            Limits {
-                rekey_time_limit: Duration::from_secs(u32::MAX.into()),
-                ..Limits::default()
-            },
-        ),
+        CryptoPolicy::Modern => client::GexParams::new(2048, 3072, 8192),
+        // Old CPUs take ages over large groups: keep the group small.
+        CryptoPolicy::Legacy => client::GexParams::new(2048, 2048, 8192),
     };
     client::Config {
         client_id: russh::SshId::Standard(Cow::Borrowed(concat!(
@@ -174,7 +166,10 @@ pub(crate) fn client_config(policy: CryptoPolicy, keepalive: Option<Duration>) -
         ))),
         preferred: preferred(policy, Role::Client),
         gex: gex.unwrap_or_default(),
-        limits,
+        // When this side asks for new keys is decided in `rekey`, which
+        // knows what russh's own limits do not: how many channels could be
+        // busy when it does.
+        limits: super::rekey::never(),
         keepalive_interval: keepalive,
         keepalive_max: 3,
         inactivity_timeout: None,
@@ -515,11 +510,20 @@ mod tests {
         let modern = client_config(CryptoPolicy::Modern, Some(Duration::from_secs(30)));
         assert_eq!(modern.keepalive_interval, Some(Duration::from_secs(30)));
         assert_eq!(modern.gex.min_group_size(), 2048);
-        assert_eq!(modern.limits.rekey_time_limit, Duration::from_secs(3600));
 
         let legacy = client_config(CryptoPolicy::Legacy, None);
         assert_eq!(legacy.keepalive_interval, None);
         assert_eq!(legacy.gex.preferred_group_size(), 2048);
-        assert!(legacy.limits.rekey_time_limit > Duration::from_secs(86_400 * 365));
+    }
+
+    #[test]
+    fn russh_never_starts_a_key_exchange_of_its_own() {
+        // `rekey` does, when it is safe to; russh would at any moment.
+        for policy in [CryptoPolicy::Modern, CryptoPolicy::Legacy] {
+            let limits = client_config(policy, None).limits;
+            assert_eq!(limits.rekey_write_limit, usize::MAX);
+            assert_eq!(limits.rekey_read_limit, usize::MAX);
+            assert!(limits.rekey_time_limit > Duration::from_secs(86_400 * 365 * 100));
+        }
     }
 }

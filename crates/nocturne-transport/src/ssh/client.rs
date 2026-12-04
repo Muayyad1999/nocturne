@@ -17,6 +17,7 @@ use super::algorithms::{CryptoPolicy, Negotiated, client_config, describe_no_com
 use super::auth;
 use super::jump;
 use super::keys::{HostKeyVerifier, PresentedKey};
+use super::rekey::{self, ChannelLease, LeasedStream, Metered, RekeyPolicy, Rekeying, Schedule};
 use super::sftp::Sftp;
 use super::{LegacyCrypto, SshAuth, SshParams};
 use crate::connection::{
@@ -35,7 +36,7 @@ const OUTPUT_HIGH_WATER: usize = 4 * 1024 * 1024;
 /// it, so there is nothing to wait for beyond what is already in flight.
 const CLOSE_GRACE: Duration = Duration::from_millis(100);
 /// How long a polite goodbye may take.
-const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// Authentication back-ends (RADIUS, TACACS+) can be slow; each exchange gets
 /// at least this long.
 const MIN_AUTH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -60,6 +61,8 @@ pub(crate) struct Shared {
     verifying: AtomicBool,
     /// Flips to `true` when the session loop has ended.
     ended: watch::Sender<bool>,
+    /// When this side starts a key re-exchange.
+    rekeying: Arc<Rekeying>,
 }
 
 #[derive(Default)]
@@ -81,11 +84,12 @@ enum DisconnectCause {
 }
 
 impl Shared {
-    fn new() -> Self {
+    fn new(rekey: RekeyPolicy) -> Self {
         Self {
             state: Mutex::new(State::default()),
             verifying: AtomicBool::new(false),
             ended: watch::Sender::new(false),
+            rekeying: Rekeying::new(rekey),
         }
     }
 
@@ -159,6 +163,17 @@ impl client::Handler for ClientHandler {
         let mut state = self.shared.state();
         state.negotiated = Some(Negotiated::from_names(names));
         state.server_id = Some(String::from_utf8_lossy(session.remote_sshid()).into_owned());
+        drop(state);
+        self.shared.rekeying.exchanged();
+        Ok(())
+    }
+
+    async fn channel_close(
+        &mut self,
+        channel: russh::ChannelId,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.shared.rekeying.closed(channel);
         Ok(())
     }
 
@@ -211,6 +226,12 @@ fn describe_session_end(error: &russh::Error) -> Option<String> {
         russh::Error::KeepaliveTimeout => {
             "connection lost: the server stopped answering keep-alives".to_owned()
         }
+        // `rekey` asks for new keys only where this should not happen; if it
+        // does all the same, the person has to learn what it was.
+        russh::Error::Pending => "connection lost: the SSH library ended the session during a \
+             key re-exchange Nocturne started, as more data was in flight from the server than it \
+             holds meanwhile"
+            .to_owned(),
         other => format!("connection lost: {other}"),
     })
 }
@@ -219,10 +240,12 @@ fn describe_session_end(error: &russh::Error) -> Option<String> {
 
 /// An authenticated russh session, shared by everything that runs over it.
 pub(crate) struct SessionInner {
-    handle: client::Handle<ClientHandler>,
+    handle: Arc<client::Handle<ClientHandler>>,
     shared: Arc<Shared>,
     /// The previous hop of a jump chain: kept alive by, and dropped after, us.
     via: Option<Arc<SessionInner>>,
+    /// Starts this side's key re-exchanges once the session is logged in.
+    _rekeying: Option<Schedule>,
 }
 
 impl SessionInner {
@@ -245,13 +268,17 @@ impl SessionInner {
         limit: Duration,
     ) -> Result<impl AsyncRead + AsyncWrite + Send + Unpin + use<>, TransportError> {
         let opening = self
-            .handle
-            .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0);
+            .shared
+            .rekeying
+            .open(
+                self.handle
+                    .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0),
+            );
         let target = host_port(host, port);
         match tokio::time::timeout(limit, opening).await {
             Err(_) => Err(TransportError::ConnectTimeout),
             // The channel is closed once the next session lets go of it.
-            Ok(Ok(channel)) => Ok(channel.into_stream()),
+            Ok(Ok((channel, lease))) => Ok(LeasedStream::new(channel, lease)),
             Ok(Err(russh::Error::ChannelOpenFailure(reason))) => Err(match reason {
                 russh::ChannelOpenFailure::ConnectFailed => TransportError::Unreachable(format!(
                     "the jump host could not connect to {target}"
@@ -311,6 +338,8 @@ pub(crate) struct ConnectOptions {
     pub keepalive: Option<Duration>,
     pub legacy: LegacyCrypto,
     pub verifier: Arc<dyn HostKeyVerifier>,
+    /// Instead of the thresholds that go with the algorithms (tests).
+    pub rekey: Option<RekeyPolicy>,
 }
 
 impl ConnectOptions {
@@ -320,6 +349,7 @@ impl ConnectOptions {
             keepalive: (params.keepalive_s > 0).then(|| Duration::from_secs(params.keepalive_s)),
             legacy: params.legacy,
             verifier,
+            rekey: None,
         }
     }
 }
@@ -347,7 +377,10 @@ pub(crate) async fn establish<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let shared = Arc::new(Shared::new());
+    let rekey = options
+        .rekey
+        .unwrap_or_else(|| RekeyPolicy::for_algorithms(policy));
+    let shared = Arc::new(Shared::new(rekey));
     let handler = ClientHandler {
         host: endpoint.host.to_owned(),
         port: endpoint.port,
@@ -366,17 +399,22 @@ where
         (options.timeout * 3).max(MIN_AUTH_TIMEOUT),
     )
     .await;
-    let session = SessionInner {
-        handle,
+    let mut session = SessionInner {
+        handle: Arc::new(handle),
         shared,
         via,
+        _rekeying: None,
     };
     match authenticated {
-        Ok(report) => Ok(Established {
-            session: Arc::new(session),
-            legacy_signature: report.legacy_signature,
-            socket,
-        }),
+        Ok(report) => {
+            let rekeying = Arc::clone(&session.shared.rekeying);
+            session._rekeying = Some(rekey::start(rekeying, Arc::clone(&session.handle)));
+            Ok(Established {
+                session: Arc::new(session),
+                legacy_signature: report.legacy_signature,
+                socket,
+            })
+        }
         Err(error) => {
             session.disconnect().await;
             Err(error)
@@ -400,6 +438,7 @@ where
     // russh stops reading while it has something to write; a peer that does
     // the same would wait for us as we wait for it.
     let stream = drain::always_read(stream, UNREAD_HIGH_WATER);
+    let stream = Metered::new(stream, Arc::clone(&shared.rekeying));
     let connecting = client::connect_stream(config, stream, handler);
     tokio::pin!(connecting);
     let mut deadline = Instant::now() + limit;
@@ -553,7 +592,25 @@ impl SshSession {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let options = ConnectOptions::new(params, verifier);
+        Self::connect_over_with(stream, params, verifier, None).await
+    }
+
+    /// [`Self::connect_over`], starting key re-exchanges after `rekey`
+    /// rather than after what goes with the algorithms.
+    #[cfg(test)]
+    pub(crate) async fn connect_over_with<S>(
+        stream: S,
+        params: &SshParams,
+        verifier: Arc<dyn HostKeyVerifier>,
+        rekey: Option<RekeyPolicy>,
+    ) -> Result<SshSession, TransportError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let options = ConnectOptions {
+            rekey,
+            ..ConnectOptions::new(params, verifier)
+        };
         let endpoint = Endpoint {
             host: &params.host,
             port: params.port,
@@ -576,6 +633,18 @@ impl SshSession {
         &self.info
     }
 
+    /// Key exchanges completed on this session, the first one included.
+    #[cfg(test)]
+    pub(crate) fn key_exchanges(&self) -> u64 {
+        self.session.shared.rekeying.exchanges()
+    }
+
+    /// Asks for a key re-exchange now, whatever the session is doing.
+    #[cfg(test)]
+    pub(crate) async fn start_key_exchange(&self) {
+        self.session.handle.rekey_soon().await.unwrap();
+    }
+
     /// PTY + shell channel as a `Connection`.
     ///
     /// The connection keeps the session alive for as long as it is open.
@@ -583,26 +652,27 @@ impl SshSession {
     /// [`Connection::supports_break`]).
     pub async fn shell(&self) -> Result<Connection, TransportError> {
         let opening = async {
-            let mut channel = self.open_channel().await?;
+            let mut opened = Unfinished(Some(self.open_channel().await?));
+            let channel = opened.channel()?;
             let mut early = Vec::new();
             let (cols, rows) = (u32::from(self.cols), u32::from(self.rows));
             channel
                 .request_pty(true, &self.term, cols, rows, 0, 0, &[])
                 .await
                 .map_err(channel_error)?;
-            if !request_accepted(&mut channel, &mut early).await? {
+            if !request_accepted(channel, &mut early).await? {
                 tracing::warn!(peer = %self.info.peer, "the server refused to allocate a terminal");
             }
             channel.request_shell(true).await.map_err(channel_error)?;
-            if !request_accepted(&mut channel, &mut early).await? {
-                let _ = channel.close().await;
+            if !request_accepted(channel, &mut early).await? {
                 return Err(TransportError::Protocol(
                     "the server refused to start a shell".to_owned(),
                 ));
             }
-            Ok((channel, early))
+            let (channel, lease) = opened.finished().ok_or(TransportError::Closed)?;
+            Ok((channel, lease, early))
         };
-        let (channel, early) = self.bounded(opening).await?;
+        let (channel, lease, early) = self.bounded(opening).await?;
 
         let features = Features {
             break_unsupported: Some(BREAK_UNSUPPORTED),
@@ -611,6 +681,7 @@ impl SshSession {
             Connection::pair_with(self.info.clone(), Connection::DEFAULT_BUFFER, features);
         tokio::spawn(run_shell(
             channel,
+            lease,
             backend,
             Arc::clone(&self.session),
             early,
@@ -635,9 +706,9 @@ impl SshSession {
         let Ok(channel) = tokio::time::timeout_at(deadline, self.open_channel()).await else {
             return Err(TransportError::Timeout);
         };
-        let mut running = Command(Some(channel?));
+        let mut running = Unfinished(Some(channel?));
         let collecting = async {
-            let channel = running.0.as_mut().ok_or(TransportError::Closed)?;
+            let channel = running.channel()?;
             channel.exec(true, command).await.map_err(channel_error)?;
             collect_exec(channel).await
         };
@@ -647,7 +718,7 @@ impl SshSession {
         };
         if result.is_ok() {
             // It ran to its end; the server closed the channel.
-            running.0 = None;
+            drop(running.finished());
         }
         result
     }
@@ -655,18 +726,19 @@ impl SshSession {
     /// Opens the SFTP subsystem.
     pub async fn sftp(&self) -> Result<Sftp, TransportError> {
         let opening = async {
-            let mut channel = self.open_channel().await?;
+            let mut opened = Unfinished(Some(self.open_channel().await?));
+            let channel = opened.channel()?;
             channel
                 .request_subsystem(true, "sftp")
                 .await
                 .map_err(channel_error)?;
-            if !request_accepted(&mut channel, &mut Vec::new()).await? {
-                let _ = channel.close().await;
+            if !request_accepted(channel, &mut Vec::new()).await? {
                 return Err(TransportError::Unsupported(
                     "the server does not offer the SFTP subsystem".to_owned(),
                 ));
             }
-            Sftp::start(channel.into_stream(), Arc::clone(&self.session)).await
+            let (channel, lease) = opened.finished().ok_or(TransportError::Closed)?;
+            Sftp::start(LeasedStream::new(channel, lease), Arc::clone(&self.session)).await
         };
         self.bounded(opening).await
     }
@@ -677,10 +749,13 @@ impl SshSession {
         release(self.session).await;
     }
 
-    async fn open_channel(&self) -> Result<Channel<client::Msg>, TransportError> {
-        self.session
-            .handle
-            .channel_open_session()
+    async fn open_channel(&self) -> Result<(Channel<client::Msg>, ChannelLease), TransportError> {
+        let session = &self.session;
+        let opening = session.handle.channel_open_session();
+        session
+            .shared
+            .rekeying
+            .open(opening)
             .await
             .map_err(channel_error)
     }
@@ -746,6 +821,7 @@ async fn request_accepted(
 /// Bridges a shell channel and a [`Backend`] until either side is done.
 async fn run_shell(
     channel: Channel<client::Msg>,
+    lease: ChannelLease,
     backend: Backend,
     session: Arc<SessionInner>,
     early: Vec<Bytes>,
@@ -768,7 +844,7 @@ async fn run_shell(
     // that `Closed` means "everything is torn down". The receiving half goes
     // first: nobody drains it any more, and russh must not wait on it.
     drop((source, input, output));
-    let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, sink.close()).await;
+    lease.let_go_after(sink.close()).await;
     drop(sink);
     release(session).await;
     if let Outcome::Closed(reason) = outcome {
@@ -884,17 +960,33 @@ pub struct ExecOutput {
     pub exit_status: Option<u32>,
 }
 
-/// The channel of a command that is running; closed when it is given up on.
-struct Command(Option<Channel<client::Msg>>);
+/// A channel being set up, or running a command; closed when it is given up
+/// on. (Dropping a russh channel does not close it: the server would keep it
+/// open, and go on sending on it, while it is no longer counted.)
+struct Unfinished(Option<(Channel<client::Msg>, ChannelLease)>);
 
-impl Drop for Command {
+impl Unfinished {
+    fn channel(&mut self) -> Result<&mut Channel<client::Msg>, TransportError> {
+        self.0
+            .as_mut()
+            .map(|(channel, _)| channel)
+            .ok_or(TransportError::Closed)
+    }
+
+    /// The channel, which is no longer closed when this is dropped.
+    fn finished(&mut self) -> Option<(Channel<client::Msg>, ChannelLease)> {
+        self.0.take()
+    }
+}
+
+impl Drop for Unfinished {
     fn drop(&mut self) {
-        let Some(channel) = self.0.take() else { return };
+        let Some((channel, lease)) = self.0.take() else {
+            return;
+        };
         // No runtime means the whole connection is going away anyway.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, channel.close()).await;
-            });
+            runtime.spawn(async move { lease.let_go_after(channel.close()).await });
         }
     }
 }

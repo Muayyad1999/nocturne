@@ -78,6 +78,35 @@ Fallback only if another crate's manifest breaks the workspace again (mention in
         the transport of every client session (every hop, so the tunnel too) and every `serve_ssh` connection.
         Tests over a 2 KiB in-memory pipe: our client ↔ our server, ↔ a plain russh server, plain russh client ↔
         our server. Not affected: OpenSSH as the peer (it keeps reading while it writes).
+- [x] Finding t3 (a key re-exchange under load ends the session, russh `Error::Pending`): russh 0.65.1 lets the
+      side that STARTS a re-exchange take at most 2 × its config `window_size` of the other side's messages ≥ 50
+      (payload: data + 9/13 header bytes) before that side's KEXINIT, then ends the session; the answering side is
+      never limited. Reproduced deterministically with `tests::support::valve` (one direction held while the
+      exchange starts): client starting with 4 × 2 MiB of serve_ssh output in flight → `Pending` in our client;
+      serve_ssh made to start (test knob `rekey_limits`) with 4 × 256 KiB of input in flight → `Pending` in the
+      server, client sees "connection closed by remote host"; 10/10 runs each. OpenSSH: sshd starting (RekeyLimit
+      3 s) with 8 MB of our input in flight → fine (queues its replies); our client forced to start with 8 MB of
+      sshd output in flight → our `Pending`; `ssh` re-keying every 64 KiB against serve_ssh → fine.
+      Fix: serve_ssh starts none (limits `rekey::never()`); the client turns russh's automatic re-keying off and
+      runs its own schedule (`ssh/rekey.rs`, 1 GiB / 1 h, legacy volume only) that asks (`rekey_soon`) only while
+      ≤ 1 channel is open, and after a channel WE let go of, only after a ping round trip (russh removes a channel
+      we close at once and never calls `channel_close` for the server's answering CLOSE, so what the server sent
+      on it before our CLOSE reached it is flushed by the ping). Channels are counted by id with a `ChannelLease`,
+      let go of only once the channel's CLOSE is queued (`let_go_after`): shell task, exec `Command`, and
+      `LeasedStream` for SFTP and jump tunnels — russh's `ChannelStream` sends its CLOSE from a spawned task, and
+      russh-sftp drops the stream only when its own tasks end, so neither could order CLOSE before the ping.
+      A channel open given up on before the answer, or a CLOSE not queued within 2 s: `lost_track`, the session
+      starts no more re-keys.
+      `Error::Pending` gets its own close reason. Experiment code (sshd on a scratch port):
+      `.../scratchpad/work/fix:transport-rekey/openssh-experiments.rs`.
+      Review: that left a session with ≥ 2 channels (or `lost_track`) and a server that never re-keys using
+      one key for ever (test: 2 shells, 8 MiB flood, 0 exchanges), and `serve_ssh` never re-keying at all. Now
+      `rekey::KEY_LIMIT` = 1 GiB either way (OpenSSH 9.6 `ssh -v`: 3des-cbc and chacha20-poly1305 "rekey out
+      after 134217728 blocks", AES 4294967296; RFC 4344 §3.2 advises 1 GB, not 2^(L/4) blocks, for L < 128):
+      the client schedules at 512 MiB / 1 h (≤ 1 channel) and asks at once at 1 GiB whatever the channels
+      (no ping, no gate); `serve_ssh` limits = 1 GiB payload either way, never on time (`at_key_limit`).
+      Also: `shell()`/`sftp()` given up on after the channel opened now close it (`Unfinished`, formerly
+      exec's `Command`): a dropped russh `Channel` sends no CLOSE, so the lease was let go of an open channel.
 - [x] tests/stock_clients.rs (8 tests): serve_ssh / serve_telnet against the stock OpenSSH `ssh` client
       (no terminal + in a pty via our own `connect_local`: pty size, window-change, password and
       keyboard-interactive via SSH_ASKPASS, every modern kex/cipher/MAC + compression + ed25519/rsa-sha2 host
@@ -142,6 +171,11 @@ Client API facts:
 - `GexParams::new(min, preferred, max)` rejects min < 2048 → 1024-bit GEX groups impossible.
 - publickey auth always probes first (no signature) then signs. `best_supported_rsa_hash()`:
   `Some(Some(h))`, `Some(None)` (ext-info without rsa-sha2), `None` (no ext-info).
+- Re-keying: `Limits::new` asserts ≤ 1 GiB (nonce reuse); the struct literal does not. russh counts payload
+  bytes for its limits (reset per key); sequence numbers wrap silently. `client::Handle::rekey_soon()`
+  and `send_ping()` (waits for the reply; also returns Ok when the session is gone) exist; the server has no way to
+  start one except its limits. Pending check: `client/mod.rs` and `server/mod.rs` `reply()`. Client
+  `adjust_window` result is stored but never used (window always re-opened to `config.window_size`).
 - Server: `server::run_stream(config, stream, handler) -> RunningSession` (Future + `.handle()`);
   handler callbacks get data AND the `Channel<Msg>` read half gets it via `chan.send().await` → either
   drop the Channel or drain it. Unknown channel requests (incl. "break") are auto-rejected.

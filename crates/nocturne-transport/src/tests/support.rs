@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
+use tokio::sync::{mpsc, watch};
 
 use crate::serve::SessionHandler;
 use crate::{Backend, Connection, ConnectionInfo, ConnectionReader, Input, Output, TransportKind};
@@ -363,4 +365,107 @@ pub(crate) async fn in_the_end<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(180), future)
         .await
         .expect("timed out")
+}
+
+/// The two directions of an in-memory connection made with [`valve`].
+pub(crate) struct Valve {
+    pub to_server: Arc<Direction>,
+    pub to_client: Arc<Direction>,
+}
+
+/// One direction of a [`Valve`]. Held, it keeps taking whatever is written
+/// into it — the writer never waits — and passes none of it on until it is
+/// let go: that is how a test puts megabytes in flight at a moment of its
+/// choosing, whatever the operating system would buffer.
+pub(crate) struct Direction {
+    held: watch::Sender<bool>,
+    /// Bytes taken in and not passed on yet.
+    queued: AtomicUsize,
+}
+
+impl Direction {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            held: watch::Sender::new(false),
+            queued: AtomicUsize::new(0),
+        })
+    }
+
+    pub fn hold(&self) {
+        self.held.send_replace(true);
+    }
+
+    pub fn release(&self) {
+        self.held.send_replace(false);
+    }
+
+    /// Waits until at least `bytes` are held back.
+    pub async fn wait_queued(&self, bytes: usize) {
+        let filling = async {
+            while self.queued.load(Ordering::Acquire) < bytes {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        if tokio::time::timeout(PATIENCE, filling).await.is_err() {
+            panic!(
+                "{} bytes were held back, not {bytes}",
+                self.queued.load(Ordering::Acquire)
+            );
+        }
+    }
+}
+
+/// An in-memory connection between a client (the first stream) and a server
+/// (the second) whose directions can each be held back.
+pub(crate) fn valve() -> (DuplexStream, DuplexStream, Valve) {
+    const PIPE: usize = 64 * 1024;
+    let (client, client_side) = tokio::io::duplex(PIPE);
+    let (server_side, server) = tokio::io::duplex(PIPE);
+    let (from_client, to_client) = tokio::io::split(client_side);
+    let (from_server, to_server) = tokio::io::split(server_side);
+    let valve = Valve {
+        to_server: Direction::new(),
+        to_client: Direction::new(),
+    };
+    carry(from_client, to_server, Arc::clone(&valve.to_server));
+    carry(from_server, to_client, Arc::clone(&valve.to_client));
+    (client, server, valve)
+}
+
+/// Moves what arrives on `from` to `to`, holding it back while `direction`
+/// says so. The end of `from` reaches `to` once everything before it has.
+fn carry(
+    mut from: ReadHalf<DuplexStream>,
+    mut to: WriteHalf<DuplexStream>,
+    direction: Arc<Direction>,
+) {
+    let (chunks, mut queue) = mpsc::unbounded_channel::<Bytes>();
+    let taken = Arc::clone(&direction);
+    tokio::spawn(async move {
+        loop {
+            let mut buffer = BytesMut::with_capacity(64 * 1024);
+            match from.read_buf(&mut buffer).await {
+                Ok(0) | Err(_) => return,
+                Ok(read) => {
+                    taken.queued.fetch_add(read, Ordering::AcqRel);
+                    if chunks.send(buffer.freeze()).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    tokio::spawn(async move {
+        let mut held = direction.held.subscribe();
+        while let Some(chunk) = queue.recv().await {
+            if held.wait_for(|held| !*held).await.is_err() {
+                return;
+            }
+            if to.write_all(&chunk).await.is_err() {
+                return;
+            }
+            direction.queued.fetch_sub(chunk.len(), Ordering::AcqRel);
+        }
+        let _ = to.shutdown().await;
+    });
 }
