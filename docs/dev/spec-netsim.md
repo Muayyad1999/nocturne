@@ -92,9 +92,10 @@ pub struct FlowSpec {             // background traffic that moves interface cou
     pub bps: u64,                 // average rate
     pub pattern: FlowPattern,     // Constant | Sine { period_s } | Burst { on_s, off_s }
     pub enabled: bool,
-    pub dscp: Option<u8>,         // the marking the traffic carries, 0-63; None = none stated.
-                                  // Not written to the lab file when None, so older files
-                                  // load and save unchanged (see *Quality of service*)
+    pub dscp: Option<u8>,         // the marking the traffic carries, 0-63; None = none stated,
+                                  // and the traffic goes out unmarked: DSCP 0. Not written to
+                                  // the lab file when None, so older files load and save
+                                  // unchanged (see *Quality of service*)
 }
 
 // ---------------------------------------------------------------- catalog
@@ -394,10 +395,17 @@ chart and alert on, and a QoS change can be rehearsed. Contract across crates:
 * `policy-map NAME` → `(config-pmap)#`: `class {NAME | class-default}` →
   `(config-pmap-c)#`, `description`. In a class: `priority [KBPS | percent
   N]`, `bandwidth {KBPS | percent N}`, `police [cir] BPS [conform-action
-  transmit exceed-action drop]`, `shape average BPS`, `set dscp V`,
+  transmit exceed-action drop]`, `shape average BPS` (1 000 to
+  1 000 000 000 bit/s: "The value must be between 1,000 and 1,000,000,000
+  bits per second" from IOS 15.2(1)T on, command reference, `shape
+  (policy-map class)`; the lab's routers run 15.9(3)M), `set dscp V`,
   `service-policy CHILD` (three levels at most). `exit` from a class returns
   to the policy map; `class OTHER` from inside a class moves to it.
 * `service-policy {input | output} NAME` on a physical interface.
+* On a switch (`switch`, `switch-l3`): `mls qos`, QoS globally on (off by
+  default), and on a physical port `mls qos trust {dscp | cos}`. A router
+  has neither. What they do is under *Classification*. `mls qos` is written
+  just before the spanning-tree lines, a port's trust in its section.
 * Rendered in `show running-config` between spanning tree and the interfaces:
   class maps, `!`, policy maps (a policy applied inside another is written
   before it, so the text can be typed back), `!`. `class-default` is always the
@@ -407,8 +415,8 @@ Refused, like any other line the model has nothing behind (the change pipeline
 relies on that): every other MQC command (`random-detect`, `fair-queue`,
 `queue-limit`, `bandwidth remaining`, `shape peak`, policer actions other than
 transmit/drop, `match protocol`, `set cos` …); a class whose class map is not
-defined (`% class map NAME not configured`, the one message the reference
-quotes); a policy map that is not defined; a second policy in the same
+defined (`% class map NAME not configured`, as the reference quotes it); a
+policy map that is not defined; a second policy in the same
 direction; queueing in an input policy; `priority` together with `bandwidth`
 or `shape` in one class, or on `class-default`; removing a class map or policy
 map that is in use; a policy that would contain itself; a service policy on a
@@ -420,27 +428,62 @@ applied in (`% policy map NAME cannot be extended: a policy holds 1024
 classes at most, those of its child policies included` — three levels
 multiply, and a policy is written out in full whenever traffic is sorted
 through it; a class refused for this is not entered, so the lines after it
-are refused too instead of landing on the class before). Apart from the
-quoted one, the refusal texts are the simulator's own.
+are refused too instead of landing on the class before).
+
+And what IOS refuses of what the model does have (Cisco, "Low Latency
+Queueing with Priority Percentage Support", unless said otherwise):
+
+* `priority percent` and `bandwidth percent` that bring a policy's
+  percentages above 99 — they "cannot exceed 99 percent of the total
+  bandwidth available on the interface" (`% bandwidth percent 60 cannot be
+  configured in policy map P: its classes would reserve 120 percent, and 99
+  percent is the most`); a class's new share takes the place of its old one;
+* `bandwidth` in kbit/s where another class of the policy gives it in
+  percent, or the other way round — "The bandwidth units within the same
+  policy map must be identical"; a priority class may use either unit;
+* what does not fit where the policy applies: at an output attachment the
+  classes' `priority` and `bandwidth` (kbit/s, or their percentage worked
+  out) may reserve 99 percent of the interface's `bandwidth`, else of its
+  configured `speed`, else of what a port of its kind runs at; under a
+  shaped class, of the shape rate. The refusal is the one the command
+  reference quotes (`max-reserved-bandwidth`): `I/f GigabitEthernet0/2 class
+  B requested bandwidth 400000 (kbps) Available only 390000 (kbps)`. It is
+  checked when a policy is attached and whenever something it depends on
+  changes (a class's share or shaper, a child policy, the interface's
+  `bandwidth` or `speed`), and the change is refused, so every
+  configuration the device holds fits and is taken again when it is typed
+  back. Only configuration counts, not what the link negotiated;
+* `mls qos` on a router, and `mls qos trust` anywhere but on a switch's
+  physical port ("Valid interfaces include physical ports", the 3750
+  guide).
+
+Apart from the two quoted ones, the refusal texts are the simulator's own.
 
 A refusal only counts if the driver that typed the line sees it. The
 simulator's own wordings are chosen to be caught by the error patterns of the
-`cisco_ios` profile (`not configured`, `not supported`, `cannot be`). Three
-are worded after what IOS is remembered to print, which no document at hand
-confirms, and those patterns do not catch them: `%Policy map NAME is being
-used`, `%Class-map NAME is being used` (removing one in use) and `Policy map
-NAME is already attached` (a second policy in one direction). A change that
-runs into one of them on a lab device is therefore refused by the device
-and noticed only when the change is verified — as it would be on hardware,
-if that is indeed what hardware prints.
+`cisco_ios` profile (`not configured`, `not supported`, `cannot be`). The
+documented `I/f … requested bandwidth … Available only …` has no leading
+`%`, and the profile learned it (with the other QoS refusals Cisco's
+documentation quotes that way: its `cli.errors_extra` names each page).
+Three are worded after what IOS is remembered to print, which no document at
+hand confirms, and the profile does not learn wording it cannot cite:
+`%Policy map NAME is being used`, `%Class-map NAME is being used` (removing
+one in use) and `Policy map NAME is already attached` (a second policy in
+one direction). The change planner refuses those situations before anything
+is sent (`nocturne_drivers::hier::qos_refusal`); a change that runs into one
+on a lab device all the same is refused by the device and noticed when it
+is verified — as it would be on hardware, if that is what hardware prints.
 
 **Classification.** A flow is plain IP from the address it leaves its source
 with to its destination, carrying its `dscp`. It falls into the first class
 of the policy whose class map matches, else `class-default`:
 
-* `match dscp` matches a flow whose `dscp` is one of the values. A flow with
-  no `dscp` matches no `match dscp` at all (not even `default`): no marking
-  was stated, which is not the same as marking 0.
+* `match dscp` matches a flow whose `dscp` is one of the values. Every IPv4
+  packet carries a DSCP, and one nobody marked carries 0: a flow with no
+  `dscp` goes out unmarked, so `match dscp default` (or 0) matches it like a
+  flow marked 0 (`default` "Matches packets with the default DSCP", command
+  reference, `match dscp`). The lab file still says only what was stated:
+  the field stays absent.
 * `match access-group` matches when the list would permit it. Only entries
   that look at addresses alone can match a flow (it has no protocol or
   ports); a list that does not exist matches nothing. NAT on the path is not
@@ -448,6 +491,19 @@ of the policy whose class map matches, else `class-default`:
 * A class map with no `match` statement matches nothing.
 * `set dscp` re-marks the traffic for every policy behind it, on the same
   device and on the next. The return traffic carries the flow's own marking.
+* A switch follows the Catalyst 3750 Software Configuration Guide, 12.2(55)SE,
+  "Configuring QoS". With QoS off (no `mls qos`, the default) "no
+  classification occurs" and the packets "are not modified": its policies
+  count nothing, mark nothing, police and queue nothing, and every marking
+  passes. With it on, what arrives on a port that does not trust DSCP is
+  labelled 0 ("traffic is classified as best effort (the DSCP and CoS value
+  is set to 0)"; "The default port trust state on all ports is untrusted"),
+  and `mls qos trust dscp` keeps it. The port's input policy comes first
+  ("The policy-map is applied before the port trust state"): a class that
+  sets a marking sets it whatever the port trusts, so a port told to trust
+  goes on re-marking while its marking policy is on. `mls qos trust cos`
+  takes the marking from the frame's CoS through the CoS-to-DSCP map; a lab
+  frame carries no CoS, so the port's default CoS, 0, makes it DSCP 0.
 
 **The drop model** is analytic and deterministic — no clock, no generator;
 every counter is a function of the flows, the configuration and simulated
@@ -554,7 +610,18 @@ Two places where the samples and the stated rule part:
 Not modelled: WRED, fair queueing, queue-limit tuning, two-rate policers and
 re-marking policers, `match protocol` (NBAR), CoS/precedence, control-plane
 policing, policies on logical interfaces, the effect of NAT or tunnels on
-classification, and anything sub-second (bursts inside a tick).
+classification, and anything sub-second (bursts inside a tick). Of the
+Catalyst's own QoS, only the global switch and port trust are: no `mls qos
+map`, `srr-queue`, `mls qos trust ip-precedence` or `device cisco-phone`,
+no `show mls qos`.
+
+A known difference, left as it is: a Catalyst attaches a policy map to an
+ingress port or an SVI ("Only one policy map per ingress port is
+supported") and queues what leaves a port with its own SRR commands, not
+with `priority`, `bandwidth` and `shape` in a policy map. A lab switch
+takes an output policy with those on its ports the way a router does, so a
+WAN or uplink policy rehearsed on a lab switch passes where a Catalyst
+refuses it. Rehearse those on a lab router.
 
 ## The lab radio
 
@@ -834,12 +901,32 @@ EXEC: `enable`, `disable`, `exit`/`logout`, `configure terminal`, `show …`,
 extended form is not required), `traceroute <ip>`, `telnet <ip>`, `ssh -l user
 <ip>` (opens a nested session on the target's vty if reachable and permitted),
 `copy running-config startup-config`, `write [memory|erase]`, `erase
-startup-config`, `reload` (confirm prompt), `clear arp-cache | mac
+startup-config`, `reload` (confirm prompt), `reload in MMM | in HHH:MM` and
+`reload cancel` (below), `clear arp-cache | mac
 address-table dynamic | ip nat translation * | counters | ip ospf process |
 access-list counters | port-security`, `terminal length|width|monitor`,
 `clock set`, `debug`/`undebug all` (accepted), `do <exec cmd>` from any config
 mode, `delete`/`dir` (tiny fake flash: `dir` lists `vlan.dat`,
 `config.text`).
+
+**The scheduled reload** is the dead-man switch the `cisco_ios` device type
+arms before a change it rates high risk (`reload in {minutes}`) and takes
+away once the change is good (`reload cancel`); without it no such change
+could be applied to a lab device. It asks what IOS asks, in the order the
+device type answers (`nocturne-drivers`,
+`tests/profiles/cisco_ios/session/reload-guard.yml`): `System configuration
+has been modified. Save? [yes/no]:` while the running configuration is
+unsaved, then `Reload scheduled for 00:12:20 UTC Mon Mar 1 1993 (in 5
+minutes) by console` / `Reload reason: Reload Command` / `Proceed with
+reload? [confirm]`. The delay is `mmm` (1 to 999 minutes) or `hhh:mm`.
+Confirmed, the reload is due on the simulated clock — no wall clock is read
+— and when it comes the device logs `%SYS-5-RELOAD` and restarts from its
+saved configuration, as after `reload`. A later `reload in` takes the place
+of an earlier one, any restart takes the schedule with it, and `reload
+cancel` takes it away (`*** --- SHUTDOWN ABORTED ---` between two `***`
+lines; nothing at all when nothing is scheduled). `show reload` says `No
+reload is scheduled.` or when it comes and who asked. The lab radio has
+none of the three.
 
 SHOW (formats must match real IOS closely enough for the ntc-templates
 `cisco_ios_*` TextFSM templates to parse them — see *Validation*):
@@ -853,6 +940,7 @@ connected|summary]`, `ip protocols`, `ip ospf`, `ip ospf neighbor [detail]`,
 `ip ospf interface [brief]`, `ip ospf database` (summary form), `ip rip
 database`, `cdp neighbors [detail]`, `lldp neighbors [detail]`,
 `spanning-tree [vlan N|summary|root|interface X]`, `etherchannel summary`,
+`reload`,
 `port-security [interface X|address]`, `access-lists`, `ip access-lists`,
 `policy-map [NAME]`, `policy-map interface [X] [input|output]`,
 `ip nat translations`, `ip nat statistics`, `ip dhcp binding|pool|conflict`,
@@ -884,7 +972,8 @@ port-priority`, `encapsulation dot1Q`, `ip helper-address`, `ip access-group`,
 transmit|receive`, `storm-control` (stored), `power inline` (stored),
 `negotiation auto` (stored)), `router ospf|rip` + subcommands, `ip
 access-list standard|extended NAME` + numbered `access-list`, `class-map`,
-`policy-map` and interface `service-policy` (see *Quality of service*), `ip nat …`, `ip
+`policy-map` and interface `service-policy`, `mls qos` and interface `mls
+qos trust dscp|cos` on switches (see *Quality of service*), `ip nat …`, `ip
 dhcp pool` + `ip dhcp excluded-address`, `ip dhcp snooping` (stored), `logging
 host|buffered|console|trap`, `ntp server`, `clock timezone`, `snmp-server
 community|location|contact|host|enable traps`, `lldp run`, `cdp run`, `ip

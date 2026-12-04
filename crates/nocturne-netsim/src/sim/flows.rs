@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use crate::api::{FlowId, FlowPattern, FlowSpec, FlowState, LinkId, NodeId, PduKind, SimTime};
+use crate::device::config::Trust;
 use crate::ifname::IfId;
 use crate::sim::probe::PathHop;
 use crate::sim::{Event, World, qos};
@@ -349,19 +350,32 @@ pub(crate) fn tick(world: &mut World) {
             |traffic: &mut qos::Traffic, node_id: NodeId, port: IfId, output: bool, hop: usize| {
                 let point = (node_id, port, output);
                 let node = world.nodes.get(&node_id);
+                // A switch whose QoS is off (no `mls qos`) classifies and
+                // marks nothing: its policies count nothing and every marking
+                // passes it unchanged.
+                let switch = node.filter(|n| n.model.is_switch());
+                let classifies = switch.is_none_or(|n| n.cfg.mls_qos);
                 let level = plans.entry(point).or_insert_with(|| {
-                    let node = node?;
+                    let node = node.filter(|_| classifies)?;
                     let policy = node.cfg.service_policy(port, output)?;
                     qos::plan(&node.cfg, &policy.name)
                 });
-                let class = match (level, node) {
-                    (Some(level), Some(node)) => {
-                        let (path, dscp) = qos::classify(&node.cfg, level, traffic);
-                        traffic.dscp = dscp;
-                        path
-                    }
-                    _ => Vec::new(),
+                let (class, set) = match (level, node) {
+                    (Some(level), Some(node)) => qos::classify(&node.cfg, level, traffic),
+                    _ => (Vec::new(), None),
                 };
+                // With QoS on, a switch labels what arrives on a port by the
+                // port's trust state once the port's policy has had its say
+                // ("The policy-map is applied before the port trust state").
+                // A port that trusts nothing, or trusts the CoS a lab frame
+                // does not carry (the port's default, 0), labels it 0.
+                let trusted = match switch {
+                    Some(sw) if sw.cfg.mls_qos && !output => {
+                        sw.cfg.iface(port).and_then(|cfg| cfg.mls_trust) == Some(Trust::Dscp)
+                    }
+                    _ => true,
+                };
+                traffic.dscp = set.unwrap_or(if trusted { traffic.dscp } else { 0 });
                 let loss = if output {
                     node.and_then(|n| n.ifs.get(&port))
                         .and_then(|state| state.link)
@@ -382,8 +396,9 @@ pub(crate) fn tick(world: &mut World) {
                     loss,
                 }
             };
+        // A flow that states no marking is sent unmarked: DSCP 0.
         let mut traffic = qos::Traffic {
-            dscp: offer.dscp,
+            dscp: offer.dscp.unwrap_or(0),
             src: src_ip,
             dst: Some(offer.dst),
         };
@@ -399,7 +414,7 @@ pub(crate) fn tick(world: &mut World) {
         if offer.ok {
             // The answers carry the flow's own marking back.
             let mut traffic = qos::Traffic {
-                dscp: offer.dscp,
+                dscp: offer.dscp.unwrap_or(0),
                 src: Some(offer.dst),
                 dst: src_ip,
             };

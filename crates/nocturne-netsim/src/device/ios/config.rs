@@ -379,6 +379,10 @@ pub(crate) fn table(role: Role) -> Table {
                 };
                 stored(cx, a, Slot::IpEarly, line);
             }),
+            // The Catalyst switch's own QoS switch (`docs/dev/spec-netsim.md`,
+            // *Quality of service*): off, the switch classifies and marks
+            // nothing; on, a port that trusts nothing labels what arrives 0.
+            n("mls qos", "Enable QoS globally", |cx, a| cx.cfg().mls_qos = !a.no),
         ]);
     }
     t

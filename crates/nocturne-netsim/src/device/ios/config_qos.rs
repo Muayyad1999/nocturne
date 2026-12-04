@@ -7,10 +7,15 @@
 //! <https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/qos/command/qos-cr-book/>.
 //! Only what the drop model in `sim::qos` acts on is accepted. Everything else
 //! is refused like any other unknown command, so a change rehearsed in a lab
-//! never looks better than it is.
+//! never looks better than it is. So is what IOS refuses of what it does
+//! model: shares above 99 percent, bandwidth in two units in one policy,
+//! reservations that do not fit where the policy applies, a shape rate
+//! outside the documented range.
 //!
-//! The refusals are the simulator's own wording, except `% class map NAME not
-//! configured`, which the reference quotes.
+//! The refusals are the simulator's own wording, except two that Cisco's
+//! documentation quotes: `% class map NAME not configured` (the command
+//! reference) and `I/f IF class CLASS requested bandwidth N (kbps) Available
+//! only M (kbps)` (the command reference, `max-reserved-bandwidth`).
 
 use crate::device::cli::grammar::Args;
 use crate::device::config::{
@@ -24,6 +29,12 @@ use crate::util::dscp;
 
 /// Most code points one `match dscp` statement lists.
 const MATCH_DSCP_VALUES: usize = 8;
+
+/// What `priority` and `bandwidth` may reserve together, in percent of what
+/// the policy has to share out: they "cannot exceed 99 percent of the total
+/// bandwidth available on the interface" (Cisco, "Low Latency Queueing with
+/// Priority Percentage Support").
+const RESERVABLE_PERCENT: u64 = 99;
 
 fn end(cx: &mut Cx, _: &Args) {
     let reply = cx.sh.leave_config(cx.n, cx.fx);
@@ -370,11 +381,99 @@ fn share(a: &Args) -> Option<Share> {
     }
 }
 
+/// A share as it is typed after `priority` or `bandwidth`.
+fn share_words(share: Share) -> String {
+    match share {
+        Share::Kbps(kbps) => kbps.to_string(),
+        Share::Percent(percent) => format!("percent {percent}"),
+    }
+}
+
+/// The refusal for `command`, which gives the class being configured
+/// `share` as its priority or bandwidth, when that brings the percentages
+/// its policy reserves above what may be reserved.
+fn percent_refusal(cx: &Cx, command: &str, share: Share) -> Option<String> {
+    let Share::Percent(_) = share else {
+        return None;
+    };
+    let Mode::PolicyClass(policy, class) = &cx.sh.mode else {
+        return None;
+    };
+    let map = cx.n.cfg.policy_map(policy)?;
+    let total: u64 = map
+        .classes
+        .iter()
+        .map(|other| {
+            let reserved = if other.name == *class {
+                Some(share)
+            } else {
+                other.priority.flatten().or(other.bandwidth)
+            };
+            match reserved {
+                Some(Share::Percent(percent)) => u64::from(percent),
+                _ => 0,
+            }
+        })
+        .sum();
+    (total > RESERVABLE_PERCENT).then(|| {
+        format!(
+            "% {command} cannot be configured in policy map {policy}: its classes would reserve {total} percent, and {RESERVABLE_PERCENT} percent is the most"
+        )
+    })
+}
+
+/// The refusal for `bandwidth` in a unit other than the one the policy's
+/// other classes give theirs in: "The bandwidth units within the same
+/// policy map must be identical" (Cisco, "Low Latency Queueing with
+/// Priority Percentage Support"; a priority class may use either).
+fn unit_refusal(cx: &Cx, command: &str, share: Share) -> Option<String> {
+    let Mode::PolicyClass(policy, class) = &cx.sh.mode else {
+        return None;
+    };
+    let other =
+        cx.n.cfg
+            .policy_map(policy)?
+            .classes
+            .iter()
+            .filter(|other| other.name != *class)
+            .find_map(|other| {
+                other.bandwidth.filter(|theirs| {
+                    std::mem::discriminant(theirs) != std::mem::discriminant(&share)
+                })
+            })?;
+    let theirs = match other {
+        Share::Kbps(_) => "in kbps",
+        Share::Percent(_) => "as a percentage",
+    };
+    Some(format!(
+        "% {command} cannot be configured in policy map {policy}: its other classes give their bandwidth {theirs}, and the units within one policy map must be identical"
+    ))
+}
+
+/// Change the class being configured, unless that leaves a policy that
+/// does not fit where it applies: then the class stays as it was and the
+/// device says what IOS says.
+fn change_class(cx: &mut Cx, change: impl FnOnce(&mut PolicyClass)) {
+    let Some(before) = class_ref(cx).cloned() else {
+        return;
+    };
+    if let Some(class) = class_mut(cx) {
+        change(class);
+    }
+    if let Some(reason) = reservation_refusal(&cx.n.cfg) {
+        if let Some(class) = class_mut(cx) {
+            *class = before;
+        }
+        cx.fail(reason);
+    }
+}
+
 fn priority(cx: &mut Cx, a: &Args) {
     let Some(current) = class_ref(cx).cloned() else {
         return;
     };
-    if !a.no {
+    let value = (!a.no).then(|| share(a));
+    if let Some(rate) = value {
         if current.name == CLASS_DEFAULT {
             return cx.fail("% The default class cannot be a priority class");
         }
@@ -385,29 +484,36 @@ fn priority(cx: &mut Cx, a: &Args) {
         if refuse_queueing_on_input(cx) {
             return;
         }
+        if let Some(share) = rate
+            && let Some(reason) =
+                percent_refusal(cx, &format!("priority {}", share_words(share)), share)
+        {
+            return cx.fail(reason);
+        }
     }
-    let value = (!a.no).then(|| share(a));
-    if let Some(class) = class_mut(cx) {
-        class.priority = value;
-    }
+    change_class(cx, |class| class.priority = value);
 }
 
 fn bandwidth(cx: &mut Cx, a: &Args) {
     let Some(current) = class_ref(cx).cloned() else {
         return;
     };
-    if !a.no {
+    let value = if a.no { None } else { share(a) };
+    if let Some(share) = value {
         if current.priority.is_some() {
             return cx.fail("% bandwidth cannot be configured in a class that has priority");
         }
         if refuse_queueing_on_input(cx) {
             return;
         }
+        let command = format!("bandwidth {}", share_words(share));
+        if let Some(reason) =
+            unit_refusal(cx, &command, share).or_else(|| percent_refusal(cx, &command, share))
+        {
+            return cx.fail(reason);
+        }
     }
-    let value = if a.no { None } else { share(a) };
-    if let Some(class) = class_mut(cx) {
-        class.bandwidth = value;
-    }
+    change_class(cx, |class| class.bandwidth = value);
 }
 
 fn shape(cx: &mut Cx, a: &Args) {
@@ -423,9 +529,8 @@ fn shape(cx: &mut Cx, a: &Args) {
         }
     }
     let value = if a.no { None } else { a.num("bps") };
-    if let Some(class) = class_mut(cx) {
-        class.shape = value;
-    }
+    // What a policy inside the class reserves is a share of this rate.
+    change_class(cx, |class| class.shape = value);
 }
 
 fn police(cx: &mut Cx, a: &Args) {
@@ -489,8 +594,8 @@ fn child_policy(cx: &mut Cx, a: &Args) {
         class.child = Some(child);
     }
     // The child's classes now stand under this class, wherever this policy
-    // is applied in turn.
-    if let Some(reason) = too_many_classes(&cx.n.cfg) {
+    // is applied in turn, and what they reserve has to fit there.
+    if let Some(reason) = too_many_classes(&cx.n.cfg).or_else(|| reservation_refusal(&cx.n.cfg)) {
         if let Some(class) = class_mut(cx) {
             class.child = before;
         }
@@ -518,8 +623,11 @@ pub(crate) fn policy_class_table() -> Table {
             "Police",
             police,
         ),
+        // The range IOS takes from 15.2(1)T on: "The value must be between
+        // 1,000 and 1,000,000,000 bits per second" (command reference,
+        // `shape (policy-map class)`); the lab's routers run 15.9(3)M.
         n(
-            "shape ~ average <8000-128000000000:bps;Target Bit Rate (bits/sec)>",
+            "shape ~ average <1000-1000000000:bps;Target Bit Rate (bits/sec)>",
             "Traffic Shaping",
             shape,
         ),
@@ -580,6 +688,10 @@ pub(crate) fn service_policy(cx: &mut Cx, a: &Args) {
             return cx.fail(format!("Policy map {other} is already attached"));
         }
     }
+    let before: Vec<(IfId, Option<String>)> = ids
+        .iter()
+        .map(|id| (*id, attached(&cx.n.cfg, *id)))
+        .collect();
     for id in ids {
         let current = attached(&cx.n.cfg, id);
         let wanted = match (&name, a.no) {
@@ -601,4 +713,76 @@ pub(crate) fn service_policy(cx: &mut Cx, a: &Args) {
         // A policy starts counting when it is attached.
         cx.n.qos.remove(&(id, output));
     }
+    if output
+        && !a.no
+        && let Some(reason) = reservation_refusal(&cx.n.cfg)
+    {
+        for (id, policy) in before {
+            if let Some(iface) = cx.cfg().interfaces.get_mut(&id) {
+                iface.policy_out = policy;
+            }
+        }
+        cx.fail(reason);
+    }
+}
+
+// ------------------------------------------------------------- reservations
+
+/// Bits per second a policy attached to `id` has to share out: the
+/// interface's `bandwidth`, else its configured `speed`, else what a port of
+/// its kind runs at. Configuration only, not what the link negotiated, so
+/// that a configuration the device took it takes again when it is typed
+/// back, cabled or not.
+fn attach_reference(cfg: &DeviceConfig, id: IfId) -> f64 {
+    let iface = cfg.iface(id);
+    match (
+        iface.and_then(|iface| iface.bandwidth),
+        iface.and_then(|iface| iface.speed),
+    ) {
+        (Some(kbps), _) => f64::from(kbps) * 1000.0,
+        (None, Some(mbps)) => f64::from(mbps) * 1e6,
+        (None, None) => f64::from(id.kind.max_mbps()) * 1e6,
+    }
+}
+
+/// What IOS answers when an output policy reserves more than fits where it
+/// applies — at the interface, the interface's bandwidth; under a shaped
+/// class, the shape rate — for the first attachment of `cfg` that does not
+/// fit. The wording is the one the command reference quotes
+/// (`max-reserved-bandwidth`): `I/f Ethernet1/1 class class3 requested
+/// bandwidth 3000 (kbps) Available only 2500 (kbps)`. A change that would
+/// leave such an attachment is refused, so every configuration the device
+/// holds fits, and comes back the same when typed in again.
+pub(crate) fn reservation_refusal(cfg: &DeviceConfig) -> Option<String> {
+    fn level_refusal(level: &qos::Level, reference: f64, id: IfId) -> Option<String> {
+        let kbps_there = (reference / 1000.0) as u64;
+        let mut available = kbps_there * RESERVABLE_PERCENT / 100;
+        for class in &level.classes {
+            if let Some(share) = class.class.priority.flatten().or(class.class.bandwidth) {
+                let requested = match share {
+                    Share::Kbps(kbps) => u64::from(kbps),
+                    Share::Percent(percent) => kbps_there * u64::from(percent) / 100,
+                };
+                if requested > available {
+                    return Some(format!(
+                        "I/f {} class {} requested bandwidth {requested} (kbps) Available only {available} (kbps)",
+                        id.name(),
+                        class.class.name
+                    ));
+                }
+                available -= requested;
+            }
+            if let Some(child) = &class.child {
+                let below = class.class.shape.map_or(reference, |rate| rate as f64);
+                if let Some(refusal) = level_refusal(child, below, id) {
+                    return Some(refusal);
+                }
+            }
+        }
+        None
+    }
+    cfg.interfaces.iter().find_map(|(id, iface)| {
+        let level = qos::plan(cfg, iface.policy_out.as_deref()?)?;
+        level_refusal(&level, attach_reference(cfg, *id), *id)
+    })
 }

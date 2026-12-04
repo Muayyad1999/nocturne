@@ -475,6 +475,7 @@ impl Node {
         self.log.clear();
         self.forwarded = 0;
         self.last_config_change = None;
+        self.reload_at = None;
         self.radio_run.clear();
         self.ifs.retain(|id, _| id.is_physical());
         for state in self.ifs.values_mut() {

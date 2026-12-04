@@ -214,7 +214,7 @@ policy-map CHILD
   police cir 2000000 conform-action transmit exceed-action drop
   set dscp cs1
  class class-default
-  bandwidth percent 20
+  bandwidth 1000
  class LEGACY
   police 64000
 policy-map PARENT
@@ -263,7 +263,7 @@ policy-map CHILD
  class LEGACY
   police 64000
  class class-default
-  bandwidth percent 20
+  bandwidth 1000
 policy-map PARENT
  description Shape to what the provider sells
  class class-default
@@ -581,7 +581,8 @@ fn traffic_is_classified_by_its_marking_or_by_an_access_list_and_otherwise_falls
     assert_eq!(bytes("WEB"), 0, "{shown}");
     // match-all: the address and the marking both have to fit.
     assert_eq!(bytes("MARKED-USERS"), octets(400_000, 10), "{shown}");
-    // No marking stated: no `match dscp` applies, but an access list still does.
+    // No marking stated is DSCP 0, which no `match dscp` here lists; an
+    // access list still applies.
     assert_eq!(bytes("TO-PC2"), octets(1_600_000, 10), "{shown}");
     assert_eq!(bytes("class-default"), 0, "{shown}");
     assert!(
@@ -609,8 +610,14 @@ fn traffic_is_classified_by_its_marking_or_by_an_access_list_and_otherwise_falls
     assert_eq!(bytes("class-default"), octets(1_600_000, 10), "{shown}");
 }
 
+/// h2-qos-templates-and-sim-13: every IPv4 packet carries a DSCP, and one
+/// nobody marked carries 0 — what `match dscp default` is for ("Matches
+/// packets with the default DSCP", command reference, `match dscp`). A flow
+/// that states no marking is that traffic; the lab used to let it match no
+/// `match dscp` at all, so a policy with `default` in a class looked harmless
+/// in the lab and took every unmarked packet on the router.
 #[test]
-fn traffic_that_states_no_marking_is_not_taken_for_traffic_marked_zero() {
+fn traffic_that_states_no_marking_is_sent_unmarked_and_matches_dscp_default() {
     let (mut lab, [_, _, r1, _, _]) = network();
     cfg(
         &mut lab,
@@ -626,12 +633,19 @@ fn traffic_that_states_no_marking_is_not_taken_for_traffic_marked_zero() {
     let shown = exec(&mut lab, r1, "show policy-map interface g0/0");
     let best_effort = class_block(&shown, "BEST-EFFORT", 0);
     assert!(best_effort.contains("Match: dscp default (0)"), "{shown}");
-    assert_eq!(classified(&best_effort)[1], octets(400_000, 10), "{shown}");
     assert_eq!(
-        classified(&class_block(&shown, "class-default", 0))[1],
-        octets(1_600_000, 10),
+        classified(&best_effort)[1],
+        octets(2_000_000, 10),
         "{shown}"
     );
+    assert_eq!(
+        classified(&class_block(&shown, "class-default", 0))[1],
+        0,
+        "{shown}"
+    );
+    // The lab file still says only what the lab's author said.
+    let flows = lab.to_spec().flows;
+    assert_eq!(flows[1].dscp, None);
 }
 
 #[test]
@@ -947,7 +961,8 @@ fn set_dscp_re_marks_the_traffic_for_everything_behind_it() {
             "{shown}"
         );
     }
-    // The answers come back with the marking the flow itself carries: none.
+    // The answers come back with the marking the flow itself carries: none,
+    // which on the wire is DSCP 0.
     cfg(&mut lab, r2, "interface g0/1\n service-policy output SEE");
     exec(&mut lab, r2, "clear counters");
     lab.advance(10 * SECOND);
@@ -1877,4 +1892,372 @@ fn no_sequence_of_qos_commands_panics_or_leaves_a_configuration_that_cannot_be_t
     }
     lab.advance(2 * SECOND);
     let _ = exec(&mut lab, r1, "show policy-map interface");
+}
+
+// ------------------------------------------------ what IOS refuses, refused
+
+/// Type `text` on `node`: every line but the last must be taken, and the last
+/// refused with a reply that contains `says`.
+fn refused_on(lab: &mut Lab, node: u32, text: &str, says: &str) {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let outcome = lab.configure(node, &lines).unwrap();
+    let (last, before) = outcome.lines.split_last().unwrap();
+    assert!(
+        before.iter().all(|line| !line.error),
+        "{text:?}: {outcome:#?}"
+    );
+    assert!(last.error, "{text:?} was accepted: {outcome:#?}");
+    assert!(
+        last.output.contains(says),
+        "{text:?} said {:?}",
+        last.output
+    );
+}
+
+const THREE_CLASSES: &str = "\
+class-map match-any A
+ match dscp ef
+class-map match-any B
+ match dscp af41
+class-map match-any C
+ match dscp cs1";
+
+/// h2-qos-templates-and-sim-4: the shares of `priority percent` and
+/// `bandwidth percent` "cannot exceed 99 percent of the total bandwidth
+/// available on the interface", and "The bandwidth units within the same
+/// policy map must be identical" while "the unit for the priority command in
+/// the priority class can be different" (Cisco, "Low Latency Queueing with
+/// Priority Percentage Support"). The lab took both, so a policy the router
+/// refuses passed its rehearsal.
+#[test]
+fn a_policy_reserves_99_percent_at_most_and_gives_its_bandwidth_in_one_unit() {
+    let (mut lab, [_, _, r1, _, _]) = network();
+    cfg(&mut lab, r1, THREE_CLASSES);
+    cfg(
+        &mut lab,
+        r1,
+        "policy-map P\n class A\n  priority percent 60",
+    );
+    refused_on(
+        &mut lab,
+        r1,
+        "policy-map P\n class B\n  bandwidth percent 60",
+        "cannot be configured",
+    );
+    cfg(
+        &mut lab,
+        r1,
+        "policy-map P\n class B\n  bandwidth percent 39",
+    );
+    refused_on(
+        &mut lab,
+        r1,
+        "policy-map P\n class C\n  bandwidth percent 1",
+        "cannot be configured",
+    );
+    // A class's new share takes the place of its old one.
+    cfg(
+        &mut lab,
+        r1,
+        "policy-map P\n class A\n  priority percent 50\n class C\n  bandwidth percent 10",
+    );
+    // B and C give a percentage: a figure in kbit/s cannot join them.
+    refused_on(
+        &mut lab,
+        r1,
+        "policy-map P\n class C\n  bandwidth 500",
+        "cannot be configured",
+    );
+    // The priority class may give its rate in the other unit.
+    cfg(&mut lab, r1, "policy-map P\n class A\n  priority 1000");
+    // The other way round: kbit/s first, and a percentage cannot join.
+    cfg(&mut lab, r1, "policy-map Q\n class A\n  bandwidth 500");
+    refused_on(
+        &mut lab,
+        r1,
+        "policy-map Q\n class B\n  bandwidth percent 10",
+        "cannot be configured",
+    );
+    // One class alone cannot have all of it either.
+    refused_on(
+        &mut lab,
+        r1,
+        "policy-map R\n class A\n  priority percent 100",
+        "cannot be configured",
+    );
+    refused_on(
+        &mut lab,
+        r1,
+        "policy-map R\n class B\n  bandwidth percent 100",
+        "cannot be configured",
+    );
+    let run = lab.running_config(r1).unwrap();
+    assert!(
+        run.contains(
+            "policy-map P\n class A\n  priority 1000\n class B\n  bandwidth percent 39\n class C\n  bandwidth percent 10\npolicy-map Q\n class A\n  bandwidth 500\n class B\npolicy-map R\n class A\n class B\n"
+        ),
+        "{run}"
+    );
+}
+
+/// h2-qos-templates-and-sim-4: what a policy reserves has to fit where it
+/// applies, and IOS says which class does not: `I/f Ethernet1/1 class class3
+/// requested bandwidth 3000 (kbps) Available only 2500 (kbps)` (command
+/// reference, `max-reserved-bandwidth`). The lab attached anything.
+#[test]
+fn a_policy_whose_reservations_do_not_fit_where_it_applies_is_refused_in_the_words_of_ios() {
+    let (mut lab, [_, _, r1, _, _]) = network();
+    cfg(&mut lab, r1, THREE_CLASSES);
+    // 99 percent of a gigabit port is 990000 kbit/s.
+    cfg(
+        &mut lab,
+        r1,
+        "policy-map BIG\n class A\n  priority 600000\n class B\n  bandwidth 400000",
+    );
+    refused_on(
+        &mut lab,
+        r1,
+        "interface g0/2\n service-policy output BIG",
+        "I/f GigabitEthernet0/2 class B requested bandwidth 400000 (kbps) Available only 390000 (kbps)",
+    );
+    // Made to fit, it attaches; made too big where it is attached, the change
+    // is refused and the class keeps what it had.
+    cfg(
+        &mut lab,
+        r1,
+        "policy-map BIG\n class B\n  bandwidth 390000\ninterface g0/2\n service-policy output BIG",
+    );
+    refused_on(
+        &mut lab,
+        r1,
+        "policy-map BIG\n class B\n  bandwidth 390001",
+        "I/f GigabitEthernet0/2 class B requested bandwidth 390001 (kbps) Available only 390000 (kbps)",
+    );
+    // What there is to share is the interface's bandwidth.
+    refused_on(
+        &mut lab,
+        r1,
+        "interface g0/2\n bandwidth 900000",
+        "I/f GigabitEthernet0/2 class B requested bandwidth 390000 (kbps) Available only 291000 (kbps)",
+    );
+    // Under a shaper, it is the shape rate.
+    cfg(
+        &mut lab,
+        r1,
+        "policy-map CHILD\n class A\n  priority 600\n class B\n  bandwidth 500\n\
+         policy-map PARENT\n class class-default\n  shape average 1000000\n  service-policy CHILD",
+    );
+    refused_on(
+        &mut lab,
+        r1,
+        "interface g0/3\n service-policy output PARENT",
+        "I/f GigabitEthernet0/3 class B requested bandwidth 500 (kbps) Available only 390 (kbps)",
+    );
+    cfg(
+        &mut lab,
+        r1,
+        "policy-map PARENT\n class class-default\n  shape average 2000000\ninterface g0/3\n service-policy output PARENT",
+    );
+    refused_on(
+        &mut lab,
+        r1,
+        "policy-map PARENT\n class class-default\n  shape average 1000000",
+        "I/f GigabitEthernet0/3 class B requested bandwidth 500 (kbps) Available only 390 (kbps)",
+    );
+    let run = lab.running_config(r1).unwrap();
+    assert!(run.contains(" class B\n  bandwidth 390000\n"), "{run}");
+    assert!(run.contains("  shape average 2000000\n"), "{run}");
+    assert!(!run.contains("bandwidth 900000"), "{run}");
+}
+
+/// h2-qos-templates-and-sim-4: from IOS 15.2(1)T on, a `shape` rate "must be
+/// between 1,000 and 1,000,000,000 bits per second" (command reference,
+/// `shape (policy-map class)`), and the lab's routers run 15.9(3)M. The lab
+/// took rates up to 128 Gbit/s.
+#[test]
+fn shape_average_takes_the_rates_the_command_reference_gives_the_lab_s_release() {
+    let (mut lab, [_, _, r1, _, _]) = network();
+    cfg(
+        &mut lab,
+        r1,
+        "policy-map LOW\n class class-default\n  shape average 1000\n\
+         policy-map HIGH\n class class-default\n  shape average 1000000000",
+    );
+    for rate in ["999", "1000000001", "128000000000"] {
+        refused_on(
+            &mut lab,
+            r1,
+            &format!("policy-map S\n class class-default\n  shape average {rate}"),
+            "% Invalid input detected at '^' marker.",
+        );
+    }
+}
+
+// ------------------------------------------------------ QoS on a lab switch
+
+/// R1 sorts what arrives from the switch by its marking, so that a test can
+/// see what the switch sent it on with.
+const SORT_BY_MARKING: &str = "\
+class-map match-any EF
+ match dscp ef
+class-map match-any CS5
+ match dscp cs5
+class-map match-any ZERO
+ match dscp default
+policy-map SEEN
+ class EF
+ class CS5
+ class ZERO
+interface GigabitEthernet0/0
+ service-policy input SEEN";
+
+/// Type `then` on the switch, and give what R1 sorted into EF, CS5 and ZERO
+/// over the next ten seconds.
+fn marking_after(lab: &mut Lab, sw: u32, r1: u32, then: &str) -> [u64; 3] {
+    cfg(lab, sw, then);
+    exec(lab, r1, "clear counters");
+    lab.advance(10 * SECOND);
+    let shown = exec(lab, r1, "show policy-map interface g0/0 input");
+    ["EF", "CS5", "ZERO"].map(|class| classified(&class_block(&shown, class, 0))[1])
+}
+
+const MARK_CS5: &str = "\
+policy-map MARK
+ class class-default
+  set dscp cs5
+interface FastEthernet0/1
+ service-policy input MARK";
+
+/// h2-qos-templates-and-sim-2: "Classification is enabled only if QoS is
+/// globally enabled on the switch. By default, QoS is globally disabled, so
+/// no classification occurs", and the packets "are not modified" (Catalyst
+/// 3750 Software Configuration Guide, 12.2(55)SE, "Configuring QoS"). A lab
+/// switch used to mark with QoS off, so a marking that does nothing on the
+/// switch looked done in the lab.
+#[test]
+fn a_lab_switch_classifies_and_marks_nothing_until_qos_is_enabled_on_it() {
+    let (mut lab, [_, sw, r1, _, _]) = network();
+    cfg(&mut lab, r1, SORT_BY_MARKING);
+    flow(&mut lab, "voice", 800_000, Some(46));
+    let sent = octets(800_000, 10);
+    assert_eq!(marking_after(&mut lab, sw, r1, MARK_CS5), [sent, 0, 0]);
+    let shown = exec(&mut lab, sw, "show policy-map interface FastEthernet0/1");
+    assert_eq!(
+        classified(&class_block(&shown, "class-default", 0)),
+        [0, 0],
+        "{shown}"
+    );
+    // On, the policy marks: "The policy-map is applied before the port trust
+    // state" (the same guide), and the port trusts nothing.
+    assert_eq!(marking_after(&mut lab, sw, r1, "mls qos"), [0, sent, 0]);
+    let shown = exec(&mut lab, sw, "show policy-map interface FastEthernet0/1");
+    assert!(shown.contains("Packets marked 1250"), "{shown}");
+}
+
+/// h2-qos-templates-and-sim-2: with QoS on, "traffic is classified as best
+/// effort (the DSCP and CoS value is set to 0)" and "The default port trust
+/// state on all ports is untrusted"; `mls qos trust dscp` keeps the marking
+/// a port receives (the same guide). The lab refused both commands, so the
+/// access-port template could not be rehearsed at all.
+#[test]
+fn with_qos_on_a_switch_port_resets_the_marking_unless_it_trusts_dscp() {
+    let (mut lab, [_, sw, r1, _, _]) = network();
+    cfg(&mut lab, r1, SORT_BY_MARKING);
+    flow(&mut lab, "voice", 800_000, Some(46));
+    let sent = octets(800_000, 10);
+    for (typed, wanted) in [
+        ("mls qos", [0, 0, sent]),
+        ("interface fa0/1\n mls qos trust dscp", [sent, 0, 0]),
+        // A lab frame carries no CoS: trusting it gives the port's default
+        // CoS, 0, which the default CoS-to-DSCP map makes DSCP 0.
+        ("interface fa0/1\n mls qos trust cos", [0, 0, sent]),
+        (
+            "interface fa0/1\n mls qos trust dscp\n no mls qos trust",
+            [0, 0, sent],
+        ),
+        ("interface fa0/1\n mls qos trust dscp", [sent, 0, 0]),
+        ("no mls qos", [sent, 0, 0]),
+    ] {
+        assert_eq!(marking_after(&mut lab, sw, r1, typed), wanted, "{typed}");
+    }
+}
+
+/// h2-qos-templates-and-sim-10, as the switch sees it: "A policy-map and a
+/// port trust state can both run on a physical interface. The policy-map is
+/// applied before the port trust state" (the 3750 guide). A port told to
+/// trust DSCP goes on marking until its marking policy is taken off.
+#[test]
+fn a_port_told_to_trust_dscp_goes_on_marking_while_its_marking_policy_is_on() {
+    let (mut lab, [_, sw, r1, _, _]) = network();
+    cfg(&mut lab, r1, SORT_BY_MARKING);
+    cfg(&mut lab, sw, &format!("mls qos\n{MARK_CS5}"));
+    flow(&mut lab, "voice", 800_000, Some(46));
+    let sent = octets(800_000, 10);
+    assert_eq!(
+        marking_after(&mut lab, sw, r1, "interface fa0/1\n mls qos trust dscp"),
+        [0, sent, 0]
+    );
+    assert_eq!(
+        marking_after(
+            &mut lab,
+            sw,
+            r1,
+            "interface fa0/1\n no service-policy input MARK"
+        ),
+        [sent, 0, 0]
+    );
+}
+
+#[test]
+fn a_switch_types_its_qos_settings_back_and_a_router_has_none_of_them() {
+    let (mut lab, [_, sw, r1, _, _]) = network();
+    cfg(
+        &mut lab,
+        sw,
+        "mls qos\ninterface fa0/1\n mls qos trust dscp\ninterface fa0/2\n mls qos trust cos",
+    );
+    let run = lab.running_config(sw).unwrap();
+    assert!(run.contains("\nmls qos\n"), "{run}");
+    let section = |name: &str| {
+        run.split(&format!("\ninterface {name}\n"))
+            .nth(1)
+            .and_then(|rest| rest.split("!\n").next())
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(
+        section("FastEthernet0/1").contains(" mls qos trust dscp\n"),
+        "{run}"
+    );
+    assert!(
+        section("FastEthernet0/2").contains(" mls qos trust cos\n"),
+        "{run}"
+    );
+    // A factory-fresh switch booted from that text shows the same text.
+    let copy = Lab::from_spec(&LabSpec {
+        nodes: vec![NodeSpec {
+            name: "SW1".into(),
+            model: "switch".into(),
+            startup_config: Some(run.clone()),
+            ..NodeSpec::default()
+        }],
+        ..LabSpec::default()
+    })
+    .unwrap();
+    let id = copy.node_by_name("SW1").unwrap();
+    pretty_assertions::assert_eq!(copy.running_config(id).unwrap(), run);
+    // The router has no Catalyst QoS, and a switch trusts on its ports only
+    // ("Valid interfaces include physical ports", the 3750 guide).
+    for (node, text) in [
+        (r1, "mls qos"),
+        (r1, "interface g0/2\n mls qos trust dscp"),
+        (sw, "interface vlan1\n mls qos trust dscp"),
+    ] {
+        refused_on(
+            &mut lab,
+            node,
+            text,
+            "% Invalid input detected at '^' marker.",
+        );
+    }
 }

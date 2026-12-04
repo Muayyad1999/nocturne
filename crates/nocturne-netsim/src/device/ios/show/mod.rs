@@ -40,6 +40,11 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
             emit!(|cx: &mut Cx| system::clock(cx.n, cx.fx.now)),
         ),
         c(
+            "show reload",
+            "Scheduled reload information",
+            emit!(|cx: &mut Cx| system::reload(cx.n, cx.fx.now)),
+        ),
+        c(
             "show users",
             "Display information about terminal lines",
             emit!(|cx: &mut Cx| system::users(cx)),

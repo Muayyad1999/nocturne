@@ -3,8 +3,8 @@
 use crate::catalog::Role;
 use crate::device::cli::grammar::Args;
 use crate::device::config::{
-    Area, ChannelMode, Duplex, HsrpGroup, IfConfig, L3Addr, NatSide, SwMode, Switchport, Violation,
-    Vlan, VlanSet,
+    Area, ChannelMode, Duplex, HsrpGroup, IfConfig, L3Addr, NatSide, SwMode, Switchport, Trust,
+    Violation, Vlan, VlanSet,
 };
 use crate::device::ios::config::sync_vlan_dat;
 use crate::device::ios::{Cx, Mode, Table, c, n};
@@ -82,7 +82,7 @@ pub(crate) fn table(role: Role) -> Table {
                 } else {
                     a.num("kbps").map(|v| v as u32)
                 };
-                each(cx, |cfg, _| cfg.bandwidth = value);
+                each_fitting(cx, |cfg, _| cfg.bandwidth = value);
             },
         ),
         n(
@@ -264,6 +264,7 @@ pub(crate) fn table(role: Role) -> Table {
                     cx.say("");
                 }
             }),
+            n("mls qos trust ~ (dscp | cos)", "Configure port trust state", mls_trust),
             n("spanning-tree bpduguard ~ (enable | disable)", "Don't accept BPDUs on this interface", |cx, a| {
                 let value = if a.no { None } else { Some(a.has("enable")) };
                 each(cx, |cfg, _| cfg.stp.bpduguard = value);
@@ -367,6 +368,26 @@ fn sync_members(cx: &mut Cx, po: IfId) {
     }
 }
 
+/// Apply a change to every selected interface, unless it leaves a policy
+/// that no longer fits where it is attached (what a policy reserves is a
+/// share of the interface's bandwidth): then nothing changes, and the device
+/// says what IOS says about it.
+fn each_fitting(cx: &mut Cx, f: impl FnMut(&mut IfConfig, IfId)) {
+    let before: Vec<(IfId, IfConfig)> = selection(cx)
+        .into_iter()
+        .filter_map(|id| Some((id, cx.n.cfg.iface(id)?.clone())))
+        .collect();
+    each(cx, f);
+    if let Some(reason) = crate::device::ios::config_qos::reservation_refusal(&cx.n.cfg) {
+        for (id, cfg) in before {
+            if let Some(slot) = cx.cfg().interfaces.get_mut(&id) {
+                *slot = cfg;
+            }
+        }
+        cx.fail(reason);
+    }
+}
+
 /// Apply a change to the selected interfaces if all of them are layer 3.
 fn each_l3(cx: &mut Cx, f: impl FnMut(&mut IfConfig, IfId)) {
     if selection(cx).iter().any(|id| {
@@ -402,6 +423,20 @@ fn keep(cx: &mut Cx, a: &Args, line: String) {
 }
 
 // ----------------------------------------------------------------- commands
+
+/// `mls qos trust dscp|cos`. The Catalyst guides this follows name physical
+/// ports only ("Valid interfaces include physical ports").
+fn mls_trust(cx: &mut Cx, a: &Args) {
+    if selection(cx).iter().any(|id| !id.is_physical()) {
+        return cx.invalid();
+    }
+    let trust = match (a.no, a.has("cos")) {
+        (true, _) => None,
+        (false, true) => Some(Trust::Cos),
+        (false, false) => Some(Trust::Dscp),
+    };
+    each(cx, |cfg, _| cfg.mls_trust = trust);
+}
 
 fn shutdown(cx: &mut Cx, a: &Args) {
     let mut ids = selection(cx);
@@ -528,7 +563,7 @@ fn speed(cx: &mut Cx, a: &Args) {
     {
         return cx.invalid();
     }
-    each(cx, |cfg, _| cfg.speed = value);
+    each_fitting(cx, |cfg, _| cfg.speed = value);
 }
 
 fn duplex(cx: &mut Cx, a: &Args) {

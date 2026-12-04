@@ -92,6 +92,44 @@ async fn refusal(lab: &Lab, id: &str, vars: Value) -> String {
     rendered["error"].as_str().expect("an error").to_string()
 }
 
+/// The class maps `ios_qos_wan_edge` renders for `policy`: each class map's
+/// `match dscp` line with its markings spelled as the router writes them,
+/// then each class map again with every other code point taken out of it,
+/// one per line, so that it matches exactly what was given however often the
+/// template runs. `classes` is (suffix, spelled markings, code points).
+fn wan_class_maps(policy: &str, classes: [(&str, &str, &[u8]); 3]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (suffix, spelled, _) in classes {
+        out.push(format!("class-map match-any {policy}-{suffix}"));
+        out.push(format!(" match dscp {spelled}"));
+    }
+    for (suffix, _, codes) in classes {
+        out.push(format!("class-map match-any {policy}-{suffix}"));
+        out.extend(
+            (0..64_u8)
+                .filter(|code| !codes.contains(code))
+                .map(|code| format!(" no match dscp {code}")),
+        );
+    }
+    out
+}
+
+/// The class maps of `ios_qos_wan_edge` with its default markings.
+fn default_class_maps(policy: &str) -> Vec<String> {
+    wan_class_maps(
+        policy,
+        [
+            ("VOICE", "ef", &[46]),
+            ("VIDEO", "af41 af42 af43", &[34, 36, 38]),
+            ("CRITICAL", "af21 af22 af23 cs3", &[18, 20, 22, 24]),
+        ],
+    )
+}
+
+fn strings(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|line| line.to_string()).collect()
+}
+
 /// What each template needs and no more: every other variable is its default.
 fn required_only(id: &str) -> Value {
     match id {
@@ -110,50 +148,48 @@ fn required_only(id: &str) -> Value {
 #[tokio::test]
 async fn every_qos_template_renders_with_its_defaults() {
     let lab = lab(&["SW1"]).await;
-    let expected: [(&str, Vec<&str>); 5] = [
-        (
-            "ios_qos_wan_edge",
-            vec![
-                "class-map match-any WAN-EDGE-VOICE",
-                " match dscp ef",
-                "class-map match-any WAN-EDGE-VIDEO",
-                " match dscp af41 af42 af43",
-                "class-map match-any WAN-EDGE-CRITICAL",
-                " match dscp af21 af22 af23 cs3",
-                "policy-map WAN-EDGE",
-                " class WAN-EDGE-VOICE",
-                "  priority percent 10",
-                "  exit",
-                " class WAN-EDGE-VIDEO",
-                "  bandwidth percent 20",
-                "  exit",
-                " class WAN-EDGE-CRITICAL",
-                "  bandwidth percent 25",
-                "interface GigabitEthernet0/1",
-                " service-policy output WAN-EDGE",
-            ],
-        ),
+    let wan = [
+        default_class_maps("WAN-EDGE"),
+        strings(&[
+            "policy-map WAN-EDGE",
+            " class WAN-EDGE-VOICE",
+            "  priority percent 10",
+            "  exit",
+            " class WAN-EDGE-VIDEO",
+            "  bandwidth percent 20",
+            "  exit",
+            " class WAN-EDGE-CRITICAL",
+            "  bandwidth percent 25",
+            "interface GigabitEthernet0/1",
+            " service-policy output WAN-EDGE",
+        ]),
+    ]
+    .concat();
+    let expected: [(&str, Vec<String>); 5] = [
+        ("ios_qos_wan_edge", wan),
         (
             "ios_qos_shaped_uplink",
-            vec![
+            strings(&[
                 "policy-map SHAPE-50000K",
                 " class class-default",
                 "  shape average 50000000",
                 "interface GigabitEthernet0/1",
                 " service-policy output SHAPE-50000K",
-            ],
+            ]),
         ),
         (
             "ios_qos_access_port_dscp",
-            vec!["interface GigabitEthernet1/0/5", " mls qos trust dscp"],
+            strings(&["interface GigabitEthernet1/0/5", " mls qos trust dscp"]),
         ),
         (
             "routeros_qos_simple_queue",
-            vec!["/queue simple add name=sub-1042 target=192.168.88.251/32 max-limit=5000k/15000k"],
+            strings(&[
+                "/queue simple add name=sub-1042 target=192.168.88.251/32 max-limit=5000k/15000k",
+            ]),
         ),
         (
             "routeros_qos_queue_tree",
-            vec![
+            strings(&[
                 "/queue tree add name=wan parent=ether1 max-limit=20000k",
                 "/queue tree add name=wan-voice parent=wan packet-mark=wan-voice limit-at=2000k max-limit=20000k priority=1",
                 "/queue tree add name=wan-video parent=wan packet-mark=wan-video limit-at=4000k max-limit=20000k priority=3",
@@ -168,7 +204,7 @@ async fn every_qos_template_renders_with_its_defaults() {
                 "/ip firewall mangle add chain=postrouting out-interface=ether1 dscp=20 action=mark-packet new-packet-mark=wan-critical passthrough=no comment=wan-qos",
                 "/ip firewall mangle add chain=postrouting out-interface=ether1 dscp=22 action=mark-packet new-packet-mark=wan-critical passthrough=no comment=wan-qos",
                 "/ip firewall mangle add chain=postrouting out-interface=ether1 dscp=24 action=mark-packet new-packet-mark=wan-critical passthrough=no comment=wan-qos",
-            ],
+            ]),
         ),
     ];
     for (id, wanted) in &expected {
@@ -310,29 +346,34 @@ async fn a_circuit_rate_puts_the_wan_policy_inside_a_shaper() {
     .await;
     assert_eq!(
         rendered,
-        vec![
-            "class-map match-any BRANCH-VOICE",
-            " match dscp 44 ef",
-            "class-map match-any BRANCH-VIDEO",
-            " match dscp cs4 af41",
-            "class-map match-any BRANCH-CRITICAL",
-            " match dscp default af21 cs3",
-            "policy-map BRANCH",
-            " class BRANCH-VOICE",
-            "  priority percent 15",
-            "  exit",
-            " class BRANCH-VIDEO",
-            "  bandwidth percent 30",
-            "  exit",
-            " class BRANCH-CRITICAL",
-            "  bandwidth percent 20",
-            "policy-map BRANCH-SHAPE",
-            " class class-default",
-            "  shape average 50000000",
-            "  service-policy BRANCH",
-            "interface GigabitEthernet0/1",
-            " service-policy output BRANCH-SHAPE",
+        [
+            wan_class_maps(
+                "BRANCH",
+                [
+                    ("VOICE", "44 ef", &[44, 46]),
+                    ("VIDEO", "cs4 af41", &[32, 34]),
+                    ("CRITICAL", "default af21 cs3", &[0, 18, 24]),
+                ]
+            ),
+            strings(&[
+                "policy-map BRANCH",
+                " class BRANCH-VOICE",
+                "  priority percent 15",
+                "  exit",
+                " class BRANCH-VIDEO",
+                "  bandwidth percent 30",
+                "  exit",
+                " class BRANCH-CRITICAL",
+                "  bandwidth percent 20",
+                "policy-map BRANCH-SHAPE",
+                " class class-default",
+                "  shape average 50000000",
+                "  service-policy BRANCH",
+                "interface GigabitEthernet0/1",
+                " service-policy output BRANCH-SHAPE",
+            ]),
         ]
+        .concat()
     );
 }
 
@@ -367,6 +408,55 @@ async fn an_access_port_either_trusts_the_marking_or_overwrites_it() {
             "  set dscp default",
             "interface GigabitEthernet1/0/5",
             " service-policy input SCAVENGE",
+        ]
+    );
+    // The policy the port has now comes off first: a port holds one input
+    // policy, and one left on goes on marking after the port trusts.
+    assert_eq!(
+        lines(
+            &lab,
+            "ios_qos_access_port_dscp",
+            json!({"interface": "Gi1/0/5", "mode": "set", "dscp": "cs5",
+                   "current_policy": "MARK-DSCP-EF"})
+        )
+        .await,
+        vec![
+            "policy-map MARK-DSCP-CS5",
+            " class class-default",
+            "  set dscp cs5",
+            "interface GigabitEthernet1/0/5",
+            " no service-policy input MARK-DSCP-EF",
+            " service-policy input MARK-DSCP-CS5",
+        ]
+    );
+    assert_eq!(
+        lines(
+            &lab,
+            "ios_qos_access_port_dscp",
+            json!({"interface": "Gi1/0/5", "current_policy": "MARK-DSCP-CS5"})
+        )
+        .await,
+        vec![
+            "interface GigabitEthernet1/0/5",
+            " no service-policy input MARK-DSCP-CS5",
+            " mls qos trust dscp",
+        ]
+    );
+    // The same policy, re-marked where it is: nothing to take off.
+    assert_eq!(
+        lines(
+            &lab,
+            "ios_qos_access_port_dscp",
+            json!({"interface": "Gi1/0/5", "mode": "set", "dscp": "af41",
+                   "policy_name": "PHONES", "current_policy": "PHONES"})
+        )
+        .await,
+        vec![
+            "policy-map PHONES",
+            " class class-default",
+            "  set dscp af41",
+            "interface GigabitEthernet1/0/5",
+            " service-policy input PHONES",
         ]
     );
 }
@@ -608,6 +698,11 @@ async fn a_qos_template_refuses_lines_a_device_would_take_and_then_queue_wrongly
             json!({"interface": "Gi1/0/5", "mode": "set", "dscp": "ef", "policy_name": "a b"}),
             "Policy name must be one word",
         ),
+        (
+            "ios_qos_access_port_dscp",
+            json!({"interface": "Gi1/0/5", "current_policy": "MARK EF"}),
+            "Input policy on the port now must be the name of one policy",
+        ),
         // --------------------------------------------- RouterOS, simple queue
         (
             "routeros_qos_simple_queue",
@@ -826,6 +921,18 @@ async fn a_hostile_value_is_turned_away_and_never_becomes_a_line() {
         (
             "ios_qos_access_port_dscp",
             json!({"mode": "set", "dscp": "ef", "policy_name": "A".repeat(41)}),
+        ),
+        (
+            "ios_qos_access_port_dscp",
+            json!({"current_policy": "MARK\n no mls qos trust"}),
+        ),
+        (
+            "ios_qos_access_port_dscp",
+            json!({"mode": "set", "dscp": "ef", "current_policy": "A".repeat(41)}),
+        ),
+        (
+            "ios_qos_access_port_dscp",
+            json!({"current_policy": megabyte}),
         ),
         (
             "routeros_qos_simple_queue",
@@ -1389,9 +1496,9 @@ async fn a_simulated_router_takes_the_shaped_policies_line_for_line() {
 
 #[tokio::test]
 async fn a_simulated_router_takes_the_marking_policy_of_an_access_port() {
-    // Only mode `set`: it is ordinary modular QoS. The simulator has no
-    // Catalyst `mls qos` commands, so mode `trust` and the global `mls qos`
-    // line rest on the two Catalyst guides alone.
+    // Mode `set` is ordinary modular QoS, which a router takes too; the
+    // Catalyst lines (`mls qos`, `mls qos trust dscp`) are a lab switch's
+    // (below).
     let lab = lab(&["SW1"]).await;
     let (mut sim, r1) = router();
     let rendered = lines(
@@ -1418,6 +1525,163 @@ async fn a_simulated_router_takes_the_marking_policy_of_an_access_port() {
     }
 }
 
+/// A simulated switch with nothing configured on it.
+fn switch() -> (SimLab, u32) {
+    let mut sim = SimLab::new("qos-templates");
+    let node = sim
+        .add_node("switch", Some("SW1"), 0.0, 0.0)
+        .expect("a switch");
+    (sim, node)
+}
+
+#[tokio::test]
+async fn a_simulated_switch_takes_every_mode_of_the_access_port_template() {
+    let lab = lab(&["SW1"]).await;
+    for vars in [
+        json!({"interface": "Fa0/5"}),
+        json!({"interface": "Fa0/5", "enable_qos": true}),
+        json!({"interface": "Fa0/5", "mode": "set", "dscp": "ef", "enable_qos": true}),
+    ] {
+        let (mut sim, sw) = switch();
+        let rendered = lines(&lab, "ios_qos_access_port_dscp", vars.clone()).await;
+        typed_as_predicted(&mut sim, sw, &rendered, &vars.to_string());
+    }
+}
+
+/// The markings the class map `name` matches in `config`, by name, over all
+/// of its `match dscp` statements.
+fn markings(config: &str, name: &str) -> BTreeSet<String> {
+    ConfigTree::parse(config, Syntax::Ios)
+        .roots
+        .iter()
+        .filter(|node| {
+            node.text.starts_with("class-map ") && node.text.split_whitespace().last() == Some(name)
+        })
+        .flat_map(|node| node.children.iter())
+        .filter_map(|statement| statement.text.trim().strip_prefix("match dscp "))
+        .flat_map(|values| values.split_whitespace().map(str::to_string))
+        .collect()
+}
+
+/// The `service-policy input` lines of `port` in `config`.
+fn input_policies(config: &str, port: &str) -> Vec<String> {
+    ConfigTree::parse(config, Syntax::Ios)
+        .roots
+        .iter()
+        .filter(|node| node.text == format!("interface {port}"))
+        .flat_map(|node| node.children.iter())
+        .map(|line| line.text.trim().to_string())
+        .filter(|line| line.starts_with("service-policy input "))
+        .collect()
+}
+
+/// h2-qos-templates-and-sim-7: run again with a marking moved from voice to
+/// video, the template used to add `match dscp` statements to what the class
+/// maps held, so EF stayed in voice as well as joining video — the mistake
+/// its duplicate check refuses within one run — and the change's own
+/// prediction agreed. Now each class map matches exactly what was given.
+#[tokio::test]
+async fn running_the_wan_template_again_leaves_every_marking_in_exactly_one_class() {
+    let lab = lab(&["SW1"]).await;
+    let (mut sim, r1) = router();
+    let first = lines(&lab, "ios_qos_wan_edge", json!({"interface": "Gi0/1"})).await;
+    typed_as_predicted(&mut sim, r1, &first, "the defaults");
+    let moved = lines(
+        &lab,
+        "ios_qos_wan_edge",
+        json!({"interface": "Gi0/1", "voice_dscp": ["cs5"], "video_dscp": ["ef", "af41"],
+               "critical_dscp": ["af21"]}),
+    )
+    .await;
+    // These lines are also what `nocturne-changes` rehearses through the real
+    // pipeline (`tests/qos_template_reruns.rs`, which cannot render them).
+    assert_eq!(
+        moved[..moved.len() - 11],
+        wan_class_maps(
+            "WAN-EDGE",
+            [
+                ("VOICE", "cs5", &[40]),
+                ("VIDEO", "af41 ef", &[34, 46]),
+                ("CRITICAL", "af21", &[18]),
+            ]
+        )[..]
+    );
+    typed_as_predicted(&mut sim, r1, &moved, "markings moved");
+    let running = sim.running_config(r1).expect("running-config");
+    for (class, wanted) in [
+        ("WAN-EDGE-VOICE", &["cs5"][..]),
+        ("WAN-EDGE-VIDEO", &["af41", "ef"][..]),
+        ("WAN-EDGE-CRITICAL", &["af21"][..]),
+    ] {
+        assert_eq!(
+            markings(&running, class),
+            wanted.iter().map(|word| word.to_string()).collect(),
+            "{class} in:\n{running}"
+        );
+    }
+    // The same values once more change nothing.
+    let before = placed_lines(&ConfigTree::parse(&running, Syntax::Ios));
+    typed_as_predicted(&mut sim, r1, &moved, "the same again");
+    let after = sim.running_config(r1).expect("running-config");
+    assert_eq!(
+        placed_lines(&ConfigTree::parse(&after, Syntax::Ios)),
+        before
+    );
+}
+
+/// h2-qos-templates-and-sim-10: a port holds one input policy ("Only one
+/// policy map per ingress port is supported"), and a policy on a port is
+/// applied before its trust state (Catalyst 3750 Software Configuration
+/// Guide, 12.2(55)SE). So the template could not re-mark a port (the second
+/// policy was refused) nor move it to `trust` (the marking policy stayed on
+/// and went on re-marking). Named in `current_policy`, the policy the port
+/// has now comes off first.
+#[tokio::test]
+async fn the_access_port_template_re_marks_a_port_and_moves_it_to_trust() {
+    let lab = lab(&["SW1"]).await;
+    let (mut sim, sw) = switch();
+    let first = lines(
+        &lab,
+        "ios_qos_access_port_dscp",
+        json!({"interface": "Fa0/5", "mode": "set", "dscp": "ef", "enable_qos": true}),
+    )
+    .await;
+    typed_as_predicted(&mut sim, sw, &first, "marked EF");
+    let second = lines(
+        &lab,
+        "ios_qos_access_port_dscp",
+        json!({"interface": "Fa0/5", "mode": "set", "dscp": "cs5",
+               "current_policy": "MARK-DSCP-EF"}),
+    )
+    .await;
+    typed_as_predicted(&mut sim, sw, &second, "marked CS5 instead");
+    let running = sim.running_config(sw).expect("running-config");
+    assert_eq!(
+        input_policies(&running, "FastEthernet0/5"),
+        ["service-policy input MARK-DSCP-CS5"],
+        "{running}"
+    );
+    let third = lines(
+        &lab,
+        "ios_qos_access_port_dscp",
+        json!({"interface": "Fa0/5", "current_policy": "MARK-DSCP-CS5"}),
+    )
+    .await;
+    typed_as_predicted(&mut sim, sw, &third, "trusted instead");
+    let running = sim.running_config(sw).expect("running-config");
+    assert_eq!(
+        input_policies(&running, "FastEthernet0/5"),
+        Vec::<String>::new(),
+        "{running}"
+    );
+    let tree = ConfigTree::parse(&running, Syntax::Ios);
+    assert!(
+        tree.find(&["interface FastEthernet0/5", "mls qos trust dscp"])
+            .is_some(),
+        "{running}"
+    );
+}
+
 /// Every line of a configuration with the section it sits in. This is what
 /// the change pipeline compares after it has applied a change
 /// (`nocturne-changes`, `compare::lines_of`); it is repeated here because a
@@ -1437,6 +1701,31 @@ fn placed_lines(tree: &ConfigTree) -> BTreeSet<String> {
     let mut lines = BTreeSet::new();
     walk(&tree.roots, "", &mut lines);
     lines
+}
+
+/// Type `rendered` into the simulated device, which must take every line,
+/// and require that it then holds exactly what the change pipeline's
+/// predictor (`nocturne_drivers::hier`) makes of the lines, compared as the
+/// pipeline compares them.
+fn typed_as_predicted(sim: &mut SimLab, node: u32, rendered: &[String], label: &str) {
+    let before = sim.running_config(node).expect("running-config");
+    typed(sim, node, rendered);
+    let after = sim.running_config(node).expect("running-config");
+    let mut predicted = ConfigTree::parse(&before, Syntax::Ios);
+    let report = predicted.apply(rendered, Syntax::Ios);
+    assert!(
+        report.unmodelled.is_empty(),
+        "{label}: the planner cannot model {:?}",
+        report.unmodelled
+    );
+    let predicted = placed_lines(&predicted);
+    let shown = placed_lines(&ConfigTree::parse(&after, Syntax::Ios));
+    let missing: Vec<&String> = predicted.difference(&shown).collect();
+    let unexpected: Vec<&String> = shown.difference(&predicted).collect();
+    assert!(
+        missing.is_empty() && unexpected.is_empty(),
+        "{label}\n  predicted but not on the device: {missing:#?}\n  on the device but not predicted: {unexpected:#?}"
+    );
 }
 
 /// A change is verified by comparing the device with what the planner
@@ -1462,9 +1751,11 @@ async fn a_simulated_router_ends_up_with_exactly_the_configuration_the_planner_p
                 "critical_dscp": [8, 7, 6, 5, 4, 3, "default", "CS3"], "critical_percent": 33,
             }),
         ),
+        // A router on IOS 15.2(1)T and later shapes to 1 Gbit/s at most (command
+        // reference, `shape (policy-map class)`), and so does the lab's.
         (
             "ios_qos_wan_edge",
-            json!({"interface": "Gi0/1", "policy_name": "A".repeat(31), "shape_kbps": 128_000_000}),
+            json!({"interface": "Gi0/1", "policy_name": "A".repeat(31), "shape_kbps": 1_000_000}),
         ),
         (
             "ios_qos_shaped_uplink",
@@ -1472,7 +1763,7 @@ async fn a_simulated_router_ends_up_with_exactly_the_configuration_the_planner_p
         ),
         (
             "ios_qos_shaped_uplink",
-            json!({"interface": "GigabitEthernet0/1", "rate_kbps": 128_000_000, "policy_name": "A".repeat(40)}),
+            json!({"interface": "GigabitEthernet0/1", "rate_kbps": 1_000_000, "policy_name": "A".repeat(40)}),
         ),
         (
             "ios_qos_access_port_dscp",

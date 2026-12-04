@@ -109,10 +109,21 @@ pub(super) fn all() -> Vec<Template> {
              of the interface's bandwidth; give the circuit rate when the circuit is slower \
              than the port, and a parent policy shapes everything to it with this policy \
              inside the shaper. A port holds one output policy: detach the old one in the \
-             same change. Class maps that already exist under these names are added to, not \
-             replaced. The three shares may add up to 99 percent; IOS before 12.4(20)T \
+             same change. Each class map is made to match exactly the markings given, so the \
+             template can be run again with others: the markings are added to the three \
+             class maps first, and then every other code point is taken out of each \
+             (`no match dscp N`, one value a line, the form the command reference gives), so \
+             that a marking moved to another class is matched by its old class or its new \
+             one throughout, and never by both once the change is done. A statement written \
+             by hand as `match ip dscp` is not touched. The three shares may add up to 99 \
+             percent; IOS before 12.4(20)T \
              reserves 75 percent of an interface at most unless `max-reserved-bandwidth` \
-             raises it, and refuses to attach a policy that asks for more. A marking is \
+             raises it, and refuses to attach a policy that asks for more. A policy has to \
+             keep to that after every line, and the template sets voice, video and critical \
+             data in that order without knowing the shares the device has: run again to \
+             move share from one class to another, it can be refused half way and is then \
+             rolled back, so lower the share that goes down in one run and raise the other \
+             in the next. A marking is \
              written the way the device shows it: by name where it has one, a class's \
              markings in ascending order. Syntax: Cisco, QoS Modular QoS Command-Line \
              Interface Configuration \
@@ -237,6 +248,12 @@ class-map match-any {{ policy_name }}-VIDEO
  match dscp {{ spelled(seen.classes[1]) }}
 class-map match-any {{ policy_name }}-CRITICAL
  match dscp {{ spelled(seen.classes[2]) }}
+{% for suffix, codes in [("VOICE", seen.classes[0]), ("VIDEO", seen.classes[1]), ("CRITICAL", seen.classes[2])] %}
+class-map match-any {{ policy_name }}-{{ suffix }}
+{% for code in range(64) if code not in codes %}
+ no match dscp {{ code }}
+{% endfor %}
+{% endfor %}
 policy-map {{ policy_name }}
  class {{ policy_name }}-VOICE
   priority percent {{ voice_percent }}
@@ -321,7 +338,13 @@ interface {{ port }}
              LAN Base image. Neither does anything until QoS is enabled globally (`mls \
              qos`), and enabling it is not a port setting: from then on every port that is \
              not trusted rewrites DSCP to 0, uplinks included, so the template only adds \
-             that line when asked. Not for Catalyst 3850 and 9300 (IOS XE): there the \
+             that line when asked. A port holds one input policy (\"Only one policy map per \
+             ingress port is supported\"), and a policy on a port is applied before its \
+             trust state, so a port told to trust goes on re-marking while its marking \
+             policy is on: to re-mark a port or to move it from `set` to `trust`, name the \
+             input policy it has now (`current_policy`) and it is taken off first. Nothing \
+             else tells the template which policy that is. Not for Catalyst 3850 and 9300 \
+             (IOS XE): there the \
              default trust mode of a port is DSCP already, and it is changed with a policy \
              map. Other families have their own syntax, so read their guide first. Syntax: \
              Catalyst 3750 Software Configuration Guide, Release 12.2(55)SE, \"Configuring \
@@ -359,6 +382,22 @@ interface {{ port }}
                 ),
                 with_help(
                     with_default(
+                        var(
+                            "current_policy",
+                            "Input policy on the port now",
+                            String,
+                            false,
+                        ),
+                        "".into(),
+                    ),
+                    "The input policy the port has now, from its configuration: it is taken \
+                     off first. In mode `set` the port can hold only the new one; in mode \
+                     `trust` a marking policy left on goes on re-marking, because a policy is \
+                     applied before the trust state. The policy map itself stays, for the \
+                     other ports that may use it. Left empty, nothing is taken off.",
+                ),
+                with_help(
+                    with_default(
                         var("enable_qos", "Also enable QoS globally", Bool, false),
                         false.into(),
                     ),
@@ -374,6 +413,8 @@ interface {{ port }}
 {% set code = code_of(given) | int %}
 {% set mark = spelled([code]) if code >= 0 else '' %}
 {% set name = policy_name or ('MARK-DSCP-' ~ (mark | upper)) %}
+{% set current = current_policy | string %}
+{% if current and current is not matching('^[A-Za-z0-9_-]{1,40}$') %}{{ fail("Input policy on the port now must be the name of one policy: one word of letters, digits, `-` and `_`, 40 characters at most") }}{% endif %}
 {% if mode == 'set' %}
 {% if code < 0 %}{{ fail("DSCP to set: give a number from 0 to 63 or one of ef, af11 to af43, cs1 to cs7, default") }}{% endif %}
 {% if name is not matching('^[A-Za-z0-9_-]{1,40}$') %}{{ fail("Policy name must be one word of letters, digits, `-` and `_`, 40 characters at most") }}{% endif %}
@@ -387,9 +428,15 @@ policy-map {{ name }}
  class class-default
   set dscp {{ mark }}
 interface {{ port }}
+{% if current and current != name %}
+ no service-policy input {{ current }}
+{% endif %}
  service-policy input {{ name }}
 {% else %}
 interface {{ port }}
+{% if current %}
+ no service-policy input {{ current }}
+{% endif %}
  mls qos trust dscp
 {% endif %}
 "#,

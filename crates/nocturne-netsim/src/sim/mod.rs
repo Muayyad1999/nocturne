@@ -624,6 +624,11 @@ impl World {
                 port,
                 frame,
             } => self.arrive(link, node, port, frame),
+            Event::Timer {
+                node,
+                epoch,
+                timer: Timer::Reload { at },
+            } => self.scheduled_reload(node, epoch, at),
             Event::Timer { node, epoch, timer } => {
                 let live = self
                     .nodes
@@ -640,6 +645,40 @@ impl World {
                 self.radio_solve();
             }
         }
+    }
+
+    /// A reload scheduled with `reload in` is due: the node restarts from its
+    /// saved configuration, unless the reload was cancelled or replaced since
+    /// (or the node restarted already, which takes a schedule with it).
+    fn scheduled_reload(&mut self, id: NodeId, epoch: u32, at: SimTime) {
+        let due = self.nodes.get(&id).is_some_and(|node| {
+            node.powered
+                && node.epoch == epoch
+                && node
+                    .reload_at
+                    .as_ref()
+                    .is_some_and(|reload| reload.at == at)
+        });
+        if !due {
+            return;
+        }
+        self.with_node(id, |node, fx| {
+            let by = node
+                .reload_at
+                .as_ref()
+                .map(|reload| reload.by.clone())
+                .unwrap_or_default();
+            node.log(
+                fx,
+                5,
+                "SYS",
+                "RELOAD",
+                format!("Reload requested by {by}. Reload Reason: Reload Command."),
+            );
+        });
+        self.boot(id);
+        self.touch();
+        self.reconcile();
     }
 
     /// Bring derived state up to date and close finished traces.

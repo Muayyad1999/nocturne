@@ -573,19 +573,20 @@ impl IosShell {
     /// Return to privileged EXEC and log the configuration event.
     pub(crate) fn leave_config(&mut self, node: &mut Node, fx: &mut Fx) -> Reply {
         self.mode = Mode::Priv;
-        let message = match (self.line, self.peer, self.user.is_empty()) {
-            (LineId::Vty(n), Some(peer), true) => {
-                format!("Configured from console by vty{n} ({peer})")
-            }
-            (LineId::Vty(n), Some(peer), false) => format!(
-                "Configured from console by {} on vty{n} ({peer})",
-                self.user
-            ),
-            (_, _, true) => "Configured from console by console".to_string(),
-            (_, _, false) => format!("Configured from console by {} on console", self.user),
-        };
+        let message = format!("Configured from console by {}", self.who());
         node.log(fx, 5, "SYS", "CONFIG_I", message);
         Reply::default()
+    }
+
+    /// Who is typing, the way IOS names them after "by": `console`, `admin
+    /// on console`, `vty0 (10.0.0.5)`, `admin on vty0 (10.0.0.5)`.
+    pub(crate) fn who(&self) -> String {
+        match (self.line, self.peer, self.user.is_empty()) {
+            (LineId::Vty(n), Some(peer), true) => format!("vty{n} ({peer})"),
+            (LineId::Vty(n), Some(peer), false) => format!("{} on vty{n} ({peer})", self.user),
+            (_, _, true) => "console".to_string(),
+            (_, _, false) => format!("{} on console", self.user),
+        }
     }
 
     // ---------------------------------------------------------- dispatch

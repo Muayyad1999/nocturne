@@ -2,13 +2,14 @@
 
 use std::net::Ipv4Addr;
 
+use crate::api::SimTime;
 use crate::catalog::Role;
 use crate::device::cli::grammar::Args;
 use crate::device::cli::{LineId, Next, Reply, Tag};
 use crate::device::ios::{Cx, IosShell, Mode, Table, boot, c, runcfg, show};
 use crate::ifname::IfId;
-use crate::sim::fx::Fx;
-use crate::sim::node::Node;
+use crate::sim::fx::{Fx, Timer};
+use crate::sim::node::{Node, ScheduledReload};
 use crate::sim::procs::{PingSpec, Style};
 use crate::util::clock;
 use crate::util::net::parse_ip;
@@ -82,6 +83,12 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
         }),
         c("erase startup-config", "Erase contents of configuration memory", erase_prompt),
         c("reload", "Halt and perform a cold restart", reload),
+        c(
+            "reload in <word:delay;Delay before reload (mmm or hhh:mm)>",
+            "Reload after a time interval",
+            reload_in,
+        ),
+        c("reload cancel", "Cancel pending reload", reload_cancel),
         c("clear arp-cache", "Clear the entire ARP cache", |cx, _| {
             cx.n.arp.clear();
             cx.fx.changed = true;
@@ -128,7 +135,9 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
     if role == Role::Radio {
         // A bridge has no NAT, OSPF, DHCP server, access lists or port
         // security to clear, and its clock is the lab's.
-        const NOT_ON_A_RADIO: [&str; 7] = [
+        // Nor the timed reload IOS arms as a dead-man switch: the radio
+        // platform's own way back is not modelled yet.
+        const NOT_ON_A_RADIO: [&str; 9] = [
             "clear ip nat",
             "clear ip ospf",
             "clear ip dhcp",
@@ -136,6 +145,8 @@ pub(crate) fn table(role: Role, privileged: bool) -> Table {
             "clear ip access-list",
             "clear port-security",
             "clock set",
+            "reload in",
+            "reload cancel",
         ];
         t.retain(|cmd| !NOT_ON_A_RADIO.iter().any(|p| cmd.pattern.starts_with(p)));
         t.extend(crate::device::ios::radio::exec_table());
@@ -299,18 +310,75 @@ fn erase_prompt(cx: &mut Cx, _: &Args) {
     };
 }
 
+/// Microseconds in a minute of simulated time.
+const MINUTE: SimTime = 60_000_000;
+
 fn reload(cx: &mut Cx, _: &Args) {
+    ask_to_reload(cx, None);
+}
+
+/// `reload in mmm` / `reload in hhh:mm`: a reload on the simulated clock.
+/// It is the dead-man switch the `cisco_ios` device type arms before a risky
+/// change (and takes away with `reload cancel` once the change is good), so
+/// it asks what IOS asks, in the order the device type answers it.
+fn reload_in(cx: &mut Cx, a: &Args) {
+    match a.text("delay").and_then(delay_minutes) {
+        Some(minutes) => ask_to_reload(cx, Some(minutes)),
+        None => cx.invalid(),
+    }
+}
+
+/// `mmm` or `hhh:mm`, as IOS's help gives the delay: one minute at least.
+fn delay_minutes(text: &str) -> Option<u32> {
+    let number = |digits: &str, most: usize| {
+        (!digits.is_empty() && digits.len() <= most && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| digits.parse::<u32>().ok())
+            .flatten()
+    };
+    let minutes = match text.split_once(':') {
+        Some((hours, minutes)) => {
+            number(hours, 3)? * 60 + number(minutes, 2).filter(|minutes| *minutes < 60)?
+        }
+        None => number(text, 3)?,
+    };
+    (minutes > 0).then_some(minutes)
+}
+
+/// Ask what IOS asks before a reload, now (`delay` = `None`) or in `delay`
+/// minutes: whether to save a modified configuration, then to confirm.
+fn ask_to_reload(cx: &mut Cx, delay: Option<u32>) {
     if cx.n.unsaved {
         cx.next = Next::Ask {
             prompt: "\nSystem configuration has been modified. Save? [yes/no]: ".to_string(),
             hidden: false,
-            tag: Tag::ReloadSave,
+            tag: Tag::ReloadSave { delay },
         };
     } else {
+        if let Some(minutes) = delay {
+            let notice = scheduled_notice(cx.n, cx.fx.now, cx.sh, minutes);
+            cx.out.push_str(&notice);
+        }
         cx.next = Next::Key {
             prompt: "Proceed with reload? [confirm]".to_string(),
-            tag: Tag::ReloadConfirm,
+            tag: Tag::ReloadConfirm { delay },
         };
+    }
+}
+
+/// What IOS says of a reload scheduled `minutes` from `now`, before it asks
+/// to confirm it.
+fn scheduled_notice(node: &Node, now: SimTime, shell: &IosShell, minutes: u32) -> String {
+    format!(
+        "Reload scheduled for {} (in {minutes} minutes) by {}\nReload reason: Reload Command\n",
+        show::system::reload_time(node, now.saturating_add(u64::from(minutes) * MINUTE)),
+        shell.who()
+    )
+}
+
+fn reload_cancel(cx: &mut Cx, _: &Args) {
+    if cx.n.reload_at.take().is_some() {
+        cx.out
+            .push_str("\n***\n*** --- SHUTDOWN ABORTED ---\n***\n");
     }
 }
 
@@ -483,7 +551,7 @@ pub(crate) fn answer(
             );
             Reply::text("[OK]\nErase of nvram: complete\n")
         }
-        Tag::ReloadSave => {
+        Tag::ReloadSave { delay } => {
             let answer = text.trim().to_ascii_lowercase();
             let mut out = String::new();
             if !answer.is_empty() && "yes".starts_with(&answer) {
@@ -507,22 +575,37 @@ pub(crate) fn answer(
                         prompt: "System configuration has been modified. Save? [yes/no]: "
                             .to_string(),
                         hidden: false,
-                        tag: Tag::ReloadSave,
+                        tag: Tag::ReloadSave { delay },
                     },
                     ..Reply::default()
                 };
+            }
+            if let Some(minutes) = delay {
+                out.push_str(&scheduled_notice(node, fx.now, shell, minutes));
             }
             Reply {
                 out,
                 next: Next::Key {
                     prompt: "Proceed with reload? [confirm]".to_string(),
-                    tag: Tag::ReloadConfirm,
+                    tag: Tag::ReloadConfirm { delay },
                 },
                 ..Reply::default()
             }
         }
-        Tag::ReloadConfirm => {
+        Tag::ReloadConfirm { delay } => {
             if !yes(text) {
+                return Reply::default();
+            }
+            if let Some(minutes) = delay {
+                // A later `reload in` takes the place of an earlier one: the
+                // timer of the earlier finds another time scheduled and lets
+                // it be.
+                let at = fx.now.saturating_add(u64::from(minutes) * MINUTE);
+                node.reload_at = Some(ScheduledReload {
+                    at,
+                    by: shell.who(),
+                });
+                fx.arm(at - fx.now, Timer::Reload { at });
                 return Reply::default();
             }
             node.log(

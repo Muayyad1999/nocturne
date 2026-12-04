@@ -11,7 +11,7 @@ use crate::catalog::Role;
 use crate::device::config::{
     AclItem, ClassMatch, DeviceConfig, Duplex, IfConfig, L3Addr, Lease, LineConfig, LoginMode,
     NatSide, NatTarget, PolicyClass, PolicyMap, Secret, Share, Slot, StpMode, SwMode, Switchport,
-    Timestamps, Violation, VtpMode,
+    Timestamps, Trust, Violation, VtpMode,
 };
 use crate::ifname::{IfId, IfKind};
 use crate::sim::acl::rule_text;
@@ -295,6 +295,9 @@ pub(crate) fn render(node: &Node) -> String {
     }
     for (_, stored) in cfg.stored.iter().filter(|(slot, _)| *slot == Slot::Archive) {
         line(stored);
+    }
+    if cfg.mls_qos {
+        line("mls qos");
     }
     line("!");
     if node.model.is_switch() {
@@ -827,6 +830,11 @@ pub(crate) fn interface_lines(node: &Node, id: IfId, cfg: &IfConfig) -> Vec<Stri
     }
     if !cfg.lldp_receive {
         out.push("no lldp receive".to_string());
+    }
+    match cfg.mls_trust {
+        Some(Trust::Dscp) => out.push("mls qos trust dscp".to_string()),
+        Some(Trust::Cos) => out.push("mls qos trust cos".to_string()),
+        None => {}
     }
     match cfg.stp.portfast {
         Some(true) => out.push("spanning-tree portfast".to_string()),

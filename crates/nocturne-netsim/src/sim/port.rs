@@ -250,6 +250,8 @@ impl Node {
                 group,
                 token,
             } => self.hsrp_timer(fx, iface, group, token),
+            // Restarting a node is the world's to do (`World::dispatch`).
+            Timer::Reload { .. } => {}
         }
     }
 }

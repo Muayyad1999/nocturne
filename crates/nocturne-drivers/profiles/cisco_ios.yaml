@@ -41,6 +41,45 @@ detect:
       matches: 'Cisco IOS Software|Cisco Internetwork Operating System Software|IOS \(tm\)|Cisco IOS[ -]XE Software|Nocturne Virtual Software'
   priority: 60
 
+cli:
+  # Added to `_cli_ios_like`'s error patterns, which know a refusal by its
+  # leading `%`. These refusals of IOS's QoS commands have none, so a line
+  # that met one on a device was taken as applied and only the change's
+  # verification noticed. Only wording Cisco's documentation quotes is here,
+  # each with the page it is quoted from (read 2026-11-23). Wording that is
+  # remembered but not documented — a class map or policy map "is being
+  # used", a policy map "is already attached" — is not: the change planner
+  # refuses those situations before anything is sent
+  # (`nocturne_drivers::hier::qos_refusal`).
+  errors_extra:
+    # Attaching a policy that reserves more than the interface has to give.
+    # Cisco IOS Quality of Service Solutions Command Reference,
+    # `max-reserved-bandwidth`
+    # (https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/qos/command/qos-cr-book/qos-m1.html):
+    # "I/f Ethernet1/1 class class3 requested bandwidth 3000 (kbps) Available only 2500 (kbps)".
+    - '^I/f \S+ class \S+ requested bandwidth \d+ \(kbps\) Available only \d+ \(kbps\)'
+    # Attaching a policy where legacy traffic shaping is configured. The same
+    # reference, `service-policy`
+    # (https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/qos/command/qos-cr-book/qos-s1.html):
+    # "Remove traffic-shape rate configured on the interface before attaching the service-policy."
+    - '^Remove traffic-shape rate configured on the interface before attaching the service-policy'
+    # Attaching a policy whose `bandwidth percent` comes to less than the
+    # valid range. The same reference, `bandwidth (policy-map class)`, its
+    # note on CSCsy73939
+    # (https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/qos/command/qos-cr-book/qos-a1.html):
+    # "service-policy output parent Configured Percent results in out of range
+    # kbps. Allowed range is min-value–max-value . The present CIR value is n ."
+    # The page quotes it inside a sentence, so whether the attaching command
+    # shares its line or is only the echo on the line before is not certain:
+    # both are taken.
+    - '^(?:service-policy (?:input|output) \S+ )?Configured Percent results in out of range kbps'
+    # Attaching a policy to an ATM VC whose default mode is UBR. QoS Modular
+    # QoS Command-Line Interface Configuration Guide, "Applying QoS Features
+    # Using the MQC"
+    # (https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/qos_mqc/configuration/xe-16/qos-mqc-xe-16-book/qos-apply.html):
+    # "CBWFQ: Not supported on ATM interfaces with UBR configuration."
+    - '^CBWFQ: Not supported\b'
+
 config:
   # The dead-man switch of IOS: a scheduled reload that is cancelled once the
   # change is known to be good. If the change cuts the management path, the

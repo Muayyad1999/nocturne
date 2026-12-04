@@ -60,6 +60,11 @@ pub(crate) enum Timer {
         group: u16,
         token: u32,
     },
+    /// A reload scheduled with `reload in`, due at `at`; the world carries
+    /// it out, and only if the node still has it scheduled for then.
+    Reload {
+        at: SimTime,
+    },
 }
 
 /// How much a dropped frame says about why a traced PDU failed.

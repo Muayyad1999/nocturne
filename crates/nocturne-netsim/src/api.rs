@@ -222,9 +222,9 @@ pub struct FlowSpec {
     pub pattern: FlowPattern,
     pub enabled: bool,
     /// Addition to the contract: the DSCP marking the traffic carries, 0 to 63
-    /// (46 = EF). `None`, the default, states no marking: the flow matches no
-    /// `match dscp` and falls into `class-default` unless an access list
-    /// catches it. Left out of the saved lab when unset, so labs saved before
+    /// (46 = EF). `None`, the default, states no marking, and the traffic goes
+    /// out unmarked as on a real network: DSCP 0, which `match dscp default`
+    /// matches. Left out of the saved lab when unset, so labs saved before
     /// the field existed load and save unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dscp: Option<u8>,

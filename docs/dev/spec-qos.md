@@ -227,9 +227,23 @@ So that a lab can show all of the above honestly:
   [kbps]`, `bandwidth {kbps|percent N}`, `police <bps>`, `shape average
   <bps>`, `set dscp …`, `service-policy CHILD`; `service-policy {input|output}
   NAME` on an interface; all rendered in `show running-config`.
-* A flow gains an optional `dscp` (default: none, which matches no `match
-  dscp` — not even `default` — and so falls to `class-default` unless a
-  `match access-group` catches it by address), so traffic can be classified.
+* A flow gains an optional `dscp`, so traffic can be classified. Left out,
+  the traffic goes out unmarked, as an IPv4 packet nobody marked does: DSCP
+  0, which `match dscp default` (or 0) matches. The field stays absent from
+  the lab file.
+* A lab switch has the Catalyst's own QoS switch: `mls qos` (off by
+  default) and `mls qos trust dscp|cos` on a port. Until QoS is on it
+  classifies and marks nothing; once it is, a port that does not trust DSCP
+  labels what arrives 0, and a port's input policy marks before its trust
+  state is applied — the behaviour the access-port template is written for.
+* It refuses what IOS refuses of what it models: shares that reserve more
+  than 99 percent, `bandwidth` in kbit/s and in percent in one policy, what
+  does not fit where the policy applies (with the command reference's own
+  `I/f … requested bandwidth … Available only …`), a `shape` rate outside
+  1 000–1 000 000 000 bit/s.
+* A lab device arms and cancels IOS's reload timer (`reload in`, `reload
+  cancel`) on the simulated clock, so a QoS change the planner rates high
+  risk, which arms that dead-man switch, can be rehearsed in a lab.
 * The drop model is analytic and deterministic: per tick, a class is offered
   the bytes of the flows that match it; a policer or a shaper drops what
   exceeds its rate integrated over the tick; a `priority` class is served
@@ -271,6 +285,15 @@ rollback like everything else.
   whose target covers the management address (critical, typed confirmation);
   `qos_on_uplink` (high). Neither is ever on the assistant's low-risk
   allow-list.
+* **Refusals.** The `cisco_ios` device type knows the QoS refusals IOS
+  prints without a leading `%` that Cisco's documentation quotes (`I/f …
+  requested bandwidth … Available only …`, `Remove traffic-shape rate
+  configured on the interface before attaching the service-policy.`, `…
+  Configured Percent results in out of range kbps …`, `CBWFQ: Not supported
+  …`; the profile names each page), so a line the device refused is not
+  taken as applied. Wording that is only remembered — a map "is being used",
+  a policy "is already attached" — is not in its patterns; the planner
+  refuses those situations before anything is sent.
 * **Verify.** When a plan attaches or changes a policy and the platform
   collects `qos`, the kind is read after the apply and the policy must be
   attached where the plan put it. Where the kind is unsupported, or the read
@@ -290,7 +313,16 @@ Built-in configuration templates (data, in the template library): a
 voice/video/critical/best-effort policy for a WAN uplink (IOS MQC), a shaped
 uplink (IOS), trusting DSCP on an access port (Catalyst), and a simple queue
 per subscriber and a queue tree (RouterOS). A template renders lines; the
-lines become a change.
+lines become a change. The IOS ones can be run again on a device that has
+what an earlier run put there: the WAN policy's class maps then match
+exactly the markings given, and the access-port template takes the port's
+current input policy off first when it is named (`current_policy`), so a
+port can be re-marked or moved from `set` to `trust`. Both are rehearsed
+through the change pipeline on lab devices, the dead-man switch armed. A
+WAN re-run that moves share from one class to another can be refused half
+way (the policy may not reserve more than 99 percent after any line, and
+the template cannot know the old shares to lower them first); it is then
+rolled back to exactly what the device had, which is rehearsed too.
 
 ## Flows, and what traffic is actually marked with
 

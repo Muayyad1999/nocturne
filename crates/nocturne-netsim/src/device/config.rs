@@ -355,6 +355,15 @@ pub(crate) struct HsrpGroup {
     pub(crate) preempt: bool,
 }
 
+/// What a switch port with QoS enabled keeps of the marking that arrives on
+/// it (`mls qos trust`). A port that trusts nothing labels what arrives
+/// DSCP 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trust {
+    Dscp,
+    Cos,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IfConfig {
     pub(crate) description: String,
@@ -380,6 +389,8 @@ pub(crate) struct IfConfig {
     /// `service-policy input|output NAME`.
     pub(crate) policy_in: Option<String>,
     pub(crate) policy_out: Option<String>,
+    /// `mls qos trust dscp|cos` (switch ports).
+    pub(crate) mls_trust: Option<Trust>,
     pub(crate) nat: Option<NatSide>,
     pub(crate) ospf: IfOspf,
     pub(crate) hsrp_version: u8,
@@ -412,6 +423,7 @@ impl IfConfig {
             acl_out: None,
             policy_in: None,
             policy_out: None,
+            mls_trust: None,
             nat: None,
             ospf: IfOspf::default(),
             hsrp_version: 1,
@@ -1016,6 +1028,8 @@ pub(crate) struct DeviceConfig {
     pub(crate) acls: Vec<Acl>,
     pub(crate) class_maps: Vec<ClassMap>,
     pub(crate) policy_maps: Vec<PolicyMap>,
+    /// `mls qos`: a switch classifies and marks nothing until it is on.
+    pub(crate) mls_qos: bool,
     pub(crate) nat: NatConfig,
     pub(crate) logging: Logging,
     pub(crate) snmp: Snmp,
@@ -1102,6 +1116,7 @@ impl DeviceConfig {
             acls: Vec::new(),
             class_maps: Vec::new(),
             policy_maps: Vec::new(),
+            mls_qos: false,
             nat: NatConfig::default(),
             logging: Logging {
                 console: true,

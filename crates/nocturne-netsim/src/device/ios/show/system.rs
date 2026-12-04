@@ -117,6 +117,18 @@ pub(crate) fn clock(node: &Node, now: SimTime) -> String {
             t.year
         );
     }
+    // An asterisk marks a clock nobody has set.
+    let mark = if node.clock_offset_ms.is_none() {
+        "*"
+    } else {
+        ""
+    };
+    let (time, zone) = local_time(node, now);
+    format!("{mark}{}\n", time.show_clock(&zone))
+}
+
+/// The device's own time at `at`, in its time zone, and the zone's name.
+fn local_time(node: &Node, at: SimTime) -> (DateTime, String) {
     let (zone, offset_ms) = match &node.cfg.clock_timezone {
         Some(tz) => (
             tz.name.clone(),
@@ -125,16 +137,40 @@ pub(crate) fn clock(node: &Node, now: SimTime) -> String {
         ),
         None => ("UTC".to_string(), 0),
     };
-    // An asterisk marks a clock nobody has set.
-    let mark = if node.clock_offset_ms.is_none() {
-        "*"
-    } else {
-        ""
-    };
+    (DateTime::from_unix_ms(node.clock_ms(at) + offset_ms), zone)
+}
+
+/// When a scheduled reload comes, on the device's clock:
+/// `00:12:20 UTC Mon Mar 1 1993`.
+pub(crate) fn reload_time(node: &Node, at: SimTime) -> String {
+    let (t, zone) = local_time(node, at);
     format!(
-        "{mark}{}\n",
-        DateTime::from_unix_ms(node.clock_ms(now) + offset_ms).show_clock(&zone)
+        "{:02}:{:02}:{:02} {zone} {} {} {} {}",
+        t.hour,
+        t.min,
+        t.sec,
+        t.weekday_name(),
+        t.month_name(),
+        t.day,
+        t.year
     )
+}
+
+/// `show reload`.
+pub(crate) fn reload(node: &Node, now: SimTime) -> String {
+    match &node.reload_at {
+        None => "No reload is scheduled.\n".to_string(),
+        Some(reload) => {
+            let left = reload.at.saturating_sub(now) / 1_000_000;
+            format!(
+                "Reload scheduled for {} (in {} minutes and {} seconds) by {}\nReload reason: Reload Command\n",
+                reload_time(node, reload.at),
+                left / 60,
+                left % 60,
+                reload.by
+            )
+        }
+    }
 }
 
 fn line_number(line: LineId) -> u32 {

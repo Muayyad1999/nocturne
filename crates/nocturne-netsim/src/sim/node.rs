@@ -198,6 +198,15 @@ pub(crate) struct Node {
     pub(crate) options: NodeOptions,
     /// The startup configuration is being applied: what it sets is already stored.
     pub(crate) booting: bool,
+    /// A reload scheduled with `reload in`; gone with any restart.
+    pub(crate) reload_at: Option<ScheduledReload>,
+}
+
+/// When a scheduled reload comes, and who asked for it (for `show reload`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScheduledReload {
+    pub(crate) at: SimTime,
+    pub(crate) by: String,
 }
 
 impl Node {
@@ -248,6 +257,7 @@ impl Node {
             radio_run: BTreeMap::new(),
             options: NodeOptions::default(),
             booting: false,
+            reload_at: None,
         };
         for (index, port) in model.ports.iter().enumerate() {
             let mac = base_mac.offset(index as u32 + 1);

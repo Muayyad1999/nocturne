@@ -225,11 +225,41 @@ with a real IOS device, whose `show running-config` may differ in spacing.
 
 | Id | For | Variables (kind, default) | Renders |
 |---|---|---|---|
-| `ios_qos_wan_edge` | `cisco_ios` | `interface` (interface, required), `policy_name` (string, `WAN-EDGE`), `voice_dscp` (list, `ef`), `voice_percent` (int, 10), `video_dscp` (list, `af41 af42 af43`), `video_percent` (int, 20), `critical_dscp` (list, `af21 af22 af23 cs3`), `critical_percent` (int, 25), `shape_kbps` (int, 0 = no shaper) | three `class-map match-any <policy>-VOICE/-VIDEO/-CRITICAL` with `match dscp` (names where IOS has them, ascending); `policy-map <policy>` with `priority percent` for voice and `bandwidth percent` for video and critical data (best effort is `class-default`, implicit); `service-policy output` on the interface. With `shape_kbps`: a parent `policy-map <policy>-SHAPE` whose `class-default` has `shape average <bps>` and `service-policy <policy>`, and the parent is what is attached |
+| `ios_qos_wan_edge` | `cisco_ios` | `interface` (interface, required), `policy_name` (string, `WAN-EDGE`), `voice_dscp` (list, `ef`), `voice_percent` (int, 10), `video_dscp` (list, `af41 af42 af43`), `video_percent` (int, 20), `critical_dscp` (list, `af21 af22 af23 cs3`), `critical_percent` (int, 25), `shape_kbps` (int, 0 = no shaper) | three `class-map match-any <policy>-VOICE/-VIDEO/-CRITICAL` with `match dscp` (names where IOS has them, ascending), then each class map again with every other code point taken out of it (`no match dscp <n>`, one per line), so that it matches exactly the markings given; `policy-map <policy>` with `priority percent` for voice and `bandwidth percent` for video and critical data (best effort is `class-default`, implicit); `service-policy output` on the interface. With `shape_kbps`: a parent `policy-map <policy>-SHAPE` whose `class-default` has `shape average <bps>` and `service-policy <policy>`, and the parent is what is attached |
 | `ios_qos_shaped_uplink` | `cisco_ios` | `interface` (interface, required), `rate_kbps` (int, required), `policy_name` (string, empty = `SHAPE-<rate>K`) | `policy-map` with `shape average <bps>` in `class-default`; `service-policy output` |
-| `ios_qos_access_port_dscp` | `cisco_ios`: Catalyst 2960, 2960-S and 3750 (the `mls qos` command set, IOS 12.2(55)SE) | `interface` (interface, required), `mode` (choice `trust`\|`set`, `trust`), `dscp` (string, mode `set`), `policy_name` (string, empty = `MARK-DSCP-<DSCP>`, the DSCP by its name: `MARK-DSCP-EF` for 46), `enable_qos` (bool, false) | `trust`: `mls qos trust dscp` on the port. `set`: `policy-map` whose `class-default` has `set dscp <name or number>`, and `service-policy input` on the port (not the 2960-S: no `class-default` there). `mls qos` globally **only** with `enable_qos`: it makes every untrusted port rewrite DSCP to 0 |
+| `ios_qos_access_port_dscp` | `cisco_ios`: Catalyst 2960, 2960-S and 3750 (the `mls qos` command set, IOS 12.2(55)SE) | `interface` (interface, required), `mode` (choice `trust`\|`set`, `trust`), `dscp` (string, mode `set`), `policy_name` (string, empty = `MARK-DSCP-<DSCP>`, the DSCP by its name: `MARK-DSCP-EF` for 46), `current_policy` (string, empty = none), `enable_qos` (bool, false) | `trust`: `mls qos trust dscp` on the port. `set`: `policy-map` whose `class-default` has `set dscp <name or number>`, and `service-policy input` on the port (not the 2960-S: no `class-default` there). With `current_policy`, `no service-policy input <it>` on the port before either (in mode `set` unless it is the policy being attached). `mls qos` globally **only** with `enable_qos`: it makes every untrusted port rewrite DSCP to 0 |
 | `routeros_qos_simple_queue` | `mikrotik_routeros` | `queue_name` (string, required), `target` (cidr, required; IPv4), `upload_kbps`, `download_kbps` (int, required), `guaranteed_upload_kbps`, `guaranteed_download_kbps` (int, 0 = none), `place_before` (string, empty = at the end) | one `/queue simple add name= target= max-limit=<up>k/<down>k [limit-at=<up>k/<down>k] [place-before=<queue>]` |
 | `routeros_qos_queue_tree` | `mikrotik_routeros` | `interface` (interface, required), `rate_kbps` (int, required), `name_prefix` (string, `wan`), `voice_dscp` (list, `46`), `voice_percent` (int, 10), `video_dscp` (list, `34 36 38`), `video_percent` (int, 20), `critical_dscp` (list, `18 20 22 24`), `critical_percent` (int, 25) | first `/queue tree add`: a parent on the interface with `max-limit=<rate>k`, and four leaves by `packet-mark` with `limit-at` = the class's share, `max-limit` = the rate and `priority` 1 (voice), 3, 5, 8 (best effort, which is guaranteed the remainder, so the guarantees add up to exactly the rate); then `/ip firewall mangle add chain=postrouting out-interface=…`, each rule ending in `comment=<prefix>-qos`: a rule that marks everything `<prefix>-best-effort` (`passthrough=yes`), then one `dscp=<n>` rule per code point that re-marks its class (`passthrough=no`) |
+
+**Running an IOS template again.** A device keeps what an earlier run put
+there, and IOS adds to a class map rather than replacing it: a `match dscp`
+line adds a statement, and `no match dscp <value>` (the form the command
+reference gives, one value) takes a marking out of every statement that
+lists it. So the WAN template adds the markings to its three class maps
+first and then takes every other code point out of each: a marking moved
+to another class is matched by its old class or its new one throughout,
+and by exactly one once the change is done, which is what its own check
+for a marking listed twice requires; run again with the same values, it
+changes nothing. A statement typed by hand as `match ip dscp` is left
+alone. Its shares are another matter: IOS holds a policy to 99 percent
+after every line (the shares "cannot exceed 99 percent", the LLQ guide;
+for a change to an attached policy that would go over, "the policy map is
+not modified", command reference, `service-policy`), and the template sets
+voice, video and critical data in that order without knowing the shares
+the device has. Run again to move share from a later class to an earlier
+one (critical data down, voice up), it is refused at the first line that
+would go over and the change is rolled back; the description says to lower
+the one share in a run of its own and raise the other in the next. The
+access-port template cannot know which input policy a port
+has: a port holds one ("Only one policy map per ingress port is
+supported"), and a policy on a port is applied before its trust state
+(Catalyst 3750 guide), so a port told to trust goes on re-marking while
+its marking policy is on. Named in `current_policy`, that policy is taken
+off first (`no service-policy input <name>`, the documented form, needs
+the name); the policy map stays, for other ports that use it. Left empty,
+a second policy is refused by the change planner before anything is sent,
+and a move to `trust` leaves the marking policy where it is — the
+description says so.
 
 **Running a RouterOS template twice.** A queue's name is unique on the
 router (MikroTik, "Queues": "Unique queue identifier"), and a mangle rule has
@@ -288,7 +318,8 @@ What they refuse, with `fail` (the messages name the variable by its label):
   overflow produces becomes a line). Cisco's command reference gives `shape
   average` 1 000 to 1 000 000 000 bit/s on IOS 15.2(1)T, and 8 000 at least
   for `shape` on 15.1(1)T; hardware with faster ports takes more, so the
-  documented 1 Gbit/s is said in the variable's help and not enforced;
+  documented 1 Gbit/s is said in the variable's help and not enforced (the
+  lab's routers, on 15.9(3)M, refuse more, as such a router does);
 * an IPv6 subscriber address for the simple queue: the pages read show IPv4
   targets only;
 * a share of a shaped circuit that comes to less than a router takes for a
@@ -300,7 +331,8 @@ What they refuse, with `fail` (the messages name the variable by its label):
 * a guaranteed rate above its limit, a negative one, or only one of the two;
 * an uplink rate too small to give every class 1 kbit/s;
 * `dscp` or `policy_name` given to the access-port template in mode `trust`
-  (it would be silently unused).
+  (it would be silently unused);
+* a `current_policy` that is not one name (the same rule as `policy_name`).
 
 Choices that are deliberate: voice is `priority percent`, never a bare
 `priority` (Cisco allows no `bandwidth` class beside a strict-priority one);
@@ -493,8 +525,15 @@ too much; a megabyte of text) each of which must be refused, with a short
 message free of control characters; the same marking written two ways; the
 three IOS templates are typed into a simulated router (`nocturne-netsim`, a
 dev-dependency) which must take every line and show the policy attached in
-`show policy-map interface` — except `mls qos` and `mls qos trust dscp`,
-which the simulator does not model and refuses; **the configuration the
+`show policy-map interface`, and every mode of the access-port template into
+a simulated switch, which takes `mls qos` and `mls qos trust dscp`; run
+again on the same device — the WAN policy with markings moved between its
+classes, a port re-marked and then moved to `trust` — every marking ends in
+exactly one class and the port holds the one policy or none
+(`nocturne-changes`' `tests/qos_template_reruns.rs` rehearses the same runs
+through the change pipeline, dead-man switch included, and a WAN run that
+moves share to voice before critical data gives it up, which the device
+refuses half way and the pipeline rolls back to exactly what it was); **the configuration the
 simulated router ends up with is exactly what `nocturne_drivers::hier`
 predicts from the lines**, compared as the change pipeline compares them
 (every line with the section it is in), for defaults and for values typed as

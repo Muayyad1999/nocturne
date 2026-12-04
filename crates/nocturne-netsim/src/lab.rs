@@ -527,7 +527,7 @@ impl Lab {
                 }
                 Next::Ask { tag, .. } => {
                     let answer = match tag {
-                        Tag::ReloadSave => "no",
+                        Tag::ReloadSave { .. } => "no",
                         Tag::ClearOspf => "yes",
                         _ => "",
                     };

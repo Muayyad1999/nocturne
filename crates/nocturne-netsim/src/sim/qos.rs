@@ -33,8 +33,9 @@ pub(crate) const PACKET_BYTES: f64 = 800.0;
 /// What a class map can see of a flow's traffic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Traffic {
-    /// `None`: the flow states no marking, and no `match dscp` applies to it.
-    pub(crate) dscp: Option<u8>,
+    /// Every IPv4 packet carries a DSCP: traffic nobody marked carries 0,
+    /// which is what `match dscp default` matches.
+    pub(crate) dscp: u8,
     pub(crate) src: Option<Ipv4Addr>,
     pub(crate) dst: Option<Ipv4Addr>,
 }
@@ -220,7 +221,7 @@ fn acl_permits(cfg: &DeviceConfig, name: &str, traffic: &Traffic) -> bool {
 
 fn statement_matches(cfg: &DeviceConfig, statement: &ClassMatch, traffic: &Traffic) -> bool {
     match statement {
-        ClassMatch::Dscp { values, .. } => traffic.dscp.is_some_and(|d| values.contains(&d)),
+        ClassMatch::Dscp { values, .. } => values.contains(&traffic.dscp),
         ClassMatch::AccessGroup { acl, .. } => acl_permits(cfg, acl, traffic),
         ClassMatch::Any => true,
     }
@@ -243,14 +244,16 @@ fn class_matches(cfg: &DeviceConfig, map: &ClassMap, traffic: &Traffic) -> bool 
 }
 
 /// The class the traffic falls into at each level of the policy, and the
-/// marking it leaves with.
+/// marking a `set dscp` on that path gives it (`None`: no class sets one,
+/// and what the traffic leaves with is for the caller to say — on a switch
+/// port it is the port's trust state).
 pub(crate) fn classify(
     cfg: &DeviceConfig,
     level: &Level,
     traffic: &Traffic,
 ) -> (Vec<usize>, Option<u8>) {
     let mut path = Vec::new();
-    let mut dscp = traffic.dscp;
+    let mut set = None;
     let mut current = Some(level);
     while let Some(level) = current {
         let last = level.classes.len().saturating_sub(1);
@@ -270,11 +273,11 @@ pub(crate) fn classify(
         };
         // Every level sorts the packet as it arrived; the innermost `set` wins.
         if let Some(value) = class.class.set_dscp {
-            dscp = Some(value);
+            set = Some(value);
         }
         current = class.child.as_ref();
     }
-    (path, dscp)
+    (path, set)
 }
 
 // ---------------------------------------------------------------- scheduling
@@ -1410,17 +1413,14 @@ mod tests {
             .collect();
         assert_eq!(names, ["VOICE", CLASS_DEFAULT]);
         let marked = Traffic {
-            dscp: Some(46),
+            dscp: 46,
             src: None,
             dst: None,
         };
-        assert_eq!(classify(&cfg, &level, &marked).0, [0]);
-        // A flow that states no marking matches no `match dscp`.
-        let unmarked = Traffic {
-            dscp: None,
-            ..marked
-        };
-        assert_eq!(classify(&cfg, &level, &unmarked).0, [1]);
+        assert_eq!(classify(&cfg, &level, &marked), (vec![0], None));
+        // Unmarked traffic carries DSCP 0, which `match dscp ef` does not list.
+        let unmarked = Traffic { dscp: 0, ..marked };
+        assert_eq!(classify(&cfg, &level, &unmarked), (vec![1], None));
         assert!(plan(&cfg, "MISSING").is_none());
     }
 }

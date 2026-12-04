@@ -69,6 +69,18 @@ config:
     - "% Password too short - must be at least 8 characters. Password configuration failed\n"
     - "% BGP: Error initializing topology\n"
     - "% Incomplete command.\n"
+    # QoS refusals IOS prints without a leading `%`, as Cisco's documentation
+    # quotes them (cisco_ios.yaml, `cli.errors_extra`, names each page).
+    - output: "I/f Ethernet1/1 class class3 requested bandwidth 3000 (kbps) Available only 2500 (kbps)\n"
+      error: "I/f Ethernet1/1 class class3 requested bandwidth 3000 (kbps) Available only 2500 (kbps)"
+    - "Remove traffic-shape rate configured on the interface before attaching the service-policy.\n"
+    # The page gives the range and the rate as placeholders; these are filled in.
+    - "service-policy output parent Configured Percent results in out of range kbps. Allowed range is 8-1000000. The present CIR value is 4.\n"
+    # The page quotes that one inside a sentence: should the command be only
+    # the echo on the line before, the message on its own is still a refusal.
+    - output: "service-policy output parent\nConfigured Percent results in out of range kbps. Allowed range is 8-1000000. The present CIR value is 4.\n"
+      error: "Configured Percent results in out of range kbps. Allowed range is 8-1000000. The present CIR value is 4."
+    - "CBWFQ: Not supported on ATM interfaces with UBR configuration.\n"
   clean:
     # Notes about a side effect of a command that was accepted.
     - "% Access VLAN does not exist. Creating vlan 30\n"
@@ -88,3 +100,11 @@ config:
     - "% You already have RSA keys defined named SW1.lab.example.com.\n"
     - "Enter configuration commands, one per line.  End with CNTL/Z.\n"
     - "*Mar  1 00:05:44.201: %SYS-5-CONFIG_I: Configured from console by admin on vty0 (10.0.0.5)\n"
+    # A policy that was taken, as the same pages show it, and the line that
+    # attached it.
+    - |
+       Policy Map policy1
+        Weighted Fair Queueing
+        Class class3
+         Bandwidth 3000 (kbps) Max Threshold 64 (packets)
+    - "service-policy output policy1\n"

@@ -23,15 +23,17 @@ const MAX_PENDING_OUTPUT: usize = 2 << 20;
 const HISTORY_SIZE: usize = 20;
 const MAX_LINE: usize = 1024;
 
-/// Why a shell asked the user a question; handed back with the answer.
+/// Why a shell asked the user a question; handed back with the answer. A
+/// reload's `delay` is the minutes until one scheduled with `reload in`, and
+/// `None` for one now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Tag {
     LinePassword { tries: u8 },
     Username { tries: u8 },
     UserPassword { user: String, tries: u8 },
     Enable { tries: u8 },
-    ReloadSave,
-    ReloadConfirm,
+    ReloadSave { delay: Option<u32> },
+    ReloadConfirm { delay: Option<u32> },
     EraseConfirm,
     CopyDestination,
     ClearCounters { iface: Option<String> },
