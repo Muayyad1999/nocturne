@@ -1,15 +1,20 @@
 /*
+ *  alert strip (only while something rings; across the whole width)
  *  nav │ header            │ dock
  *      │ main              │
  *      │ status bar (spans under the dock)
+ *
+ * The strip's row is `auto`: empty, it takes no height; while something
+ * rings it pushes everything down by one line and covers nothing.
  */
 .shell {
   display: grid;
   grid-template-areas:
+    'strip strip strip'
     'nav header dock'
     'nav main dock'
     'nav status status';
-  grid-template-rows: var(--header-height) minmax(0, 1fr) var(--statusbar-height);
+  grid-template-rows: auto var(--header-height) minmax(0, 1fr) var(--statusbar-height);
   grid-template-columns: var(--nav-width) minmax(0, 1fr) auto;
   height: 100%;
   transition: grid-template-columns var(--dur-panel) var(--ease-out);

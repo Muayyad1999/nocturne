@@ -106,8 +106,12 @@ pub struct ProfileFind {
 pub struct Evidence {
     /// The field of [`Found`] (or of [`Suggested`], as `suggested.name`).
     pub field: String,
-    /// `icmp`, `tcp/22`, `arp`, `dns`, `snmp`, `oui`, `profile`, `neighbor`,
-    /// `inventory` — the probe or record that is the source of the value.
+    /// What the value rests on: a probe that was sent (`icmp`, `tcp/22`,
+    /// `tcp`, `snmp`), a table (`arp` on this machine, `neighbor` on a managed
+    /// device), a record (`dns`, `oui`, `inventory`, `lab`, `settings`), the
+    /// person's own choice (`user`), the address itself (`address`), or
+    /// `default` when nothing was measured and the value is the fallback.
+    /// Never a probe that was not sent.
     pub source: String,
     /// One sentence a person can check.
     pub detail: String,
@@ -165,8 +169,9 @@ pub struct Found {
     pub address: String,
     pub alive: bool,
     pub rtt_ms: Option<f64>,
-    /// What proved it alive: `icmp`, `tcp/<port>`, `arp`, or `neighbor` for a
-    /// crawl candidate that is only known from another device's table.
+    /// What proved it alive: `icmp`, `tcp/<port>`, `snmp`, `arp`, or
+    /// `neighbor` for a crawl candidate that is only known from another
+    /// device's table (then `alive` is false: nothing it sent proved it).
     pub via: String,
     /// Reverse DNS. Not the same thing as `snmp.sys_name`, and never guessed
     /// from one when the other is missing.
@@ -189,6 +194,11 @@ pub struct Found {
     /// Devices already in the inventory that led here, seed first (crawl only).
     pub path: Vec<String>,
     pub told_by: Option<ToldBy>,
+    /// Set when a simulated device reported this address (a crawl from a lab
+    /// device): the address exists only inside that lab, nothing was sent to
+    /// it on the real network, and it is only ever matched to that lab's own
+    /// devices.
+    pub lab_id: Option<String>,
     pub found_at: i64,
     /// Why every field above says what it says.
     pub evidence: Vec<Evidence>,
@@ -202,6 +212,14 @@ impl Found {
     /// Whether anything identified this as a device of a known type.
     pub fn identified(&self) -> bool {
         self.profile.is_some()
+    }
+
+    /// Whether this is something `discovery.add` could add: not in the
+    /// inventory, not ignored, and not an address that exists only inside a
+    /// lab (a lab's devices join the inventory with the lab, and an address
+    /// inside one is no address on the real network).
+    pub fn is_new(&self) -> bool {
+        self.device_id.is_none() && !self.ignored && self.lab_id.is_none()
     }
 }
 
@@ -229,7 +247,8 @@ pub struct Scan {
     pub found: u32,
     /// Finds the profile registry could put a device type to.
     pub identified: u32,
-    /// Finds that are not already in the inventory.
+    /// Finds that could be added: not in the inventory, not ignored, and not
+    /// an address that exists only inside a lab ([`Found::is_new`]).
     pub new: u32,
     /// Probes actually sent (echo, TCP connect, SNMP get).
     pub probes_sent: u64,

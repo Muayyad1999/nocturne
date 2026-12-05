@@ -1107,6 +1107,61 @@ test.describe('questions that write a record', () => {
     // calls and the answers are real; only the words of each question are
     // replaced on their way from the engine to the page.
     const console = watchConsole(page);
+
+    // DIAGNOSTIC (temporary): what the dock's transcript did, page side.
+    await page.addInitScript(() => {
+      const diag: unknown[] = [];
+      (window as unknown as { __diag: unknown[] }).__diag = diag;
+      const now = () => Math.round(performance.now() * 10) / 10;
+      const metrics = () => {
+        const log = document.querySelector<HTMLElement>('[role="log"][aria-label="Conversation"]');
+        return log ? [log.scrollTop, log.scrollHeight, log.clientHeight] : null;
+      };
+      const NativeObserver = window.ResizeObserver;
+      window.ResizeObserver = class extends NativeObserver {
+        constructor(callback: ResizeObserverCallback) {
+          super((entries, observer) => {
+            const before = metrics();
+            callback(entries, observer);
+            diag.push(['ro', now(), entries.map((entry) => `${String((entry.target as HTMLElement).className).slice(0, 24)}=${Math.round(entry.contentRect.height)}`).join(' '), before, metrics()]);
+          });
+        }
+      };
+      document.addEventListener('scroll', (event) => {
+        const target = event.target;
+        if (target instanceof HTMLElement && target.getAttribute('role') === 'log') {
+          diag.push(['scroll', now(), target.scrollTop, target.scrollHeight, target.clientHeight]);
+        }
+      }, true);
+      for (const kind of ['click', 'keydown', 'focusin']) {
+        document.addEventListener(kind, (event) => {
+          const target = event.target as HTMLElement | null;
+          diag.push([kind, now(), target?.tagName, target?.getAttribute('aria-label') ?? target?.textContent?.slice(0, 20), (event as KeyboardEvent).key]);
+        }, true);
+      }
+      const NativeSocket = window.WebSocket;
+      window.WebSocket = class extends NativeSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols);
+          this.addEventListener('message', (message) => {
+            try {
+              const frame = JSON.parse(String(message.data)) as { topic?: string; payload?: { seq?: number; event?: { type?: string; call_id?: string } } };
+              diag.push(['ws', now(), frame.topic, frame.payload?.seq, frame.payload?.event?.type, frame.payload?.event?.call_id]);
+            } catch {
+              // not JSON
+            }
+          });
+        }
+      };
+      new MutationObserver((records) => {
+        for (const record of records) {
+          const where = record.target instanceof Element ? record.target.closest('[role="log"]') : null;
+          if (!where) continue;
+          for (const node of record.addedNodes) if (node instanceof HTMLElement) diag.push(['add', now(), node.tagName, String(node.className).slice(0, 24), node.getAttribute('aria-label')]);
+          for (const node of record.removedNodes) if (node instanceof HTMLElement) diag.push(['rm', now(), node.tagName, String(node.className).slice(0, 24), node.getAttribute('aria-label')]);
+        }
+      }).observe(document, { childList: true, subtree: true });
+    });
     const rpc = rpcFor(request, backend);
     await reset(rpc);
     await configure(rpc, { confirmReads: true });
@@ -1161,8 +1216,16 @@ test.describe('questions that write a record', () => {
     const more = card.getByText('More of the request is below: scroll it to read every line before you answer.');
     // What none of them may change: the whole card in view, its own two
     // buttons and no others, nothing pushed sideways.
+    let wholeCalls = 0;
     const whole = async () => {
-      await expect(card).toBeInViewport({ ratio: 0.99 });
+      wholeCalls += 1;
+      try {
+        await expect(card).toBeInViewport({ ratio: 0.99 });
+      } catch (error) {
+        await diagnose(page, `fail-card${wholeCalls}`);
+        throw error;
+      }
+      if (wholeCalls === 4 && Math.random() < 0.02) await diagnose(page, 'pass-card4');
       await expect(card.getByRole('button')).toHaveText(['Allow', 'Deny']);
       expect(await sideways(card)).toEqual([]);
     };
@@ -1704,3 +1767,29 @@ test.describe('the dock', () => {
     expect(console.messages).toEqual([]);
   });
 });
+
+// DIAGNOSTIC (temporary)
+async function diagnose(page: Page, label: string): Promise<void> {
+  const seen = await page.evaluate(() => {
+    const rect = (element: Element | null | undefined) => {
+      if (!element) return null;
+      const box = element.getBoundingClientRect();
+      return [Math.round(box.left), Math.round(box.top), Math.round(box.right), Math.round(box.bottom)];
+    };
+    const log = document.querySelector('[role="log"][aria-label="Conversation"]');
+    const content = log?.firstElementChild;
+    const transcript = content?.firstElementChild;
+    return {
+      at: Math.round(performance.now()),
+      cards: [...document.querySelectorAll('[role="group"][aria-label="Approval needed"]')].map((card) => rect(card)),
+      log: rect(log),
+      content: rect(content),
+      scroll: log ? [log.scrollTop, log.scrollHeight, log.clientHeight, log.scrollWidth, log.clientWidth] : null,
+      composer: rect(document.querySelector('aside form')),
+      children: transcript ? [...transcript.children].map((child) => [child.tagName, child.className, rect(child)]) : null,
+      diag: (window as unknown as { __diag?: unknown[] }).__diag ?? null,
+    };
+  });
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(`${process.env.NOCTURNE_DIAG_DIR ?? tmpdir()}/${label}-${Date.now()}.json`, JSON.stringify(seen, null, 1));
+}

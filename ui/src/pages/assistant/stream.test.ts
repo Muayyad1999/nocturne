@@ -228,6 +228,121 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.blocks[0]).toMatchObject({ status: 'denied' });
   });
 
+  it('asks a question that a read overtook on its way, because the read cannot bring it back', () => {
+    // `ai.send` stores the message, which says the chat changed, and the
+    // window reads the chat again. That read can be answered after the turn
+    // has started a call and asked about it, and before either event has
+    // come down the socket: its `seq` then covers them, and it holds neither,
+    // since a running turn is not stored until it ends.
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.sent(TURN, 'read the version off core-rtr1');
+    stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 2, TURN));
+    stream.receive(
+      event(1, {
+        type: 'tool_start',
+        call_id: 'c1',
+        name: 'run_commands',
+        title: 'Run commands',
+        input_summary: 'devices: core-rtr1',
+      }),
+    );
+    stream.receive(
+      event(2, {
+        type: 'approval_needed',
+        call_id: 'c1',
+        name: 'run_commands',
+        title: 'Run commands',
+        detail: 'devices: core-rtr1 · commands: show version',
+      }),
+    );
+
+    expect(stream.snapshot().live?.approvals).toEqual([
+      {
+        call_id: 'c1',
+        name: 'run_commands',
+        title: 'Run commands',
+        detail: 'devices: core-rtr1 · commands: show version',
+      },
+    ]);
+    expect(stream.snapshot().live?.blocks[0]).toMatchObject({ type: 'tool', status: 'running' });
+    expect(stream.snapshot().live?.partial).toBe(false);
+    expect(stream.snapshot().gap).toBe(false);
+
+    // Answered in another window, the same: the end of the call is not in
+    // the next read either, and the question goes with it.
+    stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
+    stream.receive(
+      event(3, { type: 'tool_end', call_id: 'c1', status: 'denied', result_summary: 'denied by the user' }),
+    );
+    expect(stream.snapshot().live?.approvals).toEqual([]);
+    expect(stream.snapshot().live?.blocks[0]).toMatchObject({ status: 'denied' });
+
+    // What this window has applied is still applied once only.
+    stream.receive(event(3, { type: 'tool_end', call_id: 'c1', status: 'denied', result_summary: 'again' }));
+    expect(stream.snapshot().live?.blocks).toHaveLength(1);
+    expect(stream.snapshot().live?.blocks[0]).toMatchObject({ result_summary: 'denied by the user' });
+  });
+
+  it('shows a turn that a read numbered but did not hold, and ends it, until the read that holds it', () => {
+    // `ai.chats.get` reads the messages and then the number: a turn that ends
+    // in between is answered with a `seq` that covers all of it and no
+    // message for it. Its events, still on their way, are all there is of it.
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.sent(TURN, 'is Gi0/3 up?');
+    stream.attach(view([stored(TURN, 'user', 'is Gi0/3 up?')], 2, TURN));
+    stream.receive(event(1, { type: 'text', delta: 'It is up.' }));
+    stream.receive(event(2, { type: 'done', stop: 'end' }));
+    expect(liveText(stream)).toBe('It is up.');
+    expect(isAnswering(stream.snapshot(), TURN)).toBe(false);
+
+    // The read the end asks for holds the message: the live copy goes, and
+    // the answer is shown once.
+    stream.attach(view([stored(TURN, 'user', 'is Gi0/3 up?'), stored(TURN, 'assistant', 'It is up.')], 2));
+    expect(stream.snapshot().live).toBeNull();
+    expect(stream.snapshot().messages).toHaveLength(2);
+  });
+
+  it('asks a question that came right after a hole, because the read that fills the hole cannot bring it back', () => {
+    // The server drops events for a window that falls behind (`events.lagged`)
+    // and carries on with what it still has. The first event after the hole
+    // raises the gap; the read it asks for holds nothing of the running turn,
+    // so what came after the hole is all this window will ever have of it.
+    const asked = {
+      type: 'approval_needed',
+      call_id: 'c1',
+      name: 'run_commands',
+      title: 'Run commands',
+      detail: 'devices: core-rtr1 · commands: show version',
+    } as const;
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.sent(TURN, 'read the version off core-rtr1');
+    stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 0, TURN));
+    stream.receive(event(1, { type: 'usage', input_tokens: 900, output_tokens: 20 }));
+    // Event 2, the call starting, never arrives.
+    stream.receive(event(3, asked));
+    expect(stream.snapshot().gap).toBe(true);
+    expect(stream.snapshot().live?.approvals).toEqual([]);
+
+    stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
+    expect(stream.snapshot().gap).toBe(false);
+    expect(stream.snapshot().live?.approvals).toEqual([
+      { call_id: 'c1', name: 'run_commands', title: 'Run commands', detail: asked.detail },
+    ]);
+
+    // The same when the hole is a dropped socket, and the first events on the
+    // new one arrive before the window has noticed it was ever gone.
+    const again = new ChatStream();
+    again.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 0, TURN));
+    again.receive(event(1, { type: 'usage', input_tokens: 900, output_tokens: 20 }));
+    again.receive(event(3, asked));
+    again.detach();
+    again.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
+    expect(again.snapshot().live?.approvals.map((approval) => approval.call_id)).toEqual(['c1']);
+  });
+
   it('adds up the usage of every model call in the turn', () => {
     const stream = new ChatStream();
     stream.attach(view([], 0));

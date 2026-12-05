@@ -171,3 +171,200 @@ fn the_engines_types_travel_under_the_names_the_specification_gives_them() {
     assert_eq!(refused_json["seconds"], json!(1806));
     assert_eq!(refused_json["because"][0]["kind"], json!("follow"));
 }
+
+#[test]
+fn the_scores_types_travel_under_the_names_the_specification_gives_them() {
+    use super::fixtures::{ch, clean_now, link, master_only, network, scan};
+    use crate::{Candidate, EngineInput, Outcome, Sample, evaluate};
+
+    // A master-only link seen by `scan`, with a channel the scan never
+    // reached: the answer that carries the most.
+    let mut input: EngineInput = link(
+        ch(5755, 40),
+        vec![scan(
+            "m",
+            End::Master,
+            &[5745, 5765, 5785, 5805],
+            -92,
+            ch(5755, 40),
+            vec![network("4C:5E:0C:11:22:33", 5745, 20, -70)],
+        )],
+        Vec::new(),
+    );
+    master_only(&mut input, clean_now());
+    input.candidates = vec![
+        Candidate {
+            channel: ch(5795, 40),
+            detections: 0,
+        },
+        Candidate {
+            channel: ch(5510, 40),
+            detections: 1,
+        },
+    ];
+    let sample = Sample {
+        down_bps: Some(360e6),
+        up_bps: Some(108e6),
+    };
+    input.achieved = vec![vec![sample; 2]];
+    input.assumed = vec!["the busy hours".to_string()];
+    let input_json = round_trip(&input);
+    let keys =
+        |value: &Value| -> Vec<String> { value.as_object().unwrap().keys().cloned().collect() };
+    assert_eq!(
+        keys(&input_json),
+        [
+            "at",
+            "link",
+            "candidates",
+            "others",
+            "achieved",
+            "achieved_need_on",
+            "exclude_mhz",
+            "licensed_mhz",
+            "quarantined",
+            "assumed",
+            "policy"
+        ]
+    );
+    assert_eq!(
+        keys(&input_json["link"]["master"]),
+        [
+            "signal_dbm",
+            "surveys",
+            "peer",
+            "own",
+            "present",
+            "passive_busy_days",
+            "radio"
+        ]
+    );
+    assert_eq!(input_json["link"]["slave"]["radio"], Value::Null);
+    // The policy's bin settings sit beside the others, under the names of
+    // the `radio` settings section.
+    for key in [
+        "quiet_bin_dbm",
+        "assumed_busy",
+        "assumed_level_db",
+        "persistence",
+        "leak",
+    ] {
+        assert!(input_json["policy"].get(key).is_some(), "{key}");
+    }
+
+    let outcome: Outcome = evaluate(&input);
+    let outcome_json = round_trip(&outcome);
+    assert_eq!(
+        keys(&outcome_json),
+        [
+            "need",
+            "achieved",
+            "current",
+            "candidates",
+            "not_scored",
+            "decision",
+            "why",
+            "best",
+            "base",
+            "gain",
+            "required",
+            "trial",
+            "held_by",
+            "findings",
+            "assumed",
+            "one_sided"
+        ]
+    );
+    assert_eq!(
+        keys(&outcome_json["current"]),
+        [
+            "channel",
+            "radar",
+            "down_bps",
+            "up_bps",
+            "q",
+            "harm",
+            "a",
+            "k_dfs",
+            "detections",
+            "gain",
+            "required",
+            "evidence",
+            "ends",
+            "not_a_target",
+            "slave_unseen",
+            "master_unseen",
+            "assumed",
+            "rank",
+            "scan_cannot_tell"
+        ]
+    );
+    assert_eq!(outcome_json["decision"], json!("proposal"));
+    assert_eq!(
+        outcome_json["current"]["evidence"],
+        json!({"master": "heard", "slave": "no_better_than_now"})
+    );
+    assert_eq!(
+        outcome_json["candidates"][0]["evidence"]["master"],
+        json!("nothing_decoded")
+    );
+    assert_eq!(outcome_json["candidates"][0]["radar"], json!("not_radar"));
+    assert_eq!(
+        keys(&outcome_json["current"]["ends"]["master"]),
+        [
+            "signal_dbm",
+            "quiet_snr_db",
+            "busy_snr_db",
+            "busy",
+            "rate_bps"
+        ]
+    );
+    assert_eq!(
+        outcome_json["not_scored"][0]["channel"],
+        json!(ch(5510, 40))
+    );
+    assert_eq!(
+        outcome_json["not_scored"][0]["reason"],
+        json!("never surveyed at the master")
+    );
+    assert_eq!(
+        outcome_json["findings"][0]["kind"],
+        json!("slave_cannot_follow")
+    );
+    assert_eq!(outcome_json["need"]["source"], json!("unknown"));
+    assert_eq!(outcome_json["need"]["airtime"]["from"], json!("assumed"));
+
+    // A follow deadline set by a figure whose list length is known on one
+    // side only travels as its own kind.
+    let mut one_side = input_timers();
+    one_side.scan_list_len = None;
+    let flagged = round_trip(&timers(&one_side).unwrap());
+    assert_eq!(flagged["follow"]["kind"], json!("length_known_on_one_side"));
+    assert_eq!(flagged["follow"]["capped"], json!(false));
+    assert_eq!(flagged["measured"], json!(false));
+}
+
+/// A plan whose one follow figure was taken with a list of three entries.
+fn input_timers() -> TimerInput {
+    TimerInput {
+        estimates: Estimates {
+            follow_estimate_s: 180,
+            management_return_s: 120,
+        },
+        settings: real_link_settings(),
+        follows: vec![FollowFigure {
+            seconds: 250,
+            at: NOV_21,
+            change_id: "change-0".into(),
+            may_include_restart: false,
+            scan_list_len: Some(3),
+        }],
+        management_returns: Vec::new(),
+        scan_list_len: Some(3),
+        leaving: Leaving {
+            channel: Channel::new(5745, 40, 10),
+            radar: Radar::NotRadar,
+            waits: Vec::new(),
+        },
+    }
+}

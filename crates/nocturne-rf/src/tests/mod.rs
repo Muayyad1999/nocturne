@@ -9,8 +9,13 @@
 //! device's list, every survey and every figure below is written by hand
 //! (synthetic), because this engine reads no device.
 
+mod candidates;
 mod channel;
+mod decide;
+mod examples;
+mod fixtures;
 mod level;
+mod need;
 mod survey;
 mod timers;
 mod wire;

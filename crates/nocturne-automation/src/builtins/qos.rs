@@ -121,9 +121,12 @@ pub(super) fn all() -> Vec<Template> {
              raises it, and refuses to attach a policy that asks for more. A policy has to \
              keep to that after every line, and the template sets voice, video and critical \
              data in that order without knowing the shares the device has: run again to \
-             move share from one class to another, it can be refused half way and is then \
-             rolled back, so lower the share that goes down in one run and raise the other \
-             in the next. A marking is \
+             move share from a later class to an earlier one (critical data down, voice up), \
+             it can go over on the way. A run that would go over 99 percent is refused when \
+             it is planned, before anything is sent, and the refusal names the share to \
+             lower first: lower it in a change of its own, then run the template again. A \
+             device held to less refuses the line itself, and the change is rolled back. A \
+             marking is \
              written the way the device shows it: by name where it has one, a class's \
              markings in ascending order. Syntax: Cisco, QoS Modular QoS Command-Line \
              Interface Configuration \

@@ -27,7 +27,8 @@
 //!   and that is also the one place where an alert about a lab device is
 //!   kept from every channel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use nocturne_app::model::{Device, Transport};
 use nocturne_app::store::LogEntry;
@@ -36,7 +37,7 @@ use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::model::{Alert, AlertRule, AlertState, Severity};
+use crate::model::{Alert, AlertRule, AlertState, Channel, Severity};
 use crate::notify::{Audience, Stage};
 use crate::settings::MonitorSettings;
 use crate::state::MonitorState;
@@ -302,6 +303,19 @@ pub struct Summary {
     pub open: u64,
     pub by_severity: std::collections::BTreeMap<String, u64>,
     pub newest: Option<Alert>,
+    pub on_screens: OnScreens,
+}
+
+/// What rings on screens: what the desktop's tray and badge show, so that
+/// they and the desktop's window cannot disagree.
+#[derive(Debug, Default, Serialize)]
+pub struct OnScreens {
+    /// Open alerts in state `firing` whose `screens` holds a screen channel
+    /// that exists and is switched on now. A snoozed alert is counted: a
+    /// snooze silences, it does not answer.
+    pub firing: u64,
+    /// The highest severity among them; `None` when there are none.
+    pub worst: Option<Severity>,
 }
 
 pub fn summary(app: &App) -> AppResult<Summary> {
@@ -313,16 +327,29 @@ pub fn summary(app: &App) -> AppResult<Summary> {
             ..AlertQuery::default()
         },
     )?;
+    // As the channels are now, not as they were at the announcement: a
+    // channel switched off takes its alerts out of the count at once.
+    let ringing: HashSet<String> = notify::enabled_screens(app)?
+        .into_iter()
+        .map(|channel| channel.id)
+        .collect();
     let mut by_severity = std::collections::BTreeMap::new();
+    let mut on_screens = OnScreens::default();
     for alert in &open {
         *by_severity
             .entry(alert.severity.as_str().to_string())
             .or_insert(0) += 1;
+        if alert.state == AlertState::Firing && alert.screens.iter().any(|id| ringing.contains(id))
+        {
+            on_screens.firing += 1;
+            on_screens.worst = on_screens.worst.max(Some(alert.severity));
+        }
     }
     Ok(Summary {
         open: open.len() as u64,
         newest: open.first().cloned(),
         by_severity,
+        on_screens,
     })
 }
 
@@ -345,25 +372,30 @@ fn is_lab(device: &Device) -> bool {
 }
 
 /// What one look at an alert knows that the alert does not record itself.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Look {
     now: i64,
     /// A maintenance window covers the alert's device.
     in_maintenance: bool,
     /// The alert is about a lab device and those are not being announced.
     quiet_lab: bool,
+    /// The screen channels that are switched on, which an announcement
+    /// chooses the alert's `screens` from. Shared, because the scheduler's
+    /// pass reads them once for every alert it looks at.
+    screens: Arc<[Channel]>,
 }
 
 impl Look {
     /// Read before the transaction that uses it, not inside: the windows,
-    /// the settings and the inventory live in the same store, behind the
-    /// same lock.
+    /// the settings, the inventory and the channels live in the same store,
+    /// behind the same lock, and the transaction would wait for itself.
     fn at(app: &App, device: Option<&Device>, now: i64) -> AppResult<Look> {
         Ok(Look {
             now,
             in_maintenance: maintenance::covers(app, device, now)?,
             // The setting is only read for the devices it is about.
             quiet_lab: device.is_some_and(is_lab) && !MonitorSettings::load(app).notify_for_lab,
+            screens: notify::enabled_screens(app)?.into(),
         })
     }
 }
@@ -385,7 +417,14 @@ impl Look {
 ///
 /// All but the last can change, and the notice goes out at the first look
 /// after they have.
-fn announce_if_due(alert: &mut Alert, look: &Look) -> bool {
+///
+/// When it goes out, which screens it reaches is fixed with it
+/// ([`Alert::screens`]): the screen channels of its audience — whoever
+/// `alerts.raise` named, else `rule_channels`, the channels of its rule as
+/// the rule stands now, else everybody — as they are switched on and set at
+/// this moment. Never again afterwards, so the resolved notice reaches the
+/// screens that heard this one.
+fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> bool {
     let held = alert.notified_at.is_some()
         || alert.state != AlertState::Firing
         || alert.muted(look.now)
@@ -395,6 +434,7 @@ fn announce_if_due(alert: &mut Alert, look: &Look) -> bool {
         return false;
     }
     alert.notified_at = Some(look.now);
+    alert.screens = notify::screens_for(alert, &audience(alert, rule_channels), &look.screens);
     true
 }
 
@@ -449,6 +489,18 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     let look = Look::at(app, device.as_ref(), now)?;
     let muted = look.in_maintenance;
     let seen_at = spec.observed_at.unwrap_or(now);
+    // The channels of the rule whose alert this is, as it stands now: the
+    // caller's when a rule raises. A raise through `alerts.raise` that lands
+    // on a rule's open alert counts a sighting of it and cannot change who
+    // it is announced to, so that rule's are read here, before the
+    // transaction that cannot ask the store again; taken from the raise,
+    // which names no rule, they would have told everybody.
+    let rule_channels = match spec.rule_id {
+        Some(_) => spec.notify.clone(),
+        None => open_by_key(app, &spec.dedup_key)?
+            .map(|open| rule_channels(app, &open))
+            .unwrap_or_default(),
+    };
     // What was read above — the windows, whether the device is a lab's — is
     // about the device this call names. The alert open under the key may be
     // about another: `alerts.raise` takes any key with any `device_id`, or
@@ -475,7 +527,7 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                 // knows of it, so this look pays what is owed.
                 let mut alert = seen.clone();
                 alert.muted_by_maintenance = muted;
-                if !about(&alert) || !announce_if_due(&mut alert, &look) {
+                if !about(&alert) || !announce_if_due(&mut alert, &look, &rule_channels) {
                     return Ok((seen, Sighting::AlreadySeen, false));
                 }
                 write(tx, &alert)?;
@@ -539,11 +591,12 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
                     notify: spec.only.clone(),
                     lab: device.as_ref().is_some_and(is_lab),
                     dedup_key: spec.dedup_key.clone(),
+                    screens: Vec::new(),
                 };
                 (alert, Sighting::Raised)
             }
         };
-        let announce = about(&alert) && announce_if_due(&mut alert, &look);
+        let announce = about(&alert) && announce_if_due(&mut alert, &look, &rule_channels);
         write(tx, &alert)?;
         Ok((alert, sighting, announce))
     })?;
@@ -555,7 +608,12 @@ pub fn fire(app: &App, spec: &AlertSpec, now: i64) -> AppResult<(Alert, bool)> {
     }
     publish(app, &alert, announce.then_some(Stage::Firing));
     if announce {
-        notify::send(app, &alert, Stage::Firing, &audience(&alert, &spec.notify));
+        notify::send(
+            app,
+            &alert,
+            Stage::Firing,
+            &audience(&alert, &rule_channels),
+        );
     }
     Ok((alert, sighting == Sighting::Raised))
 }
@@ -600,6 +658,7 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
 
     let settings = MonitorSettings::load(app);
     let windows = maintenance::list(app)?;
+    let screens: Arc<[Channel]> = notify::enabled_screens(app)?.into();
     let mut devices: HashMap<String, Option<Device>> = HashMap::new();
     let mut announced = Vec::new();
     for owing in page {
@@ -620,6 +679,7 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
             in_maintenance: maintenance::covers_among(&windows, device.as_ref(), now),
             quiet_lab: (owing.lab || device.as_ref().is_some_and(is_lab))
                 && !settings.notify_for_lab,
+            screens: screens.clone(),
         };
         if look.in_maintenance
             || look.quiet_lab
@@ -627,6 +687,10 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
         {
             continue;
         }
+        // Before the transaction, which cannot ask the store again: the
+        // announcement inside it chooses the alert's screens from these.
+        // An alert's rule never changes, so the page's copy says which.
+        let channels = rule_channels(app, &owing);
         let paid = app.store().transaction(|tx| {
             // As it is now, not as the page had it: it may have been
             // acknowledged, snoozed, resolved or announced since.
@@ -634,7 +698,7 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
                 return Ok(None);
             };
             alert.muted_by_maintenance = look.in_maintenance;
-            if !announce_if_due(&mut alert, &look) {
+            if !announce_if_due(&mut alert, &look, &channels) {
                 return Ok(None);
             }
             write(tx, &alert)?;
@@ -642,7 +706,6 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
         })?;
         if let Some(alert) = paid {
             publish(app, &alert, Some(Stage::Firing));
-            let channels = rule_channels(app, &alert);
             notify::send(app, &alert, Stage::Firing, &audience(&alert, &channels));
             announced.push(alert);
         }

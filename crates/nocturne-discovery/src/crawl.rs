@@ -21,12 +21,24 @@
 //!   when `add` was asked for *and* the profile registry recognised it.
 //! * **The SNMP credentials are the ones the request named**, and nothing
 //!   else is ever tried.
+//! * **A lab device's tables name addresses inside its lab.** A simulated
+//!   device is read through the simulator like any other, but an address it
+//!   reports is not an address on the real network: nothing is ever sent to
+//!   it. It is matched to the lab's own devices — whose addresses are read
+//!   through the simulator when nothing has read them yet — and reported
+//!   with the lab named; one that none of them holds is reported as known
+//!   only from the table, never added and never crawled into.
+//! * **A candidate on the real network gets the sweep's leash**: nothing is
+//!   sent to an address in the never-scan list, nor to public address space
+//!   unless the crawl asks for it and the settings allow it. Such a
+//!   candidate is still reported, with the reason it was not probed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ipnet::IpNet;
 use nocturne_app::inventory::{self, DeviceInput};
 use nocturne_app::jobs::{self, JobCtx, JobSpec};
 use nocturne_app::model::{Device, MonitorSpec, Transport, collections::DEVICES};
@@ -39,8 +51,9 @@ use crate::db;
 use crate::identify::{self, Context, Known};
 use crate::model::{Found, Scan, ToldBy};
 use crate::probe::Rate;
-use crate::scan::finish_find;
+use crate::scan::{finish_find, summarise};
 use crate::settings::DiscoverySettings;
+use crate::targets;
 
 /// ARP entries taken from one device. A distribution switch can know ten
 /// thousand hosts; a crawl is about finding the network, not inventorying
@@ -69,6 +82,10 @@ pub struct CrawlRequest {
     pub use_routes: bool,
     /// TCP ports to try on candidates; empty = the setting's ports.
     pub ports: String,
+    /// Probe candidates outside private, link-local, unique-local and
+    /// loopback space. Refused unless the settings allow public scans, and
+    /// written into the job log when used.
+    pub allow_public: bool,
     pub note: String,
 }
 
@@ -82,6 +99,7 @@ impl Default for CrawlRequest {
             use_arp: true,
             use_routes: false,
             ports: String::new(),
+            allow_public: false,
             note: String::new(),
         }
     }
@@ -97,10 +115,53 @@ struct Candidate {
     role: String,
     /// A MAC the seed's own table knew.
     mac: Option<String>,
+    /// The lab of the device whose table named it; `None` on the real network.
+    lab: Option<String>,
+}
+
+/// What a crawl may send to a candidate on the real network: a sweep's leash.
+struct Leash {
+    never_scan: Vec<IpNet>,
+    allow_public: bool,
+}
+
+impl Leash {
+    /// Why nothing may be sent to `address`, or `None` when it may be probed.
+    fn refuses(&self, address: IpAddr) -> Option<String> {
+        if self.never_scan.iter().any(|block| block.contains(&address)) {
+            return Some(format!(
+                "{address} is in the never-scan list under Settings → Discovery, so nothing was sent to it"
+            ));
+        }
+        if !targets::is_internal(address) && !self.allow_public {
+            return Some(format!(
+                "{address} is a public address, and this crawl did not ask to probe public space (`allow_public`), so nothing was sent to it"
+            ));
+        }
+        None
+    }
+}
+
+/// How far a crawl goes and what it may do on the way.
+struct Plan {
+    depth: u32,
+    add: bool,
+    use_arp: bool,
+    use_routes: bool,
+    leash: Leash,
 }
 
 pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     let settings = DiscoverySettings::load(app);
+    if request.allow_public && !settings.allow_public {
+        return Err(AppError::forbidden(
+            "this installation does not allow probing public address space. Turn on `allow_public` under Settings → Discovery first",
+        ));
+    }
+    let leash = Leash {
+        never_scan: targets::never_scan_blocks(&settings.never_scan)?,
+        allow_public: request.allow_public,
+    };
     let depth = request.depth.clamp(1, settings.max_crawl_depth);
     let seeds = seed_devices(app, &request.seed_device_ids)?;
     if seeds.is_empty() {
@@ -148,8 +209,13 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     let scan_id = scan.id.clone();
     let seed_ids: Vec<String> = seeds.iter().map(|device| device.id.clone()).collect();
     let add = request.add;
-    let use_arp = request.use_arp;
-    let use_routes = request.use_routes;
+    let plan = Plan {
+        depth,
+        add,
+        use_arp: request.use_arp,
+        use_routes: request.use_routes,
+        leash,
+    };
     let job = jobs::start(
         app,
         JobSpec::new(
@@ -159,17 +225,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
         .devices(&seed_ids),
         move |ctx| async move {
             let scan_id = scan.id.clone();
-            let outcome = run(
-                ctx.clone(),
-                scan,
-                context,
-                seed_ids,
-                depth,
-                add,
-                use_arp,
-                use_routes,
-            )
-            .await;
+            let outcome = run(ctx.clone(), scan, context, seed_ids, plan).await;
             if let Err(error) = &outcome
                 && error.code != "cancelled"
             {
@@ -186,7 +242,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
         "discovery.crawl",
         None,
         format!("Started a neighbour crawl from `{targets}`"),
-        json!({"scan_id": scan_id, "depth": depth, "add": add}),
+        json!({"scan_id": scan_id, "depth": depth, "add": add, "allow_public": request.allow_public}),
     );
     Ok(json!({"job_id": job.id, "scan_id": scan_id}))
 }
@@ -206,22 +262,23 @@ fn seed_devices(app: &App, ids: &[String]) -> AppResult<Vec<Device>> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run(
     ctx: JobCtx,
     mut scan: Scan,
     context: Context,
     seeds: Vec<String>,
-    depth: u32,
-    add: bool,
-    use_arp: bool,
-    use_routes: bool,
+    plan: Plan,
 ) -> AppResult<Value> {
     let app = ctx.app().clone();
     let state = db::state(&app);
     let ignored = db::ignored_set(&app)?;
     let mut visited: HashSet<String> = HashSet::new();
+    // Every address reported so far, with the lab it is in: one find per
+    // address and world, the first time it is met (by the shortest path).
+    let mut reported: HashSet<(Option<String>, String)> = HashSet::new();
     let mut probed: HashSet<String> = HashSet::new();
+    // Lab devices whose addresses this crawl has already tried to read.
+    let mut lab_read: HashSet<String> = HashSet::new();
     // Each level carries, with every device to read, the chain of devices
     // that led to it — which is what `path` on a find reports.
     let mut frontier: Vec<(String, Vec<String>)> =
@@ -230,16 +287,19 @@ async fn run(
 
     ctx.info(format!(
         "crawling {} level(s) from {} seed(s){}",
-        depth,
+        plan.depth,
         frontier.len(),
-        if add {
+        if plan.add {
             ", adding what is identified"
         } else {
             ", proposing only"
         }
     ));
+    if plan.leash.allow_public {
+        ctx.warn("this crawl may probe public addresses, as `allow_public` asked");
+    }
 
-    for level in 1..=depth {
+    for level in 1..=plan.depth {
         if frontier.is_empty() {
             break;
         }
@@ -266,13 +326,23 @@ async fn run(
             };
             let mut chain = path.clone();
             chain.push(device.name.clone());
-            match read_tables(&ctx, &device, use_arp, use_routes).await {
+            match read_tables(&ctx, &device, plan.use_arp, plan.use_routes).await {
                 Ok(found) => {
                     ctx.device(
                         &device.id,
                         "info",
                         format!("`{}` knows {} address(es)", device.name, found.len()),
                     );
+                    if identify::lab_of(&device).is_some() && !found.is_empty() {
+                        ctx.device(
+                            &device.id,
+                            "info",
+                            format!(
+                                "`{}` is a simulated device: the addresses it knows exist only inside its lab, and nothing is sent to them on the real network",
+                                device.name
+                            ),
+                        );
+                    }
                     for mut candidate in found {
                         candidate.path = chain.clone();
                         candidates.push(candidate);
@@ -287,36 +357,64 @@ async fn run(
             ctx.advance(format!("read `{}`", device.name));
         }
 
+        // An address a lab device reports is matched to the lab's own
+        // devices, so their addresses have to be known: what nothing has read
+        // yet is read now, through the simulator.
+        let labs: BTreeSet<String> = candidates
+            .iter()
+            .filter_map(|candidate| candidate.lab.clone())
+            .collect();
+        for lab in &labs {
+            read_lab_addresses(&ctx, lab, &mut lab_read).await?;
+        }
+
         // The inventory changes under us when `add` is on, so it is re-read
         // at every level rather than cached across the whole crawl.
         let known = Known::load(&app)?;
-        let mut seen_here: HashSet<String> = HashSet::new();
         for candidate in candidates {
             ctx.check()?;
             let address = candidate.address.to_string();
-            if !seen_here.insert(address.clone()) || probed.contains(&address) {
+            if !reported.insert((candidate.lab.clone(), address.clone())) {
                 continue;
             }
-            if let Some((device_id, _)) = known.get(&address).cloned() {
+            if let Some(hit) = known.get(candidate.lab.as_deref(), &address).cloned() {
                 // Already managed. It is still reported — "this is SW2, which
                 // you already have" is worth knowing, and it is what makes a
                 // crawl's coverage readable — but nothing is sent to it, and
                 // it becomes a seed for the next level instead.
-                let mut found = Found {
-                    address: address.clone(),
-                    via: "neighbor".into(),
-                    found_at: util::now_ms(),
-                    told_by: Some(candidate.told_by.clone()),
-                    path: candidate.path.clone(),
-                    ..Found::default()
-                };
-                found.say("told_by", "neighbor", describe(&candidate.told_by));
-                finish_find(&app, &mut found, &known, &ignored, "", &candidate.role);
+                let mut found = told(&candidate);
+                finish_find(&app, &mut found, &known, &ignored, "", &candidate.role, &[]);
                 state.push_live(&scan.id, found.clone());
                 hosts.push(found);
-                if !visited.contains(&device_id) {
-                    next.push((device_id, candidate.path.clone()));
+                if !visited.contains(&hit.device_id) {
+                    next.push((hit.device_id, candidate.path.clone()));
                 }
+                continue;
+            }
+            if candidate.lab.is_some() {
+                // Inside a lab and none of its devices: what the table says is
+                // all there is to say, and nothing is sent to find out more.
+                let mut found = told(&candidate);
+                finish_find(&app, &mut found, &known, &ignored, "", &candidate.role, &[]);
+                if plan.add {
+                    ctx.info(format!(
+                        "`{address}` exists only inside the lab of `{}` and none of the lab's devices holds it, so it was neither added nor crawled",
+                        candidate.told_by.device_name
+                    ));
+                }
+                report(&app, &scan.id, found, &mut hosts);
+                continue;
+            }
+            if let Some(reason) = plan.leash.refuses(candidate.address) {
+                let mut found = told(&candidate);
+                found.say("address", "settings", reason);
+                finish_find(&app, &mut found, &known, &ignored, "", &candidate.role, &[]);
+                if plan.add {
+                    ctx.info(format!(
+                        "`{address}` was not probed (the never-scan list or public address space), so it was neither added nor crawled"
+                    ));
+                }
+                report(&app, &scan.id, found, &mut hosts);
                 continue;
             }
             if probed.len() >= MAX_CANDIDATES {
@@ -335,14 +433,9 @@ async fn run(
                 &ignored,
                 &seed_site(&app, &candidate),
                 &candidate.role,
+                &context.ports,
             );
-            app.publish(
-                "discovery.found",
-                &json!({"scan_id": scan.id, "host": found}),
-            );
-            state.push_live(&scan.id, found.clone());
-
-            if add && found.identified() && !found.ignored {
+            if plan.add && found.identified() && !found.ignored {
                 match add_device(&app, &found, &candidate) {
                     Ok(device_id) => {
                         ctx.info(format!(
@@ -357,13 +450,18 @@ async fn run(
                         found.address, error.message
                     )),
                 }
-            } else if add && !found.identified() {
+            } else if plan.add && !found.alive {
+                ctx.info(format!(
+                    "`{}` did not answer, so no device type could be matched and it was neither added nor crawled",
+                    found.address
+                ));
+            } else if plan.add && !found.identified() {
                 ctx.info(format!(
                     "`{}` answered but no device type matched it, so it was not added or crawled",
                     found.address
                 ));
             }
-            hosts.push(found);
+            report(&app, &scan.id, found, &mut hosts);
         }
         frontier = next;
         let _ = db::put_hosts(&app, &scan.id, &state.live(&scan.id).unwrap_or_default());
@@ -380,12 +478,7 @@ async fn run(
     db::put_hosts(&app, &scan.id, &hosts)?;
     scan.planned = hosts.len() as u32;
     scan.probed = probed.len() as u32;
-    scan.found = hosts.len() as u32;
-    scan.identified = hosts.iter().filter(|host| host.identified()).count() as u32;
-    scan.new = hosts
-        .iter()
-        .filter(|host| host.device_id.is_none() && !host.ignored)
-        .count() as u32;
+    summarise(&mut scan, &hosts);
     scan.probes_sent = context.rate.sent();
     scan.finished_at = Some(util::now_ms());
     scan.state = "finished".into();
@@ -425,6 +518,57 @@ async fn run(
     Ok(summary)
 }
 
+/// Announce a find, and keep it.
+fn report(app: &App, scan_id: &str, found: Found, hosts: &mut Vec<Found>) {
+    app.publish(
+        "discovery.found",
+        &json!({"scan_id": scan_id, "host": found}),
+    );
+    db::state(app).push_live(scan_id, found.clone());
+    hosts.push(found);
+}
+
+/// Read the interfaces of a lab's devices that nothing has read yet, through
+/// the simulator, so that an address a lab device reports can be matched to
+/// the lab device that holds it. Each device is tried once per crawl, and
+/// nothing here leaves the simulator.
+async fn read_lab_addresses(ctx: &JobCtx, lab: &str, tried: &mut HashSet<String>) -> AppResult<()> {
+    let app = ctx.app().clone();
+    let devices: Vec<Device> = app.store().list(DEVICES)?;
+    for device in devices
+        .iter()
+        .filter(|device| identify::lab_of(device).as_deref() == Some(lab))
+    {
+        if !tried.insert(device.id.clone())
+            || collect::latest(&app, &device.id, Kind::Interfaces)?.is_some()
+        {
+            continue;
+        }
+        ctx.check()?;
+        ctx.status(format!(
+            "reading the addresses of `{}` through the simulator",
+            device.name
+        ));
+        if let Err(error) = ctx
+            .race(collect::run(&app, &device.id, &[Kind::Interfaces]))
+            .await
+        {
+            if error.code == "cancelled" {
+                return Err(error);
+            }
+            ctx.device(
+                &device.id,
+                "warn",
+                format!(
+                    "`{}`: its addresses could not be read through the simulator, so nothing can be matched to it: {}",
+                    device.name, error.message
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Read one device's neighbour, ARP and route tables through the core.
 async fn read_tables(
     ctx: &JobCtx,
@@ -443,6 +587,7 @@ async fn read_tables(
     // A device that cannot be read at all is reported by the caller; one that
     // could be read but has no table for a kind simply contributes nothing.
     let snapshot = ctx.race(collect::run(&app, &device.id, &kinds)).await?;
+    let lab = identify::lab_of(device);
     for problem in &snapshot.problems {
         ctx.device(
             &device.id,
@@ -475,6 +620,7 @@ async fn read_tables(
                 },
                 path: Vec::new(),
                 mac: None,
+                lab: lab.clone(),
             });
         }
     }
@@ -507,6 +653,7 @@ async fn read_tables(
                 },
                 path: Vec::new(),
                 mac: Some(entry.mac.clone()).filter(|mac| !mac.is_empty()),
+                lab: lab.clone(),
             });
         }
     }
@@ -532,26 +679,21 @@ async fn read_tables(
                 },
                 path: Vec::new(),
                 mac: None,
+                lab: lab.clone(),
             });
         }
     }
     Ok(candidates)
 }
 
-/// Probe a candidate the way a sweep probes an address, and record who sent us.
+/// Probe a candidate on the real network the way a sweep probes an address,
+/// and record who sent us.
 async fn probe_candidate(context: &Context, candidate: &Candidate) -> Found {
-    let mut found = identify::probe_address(context, candidate.address)
-        .await
-        .unwrap_or_else(|| Found {
-            address: candidate.address.to_string(),
-            alive: false,
-            via: "neighbor".into(),
-            found_at: util::now_ms(),
-            ..Found::default()
-        });
+    let mut found = identify::probe_address(context, candidate.address).await;
     if !found.alive {
         // It did not answer us. That is not the same as "it is not there":
         // a device Nocturne manages had it in a table, and the record says so.
+        found.via = "neighbor".into();
         found.say(
             "alive",
             "neighbor",
@@ -560,39 +702,73 @@ async fn probe_candidate(context: &Context, candidate: &Candidate) -> Found {
                 candidate.told_by.device_name, candidate.told_by.protocol
             ),
         );
-        identify::identify(context, candidate.address, &mut found).await;
     }
+    identify::resolve_name(context, candidate.address, &mut found).await;
     found.say("told_by", "neighbor", describe(&candidate.told_by));
-    if let Some(reported) = &candidate.mac {
-        // Devices spell MAC addresses in their own notation (`001b.21aa.bbcc`
-        // on IOS); the record keeps one spelling and the evidence keeps the
-        // device's own words.
-        let parsed = nocturne_tools::mac::info(reported).ok();
-        let mac = parsed
-            .as_ref()
-            .map(|info| info.colon.clone())
-            .unwrap_or_else(|| reported.clone());
-        found.say(
-            "mac",
-            "neighbor",
-            format!(
-                "`{}` has {} at {reported}",
-                candidate.told_by.device_name, found.address
-            ),
-        );
-        if let Some(vendor) = parsed.as_ref().and_then(|info| info.vendor.clone()) {
-            found.say(
-                "vendor",
-                "oui",
-                format!("the OUI registry assigns {mac} to {vendor}"),
-            );
-            found.vendor = Some(vendor);
-        }
-        found.mac = Some(mac);
-    }
+    seed_mac(&mut found, candidate);
     found.told_by = Some(candidate.told_by.clone());
     found.path = candidate.path.clone();
     found
+}
+
+/// A find for a candidate nothing is sent to: what the seed's table says,
+/// and nothing a probe would have said.
+fn told(candidate: &Candidate) -> Found {
+    let address = candidate.address.to_string();
+    let mut found = Found {
+        address: address.clone(),
+        via: "neighbor".into(),
+        found_at: util::now_ms(),
+        told_by: Some(candidate.told_by.clone()),
+        path: candidate.path.clone(),
+        lab_id: candidate.lab.clone(),
+        ..Found::default()
+    };
+    found.say("told_by", "neighbor", describe(&candidate.told_by));
+    if candidate.lab.is_some() {
+        found.say(
+            "lab_id",
+            "lab",
+            format!(
+                "`{}` is a simulated device, so {address} exists only inside its lab: nothing was sent to it on the real network",
+                candidate.told_by.device_name
+            ),
+        );
+    }
+    seed_mac(&mut found, candidate);
+    found
+}
+
+/// The MAC the seed's own table holds for the candidate, in its words.
+fn seed_mac(found: &mut Found, candidate: &Candidate) {
+    let Some(reported) = &candidate.mac else {
+        return;
+    };
+    // Devices spell MAC addresses in their own notation (`001b.21aa.bbcc`
+    // on IOS); the record keeps one spelling and the evidence keeps the
+    // device's own words.
+    let parsed = nocturne_tools::mac::info(reported).ok();
+    let mac = parsed
+        .as_ref()
+        .map(|info| info.colon.clone())
+        .unwrap_or_else(|| reported.clone());
+    found.say(
+        "mac",
+        "neighbor",
+        format!(
+            "`{}` has {} at {reported}",
+            candidate.told_by.device_name, found.address
+        ),
+    );
+    if let Some(vendor) = parsed.as_ref().and_then(|info| info.vendor.clone()) {
+        found.say(
+            "vendor",
+            "oui",
+            format!("the OUI registry assigns {mac} to {vendor}"),
+        );
+        found.vendor = Some(vendor);
+    }
+    found.mac = Some(mac);
 }
 
 fn describe(told: &ToldBy) -> String {

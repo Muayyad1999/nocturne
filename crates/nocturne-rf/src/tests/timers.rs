@@ -381,6 +381,84 @@ fn a_follow_figure_that_may_include_a_restart_never_refuses_the_link() {
 }
 
 #[test]
+fn a_follow_figure_whose_list_length_is_known_on_one_side_only_is_flagged() {
+    // A slave once took 305 s to follow, with three entries in its list, and
+    // its uptime was read: the figure holds no restart. Its list cannot be
+    // read now, so whether 305 s says anything of the list it walks today
+    // cannot be told. Counted as it is, three times it would make the way
+    // home 1830 s and refuse the plan; forgotten, the next move would wait
+    // the estimate alone. Flagged, it lengthens the follow as far as the
+    // limit allows, refuses nothing, and counts as an estimate.
+    let one_side_words =
+        "set by a figure measured while the slave's list length was not known on both sides";
+    let mut known_then = plan();
+    known_then.scan_list_len = None;
+    known_then.follows = vec![follow(305, "c-1", NOV_21)];
+    let flagged_then = timers(&known_then).expect("a flagged figure never refuses the plan");
+    assert_eq!(flagged_then.follow_deadline_s, 900);
+    assert_eq!(flagged_then.return_deadline_s, 1800);
+    assert!(!flagged_then.measured);
+    assert_eq!(flagged_then.follow.words(), one_side_words);
+
+    // The reverse: a way home that read nothing of a list never read, and a
+    // list read now.
+    let mut known_now = plan();
+    known_now.follows = vec![FollowFigure {
+        scan_list_len: None,
+        ..follow(305, "c-1", NOV_21)
+    }];
+    let flagged_now = timers(&known_now).expect("a flagged figure never refuses the plan");
+    assert_eq!(flagged_now.follow_deadline_s, 900);
+    assert!(!flagged_now.measured);
+    assert_eq!(flagged_now.follow.words(), one_side_words);
+
+    // Under the cap it is taken as it is, and still counts as an estimate.
+    known_then.follows = vec![follow(100, "c-1", NOV_21)];
+    let modest = timers(&known_then).unwrap();
+    assert_eq!((modest.follow_deadline_s, modest.measured), (300, false));
+    assert_eq!(modest.follow.words(), one_side_words);
+
+    // A figure flagged both ways is named for both.
+    known_then.follows = vec![flagged(100, "c-1")];
+    assert_eq!(
+        timers(&known_then).unwrap().follow.words(),
+        "set by a figure that may include a restart of the slave and was measured while the \
+         slave's list length was not known on both sides"
+    );
+
+    // Unknown then and unknown now still count as the same length: the
+    // figure is not flagged, sets a measured deadline, and a long one is
+    // refused with it.
+    let mut neither = plan();
+    neither.scan_list_len = None;
+    neither.follows = vec![FollowFigure {
+        scan_list_len: None,
+        ..follow(250, "c-1", NOV_21)
+    }];
+    let same = timers(&neither).unwrap();
+    assert_eq!((same.follow_deadline_s, same.measured), (750, true));
+    neither.follows[0].seconds = 305;
+    let refused = timers(&neither).unwrap_err();
+    assert_eq!(refused.seconds, 1830);
+    assert_eq!(
+        refused.because,
+        vec![Because::Follow {
+            figure: neither.follows[0].clone()
+        }]
+    );
+
+    // Known on both sides at another length, it is still forgotten.
+    let mut longer = plan();
+    longer.scan_list_len = Some(4);
+    longer.follows = vec![follow(305, "c-1", NOV_21)];
+    let forgotten = timers(&longer).unwrap();
+    assert_eq!(forgotten.follow_deadline_s, 180);
+    assert!(
+        matches!(forgotten.follow, FollowBasis::Estimate { ref forgotten } if forgotten.len() == 1)
+    );
+}
+
+#[test]
 fn measured_is_true_only_where_a_measured_figure_set_the_deadline() {
     let measured = |follows: Vec<FollowFigure>| {
         let mut input = plan();

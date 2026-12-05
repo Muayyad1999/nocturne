@@ -40,6 +40,8 @@ function row(patch: Partial<ChannelRow> = {}): ChannelRow {
     last_error: null,
     created_at: 0,
     updated_at: 0,
+    builtin: false,
+    screen: null,
     refused: null,
     ...patch,
   };

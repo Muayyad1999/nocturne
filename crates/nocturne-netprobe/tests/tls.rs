@@ -29,12 +29,29 @@ fn openssl(args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// Makes a self-signed certificate for `interop.test` / 127.0.0.1, valid for 30 days.
-fn make_certificate(dir: &Path, key_args: &[&str]) -> (String, String) {
+/// A serial whose first byte has its top bit set, so that DER writes it with a 0x00 in front.
+/// `openssl req` picks such a serial at random about once in 256 certificates; this one is
+/// the one it picked when the report first got it wrong.
+const SERIAL_TOP_BIT_SET: &str = "0xB3CD9A99958A551E87052D72B67099786FE5DF";
+const SERIAL_TOP_BIT_CLEAR: &str = "0x4E2D5C1782A3";
+
+/// Makes a self-signed certificate for `interop.test` / 127.0.0.1, valid for 30 days, with
+/// `serial` (as `openssl req -set_serial` takes it) rather than a random one.
+fn make_certificate(dir: &Path, serial: &str, key_args: &[&str]) -> (String, String) {
     let key = dir.join("key.pem").display().to_string();
     let cert = dir.join("cert.pem").display().to_string();
     let mut args = vec![
-        "req", "-x509", "-nodes", "-days", "30", "-keyout", &key, "-out", &cert,
+        "req",
+        "-x509",
+        "-nodes",
+        "-days",
+        "30",
+        "-set_serial",
+        serial,
+        "-keyout",
+        &key,
+        "-out",
+        &cert,
     ];
     args.extend_from_slice(key_args);
     args.extend_from_slice(&[
@@ -97,7 +114,7 @@ async fn report_agrees_with_openssl_for_an_rsa_certificate() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let (key, cert) = make_certificate(dir.path(), &["-newkey", "rsa:2048"]);
+    let (key, cert) = make_certificate(dir.path(), SERIAL_TOP_BIT_SET, &["-newkey", "rsa:2048"]);
     let Some(report) = inspect_openssl_server(&key, &cert, &[], Some("interop.test")).await else {
         return;
     };
@@ -150,6 +167,7 @@ async fn elliptic_curve_certificates_and_tls_1_2() {
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = make_certificate(
         dir.path(),
+        SERIAL_TOP_BIT_CLEAR,
         &["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-384"],
     );
 
@@ -175,6 +193,10 @@ async fn elliptic_curve_certificates_and_tls_1_2() {
         leaf.sha256_fingerprint,
         x509_field(&cert, &["-fingerprint", "-sha256"])
     );
+    assert_eq!(
+        leaf.serial.replace(':', ""),
+        x509_field(&cert, &["-serial"])
+    );
 
     // The same server asked for a name the certificate does not cover, and by address.
     let Some(wrong) = inspect_openssl_server(&key, &cert, &[], Some("other.example")).await else {
@@ -190,13 +212,59 @@ async fn elliptic_curve_certificates_and_tls_1_2() {
     );
 }
 
+/// Serves a certificate with each of `serials` and compares the report's serial with what
+/// `openssl x509 -serial` prints for it.
+async fn serials_read_as_openssl_reads_them(serials: &[&str]) {
+    for serial in serials {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = make_certificate(
+            dir.path(),
+            serial,
+            &["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256"],
+        );
+        let Some(report) = inspect_openssl_server(&key, &cert, &[], None).await else {
+            return;
+        };
+        assert_eq!(
+            report.chain[0].serial.replace(':', ""),
+            x509_field(&cert, &["-serial"]),
+            "serial {serial}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn zero_and_negative_serials_read_as_openssl_reads_them() {
+    if support::require_program("openssl").is_none() {
+        return;
+    }
+    // RFC 5280 forbids both, and asks for certificates that carry them to be handled anyway.
+    serials_read_as_openssl_reads_them(&["0", "-0x81", "-0x7FFF"]).await;
+}
+
+#[tokio::test]
+async fn twenty_byte_serials_with_the_top_bit_set_read_as_openssl_reads_them() {
+    if support::require_program("openssl").is_none() {
+        return;
+    }
+    // Twenty bytes is as long as RFC 5280 lets a serial be. The first is a positive number
+    // whose top bit is set, which DER writes in 21 octets, the sign byte first. The second
+    // is what an authority that writes 20 random bytes and no sign byte issues: 80 EE … CD,
+    // which DER reads, and openssl prints, as a negative number.
+    serials_read_as_openssl_reads_them(&[
+        "0x80112233445566778899AABBCCDDEEFF00112233",
+        "-0x7F112233445566778899AABBCCDDEEFF00112233",
+    ])
+    .await;
+}
+
 #[tokio::test]
 async fn application_protocol_negotiation_with_openssl() {
     if support::require_program("openssl").is_none() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let (key, cert) = make_certificate(dir.path(), &["-newkey", "rsa:2048"]);
+    let (key, cert) = make_certificate(dir.path(), SERIAL_TOP_BIT_CLEAR, &["-newkey", "rsa:2048"]);
     let Some(report) = inspect_openssl_server(&key, &cert, &["-alpn", "http/1.1"], None).await
     else {
         return;

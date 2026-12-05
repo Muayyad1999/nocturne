@@ -40,7 +40,10 @@ pub struct CertInfo {
     pub not_after: String,
     /// Whole days until `not_after`; negative once expired.
     pub days_left: i64,
-    /// Serial number as colon-separated hex bytes.
+    /// The serial number as openssl prints it, in colon-separated upper-case hex bytes: the
+    /// number itself, without the 0x00 DER puts in front of one whose top bit is set
+    /// (`B3:CD:9A`, `00` for zero), and with a leading `-` for a negative one, which RFC 5280
+    /// forbids and some authorities issue all the same.
     pub serial: String,
     /// `sha256WithRSAEncryption`, `ecdsa-with-SHA256`, `Ed25519`, …
     pub signature_algorithm: String,
@@ -806,7 +809,7 @@ fn describe_certificate(der: &CertificateDer<'_>, now_unix: i64) -> CertInfo {
         not_before: format_unix_utc(validity.not_before.timestamp()),
         not_after: format_unix_utc(not_after),
         days_left: (not_after - now_unix).div_euclid(86_400),
-        serial: hex_colons(certificate.raw_serial()),
+        serial: serial_text(certificate.raw_serial()),
         signature_algorithm: signature_algorithm_name(&certificate),
         public_key: public_key_description(&certificate),
         is_ca: certificate.is_ca(),
@@ -818,6 +821,45 @@ fn describe_certificate(der: &CertificateDer<'_>, now_unix: i64) -> CertInfo {
 fn hex_colons(bytes: &[u8]) -> String {
     let parts: Vec<String> = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
     parts.join(":")
+}
+
+/// A serial number as openssl prints it, from the content octets of its DER INTEGER: the
+/// number, not its encoding. DER puts a 0x00 in front of a positive number whose first byte
+/// has its top bit set, only to keep it positive; printed, that byte made a certificate's
+/// serial differ from what every other tool shows for it. A negative serial, which RFC 5280
+/// forbids and asks to be coped with, gets a minus sign as it does from openssl. An INTEGER
+/// with no content octets holds no number and gives nothing.
+fn serial_text(content: &[u8]) -> String {
+    let Some(&first) = content.first() else {
+        return String::new();
+    };
+    let negative = first & 0x80 != 0;
+    let mut magnitude = content.to_vec();
+    if negative {
+        // Two's complement: invert, then add one. The inverted first byte is below 0x80, so
+        // the carry never runs out of bytes.
+        for byte in &mut magnitude {
+            *byte = !*byte;
+        }
+        for byte in magnitude.iter_mut().rev() {
+            let (sum, carried) = byte.overflowing_add(1);
+            *byte = sum;
+            if !carried {
+                break;
+            }
+        }
+    }
+    // Zero is still a number: one byte of it is kept.
+    let start = magnitude
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(magnitude.len() - 1);
+    let digits = hex_colons(&magnitude[start..]);
+    if negative {
+        format!("-{digits}")
+    } else {
+        digits
+    }
 }
 
 fn signature_algorithm_name(certificate: &X509Certificate<'_>) -> String {
@@ -894,8 +936,8 @@ pub(crate) mod test_support;
 mod tests {
     use super::test_support::{
         EXPIRED_FROM, EXPIRED_UNTIL, TestCa, date_text, days_left, days_until, drain, now,
-        says_untrusted, self_signed, self_signed_rsa, server_config, tls_server, valid_from,
-        valid_until,
+        says_untrusted, self_signed, self_signed_rsa, self_signed_with_serial, server_config,
+        tls_server, valid_from, valid_until,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1113,6 +1155,84 @@ mod tests {
         assert_eq!(root.not_after, "2040-01-01T00:00:00Z");
         // Expiry is the server certificate's, not the root's.
         assert_eq!(report.expires_in_days, days_left());
+    }
+
+    #[tokio::test]
+    async fn a_serial_is_the_number_without_the_byte_der_puts_in_front_to_keep_it_positive() {
+        // What `openssl x509 -serial` prints for each, with this report's colons. The first
+        // has its top bit set, so its DER content is 00 B3 CD 9A 99.
+        for (serial, printed) in [
+            (&[0xB3, 0xCD, 0x9A, 0x99][..], "B3:CD:9A:99"),
+            (&[0x4E, 0x2D, 0x5C][..], "4E:2D:5C"),
+            (&[0x00][..], "00"),
+        ] {
+            let identity = self_signed_with_serial(&NAMES, serial);
+            let port = tls_server(server_config(identity), drain).await;
+            let report = inspect("127.0.0.1", port, Some("localhost"), TIMEOUT, now())
+                .await
+                .unwrap();
+            assert_eq!(report.chain[0].serial, printed, "serial {serial:02X?}");
+        }
+    }
+
+    #[test]
+    fn a_negative_serial_is_printed_with_a_minus_sign_as_openssl_prints_it() {
+        // RFC 5280 forbids a negative serial and asks for one to be handled all the same: some
+        // authorities write a number whose top bit is set without the byte that keeps it
+        // positive. rcgen will not, so this certificate's 7F FF is made 80 01 by hand, which
+        // DER reads as -0x7FFF. The signature no longer checks out; describing ignores it.
+        let mut der = self_signed_with_serial(&NAMES, &[0x7F, 0xFF])
+            .chain
+            .remove(0)
+            .to_vec();
+        // The version, [0] INTEGER 2, then the serial: INTEGER of two bytes.
+        let version_then_serial = [0xA0, 0x03, 0x02, 0x01, 0x02, 0x02, 0x02, 0x7F, 0xFF];
+        let at = der
+            .windows(version_then_serial.len())
+            .position(|window| window == version_then_serial)
+            .expect("the serial follows the version")
+            + 7;
+        der[at..at + 2].copy_from_slice(&[0x80, 0x01]);
+        let leaf = describe_certificate(&CertificateDer::from(der), now());
+        assert_eq!(leaf.common_name, "localhost", "the certificate is decoded");
+        assert_eq!(leaf.serial, "-7F:FF");
+    }
+
+    #[test]
+    fn serial_octets_read_as_the_numbers_openssl_prints() {
+        // The DER ones as `openssl req -set_serial … | openssl x509 -serial` prints them.
+        for (content, printed) in [
+            (&[0x00, 0xB3, 0xCD][..], "B3:CD"),
+            (&[0x7F][..], "7F"),
+            (&[0x00, 0x80][..], "80"),
+            (&[0x00][..], "00"),
+            (&[0xFB][..], "-05"),
+            (&[0x80][..], "-80"),
+            (&[0xFF, 0x7F][..], "-81"),
+            (&[0x80, 0x01][..], "-7F:FF"),
+            // Twenty bytes whose top bit is set: 21 octets with the sign byte, and the 20
+            // octets an authority that leaves it out writes, which are a negative number.
+            (
+                &[
+                    0x00, 0x80, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB,
+                    0xCC, 0xDD, 0xEE, 0xFF, 0x00, 0x11, 0x22, 0x33,
+                ][..],
+                "80:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33",
+            ),
+            (
+                &[
+                    0x80, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33,
+                    0x22, 0x11, 0x00, 0xFF, 0xEE, 0xDD, 0xCD,
+                ][..],
+                "-7F:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33",
+            ),
+            // Padded more than DER allows, which a lenient parser lets through: the number.
+            (&[0x00, 0x00, 0x01][..], "01"),
+            (&[0xFF, 0xFF, 0x80][..], "-80"),
+            (&[][..], ""),
+        ] {
+            assert_eq!(serial_text(content), printed, "{content:02X?}");
+        }
     }
 
     #[tokio::test]

@@ -192,15 +192,20 @@ async fn a_host_that_answers_only_arp_is_found_and_labelled_as_such() {
 
 #[tokio::test]
 async fn a_find_that_is_already_in_the_inventory_is_matched_by_address_and_by_interface() {
-    let (lab, probes) = support::lab(&["SW1"]).await;
-    let sw1 = lab.id("SW1");
-    lab.app
+    let (lab, probes) = support::lab(&[]).await;
+    // A device on the real network: a lab device's addresses are only ever
+    // matched inside its lab (`tests::crawling::a_lab_address_is_never_…`).
+    let sw1 = lab
+        .app
         .rpc(
-            "devices.update",
-            json!({"id": sw1, "address": "10.0.0.2", "transport": "ssh"}),
+            "devices.create",
+            json!({"name": "SW1", "address": "10.0.0.2", "transport": "ssh", "profile": "test_ios"}),
         )
         .await
-        .unwrap();
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     // The same device also answers on a loopback address, which Nocturne only
     // knows because it collected the interface.
     nocturne_app::collect::store(
@@ -231,6 +236,17 @@ async fn a_find_that_is_already_in_the_inventory_is_matched_by_address_and_by_in
         "an address on a collected interface is the same device, not a new find"
     );
     assert_eq!(support::host_at(&hosts, "10.255.0.2")["device_name"], "SW1");
+    // And each says how it was matched: by the address the device is managed
+    // at, or by the interface that holds the address.
+    assert_eq!(
+        support::evidence_for(support::host_at(&hosts, "10.0.0.2"), "device_id"),
+        ["inventory: `SW1` is in the inventory at this address"]
+    );
+    let by_interface = support::evidence_for(support::host_at(&hosts, "10.255.0.2"), "device_id");
+    assert!(
+        by_interface[0].starts_with("inventory: ") && by_interface[0].contains("Loopback0"),
+        "{by_interface:?}"
+    );
     assert_eq!(
         support::host_at(&hosts, "10.0.0.3")["device_id"],
         json!(null)
@@ -764,7 +780,7 @@ async fn the_community_that_answered_appears_in_nothing_a_user_can_read() {
     .await
     .unwrap();
     lab.app
-        .rpc("discovery.add", json!({"scan_id": scan_id}))
+        .rpc("discovery.add", json!({"scan_id": scan_id, "all": true}))
         .await
         .unwrap();
 
@@ -797,4 +813,216 @@ async fn the_community_that_answered_appears_in_nothing_a_user_can_read() {
     // What is kept is which credential answered, by id and by name.
     assert_eq!(scan["hosts"][0]["snmp"]["credential_id"], community);
     assert_eq!(scan["hosts"][0]["snmp"]["credential_name"], "campus-ro");
+}
+
+/// The sources a find's evidence may name: a probe that was sent, a table, a
+/// record, the person, the address itself, or the fallback.
+const SOURCES: &[&str] = &[
+    "icmp",
+    "tcp",
+    "snmp",
+    "arp",
+    "neighbor",
+    "dns",
+    "oui",
+    "inventory",
+    "lab",
+    "settings",
+    "user",
+    "address",
+    "default",
+];
+
+fn sources_of(host: &serde_json::Value) -> Vec<String> {
+    host["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["source"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_name_nothing_gave_rests_on_the_address_and_no_line_cites_a_probe_never_sent() {
+    let (lab, probes) = support::lab(&[]).await;
+    // It ignores echo requests and accepts a connection on 443; nothing names it.
+    probes.host("10.0.0.3", FakeHost::default().port(443, None));
+
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.3", "icmp": false, "ports": "443"}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        probes.sent_of("echo").is_empty(),
+        "no echo request was sent"
+    );
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let host = support::host_at(&hosts, "10.0.0.3");
+    assert_eq!(host["via"], "tcp/443");
+    assert_eq!(
+        support::evidence_for(host, "suggested.name"),
+        ["address: nothing named it, so the address is the name"]
+    );
+    // Neither 22 nor 23 was tried, so nothing may say they are closed.
+    let transport = support::evidence_for(host, "suggested.transport");
+    assert_eq!(transport.len(), 1, "{transport:?}");
+    assert!(
+        transport[0].starts_with("default: ") && transport[0].contains("was tried"),
+        "{transport:?}"
+    );
+    for source in sources_of(host) {
+        assert_ne!(source, "icmp", "no echo request was sent: {host:#}");
+        let base = source.split('/').next().unwrap_or_default();
+        assert!(
+            SOURCES.contains(&base),
+            "`{source}` is not a source: {host:#}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn what_the_suggested_transport_rests_on_is_the_ports_that_were_tried() {
+    let (lab, probes) = support::lab(&[]).await;
+    probes
+        // SSH open: its banner names the device type too.
+        .host(
+            "10.0.0.5",
+            FakeHost::default().port(22, Some("SSH-2.0-TestIOS")),
+        )
+        // Both tried, both closed.
+        .host("10.0.0.6", FakeHost::default().port(443, None))
+        // Telnet open, SSH closed.
+        .host("10.0.0.7", FakeHost::default().port(23, None));
+
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.5-10.0.0.7", "icmp": false, "ports": "22,23,443"}),
+    )
+    .await
+    .unwrap();
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+
+    let ssh = support::host_at(&hosts, "10.0.0.5");
+    assert_eq!(
+        support::evidence_for(ssh, "suggested.transport"),
+        ["tcp/22: port 22 is open"]
+    );
+    let profile = support::evidence_for(ssh, "profile");
+    assert!(
+        profile[0].starts_with("tcp/22: "),
+        "the device type rests on what port 22 volunteered: {profile:?}"
+    );
+    assert_eq!(ssh["profile"]["method"], "banner");
+
+    let closed = support::evidence_for(support::host_at(&hosts, "10.0.0.6"), "suggested.transport");
+    assert!(
+        closed[0].starts_with("tcp: ")
+            && closed[0].contains("neither port 22 nor port 23 accepted"),
+        "{closed:?}"
+    );
+    let telnet = support::evidence_for(support::host_at(&hosts, "10.0.0.7"), "suggested.transport");
+    assert!(
+        telnet[0].starts_with("tcp/23: ") && telnet[0].contains("port 22 did not accept"),
+        "{telnet:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_sweep_with_snmp_credentials_finds_a_host_that_answers_only_snmp() {
+    let (lab, probes) = support::lab(&[]).await;
+    let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    // Echo and TCP filtered, SNMP open: a printer, a UPS, a switch behind an ACL.
+    probes.host(
+        "10.0.0.7",
+        FakeHost::default().snmp("public", support::ios_sysinfo("UPS-7")),
+    );
+
+    let (scan_id, job) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.6-10.0.0.8", "ports": "22", "snmp_credential_ids": [community]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+
+    let read = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+        .await
+        .unwrap();
+    let hosts = read["hosts"].as_array().unwrap().clone();
+    let addresses: Vec<&str> = hosts
+        .iter()
+        .map(|host| host["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(addresses, ["10.0.0.7"]);
+    let ups = support::host_at(&hosts, "10.0.0.7");
+    assert_eq!(ups["alive"], true);
+    assert_eq!(ups["via"], "snmp");
+    assert_eq!(ups["rtt_ms"], json!(null), "nothing measured a time");
+    assert_eq!(ups["snmp"]["sys_name"], "UPS-7");
+    let alive = support::evidence_for(ups, "alive");
+    assert_eq!(alive.len(), 1, "{alive:?}");
+    assert!(
+        alive[0].starts_with("snmp: answered SNMP")
+            && alive[0].contains("neither an echo request nor a connection"),
+        "{alive:?}"
+    );
+
+    // Every address was asked once over SNMP, and each GET counts as a probe.
+    assert_eq!(probes.sent_of("snmp").len(), 3);
+    assert_eq!(read["scan"]["probes_sent"], 9, "3 echo + 3 TCP + 3 SNMP");
+
+    // With SNMP to ask, a sweep without echo requests or ports can find
+    // something, so it is no longer refused.
+    let (scan_id, job) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.7", "icmp": false, "ports": "", "snmp_credential_ids": [community]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let ups = support::host_at(&hosts, "10.0.0.7");
+    assert_eq!(ups["via"], "snmp");
+    assert!(
+        support::evidence_for(ups, "alive")[0].contains("no echo request was sent"),
+        "{:?}",
+        support::evidence_for(ups, "alive")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn snmp_on_every_address_is_paced_like_every_other_probe() {
+    let (lab, probes) = support::lab(&[]).await;
+    let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+
+    // Ten addresses, SNMP only, at 5 probes a second.
+    let started = tokio::time::Instant::now();
+    let (_scan_id, job) = support::scan(
+        &lab.app,
+        json!({
+            "targets": "10.0.0.1-10.0.0.10", "icmp": false, "ports": "",
+            "snmp_credential_ids": [community], "rate": 5, "concurrency": 10,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let sent = probes.sent_of("snmp");
+    assert_eq!(sent.len(), 10);
+    assert!(
+        started.elapsed() >= Duration::from_millis(1750),
+        "10 GETs at 5/s cannot take less than ~2 s, took {:?}",
+        started.elapsed()
+    );
+    for window in sent.windows(6) {
+        let span = window[5].at.duration_since(window[0].at);
+        assert!(
+            span >= Duration::from_millis(990),
+            "6 GETs inside {span:?} is faster than 5 per second"
+        );
+    }
 }

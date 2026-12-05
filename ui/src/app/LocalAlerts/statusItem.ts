@@ -1,0 +1,101 @@
+/**
+ * The status bar's "Sound" item (`docs/dev/spec-local-alerts.md`, "What the
+ * screen shows"): on the left, after the alert count. It is an ordinary
+ * status item, a button: selecting it opens Settings → This screen — except
+ * while it says "Sound waits for a click", when the click itself turns sound
+ * on. It is hidden while this screen listens to no enabled channel.
+ */
+
+import { Moon, Volume2, VolumeOff, VolumeX } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { useStatusItem, type StatusItem } from '@/app/StatusBar/statusItems';
+import { formatTime } from '@/lib/time';
+import { listensTo, screenChannels } from './decide';
+import { pageGate, type WaitReason } from './gate';
+import { quietUntil } from './quiet';
+import { useChannelRows, useGate, useIsDesktop, useSoundState, useThisScreen } from './thisScreen';
+import type { SoundState, ThisScreenPrefs } from './types';
+
+/** After Monitoring's alert count (30). */
+export const SOUND_ITEM_ORDER = 31;
+export const SCREEN_SETTINGS_PATH = '/settings/screen';
+
+const hhmm = (at: number) => formatTime(at).slice(0, 5);
+
+export interface SoundItemInput {
+  state: SoundState;
+  reason: WaitReason | null;
+  prefs: Pick<ThisScreenPrefs, 'muted_until'>;
+  /** The channels listened to that are in their quiet hours, and until when. */
+  quiet: readonly { name: string; until: number }[];
+}
+
+/** The item's words, or null when it is hidden. */
+export function soundItem({ state, reason, prefs, quiet }: SoundItemInput): Omit<StatusItem, 'id' | 'onSelect'> | null {
+  switch (state) {
+    case 'no_channel':
+      return null;
+    case 'on':
+      return { label: 'Sound on', icon: Volume2, detail: 'Alerts on the screen channels this screen listens to make sound here.' };
+    case 'waiting_for_click':
+      return {
+        label:
+          reason === 'policy'
+            ? 'Sound waits for a click: this browser does not allow sound before a click here'
+            : 'Sound waits for a click',
+        tone: 'warn',
+        icon: VolumeOff,
+        detail: 'This browser lets a page play sound only after you click or press a key on it. Alerts are shown either way.',
+      };
+    case 'muted':
+      return {
+        label: typeof prefs.muted_until === 'number' ? `Muted until ${hhmm(prefs.muted_until)}` : 'Muted',
+        icon: VolumeX,
+        detail: 'Sound and speech are off on this screen. The strip, the signs and system notifications go on.',
+      };
+    case 'quiet_hours': {
+      const until = Math.min(...quiet.map((entry) => entry.until));
+      return {
+        label: Number.isFinite(until) ? `Quiet hours until ${hhmm(until)}` : 'Quiet hours',
+        icon: Moon,
+        detail: `In their quiet hours: ${quiet.map((entry) => entry.name).join(', ')}. Alerts are still shown.`,
+      };
+    }
+    case 'off_here':
+      return { label: 'Sound off here', icon: VolumeX, detail: "This screen's settings turn its sound off. Alerts are still shown." };
+    case 'unavailable':
+      return { label: 'No sound in this browser', icon: VolumeOff, detail: 'This browser cannot play sound from a page. Alerts are shown either way.' };
+  }
+}
+
+export function useSoundStatusItem(): void {
+  const state = useSoundState();
+  const gate = useGate();
+  const [prefs] = useThisScreen();
+  const desktop = useIsDesktop();
+  const rows = useChannelRows();
+  const navigate = useNavigate();
+
+  const at = new Date();
+  const quiet = [...screenChannels(rows).values()]
+    .filter((channel) => channel.enabled && listensTo(channel.id, prefs.listen, desktop))
+    .flatMap((channel) => {
+      const until = quietUntil(channel.screen.quiet, at);
+      return until ? [{ name: channel.name, until: until.getTime() }] : [];
+    });
+  const item = soundItem({ state, reason: gate.reason, prefs, quiet });
+
+  useStatusItem(
+    item
+      ? {
+          id: 'screen.sound',
+          order: SOUND_ITEM_ORDER,
+          ...item,
+          onSelect: () => {
+            if (state === 'waiting_for_click') void pageGate().unlock();
+            else void navigate(SCREEN_SETTINGS_PATH);
+          },
+        }
+      : null,
+  );
+}

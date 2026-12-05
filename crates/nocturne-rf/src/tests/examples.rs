@@ -1,0 +1,199 @@
+//! The specification's worked examples ("The worked examples are the test
+//! list"), each figure held to the independent reference and to what the
+//! specification prints. The behaviours the specification names a test for
+//! are in `candidates.rs` and `decide.rs`; these are the rest.
+
+use super::fixtures::{
+    MASTER_MAC, achieving, candidates, ch, figure, link, mbps, scored, share, usage,
+};
+use crate::{
+    Class, Coupling, Decision, End, EngineInput, LinkInput, OtherLink, OwnRadio, evaluate,
+};
+
+/// T1 and T1a: a neighbour busy 60 % of the time on the master's channel,
+/// and a clean channel beside it.
+#[test]
+fn a_neighbour_busy_on_the_current_channel_makes_a_clean_one_qualify() {
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[(5745, 20, -70.0, 60.0)])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let t1 = evaluate(&input);
+
+    let current = scored(&t1, ch(5755, 40));
+    mbps(current.down_bps, 360.0, 360.0);
+    mbps(current.up_bps, 208.8, 208.8);
+    share(current.q, 0.58, 0.580);
+    share(current.a, 0.58, 0.580);
+    let clean = scored(&t1, ch(5795, 40));
+    mbps(clean.down_bps, 360.0, 360.0);
+    mbps(clean.up_bps, 360.0, 360.0);
+    share(clean.q, 1.0, 1.000);
+    assert!(clean.not_a_target.is_empty(), "{:?}", clean.not_a_target);
+    assert_eq!(clean.evidence.master, Class::Measured);
+
+    // With what the link achieves unknown: the gain qualifies today.
+    assert_eq!(t1.achieved, None);
+    assert_eq!(t1.best, Some(ch(5795, 40)));
+    share(t1.gain.unwrap(), 0.42, 0.420);
+    assert_eq!(t1.decision, Decision::Proposal);
+
+    // T1a: the link achieves 0.60 in its busy hours, better than the 0.580
+    // the surveys predict, and that is the baseline.
+    input.achieved = achieving(0.60, 360e6);
+    let t1a = evaluate(&input);
+    share(t1a.achieved.unwrap(), 0.60, 0.600);
+    share(t1a.base.unwrap(), 0.60, 0.600);
+    share(t1a.gain.unwrap(), 0.40, 0.400);
+    assert_eq!(t1a.decision, Decision::Proposal);
+}
+
+/// T6: two of the operator's links with their masters on one mast. L1, on
+/// 5745/20, is evaluated; L2, on 5785/20, couples -48 dBm into L1's master,
+/// and L1 as much into L2's; they are not synchronised.
+#[test]
+fn a_move_beside_another_link_on_the_mast_pays_for_the_harm_it_does() {
+    const L2_MAC: &str = "00:0C:42:CC:00:07";
+    let l1 = || -> EngineInput {
+        let mut input = link(
+            ch(5745, 20),
+            vec![usage(
+                "m",
+                End::Master,
+                &[
+                    (5745, 20, -73.0, 70.0),
+                    (5805, 20, -80.0, 30.0),
+                    (5825, 20, -80.0, 10.0),
+                ],
+            )],
+            vec![usage("s", End::Slave, &[])],
+        );
+        input.candidates = candidates(&[ch(5765, 20), ch(5805, 20), ch(5825, 20)]);
+        input
+    };
+    let l2 = || -> LinkInput {
+        LinkInput {
+            id: "link-2".to_string(),
+            ..link(
+                ch(5785, 20),
+                vec![usage("l2-m", End::Master, &[])],
+                vec![usage("l2-s", End::Slave, &[])],
+            )
+            .link
+        }
+    };
+
+    // Without L2 in the model it picks 5765, beside L2.
+    let alone = evaluate(&l1());
+    for (channel, q) in [(5745, 0.615), (5765, 1.0), (5805, 0.925), (5825, 0.975)] {
+        share(scored(&alone, ch(channel, 20)).q, q, q);
+    }
+    assert_eq!(alone.best, Some(ch(5765, 20)));
+
+    // With L2: next to it, L1 would take 0.700 of L2's share and keep 0.300
+    // of its own; far enough, nothing.
+    let mut input = l1();
+    input.link.master.own = vec![OwnRadio {
+        name: "MAST/L2".to_string(),
+        addresses: vec![L2_MAC.to_string()],
+        channel: ch(5785, 20),
+        coupled_dbm: Some(-48.0),
+        synchronised: false,
+    }];
+    input.others = vec![OtherLink {
+        link: l2(),
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: vec![MASTER_MAC.to_string()],
+            coupled_dbm: Some(-48.0),
+            synchronised: false,
+        }],
+    }];
+    let t6 = evaluate(&input);
+    let current = scored(&t6, ch(5745, 20));
+    share(current.a, 0.615, 0.615);
+    assert_eq!(current.harm, 0.0);
+    for beside in [ch(5765, 20), ch(5805, 20)] {
+        let scored = scored(&t6, beside);
+        share(scored.q, 0.3, 0.300);
+        share(scored.harm, 0.7, 0.700);
+        share(scored.a, -0.4, -0.400);
+        figure(
+            scored.ends.master.quiet_snr_db,
+            12.991_302_201_542_373,
+            13.0,
+            1,
+        );
+        assert!(
+            scored
+                .not_a_target
+                .contains(&"quiet SNR 13.0 dB at the master".to_string()),
+            "{:?}",
+            scored.not_a_target
+        );
+    }
+    let far = scored(&t6, ch(5825, 20));
+    share(far.q, 0.975, 0.975);
+    assert_eq!(far.harm, 0.0);
+    share(far.a, 0.975, 0.975);
+    assert_eq!(far.evidence.master, Class::Measured);
+    assert_eq!(t6.best, Some(ch(5825, 20)));
+    share(t6.gain.unwrap(), 0.36, 0.360);
+    mbps(far.up_bps, 169.0, 169.0);
+
+    // L1 and L2 declared synchronised: the coupling drops, both ways, and
+    // 5765/20 is right.
+    input.link.master.own[0].synchronised = true;
+    input.others[0].couplings[0].synchronised = true;
+    let synchronised = evaluate(&input);
+    let beside = scored(&synchronised, ch(5765, 20));
+    share(beside.q, 1.0, 1.000);
+    assert_eq!(beside.harm, 0.0);
+    assert!(beside.not_a_target.is_empty(), "{:?}", beside.not_a_target);
+    assert_eq!(synchronised.best, Some(ch(5765, 20)));
+    assert_eq!(synchronised.decision, Decision::Proposal);
+}
+
+#[test]
+fn another_link_reported_on_no_channel_is_named_and_never_laid_over_the_bins() {
+    // T6's mast, L2 read as on a channel wider than any radio's: a device's
+    // read says so, and the harm L1 would do it cannot be computed. Laid
+    // over 5 MHz bins, its span would be some 860 million of them; it is
+    // named instead, and L1 is scored without it.
+    let mut input = link(
+        ch(5745, 20),
+        vec![usage("m", End::Master, &[(5745, 20, -73.0, 70.0)])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5765, 20)]);
+    input.others = vec![OtherLink {
+        link: LinkInput {
+            id: "link-2".to_string(),
+            ..link(
+                crate::Channel::new(5785, u32::MAX, 0),
+                vec![usage("l2-m", End::Master, &[])],
+                vec![usage("l2-s", End::Slave, &[])],
+            )
+            .link
+        },
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: vec![MASTER_MAC.to_string()],
+            coupled_dbm: Some(-48.0),
+            synchronised: false,
+        }],
+    }];
+    let outcome = evaluate(&input);
+    let named = format!(
+        "the harm to link link-2: its channel is {} MHz wide, which is no channel",
+        u32::MAX
+    );
+    assert!(outcome.assumed.contains(&named), "{:?}", outcome.assumed);
+    let beside = scored(&outcome, ch(5765, 20));
+    assert_eq!(beside.harm, 0.0);
+    assert!(beside.assumed.contains(&named));
+}

@@ -1,0 +1,124 @@
+/* One find: sections of facts, then the evidence, all calm. */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.title {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.standing {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+}
+
+.link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.link:focus-visible {
+  border-radius: var(--radius-badge);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.note {
+  margin: 0;
+  max-width: 64ch;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+.quiet {
+  color: var(--text-3);
+}
+
+.ports {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.port {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--sp-8);
+}
+
+.portNumber {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+/* What a device said: its own words, wrapped, never interpreted. */
+.banner {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-6);
+  border-radius: var(--radius-badge);
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.evidence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  margin: 0;
+}
+
+.evidenceGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.evidenceField {
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.evidenceLine {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: var(--sp-8);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.source {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}

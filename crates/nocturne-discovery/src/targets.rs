@@ -41,7 +41,7 @@ pub async fn plan(
     allow_public: bool,
     never_scan: &[String],
 ) -> AppResult<Plan> {
-    let refused = parse_never_scan(never_scan)?;
+    let refused = never_scan_blocks(never_scan)?;
     let tokens: Vec<&str> = targets
         .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
         .map(str::trim)
@@ -152,7 +152,9 @@ pub async fn plan(
     Ok(plan)
 }
 
-fn parse_never_scan(entries: &[String]) -> AppResult<Vec<IpNet>> {
+/// The blocks of the settings' never-scan list. A sweep drops them from its
+/// plan and a crawl sends nothing to a candidate inside one.
+pub fn never_scan_blocks(entries: &[String]) -> AppResult<Vec<IpNet>> {
     let mut blocks = Vec::new();
     for entry in entries {
         for token in entry
