@@ -36,6 +36,13 @@ export interface LabSpec {
   flows: FlowSpec[];
   /** Seed of the simulator's PRNG: the same seed replays identically. */
   seed: number;
+  /**
+   * Only in the file of a twin, or of a copy of one: the device types its
+   * configurations came from (`cisco_ios`, `mikrotik_routeros`…), so that a
+   * lab imported from it hides their secrets the way the twin does. Every
+   * other lab's file leaves it out.
+   */
+  source_profiles?: string[];
 }
 
 export interface NodeSpec {
@@ -313,17 +320,36 @@ export interface LabsImportParams {
   spec: LabSpec | string;
 }
 
-/** `labs.import` {@link LabsImportParams} → {@link LabView}; errors name the node or link */
+/**
+ * `labs.import` {@link LabsImportParams} → {@link LabView}; errors name the node or link.
+ * A file whose configurations hold redaction placeholders (`<secret:…>`), as
+ * one exported with `redact` left on does, is refused (`invalid`, with
+ * {@link CopiedLabFileRefusal} as `details`) and nothing is created: its nodes
+ * would boot with the placeholders as their secrets.
+ */
+
+/** `details` of a lab file refused for its placeholders: the lines of each node, from 1. */
+export interface CopiedLabFileRefusal {
+  nodes: { node: string; lines: number[] }[];
+}
 
 export interface LabsExportParams {
   id: string;
   /** `json` (default) or `yaml`. */
   format?: 'json' | 'yaml';
+  /**
+   * Default `true`: every node's configuration has its secrets as
+   * placeholders, and such a file is not importable. `false` writes them
+   * whole, and is audited (`labs.view_unredacted`).
+   */
+  redact?: boolean;
 }
 
 /** What `labs.export` answers: a {@link LabSpec} as text. */
 export interface LabExport {
   text: string;
+  /** The secrets in `text` are placeholders. */
+  redacted: boolean;
 }
 
 /** `labs.export` {@link LabsExportParams} → {@link LabExport} */
@@ -425,11 +451,15 @@ export interface LabsNodeConfigParams {
   node: string;
   /** `running` (default) or `startup`. */
   kind?: 'running' | 'startup';
+  /** Default `true`; `false` returns the text whole, and is audited (`labs.view_unredacted`). */
+  redact?: boolean;
 }
 
 /** What `labs.node.config` answers. */
 export interface NodeConfig {
   text: string;
+  /** The secrets in `text` are placeholders: edit a text read with `redact: false`. */
+  redacted: boolean;
 }
 
 /** `labs.node.config` {@link LabsNodeConfigParams} → {@link NodeConfig} */
@@ -437,8 +467,19 @@ export interface NodeConfig {
 export interface LabsNodeConfigSetParams {
   lab_id: string;
   node: string;
-  /** The configuration to boot from; everything up to `end` is applied. */
+  /**
+   * The configuration to boot from; everything up to `end` is applied. A
+   * line with a redaction placeholder (`<secret:…>`) is refused before the
+   * node is touched (`invalid`, {@link CopiedConfigRefusal} as `details`).
+   */
   startup: string;
+  /** Default `true`: the answer's secrets are placeholders. `false` is audited. */
+  redact?: boolean;
+}
+
+/** `details` of a configuration refused for its placeholders: its lines, from 1. */
+export interface CopiedConfigRefusal {
+  lines: number[];
 }
 
 /** A line the simulated device would not take, and what it said. */
@@ -453,6 +494,8 @@ export interface NodeConfigSet {
   text: string;
   accepted: number;
   rejected: RejectedLine[];
+  /** The secrets in `text` and `rejected` are placeholders. */
+  redacted: boolean;
 }
 
 /** `labs.node.config_set` {@link LabsNodeConfigSetParams} → {@link NodeConfigSet}; the node reboots */
@@ -955,7 +998,12 @@ export interface TwinNode {
   /** Configuration lines tried (blank lines and comments do not count). */
   config_lines: number;
   accepted: number;
-  /** Every line the simulated device refused, with what it said. */
+  /**
+   * Every line the simulated device refused, with what it said. Their
+   * secrets are always placeholders (`<secret:3>`, one numbering for the
+   * whole result), and a line from the middle of a multi-line key reads
+   * `<hidden>`: the result is the job's record.
+   */
   rejected: RejectedLine[];
   /** Real interfaces the chosen model has. */
   interfaces_mapped: string[];

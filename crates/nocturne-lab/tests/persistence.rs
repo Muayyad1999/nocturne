@@ -288,6 +288,88 @@ async fn a_startup_configuration_can_be_replaced_and_says_what_was_refused() {
     );
 }
 
+/// What `labs.node.config_set` answers is a configuration like any other: its
+/// secrets are placeholders unless the caller asks for it whole, and asking
+/// is written to the audit trail.
+#[tokio::test]
+async fn a_replaced_configuration_answers_with_its_secrets_hidden_unless_asked() {
+    let app = app();
+    let lab = app
+        .rpc(
+            "labs.create",
+            json!({"example": "basic_switching", "name": "Typed"}),
+        )
+        .await
+        .unwrap();
+    let id = lab["id"].as_str().unwrap().to_string();
+    let typed = "hostname ACCESS1\nsnmp-server community Qz9NxTyped RO\ntacacs-server key Qz9NxTypedKey\nend\n";
+    let viewed = |app: App| async move {
+        app.rpc(
+            "audit.list",
+            json!({"text": "labs.view_unredacted", "limit": 100}),
+        )
+        .await
+        .unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+
+    let answer = app
+        .rpc(
+            "labs.node.config_set",
+            json!({"lab_id": id, "node": "SW1", "startup": typed}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer["redacted"], true, "{answer}");
+    assert!(!answer.to_string().contains("Qz9Nx"), "{answer}");
+    assert!(
+        answer["text"]
+            .as_str()
+            .unwrap()
+            .contains("snmp-server community <secret:"),
+        "{answer}"
+    );
+    let refused = answer["rejected"][0]["line"].as_str().unwrap();
+    assert!(
+        refused.starts_with("tacacs-server key <secret:"),
+        "{answer}"
+    );
+    assert!(viewed(app.clone()).await.is_empty());
+
+    let whole = app
+        .rpc(
+            "labs.node.config_set",
+            json!({"lab_id": id, "node": "SW1", "startup": typed, "redact": false}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(whole["redacted"], false, "{whole}");
+    assert!(
+        whole["text"]
+            .as_str()
+            .unwrap()
+            .contains("snmp-server community Qz9NxTyped RO"),
+        "{whole}"
+    );
+    assert_eq!(
+        whole["rejected"][0]["line"],
+        "tacacs-server key Qz9NxTypedKey"
+    );
+    let entries = viewed(app.clone()).await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["body"]["read"], "config_set");
+    assert!(
+        entries[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Typed/SW1"),
+        "{entries:?}"
+    );
+    assert!(!json!(entries).to_string().contains("Qz9Nx"));
+}
+
 #[tokio::test]
 async fn power_and_reset_put_a_node_back_to_its_saved_state() {
     let app = app();

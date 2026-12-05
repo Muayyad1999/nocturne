@@ -3946,6 +3946,7 @@ name = "nocturne-lab"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "nocturne-ai",
  "nocturne-app",
  "nocturne-design",
  "nocturne-drivers",

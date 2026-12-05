@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::model::{self, ExampleInfo, LabRecord, LabSummary, LabView};
+use crate::redact::{self, Redaction};
 use crate::runtime;
 use crate::{devices, expose, twin};
 
@@ -86,7 +87,10 @@ fn node_view(sim: &Lab, node: NodeId) -> AppResult<NodeView> {
 
 /// Store a new lab, create its devices and announce it.
 pub(crate) fn create_record(app: &App, spec: LabSpec, action: &str) -> AppResult<LabView> {
-    let mut record = LabRecord::new(spec);
+    insert_record(app, LabRecord::new(spec), action)
+}
+
+fn insert_record(app: &App, mut record: LabRecord, action: &str) -> AppResult<LabView> {
     model::save(app, &mut record)?;
     if let Err(err) = devices::sync(app, &record) {
         // Leave nothing half-made behind.
@@ -216,12 +220,12 @@ struct DuplicateParams {
     name: String,
 }
 
-/// A specification as an object, or as JSON or YAML text.
+/// A lab file as an object, or as JSON or YAML text.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum SpecInput {
     Text(String),
-    Spec(Box<LabSpec>),
+    Spec(Value),
 }
 
 #[derive(Deserialize)]
@@ -231,15 +235,42 @@ struct ImportParams {
     spec: SpecInput,
 }
 
+/// What a lab file holds beside the lab's specification: for a twin, or a
+/// copy of one, the device types its configurations came from
+/// ([`LabRecord::source_profiles`]), so that a lab imported from it goes on
+/// hiding their secrets the way the twin does.
+#[derive(Deserialize)]
+struct FileSources {
+    #[serde(default)]
+    source_profiles: Vec<String>,
+}
+
+/// A lab file as `labs.export` writes it when the lab has source profiles.
+/// Every other lab's file is its specification alone, as it always was.
+#[derive(Serialize)]
+struct LabFile<'a> {
+    #[serde(flatten)]
+    spec: &'a LabSpec,
+    source_profiles: &'a [String],
+}
+
 #[derive(Deserialize)]
 struct ExportParams {
     id: String,
     #[serde(default = "default_format")]
     format: String,
+    /// `false` writes every configuration whole, and is audited.
+    #[serde(default = "redacted_unless_asked")]
+    redact: bool,
 }
 
 fn default_format() -> String {
     "json".into()
+}
+
+/// A configuration leaves a lab redacted unless the caller says `redact: false`.
+fn redacted_unless_asked() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -300,6 +331,9 @@ struct ConfigParams {
     node: String,
     #[serde(default = "running_kind")]
     kind: String,
+    /// `false` hands the configuration over whole, and is audited.
+    #[serde(default = "redacted_unless_asked")]
+    redact: bool,
 }
 
 fn running_kind() -> String {
@@ -311,6 +345,10 @@ struct ConfigSetParams {
     lab_id: String,
     node: String,
     startup: String,
+    /// `false` answers with the configuration and the refused lines whole,
+    /// and is audited.
+    #[serde(default = "redacted_unless_asked")]
+    redact: bool,
 }
 
 #[derive(Deserialize)]
@@ -429,6 +467,8 @@ struct StopResult {
 #[derive(Serialize)]
 struct ConfigResult {
     text: String,
+    /// The secrets in `text` are placeholders.
+    redacted: bool,
 }
 
 #[derive(Serialize)]
@@ -437,6 +477,8 @@ struct ConfigSetResult {
     text: String,
     accepted: usize,
     rejected: Vec<RejectedLine>,
+    /// The secrets in `text` and `rejected` are placeholders.
+    redacted: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -505,29 +547,79 @@ async fn create(app: &App, params: CreateParams) -> AppResult<LabView> {
 }
 
 async fn import(app: &App, params: ImportParams) -> AppResult<LabView> {
-    let mut spec = match params.spec {
-        SpecInput::Spec(spec) => *spec,
-        SpecInput::Text(text) => parse_spec(&text)?,
+    let (mut spec, sources) = match params.spec {
+        SpecInput::Spec(value) => read_file(serde_json::from_value(value.clone()), || {
+            serde_json::from_value(value)
+        })?,
+        SpecInput::Text(text) => parse_file(&text)?,
     };
+    redact::refuse_copied_file(&spec)?;
     if let Some(name) = params.name {
         spec.name = name;
     }
     spec.name = model::unique_name(app, &spec.name)?;
     Lab::from_spec(&spec).map_err(model::sim_error)?;
-    create_record(app, spec, "labs.import")
+    let mut record = LabRecord::new(spec);
+    // A profile this installation does not have would hide nothing.
+    let registry = nocturne_app::profiles::registry(app);
+    for profile in sources {
+        if registry.get(&profile).is_some() && !record.source_profiles.contains(&profile) {
+            record.source_profiles.push(profile);
+        }
+    }
+    insert_record(app, record, "labs.import")
 }
 
-fn parse_spec(text: &str) -> AppResult<LabSpec> {
+/// A lab file as text: JSON when it starts with `{`, YAML otherwise.
+fn parse_file(text: &str) -> AppResult<(LabSpec, Vec<String>)> {
     let text = text.trim();
     if text.is_empty() {
         return Err(AppError::invalid("the lab file is empty"));
     }
     if text.starts_with('{') {
-        return serde_json::from_str(text)
-            .map_err(|err| AppError::invalid(format!("this is not a lab file: {err}")));
+        read_file(serde_json::from_str(text), || serde_json::from_str(text))
+    } else {
+        read_file(serde_yaml_ng::from_str(text), || {
+            serde_yaml_ng::from_str(text)
+        })
     }
-    serde_yaml_ng::from_str(text)
-        .map_err(|err| AppError::invalid(format!("this is not a lab file: {err}")))
+}
+
+/// A lab file in `format`: the specification alone, or with the source
+/// profiles beside it when the lab has any.
+fn write_file(spec: &LabSpec, source_profiles: &[String], format: &str) -> AppResult<String> {
+    fn write<T: Serialize>(file: &T, format: &str) -> AppResult<String> {
+        match format {
+            "json" => Ok(serde_json::to_string_pretty(file)?),
+            "yaml" | "yml" => serde_yaml_ng::to_string(file)
+                .map_err(|err| AppError::internal(format!("the lab cannot be written: {err}"))),
+            other => Err(AppError::invalid(format!(
+                "`{other}` is not a lab file format; use `json` or `yaml`"
+            ))),
+        }
+    }
+    if source_profiles.is_empty() {
+        write(spec, format)
+    } else {
+        write(
+            &LabFile {
+                spec,
+                source_profiles,
+            },
+            format,
+        )
+    }
+}
+
+/// The lab in a file and the source profiles beside it, each read on its own
+/// so that a file without them is the specification it always was.
+fn read_file<E: std::fmt::Display>(
+    spec: Result<LabSpec, E>,
+    sources: impl FnOnce() -> Result<FileSources, E>,
+) -> AppResult<(LabSpec, Vec<String>)> {
+    let not_a_lab = |err: E| AppError::invalid(format!("this is not a lab file: {err}"));
+    let spec = spec.map_err(not_a_lab)?;
+    Ok((spec, sources().map_err(not_a_lab)?.source_profiles))
 }
 
 async fn update(app: &App, params: UpdateParams) -> AppResult<LabView> {
@@ -589,9 +681,12 @@ async fn delete(app: &App, id: &str) -> AppResult<Value> {
 }
 
 async fn duplicate(app: &App, params: DuplicateParams) -> AppResult<LabView> {
-    let (_, mut spec) = runtime::current_spec(app, &params.id)?;
+    let (original, mut spec) = runtime::current_spec(app, &params.id)?;
     spec.name = model::unique_name(app, &params.name)?;
-    create_record(app, spec, "labs.duplicate")
+    let mut record = LabRecord::new(spec);
+    // The copy holds the same configurations, so it hides them the same way.
+    record.source_profiles = original.source_profiles;
+    insert_record(app, record, "labs.duplicate")
 }
 
 async fn reset(app: &App, id: &str) -> AppResult<LabView> {
@@ -622,17 +717,49 @@ fn node_config(app: &App, params: &ConfigParams) -> AppResult<ConfigResult> {
         }
     };
     let node = params.node.clone();
-    read(app, &params.lab_id, move |sim| {
+    let text = read(app, &params.lab_id, move |sim| {
         let id = node_of(sim, &node)?;
         let text = if startup {
             sim.startup_config(id)
         } else {
             sim.running_config(id)
         };
-        Ok(ConfigResult {
-            text: text.map_err(model::sim_error)?,
-        })
+        text.map_err(model::sim_error)
+    })?;
+    let record = model::load(app, &params.lab_id)?;
+    let text = if params.redact {
+        Redaction::for_lab(app, &record.source_profiles).text(&text)
+    } else {
+        audit_whole(app, &record, &params.node, &params.kind);
+        text
+    };
+    Ok(ConfigResult {
+        text,
+        redacted: params.redact,
     })
+}
+
+/// Write down that a node's configuration left the lab whole: it can be a
+/// real device's (`labs.twin`), so this is what `config.get` records for a
+/// stored one, under this feature's name.
+fn audit_whole(app: &App, record: &LabRecord, node: &str, read: &str) {
+    let node = node.trim();
+    let device_id = devices::device_ids(app, &record.id)
+        .ok()
+        .and_then(|ids| {
+            ids.into_iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(node))
+        })
+        .map(|(_, id)| id);
+    app.audit(
+        redact::VIEW_UNREDACTED,
+        device_id.as_deref(),
+        format!(
+            "Viewed unredacted configuration of `{}`",
+            devices::device_name(record.name(), node)
+        ),
+        json!({"lab_id": record.id, "node": node, "read": read}),
+    );
 }
 
 /// Replace a node's startup configuration and reboot it.
@@ -641,36 +768,44 @@ fn node_config(app: &App, params: &ConfigParams) -> AppResult<ConfigResult> {
 /// an engineer would: erase NVRAM, reload the node, type the configuration in
 /// and save it. That also reports, line by line, what the device refused.
 fn set_node_config(app: &App, params: ConfigSetParams) -> AppResult<ConfigSetResult> {
-    let text = params.startup.clone();
+    let typed = config_lines(&params.startup);
+    redact::refuse_copied_config(&typed)?;
+    let lines = typed.clone();
     let node_name = params.node.clone();
-    let result = runtime::edit(app, &params.lab_id, move |sim| {
+    let (text, accepted, refused) = runtime::edit(app, &params.lab_id, move |sim| {
         let node = node_of(sim, &node_name)?;
-        let lines = config_lines(&text);
         sim.exec(node, "erase startup-config")
             .map_err(model::sim_error)?;
         sim.exec(node, "reload").map_err(model::sim_error)?;
         let outcome = sim.configure(node, &lines).map_err(model::sim_error)?;
         sim.exec(node, "write memory").map_err(model::sim_error)?;
-        let rejected: Vec<RejectedLine> = outcome
+        let refused: Vec<(String, String)> = outcome
             .lines
             .iter()
             .filter(|line| line.error)
-            .map(|line| RejectedLine {
-                line: line.line.clone(),
-                error: line.output.trim().to_string(),
-            })
+            .map(|line| (line.line.clone(), line.output.trim().to_string()))
             .collect();
-        Ok(ConfigSetResult {
-            text: sim.startup_config(node).map_err(model::sim_error)?,
-            accepted: outcome.lines.len() - rejected.len(),
-            rejected,
-        })
+        let text = sim.startup_config(node).map_err(model::sim_error)?;
+        Ok((text, outcome.lines.len() - refused.len(), refused))
     })?;
     if let Some(lab) = runtime::running(app, &params.lab_id)
         && let Ok(Some(node)) = lab.with(|sim| sim.node_by_name(&params.node))
     {
         lab.forget_baseline(node);
     }
+    let record = model::load(app, &params.lab_id)?;
+    let (text, rejected) = if params.redact {
+        let redaction = Redaction::for_lab(app, &record.source_profiles);
+        let rejected = redaction.refused(&typed.join("\n"), refused);
+        (redaction.text(&text), rejected)
+    } else {
+        audit_whole(app, &record, &params.node, "config_set");
+        let rejected = refused
+            .into_iter()
+            .map(|(line, error)| RejectedLine { line, error })
+            .collect();
+        (text, rejected)
+    };
     app.audit(
         "labs.node.config_set",
         None,
@@ -678,10 +813,15 @@ fn set_node_config(app: &App, params: ConfigSetParams) -> AppResult<ConfigSetRes
             "Replaced the startup configuration of lab node `{}`",
             params.node
         ),
-        json!({"lab_id": params.lab_id, "rejected": result.rejected.len()}),
+        json!({"lab_id": params.lab_id, "rejected": rejected.len()}),
     );
     runtime::publish_changed(app, &params.lab_id, "config");
-    Ok(result)
+    Ok(ConfigSetResult {
+        text,
+        accepted,
+        rejected,
+        redacted: params.redact,
+    })
 }
 
 /// Configuration text as the device would read it: stop at `end`, as a boot does.
@@ -966,18 +1106,23 @@ pub fn init(builder: &mut AppBuilder) {
         import(&app, params).await
     });
     router.add("labs.export", |app: App, params: ExportParams| async move {
-        let (_, spec) = runtime::current_spec(&app, &params.id)?;
-        let text = match params.format.as_str() {
-            "json" => serde_json::to_string_pretty(&spec)?,
-            "yaml" | "yml" => serde_yaml_ng::to_string(&spec)
-                .map_err(|err| AppError::internal(format!("the lab cannot be written: {err}")))?,
-            other => {
-                return Err(AppError::invalid(format!(
-                    "`{other}` is not a lab file format; use `json` or `yaml`"
-                )));
-            }
-        };
-        Ok(json!({ "text": text }))
+        let (record, mut spec) = runtime::current_spec(&app, &params.id)?;
+        if params.redact {
+            Redaction::for_lab(&app, &record.source_profiles).spec(&mut spec);
+        }
+        let text = write_file(&spec, &record.source_profiles, &params.format)?;
+        if !params.redact {
+            app.audit(
+                redact::VIEW_UNREDACTED,
+                None,
+                format!(
+                    "Exported lab `{}` with its configurations unredacted",
+                    record.name()
+                ),
+                json!({"lab_id": record.id, "format": params.format}),
+            );
+        }
+        Ok(json!({ "text": text, "redacted": params.redact }))
     });
 
     router.add("labs.start", |app: App, params: IdParams| async move {

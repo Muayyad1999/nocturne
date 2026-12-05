@@ -573,10 +573,14 @@ async fn a_flow_s_marking_travels_through_the_api_and_the_lab_document() {
     );
 
     // The marking is part of the lab document, in JSON and in YAML, and an
-    // import brings it back.
+    // import brings it back. Exported whole: the campus has a user's secret
+    // and a community, and a file with their placeholders is not imported.
     for format in ["json", "yaml"] {
         let exported = app
-            .rpc("labs.export", json!({"id": id, "format": format}))
+            .rpc(
+                "labs.export",
+                json!({"id": id, "format": format, "redact": false}),
+            )
             .await
             .unwrap();
         let text = exported["text"].as_str().unwrap();
