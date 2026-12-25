@@ -356,7 +356,7 @@ function LinksTable({
     {
       id: 'link',
       header: 'Link',
-      width: 200,
+      width: 210,
       required: true,
       sortValue: (row) => row.name,
       cell: (row) => (
@@ -369,7 +369,7 @@ function LinksTable({
               {row.lab && <LabPill />}
             </>
           }
-          second={<Standing row={row} markUnverified={markUnverified} />}
+          second={<Standing row={row} />}
         />
       ),
     },
@@ -390,19 +390,10 @@ function LinksTable({
     {
       id: 'channel',
       header: 'Channel',
-      width: 100,
+      width: 90,
       sortValue: (row) =>
         row.channel ? row.channel.control_mhz + row.channel.offset_mhz : (row.frequency_mhz ?? null),
-      cell: (row) =>
-        row.channel ? (
-          <span title={`${channelInFull(row.channel)}: the centre and the width, in MHz`}>
-            {channelText(row.channel)}
-          </span>
-        ) : row.frequency_mhz != null ? (
-          <Two first={megahertz(row.frequency_mhz)} second={<span title="Only the frequency was read.">width not read</span>} />
-        ) : (
-          <NotRead />
-        ),
+      cell: (row) => <Air row={row} unchecked={markUnverified && row.unverified} />,
     },
     {
       id: 'signal',
@@ -509,16 +500,36 @@ function End({ role, end }: { role: string; end: EndBrief }) {
 }
 
 /** What Nocturne can do with the link, and what it knows it from. */
-function Standing({ row, markUnverified }: { row: LinkSummary; markUnverified: boolean }) {
+function Standing({ row }: { row: LinkSummary }) {
   const { short, detail } = CONTROL[row.control];
-  const unchecked = markUnverified && row.unverified;
   return (
-    <span
-      className={styles.cut}
-      title={[detail, row.one_sided ? ONE_SIDED : null, unchecked ? UNVERIFIED : null].filter(Boolean).join(' ')}
-    >
-      {[short, row.one_sided ? 'one end seen' : null, unchecked ? 'unchecked' : null].filter(Boolean).join(' · ')}
+    <span className={styles.cut} title={row.one_sided ? `${detail} ${ONE_SIDED}` : detail}>
+      {row.one_sided ? `${short} · one end seen` : short}
     </span>
+  );
+}
+
+/** The channel, with what is to be known of it and of the figures beside it. */
+function Air({ row: { channel, frequency_mhz }, unchecked }: { row: LinkSummary; unchecked: boolean }) {
+  if (!channel && frequency_mhz == null) return <NotRead />;
+  const marks = [unchecked ? 'unchecked' : null, channel ? null : 'width not read'].filter(Boolean).join(', ');
+  const full = [
+    channel ? `${channelInFull(channel)}: the centre and the width, in MHz.` : 'Only the frequency was read.',
+    unchecked ? UNVERIFIED : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const read = <span title={full}>{channel ? channelText(channel) : megahertz(frequency_mhz)}</span>;
+  if (!marks) return read;
+  return (
+    <Two
+      first={read}
+      second={
+        <span className={styles.cut} title={full}>
+          {marks}
+        </span>
+      }
+    />
   );
 }
 

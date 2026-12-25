@@ -606,10 +606,14 @@ export function smallWorld(): StoredLink[] {
           ...evaluation('rl-depot').basis,
           ends: { master: 'observed', slave: 'observed' },
           one_sided: false,
+          surveys: [
+            { end: 'master', survey_id: 'sv-3', at: NOW - 22 * HOUR, hours: 'busy', measures: 'networks', coverage_known: true, unverified: false },
+          ],
           assumed: [],
           unverified: [],
         },
       }),
+      surveys: [survey('sv-3', 'rl-depot', { device_id: 'd-hq', removed: ['48:8f:5a:00:00:08'], unverified: false })],
       moves: [{ at: NOW - 6 * DAY, from: channel(5180), to: channel(5745), by: 'person', change_id: 'ch-61', predicted_gain: 0.31, realised_gain: 0.29, outcome: 'held up over 48 hours', to_mhz: 5745 }],
     }),
     link({
@@ -842,8 +846,9 @@ export class RadioWorld {
         return this.surveys(params);
       case 'radio.history': {
         const { moves } = this.find(params['link_id']);
-        const limit = Number(params['limit'] ?? 50);
-        return { rows: moves.slice(0, limit), next_cursor: moves.length > limit ? String(limit) : null } satisfies RadioPage<Move>;
+        const from = Number(params['cursor'] ?? 0);
+        const until = from + Number(params['limit'] ?? 50);
+        return { rows: moves.slice(from, until), next_cursor: until < moves.length ? String(until) : null } satisfies RadioPage<Move>;
       }
       case 'radio.evaluate': {
         const { detail } = this.find(params['link_id']);

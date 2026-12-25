@@ -8,6 +8,28 @@
   min-height: 0;
 }
 
+/* The tabs answer to the width they are given, not the window's: the
+   assistant's dock takes some of it away. */
+.bar {
+  container: monitoringbar / inline-size;
+}
+
+/* Eight tabs are wider than this, and the row scrolls so that the last of
+   them can be reached. What scrolling would cut off stays inside: the pixel
+   is for the open tab's underline, which sits on the hairline. */
+@container monitoringbar (max-width: 720px) {
+  .tabs {
+    max-width: 100%;
+    padding-bottom: 1px;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  .tabs :focus-visible {
+    outline-offset: -2px;
+  }
+}
+
 .tabCount {
   display: inline-flex;
   align-items: center;

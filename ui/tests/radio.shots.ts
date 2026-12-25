@@ -171,6 +171,13 @@ test('empty, failing and very full', async ({ page }) => {
       slave: { name: 'OLD-MILL-ROOFTOP-RECEIVER-BEHIND-THE-CHIMNEY', device_id: 'd-tower-b', mac: '48:8f:5a:00:00:02' },
     }),
   );
+  world.devices = world.devices.map((entry) =>
+    entry.id === 'd-tower-a'
+      ? { ...entry, name: 'WATER-TOWER-NORTH-RIDGE-SECTOR-3-BACKHAUL-PRIMARY' }
+      : entry.id === 'd-tower-b'
+        ? { ...entry, name: 'OLD-MILL-ROOFTOP-RECEIVER-BEHIND-THE-CHIMNEY' }
+        : entry,
+  );
   await list('thousand');
   await openApp(page, '/monitoring/radio?link=rl-long', { backend, theme: 'dark' });
   await linkPage(page);

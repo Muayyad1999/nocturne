@@ -383,8 +383,10 @@ export function TimeSeriesChart({
               stroke: color,
               width: 2,
               cap: 'round' as const,
-              // A lone series gets a faint wash; several would only muddy each other.
-              fill: single ? withAlpha(color, 0.1) : undefined,
+              // A lone series gets a faint wash; several would only muddy each
+              // other, and on an axis that leaves zero out its height would
+              // stand for nothing.
+              fill: single && (min ?? 0) <= 0 && (max ?? 0) >= 0 ? withAlpha(color, 0.1) : undefined,
               points: { size: 8, width: 2, stroke: surface, fill: color },
             };
           }),

@@ -12,6 +12,7 @@
  */
 
 import { Activity, Bell, ChartLine, Network, RadioTower, SlidersHorizontal, Waves } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { destination } from '@/app/destinations';
 import { usePageHeader } from '@/app/Header';
@@ -160,6 +161,13 @@ function Monitoring() {
       deviceId || linkId ? [{ label: areaLabel, to: `${areaPath}/${current}` }] : undefined,
   });
 
+  // On a narrow window the tabs scroll, and the one that is open has to be
+  // seen: again on the way back from a device or a link, when they are new.
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bar.current?.querySelector('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [current, deviceId, linkId]);
+
   if (deviceId) {
     return (
       <DeviceView
@@ -206,8 +214,9 @@ function Monitoring() {
     <Page>
       <StatusStrip status={status} devices={devices} summary={summary} />
 
-      <Toolbar>
+      <Toolbar ref={bar} className={styles.bar}>
         <Tabs
+          className={styles.tabs}
           id="monitoring"
           aria-label="Monitoring"
           tabs={tabs}
