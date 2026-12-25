@@ -381,6 +381,19 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.approvals).toEqual([second.question]);
   });
 
+  it('asks nothing for a turn that has ended, though the end of its call never arrived', () => {
+    const stream = new ChatStream();
+    stream.attach(view([stored(TURN, 'user', 'read it')], 0, TURN));
+    stream.receive(event(1, { type: 'text', delta: 'Let me look.' }));
+    stream.receive(event(2, ask('c1').event));
+    expect(stream.snapshot().live?.approvals).toHaveLength(1);
+
+    // Stopped by somebody. Until the read that this asks for is answered, a
+    // click on the question would come back as a failure.
+    stream.receive(event(4, { type: 'done', stop: 'cancelled' }));
+    expect(stream.snapshot()).toMatchObject({ gap: true, live: { running: false, approvals: [] } });
+  });
+
   it('shows a turn that a read numbered but did not hold, and ends it, until the read that holds it', () => {
     // `ai.chats.get` reads the messages and then the number: a turn that ends
     // in between is answered with a `seq` that covers all of it and no

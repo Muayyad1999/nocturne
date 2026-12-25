@@ -447,6 +447,14 @@ class World {
     }
     this.asking = asking;
 
+    // Nor does one stay whose end has arrived: a click on it would fail.
+    for (const { call_id } of asking) {
+      const over = this.arrived.some(({ turn_id, event }) =>
+        event.type === 'done' ? turn_id === live?.turn_id : event.type === 'tool_end' && event.call_id === call_id,
+      );
+      expect(over, 'a question stayed on the screen after its end').toBe(false);
+    }
+
     // What has arrived of the turn that spoke last is on the screen as soon
     // as the chat has been read at all, and until the history has its answer.
     const speaking = this.arrived.at(-1)?.turn_id;
