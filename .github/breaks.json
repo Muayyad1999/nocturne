@@ -1,0 +1,114 @@
+[
+ {
+  "name": "a history that was deleted is not told from one that never was",
+  "file": "crates/nocturne-config/src/coverage.rs",
+  "old": "            deleted: last_number.is_some() || captured.is_some(),",
+  "new": "            deleted: last_number.is_some() && captured.is_none() && false,",
+  "test": "cargo test -p nocturne-config --test versions -- what_was_deleted_is_not_called_never_captured"
+ },
+ {
+  "name": "a history deleted before versions had numbers counts as never captured",
+  "file": "crates/nocturne-config/src/coverage.rs",
+  "old": "            deleted: last_number.is_some() || captured.is_some(),",
+  "new": "            deleted: last_number.is_some() || (captured.is_some() && false),",
+  "test": "cargo test -p nocturne-config --test versions -- what_was_deleted_is_not_called_never_captured"
+ },
+ {
+  "name": "why the last backup brought no startup configuration is kept back",
+  "file": "crates/nocturne-config/src/coverage.rs",
+  "old": "            note: note.clone(),\n        };\n        (absent.deleted",
+  "new": "            note: note.clone().filter(|_| false),\n        };\n        (absent.deleted",
+  "test": "cargo test -p nocturne-config --test versions -- what_was_deleted_is_not_called_never_captured"
+ },
+ {
+  "name": "a history that has versions is called absent as well",
+  "file": "crates/nocturne-config/src/coverage.rs",
+  "old": "            .filter(|(_, versions)| *versions == 0)\n",
+  "new": "            .filter(|(_, versions)| *versions < 9)\n",
+  "test": "cargo test -p nocturne-config --test versions -- what_was_deleted_is_not_called_never_captured"
+ },
+ {
+  "name": "a deleted history is said never to have been captured",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "        deleted\n          ? `No ${kind} configuration${from} is stored any more`",
+  "new": "        deleted && kind === 'startup'\n          ? `No ${kind} configuration${from} is stored any more`",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "a version that could not be asked for is said to have been deleted",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "    failed: listed === undefined && asked.isError ? asked : undefined,",
+  "new": "    failed: listed !== undefined && asked.isError ? asked : undefined,",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "nobody has looked, says the screen, although the engine has said why",
+  "file": "ui/src/pages/config/vocab.ts",
+  "old": "  if (known.length === 0 && row.last_attempt_at === undefined) known.push('Nobody has looked yet.');",
+  "new": "  if (!absent?.deleted) known.push('Nobody has looked yet.');",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/vocab.test.ts"
+ },
+ {
+  "name": "the note of the last backup is not repeated",
+  "file": "ui/src/pages/config/vocab.ts",
+  "old": "  if (absent?.note) known.push(",
+  "new": "  if (absent?.note && absent.deleted) known.push(",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "a device whose versions were deleted is in the state of one that was never captured",
+  "file": "ui/src/pages/config/vocab.ts",
+  "old": "  return row.absent?.running?.deleted || row.absent?.startup?.deleted ? 'deleted' : 'never';",
+  "new": "  return row.absent?.running?.deleted && row.absent?.startup?.deleted ? 'deleted' : 'never';",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/vocab.test.ts"
+ },
+ {
+  "name": "the picker speaks about the other history",
+  "file": "ui/src/pages/config/DevicePicker.tsx",
+  "old": "  if (row.absent?.[kind]?.deleted) return 'deleted';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "the other device is said never to have been looked at",
+  "file": "ui/src/pages/config/Compare.tsx",
+  "old": "          description={whyNothing(otherRow, kind).join(' ')}",
+  "new": "          description={otherRow?.last_error ?? 'Nobody has looked yet.'}",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/Compare.test.tsx"
+ },
+ {
+  "name": "matches beyond the first five thousand are passed over in silence",
+  "file": "ui/src/pages/config/find.ts",
+  "old": "        if (ranges.length === MAX_MATCHES) return { ranges, cut: true };",
+  "new": "        if (ranges.length === MAX_MATCHES) return { ranges };",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/find.test.ts"
+ },
+ {
+  "name": "the count of a search that was cut looks complete",
+  "file": "ui/src/pages/config/WholeText.tsx",
+  "old": "${found.cut ? 'the first ' : ''}",
+  "new": "${found.cut === null ? 'the first ' : ''}",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/WholeText.test.tsx"
+ },
+ {
+  "name": "the newest of the other history is said to stay",
+  "file": "ui/src/pages/config/DeleteVersions.tsx",
+  "old": "              kind={only || !both ? kind : null}",
+  "new": "              kind={kind}",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/DeleteVersions.test.tsx"
+ },
+ {
+  "name": "a search in nothing says that no device has the line",
+  "file": "ui/src/pages/config/NetworkSearch.tsx",
+  "old": "      ) : search.data?.devices_searched === 0 ? (",
+  "new": "      ) : search.data?.devices_searched === -1 ? (",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/NetworkSearch.test.tsx"
+ },
+ {
+  "name": "a search in nothing says that every device has the line",
+  "file": "ui/src/pages/config/NetworkSearch.tsx",
+  "old": "  if (devices_searched === 0) return",
+  "new": "  if (devices_searched === -1) return",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/NetworkSearch.test.tsx"
+ }
+]
