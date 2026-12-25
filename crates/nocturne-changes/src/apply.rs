@@ -12,7 +12,9 @@
 //! configuration is only ever saved to startup after a verified apply, never
 //! while a guard is armed. When the rollback cannot put the device back, the
 //! guard is what will: it stays armed, nothing is saved, and the result says
-//! when the device reloads and what not to do until then.
+//! when the device reloads and what not to do until then. A guard that cannot
+//! be cancelled is said the same way, whatever became of the change: a device
+//! that is going to reload is never recorded as one that is done.
 
 use std::time::Duration;
 
@@ -91,13 +93,14 @@ pub async fn run(app: App, ctx: JobCtx, change_id: String) -> AppResult<Value> {
             let app = app.clone();
             let ctx = ctx.clone();
             let change_id = change_id.clone();
+            let title = change.title.clone();
             let options = options.clone();
             let settings = settings.clone();
             in_flight.push(async move {
                 let result = apply_device(
                     &app,
                     &ctx,
-                    &change_id,
+                    (&change_id, &title),
                     &device_id,
                     &plan,
                     exact.as_deref(),
@@ -362,7 +365,7 @@ fn session_lost(err: &DriverError) -> bool {
 async fn apply_device(
     app: &App,
     ctx: &JobCtx,
-    change_id: &str,
+    (change_id, title): (&str, &str),
     device_id: &str,
     plan: &Plan,
     exact: Option<&str>,
@@ -526,6 +529,16 @@ async fn apply_device(
     if let Some(guard) = &plan.guard {
         match arm(&mut cli, guard).await {
             Ok((detail, how)) => {
+                db::guard_armed(
+                    app,
+                    device_id,
+                    &db::ArmedGuard {
+                        change_id: change_id.to_string(),
+                        title: title.to_string(),
+                        guard: guard.clone(),
+                        armed_at: how.at,
+                    },
+                );
                 armed = Some(how);
                 run.step("arm guard", true, detail);
             }
@@ -543,6 +556,15 @@ async fn apply_device(
             }
         }
     }
+
+    let undo = Undo {
+        app,
+        plan,
+        before: &before,
+        settings,
+        syntax,
+        armed: armed.as_ref(),
+    };
 
     // 6. Send.
     let sent = cli.session().configure(&plan.commands).await;
@@ -580,19 +602,7 @@ async fn apply_device(
         }
         Err(err) if session_lost(&err) => {
             run.step("apply", false, err.to_string());
-            return lost(
-                run,
-                cli,
-                app,
-                &device.name,
-                plan,
-                &before,
-                settings,
-                syntax,
-                armed.as_ref(),
-                err,
-            )
-            .await;
+            return lost(run, cli, &undo, Loss::of_the_change(err)).await;
         }
         Err(err) => {
             run.step("apply", false, err.to_string());
@@ -646,19 +656,7 @@ async fn apply_device(
             }
             Err(err) if session_lost(&err) => {
                 run.step("verify", false, err.to_string());
-                return lost(
-                    run,
-                    cli,
-                    app,
-                    &device.name,
-                    plan,
-                    &before,
-                    settings,
-                    syntax,
-                    armed.as_ref(),
-                    err,
-                )
-                .await;
+                return lost(run, cli, &undo, Loss::of_the_change(err)).await;
             }
             Err(err) => {
                 run.step("verify", false, err.to_string());
@@ -669,42 +667,62 @@ async fn apply_device(
 
     // 8. Anything wrong: undo it.
     if let Some(message) = failure {
-        let restored = roll_back(&mut run, &mut cli, plan, &before, syntax).await;
-        match after_rollback(&mut run, &mut cli, plan, armed.as_ref(), restored).await {
-            None => run.fail(TargetState::RolledBack, message),
-            Some(words) => run.fail(
-                TargetState::RollbackFailed,
-                format!("{}. {words}", message.trim_end_matches('.')),
-            ),
-        }
-        finish(&mut run, cli, settings).await;
-        return run.result;
+        return match roll_back(&mut run, &mut cli, &undo, true).await {
+            Ok(()) => conclude(run, cli, &undo, message, Ok(())).await,
+            Err(Unfinished::Left(left)) => conclude(run, cli, &undo, message, Err(left)).await,
+            Err(Unfinished::Lost(err)) => {
+                lost(run, cli, &undo, Loss::of_the_rollback(err, message)).await
+            }
+        };
     }
 
     // 9. Disarm, then save — never the other way round.
-    let disarmed = if armed.is_some() {
-        disarm(&mut run, &mut cli, plan).await
-    } else {
-        true
-    };
-    if options.save {
-        if !disarmed {
-            run.step(
-                "save",
-                false,
-                "not saved: the dead-man switch is still armed, and saving now would make the change survive the reload it will cause",
-            );
-        } else {
-            match cli.session().save().await {
-                Ok(outputs) => {
-                    let error = outputs.iter().find_map(|output| output.error.clone());
-                    match error {
-                        None => run.step("save", true, "written to the startup configuration"),
-                        Some(error) => run.step("save", false, error),
-                    }
-                }
-                Err(err) => run.step("save", false, err.to_string()),
+    if let Some((armed, guard)) = undo.guarded() {
+        match disarm(&mut run, &mut cli, guard).await {
+            Ok(()) => {}
+            // Until the switch is off the change has not proved that it leaves
+            // the way in open, and it may be what cut the session.
+            Err(StillArmed::Lost(err)) => {
+                return lost(run, cli, &undo, Loss::of_the_switch(err, guard)).await;
             }
+            // The reload will take the change away again, so it is not
+            // recorded as applied: what is true is that the switch will fire.
+            Err(StillArmed::Refused(why)) => {
+                if options.save {
+                    run.step(
+                        "save",
+                        false,
+                        "not saved: the dead-man switch is still armed, and saving now would make the change survive the reload it will cause",
+                    );
+                }
+                let fires = fires(&device.name, guard, armed);
+                run.step("guard", true, format!("left armed: it {fires}"));
+                let save = quoted(&cli.platform.profile.config.save)
+                    .map(|save| format!(" ({save})"))
+                    .unwrap_or_default();
+                run.fail(
+                    TargetState::GuardFired,
+                    format!(
+                        "The change is in and passed its checks, but its {name} could not be cancelled ({why}) and is still armed: it {fires}. Nothing has been saved, so that takes the change away again. To keep the change, cancel the {name} by hand ({}) and then save the configuration{save}.",
+                        cancelling(guard),
+                        name = guard.name,
+                    ),
+                );
+                finish(&mut run, cli, settings).await;
+                return run.result;
+            }
+        }
+    }
+    if options.save {
+        match cli.session().save().await {
+            Ok(outputs) => {
+                let error = outputs.iter().find_map(|output| output.error.clone());
+                match error {
+                    None => run.step("save", true, "written to the startup configuration"),
+                    Some(error) => run.step("save", false, error),
+                }
+            }
+            Err(err) => run.step("save", false, err.to_string()),
         }
     }
     match run.result.after_version_id {
@@ -849,7 +867,7 @@ fn quoted(lines: &[String]) -> Option<String> {
 /// A sentence a device type wrote (`config.guard.effect`), made into a
 /// clause that goes on after a comma: no full stop, and no capital unless
 /// the word is a name.
-fn clause(sentence: &str) -> String {
+pub(crate) fn clause(sentence: &str) -> String {
     let text = sentence.trim().trim_end_matches('.');
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
@@ -862,7 +880,7 @@ fn clause(sentence: &str) -> String {
 
 /// `2026-12-04 14:05:12 UTC`: a time by Nocturne's clock, in the one zone
 /// everybody who reads the record can turn into their own.
-fn utc(ms: i64) -> String {
+pub(crate) fn utc(ms: i64) -> String {
     let seconds = ms.div_euclid(1000);
     let (days, of_day) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     // The civil date of a day count (Howard Hinnant, `civil_from_days`).
@@ -887,116 +905,235 @@ fn utc(ms: i64) -> String {
     )
 }
 
-/// What becomes of the dead-man switch once a rollback has been tried, and
-/// what a person is told: `None` when the device is back as it was (the
-/// switch, if armed, is cancelled), else the words for the result.
-///
-/// A device the rollback could not put back keeps its switch: the reload
-/// into the saved configuration is the one way back that is left, so it is
-/// neither cancelled nor overtaken by a save. The words say what is left,
-/// when the device reloads, and that the reload is to be cancelled only once
-/// a person has put the configuration right.
-async fn after_rollback(
-    run: &mut Run<'_>,
-    cli: &mut Cli,
-    plan: &Plan,
-    armed: Option<&Armed>,
-    restored: Result<(), String>,
-) -> Option<String> {
-    let left = match restored {
-        Ok(()) => {
-            if armed.is_some() {
-                disarm(run, cli, plan).await;
-            }
-            return None;
-        }
-        Err(left) => left,
-    };
-    let (Some(armed), Some(guard)) = (armed, plan.guard.as_ref()) else {
-        return Some(format!(
-            "The rollback failed: {left}. No dead-man switch was armed and nothing has been saved: `{}` stays like this until somebody puts it right.",
-            run.device_name
-        ));
-    };
-    let words = left_armed(&run.device_name, guard, armed);
-    run.step("guard", true, format!("left armed: it {words}"));
-    Some(format!(
-        "The rollback failed: {left}. Its {} is left armed and {words}",
-        guard.name
-    ))
-}
-
-/// When a dead-man switch left armed fires, what it does, and what to do
-/// until then — a clause that follows its name.
-fn left_armed(device: &str, guard: &GuardPlan, armed: &Armed) -> String {
-    let fires = armed
-        .at
-        .saturating_add(i64::from(guard.minutes).saturating_mul(60_000));
+/// When a dead-man switch that is still armed fires and what that does: a
+/// clause that follows its name.
+fn fires(device: &str, guard: &GuardPlan, armed: &Armed) -> String {
     let own_clock = quoted(&armed.said)
         .map(|said| format!(" (by its own clock, `{device}` answered: {said})"))
         .unwrap_or_default();
-    let cancel = guard
-        .disarm
-        .iter()
-        .map(|command| format!("`{command}`"))
-        .collect::<Vec<_>>()
-        .join(", then ");
     format!(
-        "fires at about {} by Nocturne's clock, {} minutes after it was armed{own_clock}: {}. Nothing has been saved. Cancel it ({cancel}) only once the configuration has been put right by hand: until then it is the way back.",
-        utc(fires),
+        "fires at about {} by Nocturne's clock, {} minutes after it was armed{own_clock}: {}",
+        utc(guard.fires_at(armed.at)),
         guard.minutes,
         clause(&guard.effect)
     )
 }
 
-/// Cancel the dead-man switch. Returns whether it is really disarmed.
-async fn disarm(run: &mut Run<'_>, cli: &mut Cli, plan: &Plan) -> bool {
-    let Some(guard) = &plan.guard else {
-        return true;
-    };
-    for command in &guard.disarm {
-        match cli.session().exec(command).await {
-            Ok(output) => {
-                if let Some(error) = output.error {
-                    run.step(
-                        "disarm guard",
-                        false,
-                        format!("`{command}`: {error} — {} is still armed", guard.name),
-                    );
-                    return false;
-                }
-            }
-            Err(err) => {
-                run.step(
-                    "disarm guard",
-                    false,
-                    format!("{err} — {} is still armed", guard.name),
-                );
-                return false;
-            }
-        }
-    }
-    run.step("disarm guard", true, format!("{} cancelled", guard.name));
-    true
+/// What is said of a switch that was armed for a change Nocturne did not live
+/// to finish.
+pub(crate) fn left_behind(device: &str, armed: &db::ArmedGuard) -> String {
+    let (guard, at) = (&armed.guard, armed.fires_at());
+    format!(
+        "The {} of `{device}` was armed before the change was sent, and nothing has cancelled it since: it {} at about {} by Nocturne's clock ({}). Cancel it ({}) only if the device is to stay as it is now.",
+        guard.name,
+        if at > now_ms() { "fires" } else { "fired" },
+        utc(at),
+        clause(&guard.effect),
+        cancelling(guard)
+    )
 }
 
-/// Send the rollback and check that the device really is back where it was.
-/// When it is not, what is left: the difference that remains, or why it
-/// cannot be told.
+/// The commands that cancel a dead-man switch, quoted.
+pub(crate) fn cancelling(guard: &GuardPlan) -> String {
+    guard
+        .disarm
+        .iter()
+        .map(|command| format!("`{command}`"))
+        .collect::<Vec<_>>()
+        .join(", then ")
+}
+
+/// Why a dead-man switch is still armed after it was to be cancelled.
+enum StillArmed {
+    /// The device refused the command, and said why.
+    Refused(String),
+    /// The session was lost: whether the command arrived is not known.
+    Lost(DriverError),
+}
+
+/// Cancel the dead-man switch.
+async fn disarm(run: &mut Run<'_>, cli: &mut Cli, guard: &GuardPlan) -> Result<(), StillArmed> {
+    for command in &guard.disarm {
+        let still = match cli.session().exec(command).await {
+            Ok(output) => match output.error {
+                None => continue,
+                Some(error) => StillArmed::Refused(format!("`{command}`: {error}")),
+            },
+            Err(err) if session_lost(&err) => StillArmed::Lost(err),
+            Err(err) => StillArmed::Refused(err.to_string()),
+        };
+        let why = match &still {
+            StillArmed::Refused(why) => why.clone(),
+            StillArmed::Lost(err) => err.to_string(),
+        };
+        run.step(
+            "disarm guard",
+            false,
+            format!("{why} — {} is still armed", guard.name),
+        );
+        return Err(still);
+    }
+    db::guard_cancelled(run.app, &run.device_id);
+    run.step("disarm guard", true, format!("{} cancelled", guard.name));
+    Ok(())
+}
+
+/// Everything undoing a change on one device needs to know about it.
+struct Undo<'a> {
+    app: &'a App,
+    plan: &'a Plan,
+    /// The running configuration from before the change.
+    before: &'a str,
+    settings: &'a Settings,
+    syntax: Syntax,
+    armed: Option<&'a Armed>,
+}
+
+impl Undo<'_> {
+    /// The dead-man switch, if one was armed for this change.
+    fn guarded(&self) -> Option<(&Armed, &GuardPlan)> {
+        Some((self.armed?, self.plan.guard.as_ref()?))
+    }
+}
+
+/// Write down how undoing the change ended (`said` is why it had to be), and
+/// see to the dead-man switch.
+///
+/// A device that is back as it was has its switch cancelled before anything
+/// else. One the rollback could not put back keeps it: the reload into the
+/// saved configuration is the one way back that is left, so it is neither
+/// cancelled nor overtaken by a save. Either way, while a switch is armed the
+/// words say when the device reloads, and what a person has to do about it.
+async fn conclude(
+    mut run: Run<'_>,
+    cli: Cli,
+    undo: &Undo<'_>,
+    said: String,
+    restored: Result<(), String>,
+) -> TargetResult {
+    let device = run.device_name.clone();
+    let so_far = said.trim_end_matches('.').to_string();
+    let left = match restored {
+        Ok(()) => {
+            let (cli, cancelled) = cancel(&mut run, cli, undo).await;
+            let error = match (cancelled, undo.guarded()) {
+                (Err(why), Some((armed, guard))) => {
+                    let fires = fires(&device, guard, armed);
+                    run.step("guard", true, format!("left armed: it {fires}"));
+                    format!(
+                        "{so_far}. `{device}` is back as it was before the change, but its {} could not be cancelled ({why}) and is still armed: it {fires}. Nothing is left for it to undo: cancel it by hand ({}) before then, or the device reloads all the same.",
+                        guard.name,
+                        cancelling(guard)
+                    )
+                }
+                _ => said,
+            };
+            run.fail(TargetState::RolledBack, error);
+            if let Some(cli) = cli {
+                finish(&mut run, cli, undo.settings).await;
+            }
+            return run.result;
+        }
+        Err(left) => left,
+    };
+    let words = match undo.guarded() {
+        Some((armed, guard)) => {
+            let words = format!(
+                "{}. Nothing has been saved. Cancel it ({}) only once the configuration has been put right by hand: until then it is the way back.",
+                fires(&device, guard, armed),
+                cancelling(guard)
+            );
+            run.step("guard", true, format!("left armed: it {words}"));
+            format!("Its {} is left armed and {words}", guard.name)
+        }
+        None => format!(
+            "No dead-man switch was armed and nothing has been saved: `{device}` stays like this until somebody puts it right."
+        ),
+    };
+    run.fail(
+        TargetState::RollbackFailed,
+        format!("{so_far}. The rollback failed: {left}. {words}"),
+    );
+    finish(&mut run, cli, undo.settings).await;
+    run.result
+}
+
+/// Cancel the dead-man switch of a device that is back as it was, reaching
+/// the device again when the session is lost on the way: a switch forgotten
+/// there reloads a device that has nothing wrong with it. Gives back the
+/// session, if there still is one, and why the switch is still armed.
+async fn cancel(
+    run: &mut Run<'_>,
+    mut cli: Cli,
+    undo: &Undo<'_>,
+) -> (Option<Cli>, Result<(), String>) {
+    let Some((_, guard)) = undo.guarded() else {
+        return (Some(cli), Ok(()));
+    };
+    let lost = match disarm(run, &mut cli, guard).await {
+        Ok(()) => return (Some(cli), Ok(())),
+        Err(StillArmed::Refused(why)) => return (Some(cli), Err(why)),
+        Err(StillArmed::Lost(err)) => err,
+    };
+    let Some(mut cli) = reconnect(run, cli, undo).await else {
+        return (
+            None,
+            Err(format!(
+                "the session was lost, {lost}, and the device could not be reached again"
+            )),
+        );
+    };
+    let cancelled = match disarm(run, &mut cli, guard).await {
+        Ok(()) => Ok(()),
+        Err(StillArmed::Refused(why)) => Err(why),
+        Err(StillArmed::Lost(err)) => Err(err.to_string()),
+    };
+    (Some(cli), cancelled)
+}
+
+/// Why a rollback did not put the device back.
+enum Unfinished {
+    /// What is left: the difference that remains, or why it cannot be told.
+    Left(String),
+    /// The session was lost before it was done.
+    Lost(DriverError),
+}
+
+/// Undo the change and check that the device really is back where it was.
+///
+/// The plan's own rollback goes first where the change may be whole on the
+/// device (`from_the_plan`). It is not sent again to a device it was sent to
+/// already: what is left there is worked out from what the device holds, as
+/// it is after the plan's rollback when that was not enough.
 async fn roll_back(
     run: &mut Run<'_>,
     cli: &mut Cli,
-    plan: &Plan,
-    before: &str,
-    syntax: Syntax,
-) -> Result<(), String> {
+    undo: &Undo<'_>,
+    from_the_plan: bool,
+) -> Result<(), Unfinished> {
+    let Undo {
+        plan,
+        before,
+        syntax,
+        ..
+    } = *undo;
     let device = run.device_name.clone();
-    let unknown = |err: &dyn std::fmt::Display| {
-        format!(
-            "what `{device}` holds now is not known: the session failed while it was being put back ({err})"
-        )
+    let failed = |err: DriverError, doing: &str| {
+        if session_lost(&err) {
+            Unfinished::Lost(err)
+        } else {
+            Unfinished::Left(format!(
+                "what `{device}` holds now is not known: {doing} ({err})"
+            ))
+        }
     };
-    if plan.rollback.is_empty() {
+    if !from_the_plan {
+        run.step(
+            "rollback",
+            true,
+            "working out what is left to undo from what the device holds now",
+        );
+    } else if plan.rollback.is_empty() {
         // Nothing was derived at planning time; derive it from where we are now.
         run.step(
             "rollback",
@@ -1020,7 +1157,10 @@ async fn roll_back(
             }
             Err(err) => {
                 run.step("rollback", false, err.to_string());
-                return Err(unknown(&err));
+                return Err(failed(
+                    err,
+                    "the session failed while it was being put back",
+                ));
             }
         }
     }
@@ -1035,9 +1175,7 @@ async fn roll_back(
                     false,
                     format!("the configuration could not be read back: {err}"),
                 );
-                return Err(format!(
-                    "what `{device}` holds now is not known: its configuration could not be read back ({err})"
-                ));
+                return Err(failed(err, "its configuration could not be read back"));
             }
         };
         run.hide.learn(&now);
@@ -1057,9 +1195,9 @@ async fn roll_back(
                 false,
                 format!("the device is still not what it was before the change — {remaining}"),
             );
-            return Err(format!(
+            return Err(Unfinished::Left(format!(
                 "`{device}` is still not what it was before the change — {remaining}"
-            ));
+            )));
         }
         // Second try: ask the engine for the difference from here.
         let second = hier::remediate(&now, before, syntax);
@@ -1072,9 +1210,9 @@ async fn roll_back(
                     "the device is not what it was before the change and no further commands could be derived — {remaining}"
                 ),
             );
-            return Err(format!(
+            return Err(Unfinished::Left(format!(
                 "`{device}` is not what it was before the change and no command could be worked out to put it back — {remaining}"
-            ));
+            )));
         }
         run.hide.learn_lines(&second.commands);
         run.step(
@@ -1089,37 +1227,66 @@ async fn roll_back(
             Ok(result) => run.sent(&result.lines),
             Err(err) => {
                 run.step("rollback", false, err.to_string());
-                return Err(unknown(&err));
+                return Err(failed(
+                    err,
+                    "the session failed while it was being put back",
+                ));
             }
         }
     }
-    Err(format!(
+    Err(Unfinished::Left(format!(
         "`{device}` is still not what it was before the change"
-    ))
+    )))
 }
 
-/// The session died in the middle of the change: reconnect and undo it, or
-/// report what the device is about to do by itself.
-#[allow(clippy::too_many_arguments)]
-async fn lost(
-    mut run: Run<'_>,
-    mut cli: Cli,
-    app: &App,
-    device_name: &str,
-    plan: &Plan,
-    before: &str,
-    settings: &Settings,
-    syntax: Syntax,
-    armed: Option<&Armed>,
+/// A session that died before the change was over.
+struct Loss {
+    /// What was going on: a clause that follows "the session was lost".
+    when: String,
     err: DriverError,
-) -> TargetResult {
-    // Let go of the session (and the device's lock) before trying again.
-    take_transcript(&mut run, &mut cli, settings);
+    /// Why the change was being undone already, when it was.
+    failure: Option<String>,
+}
+
+impl Loss {
+    fn of_the_change(err: DriverError) -> Loss {
+        Loss {
+            when: "while the change was being made".into(),
+            err,
+            failure: None,
+        }
+    }
+
+    /// Before a verified change had its dead-man switch cancelled.
+    fn of_the_switch(err: DriverError, guard: &GuardPlan) -> Loss {
+        Loss {
+            when: format!(
+                "after the change had passed its checks, before its {} was cancelled",
+                guard.name
+            ),
+            err,
+            failure: None,
+        }
+    }
+
+    fn of_the_rollback(err: DriverError, failure: String) -> Loss {
+        Loss {
+            when: "while it was being undone".into(),
+            err,
+            failure: Some(failure),
+        }
+    }
+}
+
+/// Let go of a session that died (and of the device's lock) and reach the
+/// device again, as often as the settings say.
+async fn reconnect(run: &mut Run<'_>, mut cli: Cli, undo: &Undo<'_>) -> Option<Cli> {
+    let Undo { app, settings, .. } = *undo;
+    take_transcript(run, &mut cli, settings);
     drop(cli);
-    let device_id = run.device_id.clone();
+    let (device_id, device) = (run.device_id.clone(), run.device_name.clone());
     let attempts = settings.reconnect_attempts.clamp(1, 10);
     let interval = Duration::from_secs(settings.reconnect_interval_s.clamp(1, 120) as u64);
-    let mut reconnected = None;
     for attempt in 1..=attempts {
         tokio::time::sleep(interval).await;
         match connect::cli(
@@ -1136,10 +1303,9 @@ async fn lost(
                 run.step(
                     "reconnect",
                     true,
-                    format!("reached `{device_name}` again on attempt {attempt}"),
+                    format!("reached `{device}` again on attempt {attempt}"),
                 );
-                reconnected = Some(cli);
-                break;
+                return Some(cli);
             }
             Err(error) => run.step(
                 "reconnect",
@@ -1148,48 +1314,59 @@ async fn lost(
             ),
         }
     }
+    None
+}
 
-    let Some(mut cli) = reconnected else {
-        if armed.is_some() {
-            let guard = plan.guard.as_ref();
-            let message = format!(
-                "`{device_name}` could not be reached again after the session was lost ({err}). Its {} will fire in up to {} minutes: {}. Nothing has been saved, so the device comes back as it was.",
-                guard
-                    .map(|guard| guard.name.as_str())
-                    .unwrap_or("dead-man switch"),
-                guard.map(|guard| guard.minutes).unwrap_or_default(),
-                guard
-                    .map(|guard| guard.effect.as_str())
-                    .unwrap_or("it undoes the change by itself"),
-            );
-            run.step("guard", true, message.clone());
-            run.fail(TargetState::GuardFired, message);
-        } else {
-            let message = format!(
-                "the session to `{device_name}` was lost while the change was being made ({err}), the device is unreachable and no dead-man switch was armed. Check it: its configuration may be half-changed."
-            );
-            run.fail(TargetState::Failed, message);
+/// The session died before the change was over: reconnect and undo it, or
+/// report what the device is about to do by itself.
+async fn lost(mut run: Run<'_>, cli: Cli, undo: &Undo<'_>, loss: Loss) -> TargetResult {
+    let Loss { when, err, failure } = loss;
+    let device = run.device_name.clone();
+    let story = match &failure {
+        Some(failure) => format!(
+            "{}. Then the session was lost {when} ({err})",
+            failure.trim_end_matches('.')
+        ),
+        None => format!("the session was lost {when} ({err})"),
+    };
+    let Some(mut cli) = reconnect(&mut run, cli, undo).await else {
+        match undo.guarded() {
+            Some((armed, guard)) => {
+                let fires = fires(&device, guard, armed);
+                run.step("guard", true, format!("left armed: it {fires}"));
+                run.fail(
+                    TargetState::GuardFired,
+                    format!(
+                        "{story} and `{device}` could not be reached again. Its {} {fires}. Nothing has been saved, so the device comes back as it was last saved.",
+                        guard.name
+                    ),
+                );
+            }
+            None => run.fail(
+                TargetState::Failed,
+                format!(
+                    "{story}, `{device}` is unreachable and no dead-man switch was armed. Check it: its configuration may be half-changed."
+                ),
+            ),
         }
         return run.result;
     };
-
-    let restored = roll_back(&mut run, &mut cli, plan, before, syntax).await;
-    match after_rollback(&mut run, &mut cli, plan, armed, restored).await {
-        None => run.fail(
-            TargetState::RolledBack,
-            format!(
-                "the session was lost while the change was being made ({err}); `{device_name}` was reached again and put back as it was"
-            ),
-        ),
-        Some(words) => run.fail(
-            TargetState::RollbackFailed,
-            format!(
-                "the session was lost while the change was being made ({err}); `{device_name}` was reached again and could not be put back completely. {words}"
-            ),
-        ),
-    }
-    finish(&mut run, cli, settings).await;
-    run.result
+    let restored = match roll_back(&mut run, &mut cli, undo, failure.is_none()).await {
+        Ok(()) => Ok(()),
+        Err(Unfinished::Left(left)) => Err(left),
+        Err(Unfinished::Lost(err)) => Err(format!(
+            "what `{device}` holds now is not known: the session was lost again while it was being put back ({err})"
+        )),
+    };
+    let story = format!(
+        "{story}; `{device}` was reached again and {}",
+        if restored.is_ok() {
+            "put back as it was"
+        } else {
+            "could not be put back completely"
+        }
+    );
+    conclude(run, cli, undo, story, restored).await
 }
 
 /// Take the (redacted) transcript off a session.

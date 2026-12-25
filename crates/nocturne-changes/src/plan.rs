@@ -22,11 +22,14 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::abbrev::{self, Verdict};
+use crate::apply;
 use crate::compare;
+use crate::db;
 use crate::model::{GuardPlan, Intent, Options, Plan};
 use crate::protect;
 use crate::redact::{self, Hider};
 use crate::risk;
+use crate::rollback::named;
 use crate::settings::Settings;
 
 /// Sub-commands that only mean something inside a section. Typing one at the
@@ -237,6 +240,20 @@ fn strip_removals(commands: &[String], syntax: Syntax) -> Vec<String> {
     out
 }
 
+/// The first `limit` of a list of lines, each quoted, and how many more
+/// there are.
+fn first_few(lines: &[String], limit: usize) -> String {
+    let shown: Vec<String> = lines
+        .iter()
+        .take(limit)
+        .map(|line| format!("`{line}`"))
+        .collect();
+    match lines.len() - shown.len() {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
 /// The commands a change means on this device, and why they are or are not
 /// safe. The session is used to read; nothing is written.
 pub async fn plan_on(
@@ -272,7 +289,7 @@ pub async fn plan_on(
     )?;
 
     let mut warnings: Vec<String> = Vec::new();
-    let (commands, unknown) = match intent {
+    let (mut commands, unknown) = match intent {
         Intent::Lines { lines } => validate_lines(lines, syntax, &hide)?,
         Intent::Intended { config, exact } => {
             let remediation = hier::remediate(&running, config, syntax);
@@ -323,16 +340,37 @@ pub async fn plan_on(
         )));
     }
 
-    // The device refuses to remove a class map or policy map in use, to name
-    // one that is not there yet, to attach a second policy in one direction
-    // and to let a policy reserve more than 99 percent, and not every one of
-    // those refusals is worded so that the driver sees it: sent, such a
-    // change would be half taken — the lines before the refused one stay —
-    // and caught only by its verification. So it is refused here, before
-    // anything is sent, with the reason and the way past it.
-    if syntax == Syntax::Ios
-        && let Some(refusal) = hier::qos_refusal(&running, &commands)
+    // The rules for the lines of a QoS change are about what is in force after
+    // each of them. Where lines are only a candidate until a commit takes them
+    // together, nothing on the way is, and the device judges the whole.
+    let line_by_line = syntax == Syntax::Ios && platform.profile.config.commit.is_empty();
+
+    // Somebody who types the shares of a policy class by class, or runs a
+    // template again, does not know what the device has: a share that goes up
+    // comes before the one that makes room for it, and the device refuses it
+    // although the policy as a whole fits. The lines are the same, each sent
+    // once; the plan shows their order, and says that it is not the one given.
+    if line_by_line
+        && matches!(intent, Intent::Lines { .. })
+        && let Some(order) = hier::qos_room_first(&running, &commands)
     {
+        warnings.push(format!(
+            "These lines are sent in another order than they were given. As given, {}. So what makes room goes first ({}), and the others follow as they were given.",
+            order.why,
+            first_few(&order.moved, 6)
+        ));
+        commands = order.commands;
+    }
+
+    // The device refuses to remove a class map or policy map in use, to name
+    // one that is not there yet, to attach a second policy in one direction,
+    // to let a policy reserve more than 99 percent and to give its classes
+    // bandwidth in two units, and few of those refusals are worded so that the
+    // driver sees them: sent, such a change would be half taken — the lines
+    // before the refused one stay — and caught only by its verification. So it
+    // is refused here, before anything is sent, with the reason and the way
+    // past it.
+    if line_by_line && let Some(refusal) = hier::qos_refusal(&running, &commands) {
         let line = hide.line(&commands[refusal.index]);
         let message = match intent {
             Intent::Lines { .. } => format!(
@@ -340,7 +378,7 @@ pub async fn plan_on(
                 device.name, refusal.message
             ),
             Intent::Intended { .. } => format!(
-                "the commands worked out from the intended configuration would be refused by `{}` at `{line}`: {}. Check that the intended configuration defines every class map and policy map it uses, and that no policy in it reserves more than 99 percent.",
+                "the commands worked out from the intended configuration would be refused by `{}` at `{line}`: {}. Check that the intended configuration defines every class map and policy map it uses, and that no policy in it reserves more than 99 percent or gives its classes bandwidth both in percent and in kbit/s.",
                 device.name, refusal.message
             ),
         };
@@ -357,6 +395,22 @@ pub async fn plan_on(
     for line in &report.unmodelled {
         warnings.push(format!(
             "Nocturne cannot predict what `{line}` changes, so the configuration after this change cannot be fully checked."
+        ));
+    }
+    // What a share in kbit/s has to fit in is the rate of the place it applies
+    // in. A configuration does not always give it, and what counts where it
+    // does is the device's own (how much of it may be reserved, whether a
+    // port's `bandwidth` is what it shares out), so this is said and not
+    // refused: a wrong refusal could not be got past, and the device's own is
+    // one the driver knows, at the first line that does not fit. A device whose
+    // configuration does not fit by these figures already goes by others.
+    if syntax == Syntax::Ios
+        && base.qos_short().is_none()
+        && let Some(short) = predicted_tree.qos_short()
+    {
+        warnings.push(format!(
+            "By the rates the configuration gives, {short}: `{}` may refuse that line, and the change is then rolled back. Raise the rate, or ask for less.",
+            device.name
         ));
     }
     let prediction_supported = report.supported && report.unmodelled.is_empty();
@@ -399,9 +453,7 @@ pub async fn plan_on(
             // A rollback is sent the way the change is, and a line of it the
             // device refuses leaves the device half way back: a person
             // approving the change is told now, not when it fails.
-            if syntax == Syntax::Ios
-                && let Some(refusal) = hier::qos_refusal(&predicted, &rollback)
-            {
+            if line_by_line && let Some(refusal) = hier::qos_refusal(&predicted, &rollback) {
                 rollback_ok = false;
                 warnings.push(format!(
                     "Undoing this change would be refused by `{}` at `{}`: {}; after a failure the device may need attention by hand.",
@@ -455,7 +507,38 @@ pub async fn plan_on(
         prediction_supported,
     });
 
-    let guard = guard_plan(&guard_spec, options, &settings, risk.level);
+    // A switch an earlier change left armed here goes off whatever this one
+    // does, and would reload a device this one has put right.
+    let left = db::guard_left(app, &device.id)?;
+    let guard = guard_plan(
+        &guard_spec,
+        options,
+        &settings,
+        risk.level,
+        left.as_ref().map(|left| &left.guard),
+    );
+    if let Some(left) = &left {
+        warnings.push(format!(
+            "`{}` left the {} of `{}` armed: unless somebody has cancelled it since, it fires at about {} by Nocturne's clock ({}). {}",
+            left.title,
+            left.guard.name,
+            device.name,
+            apply::utc(left.fires_at()),
+            apply::clause(&left.guard.effect),
+            match &guard {
+                Some(_) => "This change cancels it and arms its own before it sends anything, and cancels that once it has passed its checks.".to_string(),
+                None => format!(
+                    "This change arms none of its own (`guard_minutes` is 0), so nothing in it cancels that one: cancel it by hand first ({}), or it goes off during this change or after it.",
+                    apply::cancelling(&left.guard)
+                ),
+            }
+        ));
+    }
+    if let Some(guard) = &guard
+        && let Some(warning) = unsaved(cli, &platform, guard, &running, &hide).await
+    {
+        warnings.push(warning);
+    }
     if guard.is_none()
         && protected_hits
             .iter()
@@ -499,18 +582,68 @@ pub async fn plan_on(
     Ok(plan)
 }
 
-/// The dead-man switch that will be armed for this plan, if any.
+/// What the dead-man switch would take away besides the change, or bring back:
+/// the device comes back with its *saved* configuration, and somebody may have
+/// changed the running one since it was saved. A person is told while there is
+/// still time to save it.
+async fn unsaved(
+    cli: &mut Cli,
+    platform: &Platform,
+    guard: &GuardPlan,
+    running: &str,
+    hide: &Hider,
+) -> Option<String> {
+    platform.profile.config.startup.as_ref()?;
+    let device = cli.device.name.clone();
+    let saved = match cli.session().fetch_config(true).await {
+        Ok(saved) => saved,
+        Err(err) => {
+            return Some(format!(
+                "Nocturne could not read what `{device}` has saved ({err}). If its {} fires, that is what it comes back with, and it may be nothing: save its configuration before this change if it has never been.",
+                guard.name
+            ));
+        }
+    };
+    hide.learn(&saved);
+    let mut differ = compare::differences_of(&saved, running, platform.profile.config.syntax);
+    // The IOS family prints a certificate by its bytes in the running
+    // configuration and by the name of its file in the saved one.
+    for lines in [&mut differ.missing, &mut differ.unexpected] {
+        lines.retain(|line| !line.starts_with("crypto pki certificate chain "));
+    }
+    if differ.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if !differ.unexpected.is_empty() {
+        parts.push(format!("without {}", named(&differ.unexpected, hide)));
+    }
+    if !differ.missing.is_empty() {
+        parts.push(format!("with {}", named(&differ.missing, hide)));
+    }
+    Some(format!(
+        "What `{device}` runs is not what it has saved. If its {} fires it comes back with its saved configuration: {}. Save the running one before this change if it is to stay.",
+        guard.name,
+        parts.join(", and ")
+    ))
+}
+
+/// The dead-man switch that will be armed for this plan, if any. `left` is one
+/// an earlier change left armed on the device: this plan then arms its own
+/// unless it was asked not to, and cancels that one first, so that there is
+/// never a switch on the device that nobody will cancel.
 fn guard_plan(
     spec: &Option<nocturne_drivers::profile::Guard>,
     options: &Options,
     settings: &Settings,
     level: crate::model::RiskLevel,
+    left: Option<&GuardPlan>,
 ) -> Option<GuardPlan> {
     let spec = spec.as_ref()?;
     let wanted = match options.guard_minutes {
         Some(0) => return None,
         Some(minutes) => minutes,
-        None if level >= crate::model::RiskLevel::High => settings.guard_minutes,
+        None if level >= crate::model::RiskLevel::High || left.is_some() => settings.guard_minutes,
         None => return None,
     };
     let minutes = wanted.clamp(1, 240);
@@ -520,10 +653,12 @@ fn guard_plan(
             .map(|command| command.replace("{minutes}", &minutes.to_string()))
             .collect()
     };
+    let mut arm = left.map(|left| left.disarm.clone()).unwrap_or_default();
+    arm.extend(substitute(&spec.arm));
     Some(GuardPlan {
         name: spec.name.clone(),
         minutes,
-        arm: substitute(&spec.arm),
+        arm,
         disarm: substitute(&spec.disarm),
         effect: spec.effect.clone(),
     })

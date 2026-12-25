@@ -236,6 +236,13 @@ pub struct GuardPlan {
     pub effect: String,
 }
 
+impl GuardPlan {
+    /// When the switch fires, armed at `armed_at` (ms).
+    pub fn fires_at(&self, armed_at: i64) -> i64 {
+        armed_at.saturating_add(i64::from(self.minutes).saturating_mul(60_000))
+    }
+}
+
 /// How the change is applied.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -356,7 +363,8 @@ pub enum TargetState {
     RolledBack,
     RollbackFailed,
     Skipped,
-    /// The device could not be reached again and its dead-man switch will fire.
+    /// The device's dead-man switch will fire and take the change away: the
+    /// device could not be reached again, or would not cancel it.
     GuardFired,
 }
 

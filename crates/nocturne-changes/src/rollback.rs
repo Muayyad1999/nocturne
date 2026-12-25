@@ -215,7 +215,7 @@ pub fn undo_of(app: &App, original: &Change, device_ids: &[String]) -> AppResult
 }
 
 /// Up to four lines, named without their values.
-fn named(lines: &[String], hide: &Hider) -> String {
+pub(crate) fn named(lines: &[String], hide: &Hider) -> String {
     let shown: Vec<String> = lines
         .iter()
         .take(4)

@@ -8,11 +8,19 @@ use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, inventory};
 use parking_lot::Mutex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::model::{Change, ChangeState, ChangeSummary, DeviceSummary, Origin, RiskLevel};
+use crate::model::{
+    Change, ChangeState, ChangeSummary, DeviceSummary, GuardPlan, Origin, RiskLevel,
+};
 
 pub const COLLECTION: &str = "changes";
+
+/// The dead-man switches that are armed, one per device. They are kept apart
+/// from the changes they were armed for: a change is written down only once a
+/// device is done with, and starts over when it is planned again, and the
+/// switch fires all the same.
+pub const GUARDS: &str = "changes.guards";
 
 pub fn get(app: &App, id: &str) -> AppResult<Change> {
     app.store().require(COLLECTION, id, "change")
@@ -36,6 +44,46 @@ pub fn store(app: &App, change: &mut Change) -> AppResult<()> {
 
 pub fn delete(app: &App, id: &str) -> AppResult<bool> {
     app.store().delete(COLLECTION, id)
+}
+
+/// A dead-man switch armed on a device, which Nocturne has not cancelled
+/// since. (Somebody may have, at the device: nothing tells Nocturne.)
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArmedGuard {
+    pub change_id: String,
+    /// What the change was called, for whoever reads this once it is gone.
+    pub title: String,
+    pub guard: GuardPlan,
+    /// By Nocturne's clock.
+    pub armed_at: i64,
+}
+
+impl ArmedGuard {
+    pub fn fires_at(&self) -> i64 {
+        self.guard.fires_at(self.armed_at)
+    }
+}
+
+/// Keep that a device's switch is armed. A device is not left without its
+/// switch because this could not be written down, so that is only logged.
+pub fn guard_armed(app: &App, device_id: &str, armed: &ArmedGuard) {
+    if let Err(err) = app.store().put(GUARDS, device_id, armed) {
+        tracing::error!(%err, device_id, "an armed dead-man switch could not be recorded");
+    }
+}
+
+/// Keep that it was cancelled.
+pub fn guard_cancelled(app: &App, device_id: &str) {
+    if let Err(err) = app.store().delete(GUARDS, device_id) {
+        tracing::error!(%err, device_id, "a cancelled dead-man switch could not be recorded");
+    }
+}
+
+/// The switch that is still to fire on a device, if one was left armed there.
+pub fn guard_left(app: &App, device_id: &str) -> AppResult<Option<ArmedGuard>> {
+    let left: Option<ArmedGuard> = app.store().get(GUARDS, device_id)?;
+    Ok(left.filter(|left| left.fires_at() > now_ms()))
 }
 
 /// The names of a change's devices, with a placeholder for ones that have
@@ -281,7 +329,22 @@ pub fn recover_interrupted(app: &App) -> AppResult<usize> {
             ) {
                 result.state = crate::model::TargetState::Failed;
                 result.finished_at = Some(now_ms());
-                result.error = Some(message.clone());
+                // The apply it died in armed the device's switch, and nobody
+                // is there to cancel it any more.
+                let armed = app
+                    .store()
+                    .get::<ArmedGuard>(GUARDS, &target.device_id)?
+                    .filter(|armed| armed.change_id == change.id);
+                result.error = Some(match armed {
+                    None => message.clone(),
+                    Some(armed) => {
+                        let device = names
+                            .get(&target.device_id)
+                            .cloned()
+                            .unwrap_or_else(|| target.device_id.clone());
+                        format!("{message}. {}", crate::apply::left_behind(&device, &armed))
+                    }
+                });
             }
         }
         change.state = ChangeState::Failed;
