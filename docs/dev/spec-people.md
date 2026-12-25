@@ -837,7 +837,8 @@ last. A run acts as that person **with the rights they have today**
 account off, removed or over, or has the right gone, nothing is called:
 `last_ok: false` and `last_error` "Sara's account is switched off, so this
 does not run. Whoever saves it again takes it over". An owner sees on the
-People screen what runs in somebody's name before switching them off.
+People screen what runs in somebody's name (it counts `set_by` in
+`schedules.list` and `triggers.list`) before switching them off.
 
 `set_by: null`, set up before people had names or at the desktop, acts as
 Nocturne, as today. The list of methods a schedule may call
@@ -862,7 +863,14 @@ says who pressed.
 * Every method this document adds goes on the never-reachable list: people,
   keys, visits and public views are for a person's own hand.
 
-### Operations, terminal, logs
+### Alerts, operations, terminal, logs
+
+* An alert keeps who acknowledged, snoozed and by hand resolved it
+  (`acked_by`, `snoozed_by`, `resolved_by: Option<Who>`), a maintenance window
+  `set_by`; the screens show the name where they show the time today. "Who has
+  this one?" is the first question of a shift.
+* An incident is assigned to somebody from `people.list` (then `assignee_id`
+  is kept beside the name) or, as today, to a name typed in.
 
 * `author` in an incident, a note, a handover, a report and evidence is the
   caller's name, and the record keeps the `Who` beside it. The interface's
@@ -1094,7 +1102,7 @@ in one narrow column that works at 360 pixels:
 | too many tries | "Too many wrong tries from here. Try again in 0:42", counting down, the button back by itself; the login stays filled in |
 | `#/in/<secret>` | what the link is for: choose a password (its length shown while typing; *Make one for me*: twenty random letters and digits in fours, from `crypto.getRandomValues`), start over, or "Look at your desk: 37" for a phone |
 | `#/v/<secret>` or a number | the visitor's page (below) |
-| a code on a wall | the public view, or the one sentence and both ways in |
+| a code on a wall (`/#/go/q/<code>`, the address the racks feature prints) | the public view, or the one sentence and both ways in; signed in, the thing itself |
 
 * **A link never swaps who you are in silence.** Opened where somebody is
   signed in already, `#/in/` and `#token=` ask first ("You are Sara here. Open
@@ -1279,9 +1287,9 @@ rest):
 
 | Cameras | Right |
 |---|---|
-| watch, wall, snapshot on the screen | `cameras.watch` |
+| watch, wall, snapshot on the screen; listen, where sound was switched on for that camera | `cameras.watch` |
 | look back, not further than the grant's `days` | `cameras.back` |
-| save a picture or a clip, hand it out, with a reason | `cameras.copy` |
+| save or record a picture or a clip, hand it out, with a reason | `cameras.copy` |
 | steer, talk, lamp, presets (one person at a time) | `cameras.steer` |
 | find and name them; set them up | `ask`, `arrange`; a change through the pipeline |
 | their passwords | `logins` |
@@ -1399,6 +1407,7 @@ record in the store and come through the same door as the server's.
   `a_source_the_reader_may_not_see_is_called_that`,
   `an_exported_incident_leaves_evidence_out_for_somebody_without_read`,
   `the_author_is_who_is_signed_in_whatever_was_sent`
+* monitoring: `an_acknowledged_alert_says_who_has_it_after_a_restart_too`
 * automation: `a_schedule_acts_with_the_rights_its_person_has_today`,
   `a_schedule_of_somebody_who_left_does_not_run_and_says_who_can_take_it_over`,
   `a_schedule_from_before_names_runs_as_before`
@@ -1480,8 +1489,9 @@ application.
 | **P7c** | **The assistant as the person asking** | `crates/nocturne-assistant/src/{chats,turn,usage,prompt}.rs`, `tools/{mod,boundary}.rs`, `ui/src/pages/assistant/*`, `types/ai.ts`; `features/assistant.md` | P1; the approvals fix in this crate landed | small |
 | **P7d** | **Terminals of one's own** | `crates/nocturne-terminal/src/{model,session,api,open,sftp,logs}.rs`, `ui/src/pages/terminal/*`, `types/terminal.ts`; `features/terminal.md` | P1 | small |
 | **P7e** | **Logs and detections** | `crates/nocturne-logs/src/{query,tail,lib}.rs`, `forward/{mod,wire}.rs`, `crates/nocturne-detect/src/{catalogue.rs,checks/audit.rs}`; `features/{logs,detect}.md` | P1 | small |
+| **P7f** | **Alerts with names** | `crates/nocturne-monitor/src/{alerts,db,maintenance,model}.rs`, `ui/src/pages/monitoring/*`, `types/monitor.ts`; `features/monitor.md` | P1; the alert work in this crate landed | small |
 | **P8a** | **Places, the core** | `access/places.rs` (new), `inventory.rs`; *where* in `PersonDrawer.tsx`; `crates/nocturne-suite/tests/places.rs` (new) with the rows that are ready | P2, P5 | medium |
-| **P8b** | … monitoring and the map | the handlers of the `narrow` and `thing` rows of `nocturne-monitor` and `nocturne-topology`; those rows, in the table and in the test | P8a | medium |
+| **P8b** | … monitoring and the map | the handlers of the `narrow` and `thing` rows of `nocturne-monitor` and `nocturne-topology`; those rows, in the table and in the test | P8a, P7f | medium |
 | **P8c** | … configurations, logs, insights | the same in `nocturne-config`, `-logs`, `-detect`, `-insights` | P8a, P7e | medium |
 | **P8d** | … operations, changes, automation | the same in `nocturne-ops`, `-changes`, `-automation` | P8a, P6, P7a, P7b | medium |
 | **P9** | **Visits and codes on walls** | `access/{visits,public}.rs` (new); the visit's lines in the server's `session.rs` and `rpc.rs`; `ui/src/visit/`, `ui/src/pages/settings/Visits.tsx`, `ui/tests/visit.spec.ts` (new), a line each in `routes.tsx` and `sections.ts` | P2 to P5 | large |
@@ -1490,7 +1500,7 @@ application.
 | **P12** | **Let my phone in, from the desktop application** | `apps/desktop/src-tauri/src/phone_door.rs` (new), a call in `lib.rs`, `nocturne-server` in its `Cargo.toml`; `Door` in the server's `options.rs` and `session.rs`; `ui/src/app/Access/PhoneDoor.tsx` (new) with its status item; `docs/dev/spec-desktop.md` | P11; P9 for visitors | medium |
 | **P13** | **Passkeys** | `access/passkeys.rs`, `ui/src/app/Access/Passkeys.tsx` (new), a line in `You.tsx`, its lines in `session.rs`; `webauthn-rs` in the core's `Cargo.toml` | P3, P5 | small |
 
-Order: P1. Then P2, P4's first step, P6 and P7a to P7e side by side (their
+Order: P1. Then P2, P4's first step, P6 and P7a to P7f side by side (their
 screens use `Who` and `useMay`); P2 first lands the signatures P3 and P7b
 call. Then P3 and the rest of P4 side by side, P5, and the first version.
 After it P8a, P9 and P10 side by side; P8b to P8d; P11, P12; P13. The racks
