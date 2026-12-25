@@ -314,6 +314,17 @@ impl Reads {
             .filter(move |peer| peer.interface == interface)
     }
 
+    /// The addresses a slave gives for its master, in its own row and in
+    /// that of its peers. None for any other radio.
+    pub fn masters_of<'a>(&'a self, radio: &'a Radio) -> impl Iterator<Item = Mac> {
+        let slave = radio.role == RadioRole::Slave;
+        let peers = self
+            .peers_on(&radio.interface)
+            .map(|peer| peer.peer_mac.as_str());
+        let named = radio.bssid.as_deref().into_iter().chain(peers);
+        named.filter(move |_| slave).filter_map(Mac::parse)
+    }
+
     /// How many reads running the master on this physical radio has had
     /// `peer` and no other.
     pub fn reads_running(&self, radio: &str, peer: Mac) -> u32 {
@@ -452,8 +463,8 @@ pub struct Air {
     reads: HashMap<String, Reads>,
     failures: HashMap<String, Failure>,
     /// The addresses of every interface, by device. Asked for only once a
-    /// radio names an address that is no radio's (`None` until then), because
-    /// on a large network it is by far the largest thing here.
+    /// radio or a person names an address that is no radio's (`None` until
+    /// then), because on a large network it is by far the largest thing here.
     interfaces: Option<HashMap<String, Vec<(Mac, String)>>>,
     /// The device types that read radios.
     pub radio_types: BTreeSet<String>,
@@ -594,24 +605,23 @@ impl Air {
         self.interfaces.is_some()
     }
 
-    /// Whether they are needed: a radio does not say its own address, or a
-    /// master's one peer has an address that is no radio's.
+    /// Whether they are needed: a radio does not say its own address, or the
+    /// one station of a master, or the master of a slave, has an address that
+    /// is no radio's.
     pub fn needs_interfaces(&self) -> bool {
-        if self
-            .radios()
-            .any(|(_, radio)| radio.mac.as_deref().and_then(Mac::parse).is_none())
-        {
-            return true;
-        }
         let index = self.index();
         self.devices.values().any(|device| {
-            self.reads(&device.id).is_some_and(|reads| {
-                reads.masters().values().any(|master| {
-                    master
-                        .stations
-                        .sole()
-                        .is_some_and(|(_, mac)| !index.radios.contains_key(&(&device.world, mac)))
-                })
+            let Some(reads) = self.reads(&device.id) else {
+                return false;
+            };
+            let stranger = |mac: Mac| !index.radios.contains_key(&(&device.world, mac));
+            let mut radios = reads.radios.iter().flat_map(|table| &table.rows);
+            radios.any(|radio| {
+                let nameless = radio.mac.as_deref().and_then(Mac::parse).is_none();
+                nameless || reads.masters_of(radio).any(stranger)
+            }) || reads.masters().values().any(|master| {
+                let sole = master.stations.sole();
+                sole.is_some_and(|(_, mac)| stranger(mac))
             })
         })
     }

@@ -919,6 +919,27 @@ async fn every_radio_that_is_in_no_link_says_why() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_master_whose_type_reads_no_radios_is_not_said_to_be_missing() {
+    let net = Net::start().await;
+    let of_a_type = json!({"address": "core.example.net", "profile": "test_ios"});
+    let core = net.add("CORE", of_a_type).await;
+    net.read_interfaces(&core, &[json!({"name": "radio1", "mac": A})])
+        .await;
+    let house = net.device("HOUSE-7").await;
+    let by_its_peers = with(slave("wlan1", B, A), json!({"bssid": null}));
+    for (radio, peers) in [
+        (slave("wlan1", B, A), vec![]),
+        (by_its_peers, vec![peer("wlan1", A, "CORE")]),
+    ] {
+        net.read(&house, &[radio], &peers).await;
+        assert_eq!(
+            net.unpaired("HOUSE-7", "wlan1").await,
+            "it is connected to CORE radio1: its radios cannot be read"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn two_devices_with_one_address_are_not_guessed_between() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;

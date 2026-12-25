@@ -690,6 +690,29 @@ async fn an_end_that_nobody_can_be_asked_about_says_so() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_master_whose_radio_is_not_known_is_not_said_to_be_missing() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let house = net.device("HOUSE-7").await;
+    net.read_radios(&house, &[slave("wlan1", B, A)]).await;
+    // On two interfaces of the tower, and its radios have not been read.
+    let of_the_tower = ["bridge", "vlan10"].map(|name| json!({"name": name, "mac": A}));
+    net.read_interfaces(&tower, &of_the_tower).await;
+    let ends = json!([{"mac": A}, {"device_id": house, "interface": "wlan1"}]);
+    let made = net.call("radio.link.save", json!({"ends": ends})).await;
+    assert_eq!(made["ends"][0]["device_id"], json!(tower), "{made:#}");
+    assert_eq!(made["ends"][0]["interface"], json!(null));
+
+    let detail = net.detail(&made).await;
+    let untold = "which of the radios of TOWER-A it is, is not known";
+    assert_eq!(sentences(&detail["reach"][0]["not_seen"]), [untold]);
+    assert_eq!(
+        detail["ladder"][3]["missing"],
+        format!("{untold}, and only the master can move a link")
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_device_that_does_not_answer_is_said_and_holds_nothing() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;

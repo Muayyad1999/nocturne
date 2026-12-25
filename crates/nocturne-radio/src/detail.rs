@@ -16,12 +16,10 @@ use crate::state::RadioState;
 
 /// What is asked of others about one end.
 struct Asked {
-    /// Its radio, when that can be asked about.
-    spot: Option<Spot>,
+    /// Its radio, or why nothing can be asked about it.
+    spot: Result<Spot, String>,
     /// `<device> <interface>`, or its name or address.
     title: String,
-    /// Why nothing can be asked about it.
-    without: Option<String>,
     covered: Option<DeviceCoverage>,
 }
 
@@ -29,19 +27,16 @@ impl Asked {
     fn of(air: &Air, link: &LinkRecord, end: usize) -> Asked {
         let record = &link.ends[end];
         let device = record.device(air);
-        let spot = device.and_then(|_| record.spot());
         let place = record.place(air);
-        let without = match (&device, &spot) {
-            (None, _) => Some(format!("{place} is not in the inventory")),
-            (Some(_), None) => Some(format!(
-                "which of the radios of {place} it is, is not known"
-            )),
-            (Some(_), Some(_)) => None,
+        let spot = match device {
+            None => Err(format!("{place} is not in the inventory")),
+            Some(_) => record
+                .spot()
+                .ok_or_else(|| format!("which of the radios of {place} it is, is not known")),
         };
         Asked {
             spot,
             title: record.title(air),
-            without,
             covered: device.map(|device| coverage::own(air, device)),
         }
     }
@@ -74,7 +69,7 @@ pub async fn link(app: &App, id: &str) -> AppResult<LinkDetail> {
     let mut missed: Vec<(&str, Gap)> = Vec::new();
     for (status, asked) in ends.iter_mut().zip(&asked) {
         status.read_error = read_error(asked.covered.as_ref());
-        let (Some(spot), Some(covered)) = (&asked.spot, &asked.covered) else {
+        let (Ok(spot), Some(covered)) = (&asked.spot, &asked.covered) else {
             continue;
         };
         if missed.iter().any(|(_, gap)| gap.is_lasting()) {
@@ -123,9 +118,8 @@ pub async fn link(app: &App, id: &str) -> AppResult<LinkDetail> {
     let known = Known {
         master: asked[MASTER]
             .spot
-            .as_ref()
+            .clone()
             .map(|_| asked[MASTER].title.clone()),
-        master_place: asked[MASTER].title.clone(),
         read: ends.iter().any(|end| end.radio.is_some()),
         of_master: proofs_of_master,
         of_slave: proofs_of_slave,
@@ -158,9 +152,9 @@ fn read_error(covered: Option<&DeviceCoverage>) -> Option<String> {
 }
 
 async fn how_reached(app: &App, asking: &mut Asking, asked: &Asked) -> Reach {
-    let Some(spot) = &asked.spot else {
-        let why = asked.without.clone();
-        return reach::unknown(why.unwrap_or_else(|| "its radio is not known".to_string()));
+    let spot = match &asked.spot {
+        Ok(spot) => spot,
+        Err(why) => return reach::unknown(why.clone()),
     };
     match asking.reach(app, spot).await {
         Ok(reach) => {
@@ -175,7 +169,7 @@ async fn how_reached(app: &App, asking: &mut Asking, asked: &Asked) -> Reach {
 async fn proofs(app: &App, asked: &[Asked; 2]) -> ([Vec<Value>; 2], Option<String>) {
     let mut proofs = [Vec::new(), Vec::new()];
     for (end, asked) in asked.iter().enumerate() {
-        let Some(spot) = &asked.spot else { continue };
+        let Ok(spot) = &asked.spot else { continue };
         match calls::proofs(app, &spot.device_id, &spot.interface).await {
             Ok(found) => proofs[end] = found,
             Err(gap) => return ([Vec::new(), Vec::new()], Some(gap.sentence())),

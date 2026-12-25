@@ -59,6 +59,14 @@ struct EndInput {
     seen_as: Option<String>,
 }
 
+impl EndInput {
+    /// It names no device.
+    fn is_an_address(&self) -> bool {
+        let device = self.device_id.as_deref().unwrap_or_default();
+        device.trim().is_empty()
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct PolicyInput {
@@ -135,6 +143,9 @@ impl PolicyInput {
 pub async fn save(app: &App, params: SaveParams) -> AppResult<RadioLink> {
     let state = app.state::<RadioState>();
     let mut hub = state.current(app).await?;
+    if params.ends.iter().flatten().any(EndInput::is_an_address) {
+        hub.look_everywhere(app).await;
+    }
     // From here to the end nothing waits: what is checked is what is saved.
     let now = now_ms();
     let before = match &params.id {

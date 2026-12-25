@@ -115,8 +115,9 @@ first is what a radio prints when it is connected to nobody.
 **Where an address is.** On a radio before any other interface, because a
 bridge commonly carries the address of one of its ports. The interface
 tables (`collect.get` of `interfaces`) are only asked for once a radio
-prints no address or a station's address is no radio's. A device found that
-way whose type reads no radios is an end that is `read_only`.
+prints no address, or names a station or a master whose address is no
+radio's, or a person names an end by its address. A device found that way
+whose type reads no radios is an end that is `read_only`.
 
 A link that was made by itself follows its radios by itself: an interface
 that was renamed, a device that was deleted and added again. A link a person

@@ -150,6 +150,26 @@ async fn a_bare_address_is_in_the_world_of_the_other_end() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_address_a_person_names_is_looked_for_on_every_interface() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    // A type of device that reads no radios, and nothing has asked for its
+    // interfaces so far.
+    let of_a_type = json!({"address": "cpe.example.net", "profile": "test_ios"});
+    let house = net.add("HOUSE-7", of_a_type).await;
+    net.read_interfaces(&house, &[json!({"name": "radio1", "mac": B})])
+        .await;
+    let ends = json!([at(&tower, "wlan1"), {"mac": B}]);
+    let saved = net.call("radio.link.save", json!({"ends": ends})).await;
+    let far = &saved["ends"][1];
+    assert_eq!(
+        (&far["device_id"], &far["interface"], &far["manageable"]),
+        (&json!(house), &json!("radio1"), &json!("read_only"))
+    );
+    assert_eq!(saved["name"], "TOWER-A – HOUSE-7");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_name_a_person_gives_a_bare_address_is_theirs() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;

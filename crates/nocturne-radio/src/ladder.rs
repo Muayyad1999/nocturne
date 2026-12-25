@@ -11,10 +11,9 @@ use crate::model::Rung;
 
 /// What the rungs are worked out from.
 pub struct Known {
-    /// `<device> <interface>` of the master, when it is in the inventory.
-    pub master: Option<String>,
-    /// What to call it when it is not.
-    pub master_place: String,
+    /// `<device> <interface>` of the master, or why nothing can be asked
+    /// about it.
+    pub master: Result<String, String>,
     /// One of the two radios has been read.
     pub read: bool,
     /// The change engine's records about the master's radio.
@@ -61,16 +60,13 @@ pub fn rungs(known: &Known) -> Vec<Rung> {
         (None, _) => found,
     };
     let (tested, moved) = match &known.master {
-        Some(master) => {
+        Ok(master) => {
             let tested = tested(known, master);
             let moved = moved(known, master, tested.is_none());
             (untold(tested), untold(moved))
         }
-        None => {
-            let never = format!(
-                "{} is not in the inventory, and only the master can move a link",
-                known.master_place
-            );
+        Err(why) => {
+            let never = format!("{why}, and only the master can move a link");
             (Some(never.clone()), Some(never))
         }
     };
@@ -148,8 +144,7 @@ mod tests {
     fn known(of_master: Value, of_slave: Value) -> Known {
         let list = |value: Value| value.as_array().cloned().unwrap_or_default();
         Known {
-            master: Some("TOWER-A wlan1".into()),
-            master_place: "TOWER-A".into(),
+            master: Ok("TOWER-A wlan1".into()),
             read: true,
             of_master: list(of_master),
             of_slave: list(of_slave),
@@ -259,8 +254,7 @@ mod tests {
     #[test]
     fn a_link_whose_master_is_somebody_elses_can_be_surveyed_and_not_moved() {
         let theirs = Known {
-            master: None,
-            master_place: "ISP-CORE".into(),
+            master: Err("ISP-CORE is not in the inventory".into()),
             read: false,
             ..known(
                 json!([]),

@@ -331,8 +331,7 @@ impl Hub {
                 self.due.interfaces.clear();
                 return;
             }
-            self.air.start_interfaces();
-            self.due.interfaces = self.air.devices.keys().cloned().collect();
+            self.start_interfaces();
         }
         let mut missed: Option<Gap> = None;
         for id in self.due.interfaces.clone() {
@@ -360,6 +359,20 @@ impl Hub {
                 "whose some addresses are may not be known: {}",
                 gap.sentence()
             ));
+        }
+    }
+
+    fn start_interfaces(&mut self) {
+        self.air.start_interfaces();
+        self.due.interfaces = self.air.devices.keys().cloned().collect();
+    }
+
+    /// A person names a radio by its address, which may be on a device whose
+    /// radios cannot be read: its interface table knows it then.
+    pub async fn look_everywhere(&mut self, app: &App) {
+        if !self.air.knows_interfaces() {
+            self.start_interfaces();
+            self.look_at_the_interfaces(app).await;
         }
     }
 
