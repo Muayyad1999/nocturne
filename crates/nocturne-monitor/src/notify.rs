@@ -680,9 +680,7 @@ pub fn send(app: &App, alert: &Alert, stage: Stage, audience: &Audience) {
         }
     };
     for channel in channels {
-        // A screen channel is marked above, from the alert's `screens`, and
-        // never delivered to by audience.
-        if channel.kind == ChannelKind::Screen || alert.severity < channel.min_severity {
+        if alert.severity < channel.min_severity {
             continue;
         }
         let app = app.clone();
