@@ -3,11 +3,12 @@
  *
  * The state is real and built the way `discovery.spec.ts` builds it: the
  * consoles of a simulated lab served over SSH and Telnet on loopback
- * addresses (`labs.expose`), swept on exactly their ports, so the finds are
- * real answers; one of them added to the inventory and one ignored, so the
- * table shows all three standings; a crawl from a simulated router whose
- * neighbours are already managed, so it probes nothing; and a sweep slowed
- * down enough to be photographed while it runs.
+ * addresses (`labs.expose`) and an SNMP agent on another, swept on exactly
+ * their ports, so the finds are real answers; one of them added to the
+ * inventory and one ignored, so the table shows where each stands; a crawl
+ * from a switch of the demo campus, which names the lab's devices, meets a
+ * printer that is none, and sends nothing, beside a device that cannot be
+ * read; and a sweep slowed down enough to be photographed while it runs.
  *
  * Sizes: 1440×900, and 1280×720 with the assistant dock open — 900px of
  * content is the narrowest the screens are made for.
@@ -24,6 +25,7 @@ import type { Job } from '../src/api/types/core';
 import type { Scan, StartedScan } from '../src/api/types/discovery';
 import { openApp, settle, type Theme } from './support/app';
 import { startBackend, type Backend } from './support/backend';
+import { startSnmpAgent, type SnmpAgent } from './support/snmp-agent';
 
 const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -35,12 +37,17 @@ test.describe.configure({ mode: 'serial', timeout: 900_000 });
 
 const BLOCK = '127.212.0.0/29';
 const CONSOLES = ['127.212.0.2', '127.212.0.3', '127.212.0.4'] as const;
+const AGENT = '127.212.0.5';
 const CREDENTIAL = 'Lab read-only community';
+const COMMUNITY = 'not-a-real-community';
+/** The campus's printer: it has an address in the lab, and no command line. */
+const PRINTER = '10.10.30.100';
 
 let backend: Backend;
+let agent: SnmpAgent;
 let uiDir: string;
 let ports: number[] = [];
-let routerId = '';
+let switchId = '';
 let sweepId = '';
 let crawlId = '';
 
@@ -73,7 +80,7 @@ async function shoot(page: Page, theme: Theme, name: string): Promise<void> {
   await page.screenshot({ path: join(directory, `${name}.png`), animations: 'disabled' });
 }
 
-/** Everything but the welcome: the consoles, a credential, the triangle, and two finished scans. */
+/** Everything but the welcome: the consoles, a credential, the campus, and two finished scans. */
 async function seed(): Promise<void> {
   const consoles = await rpc<{ id: string }>('labs.create', { example: 'basic_switching' });
   await rpc('labs.start', { id: consoles.id });
@@ -91,24 +98,30 @@ async function seed(): Promise<void> {
     });
     ports.push(Number(exposed.address.split(':').at(-1)));
   }
-  await rpc('credentials.create', { name: CREDENTIAL, snmp_version: 'v2c', snmp_community: 'not-a-real-community' });
+  const credential = await rpc<{ id: string }>('credentials.create', {
+    name: CREDENTIAL,
+    snmp_version: 'v2c',
+    snmp_community: COMMUNITY,
+  });
 
-  const triangle = await rpc<{ id: string; devices: Record<string, string> }>('labs.create', {
-    example: 'ospf_triangle',
+  const campus = await rpc<{ id: string; devices: Record<string, string> }>('labs.create', { example: 'demo' });
+  await rpc('labs.start', { id: campus.id });
+  switchId = campus.devices.DS2 ?? '';
+  const ghost = await rpc<{ id: string }>('devices.create', {
+    name: 'old-core',
+    address: '127.212.0.99',
+    transport: 'ssh',
+    profile: 'cisco_ios',
+    monitor: { enabled: false },
   });
-  await rpc('labs.start', { id: triangle.id });
-  routerId = triangle.devices.R1 ?? '';
-  const collected = await rpc<{ job_id: string }>('collect.run', {
-    device_ids: Object.values(triangle.devices),
-    kinds: ['interfaces', 'neighbors'],
-  });
-  await waitForJob(collected.job_id);
 
   const sweep = await rpc<StartedScan>('discovery.scan', {
     targets: BLOCK,
     icmp: false,
     ports: ports.join(','),
-    note: 'lab consoles on loopback',
+    snmp_credential_ids: [credential.id],
+    snmp_port: agent.port,
+    note: 'lab consoles and an agent on loopback',
   });
   await waitForJob(sweep.job_id);
   sweepId = sweep.scan_id;
@@ -120,10 +133,9 @@ async function seed(): Promise<void> {
   await rpc('discovery.ignore', { addresses: [CONSOLES[2]], note: 'a lab console, not a device' });
 
   const crawl = await rpc<StartedScan>('discovery.crawl', {
-    seed_device_ids: [routerId],
+    seed_device_ids: [switchId, ghost.id],
     depth: 1,
-    use_arp: false,
-    note: 'neighbours of R1',
+    note: 'neighbours of the second distribution switch',
   });
   await waitForJob(crawl.job_id);
   crawlId = crawl.scan_id;
@@ -137,9 +149,17 @@ test.beforeAll(async () => {
     timeout: 300_000,
   });
   backend = await startBackend({ uiDir });
+  agent = await startSnmpAgent({
+    address: AGENT,
+    community: COMMUNITY,
+    sysName: 'ups-server-room',
+    sysDescr: 'Linux ups-server-room 6.1.0-28-amd64 #1 SMP Debian 6.1.119-1 x86_64',
+    sysObjectId: '1.3.6.1.4.1.8072.3.2.10',
+  });
 });
 
 test.afterAll(async () => {
+  await agent?.stop();
   await backend?.stop();
   if (uiDir) await rm(uiDir, { recursive: true, force: true });
 });
@@ -174,10 +194,25 @@ test('discovery — scans and their finds', async ({ page }) => {
     await expect(add.getByRole('button', { name: 'Add 1 device' })).toBeEnabled();
     await shoot(page, theme, 'add-preview');
     await add.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Clear selection' }).click();
 
-    await page.getByRole('table', { name: 'Finds' }).locator(`tr[data-row="${CONSOLES[1]}"]`).dblclick();
-    await expect(page.getByRole('dialog', { name: CONSOLES[1] })).toBeVisible();
+    // Every new find, unmonitored: the console that is left and the agent.
+    await page.getByRole('button', { name: 'Add every new find…' }).click();
+    const all = page.getByRole('dialog', { name: 'Add every new find to the inventory' });
+    await all.getByRole('checkbox', { name: 'Monitor them' }).uncheck();
+    await expect(all.getByRole('table', { name: 'What would be created' })).toContainText('not monitored');
+    await expect(all.getByRole('button', { name: 'Add 2 devices' })).toBeEnabled();
+    await shoot(page, theme, 'add-every-new');
+    await all.getByRole('button', { name: 'Cancel' }).click();
+
+    // A find that answered SNMP and nothing else, from the top and from the evidence.
+    await page.getByRole('table', { name: 'Finds' }).locator(`tr[data-row="${AGENT}"]`).dblclick();
+    const find = page.getByRole('dialog', { name: AGENT });
+    await expect(find).toBeVisible();
     await shoot(page, theme, 'find');
+    await find.getByRole('heading', { name: 'Evidence' }).scrollIntoViewIfNeeded();
+    await find.locator('dl').last().scrollIntoViewIfNeeded();
+    await shoot(page, theme, 'find-evidence');
     await page.keyboard.press('Escape');
 
     await page.getByRole('banner').getByRole('button', { name: 'New scan', exact: true }).click();
@@ -188,15 +223,21 @@ test('discovery — scans and their finds', async ({ page }) => {
     await expect(drawer.getByRole('radio', { name: /Crawl from devices/ })).toBeChecked();
     await drawer
       .getByRole('table', { name: 'Devices to start from' })
-      .locator(`tr[data-row="${routerId}"]`)
+      .locator(`tr[data-row="${switchId}"]`)
       .getByRole('checkbox', { name: 'Select row' })
       .check();
     await shoot(page, theme, 'new-crawl');
     await page.keyboard.press('Escape');
 
     await openApp(page, `/discovery/${crawlId}`, { backend, theme });
-    await expect(page.getByRole('region', { name: 'OSPF triangle/R1' })).toContainText('Not probed');
+    const crawled = page.getByRole('region', { name: 'Campus/DS2, old-core' });
+    await expect(crawled).toContainText('1 device could not be read');
+    await expect(crawled).toContainText('Only in a lab');
     await shoot(page, theme, 'crawl');
+    await page.getByRole('table', { name: 'Finds' }).locator('tr[data-row]').filter({ hasText: PRINTER }).dblclick();
+    await expect(page.getByRole('dialog', { name: PRINTER })).toContainText('Why it was not probed');
+    await shoot(page, theme, 'find-in-a-lab');
+    await page.keyboard.press('Escape');
 
     await openApp(page, '/discovery?tab=ignored', { backend, theme });
     await expect(page.getByRole('table', { name: 'Ignored addresses' })).toContainText(CONSOLES[2]);
