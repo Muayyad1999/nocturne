@@ -1,11 +1,11 @@
 # Completing Nocturne: what is still missing, and how each piece is built
 
-Nocturne's engine can do more than a person can reach. Eighty-three of its
-methods are named by no screen; some screens end in front of a wall; and a few
-things every network operator has had for twenty years — one alert for an
-outage instead of one per device behind it, a map with a floor plan under it,
-a screen for the wall — are not there at all. This document closes that
-distance. It specifies every piece that is still missing outside five
+Nocturne's engine can do more than a person can reach. Of its 482 methods 81
+are called by no screen (ten of them Discovery's, whose screen is being
+built); some screens end in front of a wall; and a few things every network
+operator has had for twenty years — one alert for an outage instead of one per
+device behind it, a map with a floor plan under it, a screen for the wall —
+are not there at all. This document closes that distance. It specifies every piece that is still missing outside five
 subjects with specifications of their own, precisely enough to build without
 guessing, and cuts them into deliveries that can be built side by side.
 
@@ -1952,3 +1952,280 @@ Listed for whoever edits them (part 13, delivery `last`); a builder does not:
   what exists, and the lab's as not in the build what is.
 
 ---
+## 11. What using the application showed
+
+### 11.1 The way back in: a locked vault, and an unknown host key
+
+**A dead end, seen.** Set a master password, restart Nocturne, and the vault is
+locked. Nothing in the interface unlocks it. Settings → Security says "Locked",
+offers *Change master password*, and the engine refuses that too: "the credential
+vault is locked; unlock it before changing the master password". *Lock now* does
+the same without a restart. Until somebody calls `vault.unlock` by hand no
+device can be logged in to, SNMP stops, and notification channels whose address
+is in the vault send nothing. This is the first thing to repair.
+
+* **`app/VaultGate`**: while `vault.state` is `locked`, a dialog over everything:
+  "Unlock Nocturne" — the master password (`autocomplete="current-password"`,
+  a sign when Caps Lock is on), [Unlock]. Wrong: "That is not the master
+  password", the field stays. *Carry on without it* closes it and leaves a band
+  at the top of every page: "The vault is locked: devices cannot be logged in to,
+  SNMP is not read, and 3 notification channels send nothing." [Unlock…]. It
+  follows `vault.changed`, so unlocking on one screen unlocks all.
+* Security shows [Unlock…] instead of *Change* while it is locked, and stops
+  saying "once per session": the password is asked for after every start.
+* `vault.set_password` with the right `current` works on a locked vault. Its
+  parameters are strict (`deny_unknown_fields`), and taking the password away has
+  to be said: `remove: true`. Today any call without `new` — a misspelled name is
+  enough — removes the master password and answers "ok" (tried).
+* **A server that restarts at night** must not wait for a person:
+  `nocturne-server --vault-password-file <file>` unlocks at start from a file only
+  its owner can read (refused otherwise, saying which mode it has; systemd's
+  `LoadCredential` fits). The log says that it was used, never what it held.
+
+**An unknown or changed host key** has no control either (read). `hostkeys.trust`
+is called by nothing, and the engine's refusals point to one: "trust it under
+Settings → Security → Known hosts". Under the policy `strict` no new device can
+ever be reached.
+
+* `hostkeys.refused {}` → `[{host, port, known?, presented: {algorithm,
+  fingerprint, openssh}, at, devices: [{id, name}]}]`: what the engine already
+  remembers of its refusals (`ConnectState::refusals`).
+* **`app/HostKeyDialog`** on `connect.host_key_changed`: which device, both
+  fingerprints in blocks of four, when the old one was first seen, "Right after
+  the device was replaced or its keys were made again; wrong if nobody knows of
+  such a thing: then somebody may be between you and it." *Keep refusing* has the
+  focus; *Trust the new key* asks for the device's name to be typed. One dialog
+  a host, also when a poll meets it every minute; a dismissed one stays in the
+  bell and under Security → *Refused*.
+* On `connect.host_key_unknown` (strict): a toast, "SW-7 showed a key nobody has
+  confirmed" [Look at it…], and the same dialog with one fingerprint and the
+  command that prints it on the device (`show ip ssh`, `ssh-keygen -lf …`) where
+  the device type names one (`operations.host_key`, text only).
+
+Tests: `a_locked_vault_is_unlocked_from_any_page`,
+`a_wrong_password_says_so_and_stays`,
+`a_misspelled_parameter_does_not_take_the_password_away`,
+`the_password_can_be_changed_on_a_locked_vault_by_who_knows_it`,
+`a_password_file_others_can_read_is_refused`,
+`a_changed_key_is_refused_until_it_is_trusted_by_name`,
+`under_strict_a_new_device_can_be_accepted`. End to end: the dead end above,
+walked through.
+
+### 11.2 Jobs, the bell and the badges
+
+* **Jobs** (specified in `spec-ui-pages.md`, never built): the status bar shows
+  "2 running · Backup 14 of 40"; it opens a drawer with what runs and the last 50
+  (`jobs.list`, `jobs.changed`): title, who or what started it, progress, how
+  long, and, opened, its last lines, its result in a sentence with a link to
+  where it lives, and *Stop*. *Clear the finished ones* (`jobs.clear`). A job the
+  person started ends in a toast with that link, on whatever page they are.
+* **The bell** holds this session's toasts, and nothing in it can be clicked
+  (read). It gets two parts: *Open now* — the ten worst firing alerts, failed
+  jobs of the last day, refused host keys, a locked vault — and *This session*.
+  Each row leads somewhere (`toast({… , to})`). The dot counts what is new since it
+  was last opened, alerts included.
+* **Badges and status items** exist only while their own page is open: the rail
+  shows "12" at Monitoring and forgets it on the next page (seen). Open alerts
+  (`alerts.summary`) and changes waiting for approval (`changes.list {state:
+  "planned"}`), with "6 monitored" and "12 open" in the status bar, move to
+  `app/builtins.ts`, each only when the build has the method.
+
+Tests: `the_badge_is_the_same_on_every_page`,
+`a_job_can_be_followed_after_leaving_its_page`,
+`a_line_of_the_bell_opens_what_it_is_about`.
+
+### 11.3 A device: its page and the list
+
+**Seen**: from a device's page there is no way to its terminal, its
+configuration, its changes or its logs, and nothing says that it has an open
+alert. All of that is specified in `spec-ui-pages.md`. The list has no *Open
+terminals* and no *Run command…*.
+
+**One menu for a device, everywhere.** `app/deviceActions.ts`: a registry —
+`registerDeviceAction({id, label, icon, group, order, requires, offered(device),
+run(devices)})`, with a sentence instead of `true` where an action is not
+possible ("nothing to log in to: it is monitored only"). `app/DeviceMenu` draws
+it. It is the menu of a row in every list of devices, of a node on the map, of
+the device in an alert's drawer and of its page. Each feature adds its own:
+Terminal · Open · Collect · Back up · New change… · Save its configuration… ·
+Restart… · Run commands… · Poll now · Hangs on… · Quiet for… (a maintenance
+window) · Look into it over SNMP… · Show on the map · Ask the assistant · Copy
+link · Edit… · Delete….
+
+**The page.** *Terminal* is its primary button; *Collect* and the menu beside it.
+
+* *Summary* gains: **Open alerts** and **Findings** (`insights.list {device_id}`),
+  worst first, each opening where it is dealt with; **Where** — "Hangs on SW-CORE
+  Gi1/0/5" (part 2), and for a device without neighbours the port its address is
+  seen on (`locate.host`); round-trip and CPU of the last day as sparklines.
+* **Configuration**: when it was last backed up, unsaved lines [Save…], the
+  newest text (hidden values, *Show them* as in Config), its versions with what
+  changed in each [Compare] [Open in Config].
+* **Changes** (`changes.list {device_id}`), **Logs** (`logs.query`, the newest 200,
+  live) [Open in Logs], and *Data*, *Interfaces*, *Notes* as they are.
+* A tab whose feature is not in the build is not there. The tab is in the
+  address: `/devices/<id>/<tab>`.
+* "Uptime 0 ms" (seen) reads "less than a minute".
+
+**The list**: the bulk bar gains *Open terminals* (asks from six on, 20 at most),
+*Run commands…* (`/automation/run?devices=…`, which that page learns to read) and
+*Quiet for…*.
+
+**The terminal**: `/terminal?device=<id>` shows that device's session or opens
+one. `Ctrl+Shift+Escape` leaves the terminal for the session list, because
+nothing does today and a keyboard user is caught in it.
+
+**Importing** (Devices, and IPAM): a table copied from a spreadsheet arrives with
+tabs, and in many countries a CSV with semicolons; both importers read commas
+only (`inventory.rs`, `portability.rs`) and see one column. They take the
+separator — tab, semicolon, comma — that splits the header line into the most
+known columns, and the preview says which it was. A header with none of the known
+names is refused with the names that are.
+
+Tests: `a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
+`an_action_that_is_not_possible_says_why`,
+`a_devices_page_opens_its_terminal`,
+`a_link_to_a_device_in_the_terminal_reuses_its_session`,
+`cells_copied_from_a_spreadsheet_are_imported`,
+`a_semicolon_file_is_read`. End to end: from an alert to the device, its
+terminal, its last change and its log lines, without the navigation rail.
+
+### 11.4 Finding anything
+
+The box in the header says "Search or run a command". Typing `DS1`, a device,
+answers "No matching command" (seen). `search.query` exists, finds devices,
+notes, incidents, changes, configuration lines, addresses and log lines, and no
+screen calls it.
+
+* **The palette finds things.** From two characters on, 150 ms after the last
+  key: commands first when they match by name, then `search.query {q, limit: 5}` in
+  groups. An address or a MAC gets its answer on top: "10.10.20.14 is on AS2
+  Fa0/2, VLAN 20, seen 4 min ago". What did not answer in time is said ("Logs did
+  not answer in time" [Search there]). `>` looks among commands only.
+* Enter opens; `→` on a device lists its actions in place (`DS1 › Terminal`).
+* For an address nobody knows: *Ping it* · *Open a terminal to it…* · *Which
+  network is it in*.
+* `registerSearch({id, group, icon, requires, search(text, signal)})` in
+  `app/CommandPalette` for what other features know: checks, readings, maps,
+  boards, places, cameras.
+* **Empty**, it shows what was opened last (devices, changes, incidents, maps:
+  names and addresses of pages, 20, in this browser; *Forget them* in Settings →
+  General) before the commands. The overview shows the same five under *Recently
+  opened*.
+* A link of Nocturne pasted into it opens (11.7).
+* `?` opens **Shortcuts**: every command with a key, and the keys of tables,
+  trees, maps and the terminal, which register them (`registerKeys({scope, label,
+  keys})`), with a filter.
+
+Tests: `a_device_is_found_by_part_of_its_name`,
+`a_mac_address_says_which_port_it_is_on`, `a_slow_source_does_not_hold_the_rest`,
+`an_answer_to_an_older_question_is_dropped`, `every_key_in_the_list_works` (the
+list is made of the registrations).
+
+### 11.5 Settings without a screen
+
+Settings shows six sections. Sixteen more exist in the engine; for the desktop
+application there is no other way to change them (read). `sections.ts` lists three
+of them behind methods that do not exist (`monitor.settings`, `logs.receivers`,
+`ai.providers`), so they never appear. A section is offered when `settings.all`
+has it. Each is a `Group` of `Setting`s in its own file, saved one by one as
+today.
+
+| Section | Holds |
+|---|---|
+| `monitoring` | polling on or off; polls at once (1–256); polls missed before a device is down (1–10); ping timeout (100–10,000 ms); command-line interval (60–86,400 s); QoS interval and classes a device; checks on or off, history (1–365 days); certificate warning (1–90 days); kept: raw 1–7 days, hourly 7–365 days; **tell people about lab devices**; part 2's five |
+| `logs` | receivers for syslog, traps and flows: on, port, address, *only known communities*; days (1–365) and rows (10,000–50,000,000) kept; lines from unknown senders: keep or drop. *Delete stored lines…* (`logs.clear`: by stream and age, with the number first). The lines to paste into a device are there already, in Logs → Receivers; this links to it |
+| `config` | back up the saved configuration too; back up when a device reports a change; at once (1–32); versions kept (5–5,000). *Back up every night* (a schedule, 11.13) |
+| `changes` | default minutes of the dead-man switch (1–240); devices at once (1–32); tries and seconds to reconnect; keep transcripts; **a ticket is required**; **apply through device types nobody has verified** |
+| `assistant` | **what it may do by itself** (draft, lab, low risk) with what each means; ask before every read; steps a turn (1–200); its own instructions; time limits; it lives under Assistant → Settings today in part, and that page links here |
+| `automation` | devices at once; runs kept; output kept; schedules on or off; triggers on or off; catch up on missed runs within; Ansible: where it is, how long it may take |
+| `discovery` | hosts a scan (1–65,536), packets a second, at once, timeout, ports; networks never to scan; **scan public addresses**; how far a crawl goes (1–10); scans kept |
+| `topology` | when data is old (1–720 h); addresses that make a port an access port (1–50); fold port channels; snapshots kept; how a new map is arranged |
+| `ops` | minutes suggested around an incident; grace around planned work |
+| `detect` | on or off; each detection on or off; grace; how many views of secrets and failed unlocks in how long |
+| `terminal` | lines kept in memory; log every session; sign in by itself; close after silence; keepalive |
+| `labs` | labs at once (1–32); real protocol timers; packets kept; **address a lab device is opened to** |
+| `ipam` | days until a sighting is old; follow collections by itself; largest block shown address by address |
+| `toolbox` | limits of probes and sweeps; the TFTP and syslog servers of Tools; runs kept |
+| `files` | how much room pictures may take (part 3) |
+| `backup` | 11.11 |
+
+Those in bold ask once and say what they mean. The engine checks what is written:
+each section registers `settings::check_writes` (only `insights` does today; every
+other section stores any JSON, and one wrong value makes the section unreadable)
+and answers `details.field` with the range: "`down_after` is a whole number from 1
+to 10". A value out of range that is stored already is shown with that sentence
+and *Use the default*.
+
+*Credentials* gains **Make a key pair…** (`keys.generate`, called by no screen): the
+private half goes into the vault and is not shown, the public half is there to
+copy, with the lines that install it on the device types that say how.
+
+Tests: `every_section_of_the_engine_has_a_screen` (from `settings.all`: a new
+section without one fails), `a_value_out_of_range_is_refused_at_its_field`,
+`a_stored_value_out_of_range_can_be_put_right`,
+`letting_the_assistant_apply_asks_first`.
+
+### 11.6 Rows, tables and times
+
+* **One click opens.** A click on a row marks it and does nothing else; a second
+  one opens it, and nothing says so (seen, in every table). A click opens what
+  Enter opens, except on a control, on a tick box, or when text was selected. On
+  a touch screen the same.
+* **Names get the room.** In Devices, names are cut at 150 pixels while a third
+  of the table is empty (seen). A column may be `grow`; the name column is. The
+  edge of a header can be dragged (or `Alt+←/→` on it), a double click fits, and
+  widths are remembered for each table in this browser.
+* **What is on the screen can be taken along**: Ctrl or ⌘ `C` copies the selected
+  rows with tabs; the table's menu has *Copy as a table* and *Download as CSV*
+  (guarded against formulas, as the engine's exports are), of all rows that match,
+  not only those drawn.
+* **The two settings that do nothing** (read): *Density* is given to every table
+  that does not ask for another; *Clock* is what `lib/time.ts` writes, seconds and
+  tooltips included. Durations and the UTC line stay 24-hour.
+* **A time is measured by the engine's clock**, not the browser's: "3 min ago" is
+  wrong by the difference of the two today. `lib/serverClock.ts` takes the offset
+  the local alerts already estimate. A time of 0 is "—", not "56 years ago".
+* **A filter keeps the old rows, dimmed, until the new ones are there**
+  (`useRpc(…, {keepPrevious: true})`); today the table empties and shows a skeleton
+  at each letter.
+* **Not live.** When the connection has been gone for five seconds a band under
+  the header says "Not connected since 14:02:10. What you see is from then."
+  Today a small word in the corner changes (read).
+
+Tests: `a_click_opens_and_a_selection_does_not`,
+`a_column_that_was_dragged_stays_as_it_was_left`,
+`a_name_that_begins_with_an_equals_sign_is_no_formula`,
+`twelve_hour_clocks_are_twelve_hour_everywhere`,
+`a_browser_an_hour_ahead_shows_the_same_ages`.
+
+### 11.7 Addresses, links and unsaved work
+
+* **Everything a person can open has an address**, written with `replace` so that
+  Back leaves the page:
+
+  | Screen | Address |
+  |---|---|
+  | Devices | `/devices?q&site&role&tag&type&status&lab`, `/devices/<id>/<tab>?interface` |
+  | Topology | part 3 |
+  | Monitoring | `?alert=<id>` (local alerts bring it), `/monitoring/interfaces?port=<device>~<name>`, `/monitoring/charts` (part 6), `/monitoring/insights?finding`, `/monitoring/rules?rule` |
+  | Config | `/config/history?device&version&against`, `/config/compliance?policy&finding` |
+  | Changes | `/changes?state&device`, `/changes/new?devices&lines&title` (filled in, never sent) |
+  | IPAM | `/ipam?block&address&tab&q` |
+  | Lab, Tools, Settings, Operations | `/lab/<id>?node`, `/tools/<tool>?…` its fields but never a secret one, `/settings/<section>`, as today |
+
+* `app/links.ts` has one function for each kind of thing; screens use it instead of
+  writing addresses. **Copy link** is in the header of every page (`Ctrl+Shift+L`):
+  the full address in a browser, `nocturne:/devices/…` in the desktop, and either
+  opens when pasted into the palette. The token is never part of it.
+* **Unsaved work asks.** `app/unsaved.ts`: `useUnsaved(dirty, "the rule “Uplink
+  down”")` in every drawer and dialog with fields. Closing it, going elsewhere,
+  reloading or closing the desktop's window asks: "Leave without saving the rule
+  “Uplink down”?" [Stay] [Leave]. Today all of these throw it away without a word
+  (read).
+
+Tests: `a_filter_survives_a_reload_and_back_leaves_the_page`,
+`a_copied_link_opens_the_same_thing_and_holds_no_token`,
+`half_a_rule_is_not_lost_to_a_click_beside_it`,
+`closing_the_desktop_window_asks_when_something_is_unsaved`.
+
