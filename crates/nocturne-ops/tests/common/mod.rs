@@ -36,8 +36,10 @@ pub struct With {
     /// `terminal.list`, `terminal.snapshot`, `terminal.logs.list` and
     /// `terminal.logs.read`, over real sessions on the fake devices.
     pub terminal: bool,
-    /// `topology.export`.
+    /// `topology.export` and `topology.get`.
     pub topology: bool,
+    /// `maintenance.list`.
+    pub maintenance: bool,
     /// `metrics.query_many`, over the core's sample store.
     pub metrics: bool,
 }
@@ -58,6 +60,7 @@ impl With {
             locate: true,
             terminal: true,
             topology: true,
+            maintenance: true,
             metrics: true,
         }
     }
@@ -99,6 +102,10 @@ pub struct Fixture {
     pub held: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
     /// The drawing `topology.export` returns.
     pub topology_svg: Mutex<String>,
+    /// The graph `topology.get` returns: nodes and links.
+    pub topology_graph: Mutex<Value>,
+    /// The maintenance windows, as they are now.
+    pub maintenance: Mutex<Vec<Value>>,
     /// What `metrics.query_many` answers instead of reading the store.
     pub metrics_answer: Mutex<Option<Value>>,
     /// The session logs `terminal.logs.*` serve: the index row and the text.
@@ -212,10 +219,12 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
             Ok(Value::Array(
                 alerts
                     .into_iter()
+                    // As `nocturne-monitor` reads it: when the alert was last
+                    // heard. One that is open and has been silent since
+                    // before `since` is not in the answer.
                     .filter(|alert| {
                         since.is_none_or(|since| {
-                            alert["started_at"].as_i64().unwrap_or(0) >= since
-                                || alert["resolved_at"].is_null()
+                            alert["last_seen_at"].as_i64().unwrap_or(0) >= since
                         })
                     })
                     .filter(|alert| match state.as_deref() {
@@ -446,6 +455,21 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
                 "filename": format!("topology-physical.{format}"),
                 "text": app.state::<Fixture>().topology_svg.lock().clone(),
             }))
+        });
+        stub!(builder, "topology.get", |app, _params| {
+            let graph = app.state::<Fixture>().topology_graph.lock().clone();
+            Ok(if graph.is_null() {
+                json!({"nodes": [], "links": [], "generated_at": now_ms()})
+            } else {
+                graph
+            })
+        });
+    }
+    if with.maintenance {
+        stub!(builder, "maintenance.list", |app, _params| {
+            Ok(Value::Array(
+                app.state::<Fixture>().maintenance.lock().clone(),
+            ))
         });
     }
     if with.metrics {
@@ -734,6 +758,15 @@ pub fn change(
     })
 }
 
+/// The versions a change wrote down for its (only) device: what was there
+/// before it sent a line, and what it left. A change that never verified has
+/// no second one.
+pub fn wrote(mut change: Value, before: i64, after: Option<i64>) -> Value {
+    change["targets"][0]["result"]["before_version_id"] = json!(before);
+    change["targets"][0]["result"]["after_version_id"] = json!(after);
+    change
+}
+
 /// A change that has not run yet.
 pub fn planned_change(id: &str, title: &str, device_id: &str, created_at: i64) -> Value {
     json!({
@@ -812,6 +845,84 @@ pub fn backup(app: &App, device_id: &str, text: &str, source: &str) -> i64 {
         .expect("a stored configuration")
         .0
         .id
+}
+
+/// The same, taken at a time of the test's choosing.
+pub fn backup_at(app: &App, device_id: &str, text: &str, source: &str, at: i64) -> i64 {
+    let id = backup(app, device_id, text, source);
+    app.store()
+        .with(|conn| conn.execute("UPDATE configs SET taken_at = ?1 WHERE id = ?2", [at, id]))
+        .expect("the configuration's time is set");
+    id
+}
+
+/// An entry of the audit trail as another feature wrote it at that time.
+pub fn audited(
+    app: &App,
+    at: i64,
+    action: &str,
+    device_id: Option<&str>,
+    message: &str,
+    body: Value,
+) {
+    app.store()
+        .log_append(&nocturne_app::store::LogEntry {
+            id: 0,
+            ts: at,
+            stream: "audit".into(),
+            device_id: device_id.map(str::to_string),
+            severity: None,
+            source: action.into(),
+            message: message.into(),
+            body: Some(body),
+        })
+        .expect("the entry is written");
+}
+
+/// Somebody takes an alert: what `alerts.ack` leaves on the alert and in the
+/// trail.
+pub fn take_alert(app: &App, alert_id: &str, at: i64, note: &str) {
+    let fixture = fixture(app);
+    let mut alerts = fixture.alerts.lock();
+    let alert = alerts
+        .iter_mut()
+        .find(|alert| alert["id"] == json!(alert_id))
+        .expect("the alert is there");
+    if alert["state"] == json!("firing") {
+        alert["state"] = json!("acknowledged");
+    }
+    alert["acked_at"] = json!(at);
+    alert["ack_note"] = json!(note);
+    let title = alert["title"].as_str().unwrap_or_default().to_string();
+    let device_id = alert["device_id"].as_str().map(str::to_string);
+    drop(alerts);
+    audited(
+        app,
+        at,
+        "alert.ack",
+        device_id.as_deref(),
+        &format!("Acknowledged the alert `{title}`"),
+        json!({"alert_id": alert_id, "note": note}),
+    );
+}
+
+/// An incident as it is stored, for one whose times are not now.
+pub fn put_incident(app: &App, incident: &nocturne_ops::model::Incident) {
+    use nocturne_ops::records::{self, Kind, Record};
+    records::save(
+        app.store(),
+        Kind::Incident,
+        &Record {
+            id: incident.id.clone(),
+            sort: incident.started_at,
+            facet: format!("{}:{}", incident.state.as_str(), incident.severity.as_str()),
+            head: serde_json::to_string(&incident.head()).expect("a head"),
+            search: incident.search_text(),
+            body: serde_json::to_string(incident).expect("a body"),
+            links: incident.links(),
+        },
+    )
+    .expect("the incident is stored");
 }
 
 /// The start of a period that is comfortably in the past.

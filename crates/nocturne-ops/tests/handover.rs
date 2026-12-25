@@ -1,14 +1,82 @@
-//! The shift handover through `App::rpc`: period boundaries, `unplanned`
-//! detection, saving, and what it does when a source is missing.
+//! The shift handover through `App::rpc`: what a period holds, whose doing a
+//! configuration change was, who wrote a handover and who took it over, and
+//! what it does when a source is missing. A whole night on one sheet is in
+//! `tests/night.rs`.
 
 mod common;
 
-use common::{With, alert, backdate, backup, change, fixture, lab, reachability, resolved, rpc};
+use common::{
+    With, alert, audited, backdate, backup, change, fixture, lab, planned_change, reachability,
+    resolved, rpc, take_alert, wrote,
+};
+use nocturne_app::App;
 use nocturne_app::util::now_ms;
+use nocturne_ops::timefmt::Zone;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
+const MINUTE: i64 = 60_000;
 const HOUR: i64 = 3_600_000;
+
+fn utc() -> Zone {
+    Zone::resolve(Some(0)).unwrap()
+}
+
+/// A line of a sheet as somebody whose clock is `zone` reads it.
+fn words(line: &Value, zone: &Zone) -> String {
+    line["parts"]
+        .as_array()
+        .expect("a line has parts")
+        .iter()
+        .map(|part| match part["text"].as_str() {
+            Some(text) => text.to_string(),
+            None => {
+                let at = part["at"].as_i64().expect("a moment");
+                if part["day"] == json!(true) {
+                    zone.datetime(at)
+                } else {
+                    zone.time(at)
+                }
+            }
+        })
+        .collect()
+}
+
+/// The lines of one section of a handover's sheet; empty when it has none.
+fn section(handover: &Value, id: &str) -> Vec<Value> {
+    handover["sheet"]["sections"]
+        .as_array()
+        .expect("a handover has its sheet")
+        .iter()
+        .find(|section| section["id"] == json!(id))
+        .map(|section| section["lines"].as_array().cloned().unwrap_or_default())
+        .unwrap_or_default()
+}
+
+fn told(handover: &Value, id: &str) -> Vec<String> {
+    section(handover, id)
+        .iter()
+        .map(|line| words(line, &utc()))
+        .collect()
+}
+
+async fn refused(app: &App, method: &str, params: Value) -> nocturne_app::AppError {
+    match app.rpc(method, params).await {
+        Ok(answer) => panic!("`{method}` should have refused, and answered {answer}"),
+        Err(err) => err,
+    }
+}
+
+fn audit_messages(audit: &Value) -> Vec<String> {
+    audit["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["message"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// ------------------------------------------------------------ what it holds
 
 #[tokio::test]
 async fn the_handover_is_the_shift_and_only_the_shift() {
@@ -27,8 +95,9 @@ async fn the_handover_is_the_shift_and_only_the_shift() {
             since + 2 * HOUR,
         ),
         alert("inside-open", &two, "critical", since + 3 * HOUR),
-        // Before the shift and still firing: not "fired on my shift", but
-        // certainly still open.
+        // Before the shift, still open, and silent ever since: not "fired on
+        // my shift", but certainly still open. The alert list does not have
+        // it when it is asked what was heard since the shift began.
         alert("before-open", &one, "medium", since - 5 * HOUR),
         // Entirely before the shift.
         resolved(
@@ -113,8 +182,12 @@ async fn the_handover_is_the_shift_and_only_the_shift() {
         handover["backups"]["failed"][0]["error"],
         "authentication failed"
     );
-    assert!(handover["unavailable"].as_array().unwrap().is_empty());
+    assert_eq!(handover["unavailable"], json!([]));
     assert_eq!(handover["notes"], "");
+    assert!(
+        handover.get("last").is_none(),
+        "there was no handover before this one: {handover}"
+    );
 
     // Two consecutive handovers share no item and leave no gap.
     let earlier = rpc(
@@ -124,6 +197,17 @@ async fn the_handover_is_the_shift_and_only_the_shift() {
     )
     .await;
     assert_eq!(earlier["alerts"]["fired"], 2, "the two before the shift");
+    let open: Vec<&str> = earlier["alerts"]["still_open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|alert| alert["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        open,
+        ["before-open"],
+        "what began after that shift is nothing it can hand over"
+    );
     let earlier_applied: Vec<&str> = earlier["changes"]["applied"]
         .as_array()
         .unwrap()
@@ -142,25 +226,42 @@ async fn the_handover_is_the_shift_and_only_the_shift() {
 }
 
 #[tokio::test]
-async fn a_configuration_change_no_applied_change_covers_is_unplanned() {
-    let lab = lab(&["SW1", "SW2"], With::all()).await;
+async fn a_configuration_change_belongs_to_the_change_that_wrote_it_and_to_no_other() {
+    let lab = lab(&["SW1", "SW2", "SW3"], With::all()).await;
     let app = &lab.app;
-    let (one, two) = (lab.id("SW1"), lab.id("SW2"));
+    let (one, two, three) = (lab.id("SW1"), lab.id("SW2"), lab.id("SW3"));
     let now = now_ms();
 
-    backup(app, &one, "hostname SW1\n", "scheduled");
-    backup(app, &one, "hostname SW1\nvlan 20\n", "post-change");
+    // SW1: a change of ours, and somebody on the console right behind it.
+    let before = backup(app, &one, "hostname SW1\n", "scheduled");
+    let after = backup(app, &one, "hostname SW1\nvlan 20\n", "post-change");
+    backup(app, &one, "hostname SW1\nvlan 20\nvlan 666\n", "event");
+    // SW2: only somebody on the console, in the very minutes of the change.
     backup(app, &two, "hostname SW2\n", "scheduled");
     backup(app, &two, "hostname SW2\nno ip routing\n", "manual");
-    // A change that covers SW1 right now, and nothing for SW2.
-    fixture(app).changes.lock().push(change(
-        "c1",
-        "Add VLAN 20",
-        "applied",
-        &one,
-        now - 60_000,
-        now,
-    ));
+    // SW3: a change of ours that was taken back since.
+    let clean = backup(app, &three, "hostname SW3\n", "scheduled");
+    let left = backup(app, &three, "hostname SW3\nvlan 30\n", "post-change");
+    fixture(app).changes.lock().extend([
+        wrote(
+            change("c1", "Add VLAN 20", "applied", &one, now - 60_000, now),
+            before,
+            Some(after),
+        ),
+        wrote(
+            change(
+                "c3",
+                "Add VLAN 30",
+                "rolled_back",
+                &three,
+                now - 60_000,
+                now,
+            ),
+            clean,
+            Some(left),
+        ),
+    ]);
+    fixture(app).changes.lock()[1]["targets"][0]["result"]["state"] = json!("rolled_back");
 
     let handover = rpc(
         app,
@@ -168,26 +269,126 @@ async fn a_configuration_change_no_applied_change_covers_is_unplanned() {
         json!({"since": now - HOUR, "until": now + HOUR}),
     )
     .await;
-    let changes = handover["config_changes"].as_array().unwrap();
-    // Two devices, two movements each — the baseline and the change — but a
-    // first backup is a baseline, so only the real movements can be
-    // unplanned.
-    let unplanned: Vec<&Value> = changes
+    let moved: Vec<(String, Value, Value, Value)> = handover["config_changes"]
+        .as_array()
+        .unwrap()
         .iter()
-        .filter(|change| change["unplanned"] == json!(true) && change["first"] == json!(false))
+        .filter(|change| change["first"] == json!(false))
+        .map(|change| {
+            (
+                change["device"].as_str().unwrap().to_string(),
+                change["made_by"].clone(),
+                change["unplanned"].clone(),
+                change["checked"].clone(),
+            )
+        })
         .collect();
-    assert_eq!(unplanned.len(), 1, "{changes:#?}");
-    assert_eq!(unplanned[0]["device"], "SW2");
-    assert_eq!(unplanned[0]["lines_added"], 1);
-    assert_eq!(unplanned[0]["lines_removed"], 0);
-    assert!(
-        changes.iter().any(|change| change["device"] == json!("SW1")
-            && change["unplanned"] == json!(false)
-            && change["checked"] == json!(true)),
-        "SW1's movement is explained by the applied change"
+    let of = |device: &str| -> Vec<(Value, Value, Value)> {
+        moved
+            .iter()
+            .filter(|(name, ..)| name == device)
+            .map(|(_, made_by, unplanned, checked)| {
+                (made_by.clone(), unplanned.clone(), checked.clone())
+            })
+            .collect()
+    };
+    let mut first = of("SW1");
+    first.sort_by_key(|(made_by, ..)| made_by.is_null());
+    assert_eq!(
+        first,
+        [
+            (
+                json!({"id": "c1", "title": "Add VLAN 20"}),
+                json!(false),
+                json!(true)
+            ),
+            // A minute later is not "covered": the change wrote down which
+            // version it left, and this is another one.
+            (Value::Null, json!(true), json!(true)),
+        ]
+    );
+    assert_eq!(of("SW2"), [(Value::Null, json!(true), json!(true))]);
+    assert_eq!(
+        of("SW3"),
+        [(
+            json!({"id": "c3", "title": "Add VLAN 30", "undone": true}),
+            json!(false),
+            json!(true)
+        )],
+        "its lines are not in force any more, and nobody may read them as if they were"
     );
 
-    // Without a change feature, nothing can be called unplanned.
+    // What a person reads names the change, and leads to that very device.
+    let lines = section(&handover, "changes");
+    let read: Vec<String> = lines.iter().map(|line| words(line, &utc())).collect();
+    for expected in [
+        "SW1 was changed outside Nocturne (+1 −0 lines): no change made here did it",
+        "SW2 was changed outside Nocturne (+1 −0 lines): no change made here did it",
+        "SW3 was changed (+1 −0 lines) by Add VLAN 30, which was taken back since",
+    ] {
+        assert!(read.contains(&expected.to_string()), "{read:#?}");
+    }
+    let by_hand = lines
+        .iter()
+        .find(|line| words(line, &utc()).starts_with("SW2 was changed"))
+        .unwrap();
+    assert_eq!(by_hand["parts"][0]["ref"]["type"], "config_version");
+    assert_eq!(
+        by_hand["parts"][0]["ref"]["device_id"],
+        json!(two),
+        "the line opens the history of that device, not the first of the list"
+    );
+}
+
+#[tokio::test]
+async fn whose_doing_it_was_is_not_known_rather_than_assumed() {
+    // The change was applied by a version that wrote down no version ids.
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    let now = now_ms();
+    backup(app, &one, "hostname SW1\n", "scheduled");
+    backup(app, &one, "hostname SW1\nvlan 20\n", "post-change");
+    let mut old = change("c1", "Add VLAN 20", "applied", &one, now - 60_000, now);
+    old["targets"][0]["result"]["before_version_id"] = Value::Null;
+    old["targets"][0]["result"]["after_version_id"] = Value::Null;
+    fixture(app).changes.lock().push(old);
+    let period = json!({"since": now - HOUR, "until": now + HOUR});
+    let moved = |handover: &Value| -> Value {
+        handover["config_changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|change| change["first"] == json!(false))
+            .expect("the movement is reported")
+            .clone()
+    };
+    let handover = rpc(app, "handover.generate", period.clone()).await;
+    let row = moved(&handover);
+    assert_eq!(
+        (&row["made_by"], &row["unplanned"], &row["checked"]),
+        (&Value::Null, &json!(false), &json!(false)),
+        "{row}"
+    );
+    assert!(
+        told(&handover, "changes")
+            .iter()
+            .any(|line| line.contains("whether a change made here did it is not known")),
+        "{:#?}",
+        told(&handover, "changes")
+    );
+
+    // The change that may have done it cannot be read.
+    fixture(app).fail("changes.get");
+    let handover = rpc(app, "handover.generate", period).await;
+    let row = moved(&handover);
+    assert_eq!(row["checked"], false);
+    assert!(
+        row["why"].as_str().unwrap().contains("“Add VLAN 20”"),
+        "the reason names it: {row}"
+    );
+
+    // And without a change feature, nothing can be called unplanned.
     let blind = common::lab(&["SW1"], With::nothing()).await;
     backup(&blind.app, &blind.id("SW1"), "a\n", "scheduled");
     backup(&blind.app, &blind.id("SW1"), "a\nb\n", "manual");
@@ -197,15 +398,47 @@ async fn a_configuration_change_no_applied_change_covers_is_unplanned() {
         json!({"since": now - HOUR, "until": now + HOUR}),
     )
     .await;
-    let changes = handover["config_changes"].as_array().unwrap();
-    assert!(!changes.is_empty(), "the movements are still reported");
-    assert!(
-        changes
-            .iter()
-            .all(|change| change["unplanned"] == json!(false) && change["checked"] == json!(false)),
-        "with nothing to check against, `unplanned` is not claimed: {changes:#?}"
+    let row = moved(&handover);
+    assert_eq!(
+        (&row["unplanned"], &row["checked"]),
+        (&json!(false), &json!(false))
     );
     assert_eq!(handover["changes"], Value::Null);
+}
+
+#[tokio::test]
+async fn the_first_backup_of_a_device_is_nobodys_change() {
+    let names: Vec<String> = (1..=18).map(|index| format!("SW{index}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let lab = lab(&names, With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    for name in &names {
+        backup(app, &lab.id(name), &format!("hostname {name}\n"), "manual");
+    }
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": now - HOUR, "until": now + HOUR}),
+    )
+    .await;
+    let moved = handover["config_changes"].as_array().unwrap();
+    assert_eq!(moved.len(), 18);
+    assert!(
+        moved
+            .iter()
+            .all(|change| change["first"] == json!(true) && change["unplanned"] == json!(false)),
+        "{moved:#?}"
+    );
+    assert_eq!(
+        told(&handover, "changes"),
+        ["18 devices were backed up for the first time"]
+    );
+    assert_eq!(
+        fixture(app).called("changes.get"),
+        0,
+        "nobody is asked who made a first backup"
+    );
 }
 
 #[tokio::test]
@@ -255,6 +488,7 @@ async fn devices_that_went_down_come_from_the_reachability_samples() {
         "the line says which samples it came from: {}",
         went_down[0]
     );
+    assert_eq!(told(&handover, "happened"), ["SW1 was down for 5 min"]);
     // SW2 is unreachable now, but nothing ever measured it, so it cannot be
     // said to have gone down during the shift.
     assert_eq!(
@@ -262,6 +496,65 @@ async fn devices_that_went_down_come_from_the_reachability_samples() {
         "SW2 has never been measured, so nothing can be said about it"
     );
     assert_eq!(handover["devices"]["unreachable_now"][0]["name"], "SW2");
+    let devices = told(&handover, "devices");
+    assert!(
+        devices.contains(&"SW2 does not answer now".to_string())
+            && devices.contains(
+                &"1 device has never been watched, so whether it went down is not known"
+                    .to_string()
+            ),
+        "{devices:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_device_that_was_down_when_the_shift_began_is_down_since_it_went_down() {
+    let lab = lab(&["SW1", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - HOUR;
+    let (one, two) = (lab.id("SW1"), lab.id("SW2"));
+    for id in [&one, &two] {
+        backdate(app, id, since - 10 * HOUR);
+    }
+    // SW1 stopped answering three hours before the shift and still does not
+    // answer; SW2 came back ten minutes into the shift.
+    reachability(
+        app,
+        &one,
+        since - 4 * HOUR,
+        &format!("{}{}", "1".repeat(60), "0".repeat(239)),
+    );
+    reachability(
+        app,
+        &two,
+        since - 4 * HOUR,
+        &format!("{}{}{}", "1".repeat(220), "0".repeat(30), "1".repeat(49)),
+    );
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let row = |name: &str| -> Value {
+        handover["devices"]["went_down"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == json!(name))
+            .unwrap_or_else(|| panic!("{name} is not there: {handover:#}"))
+            .clone()
+    };
+    let near = |value: &Value, wanted: i64| (value.as_i64().unwrap() - wanted).abs() <= 5 * MINUTE;
+    let dead = row("SW1");
+    assert!(near(&dead["at"], since - 3 * HOUR), "{dead}");
+    assert_eq!(dead["ongoing"], true);
+    assert!(near(&dead["down_ms"], 4 * HOUR), "{dead}");
+    let back = row("SW2");
+    assert!(near(&back["at"], since - 20 * MINUTE), "{back}");
+    assert!(near(&back["down_ms"], 30 * MINUTE), "{back}");
+    assert_eq!(back["ongoing"], false);
 }
 
 #[tokio::test]
@@ -295,10 +588,97 @@ async fn a_removed_device_is_recovered_from_the_audit_trail() {
     );
     // The device still there was added in this process, inside the period.
     assert_eq!(handover["devices"]["added"].as_array().unwrap().len(), 1);
+    let devices = told(&handover, "devices");
+    assert!(
+        devices.contains(&"SW1 is new in the inventory".to_string())
+            && devices.contains(&"SW2 was deleted from the inventory".to_string()),
+        "{devices:#?}"
+    );
 }
 
 #[tokio::test]
-async fn saving_a_handover_regenerates_its_data_and_keeps_only_the_prose() {
+async fn what_people_wrote_as_they_took_an_alert_is_told_in_their_words() {
+    let lab = lab(&["SW1", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let (one, two) = (lab.id("SW1"), lab.id("SW2"));
+    let now = now_ms();
+    let since = now - 8 * HOUR;
+    let mut noisy = alert("a1", &one, "high", since + HOUR);
+    noisy["title"] = json!("Input errors on Gi0/3");
+    fixture(app).alerts.lock().extend([
+        noisy,
+        alert("a2", &two, "critical", since + 2 * HOUR),
+        // Taken, and over since: it was raised by nothing that is on the
+        // sheet, so what was said about it is said here.
+        alert("a3", &two, "medium", since + 3 * HOUR),
+    ]);
+    // Two people took one alert: the alert keeps the last note only.
+    take_alert(
+        app,
+        "a1",
+        since + HOUR + MINUTE,
+        "I am on it, cable is being changed",
+    );
+    take_alert(app, "a1", since + 2 * HOUR, "I take it");
+    take_alert(app, "a3", since + 3 * HOUR, "PoE budget, moved the camera");
+    fixture(app).alerts.lock()[2]["state"] = json!("resolved");
+    fixture(app).alerts.lock()[2]["resolved_at"] = json!(since + 4 * HOUR);
+
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    assert_eq!(handover["alerts"]["taken"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        told(&handover, "taken"),
+        [
+            "Input errors on Gi0/3 on SW1: “I am on it, cable is being changed”, then “I take it”"
+                .to_string(),
+            format!("{two} is not answering on SW2, over since: “PoE budget, moved the camera”"),
+        ]
+    );
+    let open = section(&handover, "open");
+    assert_eq!(open.len(), 1, "the one nobody took: {open:#?}");
+    assert_eq!(
+        open[0]["parts"][0]["ref"],
+        json!({"type": "alert", "id": "a2"})
+    );
+}
+
+#[tokio::test]
+async fn a_snooze_that_ends_in_the_next_shift_says_when() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    let now = now_ms();
+    let since = now - 8 * HOUR;
+    let mut quiet = alert("a1", &one, "high", since + HOUR);
+    quiet["snoozed_until"] = json!(now + HOUR);
+    let mut over = alert("a2", &one, "high", since + HOUR);
+    over["snoozed_until"] = json!(now - HOUR);
+    fixture(app).alerts.lock().extend([quiet, over]);
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let taken = told(&handover, "taken");
+    assert_eq!(taken.len(), 1, "{taken:#?}");
+    assert!(
+        taken[0].starts_with(&format!("Quiet until {}: ", utc().time(now + HOUR))),
+        "{taken:#?}"
+    );
+    // A snooze that has run out keeps nothing quiet.
+    assert_eq!(told(&handover, "open").len(), 1);
+}
+
+// ------------------------------------------------------------ who wrote it
+
+#[tokio::test]
+async fn saving_a_handover_makes_its_data_and_keeps_only_the_prose() {
     let lab = lab(&["SW1"], With::all()).await;
     let app = &lab.app;
     let one = lab.id("SW1");
@@ -322,6 +702,7 @@ async fn saving_a_handover_regenerates_its_data_and_keeps_only_the_prose() {
     tampered["alerts"] = json!({"fired": 999, "resolved": 999, "still_open": []});
     tampered["devices"] = json!({"added": [], "removed": [], "went_down": [],
                                  "unreachable_now": []});
+    tampered["sheet"] = json!({"sections": []});
     let saved = rpc(
         app,
         "handover.save",
@@ -333,6 +714,7 @@ async fn saving_a_handover_regenerates_its_data_and_keeps_only_the_prose() {
         saved["data"]["alerts"]["fired"], 1,
         "the data sections are the server's own, not the ones sent"
     );
+    assert_eq!(told(&saved["data"], "open").len(), 1);
     assert_eq!(saved["notes"], "Watch SW1. The optic is on order.");
     assert_eq!(saved["period"], json!({"since": since, "until": now}));
     assert_eq!(saved["author"], "mo");
@@ -346,32 +728,18 @@ async fn saving_a_handover_regenerates_its_data_and_keeps_only_the_prose() {
 
     let fetched = rpc(app, "handover.get", json!({"id": id})).await;
     assert_eq!(fetched["notes"], saved["notes"]);
-    // The prose is searchable.
-    assert_eq!(
-        rpc(app, "handover.list", json!({"query": "optic"})).await["handovers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(
-        rpc(app, "handover.list", json!({"query": "nonsense"})).await["handovers"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
-
-    // Editing keeps the id and the author and still regenerates the data.
-    let edited = rpc(
-        app,
-        "handover.save",
-        json!({"id": id, "since": since, "until": now, "notes": "Watch SW1 closely."}),
-    )
-    .await;
-    assert_eq!(edited["id"], json!(id));
-    assert_eq!(edited["author"], "mo");
-    assert_eq!(edited["notes"], "Watch SW1 closely.");
-    assert_eq!(edited["data"]["alerts"]["fired"], 1);
+    assert_eq!(fetched["data"]["sheet"], saved["data"]["sheet"]);
+    // The prose is searchable, and so is the name.
+    for (query, found) in [("optic", 1), ("mo", 1), ("nonsense", 0)] {
+        assert_eq!(
+            rpc(app, "handover.list", json!({"query": query})).await["handovers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            found,
+            "{query}"
+        );
+    }
 
     assert_eq!(
         rpc(app, "handover.delete", json!({"id": id})).await["deleted"],
@@ -385,16 +753,732 @@ async fn saving_a_handover_regenerates_its_data_and_keeps_only_the_prose() {
         "not_found"
     );
     assert_eq!(
-        app.rpc("handover.save", json!({"notes": "no period"}))
-            .await
-            .unwrap_err()
-            .code,
+        app.rpc(
+            "handover.save",
+            json!({"notes": "no period", "author": "mo"})
+        )
+        .await
+        .unwrap_err()
+        .code,
         "invalid"
     );
 }
 
 #[tokio::test]
-async fn the_export_reads_in_two_minutes_and_says_what_it_could_not_read() {
+async fn a_handover_says_who_wrote_it() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let until = now_ms();
+    let since = until - 8 * HOUR;
+
+    let err = refused(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until, "notes": "Quiet night.", "author": "  "}),
+    )
+    .await;
+    assert_eq!(err.code, "invalid");
+    assert!(err.message.contains("who writes it"), "{}", err.message);
+
+    let saved = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until, "notes": "Quiet night.",
+               "author": " Hasan\n(night) ", "utc_offset_minutes": 60}),
+    )
+    .await;
+    assert_eq!(saved["author"], "Hasan (night)", "a name is one line");
+    let id = saved["id"].clone();
+    let listed = rpc(app, "handover.list", json!({})).await;
+    assert_eq!(listed["handovers"][0]["author"], "Hasan (night)");
+    let exported = rpc(
+        app,
+        "handover.export",
+        json!({"id": id, "format": "markdown", "utc_offset_minutes": 60}),
+    )
+    .await;
+    let zone = Zone::resolve(Some(60)).unwrap();
+    let written = format!(
+        "- **Written by:** Hasan (night), saved {}",
+        zone.datetime(saved["created_at"].as_i64().unwrap())
+    );
+    let content = exported["content"].as_str().unwrap();
+    assert!(
+        content.contains(&written.replace('(', "\\(").replace(')', "\\)"))
+            || content.contains(&written),
+        "{content}"
+    );
+
+    // The trail says it in a sentence, on a clock it names, and not in
+    // milliseconds.
+    let audit = rpc(app, "audit.search", json!({"action": "handover."})).await;
+    assert_eq!(
+        audit_messages(&audit),
+        [format!(
+            "Saved the shift handover from Hasan (night) for {} to {} (UTC+01:00)",
+            zone.datetime(since),
+            zone.datetime(until)
+        )]
+    );
+    let entry = &audit["entries"][0];
+    let reference = entry["references"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|reference| reference["type"] == json!("handover"))
+        .unwrap_or_else(|| panic!("the entry leads to the handover: {entry}"));
+    assert_eq!(reference["id"], id);
+    let title = reference["title"].as_str().unwrap();
+    assert!(
+        title.starts_with("handover from Hasan (night), ") && !title.contains(&until.to_string()),
+        "{title}"
+    );
+}
+
+#[tokio::test]
+async fn saving_never_writes_over_a_colleagues_handover() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let until = now_ms();
+    let since = until - 8 * HOUR;
+    let hers = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until, "notes": "Fibre cut 04:20.", "author": "Sara"}),
+    )
+    .await;
+    // The same night, by somebody else: a second one, whatever the period.
+    let his = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until, "notes": "Mine.", "author": "Hasan"}),
+    )
+    .await;
+    assert_ne!(hers["id"], his["id"]);
+    let read = rpc(app, "handover.get", json!({"id": hers["id"]})).await;
+    assert_eq!(
+        (&read["notes"], &read["author"]),
+        (&json!("Fibre cut 04:20."), &json!("Sara"))
+    );
+
+    // To change one takes the moment it was opened with.
+    let err = refused(
+        app,
+        "handover.save",
+        json!({"id": hers["id"], "notes": "Overwritten", "author": "Hasan"}),
+    )
+    .await;
+    assert_eq!(err.code, "invalid");
+    assert!(err.message.contains("seen_at"), "{}", err.message);
+    let read = rpc(app, "handover.get", json!({"id": hers["id"]})).await;
+    assert_eq!(read["notes"], "Fibre cut 04:20.");
+}
+
+#[tokio::test]
+async fn a_changed_word_leaves_the_night_as_it_was() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    let until = now_ms();
+    let since = until - 8 * HOUR;
+    fixture(app)
+        .alerts
+        .lock()
+        .push(alert("a1", &one, "critical", since + HOUR));
+    let saved = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until, "notes": "Watch SW1.", "author": "Sara"}),
+    )
+    .await;
+    // In the morning the alert is over, and the notes get a word more.
+    {
+        let fixture = fixture(app);
+        let mut alerts = fixture.alerts.lock();
+        alerts[0]["state"] = json!("resolved");
+        alerts[0]["resolved_at"] = json!(until + 1);
+    }
+    let changed = rpc(
+        app,
+        "handover.save",
+        json!({"id": saved["id"], "seen_at": saved["updated_at"], "since": since, "until": until,
+               "notes": "Watch SW1 closely.", "author": "sara "}),
+    )
+    .await;
+    assert_eq!(changed["id"], saved["id"]);
+    assert_eq!(changed["notes"], "Watch SW1 closely.");
+    assert_eq!(changed["author"], "Sara");
+    assert!(
+        changed.get("changed_by").is_none(),
+        "she changed her own: {changed}"
+    );
+    assert!(changed["updated_at"].as_i64() > saved["updated_at"].as_i64());
+    assert_eq!(
+        changed["data"]["alerts"], saved["data"]["alerts"],
+        "what was open that night was open that night"
+    );
+
+    // Somebody else's word in it is somebody else's.
+    let changed = rpc(
+        app,
+        "handover.save",
+        json!({"id": saved["id"], "seen_at": changed["updated_at"],
+               "notes": "Watch SW1 closely. Optic changed 07:10.", "author": "Ali"}),
+    )
+    .await;
+    assert_eq!(
+        (&changed["author"], &changed["changed_by"]),
+        (&json!("Sara"), &json!("Ali"))
+    );
+    let document = rpc(
+        app,
+        "handover.export",
+        json!({"id": saved["id"], "format": "markdown", "utc_offset_minutes": 0}),
+    )
+    .await;
+    assert!(
+        document["content"].as_str().unwrap().contains(" by Ali"),
+        "{}",
+        document["content"].as_str().unwrap()
+    );
+
+    // Other hours are other data.
+    let moved = rpc(
+        app,
+        "handover.save",
+        json!({"id": saved["id"], "seen_at": changed["updated_at"], "since": since,
+               "until": until + 10, "author": "Sara"}),
+    )
+    .await;
+    assert_eq!(moved["data"]["alerts"]["still_open"], json!([]));
+    assert_eq!(moved["data"]["alerts"]["resolved"], 1);
+    assert_eq!(
+        moved["notes"], "Watch SW1 closely. Optic changed 07:10.",
+        "the words nobody sent are the words that were there"
+    );
+}
+
+#[tokio::test]
+async fn two_people_in_one_handover_lose_nothing() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let until = now_ms();
+    let saved = rpc(
+        app,
+        "handover.save",
+        json!({"since": until - HOUR, "until": until, "notes": "As it was.", "author": "Sara"}),
+    )
+    .await;
+    let opened_with = saved["updated_at"].clone();
+    rpc(
+        app,
+        "handover.save",
+        json!({"id": saved["id"], "seen_at": opened_with, "notes": "Ali's words.", "author": "Ali"}),
+    )
+    .await;
+    // Sara still has the form open that she opened before.
+    let err = refused(
+        app,
+        "handover.save",
+        json!({"id": saved["id"], "seen_at": opened_with, "notes": "Sara's words.",
+               "author": "Sara"}),
+    )
+    .await;
+    assert_eq!(err.code, "conflict");
+    assert!(
+        err.message.starts_with("Ali has changed"),
+        "{}",
+        err.message
+    );
+    let as_it_is = err.details.expect("the record as it is")["handover"].clone();
+    assert_eq!(as_it_is["notes"], "Ali's words.");
+    assert!(as_it_is["data"]["sheet"]["sections"].is_array());
+    assert_eq!(
+        rpc(app, "handover.get", json!({"id": saved["id"]})).await["notes"],
+        "Ali's words.",
+        "nothing was written over"
+    );
+    // With what she has now seen, hers goes in.
+    rpc(
+        app,
+        "handover.save",
+        json!({"id": saved["id"], "seen_at": as_it_is["updated_at"],
+               "notes": "Ali's words. Sara's words.", "author": "Sara"}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn i_have_taken_over_keeps_the_name_and_the_time() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let until = now_ms();
+    let since = until - 8 * HOUR;
+    let waiting = async || rpc(app, "overview.get", json!({})).await["handover"]["waiting"].clone();
+    assert_eq!(waiting().await, Value::Null, "nobody has written one");
+
+    let older = rpc(
+        app,
+        "handover.save",
+        json!({"since": since - 8 * HOUR, "until": since, "author": "Rami"}),
+    )
+    .await;
+    let saved = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until, "notes": "Quiet.", "author": "Hasan"}),
+    )
+    .await;
+    // The first page asks at once, not when its cache has run out, and about
+    // the latest only.
+    let asked = waiting().await;
+    assert_eq!(asked["id"], saved["id"]);
+    assert_eq!(
+        (&asked["author"], &asked["period"]["until"]),
+        (&json!("Hasan"), &json!(until))
+    );
+
+    let err = refused(app, "handover.take_over", json!({"id": saved["id"]})).await;
+    assert_eq!(err.code, "invalid");
+
+    let before = now_ms();
+    let taken = rpc(
+        app,
+        "handover.take_over",
+        json!({"id": saved["id"], "author": "Sara"}),
+    )
+    .await;
+    assert_eq!(taken["taken_over"]["by"], "Sara");
+    let at = taken["taken_over"]["at"].as_i64().unwrap();
+    assert!((before..=now_ms()).contains(&at));
+    assert_eq!(
+        taken["updated_at"], saved["updated_at"],
+        "reading a colleague's handover changes nothing in it"
+    );
+    assert_eq!(waiting().await, Value::Null, "nobody is asked any more");
+    let head = rpc(app, "handover.list", json!({})).await["handovers"][0].clone();
+    assert_eq!(head["taken_over"], taken["taken_over"]);
+
+    // Pressed twice it is taken over once, and nobody takes it from her.
+    let again = rpc(
+        app,
+        "handover.take_over",
+        json!({"id": saved["id"], "author": "sara"}),
+    )
+    .await;
+    assert_eq!(again["taken_over"], taken["taken_over"]);
+    let err = refused(
+        app,
+        "handover.take_over",
+        json!({"id": saved["id"], "author": "Ali"}),
+    )
+    .await;
+    assert_eq!(err.code, "conflict");
+    assert!(err.message.starts_with("Sara has taken"), "{}", err.message);
+    assert_eq!(
+        err.details.unwrap()["handover"]["taken_over"],
+        taken["taken_over"]
+    );
+
+    // On paper as well.
+    let document = rpc(
+        app,
+        "handover.export",
+        json!({"id": saved["id"], "format": "markdown", "utc_offset_minutes": 0}),
+    )
+    .await;
+    let content = document["content"].as_str().unwrap();
+    assert!(
+        content.contains(&format!("**Taken over by:** Sara, {}", utc().datetime(at))),
+        "{content}"
+    );
+
+    // Pressed by mistake: it waits again.
+    let back = rpc(app, "handover.give_back", json!({"id": saved["id"]})).await;
+    assert!(back.get("taken_over").is_none(), "{back}");
+    assert_eq!(waiting().await["id"], saved["id"]);
+    rpc(app, "handover.delete", json!({"id": saved["id"]})).await;
+    assert_eq!(
+        waiting().await["id"],
+        older["id"],
+        "the latest one there is now"
+    );
+
+    let audit = rpc(app, "audit.search", json!({"action": "handover."})).await;
+    let said = audit_messages(&audit);
+    assert!(
+        said.iter()
+            .any(|line| line.starts_with("Sara took over the shift handover from Hasan for ")),
+        "{said:#?}"
+    );
+    assert_eq!(
+        said.iter()
+            .filter(|line| line.contains("took over"))
+            .count(),
+        1,
+        "twice pressed is once taken over"
+    );
+}
+
+#[tokio::test]
+async fn a_handover_from_before_there_was_a_button_asks_nobody() {
+    use nocturne_ops::records::{self, Kind, Record};
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let until = now_ms() - HOUR;
+    let since = until - 8 * HOUR;
+    // As the version before this one stored it: no `happened`, no `planned`,
+    // outages without what puts them together, an evidence list, a grace
+    // period's `unplanned`.
+    let one = lab.id("SW1");
+    let device = |name: &str| json!({"id": one, "name": name, "site": "Building B", "lab": false});
+    let mut down: Vec<Value> = Vec::new();
+    for index in 0..5 {
+        let mut row = device(&format!("B-SW{index}"));
+        row["id"] = json!(format!("d{index}"));
+        row["at"] = json!(since + HOUR);
+        row["down_ms"] = json!(5 * MINUTE);
+        row["ongoing"] = json!(false);
+        row["from"] = json!("`up` samples");
+        down.push(row);
+    }
+    let body = json!({
+        "id": "old1",
+        "period": {"since": since, "until": until},
+        "data": {
+            "period": {"since": since, "until": until},
+            "alerts": {"fired": 1, "resolved": 0, "still_open": [
+                {"id": "a1", "severity": "high", "title": "SW1 is not answering",
+                 "state": "firing", "started_at": since + HOUR, "device_id": one,
+                 "device": "SW1", "lab": false}
+            ], "truncated": false},
+            "incidents": {"opened": [], "resolved": [], "open": []},
+            "devices": {"added": [], "removed": [], "went_down": down, "unreachable_now": [],
+                        "without_reachability_samples": 0, "not_measured": 0},
+            "changes": null,
+            "backups": {"failed": []},
+            "jobs_failed": [],
+            "notes": "",
+            "generated_at": until,
+            "unavailable": [{"section": "changes", "reason": "not_installed",
+                             "message": "`changes.list` is not part of this build"}],
+        },
+        "notes": "As it was.",
+        "author": "",
+        "created_at": until,
+        "updated_at": until,
+    });
+    records::save(
+        app.store(),
+        Kind::Handover,
+        &Record {
+            id: "old1".into(),
+            sort: until,
+            head: json!({"id": "old1", "period": {"since": since, "until": until}, "author": "",
+                         "has_notes": true, "alerts_fired": 1, "incidents_opened": 0,
+                         "created_at": until, "updated_at": until})
+            .to_string(),
+            body: body.to_string(),
+            ..Record::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        rpc(app, "overview.get", json!({})).await["handover"]["waiting"],
+        Value::Null,
+        "nobody could say it then, so nobody is asked now"
+    );
+    // It opens as what it was, on a sheet like any other.
+    let read = rpc(app, "handover.get", json!({"id": "old1"})).await;
+    assert_eq!(read["notes"], "As it was.");
+    assert_eq!(
+        told(&read["data"], "happened"),
+        ["5 devices (B-SW0, B-SW1, B-SW2, B-SW3 and 1 more) at Building B were down for 5 min"]
+    );
+    assert_eq!(told(&read["data"], "open").len(), 1);
+    let sections: Vec<&str> = read["data"]["sheet"]["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|section| section["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        !sections.contains(&"planned") && !sections.contains(&"evidence"),
+        "what that version never looked for is not called empty: {sections:?}"
+    );
+    assert!(
+        sections.contains(&"changes"),
+        "what it looked for and could not read is still said: {sections:?}"
+    );
+    // And can be taken over all the same.
+    rpc(
+        app,
+        "handover.take_over",
+        json!({"id": "old1", "author": "Sara"}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn what_the_last_handover_told_is_one_line_until_it_moves() {
+    let lab = lab(&["SW1", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let (one, two) = (lab.id("SW1"), lab.id("SW2"));
+    let until = now_ms();
+    let first_end = until - 4 * HOUR;
+    let mut old = alert("old", &one, "medium", first_end - 2 * HOUR);
+    old["title"] = json!("Telnet is on");
+    let mut moves = alert("moves", &one, "medium", first_end - 2 * HOUR);
+    moves["title"] = json!("Fan is loud");
+    fixture(app).alerts.lock().extend([old, moves]);
+    take_alert(app, "old", first_end - HOUR, "Known, not tonight");
+    take_alert(app, "moves", first_end - HOUR, "Known, not tonight");
+    fixture(app).changes.lock().push(planned_change(
+        "c1",
+        "Rename port Fa0/5",
+        &two,
+        first_end - HOUR,
+    ));
+    let first = rpc(
+        app,
+        "handover.save",
+        json!({"since": first_end - 8 * HOUR, "until": first_end, "author": "Hasan"}),
+    )
+    .await;
+    assert_eq!(
+        told(&first["data"], "taken"),
+        ["2 alerts on SW1: “Known, not tonight”"]
+    );
+
+    // Somebody says something new about one of them; the other stands where
+    // it stood.
+    take_alert(app, "moves", until - HOUR, "Fan ordered");
+    let second = rpc(
+        app,
+        "handover.save",
+        json!({"since": first_end, "until": until, "author": "Sara"}),
+    )
+    .await;
+    assert_eq!(second["data"]["last"]["id"], first["id"]);
+    assert_eq!(
+        told(&second["data"], "taken"),
+        ["Fan is loud on SW1: “Fan ordered”"]
+    );
+    let known = section(&second["data"], "known");
+    assert_eq!(
+        known
+            .iter()
+            .map(|line| words(line, &utc()))
+            .collect::<Vec<_>>(),
+        [format!(
+            "The handover from Hasan of {} has it already, and it has not changed since: \
+             1 alert that somebody has",
+            utc().time(first_end)
+        )]
+    );
+    assert_eq!(
+        known[0]["parts"][0]["ref"],
+        json!({"type": "handover", "id": first["id"]})
+    );
+    assert_eq!(
+        words(&known[0]["more"][0], &utc()),
+        "Telnet is on on SW1: “Known, not tonight”",
+        "it is folded, not left out"
+    );
+    // What waits for somebody is told until it does not wait any more.
+    assert_eq!(
+        told(&second["data"], "changes"),
+        ["Rename port Fa0/5 waits for approval"]
+    );
+
+    // The words are only to be found there as long as it is there.
+    rpc(app, "handover.delete", json!({"id": first["id"]})).await;
+    let read = rpc(app, "handover.get", json!({"id": second["id"]})).await;
+    assert_eq!(section(&read["data"], "known").len(), 0);
+    assert_eq!(
+        told(&read["data"], "taken"),
+        [
+            "Telnet is on on SW1: “Known, not tonight”",
+            "Fan is loud on SW1: “Fan ordered”",
+        ]
+    );
+}
+
+// ----------------------------------------------------------------- on paper
+
+#[tokio::test]
+async fn the_paper_has_every_line_the_page_has() {
+    let lab = lab(&["SW1", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let (one, two) = (lab.id("SW1"), lab.id("SW2"));
+    let until = now_ms();
+    let since = until - 2 * HOUR;
+    for id in [&one, &two] {
+        backdate(app, id, since - HOUR);
+    }
+    reachability(
+        app,
+        &one,
+        since,
+        &format!("{}{}{}", "1".repeat(20), "0".repeat(5), "1".repeat(94)),
+    );
+    // Opened and resolved in the shift: the incident a report asks for first.
+    let mut incident: nocturne_ops::model::Incident = serde_json::from_value(
+        rpc(
+            app,
+            "incidents.create",
+            json!({"title": "Building B dark | fibre cut", "severity": "sev1",
+                   "started_at": since + 21 * MINUTE, "device_ids": [one]}),
+        )
+        .await,
+    )
+    .unwrap();
+    incident.state = nocturne_ops::model::State::Resolved;
+    incident.resolved_at = Some(since + 40 * MINUTE);
+    incident.root_cause = "A digger cut the fibre at the gate.".into();
+    common::put_incident(app, &incident);
+    fixture(app)
+        .alerts
+        .lock()
+        .push(alert("a1", &two, "high", since + HOUR));
+    backup(app, &two, "hostname SW2\n", "scheduled");
+    backup(app, &two, "hostname SW2\nvlan 40\n", "event");
+
+    let saved = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until + MINUTE, "author": "Sara",
+               "notes": "First line.\nSecond line."}),
+    )
+    .await;
+    let zone = utc();
+    let mut lines = 0;
+    let mut documents = Vec::new();
+    for format in ["markdown", "html", "csv", "json"] {
+        let exported = rpc(
+            app,
+            "handover.export",
+            json!({"id": saved["id"], "format": format, "utc_offset_minutes": 0}),
+        )
+        .await;
+        documents.push((format, exported["content"].as_str().unwrap().to_string()));
+        lines = exported["rows"].as_u64().unwrap();
+    }
+    let on_the_page: Vec<String> = saved["data"]["sheet"]["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|section| section["lines"].as_array().unwrap())
+        .map(|line| words(line, &zone))
+        .collect();
+    assert!(on_the_page.len() >= 5, "{on_the_page:#?}");
+    assert_eq!(lines as usize, on_the_page.len());
+    // The JSON has the words as they are; the others escape them each in
+    // their own way, which is what their own tests are about.
+    let json = &documents[3].1;
+    let document: Value = serde_json::from_str(json).unwrap();
+    let printed: Vec<String> = document["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|section| section["kind"] == json!("lines"))
+        .flat_map(|section| section["lines"].as_array().unwrap())
+        .map(|line| line["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(printed, on_the_page);
+    assert_eq!(document["record"]["devices"], saved["data"]["devices"]);
+    assert!(
+        document["record"].get("sheet").is_none(),
+        "the record is what was stored"
+    );
+
+    for (format, content) in &documents {
+        for said in [
+            "Building B dark",
+            "A digger cut the fibre at the gate.",
+            "SW1",
+            "First line.",
+            "Second line.",
+        ] {
+            assert!(content.contains(said), "{format} lacks `{said}`: {content}");
+        }
+        if *format == "json" {
+            continue;
+        }
+        // No ids and no milliseconds in what a person reads.
+        for (what, id) in [
+            ("a device", one.as_str()),
+            ("a device", two.as_str()),
+            ("the incident", incident.id.as_str()),
+            ("the handover", saved["id"].as_str().unwrap()),
+            ("the period", &since.to_string()),
+        ] {
+            assert!(
+                !content.contains(id),
+                "{format} spells out {what}'s number: {content}"
+            );
+        }
+    }
+    let html = &documents[1].1;
+    assert!(html.contains("<body class=\"sheet\">"), "{html}");
+    assert!(html.contains("<p>First line.</p>") && html.contains("<p>Second line.</p>"));
+}
+
+#[tokio::test]
+async fn a_document_carries_the_readers_times() {
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let one = lab.id("SW1");
+    let until = now_ms();
+    let since = until - 8 * HOUR;
+    let mut noted = alert("a1", &one, "high", since + 3 * HOUR);
+    noted["title"] = json!("Input errors on Gi0/3");
+    fixture(app).alerts.lock().push(noted);
+    let saved = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "until": until, "author": "Sara"}),
+    )
+    .await;
+    let incident = rpc(
+        app,
+        "incidents.create",
+        json!({"title": "Errors", "started_at": since + 3 * HOUR, "device_ids": [one]}),
+    )
+    .await;
+    // The reader's clock is two hours from this one.
+    for minutes in [120, -120] {
+        let zone = Zone::resolve(Some(minutes)).unwrap();
+        for (method, id) in [
+            ("handover.export", &saved["id"]),
+            ("incidents.export", &incident["id"]),
+        ] {
+            let exported = rpc(
+                app,
+                method,
+                json!({"id": id, "format": "html", "utc_offset_minutes": minutes}),
+            )
+            .await;
+            let content = exported["content"].as_str().unwrap();
+            let there = if method == "handover.export" {
+                zone.time(since + 3 * HOUR)
+            } else {
+                zone.datetime(since + 3 * HOUR)
+            };
+            assert!(
+                content.contains(&there),
+                "{method} at {minutes}: no {there} in {content}"
+            );
+            assert!(
+                content.contains(&zone.label()),
+                "{method} does not name the clock: {content}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_export_says_what_it_could_not_read() {
     let lab = lab(&["SW1"], With::nothing()).await;
     let app = &lab.app;
     let now = now_ms();
@@ -410,7 +1494,7 @@ async fn the_export_reads_in_two_minutes_and_says_what_it_could_not_read() {
     let exported = rpc(
         app,
         "handover.export",
-        json!({"since": since, "until": now, "notes": "Watch SW1.",
+        json!({"since": since, "until": now, "notes": "Watch SW1.", "author": "mo",
                "format": "markdown", "utc_offset_minutes": 0}),
     )
     .await;
@@ -424,17 +1508,25 @@ async fn the_export_reads_in_two_minutes_and_says_what_it_could_not_read() {
     );
     assert!(markdown.contains("# Shift handover"));
     assert!(markdown.contains("**Shift:** "));
-    assert!(markdown.contains("Watch SW1."));
-    assert!(markdown.contains("| open | sev1 | HQ outage |"));
-    // The features that are missing say so, each with its reason.
     assert!(
-        markdown
-            .contains("## Alerts\n\n*Not available — \\`alerts.list\\` is not part of this build*"),
+        markdown.contains("**Written by:** mo, not saved yet"),
         "{markdown}"
     );
-    assert!(markdown.contains("## Changes\n\n*Not available —"));
-    assert!(markdown.contains("## Backups\n\n*Not available —"));
-    assert!(!markdown.contains("| 0 |"), "no invented zeros: {markdown}");
+    assert!(markdown.contains("Watch SW1."));
+    assert!(
+        markdown.contains("HQ outage (Sev 1, open), mo has it")
+            || markdown.contains("HQ outage \\(Sev 1, open\\), mo has it"),
+        "{markdown}"
+    );
+    // The features that are missing say so, each with its reason, in words.
+    for heading in ["Alerts", "Planned work", "Changes", "Backups"] {
+        assert!(
+            markdown.contains(&format!(
+                "## {heading}\n\n*Not available — This build of Nocturne has no such part.*"
+            )),
+            "{heading}: {markdown}"
+        );
+    }
 
     // And in the other formats.
     for format in ["html", "csv", "json"] {
@@ -458,5 +1550,77 @@ async fn the_export_reads_in_two_minutes_and_says_what_it_could_not_read() {
             .unwrap_err()
             .code,
         "invalid"
+    );
+}
+
+#[tokio::test]
+async fn planned_work_is_not_called_quiet_when_nobody_could_have_seen_it() {
+    let lab = lab(&["SW1", "SW2"], With::all()).await;
+    let app = &lab.app;
+    let (one, two) = (lab.id("SW1"), lab.id("SW2"));
+    let until = now_ms();
+    let since = until - 2 * HOUR;
+    for id in [&one, &two] {
+        backdate(app, id, since - HOUR);
+    }
+    // SW1 is watched and never went down; nobody has ever watched SW2.
+    reachability(app, &one, since, &"1".repeat(119));
+    let window = |id: &str, name: &str, ids: Value| {
+        json!({"id": id, "name": name, "scope": {"device_ids": ids}, "recurring": null, "note": "",
+               "starts_at": since + HOUR, "ends_at": since + HOUR + 10 * MINUTE})
+    };
+    fixture(app).maintenance.lock().extend([
+        window("w1", "New power supplies", json!([one, two])),
+        window("w2", "Firmware", json!([two])),
+    ]);
+    audited(
+        app,
+        since,
+        "maintenance.save",
+        None,
+        "Saved the maintenance window `New power supplies`",
+        json!({"id": "w1", "starts_at": since + HOUR, "ends_at": since + HOUR + 10 * MINUTE}),
+    );
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": until}),
+    )
+    .await;
+    let (from, to) = (
+        utc().time(since + HOUR),
+        utc().time(since + HOUR + 10 * MINUTE),
+    );
+    assert_eq!(
+        told(&handover, "planned"),
+        [
+            format!(
+                "Firmware, agreed {from} to {to}. Whether anything it covers went down is not \
+                 known: none of it is watched"
+            ),
+            format!(
+                "New power supplies, agreed {from} to {to}. None of the 1 device it covers went \
+                 down; 1 more are not watched"
+            ),
+        ]
+    );
+
+    // And without the samples, not a word about how it went.
+    fixture(app).fail("maintenance.list");
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": until}),
+    )
+    .await;
+    assert_eq!(handover["planned"], Value::Null);
+    assert!(
+        handover["unavailable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["section"] == json!("planned")),
+        "{}",
+        handover["unavailable"]
     );
 }

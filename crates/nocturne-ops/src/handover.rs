@@ -41,7 +41,7 @@ use crate::render::{self, Document, Format, Section};
 use crate::settings;
 use crate::sheet::{self, Sheet};
 use crate::shiftlog::{self, LogLine};
-use crate::sources::{self, Alert, Gap, Reason, Unavailable};
+use crate::sources::{self, Alert, Gap, Unavailable};
 use crate::text;
 use crate::timefmt::Zone;
 use crate::trail;

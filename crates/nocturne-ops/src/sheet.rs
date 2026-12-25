@@ -355,8 +355,16 @@ struct Composer {
     sections: Vec<Section>,
     /// What was looked at and is empty.
     nothing: Vec<&'static str>,
-    /// What the last handover told already: what it is, how many, the lines.
-    folded: Vec<(String, Vec<Line>)>,
+    /// What the last handover told already.
+    folded: Vec<Folded>,
+}
+
+/// Things of one kind that the last handover has.
+struct Folded {
+    one: &'static str,
+    many: &'static str,
+    count: usize,
+    lines: Vec<Line>,
 }
 
 /// The sheet of a handover from its stored data. What the last handover has
@@ -469,9 +477,21 @@ impl Composer {
         });
     }
 
-    fn fold(&mut self, count: usize, one: &str, many: &str, lines: Vec<Line>) {
-        if count > 0 {
-            self.folded.push((counted(count, one, many), lines));
+    fn fold(&mut self, count: usize, one: &'static str, many: &'static str, lines: Vec<Line>) {
+        if count == 0 {
+            return;
+        }
+        match self.folded.iter_mut().find(|folded| folded.one == one) {
+            Some(folded) => {
+                folded.count += count;
+                folded.lines.extend(lines);
+            }
+            None => self.folded.push(Folded {
+                one,
+                many,
+                count,
+                lines,
+            }),
         }
     }
 
@@ -521,10 +541,11 @@ impl Composer {
             mine.into_iter().partition(|event| event.known);
         let known: Vec<Line> = known.iter().map(|event| self.event(event)).collect();
         let new: Vec<Line> = new.iter().map(|event| self.event(event)).collect();
-        self.fold(known.len(), "outage", "outages", known);
-        if new.is_empty() {
+        if known.is_empty() && new.is_empty() {
             self.nothing.push("outages");
-        } else {
+        }
+        self.fold(known.len(), "outage", "outages", known);
+        if !new.is_empty() {
             self.section("happened", "What happened", new);
         }
     }
@@ -665,10 +686,16 @@ impl Composer {
             work.iter().partition(|work| work.known);
         let known: Vec<Line> = known.into_iter().map(line).collect();
         let new: Vec<Line> = new.into_iter().map(line).collect();
-        self.fold(known.len(), "planned work", "pieces of planned work", known);
-        if new.is_empty() {
+        if work.is_empty() {
             self.nothing.push("planned work");
-        } else {
+        }
+        self.fold(
+            known.len(),
+            "piece of planned work",
+            "pieces of planned work",
+            known,
+        );
+        if !new.is_empty() {
             self.section("planned", "Planned work", new);
         }
     }
@@ -813,15 +840,16 @@ impl Composer {
             }
         }
         let known: Vec<Line> = known.iter().map(|told| self.incident(&told.item)).collect();
+        if known.is_empty() && lines.is_empty() {
+            self.nothing.push("incidents");
+        }
         self.fold(
             known.len(),
             "resolved incident",
             "resolved incidents",
             known,
         );
-        if lines.is_empty() {
-            self.nothing.push("incidents");
-        } else {
+        if !lines.is_empty() {
             self.section("incidents", "Incidents", lines);
         }
     }
@@ -879,11 +907,8 @@ impl Composer {
             Read::Missing(why) => return self.missing("open", "Alerts", why),
             Read::Never => return,
         };
-        let quiet = |alert: &AlertRef| {
-            alert
-                .snoozed_until
-                .is_some_and(|until| until > self.period.until)
-        };
+        let end = self.period.until;
+        let quiet = |alert: &AlertRef| alert.snoozed_until.is_some_and(|until| until > end);
         let is_taken = |alert: &AlertRef| alert.state == "acknowledged";
         let open = |known: bool| {
             alerts
@@ -910,20 +935,21 @@ impl Composer {
             .filter(|alert| !quiet(alert) && !is_taken(alert))
             .collect();
         let old_lines = self.kinds(old.iter().copied());
+        if old.is_empty() && lines.is_empty() {
+            self.nothing.push("alerts that nobody has");
+        }
         self.fold(
             old.len(),
-            "alert nobody has",
-            "alerts nobody has",
+            "alert that nobody has",
+            "alerts that nobody has",
             old_lines,
         );
-        if untaken > 0 || !lines.is_empty() {
+        if !lines.is_empty() {
             self.section(
                 "open",
                 format!("Open, and nobody has it ({untaken})"),
                 lines,
             );
-        } else {
-            self.nothing.push("open alerts");
         }
 
         // ---- somebody has them, or they are quiet for a while
@@ -958,8 +984,8 @@ impl Composer {
         let known_lines = self.taken(&alerts, &told_there, true);
         self.fold(
             known_count,
-            "alert somebody has",
-            "alerts somebody has",
+            "alert that somebody has",
+            "alerts that somebody has",
             known_lines,
         );
         if !taken.is_empty() {
@@ -1258,7 +1284,7 @@ impl Composer {
                     .iter()
                     .filter(|told| !told.item.change.first)
                     .collect();
-                if moves.iter().all(|told| told.known) {
+                if moves.is_empty() {
                     self.nothing.push("configuration changes");
                 }
                 lines.extend(self.moved(&moves, &listed, false));
@@ -1441,16 +1467,20 @@ impl Composer {
                 times().min().unwrap_or_default(),
                 times().max().unwrap_or_default(),
             ),
-            ..Say::default()
-                .words(match names.as_slice() {
-                    [only] => format!("{only} was backed up for the first time"),
-                    names if names.len() <= NAMES => format!(
-                        "{} were backed up for the first time",
-                        text::names(names, NAMES)
-                    ),
-                    names => format!("{} devices were backed up for the first time", names.len()),
-                })
-                .line()
+            ..match named.as_slice() {
+                [(name, id, _)] => Say::default()
+                    .link(name, Target::new("device", id))
+                    .words(" was backed up for the first time"),
+                _ if names.len() <= NAMES => Say::default().words(format!(
+                    "{} were backed up for the first time",
+                    text::names(&names, NAMES)
+                )),
+                _ => Say::default().words(format!(
+                    "{} devices were backed up for the first time",
+                    names.len()
+                )),
+            }
+            .line()
         }
         .lab(first.iter().all(|moved| moved.lab))
         .with(if names.len() > 1 {
@@ -1488,17 +1518,19 @@ impl Composer {
             .collect();
         if !silent.is_empty() {
             let names: Vec<&str> = silent.iter().map(|device| device.name.as_str()).collect();
-            lines.push(
-                Say::default()
-                    .words(format!(
-                        "{} {} not answer now",
-                        text::names(&names, NAMES),
-                        if names.len() == 1 { "does" } else { "do" }
-                    ))
-                    .line()
-                    .toned(Tone::Bad)
-                    .with(self.each(&silent)),
-            );
+            let line = match silent.as_slice() {
+                [only] => Say::default().device(only).words(" does not answer now"),
+                _ => Say::default()
+                    .words(format!("{} do not answer now", text::names(&names, NAMES))),
+            }
+            .line()
+            .toned(Tone::Bad)
+            .lab(silent.iter().all(|device| device.lab));
+            lines.push(if silent.len() > 1 {
+                line.with(self.each(&silent))
+            } else {
+                line
+            });
         }
         for known in [false, true] {
             let added: Vec<&DeviceRef> = devices
@@ -1512,21 +1544,23 @@ impl Composer {
             }
             let mut names: Vec<&str> = added.iter().map(|device| device.name.as_str()).collect();
             names.sort_by(|a, b| natural(a, b));
-            let line = Say::default()
-                .words(match names.len() {
-                    1 => format!("{} is new in the inventory", names[0]),
-                    count => format!(
-                        "{count} devices are new in the inventory: {}",
-                        text::names(&names, NAMES)
-                    ),
-                })
-                .line()
-                .lab(added.iter().all(|device| device.lab))
-                .with(if added.len() > 1 {
-                    self.each(&added)
-                } else {
-                    Vec::new()
-                });
+            let line = match added.as_slice() {
+                [only] => Say::default()
+                    .device(only)
+                    .words(" is new in the inventory"),
+                _ => Say::default().words(format!(
+                    "{} devices are new in the inventory: {}",
+                    names.len(),
+                    text::names(&names, NAMES)
+                )),
+            }
+            .line()
+            .lab(added.iter().all(|device| device.lab))
+            .with(if added.len() > 1 {
+                self.each(&added)
+            } else {
+                Vec::new()
+            });
             if known {
                 self.fold(added.len(), "new device", "new devices", vec![line]);
             } else {
@@ -1582,7 +1616,7 @@ impl Composer {
         let mut missing: Vec<(&str, Missing)> = Vec::new();
         match backups {
             Read::Here(backups) => {
-                if backups.failed.iter().all(|told| told.known) {
+                if backups.failed.is_empty() {
                     self.nothing.push("failed backups");
                 }
                 for known in [false, true] {
@@ -1597,21 +1631,26 @@ impl Composer {
                     for (error, mut devices) in errors {
                         devices.sort_by(|a, b| natural(a.0, b.0));
                         let names: Vec<&str> = devices.iter().map(|(name, _)| *name).collect();
-                        let line = Say::default()
-                            .words(format!(
-                                "The backup of {} failed: {error}",
-                                text::names(&names, NAMES)
-                            ))
-                            .line()
-                            .toned(Tone::Bad)
-                            .with(
+                        let say = Say::default().words("The backup of ");
+                        let line = match devices.as_slice() {
+                            [(name, id)] => say.link(name, Target::new("device", id)),
+                            _ => say.words(text::names(&names, NAMES)),
+                        }
+                        .words(format!(" failed: {error}"))
+                        .line()
+                        .toned(Tone::Bad);
+                        let line = if devices.len() > 1 {
+                            line.with(
                                 devices
                                     .iter()
                                     .map(|(name, id)| {
                                         Say::default().link(name, Target::new("device", id)).line()
                                     })
                                     .collect(),
-                            );
+                            )
+                        } else {
+                            line
+                        };
                         if known {
                             self.fold(names.len(), "failed backup", "failed backups", vec![line]);
                         } else {
@@ -1625,7 +1664,7 @@ impl Composer {
         }
         match jobs {
             Read::Here(jobs) => {
-                if jobs.iter().all(|told| told.known) {
+                if jobs.is_empty() {
                     self.nothing.push("failed jobs");
                 }
                 for told in &jobs {
@@ -1681,6 +1720,9 @@ impl Composer {
         let (known, new): (Vec<_>, Vec<_>) = kept.captured.iter().partition(|told| told.known);
         let known: Vec<Line> = known.iter().map(|told| line(&told.item)).collect();
         let new: Vec<Line> = new.iter().map(|told| line(&told.item)).collect();
+        if kept.captured.is_empty() {
+            self.nothing.push("evidence");
+        }
         self.fold(
             known.len(),
             "piece of evidence",
@@ -1688,7 +1730,6 @@ impl Composer {
             known,
         );
         if new.is_empty() {
-            self.nothing.push("evidence");
             return;
         }
         // Past a handful it is a pile, and the pile has a page of its own.
@@ -1712,12 +1753,11 @@ impl Composer {
         if let Read::Here(last) = last
             && !folded.is_empty()
         {
-            let mut counts: Vec<String> = Vec::new();
-            let mut more: Vec<Line> = Vec::new();
-            for (count, lines) in merged(folded) {
-                counts.push(count);
-                more.extend(lines);
-            }
+            let counts: Vec<String> = folded
+                .iter()
+                .map(|folded| counted(folded.count, folded.one, folded.many))
+                .collect();
+            let more: Vec<Line> = folded.into_iter().flat_map(|folded| folded.lines).collect();
             let from = match last.author.trim() {
                 "" => "The handover of ".to_string(),
                 author => format!("The handover from {} of ", text::one_line(author)),
@@ -1757,33 +1797,6 @@ fn forget_known(value: &mut Value) {
         Value::Array(items) => items.iter_mut().for_each(forget_known),
         _ => {}
     }
-}
-
-/// The same thing told one by one, counted once: `1 change`, `1 change` is
-/// `2 changes`.
-fn merged(folded: Vec<(String, Vec<Line>)>) -> Vec<(String, Vec<Line>)> {
-    let mut out: Vec<(usize, String, Vec<Line>)> = Vec::new();
-    for (count, lines) in folded {
-        let (number, what) = count.split_once(' ').unwrap_or(("1", &count));
-        let number: usize = number.parse().unwrap_or(1);
-        let singular = |what: &str| what.trim_end_matches('s').to_string();
-        match out
-            .iter_mut()
-            .find(|(_, known, _)| singular(known) == singular(what))
-        {
-            Some((total, known, all)) => {
-                *total += number;
-                if !known.ends_with('s') && !known.contains(' ') {
-                    known.push('s');
-                }
-                all.extend(lines);
-            }
-            None => out.push((number, what.to_string(), lines)),
-        }
-    }
-    out.into_iter()
-        .map(|(number, what, lines)| (format!("{number} {what}"), lines))
-        .collect()
 }
 
 /// What people wrote, once each: the same note on eleven alerts was one

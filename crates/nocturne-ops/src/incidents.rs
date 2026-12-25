@@ -349,6 +349,7 @@ pub fn list(app: &App, params: &ListParams) -> AppResult<Listed> {
                 .collect(),
             cursor: params.cursor.clone(),
             limit: params.limit.unwrap_or(50).clamp(1, 500),
+            ..Query::default()
         },
     )?;
     let devices = Devices::load(app)?;

@@ -2252,19 +2252,31 @@ async fn the_handover_lists_what_was_captured_in_the_period_as_records_with_ids(
     )
     .await;
     let content = exported["content"].as_str().unwrap();
-    assert!(content.contains("## Evidence captured"), "{content}");
-    for item in [&first, &second] {
-        assert!(
-            content.contains(&format!(
-                "| {} | {} |",
-                item["sha256"].as_str().unwrap(),
-                item["id"].as_str().unwrap()
-            )),
-            "{content}"
-        );
+    assert!(content.contains("## Kept as evidence"), "{content}");
+    for line in ["before (SW1) (lab)", "after (SW1) (lab)"] {
+        let plain = content.replace('\\', "");
+        assert!(plain.contains(line), "no `{line}` in {content}");
     }
-    assert!(content.contains("| terminal | before | SW1 (lab) | terminal.snapshot | 0 |"));
     assert!(!content.contains("12:00:00.000 UTC"));
+    // What identifies an item is for a program, and is in the record the
+    // JSON carries.
+    for item in [&first, &second] {
+        assert!(!content.contains(item["sha256"].as_str().unwrap()));
+    }
+    let exported = rpc(
+        app,
+        "handover.export",
+        json!({"since": since, "format": "json", "utc_offset_minutes": 0}),
+    )
+    .await;
+    let document: Value = serde_json::from_str(exported["content"].as_str().unwrap()).unwrap();
+    let kept = document["record"]["evidence"]["captured"]
+        .as_array()
+        .unwrap();
+    for (row, item) in kept.iter().zip([&first, &second]) {
+        assert_eq!((&row["id"], &row["sha256"]), (&item["id"], &item["sha256"]));
+    }
+    assert_eq!(kept.len(), 2);
 }
 
 #[tokio::test]
@@ -2422,9 +2434,19 @@ async fn free_text_fields_refuse_pasted_output_and_point_at_evidence() {
 
     // A handover's notes, saved or only exported.
     let since = hours_ago(1);
-    rpc(app, "handover.save", json!({"since": since, "notes": fits})).await;
+    rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "notes": fits, "author": "mo"}),
+    )
+    .await;
     for method in ["handover.save", "handover.export"] {
-        let err = refused(app, method, json!({"since": since, "notes": too_long})).await;
+        let err = refused(
+            app,
+            method,
+            json!({"since": since, "notes": too_long, "author": "mo"}),
+        )
+        .await;
         assert_eq!(err.code, "invalid", "{method}");
         assert!(
             err.message
