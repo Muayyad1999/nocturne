@@ -232,7 +232,7 @@ interface PlannedProps {
 }
 
 function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: PlannedProps) {
-  const { device, peer, step } = facts;
+  const { device, step } = facts;
   const profiles = useRpc<ProfileList>('profiles.list');
   const os = profiles.data?.profiles.find((profile) => profile.id === plan.profile)?.os;
   const realDevice = os ? `a real ${os} device` : 'a real device of this type';
@@ -280,7 +280,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
 
       {read.length > 0 && (
         <Block title="Read before you approve">
-          <ul className={card.reasons} data-testid="plan-warnings">
+          <ul className={styles.bullets} data-testid="plan-warnings">
             {read.map((sentence, index) => (
               <li key={`${index}-${sentence}`}>{sentence}</li>
             ))}
@@ -295,69 +295,51 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
         </Outcome>
       )}
 
-      <Block title="Step by step">
-        <OrderView steps={steps} label={`Steps of this change on ${device}`} proof={<ProofLine facts={facts} />} />
-      </Block>
+      <div className={styles.columns}>
+        <div className={styles.column}>
+          <Block title="Step by step">
+            <OrderView steps={steps} label={`Steps of this change on ${device}`} proof={<ProofLine facts={facts} />} />
+          </Block>
+          {fallback && (
+            <Block title={fallback.title}>
+              <FallbackView fallback={fallback} device={device} />
+            </Block>
+          )}
+        </div>
 
-      {fallback && (
-        <Block title={fallback.title}>
-          <FallbackView fallback={fallback} device={device} />
-        </Block>
-      )}
-
-      <Block title={`How ${device} is reached`}>
-        <ReachView reach={radio.reach} device={device} />
-      </Block>
-
-      {timing && (
-        <Block title="How long it may take">
-          <TimesView timing={timing} label={`Deadlines of this change on ${device}`} />
-        </Block>
-      )}
-
-      <Block title="What has to hold">
-        <ul className={card.reasons} data-testid="radio-holds">
-          {holds.map((hold) => (
-            <li key={hold.id} data-hold={hold.id}>
-              {hold.text}
-            </li>
-          ))}
-        </ul>
-        {assumed.length > 0 && (
-          <Notice tone="idle" testId="radio-assumed">
-            <strong>Assumed, because it could not be read</strong>
-            <ul className={styles.bullets}>
-              {assumed.map((name) => (
-                <li key={name}>{name}</li>
+        <div className={styles.column}>
+          <Block title={`How ${device} is reached`}>
+            <ReachView reach={radio.reach} device={device} />
+          </Block>
+          {timing && (
+            <Block title="How long it may take">
+              <TimesView timing={timing} label={`Deadlines of this change on ${device}`} />
+            </Block>
+          )}
+          <Block title="What has to hold">
+            <ul className={styles.bullets} data-testid="radio-holds">
+              {holds.map((hold) => (
+                <li key={hold.id} data-hold={hold.id}>
+                  {hold.text}
+                </li>
               ))}
             </ul>
-          </Notice>
-        )}
-      </Block>
-
-      <Block title="What changes in the configuration">
-        {radio.changes.length > 0 ? (
-          <>
-            <dl className={styles.changes} data-testid="radio-changes">
-              {radio.changes.map((change) => (
-                <div key={change.property} className={styles.property}>
-                  <dt>{change.property}</dt>
-                  <dd>
-                    <span className={styles.was}>{airText(change.from) || 'not set'}</span>
-                    <ArrowRight size={12} role="img" aria-label="becomes" />
-                    <span>{airText(change.to) || 'not set'}</span>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className={styles.text}>
-              Nothing else on {device} changes{peer.read ? `, and nothing at all on ${peer.name}: it is only read` : ''}.
-            </p>
-          </>
-        ) : (
-          <p className={styles.text}>Nothing in the configuration of the radio changes.</p>
-        )}
-      </Block>
+            {assumed.length > 0 && (
+              <Notice tone="idle" testId="radio-assumed">
+                <strong>Assumed, because it could not be read</strong>
+                <ul className={styles.bullets}>
+                  {assumed.map((name) => (
+                    <li key={name}>{name}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+          </Block>
+          <Block title="What changes in the configuration">
+            <ConfigurationChanges radio={radio} facts={facts} />
+          </Block>
+        </div>
+      </div>
 
       {figures.length > 0 && (
         <Block title="The figures behind it">
@@ -369,7 +351,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
         <div className={card.riskRow}>
           <StatusPill tone={riskTone(plan.risk.level)}>{RISK_LABEL[plan.risk.level]}</StatusPill>
         </div>
-        <ul className={card.reasons}>
+        <ul className={styles.bullets}>
           {plan.risk.reasons.map((reason) => (
             <li key={reason}>{reason}</li>
           ))}
@@ -432,9 +414,9 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
         <Fact label="Device">
           <Link to={`/devices/${target.device_id}`}>Open {device}</Link>
         </Fact>
-        {step !== 'guard_remove' && peer.deviceId !== undefined && (
+        {step !== 'guard_remove' && facts.peer.deviceId !== undefined && (
           <Fact label="The other end">
-            <Link to={`/devices/${peer.deviceId}`}>Open {peer.name}</Link>
+            <Link to={`/devices/${facts.peer.deviceId}`}>Open {facts.peer.name}</Link>
           </Fact>
         )}
       </dl>
@@ -460,6 +442,32 @@ function Fact({
         {children}
       </dd>
     </div>
+  );
+}
+
+/** The prediction of a radio change: a list of properties, and nothing besides them. */
+function ConfigurationChanges({ radio, facts: { device, peer } }: { radio: RadioPlan; facts: RadioFacts }) {
+  if (radio.changes.length === 0) {
+    return <p className={styles.text}>Nothing in the configuration of the radio changes.</p>;
+  }
+  return (
+    <>
+      <dl className={styles.changes} data-testid="radio-changes">
+        {radio.changes.map((change) => (
+          <div key={change.property} className={styles.property}>
+            <dt>{change.property}</dt>
+            <dd>
+              <span className={styles.was}>{airText(change.from) || 'not set'}</span>
+              <ArrowRight size={12} role="img" aria-label="becomes" />
+              <span>{airText(change.to) || 'not set'}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className={styles.text}>
+        Nothing else on {device} changes{peer.read ? `, and nothing at all on ${peer.name}: it is only read` : ''}.
+      </p>
+    </>
   );
 }
 

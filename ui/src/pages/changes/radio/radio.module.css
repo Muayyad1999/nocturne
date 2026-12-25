@@ -81,14 +81,34 @@
 }
 
 .bullets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
   margin: 0;
   padding-left: var(--sp-16);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
   list-style: disc;
 }
 
 .bullets li {
   max-width: 76ch;
   overflow-wrap: anywhere;
+}
+
+.noticeText .bullets {
+  color: inherit;
+}
+
+/* What is done on the left, what it rests on beside it. Both are read, so in
+   a narrow card they follow each other in the order of the document. */
+.columns,
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-20);
+  min-width: 0;
 }
 
 /* The figures a person approves by. */
@@ -183,7 +203,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--sp-2) var(--sp-8);
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-16);
   margin: 0;
   font-size: var(--fs-13);
 }
@@ -199,9 +220,9 @@
   overflow-wrap: anywhere;
 }
 
-.within {
-  color: var(--text-2);
-  font-size: var(--fs-12);
+.inline {
+  color: var(--text-1);
+  font-family: var(--font-mono);
 }
 
 .step[data-left-out] .stepNumber span {
@@ -387,6 +408,14 @@
 .leftover > svg {
   margin-top: 2px;
   color: var(--warn);
+}
+
+@container (min-width: 920px) {
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: var(--sp-32);
+  }
 }
 
 @container (max-width: 560px) {

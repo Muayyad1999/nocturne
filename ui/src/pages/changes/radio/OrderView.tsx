@@ -6,14 +6,10 @@
  */
 
 import type { ReactNode } from 'react';
-import { CodeBlock } from '@/design/CodeBlock';
+import { CommandList } from '../CommandList';
 import type { Fallback, OrderStep } from './order';
 import { inSeconds } from './words';
 import styles from './radio.module.css';
-
-function Lines({ title, lines }: { title: string; lines: readonly string[] }) {
-  return <CodeBlock title={title} code={lines.join('\n')} copyable={false} wrap maxHeight={240} />;
-}
 
 export interface OrderViewProps {
   steps: readonly OrderStep[];
@@ -39,14 +35,22 @@ export function OrderView({ steps, label, proof }: OrderViewProps) {
           <div className={styles.stepBody}>
             <p className={styles.stepHead}>
               <strong>{step.title}</strong>
-              {!step.leftOut && <span className={styles.on}>on {step.on}</span>}
-              {step.within_s !== undefined && (
-                <span className={styles.within}>· up to {inSeconds(step.within_s)}</span>
+              {!step.leftOut && (
+                <span className={styles.on}>
+                  on {step.on}
+                  {step.within_s !== undefined && `, up to ${inSeconds(step.within_s)}`}
+                </span>
               )}
             </p>
             <p className={styles.text}>{step.text}</p>
-            {step.lines && step.lines.length > 0 && <Lines title={`Sent to ${step.on}`} lines={step.lines} />}
-            {step.read && <Lines title="Read back with" lines={[step.read]} />}
+            {step.lines && step.lines.length > 0 && (
+              <CommandList commands={step.lines} label={`${step.title}: lines sent to ${step.on}`} />
+            )}
+            {step.read && (
+              <p className={styles.text}>
+                Read back with <code className={styles.inline}>{step.read}</code>
+              </p>
+            )}
             {step.id === 'arm' && proof}
           </div>
         </li>
@@ -59,7 +63,9 @@ export function FallbackView({ fallback, device }: { fallback: Fallback; device:
   return (
     <>
       <p className={styles.text}>{fallback.text}</p>
-      {fallback.lines.length > 0 && <Lines title={`Sent to ${device}`} lines={fallback.lines} />}
+      {fallback.lines.length > 0 && (
+        <CommandList commands={fallback.lines} label={`${fallback.title}: lines sent to ${device}`} />
+      )}
     </>
   );
 }
