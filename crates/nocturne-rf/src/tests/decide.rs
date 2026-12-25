@@ -2,8 +2,8 @@
 //! order of the ranking.
 
 use super::fixtures::{
-    AT, DAY, HOUR, achieving, candidates, ch, clean_now, figure, link, list, master_only, mbps,
-    network, radio, scan, scored, share, slave_only, usage,
+    AT, DAY, HOUR, achieving, candidates, ch, clean_now, figure, fresh, link, list, master_only,
+    mbps, network, radio, scan, scored, share, slave_only, usage,
 };
 use crate::{
     Candidate, Class, Coupling, Decision, End, EngineInput, EvidenceSurvey, FindingKind, LinkInput,
@@ -352,6 +352,20 @@ fn four_evaluations_of_one_survey_are_not_persistence() {
     input.link.master.surveys = one_day(End::Master);
     input.link.slave.surveys = one_day(End::Slave);
     assert!(held_by_row(&evaluate(&input).held_by, 5));
+
+    // Three days, and never in the busy hours at the slave.
+    input.link.master.surveys = three_days(End::Master);
+    input.link.slave.surveys = three_days(End::Slave);
+    for survey in &mut input.link.slave.surveys {
+        survey.in_busy_hours = false;
+    }
+    let at_night = evaluate(&input);
+    let row_5 = at_night
+        .held_by
+        .iter()
+        .find(|held| held.starts_with("row 5"))
+        .expect("held by row 5");
+    assert!(row_5.ends_with("; none at the slave was"), "{row_5}");
 
     // A day whose survey's evaluation did not qualify does not count.
     input.link.master.surveys = three_days(End::Master);
@@ -848,4 +862,213 @@ fn a_share_that_meets_its_threshold_on_paper_meets_it() {
     assert!(gain < input.policy.min_gain, "the premise: {gain}");
     share(gain, 0.1, 0.100);
     assert_eq!(outcome.decision, Decision::Proposal, "{}", outcome.why);
+}
+
+#[test]
+fn an_evening_is_one_day_wherever_the_machine_is() {
+    // Three surveys at each end: two of one evening in New York, an hour
+    // either side of midnight UTC (19:00 local), and one of the evening
+    // before. Two evenings are two days; counted in UTC they would be three,
+    // and the proposal would be held by nothing.
+    let best = ch(5795, 40);
+    let new_york = |hours_ago: i64, verdict: Option<Verdict>, end: End| EvidenceSurvey {
+        utc_offset_s: -5 * 3600,
+        ..t1_survey(end, hours_ago, true, verdict)
+    };
+    let mut input = t1_achieving();
+    // The evaluation is made at 21:00 UTC: 20 hours ago is 01:00 UTC today,
+    // 22 hours ago 23:00 UTC yesterday, 47 hours ago 22:00 UTC the day before.
+    let two_evenings = |end: End| {
+        vec![
+            new_york(47, qualified(best), end),
+            new_york(22, qualified(best), end),
+            new_york(20, qualified(best), end),
+        ]
+    };
+    input.link.master.surveys = two_evenings(End::Master);
+    input.link.slave.surveys = two_evenings(End::Slave);
+    let evenings = evaluate(&input);
+    let row_5 = evenings
+        .held_by
+        .iter()
+        .find(|held| held.starts_with("row 5"))
+        .expect("held by row 5");
+    assert!(
+        row_5.contains("on 2 different days at the master and 2 different days at the slave"),
+        "{row_5}"
+    );
+    // On a machine that keeps UTC the same three instants are three days.
+    for survey in input
+        .link
+        .master
+        .surveys
+        .iter_mut()
+        .chain(&mut input.link.slave.surveys)
+    {
+        survey.utc_offset_s = 0;
+    }
+    assert!(!held_by_row(&evaluate(&input).held_by, 5));
+}
+
+#[test]
+fn a_busy_hour_that_shows_the_channel_occupied_takes_the_proposal_back() {
+    // T8 (c): two nights find 5795/40 clean at the master, and the busy hour
+    // finds a neighbour on it 55.7 % of the time. The worst per bin decides,
+    // not the newest and not the mean: 0.030 is left of a gain of 0.420.
+    let best = ch(5795, 40);
+    let night = |hours_ago| t1_survey(End::Master, hours_ago, false, qualified(best));
+    let mut busy = usage(
+        "busy",
+        End::Master,
+        &[(5745, 20, -70.0, 60.0), (5795, 40, -70.0, 55.7)],
+    );
+    busy.started_at = AT - 60 * HOUR;
+    let busy = EvidenceSurvey {
+        verdict: qualified(best),
+        ..fresh(busy)
+    };
+    let mut input = t1_achieving();
+    input.link.master.surveys = vec![night(49), night(25)];
+    assert_eq!(evaluate(&input).decision, Decision::Proposal);
+    for at in 0..=2 {
+        let mut surveys = vec![night(49), night(25)];
+        surveys.insert(at, busy.clone());
+        input.link.master.surveys = surveys;
+        let observing = evaluate(&input);
+        share(scored(&observing, best).q, 0.6101, 0.610);
+        share(observing.gain.unwrap(), 0.0301, 0.030);
+        assert_eq!(observing.decision, Decision::Stay);
+        assert_eq!(
+            observing.why,
+            "5795/40 would gain 0.030 over 0.580, where a move needs 0.10 and 1.20 times the baseline"
+        );
+    }
+}
+
+#[test]
+fn a_channel_in_use_nobody_watched_and_evidence_gone_old_hold_a_proposal() {
+    let best = ch(5795, 40);
+    let mut input = t1_achieving();
+    let three_days = |end: End, last: i64| {
+        vec![
+            t1_survey(end, last + 48, false, qualified(best)),
+            t1_survey(end, last + 24, false, qualified(best)),
+            t1_survey(end, last, true, qualified(best)),
+        ]
+    };
+    input.link.master.surveys = three_days(End::Master, 1);
+    input.link.slave.surveys = three_days(End::Slave, 1);
+    assert!(evaluate(&input).held_by.is_empty());
+
+    // Row 6: the present channel was watched in its busy hours on two days
+    // at one end, where three are needed at each.
+    input.link.slave.passive_busy_days = 2;
+    let unwatched = evaluate(&input);
+    assert_eq!(unwatched.decision, Decision::Proposal);
+    assert_eq!(
+        unwatched.held_by,
+        vec![
+            "row 6 (coverage): passive observations of 5755/40 in the busy hours on 3 days at the \
+             master and 2 at the slave; 3 are needed at each end"
+        ]
+    );
+    input.link.slave.passive_busy_days = 3;
+
+    // Row 7: the newest survey at the slave is 72 hours old, then 73. A
+    // neighbour who also optimises at night has moved by next week.
+    input.link.slave.surveys = three_days(End::Slave, 72);
+    assert!(evaluate(&input).held_by.is_empty(), "72 hours are not over");
+    input.link.slave.surveys = three_days(End::Slave, 73);
+    let held = evaluate(&input).held_by;
+    assert!(
+        held.iter().any(|held| held
+            == "row 7 (fresh): the newest survey of 5795/40 at the slave is 73 hours old; a survey \
+                of the slave the gain rests on is 5 days old"),
+        "{held:?}"
+    );
+    // A survey outside the five days still takes part in the worst per bin:
+    // the gain rests on it, and says so. One that covered neither channel is
+    // nothing the gain rests on.
+    input.link.slave.surveys = three_days(End::Slave, 1);
+    let mut old = t1_survey(End::Slave, 121, true, qualified(best));
+    input.link.slave.surveys.push(old.clone());
+    assert_eq!(
+        evaluate(&input).held_by,
+        vec!["row 7 (fresh): a survey of the slave the gain rests on is 5 days old"]
+    );
+    old.survey.rows.retain(|row| row.control_mhz < 5600);
+    *input.link.slave.surveys.last_mut().unwrap() = old;
+    assert!(evaluate(&input).held_by.is_empty());
+}
+
+#[test]
+fn a_proposal_for_a_link_whose_need_is_not_known_says_so() {
+    let why = |need: NeedInput| {
+        let mut input = t1();
+        input.link.need = need;
+        let outcome = evaluate(&input);
+        assert_eq!(outcome.decision, Decision::Proposal);
+        outcome.why
+    };
+    assert_eq!(
+        why(NeedInput::default()),
+        "5795/40 would gain 0.420 over 0.580; the link's need is not known, so the channels are \
+         compared by what they could carry"
+    );
+    let committed = Some(360e6 * 0.5 * 0.7);
+    assert_eq!(
+        why(NeedInput {
+            committed_down_bps: committed,
+            ..NeedInput::default()
+        }),
+        "5795/40 would gain 0.420 over 0.580; what the uplink needs is not known, so its top rate \
+         stands in for it"
+    );
+    assert_eq!(
+        why(NeedInput {
+            committed_up_bps: committed,
+            ..NeedInput::default()
+        }),
+        "5795/40 would gain 0.420 over 0.580; what the downlink needs is not known, so its top \
+         rate stands in for it"
+    );
+    assert_eq!(
+        why(NeedInput {
+            committed_down_bps: committed,
+            committed_up_bps: committed,
+            ..NeedInput::default()
+        }),
+        "5795/40 would gain 0.420 over 0.580"
+    );
+}
+
+#[test]
+fn a_busy_level_nobody_read_is_named_whatever_another_hour_measured() {
+    // Two surveys of the master on 5795/40: at night a neighbour was measured
+    // at -75 dBm, a tenth of the time; in the busy hour it was there for half
+    // of it, and the survey printed no level. The stronger level is the
+    // measured one and is what counts, and it does not say how strong the
+    // neighbour was in the busy hour: the evaluation names the assumption.
+    let mut input = t1_achieving();
+    let night = usage(
+        "night",
+        End::Master,
+        &[(5745, 20, -70.0, 60.0), (5795, 40, -75.0, 10.0)],
+    );
+    let mut evening = usage("evening", End::Master, &[(5795, 40, 0.0, 50.0)]);
+    evening.rows.last_mut().unwrap().max_signal_dbm = None;
+    let named = "busy level at the master on 5795/40".to_string();
+    for surveys in [
+        vec![fresh(night.clone()), fresh(evening.clone())],
+        vec![fresh(evening), fresh(night)],
+    ] {
+        input.link.master.surveys = surveys;
+        let outcome = evaluate(&input);
+        let candidate = scored(&outcome, ch(5795, 40));
+        assert_eq!(candidate.evidence.master, Class::Heard);
+        assert_eq!(candidate.assumed, vec![named.clone()]);
+        assert_eq!(candidate.ends.master.busy, 0.5);
+        assert!(outcome.assumed.contains(&named));
+        assert!(outcome.trial);
+    }
 }

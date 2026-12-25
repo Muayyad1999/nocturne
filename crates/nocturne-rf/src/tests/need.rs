@@ -1,8 +1,9 @@
 //! What a link needs, and what it achieves in its busy hours (N5, N6).
 
-use super::fixtures::{candidates, ch, figure, link, share, usage};
+use super::fixtures::{achieving, candidates, ch, figure, link, mbps, scored, share, usage};
 use crate::{
-    AirtimeFrom, Decision, End, EngineInput, NeedInput, NeedSource, Sample, evaluate, need,
+    AirtimeFrom, Decision, End, EngineInput, NeedInput, NeedSource, Sample, achieved, evaluate,
+    need,
 };
 
 /// T1's link: a neighbour busy 60 % of the time on the master's channel.
@@ -153,4 +154,89 @@ fn what_a_link_achieves_is_a_mean_within_the_hour() {
     share(evaluate(&input).achieved.unwrap(), 0.58, 0.580);
     input.achieved = vec![vec![Sample::default(); 4]];
     assert_eq!(evaluate(&input).achieved, None);
+}
+
+#[test]
+fn a_direction_known_to_carry_nothing_needs_nothing_and_is_not_an_unknown_need() {
+    // T1's link, whose uplink is the busy direction, carrying 100 Mbit/s down
+    // and nothing up: seven days of history say so. Its uplink needs nothing
+    // and has it; held against the top rate, as an unknown need is, the link
+    // would be judged by the direction nobody uses, and moved for it.
+    let mut input = t1();
+    input.link.need = traffic(100.0, 0.0);
+    let one_way = evaluate(&input);
+    let formed = one_way.need.as_ref().unwrap();
+    assert_eq!(formed.up_bps, Some(0.0));
+    assert_eq!(formed.source, NeedSource::Traffic);
+    figure(
+        formed.down_bps.unwrap() / 1e6,
+        238.095_238_095_238_1,
+        238.1,
+        1,
+    );
+    let current = scored(&one_way, ch(5755, 40));
+    mbps(current.up_bps, 208.8, 208.8);
+    assert_eq!(current.q, 1.0);
+    assert_eq!(one_way.decision, Decision::Stay);
+    // One bit a second needs as good as nothing, and is judged the same.
+    input.link.need = traffic(100.0, 0.000_001);
+    assert_eq!(evaluate(&input).current.unwrap().q, 1.0);
+    // What it achieves is judged by the direction it uses.
+    let hours = achieving(0.0, formed.down_bps.unwrap());
+    assert_eq!(achieved(&hours, formed.down_bps.unwrap(), 0.0), Some(1.0));
+
+    // Nothing in either direction: nothing to gain anywhere, and no split of
+    // the airtime was assumed for it.
+    input.link.need = traffic(0.0, 0.0);
+    let idle = evaluate(&input);
+    assert_eq!(idle.need.as_ref().unwrap().used(), Some((0.0, 0.0)));
+    assert_eq!(idle.current.as_ref().unwrap().q, 1.0);
+    assert_eq!(idle.gain, Some(0.0));
+    assert!(idle.assumed.is_empty(), "{:?}", idle.assumed);
+
+    // A commitment to nothing, with no history, says nothing of what the
+    // link needs.
+    input.link.need = NeedInput {
+        committed_down_bps: Some(0.0),
+        committed_up_bps: Some(0.0),
+        ..NeedInput::default()
+    };
+    let unknown = evaluate(&input).need.unwrap();
+    assert_eq!((unknown.down_bps, unknown.up_bps), (None, None));
+    assert_eq!(unknown.source, NeedSource::Unknown);
+}
+
+#[test]
+fn a_need_beyond_every_number_is_refused_and_an_ht_band_stands_in_with_its_own_top() {
+    // A committed figure that overflows on the way: an infinite need would
+    // make every channel worth nothing, and the best of nothing the lowest
+    // frequency.
+    let mut input = t1();
+    input.link.need = NeedInput {
+        committed_down_bps: Some(1e308),
+        downlink_share: Some(0.01),
+        ..NeedInput::default()
+    };
+    let outcome = evaluate(&input);
+    assert_eq!(
+        outcome.why,
+        "the need cannot be formed: the downlink need is not a finite figure"
+    );
+    assert_eq!((outcome.current, outcome.best), (None, None));
+    assert_eq!(outcome.not_scored.len(), 2);
+    input.link.need = traffic(-1.0, 10.0);
+    assert_eq!(
+        evaluate(&input).why,
+        "the need cannot be formed: the downlink traffic figure is not a finite number of zero or \
+         more"
+    );
+
+    // A band whose table is `ht` stops at index 7: two streams carry 270
+    // Mbit/s at 40 MHz at most, and that is what stands in for an unknown need.
+    input.link.need = NeedInput::default();
+    input.link.rates.snr_req_db.truncate(8);
+    input.link.rates.bits.truncate(8);
+    let ht = evaluate(&input);
+    assert_eq!(ht.need.as_ref().unwrap().used(), Some((270e6, 270e6)));
+    mbps(scored(&ht, ch(5795, 40)).up_bps, 270.0, 270.0);
 }

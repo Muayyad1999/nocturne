@@ -9,6 +9,7 @@
 //! device's list, every survey and every figure below is written by hand
 //! (synthetic), because this engine reads no device.
 
+mod bits;
 mod candidates;
 mod channel;
 mod decide;
