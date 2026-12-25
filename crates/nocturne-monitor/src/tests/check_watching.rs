@@ -372,8 +372,8 @@ async fn a_condition_waits_from_nothing_when_its_rule_or_its_devices_monitoring_
 
 #[tokio::test(start_paused = true)]
 async fn switching_one_rule_or_one_device_off_starts_no_other_wait_again() {
-    // Two rules wait out ten minutes on two switches. In the ninth, one of
-    // the rules is switched off, and the monitoring of one of the switches.
+    // Two rules wait out ten minutes on two switches. After nine of them one
+    // of the rules is switched off, and the monitoring of one of the switches.
     let harness = Harness::new().await;
     harness.silence_rules().await;
     let mut rules = Vec::new();
