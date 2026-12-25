@@ -1,0 +1,107 @@
+[
+ {
+  "name": "the page has no body for the section it offers",
+  "file": "ui/src/pages/settings/index.tsx",
+  "old": "  screen: Screen,\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the section answers at another address than the status bar opens",
+  "file": "ui/src/pages/settings/sections.ts",
+  "old": "id: 'screen',",
+  "new": "id: 'this-screen',",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the look at whether the browser keeps anything leaves its mark behind",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "    localStorage.removeItem(key);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "with the volume at 0 the page still says that alerts are said",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "if (!prefs.sound || prefs.volume === 0) return 'Nothing is said",
+  "new": "if (!prefs.sound) return 'Nothing is said",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "while the channels are not known the page says that none of them speaks",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "const speaking = ringing?.filter((channel) => channel.screen.speak);",
+  "new": "const speaking = (ringing ?? []).filter((channel) => channel.screen.speak);",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a choice of channels is confirmed beside the volume",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "data-show={saved === 'listen' || undefined} aria-live=\"polite\">\n          {saved === 'listen' && (",
+  "new": "data-show={saved === 'volume' || undefined} aria-live=\"polite\">\n          {saved === 'volume' && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the severities of the own sound are changed without a word",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "          saved={saved === 'own_sound'}\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "what a sound that has been removed came to is still shown",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "<Result>{own && heard}</Result>",
+  "new": "<Result>{heard}</Result>",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the desktop is not told that it listens to every channel",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "          The desktop application listens to every screen channel; the channels are set up in <RulesLink />.",
+  "new": "          The channels are set up in <RulesLink />.",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "every mute of the card is for good",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "onSelect: () => muteThisScreen(choice.ms)",
+  "new": "onSelect: () => muteThisScreen('manual')",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a test names a channel that is switched off",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "listened(channels, prefs, desktop).filter((channel) => channel.enabled);\n\n  return (",
+  "new": "listened(channels, prefs, desktop).slice();\n\n  return (",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a refusal stays on the card although sound is on",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "  if (refused && !waiting) setRefused(false);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "Site 10 stands before Site 2",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": ".sort((a, b) => compareNatural(a.name, b.name));",
+  "new": ".sort((a, b) => a.name.localeCompare(b.name));",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the focus is lost once the browser has allowed notifications",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "      <Place label={label} className={styles.actions}>",
+  "new": "      <Place key={access} label={label} className={styles.actions}>",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the sample chosen first is forgotten when the volume is moved",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "            value={sample}\n",
+  "new": "            value={SAMPLES[0]!.value}\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ }
+]
