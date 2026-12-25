@@ -444,6 +444,22 @@
   gap: var(--sp-12);
 }
 
+/* What is chosen on the left, what comes of it on the right. */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: start;
+  gap: var(--sp-20);
+}
+
+/* On a phone two columns are two halves of nothing: one after the other. */
+@media (max-width: 640px) {
+  .pair,
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .amountRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 110px;

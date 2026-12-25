@@ -332,15 +332,17 @@ export function useDraftInvoice() {
 
 /**
  * What a draft would say, before there is one. `null` asks nothing: the
- * choice is not complete yet, or the draft is just being written — a preview
- * read again at that moment would be refused as already billed, by the very
- * draft that was asked for.
+ * choice is not complete yet.
+ *
+ * `reading: false` keeps what was read on screen and asks nothing more. It is
+ * for the moment the draft itself is being written: a preview read again then
+ * would be refused as already billed, by the very draft that was asked for.
  */
-export function useDraftPreview(params: DraftParams | null) {
+export function useDraftPreview(params: DraftParams | null, reading = true) {
   return useRpc<DraftedInvoice>(
     'isp.invoice.draft',
     params ? { ...params, dry_run: true } : undefined,
-    { ...live, enabled: params !== null },
+    { ...live, enabled: params !== null && reading },
   );
 }
 
@@ -381,12 +383,19 @@ export function useIssueInvoice() {
   });
 }
 
-/** What issuing these drafts would come to. Writes nothing; `null` asks nothing. */
-export function useIssuePreview(params: Omit<IssueManyParams, 'dry_run'> | null) {
+/**
+ * What issuing these drafts would come to. Writes nothing; `null` asks
+ * nothing, and `reading: false` stops reading while they are being issued
+ * (see {@link useDraftPreview}).
+ */
+export function useIssuePreview(
+  params: Omit<IssueManyParams, 'dry_run'> | null,
+  reading = true,
+) {
   return useRpc<IssueResult>(
     'isp.invoice.issue',
     params ? { ...params, dry_run: true } : undefined,
-    { ...live, enabled: params !== null },
+    { ...live, enabled: params !== null && reading },
   );
 }
 
