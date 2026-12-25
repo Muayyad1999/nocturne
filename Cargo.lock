@@ -4061,6 +4061,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocturne-onvif"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "getrandom 0.3.4",
+ "hex",
+ "md-5",
+ "pretty_assertions",
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "thiserror 2.0.21",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "nocturne-ops"
 version = "0.1.0"
 dependencies = [
