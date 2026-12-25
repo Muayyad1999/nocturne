@@ -1,0 +1,100 @@
+[
+ {
+  "name": "an address goes to the first device in the store that has it",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "    if found.network().is_none() || !found.address.eq_ignore_ascii_case(wanted) {",
+  "new": "    if !found.id.is_empty() || !found.address.eq_ignore_ascii_case(wanted) {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "no device is the first simulated one",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "    if wanted.is_empty() {\n        // A simulated",
+  "new": "    if wanted == \"-\" {\n        // A simulated",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "the wiring of every lab is every lab's",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "row.get(\"lab_id\").and_then(Value::as_str) == Some(this.lab_id.as_str());",
+  "new": "row.get(\"lab_id\").and_then(Value::as_str).is_some_and(|_| !this.lab_id.is_empty());",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "sightings in the wrong order",
+  "file": "crates/nocturne-topology/src/endpoints.rs",
+  "old": "        .iter()\n        .map(|row| &row.device.id)\n        .filter(in_scope)\n",
+  "new": "        .iter()\n        .rev()\n        .map(|row| &row.device.id)\n        .filter(in_scope)\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "sightings in the order of random ids",
+  "file": "crates/nocturne-topology/src/endpoints.rs",
+  "old": "    for device_id in collected\n        .devices\n        .iter()\n        .map(|row| &row.device.id)\n        .filter(in_scope)\n    {\n",
+  "new": "    for device_id in scope.iter().filter(in_scope) {\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "nothing makes room for what a person placed",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "        make_room(&mut block, &own, &taken);\n",
+  "new": "        let _ = (make_room as fn(&mut Positions, &Positions, &Positions), &taken);\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "the line of counts of an export does not say that devices are simulated",
+  "file": "crates/nocturne-topology/src/export/svg.rs",
+  "old": "        simulated(graph),\n",
+  "new": "        \"\",\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "two labs and nothing real are explained as if somebody could walk to the rest",
+  "file": "crates/nocturne-topology/src/export/svg.rs",
+  "old": "    if in_labs == graph.stats.devices {",
+  "new": "    if in_labs > graph.stats.devices {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "the name of a lab runs out of its outline in an export",
+  "file": "crates/nocturne-topology/src/export/svg.rs",
+  "old": "                (((outline.width - 24.0) / OUTLINE_LETTER) as usize).min(42)",
+  "new": "                (((outline.width - 24.0) / OUTLINE_LETTER) as usize).max(42)",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "a small drawing cuts its own line of counts",
+  "file": "crates/nocturne-topology/src/export/svg.rs",
+  "old": "        .max(counts.chars().count() as f64 * HEADING_LETTER + PAD);",
+  "new": "        .max(PAD);",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "an outline moves in by its place in the list",
+  "file": "ui/src/pages/topology/graph.ts",
+  "old": "    for (const id of outline.nodes) around.set(id, outline.depth);",
+  "new": "    outline.depth = drawn.indexOf(outline);\n    for (const id of outline.nodes) around.set(id, outline.depth);",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "an outline lies on the bigger one around it",
+  "file": "ui/src/pages/topology/graph.ts",
+  "old": "Math.max(outline.depth, deepest + 1)",
+  "new": "Math.max(outline.depth, deepest)",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "a lab with a site of its own does not look like a lab",
+  "file": "ui/src/pages/topology/graph.ts",
+  "old": "      if (group.kind === 'lab') seen.kind = 'lab';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "the name of an outline is not cut to its room",
+  "file": "ui/src/pages/topology/graph.ts",
+  "old": "  if (name.length <= limit) return name;",
+  "new": "  if (name.length <= limit || limit > NAME_LIMIT) return name;",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ }
+]
