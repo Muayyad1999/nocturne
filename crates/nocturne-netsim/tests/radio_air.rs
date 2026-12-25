@@ -384,20 +384,23 @@ fn a_scan_without_rounds_runs_until_its_console_closes() {
     lab.advance(MINUTE);
     assert_eq!(came_up(&lab.take_events(), station), [closed + 5 * SECOND]);
 
-    // Interrupted, it gives the radio back as well, and says what it heard.
-    let console = open(&mut lab);
-    lab.advance(10 * SECOND);
-    output(&mut lab, console);
-    lab.console_input(console, b"\x03");
-    assert_eq!(state(&mut lab, station), "searching");
-    let printed = output(&mut lab, console).replace("\r\n", "\n");
-    assert!(
-        printed.contains(HEADER) && printed.contains("TOWER-A"),
-        "{printed}"
-    );
-    assert!(printed.ends_with("TOWER-B#"), "{printed}");
-    lab.advance(5 * SECOND);
-    assert!(link_up(&lab, link));
+    // Interrupted with either key, it gives the radio back as well, and says
+    // what it heard.
+    for key in [b"\x03", b"\x1e"] {
+        let console = open(&mut lab);
+        lab.advance(10 * SECOND);
+        output(&mut lab, console);
+        lab.console_input(console, key);
+        assert_eq!(state(&mut lab, station), "searching");
+        let printed = output(&mut lab, console).replace("\r\n", "\n");
+        assert!(
+            printed.contains(HEADER) && printed.contains("TOWER-A"),
+            "{printed}"
+        );
+        assert!(printed.ends_with("TOWER-B#"), "{printed}");
+        lab.advance(5 * SECOND);
+        assert!(link_up(&lab, link));
+    }
 
     // What runs a command to its end cannot wait for ever: after ten minutes
     // it takes what there is.
@@ -961,33 +964,48 @@ fn delivered(lab: &Lab) -> u64 {
 
 #[test]
 fn a_flow_over_the_air_gets_what_the_link_carries_in_each_second() {
-    let (lab, root, station) = worked_example(0.6);
+    let (lab, root, station) = worked_example(0.0);
     // More than the loud seconds carry, less than the quiet ones.
     let (mut lab, _) = with_hosts(lab, root, station, 300_000_000);
     lab.advance(5 * SECOND);
-    let start = lab.now();
-    let (mut loud, mut quiet) = (0, 0);
-    let mut before = delivered(&lab);
-    for second in 0..300 {
-        advance_to(&mut lab, start + second * SECOND + 500_000);
-        let rate = peer(&mut lab, station).unwrap().tx;
-        advance_to(&mut lab, start + (second + 1) * SECOND);
-        let octets = delivered(&lab) - before;
-        before += octets;
-        let mbps = octets as f64 * 8.0 / 1e6;
-        let wanted = rate.min(300.0);
-        assert!((mbps - wanted).abs() < 0.1, "{mbps} for {wanted}");
-        if rate == 108.0 {
-            loud += 1;
-        } else {
-            quiet += 1;
+    // One neighbour leaves the link a slower rate, a louder one none at all.
+    for (level, left) in [(-70.0, 108.0), (-40.0, 0.0)] {
+        lab.set_rf_sources(vec![source("TOWER-A", 5745, 20, level, 0.4)])
+            .unwrap();
+        let (mut loud, mut quiet) = (0, 0);
+        let mut before = delivered(&lab);
+        for _ in 0..200 {
+            lab.advance(SECOND / 2);
+            let rate = peer(&mut lab, station).unwrap().tx;
+            lab.advance(SECOND / 2);
+            let octets = delivered(&lab) - before;
+            before += octets;
+            let mbps = octets as f64 * 8.0 / 1e6;
+            let wanted = rate.min(300.0);
+            assert!((mbps - wanted).abs() < 0.1, "{mbps} for {wanted}");
+            if rate == left {
+                loud += 1;
+            } else {
+                assert_eq!(rate, 360.0);
+                quiet += 1;
+            }
         }
+        assert!(loud > 60 && quiet > 90, "{loud} loud, {quiet} quiet");
     }
-    assert!(loud > 100 && quiet > 60, "{loud} loud, {quiet} quiet");
+}
+
+/// The speed a lab tells of each radio port, in bit/s.
+fn speeds<const N: usize>(lab: &Lab, nodes: [NodeId; N]) -> [u64; N] {
+    nodes.map(|node| {
+        let metrics = lab.metrics(node).unwrap();
+        let port = metrics.interfaces.iter().find(|i| i.name == "Dot11Radio0");
+        port.unwrap().speed_bps
+    })
 }
 
 /// How several stations share the air is not modelled: what goes out of their
-/// root is held to what its best station receives.
+/// root is held to what its best station receives, and the radios of all of
+/// them show that station's speed.
 #[test]
 fn a_far_station_does_not_hold_back_the_flows_of_a_near_one() {
     let (mut lab, root, near, _) = pair("5745");
@@ -1008,6 +1026,7 @@ fn a_far_station_does_not_hold_back_the_flows_of_a_near_one() {
     let (mut lab, _) = with_hosts(lab, near, root, 100_000_000);
     let rates = [near, far].map(|node| peer(&mut lab, node).unwrap().rx);
     assert_eq!(rates, [173.3, 52.0]);
+    assert_eq!(speeds(&lab, [root, near, far]), [174_000_000; 3]);
     let before = delivered(&lab);
     lab.advance(10 * SECOND);
     let mbps = (delivered(&lab) - before) as f64 * 8.0 / 1e7;
@@ -1017,15 +1036,9 @@ fn a_far_station_does_not_hold_back_the_flows_of_a_near_one() {
 #[test]
 fn both_ends_of_a_radio_link_show_the_same_speed() {
     let (mut lab, root, station, _) = pair("5745");
-    let speeds = |lab: &Lab| {
-        [root, station].map(|node| {
-            let metrics = lab.metrics(node).unwrap();
-            let port = metrics.interfaces.iter().find(|i| i.name == "Dot11Radio0");
-            port.unwrap().speed_bps
-        })
-    };
+    let both = |lab: &Lab| speeds(lab, [root, station]);
     // Not linked, a radio has its nominal speed.
-    assert_eq!(speeds(&lab), [54_000_000; 2]);
+    assert_eq!(both(&lab), [54_000_000; 2]);
     // 30 dBm one way and 10 the other across 78 dB, over -94.98: the top
     // modulation, and the one that asks for 22 dB.
     set(&mut lab, root, &["tx-power 30"]);
@@ -1033,7 +1046,7 @@ fn both_ends_of_a_radio_link_show_the_same_speed() {
     lab.advance(10 * SECOND);
     let at_station = peer(&mut lab, station).unwrap();
     assert_eq!((at_station.rx, at_station.tx), (173.3, 130.0));
-    assert_eq!(speeds(&lab), [174_000_000; 2], "the better direction's");
+    assert_eq!(both(&lab), [174_000_000; 2], "the better direction's");
     let shown = exec(&mut lab, station, "show interfaces Dot11Radio0");
     assert!(shown.contains("BW 174000 Kbit"), "{shown}");
     // It is what the link can do, not what it does this second.
@@ -1043,9 +1056,9 @@ fn both_ends_of_a_radio_link_show_the_same_speed() {
     ])
     .unwrap();
     assert!(peer(&mut lab, station).unwrap().rx < 100.0);
-    assert_eq!(speeds(&lab), [174_000_000; 2]);
+    assert_eq!(both(&lab), [174_000_000; 2]);
     set(&mut lab, root, &["role off"]);
-    assert_eq!(speeds(&lab), [54_000_000; 2]);
+    assert_eq!(both(&lab), [54_000_000; 2]);
 }
 
 #[test]
@@ -1070,6 +1083,9 @@ fn the_noise_is_the_loudest_neighbour_and_never_their_sum() {
     ] {
         assert_eq!(among(&crowd), alone, "{crowd:?}");
     }
+    // The floor is another figure: the quiet level, whoever transmits.
+    let detail = exec(&mut lab, station, "show radio Dot11Radio0");
+    assert!(detail.contains("\nnoise-floor: -95\n"), "{detail}");
 }
 
 #[test]
@@ -1285,8 +1301,10 @@ fn a_frame_sent_in_a_second_that_carries_nothing_is_lost() {
         let answered = events.iter().any(
             |event| matches!(event, LabEvent::TraceDone { trace: t, ok: true, .. } if *t == trace),
         );
+        // It is the way to the noise that nothing gets through on: what the
+        // station sends is lost, and what the root sends is not.
         let drowned = events.iter().any(|event| {
-            matches!(event, LabEvent::Packet(p) if p.trace == Some(trace)
+            matches!(event, LabEvent::Packet(p) if p.trace == Some(trace) && p.at == station
                 && p.decision.contains("cannot make out even the slowest rate"))
         });
         assert_eq!(answered, at_root.rx > 0.0, "second {number}");
@@ -1324,11 +1342,14 @@ fn a_neighbour_that_is_loud_in_office_hours_leaves_the_night_alone() {
         .into_iter()
         .enumerate()
     {
-        for (hour, working) in [(7, false), (8, true), (16, true), (17, false)] {
-            advance_to(&mut lab, (day as u64 * 24 + hour) * HOUR + 30 * MINUTE);
+        // From the first moment of an hour on, and to the last one of it.
+        for (hour, minute, working) in
+            [(7, 30, false), (8, 0, true), (16, 30, true), (17, 0, false)]
+        {
+            advance_to(&mut lab, (day as u64 * 24 + hour) * HOUR + minute * MINUTE);
             let clock = exec(&mut lab, station, "show clock");
             assert!(
-                clock.contains(&format!("{hour:02}:30:00 UTC {name}")),
+                clock.contains(&format!("{hour:02}:{minute:02}:00 UTC {name}")),
                 "{clock}"
             );
             let loud = working && !matches!(name, "Sat" | "Sun");
@@ -1523,6 +1544,7 @@ fn a_source_that_cannot_be_is_refused_and_nothing_changes() {
         (short_week, "168 hours, not 167"),
         (wild_week, "0 to 1, not 1.5"),
         (with(|s| s.penalty = Some(-1.0)), "0 to 60 dB"),
+        (with(|s| s.penalty = Some(60.5)), "0 to 60 dB"),
         (with(|s| s.penalty = Some(f64::INFINITY)), "0 to 60 dB"),
         (with(|s| s.control_mhz = Some(5765)), "5765 is not"),
         (with(|s| s.address = Some("nonsense".into())), "nonsense"),
