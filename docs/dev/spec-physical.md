@@ -1064,9 +1064,10 @@ message.
   "seventh from the left, lower row", and "between a black and a yellow cord,
   as written on 4 Dec".
 * *Not as described* (a photo is enough), *a cable by four scans*, *I just
-  moved something* (what changed here in 15 minutes; one tap writes it), notes
-  and photos by tapping the port. *Leaving* shows what is not back, and what I
-  did here.
+  moved something* (what changed here in 15 minutes; one tap writes it), notes,
+  typed or spoken (a minute at most, kept as a file; it needs HTTPS and the
+  microphone), and photos by tapping the port. *Leaving* shows what is not
+  back, and what I did here.
 * **Light it up**: `field` alone may start only what the profile marks as
   harmless to the link, under a standing rule of the change engine an owner has
   switched on; each time is audited.
@@ -1365,7 +1366,7 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `unmanaged.list`, `.candidates` | `{in?}` → `[{ref, name, place?, hangs_on?, reads: 'nothing'\|'ping', state: {word, text}, behind, answer, ports, written, one_of?, basis}]`; → `[{ports, behind, who, makers, explained}]` | s* | narrow | 3 |
 | `unmanaged.hints` | → `[{key, port, refs, times: [{from, to, back_by}], round_s, may_be, text}]` | s | narrow | 4 |
 | `monitor.watch.start`, `.get`, `.stop` | `{targets: [{device_id} \| {ip, lab_id?, tcp?}] ≤ 64, links_of? ≤ 8, addresses_of?: [{device_id, interface}], beat? /* one target */, for_s ≤ 7200, reason}` → `{id, targets: [{key, how?, every_s?, why_not?}], links: [{device_id, how?, every_s?, why_not?}]}`; `.get {id, since?}` → `{went, came, links}` as in the event. Ends by itself | f | thing, own | 4 |
-| `porttest.start`, `.get`, `.list`, `.act` | `{box, mode, skip?, named?: "Lift controller"}`; `{id}`; `{box?}`; `{id, do: 'empty'\|'occupied'\|'box'\|'all_here'\|'way_up'\|'power'\|'back_in'\|'was_out'\|'was_in'\|'pulled'\|'again'\|'go_on'\|'skip'\|'pause'\|'resume'\|'undo'\|'finish', port?, name?, at?, clock?, once?}` → PortTest; `port` with `beat` is the lamp that kept time | f, s, s, f | thing | 4 |
+| `porttest.start`, `.get`, `.list`, `.act` | `{box, mode, skip?, named?: "Lift controller"}`; `{id}`; `{box?}`; `{id, do: 'empty'\|'occupied'\|'box'\|'all_here'\|'way_up'\|'power'\|'back_in'\|'was_out'\|'was_in'\|'pulled'\|'again'\|'go_on'\|'skip'\|'pause'\|'resume'\|'undo'\|'finish'\|'lamp'\|'no_lamp', port?, name?, at?, clock?, once?}` → PortTest | f, s, s, f | thing | 4 |
 | `cables.list`, `.get`, `.links` | `{in?, q?, kind?}`; `{ref}`; `{device_ids?}` → `[{cable, kind, between?, a: {ref, port?}, b: {ref, port?}, basis}]`, for the map | s*, s, s | narrow, thing, narrow | 5 |
 | `trace.path`, `.dark`, `.shared` | "The way of a cable" | s*, s*, s | thing | 5 |
 | `places.practice` | `{lab_id?}`: gives a lab closets, racks, cables and four mistakes; without one it makes the demo lab first | d | thing | 5 |
@@ -1639,7 +1640,7 @@ characters a name, 64 KiB a note, 1,000 lines a cable, 100 units, 20 levels.
 Close watching: 64 targets once a second, links of 8, two hours at most, given
 up when a device answers slowly. On Windows without an administrator's rights
 the system's own `ping` does it: one process a target that runs on, not one a
-second.
+second, and the five tries of the port test are five started at once.
 
 **Security.** Nothing here opens a way to a device. **One escape function a
 format** (HTML, SVG, JSON inside a page's `<script>`, CSV, ZPL, `.ics`, and a
@@ -1678,7 +1679,7 @@ go into `THIRD-PARTY-NOTICES.md`:
 | `qrcode` 0.15.0 | `kennytm/qrcode-rust` | MIT or Apache-2.0 | D9 |
 | `calamine` 0.40.0, `zip` 9.9.0 | `tafia/calamine`, `zip-rs/zip2` | MIT | D10 |
 | `csv` 1.4.0; `encoding_rs` 0.8.44 (both used already) | `BurntSushi/rust-csv`; `hsivonen/encoding_rs` | Unlicense or MIT; (Apache-2.0 or MIT) and BSD-3-Clause | D1 |
-| `qr` 0.7.2, reads codes in the page | `paulmillr/qr` | MIT or Apache-2.0 | D12 |
+| `qr` 0.7.2, reads codes in the page | `paulmillr/qr` | MIT or Apache-2.0 | D9 |
 | `three` 0.187.0, loaded with 3D only | `mrdoob/three.js` | MIT | D14 |
 
 `calamine` moves the workspace's compression to `zlib-rs`: the full suite runs
@@ -1938,7 +1939,7 @@ its line says, not when a method exists.
 | **D12** | ON | 01 it works without a signal; 02 take this closet with me; 03 time of the work; 04 plain words for where a change is; 05 nobody's work overwritten; 07 what did I just unplug; 08 what am I plugged into; 10 scanned, the page is the right way round; 13 "this is not what it says"; 17 whom to call, one tap; 18 way in without a network; 19 photo first, photo last; 22 before you leave; 23 what I did here; 24 log at the place; 25 cable by four scans; 26 torch, camera and scanner on one bar; 27 live values say when they were read |
 | | MV | 14 "I just moved something" |
 | | LA | 19 printed from the phone; 26 scanned after sticking |
-| | PH | 09 ten photos in a row |
+| | PH | 09 ten photos in a row; 14 spoken note |
 | | RE | 09 who was where, when, what for |
 | | TI | 10 I am here, I am leaving |
 | | XT | 52 I am here, without a ticket; 53 how fast each switch answers; 54 "while you are here"; 55 taken along, it is read first; 56 the engine watches while the phone sleeps; 57 port test without a signal; 58 left open, it becomes a ticket; 59 photos sorted to their steps by time; 96 the closets near me; 97 a photo of a code sorts the photos after it; 98 an icon on the home screen |
@@ -1971,7 +1972,6 @@ its line says, not when a method exists.
 | | OU | 02 radio's height, direction, tilt; 04 right voltage; 05 earthing, with photo; 06 splice boxes, handholes, ducts, poles; 07 splice sheet; 09 after the storm; 11 real length and route; 13 which customers hang on it |
 | **D18** | EN | 38 a photo becomes a proposal; 51 untidy old spreadsheet |
 | | LA | 27 serial and MAC from the maker's sticker |
-| | PH | 14 spoken note |
 
 **Out**: no item as a whole, these parts of some, each with its reason.
 
@@ -2048,10 +2048,11 @@ pages find tabs, parts of tabs, card sections and settings by
 `import.meta.glob`; card, Review and search are lists with one file a part; the
 picture is a struct with one part a module, built by that module; `Op` is one
 enum a module behind a flattened outer one. So a delivery fills folders nobody
-else touches. What it needs in the workspace's manifest, the lock file and the
-suite it writes on its own branch, because nothing compiles without; lines
-beside each other are the merge's business. Rows for the assistant's lists and
-the access table are quoted in its report.
+else touches; its types are `ui/src/api/types/places/<module>.ts`, its browser
+test `ui/tests/places-<delivery>.spec.ts`. What it needs in the workspace's
+manifest, the lock file and the suite it writes on its own branch, because
+nothing compiles without; lines beside each other are the merge's business.
+Rows for the assistant's lists and the access table are quoted in its report.
 
 `offers.ts` and `tiles.ts` are those of `spec-completion.md`, whose deliveries
 stand here as `name`, those of `spec-people.md` as P and a number. **After**
@@ -2064,23 +2065,23 @@ in the list of devices and those actions live on `/places/find` only.
 | D | A person has | Needs | Owns | Outside, and after whom | Size |
 |---|---|---|---|---|---|
 | **D1** Places | forty switches with their buildings in a minute, a first answer to "where is it", a page a closet, history, Undo | – | `c/{ident,range,read,rules,escape}`; `p/{door,ops,out,picture,tree,contacts,search,where,read,review,secret,mine}`; `u/{tree,place,paste,review,history,pick}`; `ui/src/go/{frame,find}` | core `store.rs`: its tables (`files`); IPAM: `names.rs`, new; `routes.tsx` (`/places/*`, `/go/*`), `destinations.ts` and its tests; Devices and Discovery: the field *Place*, the column, *Place…* (`devices`); Settings: `sections/places.tsx` and its line in `sections.ts` (`settings`) | XL |
-| **D2** Nearest port | right answers from `locate`; where it was last | reading over SNMP | topology `{locate,sightings}`; monitor `silences` (**first of all**: evidence starts that day) | topology `endpoints.rs`, `path.rs` (`maps`); monitor `tables.rs`: tables of switches with only a command line, every 15 min, and of lab switches (SNMP track, `parents`); `failing_since` comes from `base`; drivers `model.rs` and the two profiles: `default_name`, `last_change`, connector, members of link groups and stacks, how a neighbour was heard, the location text (`base`, `changes`); netsim and lab: everything under "To try it" (`twins`); core `inventory.rs`: a lab device may be `transport: none`, and an import takes such a row without an address (`devices`) | XL |
+| **D2** Nearest port | right answers from `locate`; where it was last | reading over SNMP | topology `{locate,sightings}`; monitor `silences` (**first of all**: evidence starts that day) | core `store.rs`: their two tables (`files`); topology `endpoints.rs`, `path.rs` (`maps`); monitor `tables.rs`: tables of switches with only a command line, every 15 min, and of lab switches (SNMP track, `parents`); `failing_since` comes from `base`; drivers `model.rs` and the two profiles: `default_name`, `last_change`, connector, members of link groups and stacks, how a neighbour was heard, the location text (`base`, `changes`); netsim and lab: everything under "To try it" (`twins`); core `inventory.rs`: a lab device may be `transport: none`, and an import takes such a row without an address (`devices`) | XL |
 | **D3** Where is it | the sentence for everything, boxes, the card | D1, D2 | `c/{words,say}`, `c/path` with its passive walk; `p/{seen,unmanaged,card,leads}`, `p/where` from D1; `u/{find,unmanaged,card}` | core `inventory.rs`: no address with `transport: none` (D2, P8a); monitor, topology, config, insights, ops: such devices left out or drawn (`parents`, `maps`); monitor: *Leads to*, `Scope.places`, *Quiet for…* on a place and a box (`notices`, P7f); `portView` in place of `InterfaceDrawer.tsx` (`qos`); the Overview's line (`wall`); assistant: `tools/places.rs` | XL |
-| **D4** Port test | which port is whose, by pulling | D3 | `c/porttest`; `p/{porttest,vanished}`; `u/porttest`; `ui/src/go/test` | monitor `watch.rs`, new, and its line (`parents`); lab `answers.rs`, new | L |
-| **D5** Ports and cables | the way of every cable, what goes dark, the sheet | D3 | `c/dark`, `c/path` from D3; `p/{cables,trace,uses,proposals,replace}`; `u/{connect,cables,sheet,path}`; `ui/src/design/PortLink` | topology: written links by name, its hand-drawn ones taken over, once (`maps`); *What if this fails…* and *Name it…* (`parents`); pages that name ports: `PortLink` (`words`); `General.tsx`: units (`settings`) | XL |
+| **D4** Port test | which port is whose, by pulling | D3; its code for a phone with D9 | `c/porttest`; `p/{porttest,vanished}`; `u/porttest`; `ui/src/go/test` | monitor `watch.rs`, new, and its line (`parents`); lab `answers.rs`, new | L |
+| **D5** Ports and cables | the way of every cable, what goes dark, the sheet | D3 | `c/dark`, `c/path` from D3; `p/{cables,trace,uses,proposals,replace,practice}`; `u/{connect,cables,sheet,path}`; `ui/src/design/PortLink` | topology: written links by name, its hand-drawn ones taken over, once (`maps`); *What if this fails…* and *Name it…* (`parents`); pages that name ports: `PortLink` (`words`); `General.tsx`: units (`settings`) | XL |
 | **D6** Racks, equipment | live racks, a library of models | D1; live with D3 | `c/{face,draw,library}`, its `data/`; `p/{racks,models}`; `u/{rack,equipment,print}` | `design/Viewport`: the wheel may scroll (`maps`) | XL |
 | **D7** Photos, plans | the photo from the alert, floor plans | D1, `files` | `p/{photos,plans}`; `u/{photos,plans}` | core `files.rs`: files kept as they came, a right a claim | L |
-| **D8** Written beside seen | what is no longer true, free ports by evidence | D5 | `c/{judge,free,sample}`; `p/{differences,truth,walks,ring}`; `u/{differences,walks,free}` | – | L |
-| **D9** Labels, codes | labels at true size, scan to open | D1; cables with D5 | `c/{code,label,scheme}`; `p/{codes,labels}`; `u/labels`; `ui/src/go/code` | server: `/Q/<code>` (`shell`, P3); desktop: a file that arrives (`backup`) | L |
+| **D8** Written beside seen | what is no longer true, free ports by evidence | D5 | `c/{judge,free,sample}`; `p/{differences,truth,walks,ring}`; `u/{differences,walks,free}`, `u/tiles.ts` | – | L |
+| **D9** Labels, codes | labels at true size, scan to open | D1; cables with D5 | `c/{code,label,scheme}`; `p/{codes,labels}`; `u/labels`; `ui/src/go/{code,scan}` | server: `/Q/<code>` (`shell`, P3); desktop: a file that arrives (`backup`) | L |
 | **D10** In and out | old records in, a site as one file, reports | D5, D6, D7, `backup` for files in pieces | `c/{sheets,sitefile,document}`; `p/{import,remote,export,reports,patterns}`; `u/{paper,patterns}` | ops `reports.rs`: kinds by name (`routines`) | L |
 | **D11** Tickets | moves the network confirms, the call | D4, D8 | `c/steps`; `p/tickets`; `u/tickets` | monitor: `Scope.ports` (`parents`, P7f); ops: links, handover (P7a); `publish_to` (P1b) | XL |
-| **D12** In the closet | "what did I just unplug", work without a signal | D9, D11 | `p/onsite`; `ui/src/go/{here,pack,scan,ticket,outbox}` | `ui/public/`: `sw.js`, the web manifest and its icons; one line in `ui/index.html` | L |
+| **D12** In the closet | "what did I just unplug", work without a signal | D9, D11 | `p/onsite`; `ui/src/go/{here,pack,ticket,outbox}` | `ui/public/`: `sw.js`, the web manifest and its icons; one line in `ui/index.html` | L |
 | **D13** Visits, door sign | a technician without an account | D12, P9 | `p/{visit,sign}`; `ui/src/visit/{ticket,place}` | `ui/src/visit/kinds.ts` | M |
 | **D14** 3D | seeing through | D5, D6 | `u/three` | – | M |
 | **D15** Act on a port | change, blink, restart, cable test | D5, `changes`, PoE readings | `p/actions`; `u/actions`; changes `port/`, new | changes `operations.rs`, `protect.rs` and one arm each in `plan`, `risk`, `verify`, `rollback`; profiles: `operations:` (`changes`, before or after `logins`) | L |
 | **D16** Power, room | what fits, what fails with a strip | D6, D11 (drafts) | `c/{power,fit}`; `p/{power,room}`; `u/{power,room}` | monitor: UPS and strip readings as data (`readings`) | L |
 | **D17** Fibre, outdoors | strands, splices, towers | D5 | `c/fibre`; `p/fibre`; `u/fibre` | drivers: optics, module serials (D15) | L |
-| **D18** Reads for you | a photo or an old sheet as proposals | D10, pictures to a model | `p/suggest`; `u/suggest` | assistant: `propose_records` (before `last`) | M |
+| **D18** Reads for you | a photo or an old sheet as proposals | D10 | `p/suggest`; `u/suggest` | `nocturne-ai`: a block that carries a picture, in `types.rs` and the three providers, and "this model takes no pictures" as an answer (nobody else plans it); assistant: `propose_records` (before `last`) | L |
 
 Waves: **D1, D2** · **D3**, beside it D6, D7, D9 · **D4, D5** · D8, D10, D14,
 D15 · D11, D17 · D12, D16 · D13, D18. After the second wave "which switch,
@@ -2103,7 +2104,12 @@ in 19,000 with 5 % of the entries missing; without the last condition once in
 1,400. It follows one written cable: a box written on that port gives `box` (or
 `one_of`) and the box's building.
 
-D1 can be shared: `read` with the paste page is a piece alone. It builds every
-operation but `gear.save` with `inventory` (D3), `gear.replace` of a box (D4),
-`cable.insert`, `gear.replace`, `gear.merge` (D5), units (D6), `photo`, `plan`,
-`pin` (D7), `stamp` (D8), `stock.set` (D11).
+**What can be shared out**, each piece merged by itself: D1: `read` with the
+paste page · D2: what is read (drivers, monitor), the rule with its memory
+(topology), the lab · D3: the words, then boxes, then the card · D5: ways
+(path, dark), and entry (connect, sheet) · D6: racks, and the library · D11:
+steps with their confirmation, and the call with the week.
+
+D1 builds every operation but `gear.save` with `inventory` (D3), `gear.replace`
+of a box (D4), `cable.insert`, `gear.replace`, `gear.merge` (D5), units (D6),
+`photo`, `plan`, `pin` (D7), `stamp` (D8), `stock.set` (D11).

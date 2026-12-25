@@ -360,7 +360,7 @@ left out for a reason stand under *Out* there.
 | LA-24 | "Do not unplug", "the carrier's" | D9 | Ready templates, with the reason and whom to call from the record. |
 | LA-25 | A and B on power cords | D9 | Letter and colour, strip and outlet, for both ends, printed from the written cords. |
 | LA-26 | Checked after sticking | D12 | *Check labels*: cable, port, other end, port. Fits: it counts as looked at; does not: which of the four is wrong. |
-| LA-27 | Serial and MAC from the maker's sticker | D18 | *Read the sticker*, by camera or hand scanner: fills serial, MAC and part number, shown before it is saved. |
+| LA-27 | Serial and MAC from the maker's sticker | D18 | *Read the sticker*: a hand scanner, or the camera where the browser reads bar codes itself, else the assistant reads the photo. Serial, MAC and part number are shown before they are saved. |
 | LA-28 | Which material where | D9 | One line at each medium: indoors, sun, rain, heat, oil, and for how long by its maker. |
 | LA-29 | The sheet inside panel and door | D9 | *Sheet for the door* or *for the panel*: always from the record of today, with its date and a code to the newest. |
 | LA-30 | Any script | D9 | Arabic, Cyrillic, Chinese, right to left: drawn by the page, printed as shown. |
@@ -383,7 +383,7 @@ left out for a reason stand under *Out* there.
 | PH-11 | Photos in every export | D10 | In the site file and in the documents, inside the file; private ones only when ticked. |
 | PH-12 | Not for everybody | D7 | *Private* on a photo: only who works there sees it; never on a sign, for a visitor, in a pack or for the assistant. |
 | PH-13 | A model's picture is not this device's | D7 | A photo hung on a model says "a device of this model, not this one". |
-| PH-14 | A spoken note | D18 | *Speak a note*, a minute at most, kept as a file on the port. Needs HTTPS and the microphone; the button says so. |
+| PH-14 | A spoken note | D12 | *Speak a note*, a minute at most, kept as a file on the port. Needs HTTPS and the microphone; the button says so. |
 | PH-15 | Reasonable size | D7 | Pictures are kept in three sizes, the largest 2,560 px long, or all of it when *Full size* is ticked; cleaned all the same. |
 
 ## Handover (HA, 16)
