@@ -545,7 +545,7 @@ function Listening({ prefs, change, saved, channels }: Part & { channels: readon
                 </Checkbox>
               </li>
             ))}
-            {shown.length === 0 && <li className={styles.noMatch}>No screen channel is called “{find.trim()}”.</li>}
+            {shown.length === 0 && <li className={styles.noMatch}>No screen channel has “{find.trim()}” in its name.</li>}
           </ul>
         )}
         {!channels && !every && (
@@ -705,7 +705,7 @@ function Result({ children }: { children: ReactNode }) {
 
 // ------------------------------------------------------------------- speech
 
-/** Browsers load their voices late and never say that there are none: an empty list is believed after this long. */
+/** Browsers load their voices late and never say that there are none: an empty list is believed this long after the page loaded. */
 const VOICES_LATE_MS = 1_500;
 
 /** No voice's `voiceURI` is empty, so this stands for "none chosen". */
@@ -725,7 +725,7 @@ export function automaticVoice<V extends { lang: string }>(voices: readonly V[])
 
 function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: readonly ScreenChannel[] | undefined }) {
   const voices = useLocalVoices();
-  const [waited, setWaited] = useState(false);
+  const [waited, setWaited] = useState(() => performance.now() > VOICES_LATE_MS);
   const [saying, setSaying] = useState(false);
   const [heard, setHeard] = useState<string | null>(null);
   useEffect(() => {
@@ -738,8 +738,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
   const gone = prefs.voice !== null && Boolean(voices?.length) && !chosen;
   const voice = chosen ?? automaticVoice(voices ?? []);
 
-  const say = async () => {
-    if (!voice) return;
+  const say = async (voice: SpeechSynthesisVoice) => {
     setSaying(true);
     const said = await sayHere(testSpokenLine(ringing?.[0]?.name ?? 'Nocturne screens'), voice, prefs.volume);
     setSaying(false);
@@ -762,7 +761,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
         />
       </Setting>
 
-      {!none && voices && (
+      {voice && voices && (
         <Setting
           label="Voice"
           help="Only voices that speak on this computer itself: an online one would be sent the words."
@@ -772,17 +771,12 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
           <Select
             aria-label="Voice"
             value={prefs.voice ?? AUTOMATIC}
-            disabled={voices.length === 0}
             onChange={(event) => change({ voice: event.target.value === AUTOMATIC ? null : event.target.value })}
           >
-            {voices.length === 0 ? (
-              <option value={prefs.voice ?? AUTOMATIC}>Looking for voices…</option>
-            ) : (
-              <VoiceOptions voices={voices} gone={gone ? prefs.voice : null} />
-            )}
+            <VoiceOptions voices={voices} gone={gone ? prefs.voice : null} />
           </Select>
           <div className={styles.actions}>
-            <Button icon={Play} loading={saying} disabled={!voice} onClick={() => void say()}>
+            <Button icon={Play} loading={saying} onClick={() => void say(voice)}>
               Hear it here
             </Button>
           </div>
@@ -934,7 +928,7 @@ function BrowserNotifications({ prefs, change, saved, channel }: Omit<Part, 'des
   };
 
   return (
-    <Setting narrow={access === 'granted'} label={label} help={ABOUT_NOTIFICATIONS[access]} saved={saved === 'browser_notifications'}>
+    <Setting narrow={access !== 'default'} label={label} help={ABOUT_NOTIFICATIONS[access]} saved={saved === 'browser_notifications'}>
       <Place label={label} className={styles.actions}>
         {access === 'default' && (
           <Button loading={asking} onClick={() => void ask()}>
