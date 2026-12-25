@@ -31,16 +31,20 @@ function item(patch: Partial<BurstItem>): BurstItem {
   return { key: 'a:0', alertId: 'a', slot: 0, kind: 'firing', severity: 'critical', sound: 'siren', stage: 'firing', own: false, line: null, ...patch };
 }
 
+const FRENCH = { voiceURI: 'Test French', lang: 'fr-FR', localService: true };
+
 /** The player with an audio context that runs. */
 async function player(ownSound: () => Promise<AudioBuffer | null> = async () => null) {
   const audio = fakeAudio({ allowed: true });
   const context = new audio.Context();
   await context.resume();
   const output = createOutput(context, 70);
-  const speech = fakeSpeech([LOCAL_VOICE], { endless: true });
+  const speech = fakeSpeech([LOCAL_VOICE, FRENCH], { endless: true });
   const made = createPlayer({ gate: { output: () => output }, speaker: createSpeaker(speech.apis, () => {}), ownSound });
-  const play = (sound: BurstItem | null, alerts: string[] | null, line: string | null = null) =>
-    made.play({ sound, line }, alerts && new Set(alerts), { volume: 70, voice: null });
+  const play = (sound: BurstItem | null, alerts: string[] | null, line: string | null = null) => {
+    const answers = alerts && new Set(alerts);
+    made.play({ sound, soundFor: answers, line, lineFor: answers }, { volume: 70, voice: null });
+  };
   return { audio, speech, player: made, play };
 }
 
@@ -105,12 +109,13 @@ describe("a person's own sound", () => {
 
 describe('one sound at a time', () => {
   it('a sound still playing gives way to the next, unless it is for something worse', async () => {
-    const { audio, play } = await player(async () => GONG);
+    const { audio, player: made, play } = await player(async () => GONG);
     play(item({ own: true }), ['a']);
     await pass(5_000);
     // Something less serious, five seconds into a twelve second gong: the gong stands for both.
     play(item({ key: 'b:0', alertId: 'b', severity: 'high', sound: 'alarm' }), ['b']);
     expect(audio.frequencies()).toEqual([]);
+    made.answered('a');
     expect(audio.buffers).toMatchObject([{ until: null }]);
     // Just as serious: the new one is heard, alone.
     play(item({ key: 'c:0', alertId: 'c' }), ['c']);
@@ -120,6 +125,37 @@ describe('one sound at a time', () => {
     await pass(3_000);
     play(item({ key: 'd:0', alertId: 'd', severity: 'low', sound: 'chime' }), ['d']);
     expect(audio.frequencies().slice(8)).toEqual([1046.5, 1318.51]);
+  });
+
+  it('so does one still being read from the database', async () => {
+    let answer: (buffer: AudioBuffer) => void = () => {};
+    const reading = () => new Promise<AudioBuffer>((resolve) => (answer = resolve));
+    const same = await player(reading);
+    same.play(item({ own: true }), ['a']);
+    same.play(item({ key: 'b:0', alertId: 'b' }), ['b']);
+    answer(GONG);
+    await pass(OWN_SOUND_WAIT_MS);
+    expect([same.audio.frequencies().length, same.audio.buffers.length]).toEqual([8, 0]);
+
+    const worse = await player(reading);
+    worse.play(item({ own: true }), ['a']);
+    worse.play(item({ key: 'b:0', alertId: 'b', severity: 'high', sound: 'alarm' }), ['b']);
+    answer(GONG);
+    await pass(OWN_SOUND_WAIT_MS);
+    expect([worse.audio.frequencies().length, worse.audio.buffers.length]).toEqual([0, 1]);
+  });
+
+  it('anything sounds after one that was stopped in the middle, however serious that was', async () => {
+    const { audio, player: made, play } = await player(async () => GONG);
+    // Nothing plays yet: an answer and a mute have nothing to stop.
+    made.answered('a');
+    made.hush();
+    play(item({ own: true }), ['a']);
+    await pass(3_000);
+    made.answered('a');
+    play(item({ key: 'b:0', alertId: 'b', severity: 'low', sound: 'chime' }), ['b']);
+    expect(audio.frequencies()).toEqual([1046.5, 1318.51]);
+    expect(audio.notes[0]?.at).toBeCloseTo(3.03);
   });
 
   it('the last moment of a sound is left alone, and the next one begins at its end', async () => {
@@ -146,6 +182,22 @@ describe('one sound at a time', () => {
     expect(speech.cancelled).toBe(1);
   });
 
+  it("a line is said in this screen's voice and at its volume, and nothing at all while no sound can play", async () => {
+    const speech = fakeSpeech([LOCAL_VOICE, FRENCH]);
+    const audio = fakeAudio({ allowed: true });
+    const output = createOutput(new audio.Context(), 70);
+    let runs = false;
+    const made = createPlayer({ gate: { output: () => (runs ? output : null) }, speaker: createSpeaker(speech.apis, () => {}), ownSound: async () => null });
+    const burst = { sound: item({}), soundFor: null, line: 'Critical alert: Device down.', lineFor: null };
+    made.play(burst, { volume: 30, voice: 'Test French' });
+    expect([audio.notes, speech.lines]).toEqual([[], []]);
+    runs = true;
+    made.play(burst, { volume: 30, voice: 'Test French' });
+    expect(speech.utterances).toMatchObject([{ voice: FRENCH, lang: 'fr-FR', volume: 0.3 }]);
+    expect(audio.frequencies()).toHaveLength(8);
+    expect(output.gain.gain.value).toBeCloseTo(0.09);
+  });
+
   it('a line waiting behind another is taken back when its alert is answered', async () => {
     const { speech, player: made, play } = await player();
     play(null, ['a'], 'first');
@@ -155,5 +207,15 @@ describe('one sound at a time', () => {
     made.answered('a');
     expect(speech.lines).toEqual(['first']);
     expect(speech.cancelled).toBe(1);
+  });
+
+  it('the line being said is cut when its alert is answered, however many have come since', async () => {
+    const { speech, player: made, play } = await player();
+    play(null, ['a'], 'first');
+    for (const id of ['b', 'c', 'd']) play(null, [id], id);
+    made.answered('a');
+    expect(speech.cancelled).toBe(1);
+    // The newest one waited, and is said now.
+    expect(speech.lines).toEqual(['first', 'd']);
   });
 });

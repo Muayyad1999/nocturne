@@ -180,14 +180,20 @@ export interface SpeakOptions {
   volume: number;
 }
 
+/** A line handed to the speaker. */
+export interface Said {
+  /** Whether it is being said, or still waits to be. */
+  pending(): boolean;
+  /** Takes it back: cut short while it is being said, and not said if it still waits. */
+  takeBack(): void;
+}
+
 export interface Speaker {
   /**
    * Says `text`, or keeps it as the one line waiting; a newer line replaces a
-   * waiting one. Without a local voice nothing is said. Answers a function
-   * that takes this line back: it is cut short while it is being said, and
-   * not said if it still waits.
+   * waiting one. Without a local voice nothing is said.
    */
-  say(text: string, options: SpeakOptions): () => void;
+  say(text: string, options: SpeakOptions): Said;
   /** Stops speaking and forgets what waits. */
   stop(): void;
 }
@@ -263,12 +269,15 @@ export function createSpeaker(apis: SpeechApis, onRefused: () => void): Speaker 
       const line: Line = { text, options };
       if (current) waiting = line;
       else start(line);
-      return () => {
-        if (waiting === line) waiting = null;
-        else if (current?.line === line) {
-          synthesis?.cancel();
-          next();
-        }
+      return {
+        pending: () => waiting === line || current?.line === line,
+        takeBack() {
+          if (waiting === line) waiting = null;
+          else if (current?.line === line) {
+            synthesis?.cancel();
+            next();
+          }
+        },
       };
     },
     stop() {

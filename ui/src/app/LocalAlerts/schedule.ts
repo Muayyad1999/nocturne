@@ -94,8 +94,7 @@ export function dueSlot(alert: Alert, settings: Rhythm, now: number, heard: Hear
   const k = slotAt(alert, settings, now);
   if (k === null) return null;
   if (heard && heard.slot >= k) return null;
-  if (snoozedAt(alert, now) || !slotOutsideSnooze(alert, settings, k)) return null;
-  return k;
+  return slotOutsideSnooze(alert, settings, k) ? k : null;
 }
 
 /**
@@ -108,9 +107,8 @@ export function dueSlot(alert: Alert, settings: Rhythm, now: number, heard: Hear
 export function settleHeard(alert: Timing, settings: Rhythm, now: number, heard: Heard | undefined): Heard | undefined {
   if (!heard) return heard;
   const current = slotAt(alert, settings, now);
-  if (current === null || heard.slot <= current) return heard;
   const moment = slotMoment(alert, settings, heard.slot);
-  return moment !== null && moment - now > AHEAD_MS ? { ...heard, slot: current } : heard;
+  return current !== null && moment !== null && moment - now > AHEAD_MS ? { ...heard, slot: current } : heard;
 }
 
 /**

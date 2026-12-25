@@ -14,6 +14,7 @@
  */
 
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import { shallow } from 'zustand/shallow';
 import type { AppEvent } from '@/api/events';
 import type { Alert, AlertsChangedEvent, ChannelRow, NotifyScreenTestedEvent, ScreenSound, Severity } from '@/api/types/monitor';
 import { formatDate, formatTime } from '@/lib/time';
@@ -200,43 +201,25 @@ const LINES_ANNOUNCED = 3;
 
 /** What is announced for the lines that are new, first things first. */
 export function announce(fresh: readonly StripLine[]): string {
-  if (fresh.length <= LINES_ANNOUNCED) return fresh.map(announcementOf).join('. ');
-  const [first, ...rest] = fresh;
-  const ringing = rest.filter((line) => line.kind === 'ringing').length;
-  const resolved = rest.length - ringing;
+  const read = fresh.length <= LINES_ANNOUNCED ? fresh : fresh.slice(0, 1);
+  const counted = fresh.slice(read.length);
+  const ringing = counted.filter((line) => line.kind === 'ringing').length;
+  const resolved = counted.length - ringing;
   return [
-    first ? announcementOf(first) : '',
-    ringing > 0 ? moreText(ringing) : '',
-    resolved > 0 ? `${resolved} more resolved` : '',
-  ]
-    .filter(Boolean)
-    .join('. ');
+    ...read.map(announcementOf),
+    ...(ringing > 0 ? [moreText(ringing)] : []),
+    ...(resolved > 0 ? [`${resolved} more resolved`] : []),
+  ].join('. ');
 }
 
-function byWorstThenNewest(a: StripLine, b: StripLine): number {
-  const severity = severityRank(a.alert?.severity ?? 'info') - severityRank(b.alert?.severity ?? 'info');
-  if (severity !== 0) return severity;
-  const newest = (line: StripLine) => line.alert?.notified_at ?? line.alert?.started_at ?? 0;
-  return newest(b) - newest(a);
+type RingingLine = StripLine & { alert: Alert };
+
+function byWorstThenNewest(a: RingingLine, b: RingingLine): number {
+  return severityRank(a.alert.severity) - severityRank(b.alert.severity) || (b.alert.notified_at ?? 0) - (a.alert.notified_at ?? 0);
 }
 
 function sameLines(a: readonly StripLine[], b: readonly StripLine[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every((line, index) => {
-      const other = b[index];
-      return (
-        other !== undefined &&
-        line.key === other.key &&
-        line.alert === other.alert &&
-        line.status === other.status &&
-        line.silence === other.silence &&
-        line.heldBack === other.heldBack &&
-        line.silenced === other.silenced &&
-        line.channelName === other.channelName
-      );
-    })
-  );
+  return a.length === b.length && a.every((line, index) => shallow(line, b[index]));
 }
 
 /** Whether something shown for `length` until `until` is still up: also when this screen's clock was set back meanwhile. */
@@ -353,8 +336,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     heldBack: held,
   });
 
+  /** One key a channel: "Test" pressed twice in a row is one sound, and is said once. */
   const testItem = (channel: ScreenChannel): BurstItem => ({
-    key: `test:${channel.id}:${apis.localNow()}`,
+    key: `test:${channel.id}`,
     alertId: null,
     slot: null,
     kind: 'test',
@@ -451,7 +435,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const settled: HeardMap = {};
     const passed: DoneSlot[] = [];
     const late: BurstItem[] = [];
-    const ringing: StripLine[] = [];
+    const ringing: RingingLine[] = [];
     let watch = false;
 
     /** Puts the slot that is due for an alert in the burst, or records why it passes in silence. */
@@ -586,14 +570,19 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   // --------------------------------------------------------------- playing
 
-  /** Whether an item may still play when its burst comes: two seconds can change a lot. */
-  const stillWanted = (item: BurstItem, now: number, marks: SilenceMap, heard: HeardMap): boolean => {
-    if (item.alertId === null || item.slot === null) return screenSilent() === null;
+  /**
+   * An item as it is to play now that its burst has come, or null when it is
+   * not to play any more: two seconds can change a lot, the alert's severity
+   * and with it its sound and its words among them.
+   */
+  const asItIsNow = (item: BurstItem, now: number, marks: SilenceMap, heard: HeardMap): BurstItem | null => {
+    if (item.alertId === null || item.slot === null) return screenSilent() === null ? item : null;
     const alert = alerts.get(item.alertId);
     const channel = alert && ringingChannel(alert, context());
-    if (!alert || !channel || snoozedAt(alert, now) || marks[alert.id]) return false;
-    if (silentBecause(alert.severity, channel, item.sound) !== null) return false;
-    return item.heldBack === true || dueSlot(alert, channel.screen, now, heard[alert.id]) === item.slot;
+    if (!alert || !channel || snoozedAt(alert, now) || marks[alert.id]) return null;
+    if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) return null;
+    if (!item.heldBack && dueSlot(alert, channel.screen, now, heard[alert.id]) !== item.slot) return null;
+    return slotItem(alert, channel, item.slot, item.kind === 'firing', item.heldBack);
   };
 
   /** The slots a burst's alerts are done with, once it has been played or dropped. */
@@ -614,14 +603,13 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const local = apis.localNow();
     const marks = readSilenced(memory);
     const heard = readHeard(memory);
-    const wanted = canPlay() ? items.filter((item) => stillWanted(item, now, marks, heard)) : [];
+    const wanted = canPlay() ? items.flatMap((item) => asItIsNow(item, now, marks, heard) ?? []) : [];
     if (wanted.length > 0) {
       const composed = composeBurst(wanted);
       const about = wanted.flatMap((item) => (item.alertId === null ? [] : [item.alertId]));
       const played = composed.sound === null || rate.allow(local);
       if (played) {
-        const answerable = wanted.every((item) => item.kind === 'firing' || item.kind === 'repeat');
-        player.play(composed, answerable ? new Set(about) : null, prefs);
+        player.play(composed, prefs);
         for (const { id } of doneBy(wanted, now)) {
           const alert = alerts.get(id);
           if (alert) ring(alert);

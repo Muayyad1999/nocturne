@@ -36,8 +36,9 @@ describe('quiet hours', () => {
     expect(parseClock('23:59')).toBe(23 * 60 + 59);
     // What a save refuses is never in force: hours that are no time, or that start when they end.
     for (const odd of [{ from: '24:00' }, { to: '7:00' }, { from: '07:00' }]) {
-      expect(inQuietHours({ ...NIGHT, ...odd }, at(FRIDAY, 22, 30)), JSON.stringify(odd)).toBe(false);
-      expect(inQuietHours({ ...NIGHT, ...odd }, at(SATURDAY, 3)), JSON.stringify(odd)).toBe(false);
+      for (const moment of [at(FRIDAY, 3), at(FRIDAY, 22, 30), at(SATURDAY, 3)]) {
+        expect(inQuietHours({ ...NIGHT, ...odd }, moment), JSON.stringify(odd)).toBe(false);
+      }
     }
   });
 
