@@ -24,7 +24,6 @@ export interface DeviceForm extends Monitored {
   name: string;
   port: string;
   profile: string;
-  jump_device_id: string;
   site: string;
   role: string;
   tags: string[];
@@ -59,7 +58,6 @@ export function fromDevice(device: DeviceRow): DeviceForm {
     name: device.name,
     port: device.port == null ? '' : String(device.port),
     profile: device.profile,
-    jump_device_id: device.jump_device_id ?? '',
     site: device.site,
     role: device.role,
     tags: device.tags,

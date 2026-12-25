@@ -5,8 +5,8 @@
  *
  * The rules are the engine's, so that the form never shows something else than
  * what will happen: a login chosen for SNMP goes before the one of the command
- * line, the port is 161 unless said otherwise, and SNMP is sent to an address
- * and never to a name.
+ * line, the port is 161 unless said otherwise, and SNMP is sent straight to an
+ * address, never to a name.
  */
 
 import type { Credential, CredentialInput, DeviceRow, Transport } from '@/api/types/core';
@@ -25,6 +25,7 @@ export interface Monitored {
   address: string;
   /** The login of the command line. */
   credential_id: string;
+  jump_device_id: string;
   monitor_enabled: boolean;
   monitor_icmp: boolean;
   monitor_snmp: boolean;
@@ -157,11 +158,22 @@ export function isAddress(text: string): boolean {
   return parseIp(hostOf(text)) !== null;
 }
 
-/** Said of a device whose address SNMP cannot be sent to, though a login can. */
-export function addressProblem(form: Monitored): string | null {
+/**
+ * Said of a device SNMP does not get to the way the login does: it is sent to
+ * an address and never to a name, and through no jump host.
+ */
+export function wayProblem(form: Monitored): string | null {
   const address = form.address.trim();
-  if (!form.monitor_snmp || address === '' || isAddress(address)) return null;
-  return `SNMP is sent to an IP address, and “${address}” is not one, so nothing can be read over it. Write the IP address of the device instead.`;
+  if (!form.monitor_snmp || address === '') return null;
+  if (!isAddress(address)) {
+    return form.transport === 'serial'
+      ? 'SNMP is sent to an IP address, and this device is known by its serial port, so nothing can be read over it.'
+      : `SNMP is sent to an IP address, and “${address}” is not one, so nothing can be read over it. Write the IP address of the device instead.`;
+  }
+  if (form.transport !== 'none' && form.jump_device_id !== '') {
+    return `SNMP does not go through the jump host. It is sent straight to ${hostOf(address)}, so Nocturne has to be able to reach that address itself.`;
+  }
+  return null;
 }
 
 /**
@@ -206,6 +218,7 @@ export function monitoredOf(device: DeviceRow): Monitored {
     transport: device.transport,
     address: device.address,
     credential_id: device.credential_id ?? '',
+    jump_device_id: device.jump_device_id ?? '',
     monitor_enabled: device.monitor.enabled,
     monitor_icmp: device.monitor.icmp,
     monitor_snmp: device.monitor.snmp,

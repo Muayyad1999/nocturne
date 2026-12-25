@@ -15,13 +15,13 @@ import { Input } from '@/design/Input';
 import { Switch } from '@/design/Switch';
 import type { DeviceForm, FormField } from './form';
 import {
-  addressProblem,
   INTERVAL_S,
   loginProblem,
   snmpChoice,
   snmpLogin,
   snmpLoginOptions,
   SNMP_PORT,
+  wayProblem,
 } from './monitoring';
 import { CHOICE, SnmpLoginBox, useFocusFollows, type SnmpDraftState } from './SnmpLogin';
 import styles from './DeviceDrawer.module.css';
@@ -72,7 +72,7 @@ export function MonitoringFields({
   const wrong = said('monitor.snmp_credential_id');
   const current = snmpLogin(form, known);
   const kept = known.find((login) => login.id === form.snmp_credential_id);
-  const unreachable = simulated ? null : addressProblem(form);
+  const unreachable = simulated ? null : wayProblem(form);
 
   // Opened to look at this part: at what is missing if something is, else at
   // the first switch.

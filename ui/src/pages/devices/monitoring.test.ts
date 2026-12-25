@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { BLANK, type DeviceForm } from './form';
 import { COMMUNITY, deviceRow, login, USER } from './fixtures';
 import {
-  addressProblem,
   checkOf,
   checkOfDevice,
   draftInput,
@@ -19,6 +18,7 @@ import {
   snmpChoice,
   snmpLogin,
   snmpLoginOptions,
+  wayProblem,
 } from './monitoring';
 
 const CAMPUS = login('Campus', COMMUNITY);
@@ -95,11 +95,25 @@ describe('what is typed beside it', () => {
   });
 
   it('says that SNMP needs an address where a login would do with a name', () => {
-    expect(addressProblem(form({ address: 'sw1.campus.example' }))).toContain('“sw1.campus.example” is not one');
+    expect(wayProblem(form({ address: 'sw1.campus.example' }))).toContain(
+      '“sw1.campus.example” is not one',
+    );
     for (const fine of ['10.0.0.1', '10.0.0.1:1161', '2001:db8::1', '[2001:db8::1]:161', '']) {
-      expect(addressProblem(form({ address: fine })), fine).toBeNull();
+      expect(wayProblem(form({ address: fine })), fine).toBeNull();
     }
-    expect(addressProblem(form({ address: 'sw1', monitor_snmp: false }))).toBeNull();
+    expect(wayProblem(form({ address: 'sw1', monitor_snmp: false }))).toBeNull();
+    // Nobody can write an address where the name of a serial port has to stand.
+    const serial = wayProblem(form({ transport: 'serial', address: 'COM3' }));
+    expect(serial).toContain('its serial port');
+    expect(serial).not.toContain('Write the IP address');
+  });
+
+  it('says that SNMP does not go through the jump host the login goes through', () => {
+    const behind = form({ jump_device_id: 'gate' });
+    expect(wayProblem(behind)).toContain('straight to 10.0.0.1');
+    expect(wayProblem({ ...behind, monitor_snmp: false })).toBeNull();
+    // One that is only monitored has nobody log in to it, through anything.
+    expect(wayProblem({ ...behind, transport: 'none' })).toBeNull();
   });
 
   it('pings the host and not its port', () => {

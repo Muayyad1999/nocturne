@@ -244,7 +244,7 @@ fn address(device: &Device) -> AppResult<SocketAddr> {
         })
         .ok_or_else(|| {
             AppError::invalid(format!(
-                "SNMP is sent to an IP address, and `{}` has `{text}`; give it its IP address",
+                "SNMP is sent to an IP address, and the address of `{}` is `{text}`; for this it has to be the IP address",
                 device.name
             ))
             .with_details(json!({"field": "address"}))
@@ -324,8 +324,14 @@ fn no_answer(device: &Device, target: &Target, err: SnmpError) -> AppError {
                 Auth::V3 { .. } => "",
                 _ => "it may expect another community, ",
             };
+            let way = match device.jump_device_id {
+                Some(_) => {
+                    ". SNMP is sent straight to that address, not through the jump host, so Nocturne has to be able to reach it"
+                }
+                None => "",
+            };
             AppError::timeout(format!(
-                "`{name}` does not answer SNMP at {at}: it may be switched off there, {community}or something on the way may drop the question. A device never says which"
+                "`{name}` does not answer SNMP at {at}: it may be switched off there, {community}or something on the way may drop the question. A device never says which{way}"
             ))
         }
         SnmpError::Auth(why) => login(AppError::unauthorized(format!(

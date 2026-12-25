@@ -25,9 +25,10 @@ third kind is not a device to add, and the form says what to do instead.
   community (versions 1 and 2c) or a version 3 user. One login can be both.
 * **Only monitored** — `transport: "none"`, *Monitor only* on the screen:
   Nocturne never logs in to it. It is pinged and read over SNMP.
-* **Simulated** — a device of a lab (`lab` is set). It has no SNMP agent; it is
-  read through its command line, and its address, if it has one, belongs to
-  somebody else on the real network. Nothing is ever sent there.
+* **Simulated** — a device of a lab (`lab` is set). It has no SNMP agent and is
+  read through its command line. Its address, if it has one, belongs to somebody
+  else on the real network, so a test sends nothing there and neither the form
+  nor a bulk edit switches SNMP on for it.
 
 ## What a device is monitored with (contract)
 
@@ -125,14 +126,15 @@ about the counters, and the other way round, so neither hides the other.
 GETNEXT for the first row of the interface table. A table is never walked: the
 question has to be cheap for the smallest switch there is. The device is asked
 exactly the way monitoring asks it (its login, its port, an IP address and never
-a host name, because monitoring looks none up): a test that reached it some other
-way would promise readings that never come.
+a host name, because monitoring looks none up, and straight to it, through no
+jump host): a test that reached it some other way would promise readings that
+never come.
 
 **What is said.**
 
 | `error.code` | What happened |
 |---|---|
-| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question |
+| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a device behind a jump host it adds that SNMP does not go through one |
 | `unauthorized`, `details.field` is `monitor.snmp_credential_id` | It answered and refuses the login. Only version 3 does that |
 | `unauthorized` without a field | The vault is locked, and what to ask with is in it. Nothing was asked, and nobody may call it a refusal by the device |
 | `unavailable` | The question could not be sent, or the answer was something else than an answer to it |
@@ -178,7 +180,8 @@ One form for adding and editing, for every kind of device. Under the switch
   another site, and is told about.
 * **A poll does not undo typing.** Devices are read again every few seconds. The
   form takes what changed in the fields nobody has touched and leaves the others.
-* **An address SNMP cannot be sent to** (a host name) is said beside the login.
+* **A way SNMP does not take** is said beside the login: it is not sent to a host
+  name, and not through the jump host the login goes through.
 * **A device that is only monitored** has no field for a port or a login of a
   command line, and its test is the test of SNMP.
 * **A simulated device** can have SNMP switched off and not on.
@@ -208,9 +211,11 @@ tell one from the other stands there too, by the CONSOLE socket, the SYS light
 and, for ONV, the M in the model name.
 
 `/devices/<id>?edit=monitoring` opens the form of a device at how it is
-monitored, with the focus on the login when one is missing and the reason beside
-it. Whatever says that a device cannot be read over SNMP links there. Closing the
-form takes the parameter out of the address.
+monitored: with the focus on the SNMP login, and when that is missing the reason
+beside it, or on the first switch when SNMP is off. It is where a message that a
+device cannot be read over SNMP, or that nothing is switched on for it, has to
+lead; the device's own page does. Closing the form takes the parameter out of the
+address.
 
 **Bulk edit** sets the same four (SNMP, its login with *New…*, its port, *Ask
 every*), says in one sentence what it is about to do, and names the devices that
@@ -235,3 +240,8 @@ from the form to the counters, against switches that answer real SNMP.
   `devices.bulk_update` that does not exist.
 * SNMP to a device that is known by a host name. Monitoring sends it to an
   address only, so the test and the form say that instead of trying.
+* The links in Monitoring's strip (`ui/src/pages/monitoring/StatusStrip.tsx`):
+  "SNMP cannot be read" leads to Settings and "nothing is switched on" to the
+  list of devices, not yet to the form.
+* Monitoring asks a simulated device that has SNMP switched on all the same
+  (`plan` in `nocturne-monitor/src/poll.rs`).

@@ -294,6 +294,26 @@ async fn silence_is_told_as_silence_and_does_not_spoil_the_login() {
     assert_eq!(answer["snmp"]["error"]["code"], "timeout");
     let said = message(&answer["snmp"]["error"]);
     assert!(!said.contains("community"), "{said}");
+    assert!(!said.contains("jump host"), "{said}");
+
+    // The login goes through a jump host and SNMP does not, which is the first
+    // thing to think of when only one of the two is answered.
+    let gate = app
+        .rpc(
+            "devices.create",
+            json!({"name": "gate", "address": "127.0.0.1", "port": 1}),
+        )
+        .await
+        .unwrap();
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "transport": "ssh", "port": 1, "jump_device_id": gate["id"]}),
+    )
+    .await
+    .unwrap();
+    let answer = test(app, &id).await;
+    let said = message(&answer["snmp"]["error"]);
+    assert!(said.contains("not through the jump host"), "{said}");
 }
 
 #[tokio::test]
