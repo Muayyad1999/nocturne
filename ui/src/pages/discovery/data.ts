@@ -42,6 +42,7 @@ import type {
   UnignoreResult,
 } from '@/api/types/discovery';
 import { PAGE } from './live';
+import { findKey } from './reading';
 
 /** Is discovery in this build? `undefined` while `app.methods` is on its way. */
 export function useDiscoveryInstalled(): boolean | undefined {
@@ -109,7 +110,8 @@ export function useScanFinds(scanId: string | null, { onlyNew, query, limit }: F
     if (payload.scan_id !== scanId) return;
     setStreamed((state) => {
       const base = state.scanId === scanId ? state : { scanId, hosts: [], streaming: true };
-      const hosts = base.hosts.filter((host) => host.address !== payload.host.address);
+      const key = findKey(payload.host);
+      const hosts = base.hosts.filter((host) => findKey(host) !== key);
       hosts.push(payload.host);
       return { ...base, hosts };
     });

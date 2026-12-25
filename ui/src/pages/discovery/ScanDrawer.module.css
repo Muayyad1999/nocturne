@@ -124,12 +124,12 @@
   gap: var(--sp-4);
 }
 
-.warning,
+.lab,
 .error {
   margin: 0;
   padding: var(--sp-6) var(--sp-8);
-  border-left: 2px solid var(--warn);
-  background: var(--warn-soft);
+  border-left: 2px solid var(--maint);
+  background: var(--maint-soft);
   color: var(--text-1);
   font-size: var(--fs-12);
 }

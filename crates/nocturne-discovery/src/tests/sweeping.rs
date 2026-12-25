@@ -144,7 +144,7 @@ async fn every_field_of_a_find_carries_the_probe_that_produced_it() {
     );
     assert!(
         support::evidence_for(core, "snmp")[0]
-            .contains("the agent answered the credential `campus-ro`")
+            .contains("the agent on UDP port 161 answered the credential `campus-ro`")
     );
     assert!(support::evidence_for(core, "ssh_banner")[0].contains("before any login"));
     assert!(

@@ -7,30 +7,52 @@
  * * `alive: false` means two different things in a crawl, and the record
  *   tells them apart only by its evidence: a candidate that was probed and
  *   answered nothing has an `alive` line ("did not answer any probe…"), while
- *   one that is already managed was never probed at all and has none. Reading
- *   the second as "silent" would accuse a device nobody sent a packet to.
+ *   one nothing was sent to has none — it is already managed, inside a lab,
+ *   or refused by the settings, and the engine's own sentence says which.
+ *   Reading it as "silent" would accuse a device nobody sent a packet to.
+ * * An address inside a lab is not an address on the real network. The same
+ *   address can be reported in both, as two finds, so a find is known by its
+ *   world and its address, never by its address alone.
  * * No profile is a result: the device type is *unknown*, not "probably a
  *   switch because 22 and 161 are open".
  * * The device's own name (sysName) and its reverse-DNS name are different
  *   claims by different parties, so they stay two values.
- * * Where a find stands — new, in the inventory, ignored — is re-evaluated by
- *   the engine on every read; this module only names it.
+ * * Where a find stands — new, in the inventory, inside a lab, ignored — is
+ *   re-evaluated by the engine on every read; this module only names it.
  */
 
 import type { Evidence, Found, OpenPort } from '@/api/types/discovery';
 import { formatNumber } from '@/lib/format';
 
+// --------------------------------------------------------------- identity of a row
+
+/**
+ * What tells one find of a scan from another. A crawl whose devices span a
+ * lab and the real network can report one address in each: two finds.
+ */
+export function findKey(found: Pick<Found, 'address' | 'lab_id'>): string {
+  return found.lab_id ? `${found.lab_id}/${found.address}` : found.address;
+}
+
 // --------------------------------------------------------------- standing
 
 /** Where a find stands now. */
-export type Standing = 'new' | 'managed' | 'ignored';
+export type Standing =
+  /** Can be added, and can be ignored. */
+  | 'new'
+  | 'managed'
+  /** Exists only inside a lab, where no device of the inventory holds it. */
+  | 'lab'
+  | 'ignored';
 
 /**
- * In the inventory wins over ignored: that is the order `discovery.preview`
- * gives its skip reasons in, so the table and the preview never disagree.
+ * The order `discovery.preview` gives its skip reasons in — in the inventory,
+ * then inside a lab, then ignored — so the table and the preview never
+ * disagree.
  */
 export function standing(found: Found): Standing {
   if (found.device_id) return 'managed';
+  if (found.lab_id) return 'lab';
   if (found.ignored) return 'ignored';
   return 'new';
 }
@@ -38,6 +60,7 @@ export function standing(found: Found): Standing {
 export const STANDING_LABEL: Record<Standing, string> = {
   new: 'New',
   managed: 'In the inventory',
+  lab: 'Only in a lab',
   ignored: 'Ignored',
 };
 
@@ -49,7 +72,7 @@ export type Liveness =
   | { kind: 'answered'; label: string; rttMs: number | null; detail: string }
   /** A crawl candidate that was probed and ignored every probe. */
   | { kind: 'silent'; label: string; detail: string }
-  /** A crawl candidate already in the inventory: nothing was sent to it. */
+  /** A crawl candidate nothing was sent to: managed, inside a lab, or refused. */
   | { kind: 'not_probed'; label: string; detail: string };
 
 /** The `via` of a find, in words: what proved it there. */
@@ -67,8 +90,24 @@ function firstLine(found: Found, field: string): Evidence | undefined {
   return found.evidence.find((line) => line.field === field);
 }
 
-export function liveness(found: Found): Liveness {
+/** Why nothing was (or should have been) sent to a find, in the engine's words where it gave some. */
+function whyNotProbed(found: Found): string {
+  // `lab_id` and `address` are the lines the engine writes for exactly this.
+  const said = firstLine(found, 'lab_id') ?? firstLine(found, 'address');
+  if (said) return said.detail;
   const told = found.told_by?.device_name;
+  return found.device_name
+    ? `Already in the inventory as ${found.device_name}${told ? `; ${told} told us about it` : ''}, so nothing was sent to it.`
+    : `Nothing was sent to it${told ? `; ${told} told us about it` : ''}.`;
+}
+
+export function liveness(found: Found): Liveness {
+  if (found.alive && found.lab_id) {
+    // Only in a crawl recorded before lab addresses were kept off the real
+    // network: something out there answered, and the engine's line says that
+    // it was not the lab.
+    return { kind: 'answered', label: 'Not the lab', rttMs: null, detail: whyNotProbed(found) };
+  }
   if (found.alive) {
     return {
       kind: 'answered',
@@ -81,13 +120,7 @@ export function liveness(found: Found): Liveness {
   if (line) {
     return { kind: 'silent', label: 'No answer', detail: line.detail };
   }
-  return {
-    kind: 'not_probed',
-    label: 'Not probed',
-    detail: found.device_name
-      ? `Already in the inventory as ${found.device_name}${told ? `; ${told} told us about it` : ''}, so nothing was sent to it.`
-      : `Nothing was sent to it${told ? `; ${told} told us about it` : ''}.`,
-  };
+  return { kind: 'not_probed', label: 'Not probed', detail: whyNotProbed(found) };
 }
 
 // --------------------------------------------------------------- identity
@@ -102,8 +135,8 @@ export type Identity =
 
 /**
  * "Unknown device" means the registry was given what the device said and
- * matched nothing. A crawl candidate already in the inventory was sent
- * nothing at all, so calling it unknown would claim a test that never ran.
+ * matched nothing. A crawl candidate nothing was sent to said nothing at all,
+ * so calling it unknown would claim a test that never ran.
  */
 export function identity(found: Found): Identity {
   const profile = found.profile;
@@ -157,6 +190,8 @@ export function portsLabel(ports: readonly OpenPort[]): string {
 
 const FIELD_LABEL: Record<string, string> = {
   alive: 'Answered',
+  address: 'Address',
+  lab_id: 'Lab',
   open_ports: 'Open ports',
   ssh_banner: 'SSH banner',
   snmp: 'SNMP',
@@ -169,10 +204,37 @@ const FIELD_LABEL: Record<string, string> = {
   'suggested.name': 'Name it would get',
   'suggested.transport': 'Transport it would get',
   'suggested.role': 'Role it would get',
+  monitor: 'Monitoring',
 };
 
 export function fieldLabel(field: string): string {
   return FIELD_LABEL[field] ?? field;
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  icmp: 'echo request',
+  tcp: 'TCP 22 and 23',
+  snmp: 'SNMP',
+  arp: 'ARP table here',
+  neighbor: 'device table',
+  dns: 'reverse DNS',
+  oui: 'OUI registry',
+  inventory: 'inventory',
+  lab: 'lab',
+  settings: 'settings',
+  user: 'your choice',
+  address: 'the address',
+  default: 'not measured',
+};
+
+/**
+ * What an evidence line rests on, in words. The engine's list is closed
+ * (`Evidence.source`); a source it adds later reads as itself.
+ */
+export function sourceLabel(source: string): string {
+  const port = /^tcp\/(\d+)$/.exec(source);
+  if (port) return `TCP ${port[1]}`;
+  return SOURCE_LABEL[source] ?? source;
 }
 
 export interface EvidenceGroup {
@@ -202,22 +264,24 @@ export function evidenceGroups(lines: readonly Evidence[]): EvidenceGroup[] {
 
 /** What the two selection actions would act on, and what they would leave alone. */
 export interface SelectionPlan {
-  /** New finds: the only ones that can be added or ignored. */
+  /** Addresses of new finds: the only ones that can be added or ignored. */
   actionable: string[];
   /** Selected finds already in the inventory. */
   managed: number;
+  /** Selected finds that exist only inside a lab. */
+  lab: number;
   /** Selected finds already on the ignore list. */
   ignored: number;
 }
 
+/** `selected` holds `findKey`s; what is acted on is named by address, as the engine takes it. */
 export function selectionPlan(hosts: readonly Found[], selected: ReadonlySet<string>): SelectionPlan {
-  const plan: SelectionPlan = { actionable: [], managed: 0, ignored: 0 };
+  const plan: SelectionPlan = { actionable: [], managed: 0, lab: 0, ignored: 0 };
   for (const host of hosts) {
-    if (!selected.has(host.address)) continue;
+    if (!selected.has(findKey(host))) continue;
     const where = standing(host);
     if (where === 'new') plan.actionable.push(host.address);
-    else if (where === 'managed') plan.managed += 1;
-    else plan.ignored += 1;
+    else plan[where] += 1;
   }
   return plan;
 }
@@ -225,12 +289,10 @@ export function selectionPlan(hosts: readonly Found[], selected: ReadonlySet<str
 /** A sentence for what a selection leaves out, or null when it leaves nothing out. */
 export function leftOut(plan: SelectionPlan): string | null {
   const parts: string[] = [];
-  if (plan.managed > 0) {
-    parts.push(`${plan.managed} already in the inventory`);
-  }
-  if (plan.ignored > 0) {
-    parts.push(`${plan.ignored} ignored`);
-  }
-  if (parts.length === 0) return null;
-  return `Leaves out ${parts.join(' and ')}.`;
+  if (plan.managed > 0) parts.push(`${plan.managed} already in the inventory`);
+  if (plan.lab > 0) parts.push(`${plan.lab} only in a lab`);
+  if (plan.ignored > 0) parts.push(`${plan.ignored} ignored`);
+  const last = parts.pop();
+  if (last === undefined) return null;
+  return `Leaves out ${parts.length > 0 ? `${parts.join(', ')} and ` : ''}${last}.`;
 }

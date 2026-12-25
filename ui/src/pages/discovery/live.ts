@@ -3,13 +3,13 @@
  * and saying what the counters are counts *of*.
  *
  * Two sources describe a running scan and neither is complete. `discovery.found`
- * streams each answering host as it answers, up to a cap the engine sets (200)
+ * streams each find as it is made, up to a cap the engine sets (200)
  * so a /16 does not flood a bus every window shares; past the cap
  * `discovery.progress` carries only counters and the finds are in
  * `discovery.scan_get`, which serves the live set. So the table is the union
- * of the last read and what streamed in since, keyed by address — and the
- * job (`jobs.changed`) is the progress, because the scan's own record is only
- * written when it ends.
+ * of the last read and what streamed in since, keyed by `findKey` — and the
+ * job (`jobs.changed`) is the progress, because the scan's own record is
+ * written about once a second and says how far it was, not how far it is.
  *
  * The record's counters are what the scan saw *when it ran*. "New" in
  * particular goes stale the moment someone adds or ignores a find, while the
@@ -23,18 +23,19 @@ import type { Found, Scan, ScanKind, ScanState } from '@/api/types/discovery';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { compareIp } from '@/lib/net';
+import { findKey, standing } from './reading';
 
 /**
  * The finds to show: the last read, plus what has streamed in since that the
- * read did not have yet. A read wins over an event for the same address,
+ * read did not have yet. A read wins over an event for the same find,
  * because a read has been checked against the inventory and the ignore list
  * as they are now.
  */
 export function mergeFinds(read: readonly Found[], streamed: readonly Found[]): Found[] {
-  const byAddress = new Map<string, Found>();
-  for (const host of streamed) byAddress.set(host.address, host);
-  for (const host of read) byAddress.set(host.address, host);
-  return [...byAddress.values()].sort((a, b) => compareIp(a.address, b.address));
+  const byKey = new Map<string, Found>();
+  for (const host of streamed) byKey.set(findKey(host), host);
+  for (const host of read) byKey.set(findKey(host), host);
+  return [...byKey.values()].sort((a, b) => compareIp(a.address, b.address));
 }
 
 /**
@@ -43,8 +44,7 @@ export function mergeFinds(read: readonly Found[], streamed: readonly Found[]): 
  * typed the table shows reads only.
  */
 export function streamedVisible(host: Found, onlyNew: boolean): boolean {
-  if (!onlyNew) return true;
-  return !host.device_id && !host.ignored;
+  return !onlyNew || standing(host) === 'new';
 }
 
 // ------------------------------------------------------------------ state
@@ -98,14 +98,14 @@ export function progressOf(job: Pick<Job, 'done' | 'total' | 'message'> | undefi
 }
 
 /**
- * "4 of 254 addresses probed" for a sweep, "2 devices read" for a crawl —
- * a crawl's total grows as it finds more devices to read, so it is not
- * offered as a fraction of anything.
+ * "4 of 254 addresses probed" for a sweep, "2 of 5 devices asked so far" for
+ * a crawl — asked, because one that could not be read counts as well, and "so
+ * far", because the total grows as the crawl meets more devices to read.
  */
 export function progressLine(kind: string, progress: Progress): string {
   if (kind === 'crawl') {
     return progress.total > 0
-      ? `${formatCount(progress.done)} of ${plural(progress.total, 'device')} read so far`
+      ? `${formatCount(progress.done)} of ${plural(progress.total, 'device')} asked so far`
       : 'Reading the first devices';
   }
   return progress.total > 0
@@ -123,59 +123,68 @@ export interface Counter {
 }
 
 /**
- * The scan's counters as it recorded them when it ended. A running scan's
- * record has none yet, so there are none to show — not zeroes.
+ * The scan's counters as it recorded them when it ended. A running scan shows
+ * none: its record is up to a second behind the table beside it, and before
+ * the first write it holds zeroes that nothing counted.
  */
 export function countersOf(scan: Scan): Counter[] | null {
   if (scan.state === 'running') return null;
   const crawl = scan.kind === 'crawl';
-  const counters: Counter[] = [
+  const count = (label: string, value: number, detail: string): Counter => ({
+    label,
+    value: formatCount(value),
+    detail,
+  });
+  const probed = count(
+    'Probed',
+    scan.probed,
     crawl
-      ? {
-          label: 'Candidates',
-          value: formatCount(scan.planned),
-          detail: 'Addresses the devices it read had in their tables.',
-        }
-      : {
-          label: 'Planned',
-          value: formatCount(scan.planned),
-          detail: 'Addresses the sweep set out to probe.',
-        },
-    {
-      label: 'Probed',
-      value: formatCount(scan.probed),
-      detail: crawl
-        ? 'Candidates probed; one already in the inventory is not probed.'
-        : 'Addresses probed before it ended.',
-    },
-    crawl
-      ? {
-          label: 'Finds',
-          value: formatCount(scan.found),
-          detail: 'Every candidate, whether it answered or not: the devices read reported it.',
-        }
-      : {
-          label: 'Answered',
-          value: formatCount(scan.found),
-          detail: 'Addresses that answered something. One that did not answer is not in the list.',
-        },
-    {
-      label: 'Identified',
-      value: formatCount(scan.identified),
-      detail: 'Finds a device type was matched to.',
-    },
-    {
-      label: 'New when it ran',
-      value: formatCount(scan.new),
-      detail: 'Neither in the inventory nor ignored at the time. The table says where each stands now.',
-    },
-    {
-      label: 'Probes sent',
-      value: formatCount(scan.probes_sent),
-      detail: 'Echo requests, TCP connections and SNMP requests actually sent.',
-    },
+      ? 'Addresses something was sent to. Nothing is sent to one that is in the inventory, inside a lab, or kept out by the settings.'
+      : 'Addresses probed before it ended.',
+  );
+  const rest = [
+    count('Identified', scan.identified, 'Finds a device type was matched to.'),
+    count(
+      'New when it ran',
+      scan.new,
+      'Could be added at the time: not in the inventory, not ignored, not only in a lab. The table says where each stands now.',
+    ),
+    count('Probes sent', scan.probes_sent, 'Echo requests, TCP connections and SNMP requests actually sent.'),
   ];
-  return counters;
+  if (!crawl) {
+    return [
+      count('Planned', scan.planned, 'Addresses the sweep set out to probe.'),
+      probed,
+      count(
+        'Answered',
+        scan.found,
+        'Addresses that answered something. One that did not answer is not in the list.',
+      ),
+      ...rest,
+    ];
+  }
+  const finds = count(
+    'Finds',
+    scan.found,
+    'Every address the devices read had in their tables, whether it answered or not.',
+  );
+  // A crawl recorded before the engine counted them does not say how many.
+  if (scan.devices_read === null) return [finds, probed, ...rest];
+  const read = count(
+    'Devices read',
+    scan.devices_read,
+    'Devices whose neighbour, ARP or routing tables were read.',
+  );
+  return [read, finds, probed, ...rest];
+}
+
+/**
+ * What a crawl does not know, or null when it read every device it asked: the
+ * finds are only what the devices it could read had in their tables.
+ */
+export function unreadLine(scan: Scan): string | null {
+  if (scan.kind !== 'crawl' || !scan.devices_failed) return null;
+  return `${plural(scan.devices_failed, 'device')} could not be read, so what ${scan.devices_failed === 1 ? 'it knows' : 'they know'} is missing here. What it did says why.`;
 }
 
 /** One line for the list of scans: what it found, as it ran. */

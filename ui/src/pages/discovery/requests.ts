@@ -107,8 +107,8 @@ export function buildScan(form: SweepForm, settings: DiscoverySettings | undefin
   if (ports !== null) {
     const problem = portsProblem(ports);
     if (problem) errors.ports = problem;
-    else if (ports.trim() === '' && !form.icmp) {
-      errors.ports = 'With no ports and no echo requests, nothing could answer.';
+    else if (ports.trim() === '' && !form.icmp && form.snmpCredentialIds.length === 0) {
+      errors.ports = 'With no ports, no echo requests and no SNMP credential, nothing could answer.';
     }
   }
 
@@ -153,6 +153,21 @@ export function buildScan(form: SweepForm, settings: DiscoverySettings | undefin
 }
 
 /**
+ * What the ports field says under it: which ports will be tried and, when none
+ * will, what is left that could find anything. SNMP is asked of every address
+ * whatever its ports do, so with a credential chosen a sweep needs no ports.
+ */
+export function portsHint(form: Pick<SweepForm, 'ports' | 'icmp' | 'snmpCredentialIds'>, shown: string): string {
+  if (shown.trim() !== '') {
+    return form.ports === null ? 'The settings’ ports. Empty the field to try none.' : 'Tried on every address. Empty: none.';
+  }
+  const left = [form.icmp ? 'echo requests' : null, form.snmpCredentialIds.length > 0 ? 'SNMP' : null].filter(Boolean);
+  return left.length > 0
+    ? `Empty: no port is tried, so only ${left.join(' and ')} can find anything.`
+    : 'Empty: no port is tried, and nothing else is sent either.';
+}
+
+/**
  * Adds a suggested network to what is already typed, once. A person who picks
  * two of this machine's networks means both.
  */
@@ -176,6 +191,7 @@ export interface CrawlForm {
   useRoutes: boolean;
   /** Empty means the settings' ports: for a crawl that is what the engine reads. */
   ports: string;
+  allowPublic: boolean;
   note: string;
 }
 
@@ -189,14 +205,16 @@ export function emptyCrawl(): CrawlForm {
     useArp: true,
     useRoutes: false,
     ports: '',
+    allowPublic: false,
     note: '',
   };
 }
 
 /**
- * The seeds are always named. The engine reads an empty list as "every device
- * in the inventory"; a crawl of everything is a choice to make on purpose, by
- * ticking everything, not one to fall into by ticking nothing.
+ * The seeds are always named. The engine refuses an empty list, and reads a
+ * request that names none at all as "every device in the inventory"; a crawl
+ * of everything is a choice to make on purpose, by ticking everything, not one
+ * to fall into by ticking nothing.
  */
 export function buildCrawl(form: CrawlForm, settings: DiscoverySettings | undefined): Built<CrawlRequest> {
   const errors: FormErrors = {};
@@ -219,6 +237,7 @@ export function buildCrawl(form: CrawlForm, settings: DiscoverySettings | undefi
   };
   const ports = form.ports.trim();
   if (ports) request.ports = ports;
+  if (form.allowPublic) request.allow_public = true;
   const note = form.note.trim();
   if (note) request.note = note;
   return { ok: true, request };

@@ -10,7 +10,8 @@
  *
  * Selecting finds offers the two acts that change anything — add (through
  * the preview) and ignore — and both act only on finds that are new, saying
- * which of the selection they leave out and why.
+ * which of the selection they leave out and why. *Add every new find* does the
+ * same for all of them at once, the ones past the loaded page included.
  */
 
 import { Ban, ChevronDown, ChevronRight, CirclePlus, CircleStop, Radar, SearchX, Waypoints } from 'lucide-react';
@@ -31,7 +32,7 @@ import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { formatCount, formatDuration, plural } from '@/lib/format';
 import { formatTime } from '@/lib/time';
-import { AddDialog } from './AddDialog';
+import { AddDialog, type AddWhat } from './AddDialog';
 import { PAGE, useScanFinds, useScanJob, useStopScan } from './data';
 import { FindDrawer } from './FindDrawer';
 import { FindsTable } from './FindsTable';
@@ -48,8 +49,9 @@ import {
   stateLabel,
   stateTone,
   streamedVisible,
+  unreadLine,
 } from './live';
-import { leftOut, selectionPlan } from './reading';
+import { findKey, leftOut, selectionPlan, standing } from './reading';
 import styles from './Discovery.module.css';
 
 export interface ScanViewProps {
@@ -86,7 +88,14 @@ function emptyFor(scan: Scan, filtered: boolean, onClear: () => void, onNewScan:
     );
   }
   if (scan.kind === 'crawl') {
-    return (
+    return scan.devices_read === 0 ? (
+      <EmptyState
+        size="compact"
+        icon={Waypoints}
+        title="No device could be read"
+        description="So nothing is known about who their neighbours are. What it did says why each could not be read."
+      />
+    ) : (
       <EmptyState
         size="compact"
         icon={Waypoints}
@@ -114,9 +123,10 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
   const [onlyNew, setOnlyNew] = useState(false);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(PAGE);
+  // Both hold `findKey`s: one address can be two finds of a crawl.
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [openAddress, setOpenAddress] = useState<string | null>(null);
-  const [adding, setAdding] = useState<string[] | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [adding, setAdding] = useState<AddWhat | null>(null);
   const [ignoring, setIgnoring] = useState<string[] | null>(null);
   const [logOpen, setLogOpen] = useState(false);
 
@@ -138,7 +148,11 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
   );
   const total = Math.max(finds.read?.total ?? 0, rows.length);
   const plan = selectionPlan(rows, selected);
-  const openFound: Found | null = openAddress ? (rows.find((row) => row.address === openAddress) ?? null) : null;
+  const chosen = plan.actionable.length + plan.managed + plan.lab + plan.ignored;
+  const openFound: Found | null = openKey ? (rows.find((row) => findKey(row) === openKey) ?? null) : null;
+  // Whether to offer "every new find". What it covers is the engine's to say,
+  // in the preview: there may be more of them than the page that is loaded.
+  const anyNew = rows.some((row) => standing(row) === 'new');
 
   if (finds.error) {
     if (finds.error.code === 'not_found') {
@@ -168,6 +182,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
   const counters = countersOf(scan);
   const progress = running ? progressOf(job.data) : null;
   const coverage = coverageLine(rows.length, total);
+  const unread = running ? null : unreadLine(scan);
   const more = nextLimit(limit, total);
   const clearFilters = () => {
     setQuery('');
@@ -250,10 +265,12 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
         )}
         {scan.state === 'cancelled' && (
           <p className={styles.notice}>
-            Stopped by request after probing {plural(scan.probed, 'address', 'addresses')} of{' '}
-            {formatCount(scan.planned)}. What answered until then is kept.
+            {scan.kind === 'crawl'
+              ? 'Stopped by request before every device and address it met was looked at. What it had found is kept.'
+              : `Stopped by request after probing ${plural(scan.probed, 'address', 'addresses')} of ${formatCount(scan.planned)}. What answered until then is kept.`}
           </p>
         )}
+        {unread && <p className={styles.notice}>{unread}</p>}
         {scan.allow_public && (
           <p className={styles.notice}>This scan covered public address space, as it was asked to.</p>
         )}
@@ -294,9 +311,9 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
         <span className={styles.count}>{coverage ?? plural(rows.length, 'find')}</span>
       </Toolbar>
 
-      {selected.size > 0 && plan.actionable.length + plan.managed + plan.ignored > 0 ? (
+      {chosen > 0 ? (
         <div className={styles.bulk} role="region" aria-label="Actions for the selected finds">
-          <span className={styles.bulkCount}>{formatCount(plan.actionable.length + plan.managed + plan.ignored)} selected</span>
+          <span className={styles.bulkCount}>{formatCount(chosen)} selected</span>
           {leftOut(plan) && <span className={styles.quiet}>{leftOut(plan)}</span>}
           <Button
             size="sm"
@@ -321,10 +338,18 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
         </div>
       ) : (
         rows.length > 0 && (
-          <p className={styles.hint}>
-            Tick the finds to add to the inventory or to ignore. Nothing joins the inventory until you
-            add it.
-          </p>
+          <div className={styles.hint}>
+            <span>
+              {anyNew
+                ? 'Tick the finds to add to the inventory or to ignore. Nothing joins the inventory until you add it.'
+                : 'None of these can be added: each is in the inventory, on the ignore list, or only in a lab.'}
+            </span>
+            {anyNew && (
+              <Button size="sm" variant="ghost" icon={CirclePlus} onClick={() => setAdding('all')}>
+                Add every new find…
+              </Button>
+            )}
+          </div>
         )
       )}
 
@@ -335,7 +360,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
           loading={finds.isPending}
           selected={selected}
           onSelect={setSelected}
-          onOpen={(found) => setOpenAddress(found.address)}
+          onOpen={(found) => setOpenKey(findKey(found))}
           onAdd={(addresses) => setAdding(addresses)}
           onIgnore={(addresses) => setIgnoring(addresses)}
           empty={emptyFor(scan, typed || onlyNew, clearFilters, onNewScan)}
@@ -359,20 +384,21 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
 
       <FindDrawer
         found={openFound}
-        onClose={() => setOpenAddress(null)}
+        onClose={() => setOpenKey(null)}
         onAdd={(addresses) => {
-          setOpenAddress(null);
+          setOpenKey(null);
           setAdding(addresses);
         }}
         onIgnore={(addresses) => {
-          setOpenAddress(null);
+          setOpenKey(null);
           setIgnoring(addresses);
         }}
       />
       <AddDialog
         open={adding !== null}
         scanId={scan.id}
-        addresses={adding ?? NONE}
+        what={adding ?? NONE}
+        running={running}
         onClose={() => setAdding(null)}
         onAdded={() => setSelected(new Set())}
       />

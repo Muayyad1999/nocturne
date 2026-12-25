@@ -6,6 +6,12 @@
   color: var(--text-3);
 }
 
+.labAddress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
 .unknown {
   color: var(--text-2);
   font-style: italic;

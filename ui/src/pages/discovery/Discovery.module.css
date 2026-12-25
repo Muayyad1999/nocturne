@@ -234,7 +234,12 @@
 }
 
 .hint {
-  margin: 0;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4) var(--sp-12);
   color: var(--text-3);
   font-size: var(--fs-12);
 }

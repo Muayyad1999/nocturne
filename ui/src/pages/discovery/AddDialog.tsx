@@ -4,24 +4,23 @@
  * `discovery.preview` and `discovery.add` take the same parameters, so the
  * table here is exactly what the add will do — the names it will give
  * (a clashing one gets the address appended), the device type, the
- * transport, whether SNMP monitoring will be on, and every row it will skip
- * with the engine's reason. Two things are said rather than offered:
+ * transport, how it will be monitored, and every row it will skip with the
+ * engine's reason. The credential attached is not tried: that would be a
+ * login, and the first login is the person's own act.
  *
- * * every added device is monitored — by ping, and over SNMP where an agent
- *   answered — because that is what the engine does whatever it is asked
- *   (it accepts a `monitor` default and does not read it);
- * * the credential attached is not tried: that would be a login, and the
- *   first login is the person's own act.
- *
- * The addresses are always the ones the person ticked. An empty list means
- * "every new find" to the engine, so this dialog never sends one.
+ * What is added is what the person ticked, or every new find when they asked
+ * for that in so many words. The second is a preview of `all: true`, and then
+ * an add of the addresses that preview listed: "every new find" at the moment
+ * of the add could be more than what was on screen, because a scan that still
+ * runs goes on finding.
  */
 
 import { CirclePlus } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import type { AddParams, AddResult, PreviewRow, SuggestedTransport } from '@/api/types/discovery';
+import type { AddParams, AddPreview, AddResult, PreviewRow, SuggestedTransport } from '@/api/types/discovery';
 import { Button } from '@/design/Button';
+import { Checkbox } from '@/design/Checkbox';
 import { Combobox, type ComboboxOption } from '@/design/Combobox';
 import { Dialog } from '@/design/Dialog';
 import { Field } from '@/design/Field';
@@ -35,25 +34,38 @@ import { compareIp } from '@/lib/net';
 import { useAdd, useCredentials, useDevices, useFacets, usePreview } from './data';
 import styles from './Dialogs.module.css';
 
+/** Which finds: the ticked addresses, or every new find of the scan. */
+export type AddWhat = readonly string[] | 'all';
+
 export interface AddDialogProps {
   open: boolean;
   scanId: string;
-  /** The ticked addresses. Never empty while the dialog is open. */
-  addresses: readonly string[];
+  /** The ticked addresses (never empty while the dialog is open), or `all`. */
+  what: AddWhat;
+  /** The scan is still finding; what it finds after the preview is not in it. */
+  running?: boolean;
   onClose: () => void;
   /** Called once the engine has answered the add, whatever it created. */
   onAdded?: (result: AddResult) => void;
 }
 
-interface Defaults {
+export interface Defaults {
   site: string;
   role: string;
   tags: string[];
   credentialId: string;
   transport: '' | SuggestedTransport;
+  monitor: boolean;
 }
 
-const EMPTY_DEFAULTS: Defaults = { site: '', role: '', tags: [], credentialId: '', transport: '' };
+export const EMPTY_DEFAULTS: Defaults = {
+  site: '',
+  role: '',
+  tags: [],
+  credentialId: '',
+  transport: '',
+  monitor: true,
+};
 
 const TRANSPORTS: { value: Defaults['transport']; label: string }[] = [
   { value: '', label: 'As each find suggests' },
@@ -62,15 +74,32 @@ const TRANSPORTS: { value: Defaults['transport']; label: string }[] = [
   { value: 'none', label: 'None: monitor only' },
 ];
 
-/** The params of both calls, from the form: only what the person set is sent. */
-export function addParams(scanId: string, addresses: readonly string[], defaults: Defaults): AddParams {
+/** The params of the preview, from the form: only what the person set is sent. */
+export function addParams(scanId: string, what: AddWhat, defaults: Defaults): AddParams {
   const set: NonNullable<AddParams['defaults']> = {};
   if (defaults.site.trim()) set.site = defaults.site.trim();
   if (defaults.role.trim()) set.role = defaults.role.trim().toLowerCase();
   if (defaults.tags.length > 0) set.tags = [...defaults.tags];
   if (defaults.credentialId) set.credential_id = defaults.credentialId;
   if (defaults.transport) set.transport = defaults.transport;
-  return { scan_id: scanId, addresses: [...addresses], defaults: set };
+  if (!defaults.monitor) set.monitor = false;
+  return what === 'all'
+    ? { scan_id: scanId, all: true, defaults: set }
+    : { scan_id: scanId, addresses: [...what], defaults: set };
+}
+
+/**
+ * The params of the add, once the preview is on screen. Ticked finds are sent
+ * as ticked, so that one the preview skips is reported with its reason; for
+ * "every new find" the finds are the ones the preview listed, and no others.
+ */
+export function confirmedParams(params: AddParams, preview: AddPreview): AddParams {
+  if (!params.all) return params;
+  return {
+    scan_id: params.scan_id,
+    addresses: preview.rows.filter((row) => row.status === 'new').map((row) => row.address),
+    ...(params.defaults ? { defaults: params.defaults } : {}),
+  };
 }
 
 /** Typing in the site field should not ask for a preview per keystroke. */
@@ -83,7 +112,28 @@ function useSettled<T>(value: T, delay = 300): T {
   return settled;
 }
 
-const TRANSPORT_LABEL: Record<string, string> = { ssh: 'SSH', telnet: 'Telnet', none: 'None', serial: 'Serial' };
+const TRANSPORT_LABEL: Record<string, string> = { ssh: 'SSH', telnet: 'Telnet', none: 'None' };
+
+/** How an added device will be watched, and the sentence behind it. */
+export function watchLabel(row: Pick<PreviewRow, 'monitor' | 'monitor_snmp' | 'snmp_port'>): {
+  label: string;
+  detail: string;
+} {
+  const snmp = row.snmp_port === null ? 'SNMP' : `SNMP :${row.snmp_port}`;
+  const how = row.monitor_snmp ? `ping, ${snmp}` : 'ping';
+  if (!row.monitor) {
+    return {
+      label: 'not monitored',
+      detail: `Joins with monitoring off, set up for ${row.monitor_snmp ? 'ping and SNMP' : 'ping'} for whenever it is switched on`,
+    };
+  }
+  return {
+    label: how,
+    detail: row.monitor_snmp
+      ? `Monitored by ping, and over SNMP with the credential${row.snmp_port === null ? '' : ' and on the port'} that answered the scan`
+      : 'Monitored by ping; no SNMP agent answered the scan',
+  };
+}
 
 const COLUMNS: TableColumn<PreviewRow>[] = [
   {
@@ -128,22 +178,19 @@ const COLUMNS: TableColumn<PreviewRow>[] = [
   {
     id: 'reach',
     header: 'Transport · watch',
-    cell: (row) => (
-      <span
-        title={
-          row.monitor_snmp
-            ? 'Monitored by ping, and over SNMP with the credential that answered the scan'
-            : 'Monitored by ping; no SNMP agent answered the scan'
-        }
-      >
-        {TRANSPORT_LABEL[row.transport] ?? row.transport} · {row.monitor_snmp ? 'ping, SNMP' : 'ping'}
-      </span>
-    ),
-    width: 160,
+    cell: (row) => {
+      const watch = watchLabel(row);
+      return (
+        <span title={watch.detail}>
+          {TRANSPORT_LABEL[row.transport] ?? row.transport} · {watch.label}
+        </span>
+      );
+    },
+    width: 170,
   },
 ];
 
-export function AddDialog({ open, scanId, addresses, onClose, onAdded }: AddDialogProps) {
+export function AddDialog({ open, scanId, what, running = false, onClose, onAdded }: AddDialogProps) {
   const [defaults, setDefaults] = useState<Defaults>(EMPTY_DEFAULTS);
   const [result, setResult] = useState<AddResult | null>(null);
   const credentials = useCredentials();
@@ -152,18 +199,18 @@ export function AddDialog({ open, scanId, addresses, onClose, onAdded }: AddDial
   const add = useAdd();
   const listId = useId();
 
-  // A new set of addresses is a new question: what was typed for the last
-  // one does not carry over, and neither does its answer.
-  const key = `${scanId}|${addresses.join(',')}`;
+  // A new set of finds is a new question: what was typed for the last one
+  // does not carry over, and neither does its answer.
+  const key = `${scanId}|${what === 'all' ? 'all' : what.join(',')}`;
   useEffect(() => {
     setDefaults(EMPTY_DEFAULTS);
     setResult(null);
     add.reset();
   }, [key]);
 
-  const params = useMemo(() => addParams(scanId, addresses, defaults), [scanId, addresses, defaults]);
+  const params = useMemo(() => addParams(scanId, what, defaults), [scanId, what, defaults]);
   const settled = useSettled(params);
-  const asking = open && addresses.length > 0 && result === null;
+  const asking = open && (what === 'all' || what.length > 0) && result === null;
   const preview = usePreview(asking ? settled : null);
   const stale = settled !== params;
 
@@ -183,8 +230,8 @@ export function AddDialog({ open, scanId, addresses, onClose, onAdded }: AddDial
   }, [result, devices.data]);
 
   const run = () => {
-    if (addresses.length === 0) return;
-    add.mutate(params, {
+    if (!preview.data || toAdd === 0) return;
+    add.mutate(confirmedParams(params, preview.data), {
       onSuccess: (answer) => {
         setResult(answer);
         onAdded?.(answer);
@@ -245,7 +292,7 @@ export function AddDialog({ open, scanId, addresses, onClose, onAdded }: AddDial
       open={open}
       onClose={onClose}
       size="lg"
-      title={`Add ${plural(addresses.length, 'find')} to the inventory`}
+      title={what === 'all' ? 'Add every new find to the inventory' : `Add ${plural(what.length, 'find')} to the inventory`}
       description="A preview first: this is exactly what will be created. Nothing is logged into, now or when you add them."
       footer={
         <>
@@ -330,10 +377,19 @@ export function AddDialog({ open, scanId, addresses, onClose, onAdded }: AddDial
           />
         </Field>
 
-        <p className={styles.quiet}>
-          Every device added is monitored: reachability by ping, and over SNMP where an agent
-          answered the scan, with the credential that answered.
-        </p>
+        <div className={styles.choice}>
+          <Checkbox
+            checked={defaults.monitor}
+            onChange={(event) => setDefaults({ ...defaults, monitor: event.target.checked })}
+          >
+            Monitor them
+          </Checkbox>
+          <p className={styles.quiet}>
+            {defaults.monitor
+              ? 'Reachability by ping, and over SNMP where an agent answered the scan, with the credential that answered.'
+              : 'They join with monitoring switched off, set up so that it only has to be switched on.'}
+          </p>
+        </div>
 
         {preview.error && (
           <p className={styles.error} role="alert">
@@ -351,6 +407,11 @@ export function AddDialog({ open, scanId, addresses, onClose, onAdded }: AddDial
             ? `${plural(preview.data.new, 'device')} will be added · ${formatCount(preview.data.skipped)} skipped`
             : 'Asking the engine what would be created…'}
         </p>
+        {what === 'all' && running && (
+          <p className={styles.quiet}>
+            The scan is still running. What it finds from now on is not in this list, and is not added.
+          </p>
+        )}
         <Table
           aria-label="What would be created"
           columns={COLUMNS}

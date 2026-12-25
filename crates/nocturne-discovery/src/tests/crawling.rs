@@ -735,7 +735,10 @@ async fn an_empty_list_of_seeds_is_refused_and_does_not_become_every_device() {
     // Everything is what a request that names no seeds at all asks for.
     let (scan_id, job) = crawl(&lab, json!({"depth": 1, "use_arp": false})).await;
     assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
-    assert_eq!(scan_record(&lab, &scan_id).await["targets"], "SW1, SW2");
+    let record = scan_record(&lab, &scan_id).await;
+    let mut seeds: Vec<&str> = record["targets"].as_str().unwrap().split(", ").collect();
+    seeds.sort_unstable();
+    assert_eq!(seeds, ["SW1", "SW2"]);
 }
 
 // ------------------------------------------------- how a crawl runs and ends

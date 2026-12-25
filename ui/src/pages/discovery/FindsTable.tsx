@@ -3,28 +3,40 @@
  * that a managed device told us about).
  *
  * A cell that has nothing to say shows a dash with the reason on hover — "no
- * SNMP agent answered" is a different fact from "the agent gave no name" —
- * and the device type is either what the profile registry matched or
- * *Unknown device*. Everything a device said (names, banners, sysDescr) is
- * rendered as text.
+ * SNMP agent answered" is a different fact from "the agent gave no name", and
+ * both from "nothing was sent to it" — and the device type is either what the
+ * profile registry matched or *Unknown device*. Everything a device said
+ * (names, banners, sysDescr) is rendered as text. An address that exists only
+ * inside a lab carries the LAB pill, like every simulated thing.
  */
 
-import { Ban, CirclePlus, Info, Server } from 'lucide-react';
+import { Ban, CirclePlus, FlaskConical, Info, Server } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Found, ScanKind } from '@/api/types/discovery';
-import { StatusPill } from '@/design/StatusPill';
+import { LabPill, StatusPill } from '@/design/StatusPill';
 import { Table, type TableColumn } from '@/design/Table';
 import type { MenuEntry } from '@/design/Menu';
 import { EMPTY } from '@/lib/format';
 import { compareIp } from '@/lib/net';
-import { identity, liveness, methodLabel, names, portsLabel, rttLabel, standing, STANDING_LABEL } from './reading';
+import {
+  findKey,
+  identity,
+  liveness,
+  methodLabel,
+  names,
+  portsLabel,
+  rttLabel,
+  standing,
+  STANDING_LABEL,
+} from './reading';
 import styles from './FindsTable.module.css';
 
 export interface FindsTableProps {
   kind: ScanKind | string;
   rows: readonly Found[];
   loading: boolean;
+  /** `findKey`s of the ticked finds. */
   selected: ReadonlySet<string>;
   onSelect: (selected: Set<string>) => void;
   onOpen: (found: Found) => void;
@@ -58,10 +70,27 @@ function StandingCell({ found }: { found: Found }) {
       </Link>
     );
   }
+  if (where === 'lab') {
+    return (
+      <StatusPill tone="maint" icon={FlaskConical} title={liveness(found).detail}>
+        {STANDING_LABEL.lab}
+      </StatusPill>
+    );
+  }
   return (
     <StatusPill tone={where === 'new' ? 'info' : 'idle'} icon={where === 'ignored' ? Ban : CirclePlus}>
       {STANDING_LABEL[where]}
     </StatusPill>
+  );
+}
+
+function AddressCell({ found }: { found: Found }) {
+  if (!found.lab_id) return found.address;
+  return (
+    <span className={styles.labAddress}>
+      {found.address}
+      <LabPill title="This address exists only inside a lab: simulated, not on the real network" />
+    </span>
   );
 }
 
@@ -82,9 +111,15 @@ function AnsweredCell({ found }: { found: Found }) {
   );
 }
 
+/** Nothing was sent to it, so a gap in its row is not an answer it failed to give. */
+function notProbed(found: Found): boolean {
+  return liveness(found).kind === 'not_probed';
+}
+
 function OwnNameCell({ found }: { found: Found }) {
   const { own } = names(found);
   if (own) return <span title={`The device calls itself ${own} (sysName)`}>{own}</span>;
+  if (notProbed(found)) return <Missing why="nothing was sent to it" />;
   return <Missing why={found.snmp ? 'the SNMP agent gave no name' : 'no SNMP agent answered'} />;
 }
 
@@ -121,7 +156,7 @@ function TypeCell({ found }: { found: Found }) {
 function PortsCell({ found }: { found: Found }) {
   if (found.open_ports.length === 0) {
     // The find does not record which ports the scan tried, possibly none.
-    return <Missing why="no open port was recorded" />;
+    return <Missing why={notProbed(found) ? 'nothing was sent to it' : 'no open port was recorded'} />;
   }
   const label = portsLabel(found.open_ports);
   return <span title={label}>{label}</span>;
@@ -152,11 +187,11 @@ function columnsFor(kind: string): TableColumn<Found>[] {
   const address: TableColumn<Found> = {
     id: 'address',
     header: 'Address',
-    cell: (row) => row.address,
+    cell: (row) => <AddressCell found={row} />,
     compare: (a, b) => compareIp(a.address, b.address),
     mono: true,
     required: true,
-    width: 130,
+    width: crawl ? 184 : 130,
   };
   const standingColumn: TableColumn<Found> = {
     id: 'standing',
@@ -257,7 +292,7 @@ export function FindsTable({
       aria-label="Finds"
       columns={crawl ? CRAWL_COLUMNS : SWEEP_COLUMNS}
       rows={rows}
-      rowKey={(row) => row.address}
+      rowKey={findKey}
       loading={loading}
       selection={{ selected, onChange: onSelect }}
       onRowActivate={onOpen}

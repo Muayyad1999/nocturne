@@ -5,11 +5,12 @@
  * Scanning sends packets to machines nobody asked Nocturne to talk to, so
  * the drawer is plain about what will be sent: the targets as typed, whether
  * echo requests go out, the exact ports, and the SNMP credentials that will
- * be offered — by name, in the order they are tried; a community never
- * appears anywhere on this screen. The settings bound every number, and the
- * bound is printed beside the field. Everything the engine refuses (a range
- * too large, public space, a bad target) is refused before a packet leaves,
- * and its sentence is shown here.
+ * be offered — by name, in the order they are tried, to every address; a
+ * community never appears anywhere on this screen. A crawl from a lab device
+ * says that nothing leaves the simulation. The settings bound every number,
+ * and the bound is printed beside the field. Everything the engine refuses (a
+ * range too large, public space, a bad target) is refused before a packet
+ * leaves, and its sentence is shown here.
  */
 
 import { Radar, Waypoints } from 'lucide-react';
@@ -46,6 +47,7 @@ import {
   depthChoices,
   emptyCrawl,
   emptySweep,
+  portsHint,
   shownPorts,
   withTarget,
   type CrawlForm,
@@ -411,13 +413,7 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
 
             <Field
               label="TCP ports"
-              hint={
-                portsShown.trim() === ''
-                  ? 'Empty: no port is tried, so only echo requests can find anything.'
-                  : sweep.ports === null
-                    ? 'The settings’ ports. Empty the field to try none.'
-                    : 'Tried on every address. Empty: none.'
-              }
+              hint={portsHint(sweep, portsShown)}
               error={errors.ports}
             >
               <Input
@@ -430,7 +426,7 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
 
             <Group
               label="SNMP credentials to try"
-              hint="Chosen by name and tried in this order; the first that answers is kept. Communities are never shown."
+              hint="Tried on every address, in this order, until one answers: a host that ignores pings and refuses connections is still found if it answers SNMP. Communities are never shown."
             >
               <CredentialChoices
                 credentials={credentials.data}
@@ -553,10 +549,12 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
             </Group>
 
             {labSeeds.length > 0 && (
-              <p className={styles.warning} role="note">
-                {plural(labSeeds.length, 'lab device')} chosen. Their neighbours have simulated
-                addresses, and a neighbour that is not already managed is probed at that address
-                with real packets, on the real network.
+              <p className={styles.lab} role="note">
+                <LabPill />{' '}
+                {plural(labSeeds.length, 'lab device')} chosen. The addresses {labSeeds.length === 1 ? 'it knows' : 'they know'}{' '}
+                exist only inside the lab, so nothing is sent to them on the real network. Each is
+                matched to the lab’s own devices; one that none of them holds is listed as only in
+                a lab, and cannot be added.
               </p>
             )}
 
@@ -591,6 +589,19 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
               >
                 Also read routing tables (next hops)
               </Checkbox>
+              {limits?.allow_public ? (
+                <Checkbox
+                  checked={crawl.allowPublic}
+                  onChange={(event) => setCrawl({ ...crawl, allowPublic: event.target.checked })}
+                >
+                  Also probe addresses outside private space (the job log says so)
+                </Checkbox>
+              ) : (
+                <p className={styles.note}>
+                  An address outside private space is listed but not probed: public scans are off
+                  under Settings → Discovery.
+                </p>
+              )}
             </div>
 
             <Group
