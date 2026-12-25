@@ -8,6 +8,7 @@ import { useBuiltinCommands, useShellStatusItems } from './builtins';
 import { CommandPalette } from './CommandPalette';
 import { Header } from './Header';
 import { useLayout } from './layout';
+import { LocalAlerts } from './LocalAlerts/LocalAlerts';
 import { Nav } from './Nav';
 import { useGlobalShortcuts } from './shortcuts';
 import { StatusBar } from './StatusBar';
@@ -30,6 +31,7 @@ export function AppShell() {
       <button type="button" className={styles.skip} onClick={() => mainRef.current?.focus()}>
         Skip to content
       </button>
+      <LocalAlerts />
       <Nav />
       <Header />
       <main ref={mainRef} className={styles.main} tabIndex={-1}>

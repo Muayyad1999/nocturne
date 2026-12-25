@@ -1,0 +1,251 @@
+/*
+ * One line across the top of the window, in the shell's grid (`strip`): it
+ * pushes the page down while something rings and covers nothing. The tone is
+ * the alert's; the severity is also its icon and word.
+ *
+ * Where the window is narrow, what matters least gives way first: the words
+ * of this screen's status, then the words of the quiet buttons (their icons
+ * and names stay), then the device's name. The severity never does, and the
+ * title last.
+ */
+.strip {
+  container: alertstrip / inline-size;
+  grid-area: strip;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  min-height: calc(var(--control-sm) + var(--sp-12));
+  padding: var(--sp-4) var(--sp-12);
+  border-bottom: 1px solid var(--line-strong);
+  border-left: 3px solid var(--tone);
+  background: var(--tone-soft);
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.strip[data-tone='crit'],
+.item[data-tone='crit'] {
+  --tone: var(--crit);
+  --tone-soft: var(--crit-soft);
+}
+
+.strip[data-tone='warn'],
+.item[data-tone='warn'] {
+  --tone: var(--warn);
+  --tone-soft: var(--warn-soft);
+}
+
+.strip[data-tone='info'],
+.item[data-tone='info'] {
+  --tone: var(--info);
+  --tone-soft: var(--info-soft);
+}
+
+.strip[data-tone='ok'],
+.item[data-tone='ok'] {
+  --tone: var(--ok);
+  --tone-soft: var(--ok-soft);
+}
+
+.line {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-12);
+  min-width: 0;
+}
+
+.what {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--fw-semibold);
+  text-overflow: ellipsis;
+}
+
+/*
+ * On the strip the title loses no letter while anything after it still has
+ * room to give, so it does not shrink with the rest: it is cut only where the
+ * line itself ends, less the severity's pill — and the LAB mark, which is
+ * never the thing that is missing.
+ */
+.strip > .line .title {
+  flex-shrink: 0;
+  max-width: calc(100% - 92px);
+}
+
+.strip > .line .what[data-lab] .title {
+  max-width: calc(100% - 156px);
+}
+
+/* On the strip its parts stand in the line itself; in the list they are the second row. */
+.about {
+  display: contents;
+}
+
+.device {
+  min-width: 0;
+  max-width: 40ch;
+  overflow: hidden;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+}
+
+/* Takes the room that is left, and none that is not. */
+.status {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+}
+
+.actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.dropped {
+  flex-shrink: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+/* As `.visually-hidden`: the button keeps its name. */
+@container alertstrip (max-width: 1240px) {
+  .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* The list of every alert ringing here. */
+.panel {
+  width: min(760px, calc(100vw - var(--sp-32)));
+  padding: var(--sp-8);
+}
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  padding: var(--sp-4) var(--sp-4) var(--sp-8);
+}
+
+.panelTitle {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+}
+
+.item {
+  padding: var(--sp-6) var(--sp-8);
+  border-left: 3px solid var(--tone);
+  border-radius: var(--radius-control);
+  background: var(--tone-soft);
+  white-space: nowrap;
+}
+
+/* Two rows, and nothing cut: this is where what the strip had no room for is read. */
+.item .what {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-4);
+}
+
+.item .about {
+  display: flex;
+  grid-column: 2;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-8);
+}
+
+.item .title,
+.item .device,
+.item .status {
+  flex: 0 1 auto;
+  max-width: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.rest {
+  padding: var(--sp-4);
+  text-align: center;
+}
+
+.allAlerts {
+  display: inline-block;
+  margin: var(--sp-8) var(--sp-4) var(--sp-4);
+  color: var(--accent);
+}
+
+.allAlerts:hover {
+  color: var(--accent-strong);
+}
+
+/* The acknowledgement dialog. */
+.ackBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.ackAlert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.ackTitle {
+  font-weight: var(--fw-semibold);
+}
+
+.ackDevice {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+.ackAnswered {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+}
+
+.ackAnswered svg {
+  margin-top: 2px;
+  color: var(--ok);
+}
+
+.ackError {
+  color: var(--crit);
+}

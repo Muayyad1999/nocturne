@@ -1,0 +1,159 @@
+/**
+ * What the room hears: one sound and one line at a time, a person's own sound
+ * where they asked for it — and never silence because that sound could not be
+ * read. Through a running screen where what matters is when, through the
+ * player alone where what matters is which.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BurstItem } from './burst';
+import { fakeAudio, fakeSpeech, LOCAL_VOICE } from './fakes.fixture';
+import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
+import { createPlayer, OWN_SOUND_WAIT_MS } from './player';
+import { createSpeaker } from './speech';
+import { createOutput } from './synth';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+const GONG = { duration: 12 } as AudioBuffer;
+const CHOSEN = { name: 'gong.ogg', bytes: 48_000, duration_ms: 12_000, severities: ['critical' as const] };
+
+function item(patch: Partial<BurstItem>): BurstItem {
+  return { key: 'a:0', alertId: 'a', slot: 0, kind: 'firing', severity: 'critical', sound: 'siren', stage: 'firing', own: false, line: null, ...patch };
+}
+
+/** The player with an audio context that runs. */
+async function player(ownSound: () => Promise<AudioBuffer | null> = async () => null) {
+  const audio = fakeAudio({ allowed: true });
+  const context = new audio.Context();
+  await context.resume();
+  const output = createOutput(context, 70);
+  const speech = fakeSpeech([LOCAL_VOICE], { endless: true });
+  const made = createPlayer({ gate: { output: () => output }, speaker: createSpeaker(speech.apis, () => {}), ownSound });
+  const play = (sound: BurstItem | null, alerts: string[] | null, line: string | null = null) =>
+    made.play({ sound, line }, alerts && new Set(alerts), { volume: 70, voice: null });
+  return { audio, speech, player: made, play };
+}
+
+describe("a person's own sound", () => {
+  it("replaces the channel's for the severities ticked, and never sounds where the channel's sound is none", async () => {
+    const channels = [
+      screenChannel('builtin.screens', {}, { sounds: { critical: 'siren', high: 'alarm', medium: 'none', low: 'none', info: 'none' } }),
+    ];
+    const own = { ...CHOSEN, severities: ['critical' as const, 'medium' as const] };
+    const screen = screenHarness({ desktop: true, channels, prefs: { own_sound: own }, ownSound: async () => GONG });
+    screen.start();
+    await pass(0);
+    screen.announce(firing({ severity: 'medium' }));
+    await pass(3_000);
+    expect(screen.audio.buffers).toEqual([]);
+    screen.announce(firing({ severity: 'high' }));
+    await pass(3_000);
+    expect(screen.frequencies()).toEqual([880, 880, 880]);
+    expect(screen.audio.buffers).toEqual([]);
+    screen.announce(firing({ severity: 'critical' }));
+    await pass(3_000);
+    expect(screen.audio.buffers).toMatchObject([{ duration: 12, until: null }]);
+    expect(screen.sirens()).toBe(0);
+  });
+
+  it("that cannot be read, or not in time, leaves the channel's sound", async () => {
+    for (const ownSound of [
+      // No longer decodes, or no longer there.
+      async () => null,
+      async () => {
+        throw new DOMException('gone', 'UnknownError');
+      },
+      // The browser's database never answers.
+      () => new Promise<AudioBuffer | null>(() => {}),
+    ]) {
+      const { audio, play } = await player(ownSound);
+      play(item({ own: true }), ['a']);
+      await pass(OWN_SOUND_WAIT_MS);
+      expect(audio.frequencies()).toEqual([960, 770, 960, 770, 960, 770, 960, 770]);
+      expect(audio.buffers).toEqual([]);
+    }
+  });
+
+  it('that comes too late, or for an alert already answered, does not sound', async () => {
+    let answer: (buffer: AudioBuffer) => void = () => {};
+    const late = await player(() => new Promise((resolve) => (answer = resolve)));
+    late.play(item({ own: true }), ['a']);
+    await pass(OWN_SOUND_WAIT_MS);
+    answer(GONG);
+    await pass(0);
+    expect(late.audio.buffers).toEqual([]);
+
+    const answered = await player(() => new Promise((resolve) => (answer = resolve)));
+    answered.play(item({ own: true }), ['a']);
+    answered.player.answered('a');
+    answer(GONG);
+    await pass(OWN_SOUND_WAIT_MS);
+    expect(answered.audio.buffers).toEqual([]);
+    expect(answered.audio.notes).toEqual([]);
+  });
+});
+
+describe('one sound at a time', () => {
+  it('a sound still playing gives way to the next, unless it is for something worse', async () => {
+    const { audio, play } = await player(async () => GONG);
+    play(item({ own: true }), ['a']);
+    await pass(5_000);
+    // Something less serious, five seconds into a twelve second gong: the gong stands for both.
+    play(item({ key: 'b:0', alertId: 'b', severity: 'high', sound: 'alarm' }), ['b']);
+    expect(audio.frequencies()).toEqual([]);
+    expect(audio.buffers).toMatchObject([{ until: null }]);
+    // Just as serious: the new one is heard, alone.
+    play(item({ key: 'c:0', alertId: 'c' }), ['c']);
+    expect(audio.buffers[0]?.until).toBeCloseTo(5.03);
+    expect(audio.frequencies()).toHaveLength(8);
+    // Once it is over, anything sounds again.
+    await pass(3_000);
+    play(item({ key: 'd:0', alertId: 'd', severity: 'low', sound: 'chime' }), ['d']);
+    expect(audio.frequencies().slice(8)).toEqual([1046.5, 1318.51]);
+  });
+
+  it('the last moment of a sound is left alone, and the next one begins at its end', async () => {
+    const { audio, play } = await player();
+    play(item({}), ['a']);
+    const end = 0.03 + 2;
+    // A burst is two seconds and a siren as long: the next one can be due a moment before the end.
+    await pass(1_900);
+    play(item({ key: 'b:0', alertId: 'b', severity: 'low', sound: 'chime' }), ['b']);
+    expect(audio.frequencies().slice(8)).toEqual([1046.5, 1318.51]);
+    expect(audio.notes[8]?.at).toBeCloseTo(end);
+    expect(audio.notes[7]?.until).toBeCloseTo(end);
+  });
+
+  it('a test and a resolved notice are not stopped by an answer, and everything is by a mute', async () => {
+    const { audio, speech, player: made, play } = await player(async () => GONG);
+    play(item({ kind: 'test', alertId: null, severity: null, own: true }), null, 'This is a test.');
+    await pass(1_000);
+    made.answered('a');
+    expect(audio.buffers).toMatchObject([{ until: null }]);
+    expect(speech.cancelled).toBe(0);
+    made.hush();
+    expect(audio.buffers[0]?.until).toBeCloseTo(1.03);
+    expect(speech.cancelled).toBe(1);
+  });
+
+  it('a line waiting behind another is taken back when its alert is answered', async () => {
+    const { speech, player: made, play } = await player();
+    play(null, ['a'], 'first');
+    play(null, ['b'], 'second');
+    made.answered('b');
+    expect(speech.cancelled).toBe(0);
+    made.answered('a');
+    expect(speech.lines).toEqual(['first']);
+    expect(speech.cancelled).toBe(1);
+  });
+});

@@ -1,0 +1,712 @@
+/**
+ * A running screen, end to end but for the browser: what is heard is what the
+ * oscillators were asked to play, what is seen is the strip's lines. First
+ * what people ask of it — quiet, silence, an answer — and then what goes
+ * wrong around it: a browser that keeps nothing, timers that run once a
+ * minute, an engine that does not answer, a clock that is wrong.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { QuietHours } from '@/api/types/monitor';
+import { createElection } from './election';
+import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
+import { firing, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
+import { HEARD_KEY, SILENCED_KEY } from './memory';
+import { agoText, RETRY_MIN_MS } from './runtime';
+
+const MINUTE = 60_000;
+const SPEAKS = [screenChannel('builtin.screens', {}, { speak: true })];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+async function started(screen: Harness): Promise<Harness> {
+  screen.start();
+  await pass(0);
+  return screen;
+}
+
+/** Notes whose sound was cut before its own end. */
+const cut = (screen: Harness) => screen.audio.notes.filter((note) => note.until < note.at + 0.2499);
+
+describe('quiet hours, mute and silence here', () => {
+  /** An hour around now on this screen's own clock, whatever its time zone. */
+  function anHourAroundNow(keep: QuietHours['keep']): QuietHours {
+    const clock = (at: number) => {
+      const date = new Date(at);
+      return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    };
+    return { from: clock(T0 - 30 * MINUTE), to: clock(T0 + 30 * MINUTE), days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], keep };
+  }
+
+  it("the channel's quiet hours keep every alert on the strip and hold back its sound and its line, but critical when asked", async () => {
+    const quiet = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: anHourAroundNow('none') })] }));
+    const critical = firing({ severity: 'critical' });
+    const high = firing({ severity: 'high' });
+    quiet.announce(critical);
+    quiet.announce(high);
+    await pass(5_000);
+    expect(quiet.frequencies()).toEqual([]);
+    expect(quiet.speech.lines).toEqual([]);
+    expect(quiet.lines().map((line) => [line.key, line.status])).toEqual([
+      [critical.id, 'Quiet hours'],
+      [high.id, 'Quiet hours'],
+    ]);
+
+    const kept = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: anHourAroundNow('critical') })] }));
+    kept.announce(high);
+    await pass(5_000);
+    expect(kept.frequencies()).toEqual([]);
+    kept.announce(critical);
+    await pass(2_000);
+    expect(kept.sirens()).toBe(1);
+    expect(kept.speech.lines).toEqual(['Critical alert: Device down.']);
+
+    // Half an hour on, the quiet period is over and the next slot sounds.
+    await pass(30 * MINUTE);
+    const later = firing({ severity: 'high' });
+    quiet.announce(later);
+    await pass(2_000);
+    expect(quiet.frequencies()).toEqual([880, 880, 880]);
+  });
+
+  it('a muted screen goes on showing, and sounds again from the first slot after the mute', async () => {
+    const screen = await started(screenHarness({ desktop: true, prefs: { muted_until: T0 + 90_000 } }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(61_000);
+    expect(screen.frequencies()).toEqual([]);
+    expect(screen.status(alert.id)).toBe('Muted on this screen');
+    expect(screen.bells.map((rang) => rang.id)).toEqual([alert.id]);
+    // The mute ends in the middle of slot 1, which has passed; slot 2 sounds.
+    await pass(30_000);
+    expect(screen.sirens()).toBe(0);
+    expect(screen.status(alert.id)).toBe(`Announced at ${localTime(T0)}, made no sound here`);
+    await pass(32_000);
+    expect(screen.sirens()).toBe(1);
+  });
+
+  it('muting cuts the siren and the line that are playing', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
+    screen.announce(firing());
+    await pass(2_500);
+    expect(screen.sirens()).toBe(1);
+    expect(screen.speech.lines).toHaveLength(1);
+    expect(cut(screen)).toEqual([]);
+    screen.setPrefs({ muted_until: 'manual' });
+    expect(cut(screen).length).toBeGreaterThan(0);
+    expect(screen.speech.cancelled).toBe(1);
+  });
+
+  it("with this screen's sound off, or a channel that has none for the severity, nothing plays and the strip says why", async () => {
+    const off = await started(screenHarness({ desktop: true, prefs: { sound: false } }));
+    const alert = firing();
+    off.announce(alert);
+    await pass(3_000);
+    expect(off.frequencies()).toEqual([]);
+    expect(off.status(alert.id)).toBe('Sound is off on this screen');
+
+    const silent = await started(
+      screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, sounds: { critical: 'siren', high: 'none', medium: 'none', low: 'none', info: 'none' } })] }),
+    );
+    const high = firing({ severity: 'high' });
+    silent.announce(high);
+    await pass(3_000);
+    expect(silent.frequencies()).toEqual([]);
+    expect(silent.speech.lines).toEqual([]);
+    expect(silent.status(high.id)).toBe('Nocturne screens makes no sound for high alerts');
+  });
+
+  it('a volume of 0 is silence, and is said to be', async () => {
+    const screen = await started(screenHarness({ desktop: true, prefs: { volume: 0 } }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    expect(screen.frequencies()).toEqual([]);
+    expect(screen.status(alert.id)).toBe('The volume is 0 on this screen');
+    screen.setPrefs({ volume: 30 });
+    // Heard while the slider moves, not only from the next sound on.
+    expect(screen.gate.output(30)?.gain.gain.value).toBeCloseTo(0.09);
+    screen.setPrefs({ volume: 60 });
+    expect(screen.gate.output(60)?.gain.gain.value).toBeCloseTo(0.36);
+    await pass(MINUTE);
+    expect(screen.sirens()).toBe(1);
+  });
+
+  it('speech turned off on this screen leaves the sound', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, prefs: { speech: false } }));
+    screen.announce(firing());
+    await pass(3_000);
+    expect(screen.sirens()).toBe(1);
+    expect(screen.speech.lines).toEqual([]);
+  });
+
+  it('silence here stops one alert on this screen, dismiss here takes it off the strip, and neither outlives it', async () => {
+    const storage = fakeStorage();
+    const screen = await started(screenHarness({ desktop: true, storage }));
+    const silenced = firing();
+    const other = firing();
+    screen.announce(silenced);
+    await pass(3_000);
+    expect(screen.sirens()).toBe(1);
+
+    screen.runtime.silence(silenced.id);
+    expect(screen.lines()).toMatchObject([{ key: silenced.id, status: 'Silenced here', silenced: true }]);
+    await pass(2 * MINUTE);
+    expect(screen.sirens()).toBe(1);
+    // Only that one: another alert still rings.
+    screen.announce(other);
+    await pass(3_000);
+    expect(screen.sirens()).toBe(2);
+
+    screen.runtime.dismiss(silenced.id);
+    expect(screen.lines().map((line) => line.key)).toEqual([other.id]);
+    expect(screen.store.getState().ringing).toBe(1);
+
+    // A reload keeps both choices; nothing was sent to the engine.
+    const reloaded = await started(screenHarness({ desktop: true, storage, firing: [silenced, other] }));
+    expect(reloaded.lines().map((line) => line.key)).toEqual([other.id]);
+    expect(screen.calls.map((call) => call.method)).toEqual(['alerts.list']);
+
+    // Its end is not shown here either, and is not remembered for ever.
+    const count = screen.frequencies().length;
+    screen.change({ ...silenced, state: 'resolved', resolved_at: Date.now() }, 'resolved');
+    await pass(3_000);
+    expect(screen.lines().map((line) => line.key)).toEqual([other.id]);
+    expect(screen.frequencies().slice(count).filter((frequency) => frequency > 1000)).toEqual([]);
+    screen.runtime.silence(other.id);
+    expect(JSON.parse(storage.getItem(SILENCED_KEY) ?? '{}')).toEqual({ [other.id]: 'silenced' });
+  });
+
+  it('the end of an alert silenced here is shown, and not heard', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    screen.runtime.silence(alert.id);
+    const [notes, lines] = [screen.frequencies().length, screen.speech.lines.length];
+    screen.change({ ...alert, state: 'resolved', resolved_at: Date.now() }, 'resolved');
+    expect(screen.lines()).toMatchObject([{ kind: 'resolved', status: 'Resolved' }]);
+    await pass(3_000);
+    expect(screen.frequencies()).toHaveLength(notes);
+    expect(screen.speech.lines).toHaveLength(lines);
+  });
+});
+
+function localTime(at: number): string {
+  const date = new Date(at);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+describe('an answer', () => {
+  it('stops the siren in the middle, unless another alert of the same burst still rings', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
+    const one = firing();
+    const two = firing();
+    screen.announce(one);
+    screen.announce(two);
+    await pass(2_500);
+    expect(screen.sirens()).toBe(1);
+    screen.change({ ...one, state: 'acknowledged', acked_at: Date.now() });
+    expect(cut(screen)).toEqual([]);
+    expect(screen.speech.cancelled).toBe(0);
+    screen.change({ ...two, state: 'acknowledged', acked_at: Date.now() });
+    expect(cut(screen).length).toBeGreaterThan(0);
+    expect(screen.speech.cancelled).toBe(1);
+    expect(screen.lines()).toEqual([]);
+  });
+
+  it('given while this screen was cut off stops the sound as soon as the screen hears of it', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    screen.announce(firing());
+    await pass(2_500);
+    expect(screen.sirens()).toBe(1);
+    screen.setList([]);
+    screen.reconnect();
+    await pass(0);
+    expect(cut(screen).length).toBeGreaterThan(0);
+  });
+
+  it('takes the alert out of what this screen remembers, so that a wall does not carry a year of them', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const heard = () => Object.keys(JSON.parse(screen.storage.getItem(HEARD_KEY) ?? '{}'));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    expect(heard()).toEqual([alert.id]);
+    screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+    const next = firing();
+    screen.announce(next);
+    await pass(3_000);
+    expect(heard()).toEqual([next.id]);
+  });
+
+  it('is not undone by an older change that arrives after it', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+    // A sighting the engine stored just before the acknowledgement, published just after it.
+    screen.change({ ...alert, count: 2 });
+    expect(screen.lines()).toEqual([]);
+    await pass(2 * MINUTE);
+    expect(screen.sirens()).toBe(1);
+    // Nor by a list read before it.
+    screen.setList([alert]);
+    screen.reconnect();
+    await pass(MINUTE);
+    expect(screen.lines()).toEqual([]);
+    expect(screen.sirens()).toBe(1);
+  });
+});
+
+describe("the strip's lines", () => {
+  it('what rings comes before what has resolved, whatever their severities', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const critical = firing({ severity: 'critical' });
+    const high = firing({ severity: 'high' });
+    const newerHigh = firing({ severity: 'high', notified_at: T0 + 1 });
+    for (const alert of [critical, high, newerHigh]) screen.announce(alert);
+    expect(screen.lines().map((line) => line.key)).toEqual([critical.id, newerHigh.id, high.id]);
+    screen.change({ ...critical, state: 'resolved', resolved_at: Date.now() }, 'resolved');
+    expect(screen.lines().map((line) => line.key)).toEqual([newerHigh.id, high.id, `resolved:${critical.id}`]);
+    expect(screen.store.getState().ringing).toBe(2);
+    await pass(11_000);
+    expect(screen.lines().map((line) => line.key)).toEqual([newerHigh.id, high.id]);
+  });
+
+  it('a screen is said to have been closed only when it was', async () => {
+    const yesterday = firing({ severity: 'high', notified_at: T0 - 26 * 60 * MINUTE });
+    const screen = await started(screenHarness({ desktop: true, firing: [yesterday], prefs: { muted_until: T0 + 10_000 } }));
+    const muted = firing({ severity: 'high' });
+    screen.announce(muted);
+    await pass(20_000);
+    const date = new Date(T0 - 26 * 60 * MINUTE);
+    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    expect(screen.status(yesterday.id)).toBe(`Announced at ${localTime(T0 - 26 * 60 * MINUTE)} on ${day} while this screen was closed`);
+    expect(screen.status(muted.id)).toBe(`Announced at ${localTime(T0)}, made no sound here`);
+  });
+
+  it('how long ago it rang is said in the largest unit that fits', () => {
+    const [second, hour] = [1_000, 60 * MINUTE];
+    expect([-5 * second, 0, 59 * second, MINUTE, 59.9 * MINUTE, hour, 47.9 * hour, 48 * hour, 80 * hour].map(agoText)).toEqual([
+      'just now',
+      'just now',
+      'just now',
+      '1 min ago',
+      '59 min ago',
+      '1 h ago',
+      '47 h ago',
+      '2 d ago',
+      '3 d ago',
+    ]);
+  });
+
+  it('many new alerts are announced to a screen reader as the first and how many more', async () => {
+    const many = Array.from({ length: 40 }, (_, index) => firing({ severity: 'high', title: `Uplink ${index} is down`, device: `AS${index}` }));
+    const worst = firing({ severity: 'critical', title: 'Core is not answering', device: 'CORE-SW1' });
+    const screen = await started(screenHarness({ desktop: true, firing: [...many, worst] }));
+    expect(screen.store.getState().announcement).toMatchObject({
+      text: 'Critical alert: Core is not answering, CORE-SW1. 40 more need attention',
+      assertive: true,
+    });
+    // Nothing is announced twice.
+    const { id } = screen.store.getState().announcement!;
+    await pass(70_000);
+    expect(screen.store.getState().announcement?.id).toBe(id);
+    screen.change({ ...worst, state: 'resolved', resolved_at: Date.now() }, 'resolved');
+    expect(screen.store.getState().announcement).toMatchObject({ text: 'Resolved: Core is not answering, CORE-SW1', assertive: false });
+  });
+});
+
+describe('the bell', () => {
+  it('has one line for each alert that rang here, also for one first heard after a reload', async () => {
+    const ringing = firing({ notified_at: T0 - 2.5 * MINUTE });
+    const over = firing({ severity: 'high', notified_at: T0 - 5 * MINUTE });
+    const screen = await started(screenHarness({ desktop: true, firing: [ringing, over] }));
+    expect(screen.bells).toEqual([]);
+    await pass(3_000);
+    // It sounds, so a person coming back finds it in the bell; the one that made no sound since is not in it.
+    expect(screen.bells.map((alert) => alert.id)).toEqual([ringing.id]);
+    await pass(3 * MINUTE);
+    expect(screen.sirens()).toBeGreaterThan(2);
+    const announced = firing();
+    screen.announce(announced);
+    screen.change({ ...announced, count: 2 });
+    await pass(3_000);
+    expect(screen.bells.map((alert) => alert.id)).toEqual([ringing.id, announced.id]);
+  });
+});
+
+describe('a test of a channel', () => {
+  const tested = { channel_id: 'builtin.screens', name: 'Nocturne screens' };
+
+  it('says why this screen makes no sound for it, and plays it once it may', async () => {
+    const screen = await started(screenHarness());
+    screen.emit('notify.screen_tested', tested);
+    await pass(3_000);
+    expect(screen.lines()).toMatchObject([
+      { kind: 'test', status: 'Test of Nocturne screens — no device is in trouble', silence: 'No sound yet: this browser plays sound only after you click on the page.', heldBack: true },
+    ]);
+    expect(screen.store.getState().announcement).toMatchObject({ text: 'Test of Nocturne screens, no device is in trouble', assertive: false });
+    expect(screen.frequencies()).toEqual([]);
+    screen.click();
+    await pass(0);
+    expect(screen.sirens()).toBe(1);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
+    await pass(3_000);
+    expect(screen.sirens()).toBe(1);
+
+    screen.setPrefs({ muted_until: 'manual' });
+    screen.emit('notify.screen_tested', tested);
+    await pass(3_000);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', silence: 'Muted on this screen', heldBack: false }]);
+    expect(screen.sirens()).toBe(1);
+    screen.runtime.dismissTest();
+    expect(screen.lines()).toEqual([]);
+  });
+
+  it('of a channel made a moment ago waits for the channel list', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    screen.emit('notify.screen_tested', { channel_id: 'night', name: 'Night shift' });
+    expect(screen.lines()).toEqual([]);
+    expect(screen.refreshes).toBe(1);
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night', { name: 'Night shift' }, { sounds: { critical: 'double', high: 'none', medium: 'none', low: 'none', info: 'none' } })]);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', channelName: 'Night shift' }]);
+    await pass(2_000);
+    expect(screen.frequencies()).toEqual([660, 660]);
+  });
+});
+
+describe('what goes wrong around it', () => {
+  for (const [name, storage] of [
+    ['refuses to keep anything', fullStorage()],
+    ['offers no storage at all', null],
+  ] as const) {
+    it(`in a browser that ${name}, each slot still sounds once and silence here still holds`, async () => {
+      const screen = await started(screenHarness({ desktop: true, storage }));
+      const alert = firing();
+      screen.announce(alert);
+      await pass(50_000);
+      expect(screen.sirens()).toBe(1);
+      expect(screen.status(alert.id)).toBe('Rang here 1 of 10 times · just now');
+      await pass(MINUTE);
+      expect(screen.sirens()).toBe(2);
+      screen.runtime.silence(alert.id);
+      await pass(2 * MINUTE);
+      expect(screen.sirens()).toBe(2);
+      expect(screen.lines()).toMatchObject([{ silenced: true }]);
+    });
+  }
+
+  // Alerts are not raised on the minute. The last two are why each slot is
+  // looked at by its own age: it began a moment before the minute's one tick.
+  for (const second of [17, 58.6, 59.9]) {
+    it(`in a hidden tab whose timers run once a minute, every slot of an alert raised at second ${second} still sounds`, async () => {
+      const screen = await started(screenHarness({ desktop: true }));
+      await pass(second * 1_000);
+      timersOnceAMinute();
+      const alert = firing();
+      screen.announce(alert);
+      await pass(3_000);
+      expect(screen.sirens()).toBe(1);
+      // The minute after the notice's own, and each one after that.
+      await pass(119_900 - 3_000 - second * 1_000);
+      for (let ring = 2; ring <= 10; ring += 1) {
+        expect(screen.sirens()).toBe(ring - 1);
+        await pass(MINUTE);
+        expect(screen.sirens()).toBe(ring);
+      }
+      await pass(5 * MINUTE);
+      expect(screen.sirens()).toBe(10);
+      expect(screen.status(alert.id)).toBe("Sound stopped after the channel's 10 rings; still firing, not acknowledged");
+    });
+  }
+
+  it('in such a tab, a repeat that falls due while a notice gathers its burst joins it: one sound for both', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    timersOnceAMinute();
+    await pass(59_800);
+    screen.announce(firing());
+    await pass(59_700);
+    expect(screen.sirens()).toBe(1);
+    screen.announce(firing());
+    // The first one's slot 1 begins 0.3 s after that notice, and the minute's one tick comes 0.2 s later still.
+    await pass(4_000);
+    expect(screen.sirens()).toBe(2);
+    expect(screen.lines().map((line) => line.status)).toEqual(['Rang here 1 of 10 times · just now', 'Rang here 2 of 10 times · just now']);
+  });
+
+  it('a list of alerts that cannot be read is asked for again until it can', async () => {
+    const alert = firing({ notified_at: T0 - MINUTE });
+    const screen = screenHarness({ desktop: true });
+    screen.setList(null);
+    await started(screen);
+    expect(screen.calls).toHaveLength(1);
+    // What events say in the meantime stands.
+    const event = firing();
+    screen.announce(event);
+    expect(screen.lines().map((line) => line.key)).toEqual([event.id]);
+    await pass(RETRY_MIN_MS);
+    expect(screen.calls).toHaveLength(2);
+    screen.setList([alert, event]);
+    await pass(2 * RETRY_MIN_MS);
+    expect(screen.calls).toHaveLength(3);
+    expect(screen.lines().map((line) => line.key)).toEqual([event.id, alert.id]);
+    // It answered: nothing is asked for any more.
+    await pass(10 * MINUTE);
+    expect(screen.calls).toHaveLength(3);
+  });
+
+  it('after a break in the connection, what was answered meanwhile is gone and what was announced meanwhile is there', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const answered = firing();
+    screen.announce(answered);
+    await pass(3_000);
+    expect(screen.sirens()).toBe(1);
+
+    // While the socket was down: that one was acknowledged, two others went out.
+    const fresh = firing({ severity: 'high', notified_at: T0 + 30_000 });
+    const old = firing({ severity: 'medium', notified_at: T0 - 10 * MINUTE });
+    await pass(57_500);
+    expect(screen.sirens()).toBe(1);
+    screen.setList([fresh, old]);
+    screen.reconnect();
+    await pass(0);
+    expect(screen.lines().map((line) => line.key)).toEqual([fresh.id, old.id]);
+    expect(screen.status(old.id)).toBe(`Announced at ${localTime(T0 - 10 * MINUTE)} while this screen was closed`);
+    await pass(5 * MINUTE);
+    // Slot 1 of the acknowledged one was in the burst when the list came: it did not sound.
+    expect(screen.sirens()).toBe(1);
+    expect(screen.frequencies().filter((frequency) => frequency === 880)).toHaveLength(3);
+
+    // The server says it dropped events: the same.
+    screen.setList([]);
+    screen.emit('events.lagged', { missed: 3 });
+    await pass(0);
+    expect(screen.lines()).toEqual([]);
+  });
+
+  it("a clock minutes ahead until the first event does not use up an alert's slots", async () => {
+    const alert = firing({ notified_at: T0 - 20_000 });
+    const screen = await started(screenHarness({ desktop: true, skewMs: 5 * MINUTE, firing: [alert] }));
+    await pass(2_000);
+    // By its own clock this was slot 5.
+    expect(screen.sirens()).toBe(1);
+    expect(JSON.parse(screen.storage.getItem(HEARD_KEY) ?? '{}')[alert.id]).toMatchObject({ slot: 5 });
+    screen.emit('devices.state', {});
+    await pass(2 * MINUTE);
+    // Slots 1 and 2, at their own moments.
+    expect(screen.sirens()).toBe(3);
+    expect(JSON.parse(screen.storage.getItem(HEARD_KEY) ?? '{}')[alert.id]).toMatchObject({ slot: 2 });
+  });
+
+  it('a tab that does not know engine time yet leaves alone what another tab recorded', async () => {
+    const storage = fakeStorage();
+    const alert = firing({ notified_at: T0 - 5 * MINUTE });
+    storage.setItem(HEARD_KEY, JSON.stringify({ [alert.id]: { slot: 5, rang: 6, at: T0 } }));
+    // This computer's clock is five minutes behind, and no event has said so yet: to this tab it is slot 0.
+    const election = createElection({ desktop: false, locks: undefined, BroadcastChannel: undefined, id: 'b', now: () => Date.now() });
+    await started(screenHarness({ desktop: true, storage, skewMs: -5 * MINUTE, firing: [alert], election }));
+    await pass(3_000);
+    expect(JSON.parse(storage.getItem(HEARD_KEY) ?? '{}')[alert.id]).toEqual({ slot: 5, rang: 6, at: T0 });
+  });
+
+  it('a clock that is set while the screen is open silences no alert: not this screen\'s, not the engine\'s', async () => {
+    const ahead = await started(screenHarness({ desktop: true }));
+    ahead.emit('devices.state', {});
+    await pass(MINUTE);
+    // This computer's clock was five minutes behind; its time server puts it right.
+    ahead.setSkew(5 * MINUTE);
+    ahead.announce(firing({ severity: 'high' }));
+    await pass(2_000);
+    expect(ahead.frequencies()).toEqual([880, 880, 880]);
+
+    const back = await started(screenHarness({ desktop: true }));
+    back.emit('devices.state', {});
+    await pass(MINUTE);
+    // The engine's was five minutes ahead.
+    back.setSkew(5 * MINUTE);
+    vi.setSystemTime(Date.now() - 5 * MINUTE);
+    back.announce(firing({ severity: 'high' }));
+    await pass(2_000);
+    expect(back.frequencies()).toEqual([880, 880, 880]);
+  });
+
+  it('a notice that is the first event of all is judged by the time it brings, whoever else hears it first', async () => {
+    const screen = screenHarness({ desktop: true, skewMs: 5 * MINUTE });
+    // The page behind the strip has been listening for longer.
+    screen.hub.subscribe('alerts.changed', () => {});
+    await started(screen);
+    screen.announce(firing({ severity: 'high' }));
+    await pass(2_000);
+    expect(screen.frequencies()).toEqual([880, 880, 880]);
+  });
+
+  it('a notice on a channel this screen has not read yet is decided once it has', async () => {
+    const notified: string[] = [];
+    const notifier = { firing: (alert: { id: string }) => void notified.push(alert.id), test: () => {} };
+    const screen = screenHarness({ desktop: true, notifier });
+    screen.startWithoutChannels();
+    const early = firing();
+    screen.announce(early);
+    await pass(500);
+    expect(screen.lines()).toEqual([]);
+    expect(screen.bells).toEqual([]);
+    screen.setChannels([screenChannel('builtin.screens')]);
+    expect(screen.lines().map((line) => line.key)).toEqual([early.id]);
+    expect(screen.bells.map((alert) => alert.id)).toEqual([early.id]);
+    expect(notified).toEqual([early.id]);
+
+    // A channel made a moment ago: the list is asked for once, and the notice waits for it.
+    const night = firing({ screens: ['night'] });
+    screen.announce(night);
+    screen.change({ ...night, count: 2 });
+    expect(screen.refreshes).toBe(1);
+    expect(screen.bells).toHaveLength(1);
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night')]);
+    expect(notified).toEqual([early.id, night.id]);
+    expect(screen.bells.map((alert) => alert.id)).toEqual([early.id, night.id]);
+
+    // One deleted since is asked for once and then known to be gone, however often its alert changes.
+    const orphan = firing({ screens: ['deleted', 'builtin.screens'] });
+    screen.announce(orphan);
+    expect(screen.refreshes).toBe(2);
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night')]);
+    for (let count = 2; count < 9; count += 1) screen.change({ ...orphan, count });
+    expect(screen.refreshes).toBe(2);
+    expect(screen.lines().map((line) => line.key)).toContain(orphan.id);
+  });
+
+  it('without Web Audio the strip still names the alert, and says that this browser has no sound', async () => {
+    const screen = await started(screenHarness({ noAudio: true }));
+    const alert = firing();
+    screen.announce(alert);
+    screen.click();
+    await pass(3_000);
+    expect(screen.lines()).toMatchObject([{ key: alert.id, status: 'No sound in this browser', heldBack: false }]);
+    expect(screen.bells).toHaveLength(1);
+  });
+
+  it('a tab nobody clicked says that sound waits for a click only while no other tab plays', async () => {
+    const locks = fakeLocks();
+    const storage = fakeStorage();
+    const tab = (id: string) =>
+      screenHarness({ storage, election: createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() }) });
+    const clicked = await started(tab('clicked'));
+    const untouched = await started(tab('untouched'));
+    clicked.click();
+    await pass(0);
+    const alert = firing();
+    for (const screen of [clicked, untouched]) screen.announce(alert);
+    await pass(100);
+    expect(untouched.lines()).toMatchObject([{ status: 'Ringing', heldBack: false }]);
+    await pass(1_900);
+    expect([clicked.sirens(), untouched.sirens()]).toEqual([1, 0]);
+    // The other tab is closed: now it does wait for a click here.
+    clicked.runtime.dispose();
+    await pass(MINUTE);
+    expect(untouched.lines()).toMatchObject([{ status: 'No sound yet: this browser plays sound only after you click on the page.', heldBack: true }]);
+    untouched.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    await pass(100);
+    expect(untouched.lines()[0]).toMatchObject({ kind: 'test', heldBack: true });
+  });
+
+  it('what one tab played reaches the others through the storage they share', async () => {
+    const storage = fakeStorage();
+    const window = new EventTarget();
+    const silent = { ...createElection({ desktop: true, locks: undefined, BroadcastChannel: undefined, id: 'b', now: () => 0 }), isSpeaker: () => false, speakerExists: async () => true };
+    const other = await started(screenHarness({ storage, window, election: silent }));
+    other.click();
+    const alert = firing();
+    other.announce(alert);
+    await pass(3_000);
+    expect(other.status(alert.id)).toBe('Ringing');
+    storage.setItem(HEARD_KEY, JSON.stringify({ [alert.id]: { slot: 0, rang: 1, at: Date.now() } }));
+    window.dispatchEvent(Object.assign(new Event('storage'), { key: HEARD_KEY }));
+    expect(other.status(alert.id)).toBe('Rang here 1 of 10 times · just now');
+    expect(other.frequencies()).toEqual([]);
+  });
+
+  it('silence here in one tab ends the sound another tab is in the middle of', async () => {
+    const storage = fakeStorage();
+    const window = new EventTarget();
+    const gong = { duration: 12 } as AudioBuffer;
+    const own_sound = { name: 'gong.ogg', bytes: 48_000, duration_ms: 12_000, severities: ['critical' as const] };
+    const playing = await started(screenHarness({ desktop: true, storage, window, channels: SPEAKS, endlessSpeech: true, prefs: { own_sound }, ownSound: async () => gong }));
+    const pressed = await started(screenHarness({ storage }));
+    const alert = firing();
+    const other = firing();
+    for (const screen of [playing, pressed]) for (const each of [alert, other]) screen.announce(each);
+    await pass(4_000);
+    expect(playing.audio.buffers).toMatchObject([{ until: null }]);
+    const press = (id: string) => {
+      pressed.runtime.silence(id);
+      window.dispatchEvent(Object.assign(new Event('storage'), { key: SILENCED_KEY }));
+    };
+    press(alert.id);
+    // It was for two alerts, and one of them still rings.
+    expect(playing.audio.buffers).toMatchObject([{ until: null }]);
+    press(other.id);
+    expect(playing.audio.buffers[0]?.until).not.toBeNull();
+    expect(playing.speech.cancelled).toBe(1);
+  });
+
+  it('five hundred alerts at once are remembered in one write', async () => {
+    const storage = fakeStorage();
+    const many = Array.from({ length: 500 }, () => firing({ notified_at: T0 - 1_000 }));
+    const written = vi.spyOn(storage, 'setItem');
+    const screen = await started(screenHarness({ desktop: true, storage, firing: many }));
+    await pass(3_000);
+    expect(screen.sirens()).toBe(1);
+    expect(screen.store.getState().ringing).toBe(500);
+    expect(Object.keys(JSON.parse(storage.getItem(HEARD_KEY) ?? '{}'))).toHaveLength(500);
+    // Every write wakes every other tab of this browser.
+    expect(written).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * A tab Chromium has hidden for five minutes: a timer set by another timer is
+ * looked at once a minute, any other once a second.
+ */
+function timersOnceAMinute(): void {
+  const set = globalThis.setTimeout;
+  let inTimer = 0;
+  const run = (callback: () => void) => {
+    inTimer += 1;
+    try {
+      callback();
+    } finally {
+      inTimer -= 1;
+    }
+  };
+  const until = (ms: number, every: number) => Math.ceil((Date.now() + ms) / every) * every - Date.now();
+  const stopped = new Set<object>();
+  vi.stubGlobal('setTimeout', (callback: () => void, ms = 0) => set(() => run(callback), until(ms, inTimer > 0 ? MINUTE : 1_000)));
+  vi.stubGlobal('setInterval', (callback: () => void, ms: number) => {
+    const handle = {};
+    const arm = () =>
+      set(
+        () => {
+          if (stopped.has(handle)) return;
+          arm();
+          run(callback);
+        },
+        until(ms, MINUTE),
+      );
+    arm();
+    return handle;
+  });
+  vi.stubGlobal('clearInterval', (handle: object | undefined) => void (handle && stopped.add(handle)));
+}
