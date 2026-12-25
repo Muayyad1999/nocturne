@@ -65,6 +65,8 @@ export const RESOLVED_LINE_MS = 10_000;
 export const TEST_LINE_MS = 10_000;
 /** How long a notice or a test of a channel this screen has not read yet waits for the channel list. */
 const PENDING_MS = 10_000;
+/** How long the strip must have named an alert before a sound for it may start at once, without a burst's two seconds. */
+const NAMED_MS = 500;
 const TICK_MS = 1_000;
 /** When `alerts.list` fails: how soon it is asked again, doubling up to the longest wait. */
 export const RETRY_MIN_MS = 2_000;
@@ -280,8 +282,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   let test: { channel: ScreenChannel; until: number; owed: boolean } | null = null;
   /** Alerts held back by the rate limit, by when, for the strip's count. */
   let dropped: { at: number; count: number }[] = [];
-  /** Lines already announced, so each new one is announced once. */
-  let announced = new Set<string>();
+  /**
+   * Since when each line is on the strip, on this screen's clock: each new one
+   * is announced once, and no sound starts before its alert has been named.
+   */
+  let shownSince = new Map<string, number>();
   let announcementId = 0;
 
   /** Bumped by every `alerts.list` read; events that arrive during one are kept over its answer. */
@@ -357,6 +362,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     player.answered(alertId);
   };
 
+  const named = (key: string, local: number) => local - (shownSince.get(key) ?? local) >= NAMED_MS;
+
   const ring = (alert: Alert): void => {
     if (inBell.has(alert.id)) return;
     inBell.add(alert.id);
@@ -418,7 +425,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const heard = readHeard(memory);
     const marks = readSilenced(memory);
     const previous = store.getState();
-    const onStrip = new Set(previous.lines.map((line) => line.key));
     const settled: HeardMap = {};
     const passed: DoneSlot[] = [];
     const late: BurstItem[] = [];
@@ -447,7 +453,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       // timers run once a minute, and a burst's timer would run in the next
       // minute, when the slot is over.
       const moment = slotMoment(alert, channel.screen, slot);
-      if (!flushing && onStrip.has(alert.id) && moment !== null && now - moment >= BURST_MS) late.push(item);
+      if (!flushing && named(alert.id, local) && moment !== null && now - moment >= BURST_MS) late.push(item);
       else burst.add(item);
     };
 
@@ -512,8 +518,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const lines = [...(test ? [testLine(test)] : []), ...ringing.sort(byWorstThenNewest), ...over];
     watch ||= lines.length > 0 || dropped.length > 0;
 
-    const fresh = lines.filter((line) => !announced.has(line.key));
-    announced = new Set(lines.map((line) => line.key));
+    const fresh = lines.filter((line) => !shownSince.has(line.key));
+    shownSince = new Map(lines.map((line) => [line.key, shownSince.get(line.key) ?? local]));
     const announcement =
       fresh.length > 0
         ? {
@@ -603,6 +609,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const flushHeldBack = (): void => {
     if (!canPlay() || (heldBack.size === 0 && !test?.owed)) return;
     const now = clock.now();
+    const local = apis.localNow();
+    // The strip has said for a while that sound waits, and somebody clicked:
+    // it comes at once. Sound that began to run by itself, a moment after the
+    // page did, may find a strip nobody has seen yet, and waits like any other.
+    let atOnce = true;
     const heard = readHeard(memory);
     const marks = readSilenced(memory);
     const items: BurstItem[] = [];
@@ -613,13 +624,17 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       // Another tab of this browser played it meanwhile.
       if ((heard[id]?.slot ?? -1) >= slot) continue;
       items.push(slotItem(alert, channel, slot, !heard[id]?.rang, true));
+      atOnce &&= named(id, local);
     }
     heldBack.clear();
     if (test?.owed) {
       test.owed = false;
       items.push(testItem(test.channel));
+      atOnce &&= named(`test:${test.channel.id}`, local);
     }
-    if (items.length > 0) flush(items);
+    if (items.length === 0) return;
+    if (atOnce) flush(items);
+    else for (const item of items) burst.add(item);
   };
 
   /** Shows a system notification from the tab that plays — or, while no tab can play, from each (one per alert by its tag). */
@@ -722,7 +737,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       // A test is a person's deliberate act, so a channel's quiet hours do
       // not hold it back; this screen's mute does.
       if (canPlay() && screenSilent() === null) burst.add(testItem(channel));
-      else if (mine.owed) {
+      else if (mine.owed && !apis.election.isSpeaker()) {
         // Another tab of this browser may be the one that plays: then no
         // click here is waited for.
         void apis.election.speakerExists().then((exists) => {
