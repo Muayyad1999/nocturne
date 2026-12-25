@@ -377,7 +377,9 @@ test('old versions go once they have been named, and a pinned one stays', async 
   await expect(page.getByRole('button', { name: 'Pin', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Actions for these versions' }).click();
   await page.getByRole('menuitem', { name: 'Delete old versions…' }).click();
-  await dialog.getByRole('radio', { name: /^Every version, the newest included/ }).check();
+  // By its words: the drawn dot lies over the control itself.
+  await dialog.getByText('Every version, the newest included').click();
+  await expect(dialog.getByRole('radio', { name: /^Every version, the newest included/ })).toBeChecked();
   await dialog.getByRole('checkbox', { name: 'The startup configuration’s too' }).check();
   await expect(dialog.getByTestId('deletion-plan')).toContainText(
     'versions 2 and 4 of the running configuration',
