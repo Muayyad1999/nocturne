@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import type { ScreenSound } from '@/api/types/monitor';
 import {
   envelope,
   MAX_LENGTH_S,
@@ -78,6 +79,22 @@ describe('sounds', () => {
     expect(scoreFor('chime', 'resolved')).toBe(RESOLVED_CHIME);
     expect(scoreFor('siren', 'resolved')).toBe(SCORES.siren);
     expect(scoreFor('none')).toEqual([]);
+    expect(scoreFor('foghorn' as ScreenSound)).toEqual([]);
+  });
+
+  it('a struck note fades, and its last ramp starts from where the fade has got to', () => {
+    const [struck] = SCORES.chime;
+    // 0.4 falling by a factor of e every 0.2 s, from 8 ms to 570 ms.
+    const reached = 0.4 * Math.exp(-0.562 / 0.2);
+    expect(envelope(struck as Note)).toEqual([
+      { kind: 'set', at: 0, value: 0 },
+      { kind: 'linear', at: 0.008, value: 0.4 },
+      { kind: 'target', at: 0.008, value: 0, timeConstant: 0.2 },
+      { kind: 'set', at: 0.57, value: expect.closeTo(reached, 9) },
+      { kind: 'linear', at: 0.6, value: 0 },
+    ]);
+    const [beep] = SCORES.alarm;
+    expect(envelope(beep as Note).map((step) => step.kind)).toEqual(['set', 'linear', 'set', 'linear']);
   });
 });
 
