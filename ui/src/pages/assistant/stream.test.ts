@@ -555,6 +555,19 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.blocks).toEqual([{ type: 'missed' }, { type: 'text', text: 'at all.' }]);
   });
 
+  it('takes from a read where the turn it is about began, and not where the next one did', () => {
+    // Back after a while, the window hears a turn from its first event on,
+    // and the answer to its read is still about the turn before that one.
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.detach();
+    stream.receive(event(8, { type: 'text', delta: 'Yes.' }, 'turn2'));
+    stream.attach(view([stored(TURN, 'user', 'up?')], 5, TURN, { storedAt: 0 }));
+    expect(stream.snapshot().live?.turn_id).toBe('turn2');
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'Yes.' }]);
+    expect(stream.snapshot().live?.partial).toBe(false);
+  });
+
   it('believes no number from before it stopped listening, for the engine may have been started again', () => {
     const stream = new ChatStream();
     stream.attach(view([], 20));

@@ -345,11 +345,12 @@ export class ChatStream {
     const pending = view.chat.pending_turn;
     const running = pending && !this.isOver(pending) ? pending : null;
 
-    // Where the running turn began: after the number the chat was stored
-    // with, which is the last one of a turn that ended. With no turn running,
-    // everything up to now is behind the next one.
-    this.after = later(this.after, running ? view.chat.seq : view.seq);
-    if (this.turn && this.turn.id === running) this.turn.after = later(this.turn.after, view.chat.seq);
+    // Where the running turn began: right after the number the chat was stored
+    // with, which is the last one of the turn before. (Of a turn that has only
+    // been heard of, this read says nothing: there may be others in between.)
+    // With none running, everything up to now is behind the next one.
+    this.after = running ? view.chat.seq : view.seq;
+    if (this.turn?.id === running) this.turn.after = later(this.turn.after, view.chat.seq);
     // Only a read that follows a time of not listening can find a turn whose
     // beginning nobody here was told of.
     if (!this.attached) this.joined = running;
