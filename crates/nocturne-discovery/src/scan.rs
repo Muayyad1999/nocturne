@@ -437,38 +437,16 @@ async fn read_neighbours(
     // went unanswered; only their names are left to ask, of the resolver. As
     // many at a time as the sweep probed: a resolver that does not know an
     // address may say so only by letting the time run out.
-    let silent: Vec<(IpAddr, &Neighbour)> = addresses
+    let silent: Vec<(IpAddr, String)> = addresses
         .iter()
         .filter_map(|address| {
             let text = address.to_string();
             let neighbour = neighbours.get(&text)?;
-            (!answered.contains(&text)).then_some((*address, neighbour))
+            (!answered.contains(&text)).then(|| (*address, neighbour.interface.clone()))
         })
         .collect();
     let mut named = futures::stream::iter(silent)
-        .map(|(address, neighbour)| {
-            let neighbours = &neighbours;
-            async move {
-                let mut found = Found {
-                    address: address.to_string(),
-                    alive: true,
-                    via: "arp".into(),
-                    found_at: util::now_ms(),
-                    ..Found::default()
-                };
-                found.say(
-                    "alive",
-                    "arp",
-                    format!(
-                        "answered neighbour discovery on {} although it ignored every probe",
-                        neighbour.interface
-                    ),
-                );
-                identify::attach_mac(&mut found, neighbours);
-                identify::resolve_name(context, address, &mut found).await;
-                found
-            }
-        })
+        .map(|(address, interface)| silent_host(context, &neighbours, address, interface))
         .buffered(concurrency.max(1));
     while let Some(mut found) = ctx.race(async { Ok(named.next().await) }).await? {
         let (known, ignored) = (sweep.known, sweep.ignored);
@@ -484,6 +462,30 @@ async fn read_neighbours(
         report(ctx, sweep.scan_id, sweep.streamed, found);
     }
     Ok(())
+}
+
+/// A host that only the neighbour table on `interface` knows, and its name.
+async fn silent_host(
+    context: &Context,
+    neighbours: &HashMap<String, Neighbour>,
+    address: IpAddr,
+    interface: String,
+) -> Found {
+    let mut found = Found {
+        address: address.to_string(),
+        alive: true,
+        via: "arp".into(),
+        found_at: util::now_ms(),
+        ..Found::default()
+    };
+    found.say(
+        "alive",
+        "arp",
+        format!("answered neighbour discovery on {interface} although it ignored every probe"),
+    );
+    identify::attach_mac(&mut found, neighbours);
+    identify::resolve_name(context, address, &mut found).await;
+    found
 }
 
 /// The last steps every find goes through, whether it came from a sweep, the
@@ -546,7 +548,7 @@ async fn consoles_or_none(app: &App) -> Consoles {
 pub async fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
     let known = Known::load(app, &consoles_or_none(app).await)?;
     let ignored = db::ignored_set(app)?;
-    for host in hosts {
+    for host in hosts.iter_mut() {
         next_hop(host);
         inside_a_lab(&known, host);
         host.device_id = None;
