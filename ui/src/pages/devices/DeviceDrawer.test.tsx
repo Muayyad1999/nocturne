@@ -249,6 +249,10 @@ describe('a device that is only monitored', () => {
     expect(document.body.textContent).toContain('connects to it as soon as it is saved');
     await type('Connection', 'none');
     expect(document.body.textContent).toContain('never logs in to it');
+    // Nobody is promised a watch that nothing is switched on for.
+    await flip('Reachability by ping');
+    expect(document.body.textContent).toContain('nothing will be known about it');
+    expect(document.body.textContent).not.toContain('starts watching it');
     await flip('Monitor this device');
     expect(document.body.textContent).toContain('reads it only when you ask');
   });

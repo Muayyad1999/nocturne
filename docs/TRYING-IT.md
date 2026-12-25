@@ -166,10 +166,11 @@ Nocturne again is the way back.
 
 ## Pointing it at something real
 
-**Devices → Add device.** It needs an address and, when it has a command line,
-a credential; the credential is encrypted at rest and never appears in a log,
-an event, a job output or anything a model is shown. **Check it works**, at the
-end of the form, tries at once what you typed.
+**Devices → Add device.** It needs an address, and a credential when Nocturne
+is to log in; something you only want to see up or down (a camera, a small
+switch without a login) needs none. The credential is encrypted at rest and
+never appears in a log, an event, a job output or anything a model is shown.
+**Check it works**, at the end of the form, tries at once what you typed.
 
 **A switch with a web page and no command line**, as many small PoE switches
 are, is added with the connection *Monitor only*. Switch on **Interface counters

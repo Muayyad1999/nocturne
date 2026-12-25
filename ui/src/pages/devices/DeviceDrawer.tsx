@@ -371,7 +371,7 @@ function OpenDrawer({
       size="lg"
       className={styles.drawer}
       title={stored ? `Edit ${stored.name}` : 'Add device'}
-      description={editing ? 'Changes take effect on the next connection.' : whatFollows(form)}
+      description={editing ? whenItCounts(form) : whatFollows(form)}
       footer={
         <>
           <Button onClick={onClose} disabled={saving}>
@@ -687,13 +687,23 @@ function OpenDrawer({
 }
 
 /** What happens to a device once it is added, for somebody who is about to do it. */
-function whatFollows({ transport, monitor_enabled }: DeviceForm): string {
-  if (!monitor_enabled) {
+function whatFollows(form: DeviceForm): string {
+  if (!form.monitor_enabled) {
     return 'It is not monitored: Nocturne reads it only when you ask, or a schedule of yours does.';
   }
-  return transport === 'none'
+  if (form.transport !== 'none') {
+    return 'Nocturne connects to it as soon as it is saved, and nothing is changed on it.';
+  }
+  return form.monitor_icmp || form.monitor_snmp
     ? 'Nocturne starts watching it as soon as it is saved, and never logs in to it.'
-    : 'Nocturne connects to it as soon as it is saved, and nothing is changed on it.';
+    : 'Neither the ping nor SNMP is switched on, so nothing will be known about it.';
+}
+
+/** From when on what is changed about a device counts. */
+function whenItCounts({ transport }: DeviceForm): string {
+  return transport === 'none'
+    ? 'Changes take effect the next time it is asked.'
+    : 'Changes take effect on the next connection.';
 }
 
 /** What the button of a test does, and whether it saves first. */
