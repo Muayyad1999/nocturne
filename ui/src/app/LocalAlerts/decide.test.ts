@@ -134,6 +134,9 @@ describe('deciding', () => {
     expect(decideTest({ channel_id: 'wall', name: 'NOC wall' }, context())?.id).toBe('wall');
     expect(decideTest({ channel_id: 'wall', name: 'NOC wall' }, context({ listen: ['night'] }))).toBeNull();
     expect(testSound(screenChannel('x').screen!)).toBe('siren');
+    // The loudest it has, which need not be the worst severity's; one it does not name has none.
+    expect(testSound({ ...DEFAULT_SCREEN, sounds: { critical: 'none', medium: 'double', low: 'chime' } as ScreenSettings['sounds'] })).toBe('double');
+    expect(testSound({ ...DEFAULT_SCREEN, sounds: { critical: 'none', high: 'none', medium: 'none', low: 'none', info: 'none' } })).toBe('none');
 
     const screen = screenHarness({ desktop: true, channels: [screenChannel('wall', { name: 'NOC wall', enabled: false })] });
     screen.start();

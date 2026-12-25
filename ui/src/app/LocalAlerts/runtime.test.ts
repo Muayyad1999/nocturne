@@ -903,11 +903,57 @@ describe('what goes wrong around it', () => {
     expect(screen.sirens()).toBe(1);
     expect(screen.frequencies().filter((frequency) => frequency === 880)).toHaveLength(3);
 
+    // One that sounds just then and still rings is not cut for it.
+    const loud = firing();
+    screen.announce(loud);
+    await pass(2_100);
+    expect(screen.sirens()).toBe(2);
+    const ends = screen.audio.notes.map((note) => note.until);
+    screen.setList([loud]);
+    screen.reconnect();
+    await pass(0);
+    expect(screen.audio.notes.map((note) => note.until)).toEqual(ends);
+
     // The server says it dropped events: the same.
     screen.setList([]);
     screen.emit('events.lagged', { missed: 3 });
     await pass(0);
     expect(screen.lines()).toEqual([]);
+  });
+
+  it('what is remembered of alerts that ended while no screen was open goes when one opens', async () => {
+    const storage = fakeStorage();
+    const alert = firing();
+    const heard = { slot: 0, rang: 1, at: T0 };
+    storage.setItem(HEARD_KEY, JSON.stringify({ [alert.id]: heard, ended: heard }));
+    storage.setItem(SILENCED_KEY, JSON.stringify({ [alert.id]: 'silenced', ended: 'dismissed' }));
+    await started(screenHarness({ desktop: true, storage, firing: [alert] }));
+    expect(JSON.parse(storage.getItem(HEARD_KEY) ?? '{}')).toEqual({ [alert.id]: heard });
+    expect(JSON.parse(storage.getItem(SILENCED_KEY) ?? '{}')).toEqual({ [alert.id]: 'silenced' });
+  });
+
+  it("a person's own sound is read as soon as sound runs, and again when another is chosen: before an alert needs it", async () => {
+    const own_sound = { name: 'gong.ogg', bytes: 48_000, duration_ms: 900, severities: ['critical' as const] };
+    const ownSound = vi.fn(async () => null as AudioBuffer | null);
+    const screen = await started(screenHarness({ ownSound }));
+    screen.click();
+    await pass(0);
+    screen.setPrefs({ volume: 40 });
+    expect(ownSound).not.toHaveBeenCalled();
+    screen.setPrefs({ own_sound });
+    expect(ownSound).toHaveBeenCalledTimes(1);
+    screen.setPrefs({ volume: 50 });
+    expect(ownSound).toHaveBeenCalledTimes(1);
+
+    // Chosen the day before: nothing to read it with until somebody has clicked.
+    const next = await started(screenHarness({ ownSound, prefs: { own_sound } }));
+    next.setPrefs({ own_sound: { ...own_sound, name: 'bell.ogg' } });
+    expect(ownSound).toHaveBeenCalledTimes(1);
+    // One that cannot be read is no reason for anything else to stop.
+    ownSound.mockRejectedValueOnce(new Error('blocked'));
+    next.click();
+    await pass(0);
+    expect(ownSound).toHaveBeenCalledTimes(2);
   });
 
   it("a clock minutes ahead until the first event does not use up an alert's slots", async () => {
