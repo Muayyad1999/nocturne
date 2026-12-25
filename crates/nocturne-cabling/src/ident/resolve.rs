@@ -5,9 +5,7 @@
 
 use crate::range;
 
-use super::{
-    By, Folded, Known, Names, PortMiss, PortName, Ref, RefKind, Side, find_port, fold,
-};
+use super::{By, Folded, Known, Names, PortMiss, PortName, Ref, RefKind, Side, find_port, fold};
 use crate::model::GearState;
 
 /// What a text may lead to, and from where it was asked.
@@ -60,8 +58,17 @@ pub enum Miss {
     /// Several are, and none more than the others.
     Several { what: String, among: Vec<Known> },
     /// The thing is there and has no such port; `has` says which it has.
-    NoPort { gear: Ref, what: String, has: String },
-    SeveralPorts { gear: Ref, what: String, side: Side, among: Vec<PortName> },
+    NoPort {
+        gear: Ref,
+        what: String,
+        has: String,
+    },
+    SeveralPorts {
+        gear: Ref,
+        what: String,
+        side: Side,
+        among: Vec<PortName>,
+    },
     /// The text itself: a range of a million, no text at all.
     Not(String),
 }
@@ -251,7 +258,11 @@ fn one_thing(names: &dyn Names, text: &str, wanted: Wanted<'_>) -> Result<PortsO
     }
     // Then the longest beginning that is a thing, and a port after it.
     let mut unknown: Option<Miss> = None;
-    for (at, gap) in rest.char_indices().rev().filter(|(_, ch)| ch.is_whitespace() || *ch == ':') {
+    for (at, gap) in rest
+        .char_indices()
+        .rev()
+        .filter(|(_, ch)| ch.is_whitespace() || *ch == ':')
+    {
         let (thing, port) = (rest[..at].trim_end(), rest[at + gap.len_utf8()..].trim());
         if thing.is_empty() || port.is_empty() {
             continue;
@@ -294,7 +305,11 @@ fn one_thing(names: &dyn Names, text: &str, wanted: Wanted<'_>) -> Result<PortsO
 
 /// `panel a 12 rear`, `rear`: which side was said, and the rest.
 fn take_side(text: &str) -> (&str, Option<Side>) {
-    for (word, side) in [("rear", Side::Rear), ("back", Side::Rear), ("front", Side::Front)] {
+    for (word, side) in [
+        ("rear", Side::Rear),
+        ("back", Side::Rear),
+        ("front", Side::Front),
+    ] {
         let Some(cut) = text.len().checked_sub(word.len()) else {
             continue;
         };
@@ -370,13 +385,18 @@ fn called(names: &dyn Names, key: &Folded, wanted: Wanted<'_>) -> Vec<Known> {
         None if sides.iter().any(Option::is_none) => Box::new(|side| side.is_none()),
         None => Box::new(|_| true),
     };
-    let mut kept = sides.iter().map(|side| keep(side)).collect::<Vec<_>>().into_iter();
+    let mut kept = sides.iter().map(keep).collect::<Vec<_>>().into_iter();
     all.retain(|_| kept.next().unwrap_or(false));
     all
 }
 
 /// The one that is meant, by rank; and only then by nearness.
-fn choose(names: &dyn Names, text: &str, mut known: Vec<Known>, wanted: Wanted<'_>) -> Result<Found, Miss> {
+fn choose(
+    names: &dyn Names,
+    text: &str,
+    mut known: Vec<Known>,
+    wanted: Wanted<'_>,
+) -> Result<Found, Miss> {
     let spelled = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let typed = spelled(text);
     let rank = |known: &Known| {
@@ -387,7 +407,11 @@ fn choose(names: &dyn Names, text: &str, mut known: Vec<Known>, wanted: Wanted<'
             known.closed,
         )
     };
-    known.sort_by(|one, other| rank(one).cmp(&rank(other)).then_with(|| one.of.cmp(&other.of)));
+    known.sort_by(|one, other| {
+        rank(one)
+            .cmp(&rank(other))
+            .then_with(|| one.of.cmp(&other.of))
+    });
 
     // Whoever stands in closet 2 and types `panel a` means the one there,
     // however it is spelled, as long as it is still there.
@@ -456,7 +480,11 @@ pub fn split_path(text: &str) -> Vec<&str> {
         let words = tight
             .iter()
             .all(|part| part.contains(|ch: char| ch.is_alphabetic()));
-        if tight.len() > 1 && words { tight } else { vec![text] }
+        if tight.len() > 1 && words {
+            tight
+        } else {
+            vec![text]
+        }
     } else {
         spaced
     };
@@ -511,9 +539,15 @@ fn walk(names: &dyn Names, parts: &[&str], wanted: Wanted<'_>) -> Result<PlacePa
                     }
                 })
             };
-            let direct: Vec<Known> = next.iter().filter(|known| under(known, true)).cloned().collect();
+            let direct: Vec<Known> = next
+                .iter()
+                .filter(|known| under(known, true))
+                .cloned()
+                .collect();
             next = if direct.is_empty() {
-                next.into_iter().filter(|known| under(known, false)).collect()
+                next.into_iter()
+                    .filter(|known| under(known, false))
+                    .collect()
             } else {
                 direct
             };
@@ -534,7 +568,10 @@ fn walk(names: &dyn Names, parts: &[&str], wanted: Wanted<'_>) -> Result<PlacePa
                 .collect();
             return Ok(PlacePath {
                 found,
-                missing: parts[depth..].iter().map(|part| (*part).to_owned()).collect(),
+                missing: parts[depth..]
+                    .iter()
+                    .map(|part| (*part).to_owned())
+                    .collect(),
                 near,
             });
         }
@@ -588,7 +625,9 @@ mod tests {
                 among.sort();
                 format!("one of {}", among.join(" "))
             }
-            Err(Miss::NoPort { gear, what, has }) => format!("{} has no {what}: {has}", names.name(&gear)),
+            Err(Miss::NoPort { gear, what, has }) => {
+                format!("{} has no {what}: {has}", names.name(&gear))
+            }
             Err(other) => format!("{other:?}"),
         }
     }
@@ -618,11 +657,25 @@ mod tests {
         assert_eq!(ends(&names, "swb2 7"), "port:swb2|f|7");
         assert_eq!(ends(&names, "SW-B2 port 7"), "port:swb2|f|7");
         assert_eq!(ends(&names, "SW-B2:7"), "port:swb2|f|7");
-        assert_eq!(ends(&names, "SW-B2 1-3"), "port:swb2|f|1 port:swb2|f|2 port:swb2|f|3");
+        assert_eq!(
+            ends(&names, "SW-B2 1-3"),
+            "port:swb2|f|1 port:swb2|f|2 port:swb2|f|3"
+        );
         assert_eq!(ends(&names, "port:swb2|r|7"), "port:swb2|r|7");
-        assert_eq!(ends(&names, "ATTIC-B"), "gear:attic", "a thing without a port");
-        assert_eq!(ends(&names, "SW-B2 49"), "SW-B2 has no 49: 1 to 48, 48 of them");
-        assert_eq!(ends(&names, "SW-COER 7"), "no SW-COER; ", "the name is asked about, not the port");
+        assert_eq!(
+            ends(&names, "ATTIC-B"),
+            "gear:attic",
+            "a thing without a port"
+        );
+        assert_eq!(
+            ends(&names, "SW-B2 49"),
+            "SW-B2 has no 49: 1 to 48, 48 of them"
+        );
+        assert_eq!(
+            ends(&names, "SW-COER 7"),
+            "no SW-COER; ",
+            "the name is asked about, not the port"
+        );
         assert_eq!(ends(&names, "SW-BB2 7"), "no SW-BB2; SW-B2");
     }
 
@@ -630,14 +683,21 @@ mod tests {
     fn two_of_one_name_are_a_question_unless_one_stands_beside_one_of_them() {
         let names = campus();
         assert_eq!(said(&names, "panel a"), "one of gear:pa-b gear:pa-c");
-        assert_eq!(ends(&names, "panel a 12 rear"), "one of gear:pa-b gear:pa-c");
+        assert_eq!(
+            ends(&names, "panel a 12 rear"),
+            "one of gear:pa-b gear:pa-c"
+        );
         let closet = Ref::place("c1");
         let here = Wanted::of(GEAR).near(Some(&closet));
         let found = find(&names, "panel a", here).unwrap();
         assert_eq!(found.of, Ref::gear("pa-c"));
         assert_eq!(found.others.len(), 1, "the other is mentioned in passing");
         assert_eq!(
-            find_ports(&names, "panel a 12 rear", here).unwrap()[0].refs().next().unwrap().as_str(),
+            find_ports(&names, "panel a 12 rear", here).unwrap()[0]
+                .refs()
+                .next()
+                .unwrap()
+                .as_str(),
             "port:pa-c|r|12"
         );
         // Named with its place, it is one.
@@ -674,10 +734,17 @@ mod tests {
         names.box_of("labsw", "SW-B2", "8", Some("lab"));
         names.box_of("only", "SW-LAB", "8", Some("lab"));
         assert_eq!(said(&names, "SW-B2"), "gear:swb2");
-        assert_eq!(said(&names, "SW-LAB"), "gear:only", "nothing real is called that");
+        assert_eq!(
+            said(&names, "SW-LAB"),
+            "gear:only",
+            "nothing real is called that"
+        );
         let demo = Wanted::of(GEAR).in_lab(Some("demo"));
         assert_eq!(show(&names, find(&names, "SW-B2", demo)), "gear:labsw");
-        assert!(matches!(find(&names, "ATTIC-B", demo), Err(Miss::Nothing { .. })));
+        assert!(matches!(
+            find(&names, "ATTIC-B", demo),
+            Err(Miss::Nothing { .. })
+        ));
     }
 
     #[test]
@@ -686,22 +753,51 @@ mod tests {
         let path = |text: &str| match find_path(&names, text, Wanted::of(PLACE)) {
             Ok(path) => format!(
                 "{} + {}{}",
-                path.found.map(|found| found.of.to_string()).unwrap_or_default(),
+                path.found
+                    .map(|found| found.of.to_string())
+                    .unwrap_or_default(),
                 path.missing.join(" | "),
-                path.near.iter().map(|known| format!(" ({}?)", known.text)).collect::<String>()
+                path.near
+                    .iter()
+                    .map(|known| format!(" ({}?)", known.text))
+                    .collect::<String>()
             ),
             Err(miss) => show(&names, Err(miss)),
         };
-        assert_eq!(path("HQ / Building B / Floor 2 / Closet 2A"), "place:b2a + ");
-        assert_eq!(path("Building B/Closet 2A"), "place:b2a + ", "a level may be left out");
+        assert_eq!(
+            path("HQ / Building B / Floor 2 / Closet 2A"),
+            "place:b2a + "
+        );
+        assert_eq!(
+            path("Building B/Closet 2A"),
+            "place:b2a + ",
+            "a level may be left out"
+        );
         assert_eq!(path("building b > floor 2"), "place:b2 + ");
-        assert_eq!(path("Building B / Floor 3 / Closet 3A"), "place:b + Floor 3 | Closet 3A");
-        assert_eq!(path("Building D"), " + Building D", "one letter alone is another building, not a slip");
-        assert_eq!(path("HQ / Buidling B"), "place:hq + Buidling B (Building B?)");
-        assert_eq!(path("Building C / Floor 2"), "place:c + Floor 2", "that of building B is not meant");
+        assert_eq!(
+            path("Building B / Floor 3 / Closet 3A"),
+            "place:b + Floor 3 | Closet 3A"
+        );
+        assert_eq!(
+            path("Building D"),
+            " + Building D",
+            "one letter alone is another building, not a slip"
+        );
+        assert_eq!(
+            path("HQ / Buidling B"),
+            "place:hq + Buidling B (Building B?)"
+        );
+        assert_eq!(
+            path("Building C / Floor 2"),
+            "place:c + Floor 2",
+            "that of building B is not meant"
+        );
         assert_eq!(split_path("Room 1/2"), ["Room 1/2"]);
         assert_eq!(split_path("Room 1/2 / Rack 3"), ["Room 1/2", "Rack 3"]);
-        assert_eq!(show(&names, find(&names, "HQ / Building B", Wanted::of(PLACE))), "place:b");
+        assert_eq!(
+            show(&names, find(&names, "HQ / Building B", Wanted::of(PLACE))),
+            "place:b"
+        );
     }
 
     #[test]
@@ -709,7 +805,10 @@ mod tests {
         let mut names = campus();
         names.box_of("pb", "Panel B", "24", Some("b2a"));
         names.box_of("pc", "Panel C", "24", Some("b2a"));
-        assert_eq!(ends(&names, "Panel [B-C] 1-2"), "port:pb|f|1 port:pb|f|2 port:pc|f|1 port:pc|f|2");
+        assert_eq!(
+            ends(&names, "Panel [B-C] 1-2"),
+            "port:pb|f|1 port:pb|f|2 port:pc|f|1 port:pc|f|2"
+        );
         assert_eq!(ends(&names, "Panel B [1-2]"), "port:pb|f|1 port:pb|f|2");
         let miss = find_ports(&names, "Panel B [1-1000][1-1000]", Wanted::of(GEAR)).unwrap_err();
         assert!(matches!(miss, Miss::Not(why) if why.contains("1000000")));

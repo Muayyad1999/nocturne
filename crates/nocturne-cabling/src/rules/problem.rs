@@ -69,8 +69,9 @@ codes! {
     TooDeep Stop;
     /// Things or places are in it.
     HasContents Stop;
-    /// Both places have a door code, and one must go.
-    DoorCode Stop;
+    /// Both places have a secret of that name, a door code for instance, and
+    /// one of the two must go.
+    Secrets Stop;
     /// A lab's thing in a real place, or the reverse.
     LabInReal Stop;
     // --- Codes and numbers

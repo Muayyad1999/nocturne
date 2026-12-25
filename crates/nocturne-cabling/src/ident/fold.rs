@@ -47,10 +47,14 @@ pub fn same_name(one: &str, other: &str) -> bool {
 }
 
 /// The text two siblings are compared by, see [`same_name`].
-pub(super) fn door_name(text: &str) -> String {
+pub fn door_name(text: &str) -> String {
     let normal = icu_normalizer::ComposingNormalizerBorrowed::new_nfkc();
     let mut out = String::with_capacity(text.len());
-    for ch in normal.normalize(text).chars().filter(|ch| !is_invisible(*ch)) {
+    for ch in normal
+        .normalize(text)
+        .chars()
+        .filter(|ch| !is_invisible(*ch))
+    {
         if ch.is_whitespace() || ch.is_control() {
             if !out.is_empty() && !out.ends_with(' ') {
                 out.push(' ');
@@ -108,7 +112,10 @@ fn folded(text: &str, two: bool) -> String {
 fn is_separator(ch: char) -> bool {
     ch.is_whitespace()
         || ch.is_control()
-        || matches!(ch, '-' | '_' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{30FB}' | '·')
+        || matches!(
+            ch,
+            '-' | '_' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{30FB}' | '·'
+        )
 }
 
 /// Characters nobody sees: a soft hyphen, a zero-width space, the marks that
@@ -179,7 +186,9 @@ mod tests {
 
     fn found(typed: &str, name: &str) -> bool {
         let (typed, name) = (fold(typed), fold(name));
-        typed.keys().any(|key| name.keys().any(|other| other == key))
+        typed
+            .keys()
+            .any(|key| name.keys().any(|other| other == key))
     }
 
     #[test]
@@ -205,7 +214,12 @@ mod tests {
             ("μονάδα", "ΜΟΝΆΔΑ"),
             ("building b", "Building\u{200B} B\u{202E}"),
         ] {
-            assert!(found(typed, name), "{typed} finds {name}: {:?} {:?}", fold(typed), fold(name));
+            assert!(
+                found(typed, name),
+                "{typed} finds {name}: {:?} {:?}",
+                fold(typed),
+                fold(name)
+            );
         }
     }
 

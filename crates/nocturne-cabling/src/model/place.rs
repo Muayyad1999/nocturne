@@ -158,8 +158,6 @@ pub struct Access {
     pub breaker: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<String>,
-    /// There is a door code, in the vault. The record never holds it.
-    pub has_code: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reviewed_on: Option<i64>,
 }

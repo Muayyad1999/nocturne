@@ -17,10 +17,16 @@ impl fmt::Display for TooMany {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             TooMany::Count(Some(count)) => {
-                write!(formatter, "that would be {count}; {MOST} is the most at once")
+                write!(
+                    formatter,
+                    "that would be {count}; {MOST} is the most at once"
+                )
             }
             TooMany::Count(None) => {
-                write!(formatter, "that would be more than anybody can count; {MOST} is the most at once")
+                write!(
+                    formatter,
+                    "that would be more than anybody can count; {MOST} is the most at once"
+                )
             }
             TooMany::Not(why) => formatter.write_str(why),
         }
@@ -43,7 +49,9 @@ struct Run {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     /// How many digits at least: `01-12` keeps its zeros.
-    Number { width: usize },
+    Number {
+        width: usize,
+    },
     Letter,
 }
 
@@ -56,7 +64,11 @@ impl Run {
             Some(rest) => {
                 // The first of the wanted sort at or after the start.
                 let skip = u64::from(self.from % 2 != rest);
-                if span < skip { 0 } else { (span - skip) / 2 + 1 }
+                if span < skip {
+                    0
+                } else {
+                    (span - skip) / 2 + 1
+                }
             }
         }
     }
@@ -67,7 +79,11 @@ impl Run {
         for at in 0..self.count() {
             // `count` keeps it inside `from ..= to`, so nothing overflows.
             let distance = skip + (at as u32) * step;
-            let value = if self.from <= self.to { self.from + distance } else { self.from - distance };
+            let value = if self.from <= self.to {
+                self.from + distance
+            } else {
+                self.from - distance
+            };
             into.push(match self.kind {
                 Kind::Number { width } => format!("{value:0width$}"),
                 Kind::Letter => char::from_u32(value).map(String::from).unwrap_or_default(),
@@ -101,7 +117,10 @@ fn run(text: &str, only: Option<u32>) -> Option<Run> {
         None => (text, 1),
     };
     // A step is of a run: `7/2` is a port of module 7, not a range.
-    if step == 0 || (step != 1 && split_dash(span).is_none()) || (text.contains('/') && split_dash(span).is_none()) {
+    if step == 0
+        || (step != 1 && split_dash(span).is_none())
+        || (text.contains('/') && split_dash(span).is_none())
+    {
         return None;
     }
     let (from, to) = match split_dash(span) {
@@ -110,7 +129,8 @@ fn run(text: &str, only: Option<u32>) -> Option<Run> {
     };
     if let (Some((first, digits)), Some((last, digits_last))) = (number(from), number(to)) {
         // `01-12` counts with zeros; `1-012` was meant as neither.
-        let padded = (from.len() > 1 && from.starts_with('0')) || (to.len() > 1 && to.starts_with('0'));
+        let padded =
+            (from.len() > 1 && from.starts_with('0')) || (to.len() > 1 && to.starts_with('0'));
         return Some(Run {
             from: first,
             to: last,
@@ -159,7 +179,8 @@ fn runs(text: &str) -> Option<Vec<Run>> {
 }
 
 fn count_of(runs: &[Run]) -> Option<u64> {
-    runs.iter().try_fold(0u64, |sum, run| sum.checked_add(run.count()))
+    runs.iter()
+        .try_fold(0u64, |sum, run| sum.checked_add(run.count()))
 }
 
 /// A text cut at its brackets.
@@ -260,7 +281,11 @@ pub fn ports(text: &str) -> Result<Vec<String>, TooMany> {
     }
     // Names that end in a number, with a run at the end, and lists of them.
     let mut made = Vec::new();
-    for part in text.split([',', ';']).map(str::trim).filter(|part| !part.is_empty()) {
+    for part in text
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
         let more = named_run(part)?.unwrap_or_else(|| vec![part.to_owned()]);
         if made.len() + more.len() > MOST {
             return Err(TooMany::Count(Some((made.len() + more.len()) as u64)));
@@ -280,8 +305,12 @@ fn named_run(text: &str) -> Result<Option<Vec<String>>, TooMany> {
         return Ok(None);
     };
     let dash_len = text[dash..].chars().next().map_or(1, char::len_utf8);
-    let (left, right) = (text[..dash].trim_end(), text[dash + dash_len..].trim_start());
-    let digits = |text: &str| text.len() - text.trim_end_matches(|ch: char| ch.is_ascii_digit()).len();
+    let (left, right) = (
+        text[..dash].trim_end(),
+        text[dash + dash_len..].trim_start(),
+    );
+    let digits =
+        |text: &str| text.len() - text.trim_end_matches(|ch: char| ch.is_ascii_digit()).len();
     let (left_digits, right_digits) = (digits(left), digits(right));
     if left_digits == 0 || right_digits == 0 {
         return Ok(None);
@@ -301,7 +330,12 @@ fn named_run(text: &str) -> Result<Option<Vec<String>>, TooMany> {
     }
     let mut parts = Vec::new();
     run.spell(&mut parts);
-    Ok(Some(parts.into_iter().map(|part| format!("{stem}{part}")).collect()))
+    Ok(Some(
+        parts
+            .into_iter()
+            .map(|part| format!("{stem}{part}"))
+            .collect(),
+    ))
 }
 
 #[cfg(test)]
@@ -328,26 +362,49 @@ mod tests {
         assert_eq!(spelled("Gi1/0/[1-3]"), "Gi1/0/1 Gi1/0/2 Gi1/0/3");
         assert_eq!(spelled("Gi1/0/1-3"), "Gi1/0/1 Gi1/0/2 Gi1/0/3");
         assert_eq!(spelled("Gi1/0/1-Gi1/0/3"), "Gi1/0/1 Gi1/0/2 Gi1/0/3");
-        assert_eq!(spelled("ether1-3, sfp-sfpplus1"), "ether1 ether2 ether3 sfp-sfpplus1");
+        assert_eq!(
+            spelled("ether1-3, sfp-sfpplus1"),
+            "ether1 ether2 ether3 sfp-sfpplus1"
+        );
         assert_eq!(spelled("sfp-sfpplus1-2"), "sfp-sfpplus1 sfp-sfpplus2");
     }
 
     #[test]
     fn a_name_with_a_dash_or_a_slash_is_one_port() {
-        for one in ["Gi1/0/1", "sfp-sfpplus1", "1/0/5", "7/2", "Port-channel3", "A", "eth0", "wan-a"] {
+        for one in [
+            "Gi1/0/1",
+            "sfp-sfpplus1",
+            "1/0/5",
+            "7/2",
+            "Port-channel3",
+            "A",
+            "eth0",
+            "wan-a",
+        ] {
             assert_eq!(spelled(one), one);
         }
-        assert_eq!(spelled("Gi1/0/1-Te1/0/4"), "Gi1/0/1-Te1/0/4", "no run between two names");
+        assert_eq!(
+            spelled("Gi1/0/1-Te1/0/4"),
+            "Gi1/0/1-Te1/0/4",
+            "no run between two names"
+        );
     }
 
     #[test]
     fn brackets_count_wherever_a_name_is_typed() {
-        assert_eq!(names("Floor [0-4]").unwrap(), ["Floor 0", "Floor 1", "Floor 2", "Floor 3", "Floor 4"]);
+        assert_eq!(
+            names("Floor [0-4]").unwrap(),
+            ["Floor 0", "Floor 1", "Floor 2", "Floor 3", "Floor 4"]
+        );
         assert_eq!(names("A-[101-103]").unwrap(), ["A-101", "A-102", "A-103"]);
         assert_eq!(names("[A-B][1-2]").unwrap(), ["A1", "A2", "B1", "B2"]);
         assert_eq!(names("Rack [1,3]").unwrap(), ["Rack 1", "Rack 3"]);
         assert_eq!(names("Building B").unwrap(), ["Building B"]);
-        assert_eq!(names("Room [old]").unwrap(), ["Room [old]"], "no range, so a name");
+        assert_eq!(
+            names("Room [old]").unwrap(),
+            ["Room [old]"],
+            "no range, so a name"
+        );
         assert_eq!(names("Room [").unwrap(), ["Room ["]);
         assert_eq!(names("[x] [1-2]").unwrap(), ["x 1", "x 2"]);
         assert_eq!(count_names("Floor [0-4]").unwrap(), 5);
@@ -360,10 +417,25 @@ mod tests {
             TooMany::Count(Some(1_000_000_000))
         );
         let bomb = "[1-99999999]".repeat(40);
-        assert_eq!(names(&bomb).unwrap_err(), TooMany::Count(None), "more than can be counted");
-        assert_eq!(ports("1-99999999").unwrap_err(), TooMany::Count(Some(99_999_999)));
-        assert_eq!(ports("Gi1/0/1-99999999").unwrap_err(), TooMany::Count(Some(99_999_999)));
-        assert!(ports("1-99999999").unwrap_err().to_string().contains("20000"));
+        assert_eq!(
+            names(&bomb).unwrap_err(),
+            TooMany::Count(None),
+            "more than can be counted"
+        );
+        assert_eq!(
+            ports("1-99999999").unwrap_err(),
+            TooMany::Count(Some(99_999_999))
+        );
+        assert_eq!(
+            ports("Gi1/0/1-99999999").unwrap_err(),
+            TooMany::Count(Some(99_999_999))
+        );
+        assert!(
+            ports("1-99999999")
+                .unwrap_err()
+                .to_string()
+                .contains("20000")
+        );
         assert_eq!(names(&format!("[1-{MOST}]")).unwrap().len(), MOST);
         assert!(names(&format!("[1-{}]", MOST + 1)).is_err());
         // A number no range can name is a text.

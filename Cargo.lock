@@ -4213,6 +4213,7 @@ dependencies = [
  "nocturne-logs",
  "nocturne-monitor",
  "nocturne-ops",
+ "nocturne-places",
  "nocturne-terminal",
  "nocturne-toolbox",
  "nocturne-topology",

@@ -138,6 +138,19 @@ pub struct Checked {
     pub how: Option<String>,
 }
 
+/// Something people type is kept for it in the vault: a door code, the PIN of
+/// a printer, the visitors' Wi-Fi. What it is called and who wrote it; never
+/// the text itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Secret {
+    pub name: String,
+    /// The name is that of a wireless network, the text its password.
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub wifi: bool,
+    pub changed_at: i64,
+    pub by: Who,
+}
+
 /// Fields of one's own (Settings → Places → Fields), by their key.
 pub type Fields = Map<String, Value>;
 
@@ -166,6 +179,9 @@ pub struct Rec {
     pub watch: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<Ref>,
+    /// What is kept in the vault for a place or a thing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<Secret>,
     pub src: Src,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked: Option<Checked>,

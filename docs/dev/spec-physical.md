@@ -93,12 +93,13 @@ for the rear). Times are ms, lengths mm, weights g. `?` may be missing.
 ```ts
 Rec    { ref, rev, code?, name?, aliases?: [{name, until}], notes?, fields?: {key: value}, lab_id?,
     keep_off?: {why, whose?}, watch?: bool, owner?, src: {how: How, by, at, step, quote? /* as the import had it */},
+    secrets?: [{name, wifi?, changed_at, by}] /* of a place or a thing: that something lies in the vault, never what */,
     checked?: {at, by, how} }
 Place  Rec & { kind, parent?, short?, number?, rank, closed?, address?, room?, geo?: {lat, lon, height_m?},
     notices?: [{text, until?}], defaults?: {cord?: Look, fixed?: Look, scheme?}, frame?: Frame, pattern?,
     accepted?: {at, by, open?: text}, duct?: {inner_mm?, fire_seal?: 'closed'|'open'|'not_known', sealed_at?},
     access?: { key?, card?, hours?, rules?, holder?: Ref, deputy?: Ref, call?: [Ref],
-    breaker?, light?, has_code: bool, reviewed_on? } }
+    breaker?, light?, reviewed_on? } }
 Contact Rec & { phone?, private?: bool }  // people to call, chosen by name; not accounts
 Frame  { form: 'cabinet'|'four_post'|'two_post'|'wall'|'bracket'|'shelf'|'plate'|'din'|'street', units, first?: 1,
     from: 'bottom'|'top', inches: 10|19|21|23, depth_mm?, rails_mm?, max_g?,
@@ -170,6 +171,17 @@ ups), *fills units without using them up* (blank, manager, brush, shelf),
 * **Keys, cards, hours and people to call** hold downward: a place without its
   own shows those of the nearest place above, marked "of Building B". One
   telephone number changed once is changed on eight doors.
+* **Codes and passwords people type** (a door code, an alarm's, a printer's PIN,
+  the visitors' Wi-Fi) are kept for a place, a thing or a device, 20 at most,
+  each with a name of 1 to 40 characters, "Door code" where none is given. The
+  text lies in the vault (`places:<ref>:<name>`) and nowhere else: not in the
+  record, the history, an event, a search, an export or before a model. The
+  record says that there is one, whose hand it is from and since when; two names
+  are one where two names on doors would be. A place also shows those of the
+  places above it, marked "of Building B". A text that is replaced or taken away
+  is gone for good, which is said before; whatever is removed takes its secrets
+  along, a device deleted from the inventory too. The logins Nocturne uses
+  itself are not among them: those are under Credentials and never shown.
 
 The nine uses that are there from the start, each to be changed:
 
@@ -284,7 +296,7 @@ Problem { level: 'stop'|'reason'|'look', code, text, offers?: [{label, op}] }   
 | `op` | Fields | Right |
 |---|---|---|
 | `place.save` / `.move` | `ref` or `tmp`, fields of Place / `ref, to, before?` | `document` |
-| `place.merge` / `.remove` | `keep, drop, door_code?: 'keep'\|'drop'` (asked when both have one) / `ref, contents: 'refuse'\|'lift'` (lift: to *Without a place*); a removed place's door code is deleted | `arrange` |
+| `place.merge` / `.remove` | `keep, drop, secrets?: {<name>: 'keep'\|'drop'}` (asked for each name both have: "Door code: that of Building B or of B-Block?") / `ref, contents: 'refuse'\|'lift'` (lift: to *Without a place*); what is removed takes its secrets with it | `arrange` |
 | `contact.save` / `.remove` | fields of Contact / `ref`, naming the places it stands at | `document` |
 | `gear.save` | `ref` or `tmp`, fields of Gear; `inventory: true` also makes the inventory device (`transport: none`, no address) | `document` |
 | `gear.put` / `.retire` | `ref, place, at?` or `ref, nowhere` / `ref, cables: 'take_out'\|'leave'` | `document` |
@@ -1425,7 +1437,7 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `places.history` | `{ref?, step?, by?, since?, kinds?}` → `[{at, by, title, how, refs, step?, can_undo}]`; of one step also its rows before and after | s | narrow | 1 |
 | `places.mine` | `{set?: {favourites?, views?, shows?}}` → the caller's own favourites, saved views and what their screens show | s | own | 1 |
 | `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec" stands there instead | a | thing | 1 |
-| `places.secret.set`, `.show` | `{place, text}`; `{place}` → `{text, hide_at}`, 30 s | d, f | thing | 1 |
+| `places.secret.set`, `.names`, `.show` | `{ref, name?, text, wifi?}`, `text: null` takes it away → as `apply`; `{ref}` → `[{name, wifi, changed_at, by, of?}]`, never a text; `{ref, name?}` → `{text, hide_at, of?, scan?}`, 30 s, written down with what and which | d, s, f | thing | 1 |
 | `review.list`, `.summary` | `{words?, proposals?, in?, state?}` → `[{key, word, text, port?, refs, written, seen, leans, since, story, offers: [Offer]}]`; counts by word, findings and proposals apart | s* | narrow | 1 |
 | `review.settle` | `{keys, do, story?, why?, until?, dry_run?}` → as `apply`; 20 at once, more are shown first | d | thing | 1 |
 | `locate.hosts`, `.history` | `{queries, lab_id?}` → `[{query, macs, ips, sightings: [{device_id, interface, members?, vlan?, others, at, nearest}], word, not_read}]`; `{mac, lab_id?}` → `[{device_id, interface, vlan?, from, until?, crowd}]`, of something that is no inventory device with `field` | s | narrow | 2 |

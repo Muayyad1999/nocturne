@@ -98,9 +98,9 @@ pub mod suggest;
 /// What every module registers. One line a module, there from the start, so a
 /// delivery fills its folder and nobody touches this list.
 const MODULES: &[fn(&mut AppBuilder)] = &[
+    out::init,
     settings::init,
     picture::init,
-    out::init,
     ops::init,
     door::init,
     // D1

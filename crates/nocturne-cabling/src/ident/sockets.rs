@@ -62,7 +62,9 @@ impl Sockets {
     }
 
     fn checked_total(&self) -> Option<u32> {
-        self.0.iter().try_fold(0u32, |sum, (count, _)| sum.checked_add(*count))
+        self.0
+            .iter()
+            .try_fold(0u32, |sum, (count, _)| sum.checked_add(*count))
     }
 
     /// How many there are in all; they are numbered through from 1.
@@ -108,7 +110,17 @@ mod tests {
         assert_eq!((sockets.at(0), sockets.at(11)), (None, None));
         assert_eq!(Sockets::parse("16").unwrap().at(3), Some(Socket::NotSaid));
         assert_eq!(Sockets::parse("24p+2s").unwrap().total(), 26);
-        for text in ["", "p", "8z", "0p", "8p+", "8p 2c", "99999999999", "900+200", "4294967295+1"] {
+        for text in [
+            "",
+            "p",
+            "8z",
+            "0p",
+            "8p+",
+            "8p 2c",
+            "99999999999",
+            "900+200",
+            "4294967295+1",
+        ] {
             assert_eq!(Sockets::parse(text), None, "{text:?}");
         }
     }

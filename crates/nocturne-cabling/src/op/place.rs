@@ -1,5 +1,7 @@
 //! Places: made, changed, moved, made one, removed.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::model::Place;
@@ -53,16 +55,18 @@ pub struct MovePlace {
     pub before: Option<Said>,
 }
 
-fn said_or_top<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Said>, D::Error> {
+fn said_or_top<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Said>, D::Error> {
     Option::<Said>::deserialize(deserializer)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DoorCode {
+pub enum WhichOne {
     /// That of the place that stays.
     Keep,
-    /// That of the place that goes takes its place.
+    /// That of the place that goes.
     Drop,
 }
 
@@ -72,9 +76,10 @@ pub enum DoorCode {
 pub struct MergePlaces {
     pub keep: Said,
     pub drop: Said,
-    /// Whose door code is right. Asked for only when both have one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub door_code: Option<DoorCode>,
+    /// Which of two secrets of one name is right, by that name: `{"Door
+    /// code": "keep"}`. Asked for only where both have one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secrets: BTreeMap<String, WhichOne>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rev: Option<i64>,
 }
@@ -113,12 +118,18 @@ impl Settable for Place {
         "keep_off", "watch", "lab_id", "closed", "address", "room", "geo", "notices", "defaults",
         "frame", "pattern", "accepted", "duct", "access",
     ];
-    const NAMES: &'static [&'static str] =
-        &["parent", "owner", "access.holder", "access.deputy", "access.call[]"];
+    const NAMES: &'static [&'static str] = &[
+        "parent",
+        "owner",
+        "access.holder",
+        "access.deputy",
+        "access.call[]",
+    ];
 }
 
 impl Family for PlaceOp {
-    const WORDS: &'static [&'static str] = &["place.save", "place.move", "place.merge", "place.remove"];
+    const WORDS: &'static [&'static str] =
+        &["place.save", "place.move", "place.merge", "place.remove"];
 
     fn word(&self) -> &'static str {
         match self {

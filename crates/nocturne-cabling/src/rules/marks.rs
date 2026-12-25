@@ -13,7 +13,10 @@ pub fn touched(name: &str, keep_off: &KeepOff) -> Problem {
         .unwrap_or_default();
     Problem::new(
         Code::KeepOff,
-        format!("{name} is marked \"do not touch\": {}.{whose}", sentence(&keep_off.why)),
+        format!(
+            "{name} is marked \"do not touch\": {}.{whose}",
+            sentence(&keep_off.why)
+        ),
     )
 }
 
@@ -61,7 +64,9 @@ pub fn voltage(supply: &str, gives: f64, device: &str, takes: f64) -> Option<Pro
     (gives > 0.0 && takes > 0.0 && far).then(|| {
         Problem::new(
             Code::OtherVoltage,
-            format!("{supply} gives {gives} V and {device} takes {takes} V. Say why this is right."),
+            format!(
+                "{supply} gives {gives} V and {device} takes {takes} V. Say why this is right."
+            ),
         )
     })
 }
@@ -101,6 +106,9 @@ mod tests {
         assert!(voltage("Injector 1", 48.0, "Radio 2", 54.0).is_none());
         let asked = voltage("Injector 1", 48.0, "Radio 2", 24.0).unwrap();
         assert_eq!(asked.level, super::super::Level::Reason);
-        assert!(voltage("Injector 1", 0.0, "Radio 2", 24.0).is_none(), "not known is not another");
+        assert!(
+            voltage("Injector 1", 0.0, "Radio 2", 24.0).is_none(),
+            "not known is not another"
+        );
     }
 }

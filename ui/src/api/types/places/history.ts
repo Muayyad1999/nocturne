@@ -106,4 +106,6 @@ export interface Forgotten {
   instead: string;
   /** In how many steps of the history it was replaced. */
   steps: number;
+  /** Where it still stands, in words: the audit trail is never rewritten. */
+  kept_in?: string[];
 }

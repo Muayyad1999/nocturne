@@ -58,7 +58,9 @@ impl RefKind {
 
 /// One side of a port. A switch has fronts only; a panel's port has both, and
 /// a cable in each.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     #[default]
@@ -181,7 +183,11 @@ impl Ref {
     /// The same port seen from its other side.
     pub fn other_side(&self) -> Option<Ref> {
         let port = self.port_parts()?;
-        Some(Ref::port(&Ref::gear(port.gear), port.side.other(), port.key))
+        Some(Ref::port(
+            &Ref::gear(port.gear),
+            port.side.other(),
+            port.key,
+        ))
     }
 }
 
@@ -245,7 +251,16 @@ mod tests {
         assert_eq!(member.device_id(), Some("abc"), "one member of its stack");
         assert_eq!(Ref::gear("abc").device_id(), None, "made by hand");
 
-        for text in ["", "SW-B2", "gear:", "10.1.1.1", "nothing:abc", "port:x|f", "port:x|q|1", "place:a\nb"] {
+        for text in [
+            "",
+            "SW-B2",
+            "gear:",
+            "10.1.1.1",
+            "nothing:abc",
+            "port:x|f",
+            "port:x|q|1",
+            "place:a\nb",
+        ] {
             assert_eq!(Ref::parse(text), None, "{text:?}");
         }
         for kind in RefKind::ALL {
@@ -264,16 +279,27 @@ mod tests {
         let gear = Ref::device("abc");
         let port = Ref::port(&gear, Side::Front, "odd|name 1/0/5");
         let parts = port.port_parts().unwrap();
-        assert_eq!((parts.gear, parts.side, parts.key), ("dev:abc", Side::Front, "odd|name 1/0/5"));
+        assert_eq!(
+            (parts.gear, parts.side, parts.key),
+            ("dev:abc", Side::Front, "odd|name 1/0/5")
+        );
         assert_eq!(port.gear_of_port(), Some(gear));
-        assert_eq!(port.other_side().unwrap().as_str(), "port:dev:abc|r|odd|name 1/0/5");
+        assert_eq!(
+            port.other_side().unwrap().as_str(),
+            "port:dev:abc|r|odd|name 1/0/5"
+        );
         assert_eq!(port.other_side().unwrap().other_side(), Some(port));
     }
 
     #[test]
     fn a_stored_ref_that_is_none_is_refused_by_name() {
-        let refused = serde_json::from_str::<Ref>("\"SW-B2 7\"").unwrap_err().to_string();
+        let refused = serde_json::from_str::<Ref>("\"SW-B2 7\"")
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains("SW-B2 7"), "{refused}");
-        assert_eq!(serde_json::from_str::<Ref>("\"place:a\"").unwrap(), Ref::place("a"));
+        assert_eq!(
+            serde_json::from_str::<Ref>("\"place:a\"").unwrap(),
+            Ref::place("a")
+        );
     }
 }

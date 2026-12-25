@@ -61,7 +61,10 @@ pub fn cord(facts: CordFacts<'_>) -> Vec<Problem> {
     {
         said.push(Problem::new(
             Code::TooFar,
-            format!("{} m in the wall; copper carries 90 m there.", metres(length)),
+            format!(
+                "{} m in the wall; copper carries 90 m there.",
+                metres(length)
+            ),
         ));
     }
     let Some(cable_type) = facts.cable_type else {
@@ -95,7 +98,10 @@ pub fn way_too_long(total_mm: u64) -> Option<Problem> {
     (total_mm > WAY_AT_MOST_MM).then(|| {
         Problem::new(
             Code::TooFar,
-            format!("{} m from end to end; copper carries 100 m.", metres(total_mm)),
+            format!(
+                "{} m from end to end; copper carries 100 m.",
+                metres(total_mm)
+            ),
         )
     })
 }
@@ -109,7 +115,10 @@ mod tests {
     use super::*;
 
     fn codes(facts: CordFacts<'_>) -> Vec<Code> {
-        cord(facts).into_iter().map(|problem| problem.code).collect()
+        cord(facts)
+            .into_iter()
+            .map(|problem| problem.code)
+            .collect()
     }
 
     #[test]
@@ -119,9 +128,25 @@ mod tests {
             length_mm: Some(94_500),
             ..CordFacts::default()
         };
-        assert_eq!(cord(fixed)[0].text, "95 m in the wall; copper carries 90 m there.");
-        assert_eq!(codes(CordFacts { cable_type: Some("os2"), ..fixed }), [], "glass goes further");
-        assert_eq!(codes(CordFacts { kind: CableKind::Cord, ..fixed }), []);
+        assert_eq!(
+            cord(fixed)[0].text,
+            "95 m in the wall; copper carries 90 m there."
+        );
+        assert_eq!(
+            codes(CordFacts {
+                cable_type: Some("os2"),
+                ..fixed
+            }),
+            [],
+            "glass goes further"
+        );
+        assert_eq!(
+            codes(CordFacts {
+                kind: CableKind::Cord,
+                ..fixed
+            }),
+            []
+        );
 
         let cages = [("SW-B2 49", Socket::Sfp), ("Panel A 9", Socket::Copper)];
         let copper = CordFacts {
@@ -130,8 +155,21 @@ mod tests {
             ..CordFacts::default()
         };
         assert_eq!(codes(copper), [Code::EmptyCage]);
-        assert_eq!(codes(CordFacts { cable_type: Some("om4"), ..copper }), []);
-        assert_eq!(codes(CordFacts { cable_type: None, ..copper }), [], "not known is not copper");
+        assert_eq!(
+            codes(CordFacts {
+                cable_type: Some("om4"),
+                ..copper
+            }),
+            []
+        );
+        assert_eq!(
+            codes(CordFacts {
+                cable_type: None,
+                ..copper
+            }),
+            [],
+            "not known is not copper"
+        );
 
         let meets = [("the cable behind Panel F 3", "OS2")];
         let glass = CordFacts {
@@ -140,7 +178,13 @@ mod tests {
             ..CordFacts::default()
         };
         assert_eq!(codes(glass), [Code::OtherGlass]);
-        assert_eq!(codes(CordFacts { cable_type: Some("os2"), ..glass }), []);
+        assert_eq!(
+            codes(CordFacts {
+                cable_type: Some("os2"),
+                ..glass
+            }),
+            []
+        );
         assert!(way_too_long(100_000).is_none());
         assert_eq!(way_too_long(100_001).unwrap().code, Code::TooFar);
     }

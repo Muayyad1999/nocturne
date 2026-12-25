@@ -76,7 +76,10 @@ impl Handful {
     }
 
     fn body(&mut self, of: &Ref) -> Option<&mut Body> {
-        self.rows.iter_mut().find(|row| row.of == *of).map(|row| &mut row.body)
+        self.rows
+            .iter_mut()
+            .find(|row| row.of == *of)
+            .map(|row| &mut row.body)
     }
 
     fn known(&self) -> impl Iterator<Item = Known> {
@@ -96,20 +99,38 @@ impl Handful {
                 all.push(one(By::Name, &rec.name, None));
                 all.extend(rec.code.iter().map(|code| one(By::Code, code, None)));
                 all.extend(rec.aliases.iter().map(|alias| {
-                    let by = if alias.until.is_some() { By::Old } else { By::Alias };
+                    let by = if alias.until.is_some() {
+                        By::Old
+                    } else {
+                        By::Alias
+                    };
                     one(by, &alias.name, alias.until)
                 }));
             }
             if let Some(place) = row.place() {
                 all.extend(place.short.iter().map(|short| one(By::Short, short, None)));
-                all.extend(place.number.iter().map(|number| one(By::Number, number, None)));
+                all.extend(
+                    place
+                        .number
+                        .iter()
+                        .map(|number| one(By::Number, number, None)),
+                );
             }
             if let Some(gear) = row.gear() {
-                all.extend(gear.serial.iter().map(|serial| one(By::Serial, serial, None)));
+                all.extend(
+                    gear.serial
+                        .iter()
+                        .map(|serial| one(By::Serial, serial, None)),
+                );
                 all.extend(gear.asset.iter().map(|asset| one(By::Asset, asset, None)));
             }
             if let Some(cable) = row.cable() {
-                all.extend(cable.number.iter().map(|number| one(By::Number, number, None)));
+                all.extend(
+                    cable
+                        .number
+                        .iter()
+                        .map(|number| one(By::Number, number, None)),
+                );
             }
             all
         })
@@ -126,12 +147,20 @@ impl Names for Handful {
     fn canonical(&self, of: &Ref) -> Option<Ref> {
         match of.gear_of_port() {
             Some(gear) => self.canonical(&gear).map(|_| of.clone()),
-            None => self.rows.iter().any(|row| row.of == *of).then(|| of.clone()),
+            None => self
+                .rows
+                .iter()
+                .any(|row| row.of == *of)
+                .then(|| of.clone()),
         }
     }
 
     fn row(&self, of: &Ref) -> Option<Arc<Row>> {
-        self.rows.iter().find(|row| row.of == *of).cloned().map(Arc::new)
+        self.rows
+            .iter()
+            .find(|row| row.of == *of)
+            .cloned()
+            .map(Arc::new)
     }
 
     fn name(&self, of: &Ref) -> String {
@@ -174,14 +203,19 @@ impl Names for Handful {
             .row(gear)
             .and_then(|row| Sockets::parse(row.gear()?.ports.as_deref()?));
         match count {
-            Some(count) => Ports::Listed((1..=count.total()).map(|n| named(&n.to_string())).collect()),
+            Some(count) => {
+                Ports::Listed((1..=count.total()).map(|n| named(&n.to_string())).collect())
+            }
             None => Ports::NotKnown { long: false },
         }
     }
 
     fn nearest(&self, text: &str, kinds: &[RefKind]) -> Vec<Known> {
         let mut nearest = Nearest::to(Form::of(text));
-        for known in self.known().filter(|known| kinds.contains(&known.of.kind())) {
+        for known in self
+            .known()
+            .filter(|known| kinds.contains(&known.of.kind()))
+        {
             nearest.offer(&Form::of(&known.text), || known.clone());
         }
         nearest.found()

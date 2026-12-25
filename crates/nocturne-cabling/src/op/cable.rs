@@ -120,16 +120,38 @@ pub struct RemoveCable {
 
 impl Settable for Cable {
     const FIELDS: &'static [&'static str] = &[
-        "name", "number", "kind", "between", "look", "metre_marks", "length_from", "loops_mm", "bundle",
-        "route", "until", "sticker", "strands", "tests", "aliases", "notes", "fields", "code", "owner",
-        "keep_off", "watch",
+        "name",
+        "number",
+        "kind",
+        "between",
+        "look",
+        "metre_marks",
+        "length_from",
+        "loops_mm",
+        "bundle",
+        "route",
+        "until",
+        "sticker",
+        "strands",
+        "tests",
+        "aliases",
+        "notes",
+        "fields",
+        "code",
+        "owner",
+        "keep_off",
+        "watch",
     ];
     const NAMES: &'static [&'static str] = &["owner", "route[]"];
 }
 
 impl Family for CableOp {
-    const WORDS: &'static [&'static str] =
-        &["cable.connect", "cable.save", "cable.move_end", "cable.remove"];
+    const WORDS: &'static [&'static str] = &[
+        "cable.connect",
+        "cable.save",
+        "cable.move_end",
+        "cable.remove",
+    ];
 
     fn word(&self) -> &'static str {
         match self {

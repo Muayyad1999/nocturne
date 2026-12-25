@@ -119,7 +119,10 @@ export interface PlacePage {
   path: PathPart[];
   /** A place's own children, in their order. */
   children?: PlaceRow[];
-  /** What holds here, each from the nearest place that says it. */
+  /**
+   * What holds here, each from the nearest place that says it. Door codes and
+   * other secrets are listed by `places.secret.names`.
+   */
   access?: {
     key?: Held;
     card?: Held;
@@ -127,8 +130,6 @@ export interface PlacePage {
     rules?: Held;
     breaker?: Held;
     light?: Held;
-    /** A door code is kept: this place's, or that of the place in `of`. */
-    code?: { of?: { ref: Ref; name: string } };
   };
   contacts?: HeldContact[];
   /** What is known about the devices here and below. */
@@ -171,8 +172,9 @@ export interface PlaceOf {
 }
 
 /**
- * `places.of` `{refs? | device_ids? | macs?}` → {@link OfRow}[], in the order
- * asked. Cheap: for a column in another list. At most 2,000 at once.
+ * `places.of` `{refs? | device_ids? | macs?}` → {@link Rows}<{@link OfRow}>,
+ * in the order asked. Cheap: for a column in another list. At most 2,000 at
+ * once.
  */
 export interface OfRow {
   ref?: Ref;
@@ -212,7 +214,10 @@ export interface ThingRow {
   basis: Basis;
 }
 
-/** `places.summary` `{level, in?}` → {@link SummaryRow}[], trouble first. */
+/**
+ * `places.summary` {@link Paged} & `{level: 'building' | 'closet', in?: Said}`
+ * → {@link Rows}<{@link SummaryRow}>, trouble first.
+ */
 export interface SummaryRow {
   ref: Ref;
   id: string;

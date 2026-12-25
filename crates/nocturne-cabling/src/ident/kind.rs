@@ -78,7 +78,11 @@ pub fn guess_kind(name: &str, parent: Option<PlaceKind>) -> PlaceKind {
             WORDS
                 .iter()
                 .find(|(known, _)| {
-                    if exact { word == known } else { known.len() >= 4 && word.starts_with(known) }
+                    if exact {
+                        word == known
+                    } else {
+                        known.len() >= 4 && word.starts_with(known)
+                    }
                 })
                 .map(|(_, kind)| *kind)
         })
@@ -92,7 +96,9 @@ pub fn guess_kind(name: &str, parent: Option<PlaceKind>) -> PlaceKind {
         Some(PlaceKind::Building) => PlaceKind::Floor,
         Some(PlaceKind::Closet | PlaceKind::Store) => PlaceKind::Rack,
         Some(PlaceKind::Mast | PlaceKind::Outdoor) => PlaceKind::Area,
-        Some(PlaceKind::Floor | PlaceKind::Room | PlaceKind::Area | PlaceKind::Rack) => PlaceKind::Room,
+        Some(PlaceKind::Floor | PlaceKind::Room | PlaceKind::Area | PlaceKind::Rack) => {
+            PlaceKind::Room
+        }
     }
 }
 
@@ -118,7 +124,11 @@ mod tests {
         ] {
             assert_eq!(guess_kind(name, None), kind, "{name}");
         }
-        assert_eq!(guess_kind("A", None), PlaceKind::Building, "at the top: a building");
+        assert_eq!(
+            guess_kind("A", None),
+            PlaceKind::Building,
+            "at the top: a building"
+        );
         assert_eq!(guess_kind("2", Some(PlaceKind::Building)), PlaceKind::Floor);
         assert_eq!(guess_kind("114", Some(PlaceKind::Floor)), PlaceKind::Room);
         assert_eq!(guess_kind("1", Some(PlaceKind::Closet)), PlaceKind::Rack);

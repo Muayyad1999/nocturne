@@ -28,8 +28,21 @@ pub struct WritePorts {
 
 impl Settable for Port {
     const FIELDS: &'static [&'static str] = &[
-        "label", "printed", "use", "sits", "vlan", "mark", "for", "until", "why", "sleeper",
-        "one_building", "keep_off", "watch", "notes", "fields",
+        "label",
+        "printed",
+        "use",
+        "sits",
+        "vlan",
+        "mark",
+        "for",
+        "until",
+        "why",
+        "sleeper",
+        "one_building",
+        "keep_off",
+        "watch",
+        "notes",
+        "fields",
     ];
     const NAMES: &'static [&'static str] = &[];
 }

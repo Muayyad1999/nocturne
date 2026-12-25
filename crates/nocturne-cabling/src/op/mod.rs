@@ -37,7 +37,7 @@ pub use contact::{ContactOp, RemoveContact, SaveContact};
 pub use decide::{AddRemark, DecideOn, RemarkOp, SettleOp};
 pub use gear::{Cables, GearOp, PutGear, RemoveGear, RetireGear, SaveGear};
 pub use photo::PhotoOp;
-pub use place::{Contents, DoorCode, MergePlaces, MovePlace, PlaceOp, RemovePlace, SavePlace};
+pub use place::{Contents, MergePlaces, MovePlace, PlaceOp, RemovePlace, SavePlace, WhichOne};
 pub use plan::PlanOp;
 pub use port::{PortOp, WritePorts};
 pub use said::{OutOfSight, Said, Side};
@@ -195,7 +195,9 @@ impl fmt::Display for Right {
 /// different things, and one operation does one of them.
 fn one_of(of: &Option<Said>, tmp: &Option<String>) -> Result<(), String> {
     match (of, tmp) {
-        (Some(_), Some(_)) => Err("give `ref` for something that is there, or `tmp` for something new, not both".into()),
+        (Some(_), Some(_)) => Err(
+            "give `ref` for something that is there, or `tmp` for something new, not both".into(),
+        ),
         (_, Some(tmp)) if tmp.trim().is_empty() || tmp.len() > 200 => {
             Err("`tmp` is a short name of your own, for instance `b1`".into())
         }
@@ -216,7 +218,7 @@ mod tests {
             json!({"op": "place.save", "ref": "place:x", "rev": 4, "short": null, "access": {"holder": "Bob", "key": "K-12"}}),
             json!({"op": "place.move", "ref": "Closet 2", "to": "HQ / Building B", "before": "Closet 3"}),
             json!({"op": "place.move", "ref": "Closet 2", "to": null}),
-            json!({"op": "place.merge", "keep": "place:a", "drop": "place:b", "door_code": "keep"}),
+            json!({"op": "place.merge", "keep": "place:a", "drop": "place:b", "secrets": {"Door code": "keep"}}),
             json!({"op": "place.remove", "ref": "place:a", "contents": "lift"}),
             json!({"op": "contact.save", "tmp": "bob", "name": "Bob", "phone": "+43 1 234"}),
             json!({"op": "contact.remove", "ref": "contact:x"}),
@@ -257,23 +259,45 @@ mod tests {
     fn a_wrong_operation_says_what_is_wrong_with_it() {
         let why = |value| Op::read(value).unwrap_err();
         assert!(why(json!({"ref": "x"})).contains("needs its word"));
-        assert!(why(json!({"op": "gear.explode"})).contains("there is no operation `gear.explode`"));
+        assert!(
+            why(json!({"op": "gear.explode"})).contains("there is no operation `gear.explode`")
+        );
         assert!(why(json!({"op": "photo.save", "of": []})).contains("later version"));
         let field = why(json!({"op": "gear.save", "tmp": "x", "colour": "blue"}));
-        assert!(field.contains("`colour`") && field.contains("model"), "{field}");
+        assert!(
+            field.contains("`colour`") && field.contains("model"),
+            "{field}"
+        );
         assert!(why(json!({"op": "gear.put"})).contains("ref"));
         assert!(why(json!({"op": "place.save", "ref": "a", "tmp": "b"})).contains("not both"));
-        assert!(why(json!({"op": "place.save", "ref": "a", "src": {}})).contains("`src`"), "not anybody's to write");
-        assert!(why(json!({"op": "place.remove", "ref": "a", "content": "lift"})).contains("content"));
+        assert!(
+            why(json!({"op": "place.save", "ref": "a", "src": {}})).contains("`src`"),
+            "not anybody's to write"
+        );
+        assert!(
+            why(json!({"op": "place.remove", "ref": "a", "content": "lift"})).contains("content")
+        );
     }
 
     #[test]
     fn what_removes_or_merges_takes_the_higher_right() {
         let right = |value| Op::read(value).unwrap().right();
-        assert_eq!(right(json!({"op": "place.save", "tmp": "a", "name": "B"})), Right::Document);
-        assert_eq!(right(json!({"op": "place.remove", "ref": "a"})), Right::Arrange);
-        assert_eq!(right(json!({"op": "gear.remove", "ref": "a"})), Right::Arrange);
-        assert_eq!(right(json!({"op": "remark.add", "of": "a", "text": "b"})), Right::Field);
+        assert_eq!(
+            right(json!({"op": "place.save", "tmp": "a", "name": "B"})),
+            Right::Document
+        );
+        assert_eq!(
+            right(json!({"op": "place.remove", "ref": "a"})),
+            Right::Arrange
+        );
+        assert_eq!(
+            right(json!({"op": "gear.remove", "ref": "a"})),
+            Right::Arrange
+        );
+        assert_eq!(
+            right(json!({"op": "remark.add", "of": "a", "text": "b"})),
+            Right::Field
+        );
         assert!(Right::See < Right::Field && Right::Document < Right::Arrange);
     }
 }

@@ -20,7 +20,10 @@
  *    {@link ApplyParams} with `dry_run` answers what would happen, with a
  *    `hash`; sent again with that `hash` it is written only if none of the
  *    rows moved in between, else it is refused with `conflict` and
- *    `details.rows`: what, who, when ({@link MovedRow}).
+ *    `details.rows`: what, who, when ({@link MovedRow}). A list with something
+ *    stopped in it, sent without `dry_run` and without `skip_stopped`, writes
+ *    nothing and is refused with `invalid`; `details` is the {@link Applied}
+ *    of its preview, so the reasons stand beside their operations.
  * 3. **`id` is what stands in an address of the application, `ref` is what a
  *    method takes**: `/places/p/<id>` and `place:<id>`.
  */
@@ -97,6 +100,18 @@ export interface KeepOff {
   whose?: string;
 }
 
+/**
+ * Something people type is kept for it in the vault: a door code, the PIN of a
+ * printer, the visitors' Wi-Fi. Never the text itself.
+ */
+export interface Secret {
+  /** With `wifi` the name of the wireless network. */
+  name: string;
+  wifi?: boolean;
+  changed_at: number;
+  by: Who;
+}
+
 /** What every record has. */
 export interface Rec {
   ref: Ref;
@@ -115,6 +130,8 @@ export interface Rec {
   watch?: boolean;
   /** A contact. */
   owner?: Ref;
+  /** Of a place or a thing. See {@link SecretSetParams}. */
+  secrets?: Secret[];
   src: Src;
   checked?: { at: number; by: Who; how?: string };
 }
@@ -148,8 +165,6 @@ export interface Access {
   call?: Ref[];
   breaker?: string;
   light?: string;
-  /** There is one in the vault. The record never holds it. */
-  has_code: boolean;
   reviewed_on?: number;
 }
 
@@ -428,7 +443,7 @@ export type AnyRecord = Place | Gear | Port | Cable | Contact | Decision | Remar
  * a record names another one, the name may be typed.
  */
 type Writes<T, Own extends keyof T> = {
-  [K in Exclude<keyof T, Own | 'ref' | 'rev' | 'src' | 'checked' | 'aliases'>]?: T[K] extends
+  [K in Exclude<keyof T, Own | 'ref' | 'rev' | 'src' | 'checked' | 'aliases' | 'secrets'>]?: T[K] extends
     | object
     | undefined
     ? { [F in keyof NonNullable<T[K]>]?: NonNullable<T[K]>[F] | null } | null
@@ -447,7 +462,7 @@ export type PlaceFields = Omit<Writes<Place, 'rank' | 'closed' | 'notices'>, 'ac
   /** `true` closes it now, `false` opens it again. */
   closed?: boolean;
   notices?: { text: string; until?: number }[] | null;
-  access?: { [K in keyof Omit<Access, 'has_code'>]?: Access[K] | null } | null;
+  access?: { [K in keyof Access]?: Access[K] | null } | null;
 };
 export type ContactFields = Writes<Contact, 'lab_id'>;
 export type GearFields = Omit<
@@ -477,7 +492,14 @@ export type Order = 'straight' | 'reversed' | 'pairs_crossed' | 'upper_then_lowe
 export type PlaceOp =
   | ({ op: 'place.save'; before?: Said } & (Named | New) & PlaceFields)
   | ({ op: 'place.move'; to: Said | null; before?: Said } & Named)
-  | { op: 'place.merge'; keep: Said; drop: Said; door_code?: 'keep' | 'drop'; rev?: number }
+  | {
+      op: 'place.merge';
+      keep: Said;
+      drop: Said;
+      /** Which of two secrets of one name is right, asked only where both have one. */
+      secrets?: Record<string, 'keep' | 'drop'>;
+      rev?: number;
+    }
   | ({ op: 'place.remove'; contents?: 'refuse' | 'lift' } & Named);
 
 export type ContactOp =
@@ -544,7 +566,7 @@ export type ProblemCode =
   | 'same_name'
   | 'too_deep'
   | 'has_contents'
-  | 'door_code'
+  | 'secrets'
   | 'lab_in_real'
   | 'code_taken'
   | 'code_retired'
@@ -602,6 +624,8 @@ export type OpStatus = 'new' | 'changed' | 'same' | 'stopped';
 export interface AppliedOp {
   /** Which of the operations sent. */
   i: number;
+  /** The row of the reading it was made from. */
+  n?: number;
   status: OpStatus;
   /** What it made or changed; the first where it was several. */
   ref?: Ref;
@@ -634,6 +658,23 @@ export interface ApplyParams {
   once?: string;
   /** For what passes with a reason only, by the number of the operation. */
   whys?: Record<number, string>;
+  /**
+   * Fill the inventory's Site where it is empty. Missing: where the settings
+   * say so and nothing selects by that text yet; {@link SiteFill} says which.
+   */
+  fill_site?: boolean;
+}
+
+/** The inventory's Site for things that go to a place and have none. */
+export interface SiteFill {
+  /** What would stand in it: "Building B". */
+  text: string;
+  /** How many have none now, … */
+  devices: number;
+  /** … of how many that go there. */
+  of: number;
+  /** Whether they get it: as was asked for, else as it is ticked beforehand. */
+  fill: boolean;
 }
 
 export interface Applied {
@@ -642,6 +683,7 @@ export interface Applied {
   hash: string;
   counts: Record<OpStatus, number>;
   ops: AppliedOp[];
+  sites?: SiteFill[];
   /** What else will notice: "2 alert rules select by Site Building B". */
   touches?: string[];
   /** It had been written before, with the same `once`. */
@@ -673,7 +715,7 @@ export interface SetParams {
    * level is a problem that names the nearest.
    */
   create?: boolean | PlaceKind[];
-  /** Fill the inventory's Site where it is empty. Missing: as in Settings. */
+  /** As in {@link ApplyParams}. */
   fill_site?: boolean;
   dry_run?: boolean;
   hash?: string;
@@ -683,29 +725,56 @@ export interface SetParams {
 export interface SetResult extends Applied {
   /** What was or would be made, from the top. */
   made: { ref?: Ref; name: string; kind: PlaceKind }[];
-  /** How many devices get their Site filled, and with what. */
+  /** How many devices get their Site filled. With what: `sites`. */
   sites_filled: number;
-  site?: string;
-  /** Nothing selects by that text yet, so the tick may be on beforehand. */
-  fill_beforehand?: boolean;
   /** How many things have a building because of it; missing: not known. */
   behind?: number;
 }
 
-/** `places.secret.set` {@link SecretSetParams} → {@link Applied} */
+/**
+ * What people type and Nocturne never uses itself: a door code, a PIN, the
+ * visitors' Wi-Fi. Several for a place, a thing or a device, each with a name;
+ * the texts lie in the vault. Only `places.secret.show` gives one out.
+ *
+ * `places.secret.set` {@link SecretSetParams} → {@link Applied}
+ */
 export interface SecretSetParams {
-  place: Said;
-  /** `null` takes the code away. */
+  /** A place, a thing or a device. */
+  ref: Said;
+  /** 1 to 40 characters, "Door code" where it is missing. */
+  name?: string;
+  /** `null` takes it away. What was replaced or taken away is gone for good. */
   text: string | null;
+  /** The name is that of a wireless network. */
+  wifi?: boolean;
 }
 
-/** `places.secret.show` `{place}` → {@link ShownSecret}. Written down. */
+/**
+ * `places.secret.names` `{ref}` → `Rows<SecretName>`: what is kept for it, and
+ * for a place also what is kept for the places above it. Never a text.
+ */
+export interface SecretName {
+  name: string;
+  wifi: boolean;
+  changed_at: number;
+  by: Who;
+  /** The place above that it is of; missing where it is this one's own. */
+  of?: { ref: Ref; name: string };
+}
+
+/**
+ * `places.secret.show` `{ref, name?}` → {@link ShownSecret}: the own one of
+ * that name, else that of the nearest place above. Each showing is written
+ * down, with who, what and when.
+ */
 export interface ShownSecret {
   text: string;
   /** Hide it then: 30 seconds. */
   hide_at: number;
-  /** The place whose code it is, where that is one above. */
+  /** The place whose it is, where that is one above. */
   of?: { ref: Ref; name: string };
+  /** For a Wi-Fi: what a code to scan has to say, escaped. */
+  scan?: string;
 }
 
 /** The event `places.changed`: which records, never what stands in them. */
