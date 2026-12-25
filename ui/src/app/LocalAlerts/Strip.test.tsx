@@ -318,6 +318,14 @@ describe('the strip', () => {
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(strip()?.textContent).not.toContain('resolved');
     expect(strip()?.textContent).toContain('Core switch is not answering');
+
+    // Two that are over are not said to ring.
+    const last = firing({ severity: 'high', title: 'Fan speed high' });
+    await announce(last);
+    for (const alert of [core, last]) act(() => started.change({ ...alert, state: 'resolved', resolved_at: Date.now() }, 'resolved'));
+    act(() => button('1 resolved', strip()!).click());
+    expect(list()).toBeNull();
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Resolved a moment ago');
   });
 
   it('the dialog says that somebody else answered, and does not answer over them', async () => {

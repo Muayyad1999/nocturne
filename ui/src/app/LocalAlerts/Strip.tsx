@@ -204,7 +204,12 @@ function Line({ line, runtime, place, opening, describedBy, onLeave }: LineProps
   );
 }
 
-/** Every alert ringing here, the first hundred at once and the rest when asked for. */
+/** What the list holds: every alert ringing here, or, once none does, those that have just resolved. */
+function listTitle(lines: readonly StripLine[]): string {
+  return lines.some((line) => line.kind === 'ringing') ? 'Ringing on this screen' : 'Resolved a moment ago';
+}
+
+/** The list, a hundred alerts at once and the rest when asked for. */
 function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; runtime: Runtime; close: () => void }) {
   const id = useId();
   const [shown, setShown] = useState(LIST_PAGE);
@@ -220,7 +225,7 @@ function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; r
   return (
     <>
       <div className={styles.panelHeader}>
-        <h2 className={styles.panelTitle}>Ringing on this screen</h2>
+        <h2 className={styles.panelTitle}>{listTitle(lines)}</h2>
         <MuteMenu />
       </div>
       <ul className={styles.list}>
@@ -270,7 +275,7 @@ export function Strip({ runtime }: { runtime: Runtime }) {
       )}
       {others && (
         <Popover
-          aria-label="Ringing on this screen"
+          aria-label={listTitle(lines)}
           placement="bottom-end"
           className={styles.panel}
           trigger={
