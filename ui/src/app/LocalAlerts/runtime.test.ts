@@ -906,8 +906,13 @@ describe('what goes wrong around it', () => {
     for (let count = 2; count < 9; count += 1) screen.change({ ...orphan, count });
     expect(screen.refreshes).toBe(3);
     expect(screen.lines().map((line) => line.key)).toContain(orphan.id);
-    // Decided once, however often the list is read after that.
+    // Decided once, however often the list is read after that…
     expect(notified).toEqual([early.id, night.id, orphan.id]);
+    // …also when there was nothing to do about it: a channel switched on a moment later tells no old news.
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night', { enabled: false })]);
+    screen.announce(firing({ screens: ['night'] }));
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night')]);
+    expect(notified).toHaveLength(3);
 
     // One found in the list of what is firing, and not announced here, names a channel as new.
     screen.setList([firing({ screens: ['late'] })]);
