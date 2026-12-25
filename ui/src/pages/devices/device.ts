@@ -76,6 +76,8 @@ export const KIND_LABEL: Record<Kind, string> = {
   routes: 'Routes',
   health: 'Health',
   inventory: 'Hardware',
+  poe: 'Powered ports',
+  poe_budget: 'Power budget',
 };
 
 /** Whether the kind's name takes a plural verb: "facts have", "health has". */
@@ -89,6 +91,8 @@ export const KIND_PLURAL: Record<Kind, boolean> = {
   routes: true,
   health: false,
   inventory: false,
+  poe: true,
+  poe_budget: false,
 };
 
 /** One sentence per kind, for the state that says it was never collected. */
@@ -102,6 +106,8 @@ export const KIND_DESCRIPTION: Record<Kind, string> = {
   routes: 'The routing table, with protocol, next hop and metric.',
   health: 'Processor, memory and temperature as the device reports them.',
   inventory: 'Chassis, modules, power supplies and transceivers with their serial numbers.',
+  poe: 'Which ports give power over Ethernet (PoE), how much, and why one gives none.',
+  poe_budget: 'What the device can give to its ports in all, and how much of it is set aside.',
 };
 
 /**

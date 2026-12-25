@@ -8,6 +8,7 @@ import {
   matchesQuery,
   searchText,
 } from './device';
+import { powerState } from './collected';
 import { describeOutcome } from './useCollect';
 
 function device(over: Partial<DeviceRow> = {}): DeviceRow {
@@ -49,6 +50,23 @@ describe('the device type a device is treated as', () => {
       effectiveProfile(device({ state: { device_id: 'id', detected_profile: 'arista_eos' } })),
     ).toEqual({ id: 'arista_eos', detected: true });
     expect(effectiveProfile(device())).toBeNull();
+  });
+});
+
+describe('what a port does about power', () => {
+  const port = (over: object) => ({ interface: 'Gi0/1', group: '', fault: '', ...over });
+
+  it('tells a port that refuses from one with nothing on it, and both from one nobody knows of', () => {
+    expect(powerState(port({ enabled: true, delivering: true })).tone).toBe('ok');
+    expect(powerState(port({ enabled: true, delivering: false })).label).toBe('Gives none');
+    expect(powerState(port({ enabled: true, delivering: false, fault: 'budget' }))).toEqual({
+      tone: 'crit',
+      label: 'Refused: no power left',
+    });
+    expect(powerState(port({ enabled: false, delivering: false })).label).toBe('Switched off');
+    expect(powerState(port({})).label).toBe('Unknown');
+    // A word a later version may add is a fault all the same.
+    expect(powerState(port({ fault: 'something_new' }))).toEqual({ tone: 'crit', label: 'Fault' });
   });
 });
 

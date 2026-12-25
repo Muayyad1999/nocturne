@@ -475,8 +475,8 @@ arguments the read action really takes.
 
 A map from kind to a list of steps. The kinds are `facts`, `interfaces`,
 `neighbors`, `vlans`, `mac_table`, `arp`, `routes`, `health`, `inventory`,
-`qos`, `radio` and `radio_peers`; `facts` and `health` are one row, the rest
-are tables.
+`qos`, `radio`, `radio_peers`, `poe` and `poe_budget`; `facts` and `health`
+are one row, the rest are tables.
 
 | Key of a step | Meaning |
 |---|---|
@@ -491,7 +491,9 @@ A dotted key fills a nested field: `counters.in_errors`, `extra.image`.
 
 What happens when things go wrong is fixed, and worth knowing:
 
-* a kind with no steps is reported as **unsupported**, not as empty;
+* a kind with no steps is reported as **unsupported**, not as empty; so are
+  `poe` and `poe_budget` on a device that rejects every command of theirs,
+  which has no such hardware and has not failed a read;
 * a step that ran and found nothing gives an **empty table**, which is an
   answer: no neighbours, no policy attached. It is stored as such;
 * if every step failed, the kind is **failed**, the errors are kept, and
@@ -645,11 +647,49 @@ so a command that has to be run once for each radio (RouterOS's
 platform without a radio package answers the read with an error, which is a
 failed read like any other, not an empty table.
 
+### The `poe` and `poe_budget` kinds
+
+`poe` is one row per port that can give power (Power over Ethernet);
+`poe_budget` is one row per supply that ports are fed from.
+
+| Field of `poe` | Meaning |
+|---|---|
+| `interface` | The port. A row without it is dropped and counted as a problem: somebody is going to cut the power of this port. |
+| `enabled` | Whether the port may give power, as it is configured. |
+| `delivering` | Whether it is giving power now. |
+| `class` | The class of what it powers, 0 to 8. Leave it out for a port that powers nothing. |
+| `drawn_w` | Watts drawn from it now, as the device measures them. |
+| `allotted_w` | Watts the device has set aside for it, which is usually more. |
+| `group` | The supply it is fed from, as `poe_budget` names it. |
+| `fault` | Why it gives no power to something that wants some: `budget` (the supply has none left), `overload`, `short_circuit`, or `fault` for anything else. Nothing when nothing is wrong. |
+
+| Field of `poe_budget` | Meaning |
+|---|---|
+| `group` | How the ports name it; nothing for a device with one supply that gives it no name. |
+| `capacity_w` | Watts it can give. |
+| `allotted_w` | Watts set aside for ports. A switch refuses the next device when this reaches the capacity, however little is drawn. |
+| `drawn_w` | Watts drawn, as measured. |
+| `state` | `on`, `off` or `faulty`. |
+
+**Set aside is not drawn.** Many a command has one column of watts and does
+not say which of the two it is; the vendor's reference does. Map it to the
+right one, leave the other out, and never write a zero for a figure that is
+not printed: "not measured" and "draws nothing" are two different ports. A
+port that cannot give power gets no row.
+
+`poe_budget` is the one table that is never empty: a command that ran and
+said nothing of a supply does not tell, and the kind is unsupported.
+
+A device with an SNMP agent is asked over SNMP first for these two kinds,
+whatever its profile reads over the command line, because the agent is where
+the measured watts are. The command line says it for a device without an
+agent, and until the agent has told once.
+
 ### `snmp`
 
 What is this platform's own about reading it without a login. Everything an
-agent says in a standard way (interfaces, addresses, the MAC table, ARP) is
-read from any vendor without a word here.
+agent says in a standard way (interfaces, addresses, the MAC table, ARP,
+which ports give power) is read from any vendor without a word here.
 
 ```yaml
 snmp:
@@ -685,6 +725,75 @@ are and not on which port (RouterOS up to 7.1 has 0 there, or no port in the
 index at all). The column is one of the maker's own neighbour table with an
 ifIndex in it, whose rows are numbered as `lldpRemIndex` numbers them. It is
 read only for the neighbours the standard table leaves without a port.
+
+**`poe`: the maker's tables about Power over Ethernet.** The standard table
+(`pethPsePortTable`) says which ports may give power and do, and
+`pethMainPseTable` what the supply can give. How many watts a port draws, and
+often why it gives none, is only in the makers' own tables:
+
+```yaml
+snmp:
+  poe:                   # any number of tables; those the agent has are read
+    - rows: if_index     # what a row is numbered by: the ifIndex, or `port`
+                         #   (the default): the group and the port in it, as
+                         #   in the standard table, or the port alone
+      state:             # columns that say something of a port, and what
+        - oid: 1.3.6.1.4.1.14988.1.1.15.1.1.3       # mtxrPOEStatus
+          values: {1: disabled, 2: idle, 3: delivering, 4: overload, 5: short_circuit}
+      drawn_w:           # entries as below, a column each; `class` and
+                         #   `allotted_w` are written the same way
+        - {oid: 1.3.6.1.4.1.14988.1.1.15.1.1.6, scale: 0.1}   # mtxrPOEPower: tenths of a watt
+    - state:
+        - oid: 1.3.6.1.4.1.9.9.402.1.2.1.5          # cpeExtPsePortAdditionalStatus: BITS
+          bits: {0: budget, 1: overload}
+      entity: 1.3.6.1.4.1.9.9.402.1.2.1.11          # cpeExtPsePortEntPhyIndex: the port's
+                         #   entPhysicalIndex, by which ENTITY-MIB names its interface
+      supply:            # of what the ports are fed from: `capacity_w`,
+                         #   `allotted_w` and `drawn_w`, each a column with a
+                         #   row per group or one object ending in `.0`
+        allotted_w:
+          - {oid: 1.3.6.1.4.1.9.9.402.1.3.1.4, scale: 0.001}   # cpeExtMainPseUsedPower: milliwatts
+```
+
+A `state` column has `values` (numbers, or words in any case) or, for a
+column of BITS, `bits` counted from the left. What a value or a bit means is
+one of ten words:
+
+| Word | It says |
+|---|---|
+| `none` | The port cannot give power at all. It gets no row. |
+| `enabled` | It may give power. Whether it does is not said. |
+| `disabled` | It may not: somebody has switched it off. |
+| `idle` | It may, and nothing on it wants any. |
+| `delivering` | It gives power. |
+| `off` | It gives none, and why is not said. |
+| `budget`, `overload`, `short_circuit`, `fault` | It gives none to something that wants some, and that is why. |
+
+A value that is not listed says nothing, which is better than a guess. The
+first column that says something of a port is believed: put the one with what
+somebody configured before the one with what came of it.
+
+How the tables go together:
+
+* A table is one the agent has if any of its columns has a row. What a maker
+  says of a port comes before what the standard table says of it, field by
+  field; what neither says is unknown.
+* Of `class`, `drawn_w` and `allotted_w`, the first entry with a number for
+  the port counts. An entry has `oid` and may have `scale`, `absent` and
+  `signed`, and nothing else.
+* A port that gives power and draws 0 W is one whose agent does not measure:
+  the figure is unknown. One that draws something gives power, where no
+  column says whether it does.
+* A platform without a `poe` list is asked for the tables of `generic`, which
+  has those of every maker known here. One with a list is asked for no
+  others.
+
+A port numbered by group is tied to an interface by `entity`, by the names of
+the interfaces (`…2/0/7` is port 7 of group 2) or by the bridge's own table;
+where these disagree or say nothing it is left out, and the document says so
+(`missing`). Two notes on the supplies: modules that share one pool each
+repeat its capacity, so capacities are not to be added up; and a port whose
+`group` is empty is fed by the one supply of its switch.
 
 The rest is where the monitor reads CPU, memory and temperature. Six lists,
 each of entries:
@@ -815,6 +924,12 @@ block names must be an object the application's own name table knows, with
 that object's name as the first word of the comment on its line; the
 monitor's tests check that. Rows written by hand in the layout of a
 recording are synthetic, whoever made the recording.
+
+The tables under `poe` were written from the makers' MIB files too, and then
+read, outside this repository, from the published recordings of real switches
+that have them. Two sets are in no recording and have never been tried: those
+of the Vitesse switch software, on which ONV's managed switches run, and HP's
+figures for a port. The comment above each says so.
 
 ## Parsers
 

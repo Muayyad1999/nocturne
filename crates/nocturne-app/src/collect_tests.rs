@@ -255,6 +255,22 @@ async fn what_a_port_draws_is_the_agents_to_say_although_a_command_has_a_picture
     both.collect(json!([])).await;
     assert_eq!(both.stored(Kind::Poe).unwrap(), measured);
     assert_eq!(both.typed("show power inline"), 0);
+
+    // Whoever is logged in and asks (a playbook, a change being verified) is
+    // told what the command prints, and that is not kept in its place either.
+    let mut cli = connect::cli(&both.app, &both.id, CliOptions::default())
+        .await
+        .unwrap();
+    let printed = run_on(&both.app, &mut cli, &[Kind::Poe, Kind::MacTable])
+        .await
+        .unwrap();
+    cli.close().await;
+    assert_eq!(printed.poe.unwrap()[0].allotted_w, Some(15.4));
+    assert_eq!(both.stored(Kind::Poe).unwrap(), measured);
+    assert!(
+        both.stored(Kind::MacTable).unwrap().collected_at >= measured.collected_at,
+        "what is the command line's is kept"
+    );
 }
 
 #[tokio::test]

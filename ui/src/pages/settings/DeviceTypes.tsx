@@ -72,7 +72,12 @@ const KIND_SHORT: Record<Kind, string> = {
   routes: 'routes',
   health: 'health',
   inventory: 'hardware',
+  poe: 'PoE',
+  poe_budget: 'PoE budget',
 };
+
+/** What a profile can read of the kinds a device's page shows: it may read others besides. */
+const readable = (profile: ProfileRow) => KINDS.filter((kind) => profile.collects.includes(kind));
 
 /** The skeleton a new profile starts from. */
 const TEMPLATE = `id: my_switch
@@ -179,14 +184,14 @@ export function DeviceTypes() {
     {
       id: 'collects',
       header: 'Can read',
-      sortValue: (profile) => profile.collects.length,
+      sortValue: (profile) => readable(profile).length,
       cell: (profile) =>
-        profile.collects.length === 0 ? (
+        readable(profile).length === 0 ? (
           <span className={styles.muted}>nothing yet</span>
         ) : (
-          <Tooltip content={profile.collects.map((kind) => KIND_SHORT[kind]).join(', ')}>
+          <Tooltip content={readable(profile).map((kind) => KIND_SHORT[kind]).join(', ')}>
             <span className={styles.muted}>
-              {formatCount(profile.collects.length)} of {KINDS.length} kinds
+              {formatCount(readable(profile).length)} of {KINDS.length} kinds
             </span>
           </Tooltip>
         ),

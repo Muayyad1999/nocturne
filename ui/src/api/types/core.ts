@@ -442,9 +442,14 @@ export type Kind =
   | 'arp'
   | 'routes'
   | 'health'
-  | 'inventory';
+  | 'inventory'
+  | 'poe'
+  | 'poe_budget';
 
-/** Every kind, in the backend's order. */
+/**
+ * The kinds a device's page shows, in the backend's order. A profile may
+ * collect others, which have screens of their own (`qos`, `radio`).
+ */
 export const KINDS: readonly Kind[] = [
   'facts',
   'interfaces',
@@ -455,6 +460,8 @@ export const KINDS: readonly Kind[] = [
   'routes',
   'health',
   'inventory',
+  'poe',
+  'poe_budget',
 ];
 
 /** Interface counters, exactly as the device reports them. */
@@ -562,6 +569,47 @@ export interface InventoryItem {
   serial: string;
 }
 
+/**
+ * A row of `poe`: a port that can give power over Ethernet. A port that
+ * cannot has none. A figure the device does not give is absent, never zero:
+ * "not measured" and "draws nothing" are two different ports.
+ */
+export interface PoePort {
+  interface: string;
+  /** Whether it may give power, as it is configured. */
+  enabled?: boolean | null;
+  /** Whether it is giving power now. */
+  delivering?: boolean | null;
+  /** The class of what it powers, 0 to 8; absent when it powers nothing. */
+  class?: number | null;
+  /** Watts drawn from it now, as the device measures them. */
+  drawn_w?: number | null;
+  /** Watts the device has set aside for it, which is usually more. */
+  allotted_w?: number | null;
+  /** The supply it is fed from: {@link PoeBudget.group}, or empty where the device does not say. */
+  group: string;
+  /**
+   * Why it gives no power to something that wants some: `budget` (the supply
+   * has none left), `overload`, `short_circuit`, or `fault` for anything
+   * else. Empty when nothing is wrong or the device does not say.
+   */
+  fault: string;
+}
+
+/** A row of `poe_budget`: one supply that ports are fed from. */
+export interface PoeBudget {
+  /** How its ports name it; empty for the one supply of a switch that gives it no name. */
+  group: string;
+  /** Watts it can give. Modules that share one pool each repeat it: do not add them up. */
+  capacity_w?: number | null;
+  /** Watts set aside for ports. The next device is refused when this reaches the capacity. */
+  allotted_w?: number | null;
+  /** Watts drawn, as the device measures them. */
+  drawn_w?: number | null;
+  /** `on`, `off`, `faulty`, or empty when the device does not say. */
+  state: string;
+}
+
 /** The row type each kind stores. */
 export interface KindRow {
   facts: Facts;
@@ -573,6 +621,8 @@ export interface KindRow {
   routes: Route;
   health: Health;
   inventory: InventoryItem;
+  poe: PoePort;
+  poe_budget: PoeBudget;
 }
 
 /** One kind of data as last read from one device. */
@@ -997,6 +1047,39 @@ export interface SnmpMacPerVlan {
   context: string;
 }
 
+/** What a maker's column says of a port that may give power. */
+export type SnmpPoeWord =
+  /** It cannot give power at all. */
+  | 'none'
+  | 'enabled'
+  | 'disabled'
+  | 'idle'
+  | 'delivering'
+  /** It gives none, and why is not said. */
+  | 'off'
+  | 'budget'
+  | 'overload'
+  | 'short_circuit'
+  | 'fault';
+
+/** A maker's own table about Power over Ethernet. See docs/profiles.md, section `snmp`. */
+export interface SnmpPoe {
+  /** What its rows are numbered by: the group and the port in it, or the ifIndex. */
+  rows: 'port' | 'if_index';
+  /** One of `values` (by value) and `bits` (by number, for a column of BITS). */
+  state?: { oid: string; values?: Record<string, SnmpPoeWord>; bits?: Record<string, SnmpPoeWord> }[];
+  class?: (string | SnmpEntry)[];
+  drawn_w?: (string | SnmpEntry)[];
+  allotted_w?: (string | SnmpEntry)[];
+  /** The column with each port's `entPhysicalIndex`. */
+  entity?: string;
+  supply?: {
+    capacity_w?: (string | SnmpEntry)[];
+    allotted_w?: (string | SnmpEntry)[];
+    drawn_w?: (string | SnmpEntry)[];
+  };
+}
+
 /**
  * What is a platform's own about its SNMP agent: where to find health data
  * (each entry a bare OID or an {@link SnmpEntry}), and how its MAC address
@@ -1015,6 +1098,8 @@ export interface SnmpSpec {
   mac_per_vlan?: SnmpMacPerVlan;
   /** The maker's column with the ifIndex of each LLDP neighbour's port. */
   neighbor_port?: string;
+  /** The maker's tables about Power over Ethernet. */
+  poe?: SnmpPoe[];
 }
 
 /** A device type with inheritance applied. */

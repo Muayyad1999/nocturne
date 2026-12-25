@@ -140,7 +140,10 @@ export default function DeviceDetail({ id }: { id: string }) {
     profiles.data?.profiles.find((row) => row.id === value)?.name ?? value;
 
   /** The kinds this device type knows how to collect at all. */
-  const collectable = useMemo(() => new Set(profile?.collects ?? []), [profile]);
+  const collectable = useMemo(
+    () => new Set(KINDS.filter((kind) => profile?.collects.includes(kind))),
+    [profile],
+  );
   const collected = useMemo(
     () => new Map((status.data ?? []).map((entry) => [entry.kind, entry])),
     [status.data],

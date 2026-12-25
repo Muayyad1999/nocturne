@@ -11,7 +11,15 @@ import { Table, type TableColumn } from '@/design/Table';
 import { Badge } from '@/design/Badge';
 import { StatusDot } from '@/design/StatusDot';
 import { Tooltip } from '@/design/Tooltip';
-import { EMPTY, formatBytes, formatCount, formatDuration, formatPercent, formatRate } from '@/lib/format';
+import {
+  EMPTY,
+  formatBytes,
+  formatCount,
+  formatDuration,
+  formatNumber,
+  formatPercent,
+  formatRate,
+} from '@/lib/format';
 import { compareIp, compareNatural } from '@/lib/net';
 import type {
   ArpEntry,
@@ -22,6 +30,8 @@ import type {
   Kind,
   MacEntry,
   Neighbor,
+  PoeBudget,
+  PoePort,
   Route,
   Vlan,
 } from '@/api/types/core';
@@ -392,6 +402,113 @@ const INVENTORY_COLUMNS: TableColumn<InventoryItem>[] = [
   },
 ];
 
+const watts = (value: number | null | undefined): string =>
+  value == null ? EMPTY : `${formatNumber(value, { digits: 1 })} W`;
+
+const POWER_FAULT: Record<string, string> = {
+  budget: 'Refused: no power left',
+  overload: 'Refused: it takes too much',
+  short_circuit: 'Short circuit',
+};
+
+/** What a port does about power, as a tone and a few words. */
+export function powerState(row: PoePort): { tone: 'ok' | 'crit' | 'idle'; label: string } {
+  if (row.fault) return { tone: 'crit', label: POWER_FAULT[row.fault] ?? 'Fault' };
+  if (row.enabled === false) return { tone: 'idle', label: 'Switched off' };
+  if (row.delivering === true) return { tone: 'ok', label: 'Gives power' };
+  if (row.delivering === false) return { tone: 'idle', label: 'Gives none' };
+  return { tone: 'idle', label: 'Unknown' };
+}
+
+const POE_COLUMNS: TableColumn<PoePort>[] = [
+  {
+    id: 'interface',
+    header: 'Port',
+    width: 190,
+    mono: true,
+    required: true,
+    compare: (a, b) => compareNatural(a.interface, b.interface),
+    cell: (row) => row.interface,
+  },
+  {
+    id: 'state',
+    header: 'Power',
+    width: 200,
+    sortValue: (row) => powerState(row).label,
+    cell: (row) => {
+      const state = powerState(row);
+      return (
+        <span className={styles.inline}>
+          <StatusDot tone={state.tone} label={state.label} />
+          {state.label}
+        </span>
+      );
+    },
+  },
+  {
+    id: 'drawn',
+    header: 'Draws',
+    width: 100,
+    align: 'right',
+    sortValue: (row) => row.drawn_w,
+    cell: (row) => watts(row.drawn_w),
+  },
+  {
+    id: 'allotted',
+    header: 'Set aside',
+    width: 100,
+    align: 'right',
+    sortValue: (row) => row.allotted_w,
+    cell: (row) => watts(row.allotted_w),
+  },
+  {
+    id: 'class',
+    header: 'Class',
+    width: 80,
+    align: 'right',
+    sortValue: (row) => row.class,
+    cell: (row) => row.class ?? EMPTY,
+  },
+  { id: 'group', header: 'Supply', sortValue: (row) => row.group, cell: (row) => text(row.group) },
+];
+
+const POE_BUDGET_COLUMNS: TableColumn<PoeBudget>[] = [
+  {
+    id: 'group',
+    header: 'Supply',
+    width: 120,
+    required: true,
+    compare: (a, b) => compareNatural(a.group, b.group),
+    // Without a number it is the only one the device has.
+    cell: (row) => row.group || 'The one it has',
+  },
+  { id: 'state', header: 'State', width: 100, sortValue: (row) => row.state, cell: (row) => text(row.state) },
+  {
+    id: 'capacity',
+    header: 'Can give',
+    width: 110,
+    align: 'right',
+    sortValue: (row) => row.capacity_w,
+    cell: (row) => watts(row.capacity_w),
+  },
+  {
+    id: 'allotted',
+    header: 'Set aside',
+    width: 110,
+    align: 'right',
+    sortValue: (row) => row.allotted_w,
+    cell: (row) => watts(row.allotted_w),
+  },
+  {
+    id: 'drawn',
+    header: 'Drawn',
+    width: 110,
+    align: 'right',
+    sortValue: (row) => row.drawn_w,
+    cell: (row) => watts(row.drawn_w),
+  },
+];
+
 /** `facts` and `health` are one row about the whole device: a key-value list. */
 const FACTS_COLUMNS: TableColumn<{ label: string; value: ReactNode }>[] = [
   { id: 'label', header: 'Fact', width: 220, required: true, cell: (row) => row.label },
@@ -536,6 +653,26 @@ export function KindTable({ kind, rows, empty, id, maxHeight, fill, onRowActivat
           rowKey={(row) => row.__key}
         />
       );
+    case 'poe':
+      return (
+        <Table
+          {...common}
+          columns={POE_COLUMNS}
+          rows={keyed(rows as PoePort[])}
+          rowKey={(row) => row.__key}
+          defaultSort={{ columnId: 'interface', direction: 'asc' }}
+        />
+      );
+    case 'poe_budget':
+      return (
+        <Table
+          {...common}
+          columns={POE_BUDGET_COLUMNS}
+          rows={keyed(rows as PoeBudget[])}
+          rowKey={(row) => row.__key}
+          defaultSort={{ columnId: 'group', direction: 'asc' }}
+        />
+      );
     default: {
       const first = rows[0];
       const pairs =
@@ -569,4 +706,6 @@ const KIND_TABLE_LABEL: Record<Kind, string> = {
   routes: 'Routing table',
   health: 'Device health',
   inventory: 'Hardware inventory',
+  poe: 'Ports that can give power',
+  poe_budget: 'What the ports are powered from',
 };

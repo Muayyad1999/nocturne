@@ -93,8 +93,10 @@ rather than lasting for the size of the step.)
   has; here is when. The MAC and ARP tables are read every
   `tables_interval_s` — 300 s, the time after which a bridge forgets an
   address (`dot1dTpAgingTime` in IEEE 802.1D), so that none comes and goes
-  between two reads unseen — and what changes only when somebody configures
-  the device or moves a cable, its neighbours, every
+  between two reads unseen — and with them which ports give power
+  (`poe`, `poe_budget`): whether a dark camera still has any is the next
+  question after which port it is on. What changes only when somebody
+  configures the device or moves a cable, its neighbours, is read every
   `tables_slow_interval_s`. Each device has its turn at its own place in
   the first third of a round, which leaves whatever draws the network from
   the tables a quiet stretch in every round; it is never read twice at once,

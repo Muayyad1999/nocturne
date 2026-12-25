@@ -82,11 +82,13 @@ let job = jobs::start(app, JobSpec::new("config.backup", "Back up 12 devices").d
 });
 return Ok(jobs::started(&job));                                                 // RPC result {job_id}; UI follows `jobs.changed` / `jobs.log`
 
-// collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos, radio, radio_peers)
+// collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos, radio, radio_peers, poe, poe_budget)
 collect::run(app, device_id, &[Kind]) -> AppResult<Snapshot>       // over the device's command line, its SNMP agent, or both; stores what it read, publishes `collect.updated`
                                                                    // each kind keeps one source: the command line for what the profile reads where the device has a login,
-                                                                   // the agent (`monitor.snmp`) for the rest (snmp/: mac_table, arp, neighbors). The agent stands in for a command
-                                                                   // line that does not answer only while that has never brought the kind.
+                                                                   // the agent (`monitor.snmp`) for the rest (snmp/: mac_table, arp, neighbors, poe, poe_budget). The agent stands
+                                                                   // in for a command line that does not answer only while that has never brought the kind. `poe` and `poe_budget`
+                                                                   // are the agent's first, which measures where a command only says what is set aside; the line says them for a
+                                                                   // device without an agent, and until the agent has once.
 collect::run_within(app, device_id, &[Kind], Reach{cli: Option<Duration>, unattended: bool}) -> AppResult<Collected{snapshot, line, agent}>
                                                                    // the same, saying how long to wait for a session (None = not at all) and what came of each of the
                                                                    // two ways (None = not asked). `unattended`: nobody is waiting for this, so an unknown device is not

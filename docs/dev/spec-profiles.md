@@ -65,13 +65,15 @@ pub struct Snapshot {
     pub qos: Option<Vec<QosClass>>,         // `Some(vec![])` = no policy attached; `None` = not read
     pub radio: Option<Vec<Radio>>,          // `Some(vec![])` = no radio; rows in spec-radio.md
     pub radio_peers: Option<Vec<RadioPeer>>, // `Some(vec![])` = no peer registered
+    pub poe: Option<Vec<PoePort>>,          // `Some(vec![])` = no port that can give power
+    pub poe_budget: Option<Vec<PoeBudget>>, // never `Some(vec![])`: silence about a supply is `Unsupported`
     pub problems: Vec<Problem>,
     pub steps: Vec<StepReport>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Problem { pub kind: Kind, pub code: ProblemCode, pub message: String }
 #[serde(rename_all = "snake_case")]
-pub enum ProblemCode { Unsupported /* the profile defines no steps for this kind */, Failed /* every required step failed */, Partial /* some rows or fields could not be mapped */ }
+pub enum ProblemCode { Unsupported /* the profile defines no steps for this kind, or (`Kind::may_be_absent`: poe, poe_budget) the device knows none of their commands */, Failed /* every required step failed */, Partial /* some rows or fields could not be mapped */ }
 
 impl Snapshot {
     pub fn has(&self, kind: Kind) -> bool;
@@ -258,15 +260,18 @@ Every non-abstract profile fills, as far as the platform allows:
   (one row per radio interface and per registered peer: `model::Radio` and
   `model::RadioPeer`, specified in `spec-radio.md`, "The reads"; a row
   without its `interface`, `stack` and `role`, or a peer without its
-  `peer_mac`, is dropped and counted as `Partial`). Four optional fields of
+  `peer_mac`, is dropped and counted as `Partial`), `poe` and `poe_budget`
+  (one row per port that can give power and per supply: `model::PoePort` and
+  `model::PoeBudget`; watts set aside and watts drawn are two fields, and a
+  profile maps a command's column to the one it is). Four optional fields of
   the common kinds serve the reach walk of `spec-radio.md`:
   `Interface.parent` (the interface a VLAN rides on), `Interface.members` (a
   bond's), `MacEntry.bridge` and `Route.active`; absent means not read, and
   no profile has to fill them. Prefer one robust command per kind; add
   optional steps for enrichment.
-* `snmp`: OIDs for CPU / memory / temperature of that vendor, and how its
-  agent departs from the bridge MIBs (`mac_port`, `mac_per_vlan`) and from
-  LLDP-MIB (`neighbor_port`).
+* `snmp`: OIDs for CPU / memory / temperature of that vendor, how its agent
+  departs from the bridge MIBs (`mac_port`, `mac_per_vlan`) and from LLDP-MIB
+  (`neighbor_port`), and its own tables about Power over Ethernet (`poe`).
 
 Sources to consult for facts (commands, prompts, behaviours — not code to
 copy): the vendor's command references as you know them; Netmiko's

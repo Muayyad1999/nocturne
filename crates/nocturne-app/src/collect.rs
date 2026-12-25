@@ -374,11 +374,31 @@ pub async fn run_on(app: &App, cli: &mut Cli, kinds: &[Kind]) -> AppResult<Snaps
     };
     let collector = Collector::new(profiles::expressions(app));
     let snapshot = collector.collect(cli.session(), &platform, &kinds).await;
-    let readings = Reading::of(&snapshot, |kind| platform.profile.is_unverified(kind));
+    let mut readings = Reading::of(&snapshot, |kind| platform.profile.is_unverified(kind));
+    let mut failed = failed_in(&snapshot);
+    // Whoever holds the session sees what it says. What is stored stays the
+    // agent's, where it has told more than a command does.
+    let its_own = kinds_of_the_agent(app, &cli.device)?;
+    readings.retain(|reading| !its_own.contains(&reading.kind));
+    failed.retain(|(kind, _)| !its_own.contains(kind));
     let source = over_a_command_line(&cli.device);
     store_readings(app, &cli.device.id, readings, source)?;
-    record_failures(app, &cli.device.id, &failed_in(&snapshot), source)?;
+    record_failures(app, &cli.device.id, &failed, source)?;
     Ok(snapshot)
+}
+
+/// The kinds of [`AGENT_FIRST`] that the device's agent has brought, and
+/// which the command line is not to replace.
+fn kinds_of_the_agent(app: &App, device: &Device) -> AppResult<Vec<Kind>> {
+    let mut its_own = Vec::new();
+    if has_agent(device) {
+        for kind in AGENT_FIRST {
+            if latest(app, &device.id, kind)?.is_some_and(|stored| !from_a_command_line(&stored)) {
+                its_own.push(kind);
+            }
+        }
+    }
+    Ok(its_own)
 }
 
 /// What a document read over the device's command line says it came from.
@@ -488,14 +508,7 @@ pub async fn run_within(
     // What the agent has been asked for already, and what is its own
     // whatever the command line reads.
     let mut asked: Vec<Kind> = Vec::new();
-    let mut its_own: Vec<Kind> = Vec::new();
-    if agent {
-        for kind in AGENT_FIRST {
-            if latest(app, &device.id, kind)?.is_some_and(|stored| !from_a_command_line(&stored)) {
-                its_own.push(kind);
-            }
-        }
-    }
+    let mut its_own = kinds_of_the_agent(app, &device)?;
     if agent
         && login
         && reach.cli.is_some()
