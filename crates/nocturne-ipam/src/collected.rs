@@ -12,6 +12,7 @@ use nocturne_app::model::DeviceRow;
 use nocturne_app::{App, AppResult};
 use nocturne_drivers::model::{ArpEntry, Interface, Kind, Vlan as CollectedVlan};
 
+use crate::holders::{DAY_MS, HOUR_MS, MINUTE_MS};
 use crate::model::{Observation, ObservationKind};
 use crate::net;
 
@@ -50,6 +51,9 @@ pub struct DeviceCoverage {
     pub device: String,
     pub site: String,
     pub lab: bool,
+    /// The namespace its addresses live in.
+    #[serde(skip)]
+    pub scope: String,
     /// When the interface table was read; `None` means it never was.
     pub interfaces_at: Option<i64>,
     pub arp_at: Option<i64>,
@@ -118,10 +122,73 @@ fn from_interface(
         scope: device.scope.clone(),
         first_seen: collected_at,
         last_seen: collected_at,
+        answered_at: None,
+        fixed: false,
+        admin_up: interface.admin_up,
+        oper_up: interface.oper_up,
         collected_at,
         collector: collector.to_string(),
         current: true,
     })
+}
+
+/// What an ARP table says about when an entry was last answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Age {
+    /// It does not age: the router's own address, or one typed in by hand.
+    Fixed,
+    /// So long ago, in milliseconds.
+    Ago(i64),
+    /// The platform prints none.
+    Unsaid,
+}
+
+/// The ages of the platforms that print one: whole minutes (`12`), a clock
+/// (`0:12:34`, `00:12:34`) or, past a day, units (`1d02h`). `-` is an entry
+/// that has none.
+fn age_of(text: &str) -> Age {
+    let text = text.trim();
+    if text == "-" {
+        return Age::Fixed;
+    }
+    let number = |text: &str| -> Option<i64> {
+        (!text.is_empty() && text.len() <= 6 && text.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| text.parse().ok())
+            .flatten()
+    };
+    if let Some(minutes) = number(text) {
+        return Age::Ago(minutes * MINUTE_MS);
+    }
+    let clock: Option<Vec<i64>> = text.split(':').map(number).collect();
+    if let Some([hours, minutes, seconds]) = clock.as_deref() {
+        return Age::Ago(hours * HOUR_MS + minutes * MINUTE_MS + seconds * 1000);
+    }
+    let mut ago = 0;
+    let mut digits = String::new();
+    for c in text.chars() {
+        let unit = match c {
+            c if c.is_ascii_digit() => {
+                digits.push(c);
+                continue;
+            }
+            'y' => 365 * DAY_MS,
+            'w' => 7 * DAY_MS,
+            'd' => DAY_MS,
+            'h' => HOUR_MS,
+            'm' => MINUTE_MS,
+            's' => 1000,
+            _ => return Age::Unsaid,
+        };
+        let Some(count) = number(&digits) else {
+            return Age::Unsaid;
+        };
+        ago += count * unit;
+        digits.clear();
+    }
+    if text.is_empty() || !digits.is_empty() {
+        return Age::Unsaid;
+    }
+    Age::Ago(ago)
 }
 
 fn from_arp(
@@ -141,6 +208,7 @@ fn from_arp(
     let mac = nocturne_tools::mac::info(&entry.mac)
         .map(|info| info.colon)
         .unwrap_or_else(|_| entry.mac.clone());
+    let age = age_of(&entry.age);
     Some(Observation {
         ip: address.text,
         kind: ObservationKind::Arp,
@@ -154,6 +222,13 @@ fn from_arp(
         scope: device.scope.clone(),
         first_seen: collected_at,
         last_seen: collected_at,
+        answered_at: match age {
+            Age::Ago(ago) => Some(collected_at - ago),
+            Age::Fixed | Age::Unsaid => None,
+        },
+        fixed: age == Age::Fixed,
+        admin_up: None,
+        oper_up: None,
         collected_at,
         collector: collector.to_string(),
         current: true,
@@ -162,6 +237,71 @@ fn from_arp(
 
 fn stored_of<'a>(stored: &'a [Stored], device_id: &str) -> Option<&'a Stored> {
     stored.iter().find(|row| row.device_id == device_id)
+}
+
+/// The addresses of an interface table, and how many were left out.
+fn configured_in(device: &DeviceInfo, stored: &Stored) -> (Vec<Observation>, u32) {
+    let mut found = Vec::new();
+    let mut skipped = 0;
+    for interface in stored.typed::<Interface>() {
+        for text in interface.ipv4.iter().chain(interface.ipv6.iter()) {
+            match from_interface(
+                device,
+                &interface,
+                text,
+                stored.collected_at,
+                &stored.source,
+            ) {
+                Some(observation) => found.push(observation),
+                None => skipped += 1,
+            }
+        }
+    }
+    (found, skipped)
+}
+
+/// The entries of an ARP table, and how many were left out.
+fn answered_in(device: &DeviceInfo, stored: &Stored) -> (Vec<Observation>, u32) {
+    let mut found = Vec::new();
+    let mut skipped = 0;
+    for entry in stored.typed::<ArpEntry>() {
+        match from_arp(device, &entry, stored.collected_at, &stored.source) {
+            Some(observation) => found.push(observation),
+            None => skipped += 1,
+        }
+    }
+    (found, skipped)
+}
+
+/// The table read before the newest one: `(when, its rows)`.
+///
+/// Two collections close together are one sync, and what changed between them
+/// would be lost to the history of who had an address.
+pub fn table_before(
+    app: &App,
+    device: &DeviceCoverage,
+    kind: ObservationKind,
+) -> AppResult<Option<(i64, Vec<Observation>)>> {
+    let table = match kind {
+        ObservationKind::Interface => Kind::Interfaces,
+        ObservationKind::Arp => Kind::Arp,
+    };
+    let info = DeviceInfo {
+        id: device.device_id.clone(),
+        name: device.device.clone(),
+        site: device.site.clone(),
+        scope: device.scope.clone(),
+        lab: device.lab,
+    };
+    Ok(
+        collect::previous(app, &device.device_id, table)?.map(|stored| {
+            let (rows, _) = match kind {
+                ObservationKind::Interface => configured_in(&info, &stored),
+                ObservationKind::Arp => answered_in(&info, &stored),
+            };
+            (stored.collected_at, rows)
+        }),
+    )
 }
 
 /// Read the latest collected interfaces and ARP tables of the given devices
@@ -184,6 +324,7 @@ pub fn harvest(app: &App, device_ids: &[String]) -> AppResult<Harvest> {
             device: device.name.clone(),
             site: device.site.clone(),
             lab: device.lab,
+            scope: device.scope.clone(),
             interfaces_at: None,
             arp_at: None,
             addresses_configured: 0,
@@ -193,23 +334,10 @@ pub fn harvest(app: &App, device_ids: &[String]) -> AppResult<Harvest> {
         match stored_of(&interfaces, &device.id) {
             Some(stored) => {
                 coverage.interfaces_at = Some(stored.collected_at);
-                for interface in stored.typed::<Interface>() {
-                    for text in interface.ipv4.iter().chain(interface.ipv6.iter()) {
-                        match from_interface(
-                            device,
-                            &interface,
-                            text,
-                            stored.collected_at,
-                            &stored.source,
-                        ) {
-                            Some(observation) => {
-                                coverage.addresses_configured += 1;
-                                harvest.interfaces.push(observation);
-                            }
-                            None => harvest.skipped_addresses += 1,
-                        }
-                    }
-                }
+                let (rows, skipped) = configured_in(device, stored);
+                coverage.addresses_configured = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+                harvest.skipped_addresses += skipped;
+                harvest.interfaces.extend(rows);
                 if coverage.addresses_configured == 0 {
                     coverage.reason = Some(
                         "its interface table was read and no interface carries an address"
@@ -223,16 +351,10 @@ pub fn harvest(app: &App, device_ids: &[String]) -> AppResult<Harvest> {
         }
         if let Some(stored) = stored_of(&arp_tables, &device.id) {
             coverage.arp_at = Some(stored.collected_at);
-            for entry in stored.typed::<ArpEntry>() {
-                if let Some(observation) =
-                    from_arp(device, &entry, stored.collected_at, &stored.source)
-                {
-                    coverage.arp_entries += 1;
-                    harvest.arp.push(observation);
-                } else {
-                    harvest.skipped_addresses += 1;
-                }
-            }
+            let (rows, skipped) = answered_in(device, stored);
+            coverage.arp_entries = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+            harvest.skipped_addresses += skipped;
+            harvest.arp.extend(rows);
         }
         harvest.coverage.push(coverage);
     }
@@ -359,5 +481,38 @@ mod tests {
             "ARP says nothing about the mask"
         );
         assert_eq!(observation.last_seen, 7_000);
+        assert!(
+            observation.fixed && observation.answered_at.is_none(),
+            "`-` is an entry that does not age, not one that answered now"
+        );
+    }
+
+    #[test]
+    fn an_age_says_when_somebody_last_answered_however_it_is_printed() {
+        let at = 100 * DAY_MS;
+        let answered = |age: &str| {
+            let entry = ArpEntry {
+                ip: "10.1.10.9".into(),
+                mac: "0000.0c12.3456".into(),
+                interface: "Vlan10".into(),
+                age: age.into(),
+            };
+            let observation = from_arp(&device(), &entry, at, "cli").unwrap();
+            (
+                observation.answered_at.map(|then| (at - then) / 1000),
+                observation.fixed,
+            )
+        };
+        // Minutes, a clock, and units past a day.
+        assert_eq!(answered("0"), (Some(0), false));
+        assert_eq!(answered("239"), (Some(239 * 60), false));
+        assert_eq!(answered("0:02:39"), (Some(159), false));
+        assert_eq!(answered("00:14:47"), (Some(887), false));
+        assert_eq!(answered("1d02h"), (Some(26 * 3600), false));
+        assert_eq!(answered("-"), (None, true));
+        // Not saying is not zero.
+        for unsaid in ["", "N/A", "never", "1d2", "12:34", "h"] {
+            assert_eq!(answered(unsaid), (None, false), "{unsaid:?}");
+        }
     }
 }

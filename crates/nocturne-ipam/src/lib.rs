@@ -24,15 +24,22 @@
 //! [`nocturne_tools::subnet`] and [`nocturne_tools::vlsm`].
 
 pub mod addresses;
+pub mod alerts;
 pub mod api;
 pub mod collected;
 pub mod conflicts;
 pub mod db;
+pub mod history;
+pub mod holders;
+pub mod identity;
+pub mod labs;
 pub mod model;
 pub mod net;
 pub mod portability;
 pub mod prefixes;
+pub mod reread;
 pub mod sync;
+pub mod taken;
 pub mod vlans;
 
 /// Register this feature's settings, tables, RPC methods and watcher.

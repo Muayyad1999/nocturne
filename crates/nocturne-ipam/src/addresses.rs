@@ -10,15 +10,18 @@
 use std::collections::BTreeMap;
 
 use nocturne_app::util::now_ms;
-use nocturne_app::{App, AppError, AppResult};
+use nocturne_app::{App, AppError, AppResult, inventory};
+use serde_json::json;
 
-use crate::db;
+use crate::holders::Span;
 use crate::model::{
-    Address, AddressRecord, AddressSource, Disagreement, Observation, ObservationKind, Prefix,
-    Settings, Status,
+    Address, AddressRecord, AddressSource, Disagreement, FreeRange, Holder, Observation,
+    ObservationKind, Prefix, Settings, Status, Taken,
 };
 use crate::net::{self, Addr, Net};
 use crate::prefixes::{self, Entry};
+use crate::taken::{self, Claims, Missing};
+use crate::{conflicts, db};
 
 /// The most we will hand out in one `ipam.next_address` call.
 const MAX_NEXT: usize = 1024;
@@ -38,11 +41,16 @@ fn in_dhcp_range(prefix: &Prefix, value: u128, family: u8) -> bool {
 
 /// The sighting that gets to fill in the identity fields when there is no
 /// record: an address configured on an interface beats one that merely
-/// answered, and the most recently collected beats the rest.
+/// answered, and among those the holder that was heard from last. An interface
+/// that is shut down holds nothing against somebody who answers.
 fn strongest(observations: &[Observation]) -> Option<&Observation> {
     observations.iter().max_by_key(|observation| {
+        let configured = observation.kind == ObservationKind::Interface;
         (
-            observation.kind == ObservationKind::Interface,
+            configured && !observation.is_shut(),
+            observation.current,
+            observation.heard_at(),
+            configured,
             observation.collected_at,
         )
     })
@@ -52,36 +60,62 @@ fn same_mac(left: &str, right: &str) -> bool {
     db::bare_mac(left).eq_ignore_ascii_case(&db::bare_mac(right))
 }
 
+/// What is known about an address besides its record and its sightings. It is
+/// decided by those who can see more than one address.
+#[derive(Clone, Debug, Default)]
+pub struct Besides {
+    /// Everybody who has it, when that is more than one ([`crate::conflicts`]).
+    pub holders: Vec<Holder>,
+    /// Its record claims a block it is not in.
+    pub misfiled: bool,
+    /// Why it is spoken for although nothing may answer ([`crate::taken`]).
+    pub taken: Vec<Taken>,
+}
+
 /// One row for one address.
-///
-/// `conflict` is decided by [`crate::conflicts`], which can see the whole
-/// estate; this function only reports it.
 pub fn compose(
     address: &Addr,
+    scope: &str,
     record: Option<&AddressRecord>,
     observations: &[Observation],
     prefix: Option<&Entry>,
-    conflict: bool,
+    besides: Besides,
 ) -> Address {
-    let live: Vec<&Observation> = observations.iter().collect();
-    let observed = !live.is_empty();
+    let observed = !observations.is_empty();
+    // Configured on nothing but interfaces that are shut down, it is not in
+    // use: it is waiting for one of them to come up.
+    let in_use = observations
+        .iter()
+        .any(|observation| !observation.is_shut());
     let best = strongest(observations);
-    let first_seen = live.iter().map(|o| o.first_seen).min();
-    let last_seen = live.iter().map(|o| o.last_seen).max();
+    // The two times are those of the holder this row shows. An address that
+    // was somebody else's until this morning has not been *his* since March.
+    let of_the_holder = |observation: &&Observation| {
+        best.is_some_and(|best| match (&best.mac, &observation.mac) {
+            (Some(shown), Some(other)) => same_mac(shown, other),
+            _ => true,
+        })
+    };
+    let shown = || observations.iter().filter(of_the_holder);
+    let first_seen = shown().map(|observation| observation.first_seen).min();
+    let last_seen = shown().map(|observation| observation.last_seen).max();
 
-    let status = if conflict {
+    let status = if besides.misfiled || !besides.holders.is_empty() {
         Status::Conflict
     } else if let Some(record) = record {
         record.status
-    } else if observed {
+    } else if in_use {
         match prefix {
             Some(entry) if in_dhcp_range(&entry.prefix, address.value, address.family) => {
                 Status::Dhcp
             }
             _ => Status::Active,
         }
+    } else if observed || !besides.taken.is_empty() {
+        Status::Taken
     } else {
-        // Nothing documented it and nothing has answered on it.
+        // Nothing documented it, nothing has answered on it and nothing is
+        // configured with it.
         Status::Free
     };
 
@@ -106,6 +140,8 @@ pub fn compose(
                     field: "device".into(),
                     documented: documented.clone(),
                     observed: observation.device_id.clone(),
+                    documented_name: None,
+                    observed_name: Some(observation.device.clone()),
                     device_id: observation.device_id.clone(),
                     device: observation.device.clone(),
                     interface: observation.interface.clone(),
@@ -120,6 +156,8 @@ pub fn compose(
                     field: "interface".into(),
                     documented: documented.clone(),
                     observed: observation.interface.clone(),
+                    documented_name: None,
+                    observed_name: None,
                     device_id: observation.device_id.clone(),
                     device: observation.device.clone(),
                     interface: observation.interface.clone(),
@@ -133,6 +171,8 @@ pub fn compose(
                     field: "mac".into(),
                     documented: documented.clone(),
                     observed: seen.clone(),
+                    documented_name: None,
+                    observed_name: None,
                     device_id: observation.device_id.clone(),
                     device: observation.device.clone(),
                     interface: observation.interface.clone(),
@@ -144,6 +184,7 @@ pub fn compose(
 
     Address {
         ip: address.text.clone(),
+        scope: scope.to_string(),
         prefix_id: record
             .and_then(|record| record.prefix_id.clone())
             .or_else(|| prefix.map(|entry| entry.prefix.id.clone())),
@@ -173,7 +214,93 @@ pub fn compose(
         observed,
         observations: observations.to_vec(),
         disagreements,
+        holders: besides.holders,
+        taken: besides.taken,
     }
+}
+
+/// Put the names beside the ids of the devices a record and the network
+/// disagree about. [`compose`] has no inventory to ask.
+pub fn name_devices(app: &App, rows: &mut [Address]) {
+    let mut names: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for disagreement in rows
+        .iter_mut()
+        .flat_map(|row| &mut row.disagreements)
+        .filter(|disagreement| disagreement.field == "device")
+    {
+        disagreement.documented_name = names
+            .entry(disagreement.documented.clone())
+            .or_insert_with(|| {
+                inventory::get(app, &disagreement.documented)
+                    .ok()
+                    .map(|device| device.name)
+            })
+            .clone();
+    }
+}
+
+/// An ARP sighting too old to count as occupancy any more.
+fn is_too_old(observation: &Observation, floor: i64) -> bool {
+    observation.kind == ObservationKind::Arp && observation.last_seen < floor
+}
+
+/// The rows of some addresses, whatever is known about each. The records and
+/// the sightings are fetched for all of them in two queries.
+pub fn rows_of(
+    app: &App,
+    settings: &Settings,
+    entries: &[Entry],
+    keys: &[(String, String)],
+) -> AppResult<Vec<Address>> {
+    let store = app.store();
+    let records = db::records_of(store, keys)?;
+    let mut observations = db::observations_of(store, keys)?;
+    let floor = prefixes::arp_floor(settings, now_ms());
+    let mut rows = Vec::with_capacity(keys.len());
+    for key in keys {
+        let (scope, ip) = key;
+        let address = net::addr(ip)?;
+        let record = records.get(key);
+        let mut evidence = observations.remove(key).unwrap_or_default();
+        evidence.retain(|observation| !is_too_old(observation, floor));
+        let around = entries
+            .iter()
+            .filter(|entry| entry.scope == *scope && entry.net.contains_addr(&address));
+        let claims = Claims::on(store, scope, &address)?.planned(around);
+        let disputes = conflicts::disputes(store, settings, Span::One(scope, &address))?;
+        let besides = Besides {
+            holders: match disputes.get(scope, ip) {
+                Some(dispute) => conflicts::holders_of(store, dispute)?,
+                None => Vec::new(),
+            },
+            misfiled: record.is_some_and(|record| conflicts::is_misfiled(entries, record)),
+            taken: claims.of(&address),
+        };
+        rows.push(compose(
+            &address,
+            scope,
+            record,
+            &evidence,
+            prefixes::containing(entries, scope, &address),
+            besides,
+        ));
+    }
+    name_devices(app, &mut rows);
+    Ok(rows)
+}
+
+/// The row of one address, whatever is known about it.
+pub fn row_of(
+    app: &App,
+    settings: &Settings,
+    entries: &[Entry],
+    scope: &str,
+    address: &Addr,
+) -> AppResult<Address> {
+    let keys = [(scope.to_string(), address.text.clone())];
+    rows_of(app, settings, entries, &keys)?
+        .pop()
+        .ok_or_else(|| AppError::internal(format!("no row for {}", address.text)))
 }
 
 /// Every address of a prefix: the records, the sightings, and — for a block
@@ -184,22 +311,19 @@ pub fn in_prefix(
     settings: &Settings,
     entry: &Entry,
     entries: &[Entry],
-    conflicting: &dyn Fn(&str, &str) -> bool,
+    claims: &Claims,
 ) -> AppResult<Vec<Address>> {
-    let scope = entry.scope.clone();
-    let records = db::records_in(app.store(), &scope, &entry.net)?;
-    let observations = db::observations_in(app.store(), &scope, &entry.net)?;
+    let store = app.store();
+    let scope = entry.scope.as_str();
+    let records = db::records_in(store, scope, &entry.net)?;
+    let observations = db::observations_in(store, scope, &entry.net)?;
+    let disputes = conflicts::disputes(store, settings, Span::Block(scope, &entry.net))?;
     let floor = prefixes::arp_floor(settings, now_ms());
     // The prefixes inside this one, so that a row's DHCP range and prefix id
     // come from the most specific block without walking the whole tree per
     // address: a /16 grid would otherwise be a quarter of a million compares.
-    let inside: Vec<&Entry> = entries
-        .iter()
-        .filter(|candidate| {
-            candidate.scope == scope
-                && candidate.prefix.id != entry.prefix.id
-                && entry.net.contains_net(&candidate.net)
-        })
+    let inside: Vec<&Entry> = prefixes::inside(entries, entry)
+        .filter(|candidate| candidate.prefix.id != entry.prefix.id)
         .collect();
     let most_specific = |address: &Addr| -> Option<&Entry> {
         inside
@@ -216,7 +340,7 @@ pub fn in_prefix(
         by_ip.entry(value).or_default().0 = Some(record);
     }
     for observation in observations {
-        if observation.kind == ObservationKind::Arp && observation.last_seen < floor {
+        if is_too_old(&observation, floor) {
             continue;
         }
         let value = net::addr(&observation.ip)?.value;
@@ -225,64 +349,48 @@ pub fn in_prefix(
 
     // The grid: a block with no more addresses than the setting allows is
     // listed in full, so that "nothing here" is visible as rows rather than
-    // as a gap.
-    let grid = entry.net.total() <= u64::from(settings.grid_max_addresses);
-    let mut rows: Vec<Address> = Vec::new();
-    if grid {
+    // as a gap. What has a record or a sighting outside the host range (a
+    // record on the network address, say) is listed as well.
+    if entry.net.total() <= u64::from(settings.grid_max_addresses) {
         let (first, last) = entry.net.host_range();
-        // Anything with a record or a sighting outside the host range (a
-        // record on the network address, say) is merged in rather than lost.
-        let outside: Vec<u128> = by_ip
-            .keys()
-            .copied()
-            .filter(|value| *value < first || *value > last)
-            .collect();
-        for value in outside {
-            let (record, observations) = by_ip.remove(&value).unwrap_or_default();
-            let address = Addr::new(entry.net.family, value);
-            let conflict = conflicting(&scope, &address.text);
-            rows.push(compose(
-                &address,
-                record.as_ref(),
-                &observations,
-                most_specific(&address),
-                conflict,
-            ));
+        for value in first..=last {
+            by_ip.entry(value).or_default();
         }
-        let mut value = first;
-        loop {
-            let address = Addr::new(entry.net.family, value);
-            let (record, observations) = by_ip.remove(&value).unwrap_or_default();
-            let conflict = conflicting(&scope, &address.text);
-            rows.push(compose(
-                &address,
-                record.as_ref(),
-                &observations,
-                most_specific(&address),
-                conflict,
-            ));
-            if value == last {
-                break;
+    } else {
+        // Too large for that, the block lists what is known about it, and an
+        // address that is taken is known. A pool of them is one line of the
+        // block's own list, not ten thousand rows.
+        for (from, to) in taken::inside(&claims.joined(entry.net.family), &entry.net) {
+            if to - from < 16 {
+                for value in from..=to {
+                    by_ip.entry(value).or_default();
+                }
             }
-            value += 1;
         }
-        // The merged-in rows go to their place in address order.
-        rows.sort_by_key(|row| net::addr(&row.ip).map(|address| address.value).unwrap_or(0));
-        return Ok(rows);
     }
-    // A block too large to grid lists only what is known about it, which is
-    // already in address order.
+    let mut rows: Vec<Address> = Vec::with_capacity(by_ip.len());
     for (value, (record, observations)) in by_ip {
         let address = Addr::new(entry.net.family, value);
-        let conflict = conflicting(&scope, &address.text);
+        let besides = Besides {
+            holders: match disputes.get(scope, &address.text) {
+                Some(dispute) => conflicts::holders_of(store, dispute)?,
+                None => Vec::new(),
+            },
+            misfiled: record
+                .as_ref()
+                .is_some_and(|record| conflicts::is_misfiled(entries, record)),
+            taken: claims.of(&address),
+        };
         rows.push(compose(
             &address,
+            scope,
             record.as_ref(),
             &observations,
             most_specific(&address),
-            conflict,
+            besides,
         ));
     }
+    name_devices(app, &mut rows);
     Ok(rows)
 }
 
@@ -300,7 +408,7 @@ pub fn occupied_values(
         values.push(net::addr(&record.ip)?.value);
     }
     for observation in db::observations_in(app.store(), scope, block)? {
-        if observation.kind == ObservationKind::Arp && observation.last_seen < floor {
+        if is_too_old(&observation, floor) {
             continue;
         }
         values.push(net::addr(&observation.ip)?.value);
@@ -338,6 +446,11 @@ pub struct Skipped {
     pub documented: u32,
     pub seen_on_an_interface: u32,
     pub seen_in_arp: u32,
+    /// Spoken for by a stored configuration: a shared address, a pool, an
+    /// interface that is shut down. `taken` of the answer says by which.
+    pub taken: u32,
+    /// Free, and too few of them side by side.
+    pub too_few_together: u32,
     pub asked_to_skip: u32,
 }
 
@@ -349,6 +462,15 @@ pub struct NextAddresses {
     /// Fewer than asked for, because the block ran out.
     pub exhausted: bool,
     pub skipped: Skipped,
+    /// What is spoken for in this block without answering, and why.
+    pub taken: Vec<Taken>,
+    /// When the addresses were to be side by side and no gap is wide enough:
+    /// the widest there is.
+    pub widest: Option<FreeRange>,
+    /// The devices of this block whose configuration could not be taken into
+    /// account. What they share or hand out is not known, and a free address
+    /// may be one of those.
+    pub not_read: Vec<Missing>,
     /// What the answer rests on: an address nothing has answered on is not
     /// known to be free, it is known not to have been seen.
     ///
@@ -364,27 +486,52 @@ pub struct NextAddresses {
     pub seen_until: Option<i64>,
 }
 
+/// What to look for.
+#[derive(Clone, Copy, Debug)]
+pub struct Wanted {
+    pub count: usize,
+    /// Leave this many addresses alone at the start of the block.
+    pub skip_first: u64,
+    /// All of them in one gap: `.20` to `.23`, not `.20`, `.22`, `.31`, `.40`.
+    pub together: bool,
+}
+
+/// The devices with an interface in a block: the ones whose configuration has
+/// a say in it.
+pub fn devices_in(app: &App, entry: &Entry) -> AppResult<Vec<(String, String)>> {
+    let mut devices: Vec<(String, String)> =
+        db::interfaces_in(app.store(), &entry.scope, &entry.net, 500)?
+            .into_iter()
+            .map(|observation| (observation.device_id, observation.device))
+            .collect();
+    devices.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
+    devices.dedup();
+    Ok(devices)
+}
+
 pub fn next_free(
     app: &App,
     settings: &Settings,
+    entries: &[Entry],
     entry: &Entry,
-    count: usize,
-    skip_first: u64,
+    wanted: Wanted,
 ) -> AppResult<NextAddresses> {
-    let count = count.clamp(1, MAX_NEXT);
+    let count = wanted.count.clamp(1, MAX_NEXT);
     let floor = prefixes::arp_floor(settings, now_ms());
-    let scope = &entry.scope;
+    let store = app.store();
+    let scope = entry.scope.as_str();
     let block = &entry.net;
 
     let mut skipped = Skipped::default();
     // What is claimed, as a sorted list of numbers with why.
     let mut claimed: BTreeMap<u128, &'static str> = BTreeMap::new();
-    for record in db::records_in(app.store(), scope, block)? {
+    for record in db::records_in(store, scope, block)? {
         claimed.insert(net::addr(&record.ip)?.value, "documented");
     }
-    let observations = db::observations_in(app.store(), scope, block)?;
+    let observations = db::observations_in(store, scope, block)?;
     for observation in &observations {
-        if observation.kind == ObservationKind::Arp && observation.last_seen < floor {
+        // An interface that is shut down is one of the claims below.
+        if is_too_old(observation, floor) || observation.is_shut() {
             continue;
         }
         let value = net::addr(&observation.ip)?.value;
@@ -405,27 +552,27 @@ pub fn next_free(
             Some(_) => {}
         }
     }
-    if let Some(gateway) = &entry.prefix.gateway {
-        claimed.insert(net::addr(gateway)?.value, "gateway");
+    // The gateways and DHCP ranges of the blocks inside this one hold for
+    // their addresses whichever block is asked.
+    let mut runs: Vec<(u128, u128, &'static str)> = Vec::new();
+    for inner in prefixes::inside(entries, entry) {
+        if let Some(gateway) = &inner.prefix.gateway {
+            claimed.insert(net::addr(gateway)?.value, "gateway");
+        }
+        if let Some(dhcp) = &inner.prefix.dhcp
+            && let (Ok(start), Ok(end)) = (net::addr(&dhcp.start), net::addr(&dhcp.end))
+        {
+            runs.push((start.value, end.value, "dhcp"));
+        }
     }
+    let claims = Claims::in_block(store, scope, block)?;
+    for (from, to) in taken::inside(&claims.joined(block.family), block) {
+        runs.push((from, to, "taken"));
+    }
+    runs.sort_unstable();
 
     let (first, last) = block.host_range();
-    let mut value = match first.checked_add(u128::from(skip_first)) {
-        Some(start) if start <= last => start,
-        _ => {
-            skipped.asked_to_skip = u32::try_from(skip_first).unwrap_or(u32::MAX);
-            return Ok(NextAddresses {
-                prefix_id: entry.prefix.id.clone(),
-                cidr: block.cidr(),
-                addresses: Vec::new(),
-                exhausted: true,
-                skipped,
-                basis: basis_text(&observations, floor),
-                seen_until: newest_collection(&observations),
-            });
-        }
-    };
-    skipped.asked_to_skip = u32::try_from(skip_first).unwrap_or(u32::MAX);
+    skipped.asked_to_skip = u32::try_from(wanted.skip_first).unwrap_or(u32::MAX);
     if block.family == 4 && block.len <= 30 {
         skipped.network = 1;
         skipped.broadcast = 1;
@@ -434,69 +581,107 @@ pub fn next_free(
         skipped.anycast = 1;
     }
 
-    let mut addresses = Vec::new();
-    while addresses.len() < count && value <= last {
-        if let Some(dhcp) = &entry.prefix.dhcp
-            && let (Ok(start), Ok(end)) = (net::addr(&dhcp.start), net::addr(&dhcp.end))
-            && value >= start.value
-            && value <= end.value
-        {
-            skipped.dhcp_range += u32::try_from(end.value - value + 1).unwrap_or(u32::MAX);
-            match end.value.checked_add(1) {
-                Some(next) => value = next,
-                None => break,
+    let mut found: Vec<u128> = Vec::new();
+    // The gap being walked through, when they have to be together.
+    let mut gap: Vec<u128> = Vec::new();
+    let mut widest: Option<(u128, u128)> = None;
+    let mut next = first
+        .checked_add(u128::from(wanted.skip_first))
+        .filter(|start| *start <= last);
+    while let Some(value) = next {
+        if found.len() >= count || value > last {
+            break;
+        }
+        let run = runs
+            .iter()
+            .find(|(from, to, _)| *from <= value && value <= *to);
+        let mut upto = value;
+        let blocked = match (claimed.get(&value), run) {
+            // The address itself says more than the run it is in.
+            (Some(why), _) => {
+                match *why {
+                    "documented" => skipped.documented += 1,
+                    "interface" => skipped.seen_on_an_interface += 1,
+                    "arp" => skipped.seen_in_arp += 1,
+                    _ => skipped.gateway += 1,
+                }
+                true
             }
-            continue;
+            (None, Some((_, to, why))) => {
+                // Up to the end of the run, or to the next address in it that
+                // has something to say of its own.
+                let end = claimed
+                    .range(value..=(*to).min(last))
+                    .next()
+                    .map_or((*to).min(last), |(at, _)| at - 1);
+                let size = u32::try_from(end - value + 1).unwrap_or(u32::MAX);
+                match *why {
+                    "dhcp" => skipped.dhcp_range = skipped.dhcp_range.saturating_add(size),
+                    _ => skipped.taken = skipped.taken.saturating_add(size),
+                }
+                upto = end;
+                true
+            }
+            (None, None) => false,
+        };
+        if wanted.together {
+            if blocked {
+                skipped.too_few_together += count_of(gap.len());
+                gap.clear();
+            } else {
+                gap.push(value);
+                let size = |(from, to): (u128, u128)| to - from;
+                let here = (gap[0], value);
+                if widest.is_none_or(|before| size(here) > size(before)) {
+                    widest = Some(here);
+                }
+                if gap.len() >= count {
+                    found = std::mem::take(&mut gap);
+                }
+            }
+        } else if !blocked {
+            found.push(value);
         }
-        match claimed.get(&value) {
-            Some(&"documented") => skipped.documented += 1,
-            Some(&"interface") => skipped.seen_on_an_interface += 1,
-            Some(&"arp") => skipped.seen_in_arp += 1,
-            Some(&"gateway") => skipped.gateway += 1,
-            Some(_) => {}
-            None => addresses.push(net::text_of(block.family, value)),
-        }
-        match value.checked_add(1) {
-            Some(next) => value = next,
-            None => break,
-        }
+        next = upto.checked_add(1);
     }
+    skipped.too_few_together += count_of(gap.len());
     Ok(NextAddresses {
         prefix_id: entry.prefix.id.clone(),
         cidr: block.cidr(),
-        exhausted: addresses.len() < count,
-        addresses,
+        exhausted: found.len() < count,
+        widest: widest
+            .filter(|_| found.is_empty())
+            .map(|(from, to)| prefixes::range_of(block.family, from, to)),
+        addresses: found
+            .into_iter()
+            .map(|value| net::text_of(block.family, value))
+            .collect(),
         skipped,
+        taken: claims.list(),
+        not_read: taken::missing(store, &devices_in(app, entry)?)?,
         basis: basis_text(&observations, floor),
-        seen_until: newest_collection(&observations),
+        seen_until: observations
+            .iter()
+            .map(|observation| observation.collected_at)
+            .max(),
     })
 }
 
-/// When the newest sighting here was collected.
-fn newest_collection(observations: &[Observation]) -> Option<i64> {
-    observations
-        .iter()
-        .map(|observation| observation.collected_at)
-        .max()
+fn count_of(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 fn basis_text(observations: &[Observation], floor: i64) -> String {
     let fresh = observations
         .iter()
-        .filter(|observation| {
-            observation.kind == ObservationKind::Interface || observation.last_seen >= floor
-        })
+        .filter(|observation| !is_too_old(observation, floor))
         .count();
-    let newest = observations
-        .iter()
-        .map(|observation| observation.collected_at)
-        .max();
-    match (fresh, newest) {
-        (0, _) => "nothing has ever been seen in this prefix: these addresses are not documented, which is not the same as known to be free".to_string(),
-        (count, Some(_)) => format!(
-            "{count} sighting(s) in this prefix; an address nothing has answered on is not known to be free"
+    match fresh {
+        0 => "nothing has ever been seen in this prefix: these addresses are not documented, which is not the same as known to be free".to_string(),
+        1 => "one sighting in this prefix; an address nothing has answered on is not known to be free".to_string(),
+        count => format!(
+            "{count} sightings in this prefix; an address nothing has answered on is not known to be free"
         ),
-        (count, None) => format!("{count} sighting(s) in this prefix"),
     }
 }
 
@@ -583,10 +768,11 @@ pub fn save(app: &App, settings: &Settings, input: AddressInput) -> AppResult<Sa
     });
     record.prefix_id = prefix_id;
     if let Some(status) = input.status {
-        if matches!(status, Status::Free | Status::Conflict) {
+        if matches!(status, Status::Free | Status::Conflict | Status::Taken) {
             return Err(AppError::invalid(
-                "a record can be `active`, `reserved` or `dhcp`: `free` is the absence of one and `conflict` is a finding",
-            ));
+                "a record can be `active`, `reserved` or `dhcp`: `free` is the absence of one, and `conflict` and `taken` are findings",
+            )
+            .with_details(json!({"field": "status"})));
         }
         record.status = status;
     }
@@ -596,7 +782,14 @@ pub fn save(app: &App, settings: &Settings, input: AddressInput) -> AppResult<Sa
     if let Some(description) = input.description {
         record.description = description;
     }
-    if let Some(device_id) = input.device_id {
+    if let Some(device_id) = input.device_id.filter(|id| record.device_id.as_ref() != Some(id)) {
+        // A record may outlive its device; it cannot be given one there is not.
+        if !device_id.is_empty() && inventory::get(app, &device_id).is_err() {
+            return Err(AppError::invalid(
+                "the device this address is to belong to is not in the inventory",
+            )
+            .with_details(json!({"field": "device_id"})));
+        }
         record.device_id = (!device_id.is_empty()).then_some(device_id);
     }
     if let Some(interface) = input.interface {
@@ -608,7 +801,9 @@ pub fn save(app: &App, settings: &Settings, input: AddressInput) -> AppResult<Sa
             text => Some(
                 nocturne_tools::mac::info(text)
                     .map(|info| info.colon)
-                    .map_err(net::tool_error)?,
+                    .map_err(|err| {
+                        net::tool_error(err).with_details(json!({"field": "mac"}))
+                    })?,
             ),
         };
     }
@@ -618,116 +813,254 @@ pub fn save(app: &App, settings: &Settings, input: AddressInput) -> AppResult<Sa
     record.updated_at = now_ms();
     db::put_record(app.store(), &record)?;
 
-    let observations = db::observations_of_ip(app.store(), &scope, &address.text)?;
-    let entry = prefix_entry(&entries, &record, &scope, &address);
-    let address = compose(&address, Some(&record), &observations, entry, false);
-    let _ = settings;
     Ok(SavedAddress {
-        address,
+        address: row_of(app, settings, &entries, &scope, &address)?,
         created,
         warnings,
     })
 }
 
-fn prefix_entry<'a>(
-    entries: &'a [Entry],
-    record: &AddressRecord,
-    scope: &str,
-    address: &Addr,
-) -> Option<&'a Entry> {
-    record
-        .prefix_id
-        .as_ref()
-        .and_then(|id| entries.iter().find(|entry| &entry.prefix.id == id))
-        .or_else(|| prefixes::containing(entries, scope, address))
+/// What to hold back.
+#[derive(Clone, Debug, Default)]
+pub struct Reservation {
+    pub prefix_id: String,
+    /// The first address; the first free one when it is left out.
+    pub ip: Option<String>,
+    /// How many, side by side.
+    pub count: usize,
+    pub hostname: String,
+    pub description: String,
 }
 
-/// Hold an address back. An address that is already in use is a conflict
-/// naming who has it — the reservation is refused rather than written over
-/// what the network says.
-pub fn reserve(
-    app: &App,
-    settings: &Settings,
-    prefix_id: &str,
-    ip: Option<&str>,
-    hostname: &str,
-    description: &str,
-) -> AppResult<SavedAddress> {
+/// What a reservation wrote. `address` is the first one, which is the only one
+/// unless several were asked for.
+#[derive(Debug, serde::Serialize)]
+pub struct Reserved {
+    pub address: Address,
+    pub addresses: Vec<Address>,
+    pub created: bool,
+    pub warnings: Vec<String>,
+}
+
+/// Hold addresses back: one, or several side by side. An address that is
+/// already in use is a conflict naming who has it — the reservation is refused
+/// rather than written over what the network says. Of several, either all are
+/// held back or none is: half a block of addresses is no use to anybody.
+pub fn reserve(app: &App, settings: &Settings, wish: &Reservation) -> AppResult<Reserved> {
     let entries = prefixes::load(app)?;
-    let entry = prefixes::find(&entries, prefix_id)?;
-    let address = match ip {
-        Some(ip) => net::addr(ip)?,
+    let entry = prefixes::find(&entries, &wish.prefix_id)?;
+    let count = wish.count.max(1);
+    if count > MAX_NEXT {
+        return Err(AppError::invalid(format!(
+            "{count} addresses are more than can be held back at once ({MAX_NEXT})"
+        ))
+        .with_details(json!({"field": "count"})));
+    }
+    let addresses: Vec<Addr> = match wish.ip.as_deref().filter(|ip| !ip.trim().is_empty()) {
+        Some(ip) => {
+            let first = net::addr(ip)?;
+            let last = first.value.checked_add(count as u128 - 1);
+            let fits = entry.net.contains_addr(&first)
+                && last.is_some_and(|last| {
+                    count == 1 || (first.value.max(last) <= entry.net.host_range().1)
+                });
+            if !fits {
+                return Err(AppError::invalid(if count == 1 {
+                    format!("{} is not inside {}", first.text, entry.net.cidr())
+                } else {
+                    format!(
+                        "{count} addresses from {} on do not fit in {}",
+                        first.text,
+                        entry.net.cidr()
+                    )
+                })
+                .with_details(json!({"field": "ip"})));
+            }
+            (0..count as u128)
+                .map(|at| Addr::new(first.family, first.value + at))
+                .collect()
+        }
         None => {
-            let next = next_free(app, settings, entry, 1, 0)?;
-            let first = next.addresses.first().ok_or_else(|| {
-                AppError::conflict(format!(
-                    "{} has no address left that is neither documented nor seen",
-                    entry.net.cidr()
-                ))
-            })?;
-            net::addr(first)?
+            let next = next_free(
+                app,
+                settings,
+                &entries,
+                entry,
+                Wanted {
+                    count,
+                    skip_first: 0,
+                    together: true,
+                },
+            )?;
+            if next.addresses.is_empty() {
+                return Err(AppError::conflict(match &next.widest {
+                    Some(gap) if count > 1 => format!(
+                        "{} has no {count} free addresses side by side: the widest gap has {}, from {} to {}",
+                        entry.net.cidr(),
+                        gap.count,
+                        gap.start,
+                        gap.end
+                    ),
+                    _ => format!(
+                        "{} has no address left that is neither documented nor seen nor taken",
+                        entry.net.cidr()
+                    ),
+                })
+                .with_details(json!({"field": "count", "widest": next.widest})));
+            }
+            next.addresses
+                .iter()
+                .map(|ip| net::addr(ip))
+                .collect::<AppResult<_>>()?
         }
     };
-    if !entry.net.contains_addr(&address) {
-        return Err(AppError::invalid(format!(
-            "{} is not inside {}",
-            address.text,
-            entry.net.cidr()
-        )));
+    for address in &addresses {
+        refuse_when_spoken_for(app, settings, &entries, entry, address)?;
     }
+
+    let mut warnings = Vec::new();
+    for address in &addresses {
+        if !entry.net.is_usable_host(address.value) {
+            warnings.push(format!(
+                "{} is the network, broadcast or anycast address of {}",
+                address.text,
+                entry.net.cidr()
+            ));
+        }
+    }
+    if let Some(dhcp) = &entry.prefix.dhcp
+        && addresses
+            .iter()
+            .any(|address| in_dhcp_range(&entry.prefix, address.value, address.family))
+    {
+        warnings.push(format!(
+            "a DHCP server may give out what is between {} and {}: leave it out there as well",
+            dhcp.start, dhcp.end
+        ));
+    }
+    let now = now_ms();
+    let hostname = wish.hostname.trim();
+    let records: Vec<AddressRecord> = addresses
+        .iter()
+        .enumerate()
+        .map(|(at, address)| AddressRecord {
+            ip: address.text.clone(),
+            scope: entry.scope.clone(),
+            prefix_id: Some(entry.prefix.id.clone()),
+            status: Status::Reserved,
+            // Ten rows with one name are ten rows nobody can tell apart.
+            hostname: if count > 1 && !hostname.is_empty() {
+                format!("{hostname}-{}", at + 1)
+            } else {
+                hostname.to_string()
+            },
+            description: wish.description.clone(),
+            created_at: now,
+            updated_at: now,
+            ..AddressRecord::default()
+        })
+        .collect();
+    // One transaction: all or none.
+    db::put_records(app.store(), &records)?;
+    let keys: Vec<(String, String)> = records
+        .iter()
+        .map(|record| (record.scope.clone(), record.ip.clone()))
+        .collect();
+    let rows = rows_of(app, settings, &entries, &keys)?;
+    let address = rows
+        .first()
+        .cloned()
+        .ok_or_else(|| AppError::internal("a reservation wrote nothing"))?;
+    Ok(Reserved {
+        address,
+        addresses: rows,
+        created: true,
+        warnings,
+    })
+}
+
+/// An address somebody or something already speaks for is not held back: the
+/// refusal says who.
+fn refuse_when_spoken_for(
+    app: &App,
+    settings: &Settings,
+    entries: &[Entry],
+    entry: &Entry,
+    address: &Addr,
+) -> AppResult<()> {
+    let store = app.store();
     // A record of any kind means somebody has already spoken for the
     // address; changing what it says is `ipam.address.save`, not a second
     // reservation quietly winning.
-    if let Some(existing) = db::record(app.store(), &entry.scope, &address.text)? {
-        return Err(AppError::conflict(format!(
-            "{} is already recorded{}{}",
-            address.text,
-            match (&existing.hostname, &existing.device_id) {
-                (hostname, _) if !hostname.is_empty() => format!(" as `{hostname}`"),
-                (_, Some(device)) => format!(" against device `{device}`"),
-                _ => String::new(),
+    if let Some(existing) = db::record(store, &entry.scope, &address.text)? {
+        let whose = match (&existing.hostname, &existing.device_id) {
+            (hostname, _) if !hostname.is_empty() => format!(" as `{hostname}`"),
+            (_, Some(id)) => match inventory::get(app, id) {
+                Ok(device) => format!(" as an address of {}", device.name),
+                Err(_) => " as an address of a device that is no longer in the inventory".into(),
             },
+            _ => String::new(),
+        };
+        return Err(AppError::conflict(format!(
+            "{} is already recorded{whose}{}",
+            address.text,
             match existing.status {
                 Status::Reserved => " (reserved)",
                 Status::Dhcp => " (in the DHCP range)",
                 _ => "",
             }
         ))
-        .with_details(serde_json::json!({"kind": "duplicate_ip", "ip": address.text})));
+        .with_details(json!({"kind": "duplicate_ip", "ip": address.text, "field": "ip"})));
     }
-    let observations = db::observations_of_ip(app.store(), &entry.scope, &address.text)?;
+    let observations = db::observations_of_ip(store, &entry.scope, &address.text)?;
     let floor = prefixes::arp_floor(settings, now_ms());
-    if let Some(holder) = observations.iter().find(|observation| {
-        observation.kind == ObservationKind::Interface || observation.last_seen >= floor
-    }) {
+    if let Some(holder) = observations
+        .iter()
+        .find(|observation| !is_too_old(observation, floor) && !observation.is_shut())
+    {
         // No timestamp in the sentence: `involved` below carries every
         // sighting with its own `collected_at`, so a caller can say when in
         // whatever form it says every other time.
         return Err(AppError::conflict(format!(
-            "{} is in use: {} has it on {} ({})",
+            "{} is in use: {}",
             address.text,
-            holder.device,
-            holder.interface,
-            holder.kind.as_str(),
+            match holder.kind {
+                ObservationKind::Interface =>
+                    format!("{} has it on {}", holder.device, holder.interface),
+                ObservationKind::Arp => format!(
+                    "{} answers for it in the ARP table of {} ({})",
+                    holder.mac.as_deref().unwrap_or("somebody"),
+                    holder.device,
+                    holder.interface
+                ),
+            }
         ))
-        .with_details(serde_json::json!({
+        .with_details(json!({
             "kind": "duplicate_ip",
             "ip": address.text,
+            "field": "ip",
             "involved": observations,
         })));
     }
-    save(
-        app,
-        settings,
-        AddressInput {
-            ip: Some(address.text),
-            prefix_id: Some(prefix_id.to_string()),
-            status: Some(Status::Reserved),
-            hostname: Some(hostname.to_string()),
-            description: Some(description.to_string()),
-            ..AddressInput::default()
-        },
-    )
+    let around = entries
+        .iter()
+        .filter(|other| other.scope == entry.scope && other.net.contains_addr(address));
+    let taken = Claims::on(store, &entry.scope, address)?
+        .planned(around)
+        .of(address);
+    if let Some(why) = taken.first() {
+        return Err(AppError::conflict(format!(
+            "{} is taken although nothing answers on it: it is {}. To write down what it is for, edit the address instead",
+            address.text, why.says
+        ))
+        .with_details(json!({
+            "kind": "taken",
+            "ip": address.text,
+            "field": "ip",
+            "taken": taken,
+        })));
+    }
+    Ok(())
 }
 
 /// Delete the *record*. The sightings stay: the network does not stop saying

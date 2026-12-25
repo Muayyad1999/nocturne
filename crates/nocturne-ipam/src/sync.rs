@@ -2,10 +2,12 @@
 //!
 //! Three calls live here and they are deliberately different things.
 //!
-//! * [`sync`] refreshes the **evidence**. Collected interface addresses and
-//!   ARP entries become observations; an interface address that is no longer
+//! * [`sync`] refreshes the **evidence** from what was collected; it reads no
+//!   device ([`crate::reread`] does). Collected interface addresses and ARP
+//!   entries become observations; an interface address that is no longer
 //!   configured disappears; an ARP sighting nobody has refreshed within the
-//!   window is forgotten. The only records it writes are `discovered`
+//!   window is forgotten, and who had the address stays in
+//!   [`crate::holders`]. The only records it writes are `discovered`
 //!   prefixes, which say in their own `source` that nobody has confirmed
 //!   them, and it never touches a field a person filled in.
 //! * [`reconcile`] compares the two and **reports**. Nothing is written. It
@@ -21,15 +23,16 @@ use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppResult};
 use serde::Serialize;
 
+use crate::addresses::{self, Besides};
 use crate::collected::{self, DeviceCoverage, Harvest};
-use crate::conflicts;
-use crate::db;
+use crate::holders::{self, DAY_MS, Reader};
 use crate::model::{
     AddressRecord, Conflict, Observation, ObservationKind, Prefix, Settings, Sighting, Source,
     Status, VlanRecord,
 };
 use crate::net::{self, Net};
 use crate::prefixes::{self, Entry};
+use crate::{conflicts, db, taken};
 
 /// How many rows a report carries before it says it is truncated.
 const MAX_ROWS: usize = 500;
@@ -39,13 +42,22 @@ const MAX_ROWS: usize = 500;
 #[derive(Debug, Serialize)]
 pub struct SyncResult {
     pub at: i64,
+    /// Tables that had not been worked through before. Zero says that nothing
+    /// was collected since the last time, and nothing here is news.
+    pub tables_new: u32,
+    /// When the oldest and the newest of the tables behind this were read
+    /// from their devices. A sync reads none itself.
+    pub oldest_table: Option<i64>,
+    pub newest_table: Option<i64>,
     /// Prefixes created because an address was seen inside them and no
     /// prefix on record contained it. They carry `source: discovered`.
     pub prefixes_added: u32,
     /// Discovered prefixes whose evidence was refreshed.
     pub prefixes_refreshed: u32,
-    /// Observations written (configured addresses and ARP sightings).
+    /// Observations gone through (configured addresses and ARP sightings).
     pub addresses_updated: u32,
+    /// Addresses that have another holder than in the reading before.
+    pub addresses_changed_hands: u32,
     /// ARP sightings forgotten because nothing refreshed them in time.
     pub addresses_aged_out: u32,
     /// Interface addresses that are no longer configured anywhere.
@@ -58,7 +70,7 @@ pub struct SyncResult {
     pub conflicts: Vec<Conflict>,
 }
 
-/// Only one sync at a time.
+/// Only one sync at a time, and nothing else that writes blocks beside it.
 ///
 /// Discovering a prefix is a read followed by an insert: ask whether anything
 /// on record covers this block, and write one if not. Two syncs at once both
@@ -71,14 +83,16 @@ pub struct SyncResult {
 /// Serialising is the whole fix, and costs nothing worth having: a sync is a
 /// reconciliation of the entire namespace, so two of them running together
 /// was never the intention. The second waits, then finds the prefixes the
-/// first wrote and refreshes their evidence instead of duplicating them.
+/// first wrote and refreshes their evidence instead of duplicating them. A
+/// block somebody documents, splits or learns at that moment is the same read
+/// and the same insert, so those wait as well.
 #[derive(Default)]
 pub struct SyncState {
     running: std::sync::Mutex<()>,
 }
 
-/// Pull everything the devices said into observations.
-pub fn sync(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<SyncResult> {
+/// Do `work` while no sync is running, and no other work of this kind.
+pub fn alone<T>(app: &App, work: impl FnOnce() -> T) -> T {
     let state = app.state::<SyncState>();
     // A poisoned lock still serialises; a panicking sync is not a reason to
     // start allowing two at once.
@@ -86,13 +100,33 @@ pub fn sync(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<
         .running
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    work()
+}
+
+/// Pull everything the devices said into observations.
+pub fn sync(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<SyncResult> {
+    alone(app, || sync_alone(app, settings, device_ids))
+}
+
+fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<SyncResult> {
     let now = now_ms();
     let harvest = collected::harvest(app, device_ids)?;
+    let tables = || {
+        harvest
+            .coverage
+            .iter()
+            .flat_map(|row| [row.interfaces_at, row.arp_at])
+            .flatten()
+    };
     let mut result = SyncResult {
         at: now,
+        tables_new: 0,
+        oldest_table: tables().min(),
+        newest_table: tables().max(),
         prefixes_added: 0,
         prefixes_refreshed: 0,
         addresses_updated: 0,
+        addresses_changed_hands: 0,
         addresses_aged_out: 0,
         addresses_withdrawn: 0,
         vlans_updated: 0,
@@ -101,96 +135,29 @@ pub fn sync(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<
         conflicts: Vec::new(),
     };
 
-    // ---- configured addresses: the interface table is the whole truth
-    let mut per_device: BTreeMap<String, Vec<Observation>> = BTreeMap::new();
-    for observation in &harvest.interfaces {
-        per_device
-            .entry(observation.device_id.clone())
+    let mut rows: BTreeMap<(&str, ObservationKind), Vec<Observation>> = BTreeMap::new();
+    for observation in harvest.interfaces.iter().chain(&harvest.arp) {
+        rows.entry((&observation.device_id, observation.kind))
             .or_default()
             .push(observation.clone());
     }
     for coverage in &harvest.coverage {
-        if coverage.interfaces_at.is_none() {
-            // Never collected: what was stored before stays, because a
-            // failed read is not an empty one.
-            continue;
+        for (kind, read_at) in [
+            (ObservationKind::Interface, coverage.interfaces_at),
+            (ObservationKind::Arp, coverage.arp_at),
+        ] {
+            // Never read: what was stored before stays, because a failed read
+            // is not an empty one.
+            let Some(at) = read_at else { continue };
+            let fresh = rows.remove(&(&coverage.device_id, kind)).unwrap_or_default();
+            work_in(app, coverage, kind, at, fresh, &mut result)?;
         }
-        let known: BTreeMap<String, Observation> = db::observations_of_device(
-            app.store(),
-            &coverage.device_id,
-            ObservationKind::Interface,
-        )?
-        .into_iter()
-        .map(|observation| (db::observation_id(&observation), observation))
-        .collect();
-        let mut fresh = per_device.remove(&coverage.device_id).unwrap_or_default();
-        for observation in &mut fresh {
-            if let Some(earlier) = known.get(&db::observation_id(observation)) {
-                observation.first_seen = earlier.first_seen.min(observation.first_seen);
-            }
-        }
-        let withdrawn = known
-            .keys()
-            .filter(|id| {
-                !fresh
-                    .iter()
-                    .any(|observation| &db::observation_id(observation) == *id)
-            })
-            .count();
-        result.addresses_withdrawn += u32::try_from(withdrawn).unwrap_or(u32::MAX);
-        result.addresses_updated += u32::try_from(fresh.len()).unwrap_or(u32::MAX);
-        db::replace_device_observations(
-            app.store(),
-            &coverage.device_id,
-            ObservationKind::Interface,
-            &fresh,
-        )?;
-    }
-
-    // ---- ARP: entries come and go, so they age rather than vanish
-    let mut arp_per_device: BTreeMap<String, Vec<Observation>> = BTreeMap::new();
-    for observation in &harvest.arp {
-        arp_per_device
-            .entry(observation.device_id.clone())
-            .or_default()
-            .push(observation.clone());
-    }
-    for coverage in &harvest.coverage {
-        if coverage.arp_at.is_none() {
-            continue;
-        }
-        let known =
-            db::observations_of_device(app.store(), &coverage.device_id, ObservationKind::Arp)?;
-        let mut fresh = arp_per_device
-            .remove(&coverage.device_id)
-            .unwrap_or_default();
-        let ids: BTreeSet<String> = fresh.iter().map(db::observation_id).collect();
-        for observation in &mut fresh {
-            if let Some(earlier) = known
-                .iter()
-                .find(|earlier| db::observation_id(earlier) == db::observation_id(observation))
-            {
-                observation.first_seen = earlier.first_seen.min(observation.first_seen);
-            }
-        }
-        result.addresses_updated += u32::try_from(fresh.len()).unwrap_or(u32::MAX);
-        // What left the table keeps its last_seen and stops being current.
-        for mut earlier in known {
-            if !ids.contains(&db::observation_id(&earlier)) {
-                earlier.current = false;
-                fresh.push(earlier);
-            }
-        }
-        db::replace_device_observations(
-            app.store(),
-            &coverage.device_id,
-            ObservationKind::Arp,
-            &fresh,
-        )?;
     }
     let floor = prefixes::arp_floor(settings, now);
-    result.addresses_aged_out =
-        u32::try_from(db::prune_stale_arp(app.store(), floor)?).unwrap_or(u32::MAX);
+    result.addresses_aged_out = count_of(db::prune_stale_arp(app.store(), floor)?);
+    forget_old_holders(app, settings, now)?;
+    // Which addresses are taken without answering is in the configurations.
+    taken::refresh(app, device_ids)?;
 
     // ---- prefixes nothing on record covers
     let discovery = discover_prefixes(app, &harvest)?;
@@ -238,11 +205,128 @@ pub fn sync(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<
         .iter()
         .map(|sighting| (sighting.device.scope.clone(), sighting.vid))
         .collect();
-    result.vlans_updated = u32::try_from(distinct.len()).unwrap_or(u32::MAX);
+    result.vlans_updated = count_of(distinct.len());
 
     let entries = prefixes::load(app)?;
-    result.conflicts = conflicts::detect(app, settings, &entries)?.conflicts;
+    result.conflicts = conflicts::detect(app, settings, &entries)?.open();
     Ok(result)
+}
+
+/// Work one table of one device into the evidence.
+fn work_in(
+    app: &App,
+    device: &DeviceCoverage,
+    kind: ObservationKind,
+    at: i64,
+    mut fresh: Vec<Observation>,
+    result: &mut SyncResult,
+) -> AppResult<()> {
+    let store = app.store();
+    let reader = Reader {
+        device_id: &device.device_id,
+        device: &device.device,
+        scope: &device.scope,
+    };
+    let worked_through = holders::newest_reading_of(store, &device.device_id, kind)?;
+    if worked_through.is_none_or(|newest| newest < at) {
+        // The table before this one, when it was never worked through: two
+        // collections close together, or an application that was closed on
+        // the first.
+        if let Some((before, rows)) = collected::table_before(app, device, kind)?
+            && before < at
+            && let Some(worked) = holders::record(store, &reader, kind, before, &rows)?
+        {
+            result.tables_new += 1;
+            result.addresses_changed_hands += count_of(worked.changed_hands.len());
+        }
+        if let Some(worked) = holders::record(store, &reader, kind, at, &fresh)? {
+            result.tables_new += 1;
+            result.addresses_changed_hands += count_of(worked.changed_hands.len());
+        }
+    }
+
+    // Since when is asked of the holders, because it belongs to one of them:
+    // what is on an address now has not been there since its predecessor was.
+    let since = holders::there_since(store, &device.device_id, kind)?;
+    for observation in &mut fresh {
+        let key = (
+            observation.interface.clone(),
+            net::addr(&observation.ip)?.key(),
+            holders::bare(observation.mac.as_deref()),
+        );
+        if let Some(first_seen) = since.get(&key) {
+            observation.first_seen = observation.first_seen.min(*first_seen);
+        }
+    }
+    let known: BTreeMap<String, Observation> =
+        db::observations_of_device(store, &device.device_id, kind)?
+            .into_iter()
+            .map(|observation| (db::observation_id(&observation), observation))
+            .collect();
+    let mut fresh: BTreeMap<String, Observation> = fresh
+        .into_iter()
+        .map(|observation| (db::observation_id(&observation), observation))
+        .collect();
+    result.addresses_updated += count_of(fresh.len());
+    let gone = known.iter().filter(|(id, _)| !fresh.contains_key(*id));
+    match kind {
+        // The interface table is the whole truth: what is not in it any more
+        // is not configured any more.
+        ObservationKind::Interface => result.addresses_withdrawn += count_of(gone.count()),
+        // ARP entries come and go, so they age rather than vanish: what left
+        // the table keeps its last_seen and stops being current.
+        ObservationKind::Arp => {
+            let gone: Vec<(String, Observation)> = gone
+                .map(|(id, earlier)| {
+                    let mut earlier = earlier.clone();
+                    earlier.current = false;
+                    (id.clone(), earlier)
+                })
+                .collect();
+            fresh.extend(gone);
+        }
+    }
+    // A sync goes over every table there is, and most of them are the ones it
+    // went over before.
+    if fresh != known {
+        let rows: Vec<Observation> = fresh.into_values().collect();
+        db::replace_device_observations(store, &device.device_id, kind, &rows)?;
+    }
+    Ok(())
+}
+
+/// Until when the changing private MACs were gone through, and when all of
+/// them were last.
+const PRIVATE_PASS: &str = "ipam.holders.private_pass";
+
+/// Forget who had an address when it is too long ago to be worth keeping.
+fn forget_old_holders(app: &App, settings: &Settings, now: i64) -> AppResult<()> {
+    let store = app.store();
+    let days = |days: u32| now - i64::from(days) * DAY_MS;
+    let private_floor = days(settings.keep_private_days);
+    let (since, all_at): (i64, i64) = store.kv_get(PRIVATE_PASS)?.unwrap_or_default();
+    // Each pass looks at what has come of age since the last one. What a
+    // router that was not read for a week still had open comes of age all at
+    // once and in the past, so once a day everything is looked at.
+    let everything = now - all_at >= DAY_MS || all_at > now;
+    holders::prune(
+        store,
+        days(settings.keep_holders_days),
+        if everything { 0 } else { since.min(private_floor) },
+        private_floor,
+        now,
+    )?;
+    store.kv_set(
+        PRIVATE_PASS,
+        &(private_floor, if everything { now } else { all_at }),
+    )
+}
+
+/// The moment before which a private MAC that came and went is no longer on
+/// record. An answer about an earlier time has to say so.
+pub fn private_forgotten_before(app: &App) -> AppResult<Option<i64>> {
+    let pass: Option<(i64, i64)> = app.store().kv_get(PRIVATE_PASS)?;
+    Ok(pass.map(|(until, _)| until))
 }
 
 /// A network an interface is configured in that no prefix on record covers.
@@ -372,6 +456,13 @@ pub struct Mismatch {
     pub field: String,
     pub documented: String,
     pub observed: String,
+    /// The names of the two devices, where `field` is `device` and the two
+    /// above are ids. The documented one is absent when the inventory no
+    /// longer has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub documented_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_name: Option<String>,
     pub device_id: String,
     pub device: String,
     pub interface: String,
@@ -460,7 +551,7 @@ pub fn reconcile(app: &App, settings: &Settings, site: Option<&str>) -> AppResul
         mask_mismatches: Vec::new(),
         prefixes_not_documented: Vec::new(),
         prefixes_without_evidence: Vec::new(),
-        conflicts: conflicts.conflicts.clone(),
+        conflicts: conflicts.open(),
         truncated: Vec::new(),
         refused: vec![
             "An address configured on a device but absent from the plan may be a device to reconfigure or a plan to update: which one is a decision, so it is only reported.".to_string(),
@@ -553,13 +644,16 @@ pub fn reconcile(app: &App, settings: &Settings, site: Option<&str>) -> AppResul
                 });
             }
             Some(record) => {
-                let composed = crate::addresses::compose(
+                let mut composed = [addresses::compose(
                     &address,
+                    scope,
                     Some(&record),
                     observations,
                     entry,
-                    conflicts.has(scope, ip),
-                );
+                    Besides::default(),
+                )];
+                addresses::name_devices(app, &mut composed);
+                let [composed] = composed;
                 for disagreement in composed.disagreements {
                     if report.mismatches.len() >= MAX_ROWS {
                         break;
@@ -570,6 +664,8 @@ pub fn reconcile(app: &App, settings: &Settings, site: Option<&str>) -> AppResul
                         field: disagreement.field,
                         documented: disagreement.documented,
                         observed: disagreement.observed,
+                        documented_name: disagreement.documented_name,
+                        observed_name: disagreement.observed_name,
                         device_id: disagreement.device_id,
                         device: disagreement.device,
                         interface: disagreement.interface,
@@ -623,8 +719,10 @@ pub fn reconcile(app: &App, settings: &Settings, site: Option<&str>) -> AppResul
                 "{} is in the plan and nothing has ever answered on it",
                 record.ip
             ),
-            (true, Some(at)) => format!(
-                "{} is in the plan; the last sighting was at {at}, which is older than the {}-day window",
+            // When it was is in `last_seen`, for a reader to say the way it
+            // says every other time.
+            (true, Some(_)) => format!(
+                "{} is in the plan and was last seen longer ago than the {} days a sighting counts for",
                 record.ip, settings.arp_stale_days
             ),
         };
@@ -777,6 +875,18 @@ pub fn learn(
     dry_run: bool,
     include_arp: bool,
 ) -> AppResult<LearnPlan> {
+    alone(app, || {
+        learn_alone(app, settings, device_ids, dry_run, include_arp)
+    })
+}
+
+fn learn_alone(
+    app: &App,
+    settings: &Settings,
+    device_ids: &[String],
+    dry_run: bool,
+    include_arp: bool,
+) -> AppResult<LearnPlan> {
     let now = now_ms();
     let floor = prefixes::arp_floor(settings, now);
     let harvest = collected::harvest(app, device_ids)?;
@@ -819,7 +929,7 @@ pub fn learn(
     };
     if !include_arp {
         plan.notes.push(
-            "ARP sightings were left out: they are hosts that answered once, not addresses anybody has assigned. Ask for them with `include_arp`.".to_string(),
+            "ARP sightings were left out: they are hosts that answered once, not addresses anybody has assigned.".to_string(),
         );
     }
 

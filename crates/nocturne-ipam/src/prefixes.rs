@@ -7,9 +7,13 @@ use nocturne_app::{App, AppError, AppResult};
 use nocturne_tools::{subnet, vlsm};
 use serde::{Deserialize, Serialize};
 
-use crate::db;
-use crate::model::{DhcpRange, FreeRange, Prefix, PrefixDevice, PrefixRow, Settings, Source};
+use crate::labs::{self, Labs};
+use crate::model::{
+    DhcpRange, FreeRange, LabName, Prefix, PrefixDevice, PrefixRow, Settings, Source,
+};
 use crate::net::{self, Addr, Net};
+use crate::taken::{self, Claims};
+use crate::db;
 
 /// How many interfaces a prefix row lists. The count is not capped; the list
 /// is, because nobody reads ten thousand of them.
@@ -132,6 +136,14 @@ pub fn children_of<'a>(entries: &'a [Entry], id: &str) -> Vec<&'a Entry> {
         .collect()
 }
 
+/// An entry and every block inside it.
+pub fn inside<'a>(entries: &'a [Entry], entry: &Entry) -> impl Iterator<Item = &'a Entry> {
+    let (scope, net) = (entry.scope.clone(), entry.net);
+    entries
+        .iter()
+        .filter(move |other| other.scope == scope && net.contains_net(&other.net))
+}
+
 /// The moment before which an ARP sighting no longer counts as occupancy.
 pub fn arp_floor(settings: &Settings, now: i64) -> i64 {
     now - i64::from(settings.arp_stale_days) * 24 * 60 * 60 * 1000
@@ -151,6 +163,8 @@ struct Scope {
     records: Vec<db::RecordPoint>,
     observed: Vec<db::ObservedPoint>,
     interfaces: Vec<crate::model::Observation>,
+    /// The runs that are spoken for, of each family.
+    taken: [Vec<(u128, u128)>; 2],
 }
 
 /// The half-open index range of `block` in a slice sorted by `(family, key)`.
@@ -168,8 +182,13 @@ fn slice_of<T>(
 }
 
 impl Bulk {
-    /// Read what the given entries need.
-    pub fn load(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Bulk> {
+    /// Read what the given entries of `all` need.
+    pub fn load(
+        app: &App,
+        settings: &Settings,
+        entries: &[&Entry],
+        all: &[Entry],
+    ) -> AppResult<Bulk> {
         let floor = arp_floor(settings, now_ms());
         let mut scopes: std::collections::BTreeMap<String, Scope> =
             std::collections::BTreeMap::new();
@@ -177,12 +196,15 @@ impl Bulk {
             if scopes.contains_key(&entry.scope) {
                 continue;
             }
+            let claims = Claims::in_scope(app.store(), &entry.scope)?
+                .planned(all.iter().filter(|other| other.scope == entry.scope));
             scopes.insert(
                 entry.scope.clone(),
                 Scope {
                     records: db::record_points(app.store(), &entry.scope)?,
                     observed: db::observed_points(app.store(), &entry.scope, floor)?,
                     interfaces: db::interface_observations(app.store(), &entry.scope)?,
+                    taken: [claims.joined(4), claims.joined(6)],
                 },
             );
         }
@@ -224,6 +246,31 @@ impl Bulk {
         counts
     }
 
+    /// The addresses of a block that are spoken for and that nothing else
+    /// counts: no record, no sighting.
+    fn taken(&self, entry: &Entry) -> u32 {
+        let Some(scope) = self.scopes.get(&entry.scope) else {
+            return 0;
+        };
+        let joined = &scope.taken[usize::from(entry.net.family != 4)];
+        let runs = taken::inside(joined, &entry.net);
+        left_over(entry.net.family, &runs, |from, to| {
+            let run = |key: &str, family: u8| {
+                (
+                    (family, key) >= (entry.net.family, from),
+                    (family, key) <= (entry.net.family, to),
+                )
+            };
+            let records = between(&scope.records, |point| run(&point.key, point.family));
+            let seen = between(&scope.observed, |point| run(&point.key, point.family))
+                .iter()
+                .filter(|point| point.undocumented)
+                .count();
+            Ok(count(records.len() + seen))
+        })
+        .unwrap_or_default()
+    }
+
     fn interfaces(&self, entry: &Entry, limit: usize) -> Vec<crate::model::Observation> {
         let Some(scope) = self.scopes.get(&entry.scope) else {
             return Vec::new();
@@ -242,6 +289,36 @@ impl Bulk {
     }
 }
 
+/// The part of a sorted slice inside a run: `place` says of an element whether
+/// it is at or after the start, and whether it is at or before the end.
+fn between<T>(points: &[T], place: impl Fn(&T) -> (bool, bool)) -> &[T] {
+    let start = points.partition_point(|point| !place(point).0);
+    let end = points.partition_point(|point| place(point).1);
+    &points[start..end.max(start)]
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// The size of some runs of addresses, less those in them that are known
+/// otherwise (`known` is asked with the keys of a run's two ends).
+fn left_over(
+    family: u8,
+    runs: &[(u128, u128)],
+    known: impl Fn(&str, &str) -> AppResult<u32>,
+) -> AppResult<u32> {
+    let mut left = 0u32;
+    for (from, to) in runs {
+        let size = u32::try_from(to - from)
+            .unwrap_or(u32::MAX)
+            .saturating_add(1);
+        let known = known(&net::key_of(family, *from), &net::key_of(family, *to))?;
+        left = left.saturating_add(size.saturating_sub(known));
+    }
+    Ok(left)
+}
+
 /// A prefix with its numbers. The counts come from SQL aggregates over the
 /// block's range; the device list is the interface sightings inside it.
 pub fn row(
@@ -257,7 +334,15 @@ pub fn row(
         arp_floor(settings, now_ms()),
     )?;
     let interfaces = db::interfaces_in(app.store(), &entry.scope, &entry.net, DEVICES_PER_ROW)?;
-    Ok(assemble(entry, entries, counts, interfaces))
+    let floor = arp_floor(settings, now_ms());
+    let claims = Claims::in_block(app.store(), &entry.scope, &entry.net)?
+        .planned(inside(entries, entry));
+    let runs = taken::inside(&claims.joined(entry.net.family), &entry.net);
+    let taken = left_over(entry.net.family, &runs, |from, to| {
+        db::known_between(app.store(), &entry.scope, entry.net.family, from, to, floor)
+    })?;
+    let lab = Labs::load(app)?.of(&entry.scope);
+    Ok(assemble(entry, entries, counts, taken, interfaces, lab))
 }
 
 /// The rows of a whole tree, with one bulk read behind them.
@@ -268,20 +353,22 @@ pub fn rows(
     chosen: &[usize],
 ) -> AppResult<Vec<PrefixRow>> {
     let wanted: Vec<&Entry> = chosen.iter().map(|index| &entries[*index]).collect();
-    let bulk = Bulk::load(
-        app,
-        settings,
-        &wanted
-            .iter()
-            .map(|entry| (*entry).clone())
-            .collect::<Vec<_>>(),
-    )?;
+    let bulk = Bulk::load(app, settings, &wanted, entries)?;
+    let labs = Labs::load(app)?;
     Ok(wanted
         .into_iter()
         .map(|entry| {
             let counts = bulk.counts(entry);
+            let taken = bulk.taken(entry);
             let interfaces = bulk.interfaces(entry, DEVICES_PER_ROW);
-            assemble(entry, entries, counts, interfaces)
+            assemble(
+                entry,
+                entries,
+                counts,
+                taken,
+                interfaces,
+                labs.of(&entry.scope),
+            )
         })
         .collect())
 }
@@ -291,7 +378,9 @@ fn assemble(
     entry: &Entry,
     entries: &[Entry],
     counts: db::Counts,
+    taken: u32,
     interfaces: Vec<crate::model::Observation>,
+    lab: Option<LabName>,
 ) -> PrefixRow {
     let usable = entry.net.usable();
     // "In use" is a record that says so, plus an address the network shows
@@ -299,11 +388,15 @@ fn assemble(
     let used = counts.in_use_records.saturating_add(counts.observed_only);
     let free = usable
         .saturating_sub(u64::from(used))
-        .saturating_sub(u64::from(counts.reserved));
+        .saturating_sub(u64::from(counts.reserved))
+        .saturating_sub(u64::from(taken));
     let exponent = u32::from(entry.net.bits() - entry.net.len);
     let util_known = exponent < 64 && usable > 0;
+    // Full is what cannot be given away any more, whoever has it: the two
+    // figures a row shows beside each other come from one sum.
     let util_pct = if util_known {
-        (f64::from(used + counts.reserved) / usable as f64 * 100.0) as f32
+        let gone = f64::from(used) + f64::from(counts.reserved) + f64::from(taken);
+        (gone / usable as f64 * 100.0) as f32
     } else {
         0.0
     };
@@ -339,6 +432,7 @@ fn assemble(
         usable_text: entry.net.usable_text(),
         used,
         reserved: counts.reserved,
+        taken,
         free,
         util_pct,
         util_known,
@@ -346,38 +440,48 @@ fn assemble(
         observed: counts.observed,
         child_coverage_pct,
         devices,
+        lab,
     }
 }
 
 // --------------------------------------------------------------- free space
 
-/// Addresses inside a block that nothing claims: no record, no sighting, and
-/// not the network, broadcast or anycast address.
+/// Addresses inside a block that nothing claims: no record, no sighting, no
+/// configuration that speaks for them (`runs`), and not the network, broadcast
+/// or anycast address.
 ///
 /// This is computed from the evidence there is. A free run means "nothing
-/// documented it and nothing has answered on it", which is why
-/// `ipam.prefix.get` reports it next to the collection coverage.
-pub fn free_ranges(block: &Net, occupied: &[u128], limit: usize) -> Vec<FreeRange> {
+/// documented it, nothing has answered on it and nothing is configured with
+/// it", which is why `ipam.prefix.get` reports it next to what was read.
+pub fn free_ranges(
+    block: &Net,
+    occupied: &[u128],
+    runs: &[(u128, u128)],
+    limit: usize,
+) -> Vec<FreeRange> {
     let (first, last) = block.host_range();
     if last < first {
         return Vec::new();
     }
-    let mut taken: Vec<u128> = occupied
+    let mut claimed: Vec<(u128, u128)> = occupied
         .iter()
-        .copied()
-        .filter(|value| *value >= first && *value <= last)
+        .map(|value| (*value, *value))
+        .chain(runs.iter().copied())
+        .filter(|(from, to)| *to >= first && *from <= last)
         .collect();
-    taken.sort_unstable();
-    taken.dedup();
+    claimed.sort_unstable();
     let mut ranges = Vec::new();
     let mut cursor = first;
-    for value in taken {
-        if value > cursor {
-            ranges.push(range_of(block.family, cursor, value - 1));
+    for (from, to) in claimed {
+        if to < cursor {
+            continue;
         }
-        // `value == last` and `value + 1` would overflow only at the very top
-        // of the address space, where there is nothing left to describe.
-        match value.checked_add(1) {
+        if from > cursor {
+            ranges.push(range_of(block.family, cursor, from - 1));
+        }
+        // `to + 1` would overflow only at the very top of the address space,
+        // where there is nothing left to describe.
+        match to.checked_add(1) {
             Some(next) => cursor = next,
             None => return ranges,
         }
@@ -395,7 +499,7 @@ pub fn free_ranges(block: &Net, occupied: &[u128], limit: usize) -> Vec<FreeRang
     ranges
 }
 
-fn range_of(family: u8, start: u128, end: u128) -> FreeRange {
+pub fn range_of(family: u8, start: u128, end: u128) -> FreeRange {
     let count = end - start + 1;
     FreeRange {
         start: net::text_of(family, start),
@@ -599,17 +703,16 @@ pub fn save(app: &App, input: PrefixInput, settings: &Settings) -> AppResult<Sav
         }
         if entry.net == block && entry.prefix.site == prefix.site {
             return Err(AppError::conflict(format!(
-                "{} already exists{} (`{}`)",
+                "{} already exists{}{}",
                 prefix.cidr,
-                prefix
-                    .site
-                    .as_ref()
-                    .map(|site| format!(" in {site}"))
-                    .unwrap_or_default(),
+                match &prefix.site {
+                    Some(site) => format!(" in {}", labs::site_called(app, site)?),
+                    None => String::new(),
+                },
                 if entry.prefix.name.is_empty() {
-                    entry.prefix.id.as_str()
+                    String::new()
                 } else {
-                    entry.prefix.name.as_str()
+                    format!(", as `{}`", entry.prefix.name)
                 }
             )));
         }
@@ -792,7 +895,7 @@ mod tests {
             net::addr("10.1.10.2").unwrap().value,
             net::addr("10.1.10.254").unwrap().value,
         ];
-        let ranges = free_ranges(&block, &occupied, 200);
+        let ranges = free_ranges(&block, &occupied, &[], 200);
         assert_eq!(ranges.len(), 1);
         assert_eq!(
             (
@@ -804,7 +907,7 @@ mod tests {
         );
         // Nothing claimed: one run of every host address, network and
         // broadcast left out.
-        let whole = free_ranges(&block, &[], 200);
+        let whole = free_ranges(&block, &[], &[], 200);
         assert_eq!(
             (
                 whole[0].start.as_str(),
@@ -816,9 +919,32 @@ mod tests {
     }
 
     #[test]
+    fn a_pool_nobody_answers_from_is_a_gap_in_the_free_space() {
+        let block = net::net("10.1.10.0/24").unwrap().net;
+        let at = |text: &str| net::addr(text).unwrap().value;
+        let ranges = free_ranges(
+            &block,
+            // A host in the middle of the pool, and one behind it.
+            &[at("10.1.10.55"), at("10.1.10.61")],
+            &[
+                (at("10.1.10.1"), at("10.1.10.1")),
+                (at("10.1.10.50"), at("10.1.10.60")),
+            ],
+            200,
+        );
+        assert_eq!(
+            ranges
+                .iter()
+                .map(|range| (range.start.as_str(), range.end.as_str()))
+                .collect::<Vec<_>>(),
+            [("10.1.10.2", "10.1.10.49"), ("10.1.10.62", "10.1.10.254")]
+        );
+    }
+
+    #[test]
     fn a_thirty_one_and_a_thirty_two_have_free_runs_too() {
         let p31 = net::net("192.168.1.0/31").unwrap().net;
-        let ranges = free_ranges(&p31, &[], 10);
+        let ranges = free_ranges(&p31, &[], &[], 10);
         assert_eq!(
             (
                 ranges[0].start.as_str(),
@@ -828,15 +954,21 @@ mod tests {
             ("192.168.1.0", "192.168.1.1", 2)
         );
         let taken = [net::addr("192.168.1.0").unwrap().value];
-        let ranges = free_ranges(&p31, &taken, 10);
+        let ranges = free_ranges(&p31, &taken, &[], 10);
         assert_eq!(
             (ranges[0].start.as_str(), ranges[0].count),
             ("192.168.1.1", 1)
         );
         let p32 = net::net("192.168.1.7/32").unwrap().net;
-        assert_eq!(free_ranges(&p32, &[], 10)[0].count, 1);
+        assert_eq!(free_ranges(&p32, &[], &[], 10)[0].count, 1);
         assert!(
-            free_ranges(&p32, &[net::addr("192.168.1.7").unwrap().value], 10).is_empty(),
+            free_ranges(
+                &p32,
+                &[net::addr("192.168.1.7").unwrap().value],
+                &[],
+                10
+            )
+            .is_empty(),
             "a /32 whose one address is taken has no free run"
         );
     }
@@ -845,9 +977,9 @@ mod tests {
     fn the_top_of_a_v6_block_does_not_overflow() {
         let block = net::net("2001:db8::/126").unwrap().net;
         let occupied: Vec<u128> = (0..4).map(|offset| block.base + offset).collect();
-        assert!(free_ranges(&block, &occupied, 10).is_empty());
+        assert!(free_ranges(&block, &occupied, &[], 10).is_empty());
         let whole = net::net("::/0").unwrap().net;
-        let ranges = free_ranges(&whole, &[], 4);
+        let ranges = free_ranges(&whole, &[], &[], 4);
         assert_eq!(ranges[0].start, "::1");
         assert_eq!(ranges[0].count, u64::MAX, "saturated; the text is exact");
         assert_eq!(

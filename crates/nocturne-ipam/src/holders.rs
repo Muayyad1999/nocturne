@@ -76,6 +76,8 @@ CREATE INDEX IF NOT EXISTS ipam_holder_address ON ipam_holder (family, ip_key, l
 CREATE INDEX IF NOT EXISTS ipam_holder_mac ON ipam_holder (mac);
 CREATE INDEX IF NOT EXISTS ipam_holder_age ON ipam_holder (last_seen) WHERE last_seen IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ipam_holder_open ON ipam_holder (watch) WHERE last_seen IS NULL;
+CREATE INDEX IF NOT EXISTS ipam_holder_private ON ipam_holder (last_seen)
+    WHERE last_seen IS NOT NULL AND substr(mac, 2, 1) IN ('2', '6', 'a', 'e');
 
 -- When a device's table was read, as runs of readings close enough together to
 -- speak for the time between them.
@@ -425,9 +427,10 @@ fn watches_of(
     kind: &str,
 ) -> rusqlite::Result<HashMap<String, i64>> {
     conn.prepare_cached(
-        "UPDATE ipam_watch SET device = ?3 WHERE device_id = ?1 AND kind = ?2 AND device != ?3",
+        "UPDATE ipam_watch SET device = ?3, scope = ?4
+          WHERE device_id = ?1 AND kind = ?2 AND (device != ?3 OR scope != ?4)",
     )?
-    .execute(params![from.device_id, kind, from.device])?;
+    .execute(params![from.device_id, kind, from.device, from.scope])?;
     let mut statement = conn.prepare_cached(
         "SELECT interface, id FROM ipam_watch WHERE device_id = ?1 AND kind = ?2",
     )?;
@@ -582,8 +585,8 @@ pub fn prune(
         // somebody wrote down is somebody's; and in a lab every MAC is private.
         removed += tx.execute(
             "DELETE FROM ipam_holder
-              WHERE last_seen >= ?1 AND last_seen < ?2
-                AND substr(mac, 2, 1) IN ('2', '6', 'a', 'e')
+              WHERE last_seen IS NOT NULL AND substr(mac, 2, 1) IN ('2', '6', 'a', 'e')
+                AND last_seen >= ?1 AND last_seen < ?2
                 AND watch IN (SELECT id FROM ipam_watch WHERE scope = '' AND kind = 'arp')
                 AND NOT EXISTS (SELECT 1 FROM ipam_address a
                                  WHERE a.scope = '' AND a.family = ipam_holder.family
@@ -705,6 +708,38 @@ pub fn stays_since(
             stay_of,
         )?;
         rows.collect()
+    })
+}
+
+/// Since when each holder in the newest table of a device has been there, by
+/// interface, address and MAC.
+pub fn there_since(
+    store: &Store,
+    device_id: &str,
+    kind: ObservationKind,
+) -> AppResult<HashMap<(String, String, String), i64>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT w.interface, h.ip_key, h.mac, h.first_seen
+               FROM ipam_watch w JOIN ipam_holder h ON h.watch = w.id AND h.last_seen IS NULL
+              WHERE w.device_id = ?1 AND w.kind = ?2",
+        )?;
+        let rows = statement.query_map(params![device_id, kind.as_str()], |row| {
+            Ok(((row.get(0)?, row.get(1)?, row.get(2)?), row.get(3)?))
+        })?;
+        rows.collect()
+    })
+}
+
+/// The newest reading of one table of one device that was worked in.
+pub fn newest_reading_of(
+    store: &Store,
+    device_id: &str,
+    kind: ObservationKind,
+) -> AppResult<Option<i64>> {
+    store.with(|conn| {
+        conn.prepare_cached("SELECT MAX(to_at) FROM ipam_look WHERE device_id = ?1 AND kind = ?2")?
+            .query_row(params![device_id, kind.as_str()], |row| row.get(0))
     })
 }
 

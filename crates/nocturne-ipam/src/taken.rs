@@ -22,8 +22,10 @@ use nocturne_app::{App, AppResult, profiles};
 use nocturne_drivers::hier::{ConfigTree, Node, Syntax};
 use rusqlite::{OptionalExtension, Row, params};
 
-use crate::model::{Taken, TakenBy};
+use crate::db;
+use crate::model::{Observation, Taken, TakenBy};
 use crate::net::{self, Addr, Net};
+use crate::prefixes::Entry;
 
 /// Raised when the reading below learns something, so that configurations
 /// that have not changed are read again after an update.
@@ -743,18 +745,6 @@ pub fn planned_gateway(gateway: &Addr) -> Taken {
 }
 
 impl Taken {
-    /// Is this address in the run?
-    pub fn covers(&self, address: &Addr) -> bool {
-        match (net::addr(&self.first), net::addr(&self.last)) {
-            (Ok(first), Ok(last)) => {
-                first.family == address.family
-                    && first.value <= address.value
-                    && address.value <= last.value
-            }
-            _ => false,
-        }
-    }
-
     /// Several devices share it on purpose, so several MACs may answer for it.
     pub fn is_shared(&self) -> bool {
         matches!(
@@ -915,6 +905,18 @@ pub fn forget(store: &Store, device_id: &str) -> AppResult<()> {
     })
 }
 
+/// The same for everything a lab's devices were configured with.
+pub fn forget_scope(store: &Store, scope: &str) -> AppResult<()> {
+    store.transaction(|tx| {
+        tx.execute("DELETE FROM ipam_claim WHERE scope = ?1", params![scope])?;
+        tx.execute(
+            "DELETE FROM ipam_config_read WHERE scope = ?1",
+            params![scope],
+        )?;
+        Ok(())
+    })
+}
+
 fn taken_of(row: &Row<'_>) -> rusqlite::Result<Taken> {
     let body: String = row.get(0)?;
     serde_json::from_str(&body).map_err(|err| {
@@ -923,7 +925,7 @@ fn taken_of(row: &Row<'_>) -> rusqlite::Result<Taken> {
 }
 
 /// Everything the configurations speak for inside a block, in address order.
-pub fn in_block(store: &Store, scope: &str, block: &Net) -> AppResult<Vec<Taken>> {
+fn in_block(store: &Store, scope: &str, block: &Net) -> AppResult<Vec<Taken>> {
     store.with(|conn| {
         let mut statement = conn.prepare_cached(
             "SELECT body FROM ipam_claim
@@ -938,26 +940,179 @@ pub fn in_block(store: &Store, scope: &str, block: &Net) -> AppResult<Vec<Taken>
     })
 }
 
-/// The same for one address.
-pub fn on_address(store: &Store, scope: &str, address: &Addr) -> AppResult<Vec<Taken>> {
-    let bits = if address.family == 4 { 32 } else { 128 };
-    in_block(
-        store,
-        scope,
-        &Net {
-            family: address.family,
-            base: address.value,
-            len: bits,
-        },
-    )
+/// Everything a namespace speaks for, in address order: for the rows of a whole
+/// tree, which would otherwise be one query each.
+fn in_scope(store: &Store, scope: &str) -> AppResult<Vec<Taken>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(
+            "SELECT body FROM ipam_claim WHERE scope = ?1 ORDER BY family, first_key, last_key, id",
+        )?;
+        let rows = statement.query_map(params![scope], taken_of)?;
+        rows.collect()
+    })
+}
+
+/// The claims on a stretch of the plan, with their ends as numbers: ready to
+/// be asked address by address and to be counted.
+#[derive(Clone, Debug, Default)]
+pub struct Claims(Vec<Claimed>);
+
+#[derive(Clone, Debug)]
+struct Claimed {
+    family: u8,
+    from: u128,
+    to: u128,
+    taken: Taken,
+}
+
+impl Claims {
+    /// What the stored configurations and the interfaces that are shut down
+    /// speak for inside a block.
+    pub fn in_block(store: &Store, scope: &str, block: &Net) -> AppResult<Claims> {
+        let mut claims = Claims::default();
+        claims.extend(in_block(store, scope, block)?);
+        claims.shut(&db::shut_in(store, scope, Some(block))?);
+        Ok(claims)
+    }
+
+    /// The same for a whole namespace.
+    pub fn in_scope(store: &Store, scope: &str) -> AppResult<Claims> {
+        let mut claims = Claims::default();
+        claims.extend(in_scope(store, scope)?);
+        claims.shut(&db::shut_in(store, scope, None)?);
+        Ok(claims)
+    }
+
+    /// The same for one address.
+    pub fn on(store: &Store, scope: &str, address: &Addr) -> AppResult<Claims> {
+        let bits = if address.family == 4 { 32 } else { 128 };
+        Claims::in_block(
+            store,
+            scope,
+            &Net {
+                family: address.family,
+                base: address.value,
+                len: bits,
+            },
+        )
+    }
+
+    fn extend(&mut self, taken: Vec<Taken>) {
+        self.0.extend(taken.into_iter().filter_map(|taken| {
+            let first = net::addr(&taken.first).ok()?;
+            let last = net::addr(&taken.last).ok()?;
+            Some(Claimed {
+                family: first.family,
+                from: first.value,
+                to: last.value,
+                taken,
+            })
+        }));
+    }
+
+    /// An interface that is shut down says so in the interface table as well,
+    /// which is there when no configuration is.
+    fn shut(&mut self, sightings: &[Observation]) {
+        for sighting in sightings {
+            let known = self.0.iter().any(|claim| {
+                claim.taken.why == TakenBy::ShutInterface
+                    && claim.taken.first == sighting.ip
+                    && claim.taken.device_id.as_deref() == Some(sighting.device_id.as_str())
+            });
+            if !known {
+                self.extend(vec![of_shut(sighting)]);
+            }
+        }
+    }
+
+    /// With the gateways these blocks are planned with.
+    pub fn planned<'a>(mut self, entries: impl IntoIterator<Item = &'a Entry>) -> Claims {
+        for entry in entries {
+            if let Some(gateway) = entry
+                .prefix
+                .gateway
+                .as_deref()
+                .and_then(|gateway| net::addr(gateway).ok())
+            {
+                self.extend(vec![planned_gateway(&gateway)]);
+            }
+        }
+        self
+    }
+
+    /// Why this address is taken: every reason, not the first one.
+    pub fn of(&self, address: &Addr) -> Vec<Taken> {
+        self.0
+            .iter()
+            .filter(|claim| {
+                claim.family == address.family
+                    && claim.from <= address.value
+                    && address.value <= claim.to
+            })
+            .map(|claim| claim.taken.clone())
+            .collect()
+    }
+
+    /// The runs of numbers that are spoken for, joined where they touch.
+    pub fn joined(&self, family: u8) -> Vec<(u128, u128)> {
+        let mut runs: Vec<(u128, u128)> = self
+            .0
+            .iter()
+            .filter(|claim| claim.family == family)
+            .map(|claim| (claim.from, claim.to))
+            .collect();
+        runs.sort_unstable();
+        let mut joined: Vec<(u128, u128)> = Vec::new();
+        for (from, to) in runs {
+            match joined.last_mut() {
+                Some((_, end)) if from <= end.saturating_add(1) => *end = (*end).max(to),
+                _ => joined.push((from, to)),
+            }
+        }
+        joined
+    }
+
+    /// Everything that is spoken for, each once.
+    pub fn list(&self) -> Vec<Taken> {
+        self.0.iter().map(|claim| claim.taken.clone()).collect()
+    }
+}
+
+/// The part of some joined runs a host of this block could have had.
+pub fn inside(joined: &[(u128, u128)], block: &Net) -> Vec<(u128, u128)> {
+    let (first, last) = block.host_range();
+    let start = joined.partition_point(|(_, to)| *to < first);
+    joined[start..]
+        .iter()
+        .take_while(|(from, _)| *from <= last)
+        .map(|(from, to)| ((*from).max(first), (*to).min(last)))
+        .collect()
+}
+
+fn of_shut(sighting: &Observation) -> Taken {
+    let mut taken = Taken {
+        why: TakenBy::ShutInterface,
+        first: sighting.ip.clone(),
+        last: sighting.ip.clone(),
+        device_id: Some(sighting.device_id.clone()),
+        device: Some(sighting.device.clone()),
+        interface: Some(sighting.interface.clone()),
+        group: None,
+        pool: None,
+        read_at: Some(sighting.collected_at),
+        says: String::new(),
+    };
+    taken.says = says(&taken);
+    taken
 }
 
 /// Is this address shared by several devices on purpose, by the word of a
 /// stored configuration?
 pub fn is_shared(store: &Store, scope: &str, address: &Addr) -> AppResult<bool> {
-    Ok(on_address(store, scope, address)?
+    Ok(Claims::on(store, scope, address)?
+        .0
         .iter()
-        .any(Taken::is_shared))
+        .any(|claim| claim.taken.is_shared()))
 }
 
 /// Those of these devices whose configuration says nothing here, and why. An
@@ -1195,6 +1350,35 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_claims_are_counted_once_and_only_inside_the_block() {
+        let claim = |first: &str, last: &str| Taken {
+            first: first.into(),
+            last: last.into(),
+            ..planned_gateway(&net::addr(first).unwrap())
+        };
+        let mut claims = Claims::default();
+        claims.extend(vec![
+            claim("10.1.0.1", "10.1.0.1"),
+            claim("10.1.1.25", "10.1.1.39"),
+            claim("10.1.1.20", "10.1.1.29"),
+            claim("10.1.1.40", "10.1.1.40"),
+            // Half of this pool is in the next block, and the broadcast
+            // address was never one to give away.
+            claim("10.1.1.250", "10.1.2.9"),
+            claim("2001:db8::1", "2001:db8::1"),
+        ]);
+        let block = net::net("10.1.1.0/24").unwrap().net;
+        let ends: Vec<(u128, u128)> = inside(&claims.joined(4), &block)
+            .iter()
+            .map(|(from, to)| (from - block.base, to - block.base))
+            .collect();
+        assert_eq!(ends, [(20, 40), (250, 254)]);
+        let both = claims.of(&net::addr("10.1.1.27").unwrap());
+        assert_eq!(both.len(), 2, "every reason is told, not the first one");
+        assert!(claims.of(&net::addr("10.1.1.41").unwrap()).is_empty());
+    }
+
+    #[test]
     fn every_reason_is_a_sentence_that_names_the_device_and_never_an_id() {
         for why in [
             TakenBy::Hsrp,
@@ -1223,7 +1407,5 @@ mod tests {
         }
         let gateway = planned_gateway(&net::addr("10.1.1.1").unwrap());
         assert_eq!(gateway.says, "the gateway this block is planned with");
-        assert!(gateway.covers(&net::addr("10.1.1.1").unwrap()));
-        assert!(!gateway.covers(&net::addr("10.1.1.2").unwrap()));
     }
 }

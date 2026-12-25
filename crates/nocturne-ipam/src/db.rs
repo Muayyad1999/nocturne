@@ -52,7 +52,10 @@ CREATE TABLE IF NOT EXISTS ipam_observation (
     last_seen    INTEGER NOT NULL,
     collected_at INTEGER NOT NULL,
     search       TEXT NOT NULL DEFAULT '',
-    body         TEXT NOT NULL
+    body         TEXT NOT NULL,
+    -- 1 for an address on an interface that is shut down: configured, so it
+    -- is taken, and not in use, so nothing may answer on it.
+    shut         INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ipam_observation_range ON ipam_observation (scope, family, ip_key);
 CREATE INDEX IF NOT EXISTS ipam_observation_device ON ipam_observation (device_id, kind);
@@ -62,33 +65,43 @@ CREATE INDEX IF NOT EXISTS ipam_observation_age ON ipam_observation (kind, last_
 /// The tables of this crate, brought up to date.
 pub fn init(store: &Store) -> AppResult<()> {
     store.with(|conn| conn.execute_batch(SCHEMA))?;
-    store.transaction(record_macs)?;
+    store.transaction(|tx| {
+        // What an older version did not keep in a column is filled in from
+        // the rows themselves; the sightings' own is written at the next sync.
+        if add_column(tx, "ipam_address", "mac TEXT NOT NULL DEFAULT ''")? {
+            let records: Vec<AddressRecord> = {
+                let mut statement = tx.prepare("SELECT body FROM ipam_address")?;
+                let rows = statement.query_map([], record_of)?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for record in records.iter().filter(|record| record.mac.is_some()) {
+                write_record(tx, record)?;
+            }
+        }
+        add_column(tx, "ipam_observation", "shut INTEGER NOT NULL DEFAULT 0")?;
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS ipam_address_mac ON ipam_address (mac) WHERE mac != '';
+             CREATE INDEX IF NOT EXISTS ipam_observation_shut
+                 ON ipam_observation (scope, family, ip_key) WHERE shut = 1;",
+        )
+    })?;
     crate::holders::init(store)?;
     crate::taken::init(store)
 }
 
-/// A database from before records had their MAC in a column gets one, filled
-/// from the records themselves.
-fn record_macs(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+/// Add a column a table of an older version lacks. Answers with whether it
+/// did.
+fn add_column(tx: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let name = column.split(' ').next().unwrap_or(column);
     let known: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('ipam_address') WHERE name = 'mac'",
-        [],
+        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        params![table, name],
         |row| row.get(0),
     )?;
     if known == 0 {
-        tx.execute_batch("ALTER TABLE ipam_address ADD COLUMN mac TEXT NOT NULL DEFAULT ''")?;
-        let records: Vec<AddressRecord> = {
-            let mut statement = tx.prepare("SELECT body FROM ipam_address")?;
-            let rows = statement.query_map([], record_of)?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-        for record in records.iter().filter(|record| record.mac.is_some()) {
-            write_record(tx, record)?;
-        }
+        tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column}"))?;
     }
-    tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS ipam_address_mac ON ipam_address (mac) WHERE mac != ''",
-    )
+    Ok(known == 0)
 }
 
 /// The document collections for the records that are few enough to be
@@ -341,10 +354,12 @@ pub(crate) fn write_observation(
         .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
     conn.execute(
         "INSERT INTO ipam_observation
-             (id, scope, family, ip, ip_key, kind, device_id, interface, last_seen, collected_at, search, body)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             (id, scope, family, ip, ip_key, kind, device_id, interface, last_seen, collected_at,
+              search, body, shut)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen,
-             collected_at = excluded.collected_at, search = excluded.search, body = excluded.body",
+             collected_at = excluded.collected_at, search = excluded.search, body = excluded.body,
+             shut = excluded.shut",
         params![
             observation_id(observation),
             observation.scope,
@@ -358,6 +373,7 @@ pub(crate) fn write_observation(
             observation.collected_at,
             observation_search(observation),
             body,
+            observation.is_shut(),
         ],
     )?;
     Ok(())
@@ -452,6 +468,33 @@ pub fn interfaces_in(
     })
 }
 
+/// The addresses on interfaces that are shut down, of a block or of a whole
+/// namespace.
+pub fn shut_in(store: &Store, scope: &str, block: Option<&Net>) -> AppResult<Vec<Observation>> {
+    store.with(|conn| match block {
+        Some(block) => {
+            let mut statement = conn.prepare_cached(
+                "SELECT body FROM ipam_observation
+                  WHERE shut = 1 AND scope = ?1 AND family = ?2 AND ip_key BETWEEN ?3 AND ?4
+                  ORDER BY ip_key",
+            )?;
+            let rows = statement.query_map(
+                params![scope, block.family, block.key(), block.last_key()],
+                observation_of,
+            )?;
+            rows.collect()
+        }
+        None => {
+            let mut statement = conn.prepare_cached(
+                "SELECT body FROM ipam_observation WHERE shut = 1 AND scope = ?1
+                  ORDER BY family, ip_key",
+            )?;
+            let rows = statement.query_map(params![scope], observation_of)?;
+            rows.collect()
+        }
+    })
+}
+
 /// What is inside a block, counted in SQL. A campus has a quarter of a
 /// million addresses and a tree of two thousand prefixes: the numbers on
 /// every row have to come from an index, not from loading the rows.
@@ -462,7 +505,8 @@ pub struct Counts {
     pub reserved: u32,
     /// Records that are `active` or `dhcp`.
     pub in_use_records: u32,
-    /// Distinct addresses seen on the network (within the ARP window).
+    /// Distinct addresses seen on the network (within the ARP window), less
+    /// those that only an interface that is shut down has.
     pub observed: u32,
     /// Of those, the ones nobody has a record for.
     pub observed_only: u32,
@@ -493,7 +537,7 @@ pub fn counts_in(store: &Store, scope: &str, block: &Net, arp_floor: i64) -> App
                         NOT EXISTS (SELECT 1 FROM ipam_address a WHERE a.id = o.scope || '|' || o.ip) AS undocumented
                    FROM ipam_observation o
                   WHERE o.scope = ?1 AND o.family = ?2 AND o.ip_key BETWEEN ?3 AND ?4
-                    AND (o.kind = 'interface' OR o.last_seen >= ?5)
+                    AND (o.kind = 'interface' OR o.last_seen >= ?5) AND o.shut = 0
                   GROUP BY o.ip)",
             params![
                 scope,
@@ -568,7 +612,7 @@ pub fn observed_points(
             "SELECT o.family, o.ip_key,
                     NOT EXISTS (SELECT 1 FROM ipam_address a WHERE a.id = o.scope || '|' || o.ip)
                FROM ipam_observation o
-              WHERE o.scope = ?1 AND (o.kind = 'interface' OR o.last_seen >= ?2)
+              WHERE o.scope = ?1 AND (o.kind = 'interface' OR o.last_seen >= ?2) AND o.shut = 0
               GROUP BY o.family, o.ip_key
               ORDER BY o.family, o.ip_key",
         )?;
@@ -705,6 +749,65 @@ pub fn forget_device(store: &Store, device_id: &str) -> AppResult<usize> {
             params![device_id],
         )
     })
+}
+
+/// Everything seen in one namespace.
+pub fn forget_scope(store: &Store, scope: &str) -> AppResult<usize> {
+    store.with(|conn| {
+        conn.execute(
+            "DELETE FROM ipam_observation WHERE scope = ?1",
+            params![scope],
+        )
+    })
+}
+
+/// The namespaces that have a record or a sighting.
+pub fn scopes(store: &Store) -> AppResult<Vec<String>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT scope FROM ipam_address UNION SELECT DISTINCT scope FROM ipam_observation",
+        )?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect()
+    })
+}
+
+pub fn count_records_of(store: &Store, scope: &str) -> AppResult<u64> {
+    let count: i64 = store.with(|conn| {
+        conn.query_row(
+            "SELECT COUNT(*) FROM ipam_address WHERE scope = ?1",
+            params![scope],
+            |row| row.get(0),
+        )
+    })?;
+    Ok(count.max(0) as u64)
+}
+
+/// How many addresses of a run have a record or were seen: `first` and `last`
+/// are keys as [`Addr::key`] writes them.
+pub fn known_between(
+    store: &Store,
+    scope: &str,
+    family: u8,
+    first: &str,
+    last: &str,
+    arp_floor: i64,
+) -> AppResult<u32> {
+    let count: i64 = store.with(|conn| {
+        conn.prepare_cached(
+            "SELECT COUNT(*) FROM (
+                 SELECT ip_key FROM ipam_address
+                  WHERE scope = ?1 AND family = ?2 AND ip_key BETWEEN ?3 AND ?4
+                 UNION
+                 SELECT ip_key FROM ipam_observation
+                  WHERE scope = ?1 AND family = ?2 AND ip_key BETWEEN ?3 AND ?4
+                    AND (kind = 'interface' OR last_seen >= ?5) AND shut = 0)",
+        )?
+        .query_row(params![scope, family, first, last, arp_floor], |row| {
+            row.get(0)
+        })
+    })?;
+    Ok(u32::try_from(count.max(0)).unwrap_or(u32::MAX))
 }
 
 pub fn count_observations(store: &Store) -> AppResult<u64> {

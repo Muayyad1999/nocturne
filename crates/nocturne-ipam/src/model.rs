@@ -452,6 +452,17 @@ impl Observation {
     pub fn is_stale(&self) -> bool {
         !self.current && self.kind == ObservationKind::Arp
     }
+
+    /// Configured on an interface that is switched off.
+    pub fn is_shut(&self) -> bool {
+        self.kind == ObservationKind::Interface && self.admin_up == Some(false)
+    }
+
+    /// The last moment its holder is known to have been there: when it last
+    /// answered, where the table says so, and otherwise when it was read.
+    pub fn heard_at(&self) -> i64 {
+        self.answered_at.unwrap_or(self.last_seen)
+    }
 }
 
 // ------------------------------------------------------------------ results
@@ -514,6 +525,9 @@ pub struct PrefixDevice {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Address {
     pub ip: String,
+    /// Production (`""`) or a lab (`lab:<lab id>`): one address may be in
+    /// both, and they have nothing to do with each other.
+    pub scope: String,
     pub prefix_id: Option<String>,
     pub status: Status,
     pub hostname: Option<String>,
@@ -525,8 +539,9 @@ pub struct Address {
     pub mac: Option<String>,
     pub vendor: Option<String>,
     pub source: AddressSource,
-    /// When the address was first seen on the network, or the record was
-    /// created. `None` when it has never been seen and never recorded.
+    /// Since when the holder shown here has had it, and when it was last seen.
+    /// `None` when nothing has shown it. Who had it before is
+    /// `ipam.address.history`.
     pub first_seen: Option<i64>,
     pub last_seen: Option<i64>,
     /// When the record was last written, if there is one. Never a sighting.
@@ -752,6 +767,10 @@ mod tests {
             scope: String::new(),
             first_seen: 10,
             last_seen: 20,
+            answered_at: None,
+            fixed: false,
+            admin_up: None,
+            oper_up: None,
             collected_at: 20,
             collector: "cli".into(),
             current: false,
