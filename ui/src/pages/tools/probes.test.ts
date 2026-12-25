@@ -7,6 +7,7 @@ import {
   MAX_HELD,
   take,
   failureWords,
+  mergeEcho,
   mergeHop,
   mergeHost,
   mergePort,
@@ -239,6 +240,17 @@ describe('merging what arrives one event at a time', () => {
     hostname: null,
     rtts_ms: [1],
     note,
+  });
+
+  it('puts an echo that was given up on where it was sent, not after the ones that answered meanwhile', () => {
+    const live = [echo(2, 1.2), echo(3, 1.1), echo(1, null), echo(4, 1.3)].reduce<PingEcho[]>(
+      mergeEcho,
+      [],
+    );
+    expect(live.map((entry) => entry.seq)).toEqual([1, 2, 3, 4]);
+    expect(rttChart(live).bars[0]).toMatchObject({ seq: 1, rtt: null });
+    // "Now" is the newest one, and not whichever was heard of last.
+    expect(pingStats(mergeEcho([echo(2, 1.2)], echo(1, null))).last).toBe(1.2);
   });
 
   it('replaces a hop with its newer self instead of listing it twice', () => {
