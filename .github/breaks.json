@@ -1,0 +1,156 @@
+[
+ {
+  "name": "a poll puts back what is being typed",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "    setForm((current) => merge(current, fromDevice(stored), fromDevice(latest)));",
+  "new": "    setForm(fromDevice(latest));",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "a community that was typed is lost when the device is saved",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "      if (needed || snmpTyped) {",
+  "new": "      if (needed && snmpTyped && snmp.draft.of) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "a refusal is not said at its field",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "    if (refusal && fieldOf(refusal) === field) return refusal.message;",
+  "new": "    if (refusal && fieldOf(refusal) === null) return refusal.message;",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "the link to how a device is monitored does not lead to the login",
+  "file": "ui/src/pages/devices/MonitoringFields.tsx",
+  "old": "  const focusLogin = autoFocus && form.monitor_snmp && !simulated && draft.draft === null;",
+  "new": "  const focusLogin = false;",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "saving a device drops its SNMP login",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "      snmp_credential_id: snmpLogin === '' ? null : snmpLogin,",
+  "new": "      snmp_credential_id: null,",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/form.test.ts src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "SNMP switched on with nothing to ask with is saved without a word",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "      if (missing) problems['monitor.snmp_credential_id'] = missing;",
+  "new": "      if (missing === '') problems['monitor.snmp_credential_id'] = missing;",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/form.test.ts src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "a device that cannot be read cannot be edited at all",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "    if (logins && !unreadable(stored, logins)) {",
+  "new": "    if (logins) {",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/form.test.ts"
+ },
+ {
+  "name": "a login without a community is offered for SNMP",
+  "file": "ui/src/pages/devices/monitoring.ts",
+  "old": "      disabled: true,\n",
+  "new": "      disabled: false,\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/monitoring.test.ts"
+ },
+ {
+  "name": "a device with a name is told to take another",
+  "file": "ui/src/pages/devices/monitoring.ts",
+  "old": "  return own !== '' && own !== name && unnamed ? own : null;",
+  "new": "  return own !== '' && own !== name ? own : null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/monitoring.test.ts"
+ },
+ {
+  "name": "the answer over SNMP is hidden when the login failed",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "      {result.snmp && (\n",
+  "new": "      {result.snmp && result.ok && (\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "a locked vault reads as a refusal by the device",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "  return error?.code === 'unauthorized' && field !== undefined;",
+  "new": "  return error?.code === 'unauthorized' && field !== null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "silence offers no ping",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "  const silent = snmp.error?.code === 'timeout';",
+  "new": "  const silent = snmp.error?.code === 'silence';",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "the focus is lost when the box for a login opens and closes",
+  "file": "ui/src/pages/devices/SnmpLogin.tsx",
+  "old": "    if (before.current === typing) return;",
+  "new": "    if (before.current === typing || area.current) return;",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "Escape in the box closes the form with everything in it",
+  "file": "ui/src/pages/devices/SnmpLogin.tsx",
+  "old": "        event.preventDefault();\n      }}",
+  "new": "      }}",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "a bulk edit forgets the port",
+  "file": "ui/src/pages/devices/bulk.ts",
+  "old": "  if (edits.snmp_port !== null) params.snmp_port = Number(edits.snmp_port.trim() || 0);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/bulk.test.ts src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "a bulk edit leaves the community that was typed behind",
+  "file": "ui/src/pages/devices/BulkEditDialog.tsx",
+  "old": "    if (typed) {\n",
+  "new": "    if (typed && typed.of) {\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "a bulk edit does not name the devices it leaves without a login",
+  "file": "ui/src/pages/devices/BulkEditDialog.tsx",
+  "old": "        {lacking.length > 0 && (",
+  "new": "        {lacking.length > ids.length && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/BulkEditDialog.test.tsx"
+ },
+ {
+  "name": "the link about a device that cannot be read opens nothing (browser)",
+  "file": "ui/src/pages/devices/DeviceDetail.tsx",
+  "old": "        open={editing || editAt !== null}",
+  "new": "        open={editing}",
+  "test": "pnpm --dir ui exec playwright test tests/device-login.spec.ts --project=e2e"
+ },
+ {
+  "name": "the port typed for SNMP is not sent (browser)",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "      snmp_port: setting(form.snmp_port, 1, 65_535, before?.snmp_port),",
+  "new": "      snmp_port: before?.snmp_port ?? null,",
+  "test": "pnpm --dir ui exec playwright test tests/device-login.spec.ts --project=e2e"
+ },
+ {
+  "name": "a login that is being typed is not the one that is tested",
+  "file": "ui/src/pages/devices/DeviceDrawer.tsx",
+  "old": "    stored === null || !sameForm(form, fromDevice(stored)) || loginTyped || snmpTyped;",
+  "new": "    stored === null || !sameForm(form, fromDevice(stored));",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/DeviceDrawer.test.tsx"
+ },
+ {
+  "name": "what is no number is sent from a field that is switched off",
+  "file": "ui/src/pages/devices/form.ts",
+  "old": "  return text.trim() === '' ? null : (wholeNumber(text, min, max) ?? stored ?? null);",
+  "new": "  return text.trim() === '' ? null : (Number(text) + 0 * (min + max) || (stored ?? null));",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/form.test.ts"
+ },
+ {
+  "name": "nothing is said of a jump host SNMP does not go through",
+  "file": "ui/src/pages/devices/monitoring.ts",
+  "old": "  if (form.transport !== 'none' && form.jump_device_id !== '') {",
+  "new": "  if (form.transport === 'none' && form.jump_device_id !== '') {",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/monitoring.test.ts"
+ }
+]
