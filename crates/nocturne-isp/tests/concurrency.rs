@@ -68,14 +68,17 @@ fn refusals(results: &[AppResult<Value>]) -> Vec<&str> {
 }
 
 /// A monthly window `back` months ago, so one fixture can be billed for
-/// several different periods.
+/// several different periods. It begins and ends at a midnight, because an
+/// invoice is for days: one asked for from the middle of an afternoon says
+/// that it begins with the day.
 ///
 /// The windows are a day apart rather than end to end. Each call reads the
-/// clock afresh, so windows laid end to end would overlap by however long
-/// the test had been running — and a period that overlaps one already
-/// billed is, rightly, refused.
+/// clock afresh, so windows laid end to end would overlap by a day if the
+/// test ran past midnight — and a period that overlaps one already billed
+/// is, rightly, refused.
 fn month(back: i64) -> (i64, i64) {
-    let end = nocturne_app::util::now_ms() - back * 32 * DAY_MS;
+    let today = nocturne_app::util::now_ms().div_euclid(DAY_MS);
+    let end = (today - back * 32) * DAY_MS;
     (end - 31 * DAY_MS, end)
 }
 

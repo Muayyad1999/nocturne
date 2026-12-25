@@ -491,9 +491,9 @@ export interface Standing {
   plans: PlanStanding[];
   /**
    * From the earliest day of any plan that is on no bill to the last there is
-   * to bill by now — yesterday for a plan by the month that goes on, the end
-   * of its quarter or year for one that is sold that way, the last day of one
-   * that ended. Null when everything is billed.
+   * to bill by now: today while a plan goes on, its last day once it has one.
+   * `days` counts only the days that are left, not one in between that is
+   * billed. Null when everything is billed.
    */
   unbilled: Stretch | null;
 }

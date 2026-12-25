@@ -200,7 +200,7 @@ async fn a_plan_that_ends_before_it_was_paid_to_names_the_bill_and_the_days() {
     // Worked out and not written: the bill is what it was.
     let read = isp.ok("isp.invoice.get", json!({"id": issued["id"]})).await;
     assert_eq!(read["outstanding"]["minor"], json!(365_000));
-    assert!(list(&isp.ok("isp.credits", json!({})).await["credits"]).is_empty());
+    assert!(list(&isp.ok("isp.credits", json!({})).await).is_empty());
 }
 
 /// "They leave on the 31st" is said before the 31st. Until then they have the
@@ -340,7 +340,10 @@ async fn a_last_day_before_the_first_is_refused_and_says_which_day_that_was() {
             json!({"id": plan, "last_day": "2025-12-08"}),
         )
         .await;
-    assert_eq!(done["closing"]["unbilled"]["days"], json!(1));
+    assert_eq!(
+        (&done["closing"]["first_day"], &done["closing"]["last_day"]),
+        (&json!("2025-12-08"), &json!("2025-12-08"))
+    );
     // Two answers to one question are not guessed between.
     for both in [
         json!({"id": plan, "last_day": "2025-12-09", "ended_at": 0}),
