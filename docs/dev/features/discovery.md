@@ -150,10 +150,9 @@ a device that could not be read knows is missing from the finds.
 * **A lab device's neighbours are inside its lab.** A candidate a lab device
   (`lab` set, transport `sim`; or an inventory device that reaches a console
   the lab feature serves, see below) reported gets `lab_id` and is never sent
-  anything on the real
-  network — no echo, connection, SNMP GET or reverse lookup — whatever the
-  probe layer would answer. It is matched only to the devices of the same
-  lab, whose interface addresses are read through the
+  anything on the real network — no echo, connection, SNMP GET or reverse
+  lookup — whatever the probe layer would answer. It is matched only to the
+  devices of the same lab, whose interface addresses are read through the
   simulator (`collect::run`, interfaces) when nothing has read them yet; a
   match is reported as managed and crawled through like any managed device.
   One that no lab device holds is reported from the table alone (`via:
@@ -170,11 +169,12 @@ a device that could not be read knows is missing from the finds.
   it is served on all of them, as `localhost`, and in a crawl by any name that
   leads there (looked up only on a port where one is served). Its tables and
   the addresses on its interfaces are then the lab's, so a crawl sends nothing
-  to them and they hide no host of the real network. A build without the lab
-  feature serves none; when the feature is there and answers with an error, a
-  crawl does not start: which of its seeds are simulated is not known, so
-  neither is what may be sent packets. A console that another installation
-  serves cannot be recognised.
+  to them and they hide no host of the real network; only the address it is
+  managed at is a real one. A build without the lab feature serves none; when
+  the feature is there and answers with an error, a crawl does not start:
+  which of its seeds are simulated is not known, so neither is what may be
+  sent packets. A console that another installation serves cannot be
+  recognised.
 * **The leash holds for a crawl too.** A candidate on the real network inside
   the settings' `never_scan` list, or in public address space unless the
   crawl asks for `allow_public` and the settings allow it (otherwise
