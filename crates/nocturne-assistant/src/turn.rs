@@ -50,8 +50,9 @@ pub struct Question {
     pub detail: String,
 }
 
-/// A question, and the way back for its answer.
+/// A question, the turn that asks it, and the way back for its answer.
 struct Asked {
+    turn_id: String,
     question: Question,
     answer: oneshot::Sender<bool>,
 }
@@ -69,13 +70,16 @@ pub struct TurnState {
 }
 
 impl TurnState {
-    /// What a chat is waiting to be told.
-    pub fn questions(&self, chat_id: &str) -> Vec<Question> {
+    /// What a turn is waiting to be told. The turn is named because a chat
+    /// is read one part after another while its turns go on: what the next
+    /// one asks is no answer about this one.
+    pub fn questions(&self, chat_id: &str, turn_id: &str) -> Vec<Question> {
         let questions = self.questions.lock();
         questions
             .get(chat_id)
             .into_iter()
             .flatten()
+            .filter(|asked| asked.turn_id == turn_id)
             .map(|asked| asked.question.clone())
             .collect()
     }
@@ -124,6 +128,7 @@ struct CallOutcome {
 struct Approvals {
     app: App,
     chat_id: String,
+    turn_id: String,
     sink: Arc<EventSink>,
     /// Where a question is handed to the turn's collector, which publishes
     /// it after the events the agent had already sent — so a screen sees a
@@ -152,9 +157,6 @@ impl Approvals {
             title: question.title.clone(),
             detail: question.detail.clone(),
         };
-        // Two questions under one id would leave no way to say which is
-        // answered. The earlier one ends here, and that is a no.
-        state.take_question(&self.chat_id, call_id);
         // On the list before it is published: whoever has heard it finds it.
         state
             .questions
@@ -162,6 +164,7 @@ impl Approvals {
             .entry(self.chat_id.clone())
             .or_default()
             .push(Asked {
+                turn_id: self.turn_id.clone(),
                 question,
                 answer: tx,
             });
@@ -533,6 +536,7 @@ async fn run_turn(
         approvals: Arc::new(Approvals {
             app: app.clone(),
             chat_id: chat.id.clone(),
+            turn_id: turn_id.clone(),
             sink: sink.clone(),
             questions,
             redactor: redactor.clone(),
@@ -901,4 +905,36 @@ pub fn register(builder: &mut AppBuilder) {
             ))),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ai.chats.get` reads the chat, which names the turn that is running,
+    /// and then the questions. A turn can end in between and the next one
+    /// ask: a screen that was told both would draw the question under the
+    /// wrong answer, and lose it with the next event.
+    #[test]
+    fn a_turn_is_not_said_to_wait_for_what_the_next_one_asks() {
+        let state = TurnState::default();
+        let question = Question {
+            call_id: "c1".into(),
+            name: "run_commands".into(),
+            title: "Run commands".into(),
+            detail: "show version".into(),
+        };
+        let (answer, _wait) = oneshot::channel();
+        state.questions.lock().insert(
+            "chat".into(),
+            vec![Asked {
+                turn_id: "second".into(),
+                question: question.clone(),
+                answer,
+            }],
+        );
+        assert_eq!(state.questions("chat", "first"), vec![]);
+        assert_eq!(state.questions("chat", "second"), vec![question]);
+        assert_eq!(state.questions("another chat", "second"), vec![]);
+    }
 }

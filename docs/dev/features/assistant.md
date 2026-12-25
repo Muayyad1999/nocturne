@@ -174,10 +174,14 @@ characters, or holding white space): an event goes to every screen.
 A running turn is not in the history until it ends, and an event reaches only
 the screens that are listening. What a turn is waiting to be told must not
 depend on that: a question nobody can see is answered by nobody, and the turn
-waits `approval_timeout_s` for it. So `ai.chats.get` has every question that is
-waiting, in the words of its `approval_needed` event and in the order they were
-asked. `seq` is read before them: a question is in the answer, or in an event
-above `seq`, or in both.
+waits `approval_timeout_s` for it. So `ai.chats.get` has every question the
+turn in `chat.pending_turn` is waiting on, in the words of its
+`approval_needed` event and in the order they were asked. `seq` is read before
+them: a question is in the answer, or in an event above `seq`, or in both.
+
+A question is answered by the `call_id` of its call, which names one call of
+the conversation whatever id the model's server gave it (some give every call
+the same one).
 
 `seq` is stored when a turn ends in order. An engine that is started again
 after stopping in the middle of one counts on from the number before that turn,

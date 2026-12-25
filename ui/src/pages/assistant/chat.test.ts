@@ -271,6 +271,8 @@ class World {
   readonly arrived: AiEventEnvelope[] = [];
   state: ChatState | null = null;
   private checked: ChatState | null = null;
+  /** The questions that were on the screen when it was last looked at. */
+  private asking: PendingApproval[] = [];
   readonly following: ReturnType<typeof followChat>;
   private readonly random: () => number;
 
@@ -430,6 +432,17 @@ class World {
     const words = JSON.stringify([messages, live?.blocks ?? [], live?.approvals ?? []]).match(/t\d+\.\d+ /g) ?? [];
     expect(words.length, 'a word is on screen twice').toBe(new Set(words).size);
     expect(JSON.stringify(state), 'something of another chat is shown').not.toContain('OTHER');
+
+    // Nor does a question leave the screen while it waits, not for a moment:
+    // that is where a person is about to click. Whatever put it there, an
+    // event or a read. (Its words tell it from every other: a server can give
+    // each call of a turn the same id.)
+    const waits = (question: PendingApproval) => engine.waiting.some((waiting) => waiting.detail === question.detail);
+    const asking = live?.approvals ?? [];
+    for (const question of this.asking) {
+      if (waits(question)) expect(asking, 'a question left the screen while it waited').toContainEqual(question);
+    }
+    this.asking = asking;
     if (!live) return;
 
     // No sentence is made out of two pieces that do not belong together. (A
@@ -447,7 +460,7 @@ class World {
     // whatever else is going on.
     for (const { turn_id, event } of this.arrived) {
       if (event.type !== 'approval_needed' || turn_id !== live.turn_id) continue;
-      const question = engine.waiting.find((waiting) => waiting.call_id === event.call_id);
+      const question = engine.waiting.find((waiting) => waiting.detail === event.detail);
       if (question) expect(live.approvals).toContainEqual(question);
     }
   }

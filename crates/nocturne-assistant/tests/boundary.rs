@@ -10,6 +10,7 @@
 
 mod common;
 
+use common::http::{Reply, Server};
 use common::{Harness, Options, Tripwire, forbidden};
 use nocturne_ai::provider::scripted::Step;
 use nocturne_assistant::tools::{self, boundary};
@@ -782,4 +783,80 @@ async fn a_question_nobody_answered_or_that_was_stopped_is_no_longer_in_the_chat
             }
         }
     }
+}
+
+/// A person answers a question by the id of its call, and some
+/// OpenAI-compatible servers give every call of a conversation the same one.
+/// A click that comes a moment too late for one question must not be there
+/// to be taken as the answer to the next, which nobody has read.
+#[tokio::test]
+async fn a_yes_to_one_question_is_no_answer_to_the_next_though_the_server_gives_both_one_id() {
+    let call = |command: &str| {
+        let arguments = json!({"devices": ["SW1"], "commands": [command]}).to_string();
+        Reply::sse_data(&[json!({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "0", "type": "function",
+             "function": {"name": "run_commands", "arguments": arguments}}]},
+            "finish_reason": "tool_calls"}]})])
+    };
+    let server = Server::start(vec![
+        call("show version"),
+        call("show clock"),
+        Reply::sse_data(&[
+            json!({"choices": [{"delta": {"content": "done"}, "finish_reason": "stop"}]}),
+        ]),
+    ])
+    .await;
+    let harness = Harness::with(Options {
+        endpoint: Some((server.url.clone(), "native")),
+        settings: json!({"confirm_reads": true, "approval_timeout_s": 60}),
+        ..Options::default()
+    })
+    .await;
+    harness.lab.fake("SW1").clear_seen();
+
+    let answer = async |call_id: &Value, allow: bool| {
+        harness
+            .app()
+            .rpc(
+                "ai.approve",
+                json!({"chat_id": harness.chat_id, "call_id": call_id, "allow": allow}),
+            )
+            .await
+    };
+    let mut events = harness.app().subscribe();
+    harness
+        .start(&harness.chat_id, "look at SW1")
+        .await
+        .expect("the turn starts");
+    let mut asked: Vec<Value> = Vec::new();
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+            .await
+            .expect("an event arrived")
+            .expect("the bus is open");
+        let said = &event.payload["event"];
+        match said["type"].as_str() {
+            Some("approval_needed") if asked.is_empty() => {
+                asked.push(said["call_id"].clone());
+                answer(&asked[0], true).await.expect("the first is allowed");
+            }
+            Some("approval_needed") => {
+                asked.push(said["call_id"].clone());
+                let late = answer(&asked[0], true).await;
+                assert_eq!(late.map_err(|err| err.code), Err("not_found"), "{asked:?}");
+                assert_eq!(
+                    questions_in(&harness, &harness.chat_id).await[0]["call_id"],
+                    asked[1],
+                    "the second is still to be answered"
+                );
+                answer(&asked[1], false).await.expect("and is refused");
+            }
+            Some("done") => break,
+            _ => {}
+        }
+    }
+    assert_eq!(asked.len(), 2);
+    let ran = harness.lab.fake("SW1").seen();
+    assert!(ran.contains(&"show version".to_string()), "{ran:?}");
+    assert!(!ran.contains(&"show clock".to_string()), "{ran:?}");
 }

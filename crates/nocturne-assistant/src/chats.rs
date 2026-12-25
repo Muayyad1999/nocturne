@@ -425,7 +425,10 @@ pub fn register(builder: &mut AppBuilder) {
         let seq = peek_seq(&app, &params.id);
         let chat = get(&app, &params.id)?;
         let messages = ui_messages(&app, &params.id)?;
-        let questions = app.state::<TurnState>().questions(&params.id);
+        let questions = match &chat.pending_turn {
+            Some(turn) => app.state::<TurnState>().questions(&params.id, turn),
+            None => Vec::new(),
+        };
         let seq = seq.max(chat.seq);
         Ok(json!({"chat": chat, "messages": messages, "seq": seq, "approvals": questions}))
     });
