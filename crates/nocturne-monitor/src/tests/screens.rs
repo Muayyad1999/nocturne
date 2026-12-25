@@ -1829,38 +1829,47 @@ async fn a_key_that_changes_hands_during_a_raise_never_lends_one_alert_the_other
         let specs: Vec<_> = (0..ROUNDS)
             .map(|round| spec(round, Some("builtin.device_down")))
             .collect();
+        // An error is kept for the end: a side that stopped at one would
+        // leave the other waiting at the barrier.
         move || {
+            let mut errors = Vec::new();
             for spec in specs {
                 together.wait();
                 for _ in 0..6 {
-                    crate::alerts::fire(&app, &spec, inside).expect("the rule raises");
-                    crate::alerts::resolve_key(
-                        &app,
-                        &spec.dedup_key,
-                        inside,
-                        None,
-                        None,
-                        &spec.notify,
-                    )
-                    .expect("and closes");
+                    errors.extend(crate::alerts::fire(&app, &spec, inside).err());
+                    errors.extend(
+                        crate::alerts::resolve_key(
+                            &app,
+                            &spec.dedup_key,
+                            inside,
+                            None,
+                            None,
+                            &spec.notify,
+                        )
+                        .err(),
+                    );
                 }
             }
+            errors
         }
     });
     let by_hand = tokio::task::spawn_blocking({
         let app = harness.app.clone();
         let specs: Vec<_> = (0..ROUNDS).map(|round| spec(round, None)).collect();
         move || {
+            let mut errors = Vec::new();
             for spec in specs {
                 together.wait();
                 for _ in 0..6 {
-                    crate::alerts::fire(&app, &spec, after).expect("the raise");
+                    errors.extend(crate::alerts::fire(&app, &spec, after).err());
                 }
             }
+            errors
         }
     });
-    the_rule.await.unwrap();
-    by_hand.await.unwrap();
+    let mut errors = the_rule.await.unwrap();
+    errors.extend(by_hand.await.unwrap());
+    assert!(errors.is_empty(), "{errors:?}");
 
     let everybody = [BUILTIN_SCREENS.to_string(), wall.clone()];
     let mut wrong = Vec::new();
@@ -2410,11 +2419,19 @@ async fn marking_a_screen_channel_as_sent_never_undoes_what_a_person_just_did_to
     // when every alert marks it as sent. A mark made by reading the channel,
     // changing it and writing it back switched it on again when the save
     // landed in between — one time in six — and brought a deleted one back.
+    /// The storm is over when the test is, however that ends: a runtime
+    /// waits for a blocking task, and a test that failed would hang.
+    struct Over(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Over {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     let (harness, _clock) = harness().await;
     let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let the_end = Over(over.clone());
     let storm = tokio::task::spawn_blocking({
         let app = harness.app.clone();
-        let over = over.clone();
         let now = harness.now();
         move || {
             let mut raised = 0_u64;
@@ -2467,7 +2484,7 @@ async fn marking_a_screen_channel_as_sent_never_undoes_what_a_person_just_did_to
             harness.app.store().delete(SCREENS, &wall).unwrap();
         }
     }
-    over.store(true, std::sync::atomic::Ordering::Relaxed);
+    drop(the_end);
     storm.await.expect("the storm ends");
     assert!(
         undone.is_empty(),
