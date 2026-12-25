@@ -4383,13 +4383,14 @@ in `spec-way-back-in.md`.
 
 ## 13. Build plan
 
-Thirty-five deliveries, each a working thing with its tests, its documents
-and its screenshots. **Within a wave no two own the same file** (checked by a
-script over this table), so all of a wave can be built at the same time. A
-file named in two waves is handed on: the later delivery starts from what was
-merged. "One line in" are places where a delivery registers itself — a `mod`
-and a call in a crate's `lib.rs`, a route, a component in a page — and touches
-nothing else there; two such lines beside each other are the merge's business.
+Thirty-three deliveries, each a working thing with its tests, its documents
+and its screenshots, and beside them what is being built from this document
+already. **Within a wave no two own the same file** (checked by a script over
+these tables), so all of a wave can be built at the same time. A file named in
+two waves is handed on: the later delivery starts from what was merged. "One
+line in" are places where a delivery registers itself — a `mod` and a call in
+a crate's `lib.rs`, a route, a component in a page — and touches nothing else
+there; two such lines beside each other are the merge's business.
 
 Shared by all and edited by none: `crates/nocturne-suite/**`, the assistant's
 `boundary.rs`, the workspace's `Cargo.toml`, `docs/STATUS.md`, `README.md`,
@@ -4397,35 +4398,84 @@ Shared by all and edited by none: `crates/nocturne-suite/**`, the assistant's
 `image` (png, jpeg, webp) for `files`; `minijinja`'s feature `fuel` for
 `follow-ups-2`; the methods of part 12 for the suite's test and the boundary.
 
-Racks, cameras, radio links and people are built at the same time from their
-own plans. Where one of them wants a file of this table — most likely
-`monitoring/index.tsx`, the monitor's `alerts.rs` and `poll.rs`, the change
-engine's `protect.rs`, the core's `store.rs`, `routes.tsx` — whoever comes
-second starts from the first one's merge.
+A test that exists and says how things were (a second click that opens, a
+method that answered `newest` only) is changed by the delivery that changes
+the behaviour, in the same commit, and named in its report. A test file that
+several want belongs to one of them in each wave: it stands under *Owns*; the
+others hand their lines over.
 
 Sizes: **S** a few files; **M** one crate or one screen; **L** several crates,
 or a new part of an engine.
 
-#### Before the others
+### What is being built already
+
+As of 25 December. What one of these leaves out of the parts it names is built
+by the delivery in the last column, which begins by comparing the part with
+what was merged. Its tests carry the names given here.
+
+| Id | From this document | Goes on in |
+|---|---|---|
+| `vault` | 11.1 whole (`spec-way-back-in.md`) | `shell` lists the refused keys in the bell |
+| `alerts`, `alerts-5` | nothing; `spec-local-alerts.md`, on which part 5 rests | `notices` |
+| `snmp-l2` | nothing; tables of a switch over SNMP, and the one session everybody shares | `snmp-tool` |
+| `discovery` | nothing; its screen | `last` (11.13 no. 22) |
+| `guard`, `eng-names`, `eng-words`, `eng-defects` | part 9: defects 1 to 5, and that a right change is not undone | `changes` |
+| `dev-login`, `dev-try`, `dev-import`, `dev-page` | 11.3: the login a device is monitored with, *Check it works*, importing devices, uptime, notes, the search box of a table | `devices` |
+| `desk-handover`, `desk-incidents`, `desk-figures` | 11.7: the handover, what is typed in Operations, two people in one incident, its three addresses. 11.13 nos. 5 and 10; reports for some devices only, on the reader's clock | `words`, `wall`, `routines` |
+| `apart-labs`, `apart-end`, `apart-again` | 10j without its last rule; a lab and the real network kept apart on the map, in a path and in the findings | `follow-ups-2`, `maps` |
+| `ipam-true`, `ipam-ranges` | 11.13 nos. 3, 4 and 21; who had an address, and how full a range is | `leases` |
+| `cfg-versions`, `cfg-changed`, `cfg-rules`, `cfg-all` | 11.10 whole | `twins`, `addresses` |
+| `lab-true`, `lab-packets`, `lab-files`, `lab-design` | 10b; 11.8 without the switch in the header; 11.9 whole | `twins`, `addresses` |
+| `isp-right-bills` to `isp-history` | nothing; the ISP edition's own list | `addresses` |
+| `flakes`, `floats`, `backup-origin` | nothing; small repairs in files that deliveries here want | |
+| radio B1b to B3, K0, L1, K1a, K2 | nothing; `spec-radio.md` | `base`, `changes`, `services` |
+
+Those that are built before `pieces` use what there is, a page's own row
+instead of `app/Named`, a list's own sentence instead of `design/CutLine`.
+`addresses` goes over every page once and puts the shared pieces in.
+
+### Before the others
 
 | Delivery | What | Owns | One line in | Needs | Size |
 |---|---|---|---|---|---|
-| **`base`** The contract first | The fields and types several deliveries share, unused until their delivery comes, and the pieces of the interface the first wave needs: listed below the table. Nothing a person sees changes, but an uplink is a neighbour that carries others (part 9, 2) in all three places | `ui/src/app/pickers/**`; `ui/src/app/DeviceMenu/**`; `ui/src/app/PortMenu/**`; `ui/src/app/TemplateForm/**`; `ui/src/design/Kept/**`; `crates/nocturne-monitor/src/model.rs`; `crates/nocturne-drivers/src/model.rs`; `ui/src/api/types/{monitor, core}.ts`; `ui/src/app/{offers, links}.ts` | `alerts.raise` takes `about` (monitor `alerts.rs`); `carries_others` in monitor `poll.rs`, topology `physical.rs`, changes `protect.rs`; `AppShell.tsx` reads the offers; the kinds `leases`, `stp` and `stp_ports` in drivers `collect.rs`; the form of a template’s values moves out of `pages/automation/Variables.tsx` | what is being built now, merged: local alerts to its fourth delivery, Discovery’s screen, the dead-man switch after a failed rollback, tables over SNMP | M |
+| **`base`** The contract first | The fields, kinds and types several deliveries share, and the evaluation of the three comparisons that need no screen; what a scope covers, and windows that come again (11.14). Listed below the table. Nothing a person sees changes | `crates/nocturne-monitor/src/{model, scope, maintenance}.rs`; `crates/nocturne-monitor/src/tests/scope.rs`; `crates/nocturne-app/src/{model, profiles}.rs`; `crates/nocturne-drivers/src/model.rs`; `ui/src/api/types/{monitor, core}.ts` | monitor: `alerts.rs` (`about`, `said`), `notify.rs`, `rules.rs`, `interfaces.rs`, `lib.rs` (`monitor.scope`); `collect.rs` of the drivers; `devices.rs` of the lab (`LabRef`) | `alerts`; `vault`; `snmp-l2`; `apart-labs` (`model.rs` of the core); `dev-login` (`core.ts`); radio B3 (the collector); radio K1a (`monitor.ts`) | M |
+| **`pieces`** The pieces every page uses | What a page offers while it is closed, an address for every kind of thing, names that are links, the menus of a device and of a port, which devices a thing covers, a form from a template, a list that was cut, unsaved work. Listed below the table | `ui/src/app/{offers, links, unsaved}.ts`; `ui/src/app/{pickers, DeviceMenu, PortMenu, TemplateForm, ScopeForm, Named}/**`; `ui/src/design/{Kept, CutLine}/**`; `ui/src/pages/monitoring/MaintenanceDrawer.tsx`; `ui/src/pages/automation/Variables.tsx` | `AppShell.tsx` reads the offers | `base`; `alerts` (`AppShell.tsx`); radio K0, L1 (the pages of Automation) | M |
 
 **What `base` writes.** Every new field may be missing: the structures carry
-`serde(default)`, so what was stored yesterday is still read.
+`serde(default)`, so what was stored yesterday is still read. New fields stand
+at the end of their structure, so that a merge with work that is under way is
+two additions beside each other.
 
 | File | New |
 |---|---|
-| `nocturne-monitor/src/model.rs` | `Alert`: `behind` with `Cause`, and `waits_until` (part 2); `flaps` (5); `metric` (6); `about` (11.13). `Channel`: `again` with `Again`, and `quiet` (5). `Op`: `Eq`, `Ne` (6). `CheckAlertState`: `Changed` (4). `DeviceRecord`: `failing_since`, `down_since` (2). `IfStatus`: `last_up_at`, `in_use` (10e). `AlertRule`: `what_to_do` (11.14) |
-| `nocturne-drivers/src/model.rs` | `Neighbor::carries_others` (9); the kinds `leases` with `Lease` (11.14), `stp` with `Stp` and `stp_ports` with `StpPort` (11.16) |
-| `api/types/monitor.ts` | the same, and what the methods of parts 2, 4, 5, 6 and 11.14 take and answer |
-| `api/types/core.ts` | `AppInfo.local_access` (10d), a kind of data as any text (10e), `LabRef.source_profiles` (10g), a refused host key (11.1) |
+| `nocturne-monitor/src/model.rs` | `Alert`: `behind` with `Behind` and `Cause`, `waits_until` (part 2); `flaps`, `clear_since`, `acked_until`, `said` (5); `metric` (6); `about` (11.13 no. 2). `Channel`: `again` with `Again`, `quiet` (5). `Op`: `Eq`, `Ne` (6). `CheckAlertState`: `Expiring`, `Changed`, `OtherWarning` (4). `Condition::CheckState` and `CheckState`: `check_id` (1). `DeviceRecord`: `first_failed_at`, `down_since` (2). `IfStatus`: `last_up_at`, `in_use`, and their column (10e). `AlertRule`: `what_to_do` (11.14). `Recurrence`: `daily`, `weekdays`, `monthly`, `monthly_weekday` (11.14) |
+| `rules.rs`, three arms | what `eq` and `ne`, `check_id` and the three words of a check decide |
+| `scope.rs`, `maintenance.rs` | `monitor.scope`; a `scope` that was not sent stays; windows that come again, on the clock of the machine (11.14) |
+| `nocturne-app/src/{model, profiles}.rs` | `LabRef.source_profiles`; `secret_patterns` (10g) |
+| `nocturne-drivers/src/model.rs` | the kinds `leases` with `Lease` (11.14), `stp` with `Stp` and `stp_ports` with `StpPort` (11.16) |
+| `api/types/monitor.ts` | the same, and what the methods of parts 1, 2, 4, 5, 6 and 11.14 take and answer |
+| `api/types/core.ts` | `AppInfo.local_access` (10d), a kind of data as any text (10e), `LabRef.source_profiles` (10g) |
+
+Its tests: `an_alert_stored_before_reads_with_the_new_fields_empty`, those of
+part 4 about the three words, and of 11.14:
+`what_the_form_counts_is_what_the_rule_judges`,
+`a_window_for_one_device_stays_for_one_when_its_end_is_moved`,
+`the_second_tuesday_is_the_second_tuesday`,
+`a_window_at_ten_stays_at_ten_when_the_clocks_change`.
+
+**What `pieces` writes.**
+
+| File | New |
+|---|---|
 | `app/links.ts` | the address of each kind of thing: a device and its tab, an alert, a change, a configuration and the version beside it, an incident, a finding, a map, a lab, an address, a log query, and what an alert is `about`. What has no address of its own before 11.7 answers the page it is on |
+| `app/unsaved.ts` | `useUnsaved(dirty, name)`: closing, going elsewhere and reloading ask (11.7) |
 | `app/pickers/` | a device (one or several, with a sentence at those that cannot be chosen), a port of a device as the device spells it, a host |
 | `app/DeviceMenu/`, `app/PortMenu/` | the menus of 11.3 and 11.14, with what the pages of a device and of its ports offer today |
+| `app/Named/` | `DeviceName`, `PortName`, `AddressName`, `MacName` and `openPort` (11.3) |
+| `app/ScopeForm/` | which devices something covers, and how many that are (11.14); `MaintenanceDrawer.tsx` uses it at once, because its form does harm today |
 | `app/TemplateForm/` | a form from the variables a template declares, moved here from the Templates page; ports and VLANs of the device to choose from (11.14) |
 | `design/Kept/` | the last good answer, the error, and since when (10b) |
+| `design/CutLine/` | the line under a list that was cut (*Rules every part keeps*) |
 | `app/offers.ts` | what a page offers while it is closed: |
 
 ```ts
@@ -4434,114 +4484,179 @@ or a new part of an engine.
 export interface Offers {
   requires?: string[];                       // methods; without one of them nothing here is offered
   commands?: Array<Omit<Command, 'run'> & { to: string }>;       // an address, `?do=…` for a dialog (11.4)
-  deviceActions?: Action<Device[]>[];
+  deviceActions?: Action<Device[]>[];        // group: 'open' | 'look' | 'change' | 'record' (11.3)
+  deviceTabs?: Tab[];                        // a tab on the page of a device (11.3)
+  deviceColumns?: Column[];                  // a column in the list of devices, asked for all its rows at once
   portActions?: Action<Port>[];              // the menu of one port of one device (11.14)
+  portView?: { order: number; view: View<{ port: Port; onClose(): void }> };  // what the one drawer of a port shows; the highest order wins
   searches?: SearchSource[];
   keys?: Array<{ scope: string; keys: Array<{ keys: string; label: string }> }>;
+}
+export type View<P> = () => Promise<{ default: ComponentType<P> }>;           // loaded when it is opened
+export interface Tab { id: string; label: string; order: number; requires?: string[]; view: View<{ device: Device }> }
+export interface Column {
+  id: string; label: string; requires?: string[];
+  values(ids: string[], signal: AbortSignal): Promise<Record<string, { text: string; to?: string }>>;
 }
 export interface Port { deviceId: string; device: string; interface: string; profile: string }
 export interface Action<T> {
   id: string; label: string; icon: LucideIcon; group: string; order: number;
   requires?: string[];
+  first?: boolean;                           // one of the seven in the menu itself; the others are under More… (11.3)
   /** `false` is not shown; a sentence is shown, and says why it cannot be done. */
   offered(on: T): boolean | string;
   // One of the three:
   to?(on: T): string;                        // go there
   run?(on: T): Promise<void>;                // do it; what fails becomes a toast
-  dialog?(): Promise<{ default: ComponentType<{ on: T; onClose(): void }> }>;                // loaded when chosen
+  dialog?: View<{ on: T; onClose(): void }>;
 }
 export interface SearchSource {
   id: string; group: string; icon: LucideIcon; requires?: string[];
-  search(text: string, signal: AbortSignal): Promise<Array<{ title: string; detail?: string; to: string }>>;
+  search(text: string, signal: AbortSignal): Promise<Hit[]>;
 }
+export interface Hit { title: string; detail?: string; to: string; actions?: Array<{ label: string; to: string }> }  // actions: with the right arrow (11.4)
 ```
 
-Its tests: `an_alert_stored_before_reads_with_the_new_fields_empty`,
-`a_phone_is_no_uplink` (part 9, in all three places),
-`an_offer_imports_nothing_of_its_page` (over the sources, as `roads.test.ts`
-does), `an_action_without_its_method_is_not_offered`,
-`an_action_that_is_not_possible_says_why`.
+Its tests: `an_offer_imports_nothing_of_its_page` (over the sources, as
+`roads.test.ts` does), `an_action_without_its_method_is_not_offered`,
+`an_action_that_is_not_possible_says_why`,
+`a_devices_menu_has_seven_entries_and_the_rest_one_step_away`,
+`a_scope_that_covers_nothing_says_so`,
+`a_window_over_everything_says_how_many_it_silences`,
+`a_list_that_was_cut_says_so`.
 
-#### First wave
-
-| Delivery | What | Owns | One line in | Needs | Size |
-|---|---|---|---|---|---|
-| **`shell`** The way back in | Unlocking the vault, host keys, a tab without the token, the jobs drawer, the bell, badges on every page (11.1, 11.2, 11.15) | `ui/src/app/VaultGate/**`; `ui/src/app/TokenGate/**`; `ui/src/app/HostKeyDialog/**`; `ui/src/app/JobsDrawer/**`; `ui/src/app/StatusBar/**`; `ui/src/design/Toast/**`; `crates/nocturne-server/src/**`; `ui/src/api/token.ts`; `ui/src/app/Header/Notifications.tsx`; `ui/src/app/builtins.ts`; `ui/src/pages/settings/Security.tsx`; `crates/nocturne-app/src/{system, vault, connect}.rs`; `docs/dev/spec-server.md`; `ui/tests/shell.spec.ts` | `AppShell.tsx` | `base` | M |
-| **`services`** Services | The Services tab, finding services, the rule about checks (part 1) | `ui/src/pages/monitoring/services/**`; `ui/src/pages/monitoring/{index, RuleDrawer}.tsx`; `ui/src/pages/monitoring/vocab.ts`; `ui/tests/services.spec.ts` | `Device.tsx` of Monitoring | `base` | M |
-| **`parents`** One alert for an outage | Parents, outages, the tree, what an alert carries and leads to, `metrics.latest`, the event `alerts.raised` (part 2, 11.13 1 and 2, 11.14) | `ui/src/pages/monitoring/parents/**`; `crates/nocturne-monitor/src/{parents, outages, alerts, rules, poll, scheduler, state, status, settings, db, metrics, lib}.rs`; `crates/nocturne-monitor/src/tests/outages.rs`; `ui/src/pages/monitoring/{Health, Alerts, AlertDrawer, StatusStrip}.tsx`; `ui/src/pages/monitoring/data.ts`; `docs/dev/features/monitor.md`; `ui/tests/outages.spec.ts` | `Device.tsx` of Monitoring | `base` | L |
-| **`changes`** Save, restart, at a time | The two operations, applying at a time, editing a draft, a ready-made change for one port, the six defects of the engine (part 9, 11.14) | `crates/nocturne-changes/tests/**`; `crates/nocturne-drivers/profiles/**`; `ui/src/pages/changes/**`; `crates/nocturne-changes/src/{abbrev, apply, at, autonomy, compare, db, lib, model, operations, plan, protect, risk, rollback, rpc, settings, verify}.rs`; `crates/nocturne-drivers/src/{profile, policy, hier, session}.rs`; `docs/profiles.md`; `docs/dev/features/changes.md`; `ui/src/api/types/changes.ts`; `ui/src/pages/config/Backups.tsx`; `ui/src/api/parameters.test.ts`; `ui/tests/changes.spec.ts` | — | `base`; asks `parents` by method name and works without it | L |
-| **`devices`** A device and its page | The page, its tabs, the list, one menu everywhere, every kind of data, the terminal by address, imports with tabs and semicolons, how long it was up (11.3, 10e, 11.14) | `ui/src/pages/devices/**`; `ui/src/pages/terminal/index.tsx`; `ui/src/pages/automation/{index, RunTab}.tsx`; `crates/nocturne-app/src/inventory.rs`; `crates/nocturne-ipam/src/portability.rs`; `crates/nocturne-ops/src/reach.rs`; `ui/tests/devices.spec.ts` | `lib.rs` of ops | `base` | M |
-| **`qos`** Quality of service on the screen | QoS in the interface drawer and table; ports nobody uses are no problem; the menu of a port (10e, 11.14) | `ui/src/pages/monitoring/qos/**`; `ui/src/pages/monitoring/{Interfaces, InterfaceDrawer}.tsx`; `crates/nocturne-monitor/src/interfaces.rs`; `docs/dev/spec-qos.md`; `ui/tests/qos.spec.ts` | — | `base` | M |
-| **`follow-ups-1`** Who looked, and what was heard | Detections count subjects; a trickle of log lines; when a receiver listened; around a line, who says most, bursts (10f, 10h, 11.13 8 and 9) | `crates/nocturne-detect/src/**`; `crates/nocturne-logs/src/**`; `ui/src/pages/logs/**`; `ui/src/api/types/{logs, detect}.ts`; `docs/dev/features/{detect, logs}.md`; `ui/tests/logs.spec.ts` | — | — | M |
-| **`follow-ups-2`** Limits and judgements | Work limits for expressions; utilisation that stopped; the scan that never came; one alert for a habit; runs as they come; the worst first; findings several at once; the version you want (10i, 10j, 11.13 5 and 7, 11.14) | `crates/nocturne-automation/src/**`; `crates/nocturne-insights/src/**`; `ui/src/pages/insights/**`; `crates/nocturne-drivers/src/expr.rs`; `crates/nocturne-ops/src/overview.rs`; `ui/src/pages/automation/RunView.tsx`; `ui/src/pages/automation/useRun.ts`; `ui/src/api/types/{insights, automation}.ts`; `docs/dev/features/{insights, automation}.md` | — | `base` (for `about`) | M |
-| **`twins`** What a twin must hide | The secrets of a twin’s source everywhere; an export hides secrets unless told (10g, 10f) | `crates/nocturne-config/src/**`; `crates/nocturne-app/src/{model, profiles}.rs`; `crates/nocturne-lab/src/{devices, redact}.rs`; `crates/nocturne-changes/src/redact.rs`; `crates/nocturne-terminal/src/platform.rs`; `crates/nocturne-ops/src/redact.rs`; `crates/nocturne-assistant/src/redact.rs`; `docs/dev/features/config.md` | — | — | M |
-| **`words`** Text, types, and small repairs | One rule for text that turns text; the lab editor during a reset; types as the wire has them; the tests’ environment; giving an incident to somebody; IPAM’s small points (10a, 10b, 10d, 10k, 11.13 3, 4, 10) | `ui/src/design/Shown/**`; `ui/src/design/Table/**`; `ui/src/design/KeyValue/**`; `ui/src/design/Panel/**`; `ui/src/design/Drawer/**`; `ui/src/design/Dialog/**`; `ui/src/design/Badge/**`; `ui/src/design/Menu/**`; `ui/src/pages/ops/**`; `ui/scripts/**`; `ui/src/lib/visible.ts`; `ui/src/app/Header/pageHeader.ts`; `ui/src/pages/assistant/Shown.tsx`; `ui/src/pages/assistant/request.ts`; `ui/src/pages/lab/Editor.tsx`; `ui/src/api/types/topology.ts`; `ui/tests/support/backend.ts`; `ui/src/pages/ipam/{PrefixTree, PrefixPanel}.tsx`; `crates/nocturne-ipam/src/{addresses, sync}.rs` | `design/Toast` | `base` | M |
-| **`files`** A place for pictures | The store, its methods, and picking a picture (part 3) | `ui/src/design/FileDrop/**`; `THIRD-PARTY-NOTICES.md`; `crates/nocturne-app/src/{files, store, app}.rs`; `crates/nocturne-app/Cargo.toml`; `ui/src/lib/files.ts`; `ui/src/api/types/files.ts`; `docs/dev/features/files.md` | `lib.rs` of the core | — | M |
-
-#### Second wave
+### First wave
 
 | Delivery | What | Owns | One line in | Needs | Size |
 |---|---|---|---|---|---|
-| **`notices`** Until somebody has it | Again, quiet hours, a rise, up and down, taking back, who hears it; several at once, quiet for everything, what to do, a link to the alert (part 5, 11.14, 11.15) | `ui/src/design/Prose/**`; `crates/nocturne-monitor/src/{notices, what_to_do, alerts, notify, status, scheduler, db}.rs`; `crates/nocturne-monitor/src/tests/notices.rs`; `ui/src/pages/monitoring/{ChannelDrawer, Rules, Alerts, AlertDrawer, WhoHears, WhatToDo, StatusStrip}.tsx`; `ui/src/pages/monitoring/channelForm.ts`; `ui/src/pages/assistant/markup.ts`; `docs/dev/features/monitor.md` | `RuleDrawer.tsx`; `lib.rs` of the monitor | `parents` | M |
-| **`kinds`** More to check | UDP, mail, databases, file servers, who hands out addresses, words in a page, slow answers, answers that changed (part 4, 11.14) | `crates/nocturne-netprobe/src/**`; `crates/nocturne-monitor/src/checks/**`; `ui/src/pages/monitoring/services/**`; `docs/dev/spec-netprobe.md`; `ui/tests/services.spec.ts` | one built-in rule in `rules.rs` | `services` | L |
-| **`readings`** Any object, charted | Named readings, rules on states, charts with an address, their numbers and peaks, broadcasts, how often the tree changed, how long samples are kept (part 6, 11.14, 11.16) | `ui/src/pages/monitoring/readings/**`; `crates/nocturne-monitor/src/{readings, poll, read, rules, metrics, settings}.rs`; `crates/nocturne-monitor/src/readings.yaml`; `crates/nocturne-monitor/src/tests/readings.rs`; `crates/nocturne-app/src/store.rs`; `ui/src/pages/monitoring/{Charts, MetricChart, RuleDrawer}.tsx`; `ui/src/pages/monitoring/vocab.ts`; `docs/dev/spec-readings.md`; `ui/tests/readings.spec.ts` | `lib.rs` of the monitor; the call in its `scheduler.rs` | `services`, `parents` | L |
-| **`snmp-tool`** Looking into a device | The walk, names as one types, devices named by a name (part 7) | `crates/nocturne-toolbox/src/**` but `settings_check.rs`; `ui/src/pages/tools/**`; `crates/nocturne-snmp/src/names.rs`; `crates/nocturne-app/src/snmp/session.rs`; `ui/src/api/types/toolbox.ts`; `docs/dev/features/toolbox.md`; `ui/tests/tools.spec.ts` | — | — | M |
-| **`maps`** Maps people draw on | Scenes, things, maps in maps, live values, hovering, what changed (part 3) | `crates/nocturne-topology/src/**` but `settings_check.rs`; `ui/src/pages/topology/**`; `ui/src/design/Viewport/**`; `ui/src/api/types/topology.ts`; `docs/dev/features/topology.md`; `ui/tests/{maps, topology}.spec.ts` | — | `files`, `parents` | L |
-| **`settings`** Every setting has a screen | The sections, checked where they are written; key pairs (11.5) | `ui/src/pages/settings/sections/**`; `crates/nocturne-{assistant, automation, changes, config, detect, discovery, ipam, lab, logs, monitor, ops, terminal, toolbox, topology}/src/settings_check.rs`; `ui/src/pages/settings/{index, parts, Credentials, General}.tsx`; `ui/src/pages/settings/sections.ts`; `ui/tests/settings.spec.ts` | `lib.rs` of each feature crate: `mod settings_check` and its call | `shell` | M |
-| **`finding`** Finding and going | The palette finds things, shortcuts, what was opened last, rows, columns, times, copying (11.4, 11.6, 11.13 11 and 12) | `ui/src/app/CommandPalette/**`; `ui/src/app/Shortcuts/**`; `ui/src/app/NotLive/**`; `ui/src/design/Table/**`; `ui/src/design/TimeAgo/**`; `ui/src/app/{recents, askAssistant}.ts`; `ui/src/app/Header/Header.tsx`; `ui/src/app/Header/Header.module.css`; `ui/src/lib/{time, serverClock, tsv}.ts`; `ui/src/api/hooks.ts`; `crates/nocturne-ops/src/search.rs`; `docs/dev/spec-ui.md`; `ui/tests/finding.spec.ts` | `AppShell.tsx`; `pages/{assistant, isp}/index.tsx`: their commands move to `offers.ts` | `shell`, `words` | L |
-| **`lab`** Everything the simulator can do | Simulation mode, traffic, faults, configurations, files, opening to other programs (11.8) | `ui/src/pages/lab/packets/**`; `ui/src/pages/lab/traffic/**`; `ui/src/pages/lab/faults/**`; `ui/src/pages/lab/files/**`; `ui/src/pages/lab/{index, Editor, Canvas, Inspector, Palette, TablesDrawer, LabList}.tsx`; `ui/src/pages/lab/NOTES.md`; `ui/tests/lab.spec.ts` | — | `words` | L |
-| **`design`** A network from requirements | The page, building it, taking it along (11.9) | `ui/src/pages/lab/design/**`; `docs/dev/features/lab.md`; `ui/tests/design.spec.ts` | a button in `LabList.tsx`, a route in `lab/index.tsx` | — | M |
-| **`config`** Rules of one’s own | Policies, the score over time, two devices, taking along, every night (11.10) | `ui/src/pages/config/**`; `ui/src/lib/tar.ts`; `ui/src/api/types/config.ts`; `ui/tests/config.spec.ts` | — | `changes` (for `Backups.tsx`) | M |
-| **`backup`** A copy of everything | Making, checking, keeping and restoring it; downloads that arrive on the desktop; what Nocturne itself says (11.11, 11.14) | `crates/nocturne-server/src/cli/**`; `crates/nocturne-app/src/{backup, own_log, vault}.rs`; `apps/desktop/src-tauri/src/{download, logging, main}.rs`; `ui/src/pages/settings/{YourData, About}.tsx`; `ui/src/lib/download.ts`; `ui/src/api/types/backup.ts`; `docs/dev/{spec-backup, spec-desktop}.md`; `ui/tests/backup.spec.ts` | `lib.rs` of the core and of the desktop shell; `sections.ts` | `files`, `shell` | L |
-| **`transfers`** Files on devices | Through the browser, folders, names, text; the break signal; the web page of a device behind another; a configuration over a console (11.12, 11.14) | `ui/src/pages/terminal/**`; `crates/nocturne-terminal/src/{sftp, tunnel, send_lines}.rs`; `crates/nocturne-transport/src/ssh/client.rs`; `ui/src/api/types/terminal.ts`; `docs/dev/features/terminal.md`; `ui/tests/terminal.spec.ts` | `lib.rs` of the terminal; `connect.rs` of the core | `devices` (for `terminal/index.tsx`) | M |
-| **`routines`** Work that happens by itself | Reports that arrive; schedules, triggers and variables in words (11.14) | `crates/nocturne-automation/src/**` but `settings_check.rs`; `ui/src/pages/automation/**`; `crates/nocturne-ops/src/reports.rs`; `crates/nocturne-monitor/src/{send, smtp}.rs`; `ui/src/pages/ops/{Reports, SendReport}.tsx`; `ui/src/pages/ops/data.ts`; `ui/src/api/types/{automation, ops}.ts`; `docs/dev/features/{automation, ops}.md`; `ui/tests/automation.spec.ts` | `lib.rs` of the monitor | `parents` (for `alerts.raised`), `follow-ups-2` | L |
-| **`leases`** Three more tables | Leases collected from routers, names and use in IPAM; the two tables of the tree (11.14, 11.16) | `crates/nocturne-drivers/tests/profiles/**`; `crates/nocturne-ipam/src/**` but `settings_check.rs`; `ui/src/pages/ipam/**`; `crates/nocturne-drivers/profiles/{cisco_ios, mikrotik_routeros}.yaml`; `ui/src/api/types/ipam.ts`; `docs/dev/features/ipam.md`; `ui/tests/ipam.spec.ts` | — | `base`, `changes` (for the profiles), `words` | M |
-| **`swap`** A device replaced, or taken out of service | Putting aside and bringing back, the four steps of a replacement, serial numbers with their days (11.14) | `ui/src/pages/devices/**`; `crates/nocturne-app/src/{inventory, collect, model}.rs`; `crates/nocturne-config/src/versions.rs`; `ui/tests/devices.spec.ts` | `scheduler.rs` of the monitor; `scan.rs` of the insights; `api.rs` of IPAM; a column in `reports.rs` of ops | `devices`, `shell` (for the host key), `twins` | M |
+| **`shell`** Jobs, the bell, and a second tab | The jobs drawer, a job that did half, the bell, badges on every page, a tab without the token (11.2, 11.15) | `ui/src/app/{TokenGate, JobsDrawer, StatusBar}/**`; `ui/src/design/Toast/**`; `ui/src/api/token.ts`; `ui/src/app/Header/Notifications.tsx`; `ui/src/app/{builtins, navBadges}.ts`; `crates/nocturne-app/src/jobs.rs`; `ui/src/pages/settings/Security.tsx`; `docs/dev/spec-server.md`; `ui/tests/{shell.spec, shell.shots}.ts` | `AppShell.tsx` | `pieces`; `vault`; `alerts` (`design/Toast`) | M |
+| **`services`** Services | The Services tab, finding services, the rule about checks, the filters of `checks.list`; the form of a rule thinks in minutes and megabits; the old address of a device (part 1, 11.3, 11.13 no. 17) | `ui/src/pages/monitoring/services/**`; `ui/src/pages/monitoring/{index, RuleDrawer, Device}.tsx`; `ui/src/pages/monitoring/{vocab, offers}.ts`; `crates/nocturne-monitor/src/checks/{store, rpc}.rs`; `crates/nocturne-monitor/src/tests/{check_definitions, check_watching}.rs`; `ui/tests/services.spec.ts` | — | `pieces`; radio K1a (`index.tsx`) | M |
+| **`parents`** One alert for an outage | Errors in one direction; what is an uplink; parents, outages, the tree, what an alert carries and leads to, `metrics.latest`, the event `alerts.raised` (part 2, 9 no. 2, 10m, 11.13 nos. 1, 2, 5, 17, 11.14) | `crates/nocturne-monitor/src/{parents, outages, titles, alerts, rules, poll, scheduler, state, status, settings, db, metrics, lib}.rs`; `crates/nocturne-monitor/src/tests/{outages, rpc, lifecycle, qos}.rs`; `ui/src/pages/monitoring/parents/**`; `ui/src/pages/monitoring/{Health, Alerts, AlertDrawer, StatusStrip}.tsx`; `ui/src/pages/monitoring/data.ts`; `docs/dev/features/monitor.md`; `ui/tests/{outages.spec, monitoring.spec, monitoring.shots}.ts` | `Device.tsx` of Monitoring | `pieces`; `eng-defects` (`carries_others`) | L |
+| **`changes`** Save, restart, at a time | The two operations, applying at a time, editing a draft, a ready-made change for one port, what the repaired engine says, *From a template* (part 9, 11.13 nos. 14, 16, 11.14) | `crates/nocturne-changes/{src, tests}/**`; `crates/nocturne-drivers/src/{profile, session, policy}.rs`; `crates/nocturne-drivers/profiles/**`; `docs/profiles.md`; `docs/dev/features/changes.md`; `ui/src/pages/changes/**`; `ui/src/api/types/changes.ts`; `ui/src/api/parameters.test.ts`; `ui/tests/{changes.spec, changes.shots}.ts` | a button in `Backups.tsx` of Config | `pieces`; `eng-defects`; radio K2; radio B3 (the profiles) | L |
+| **`devices`** One page for a device | Its tabs and its menu, the bulk bar, every kind of data, the terminal by address and `F6`, how long it was up (10e, 11.3, 11.14) | `ui/src/pages/devices/**`; `ui/src/pages/terminal/index.tsx`; `ui/src/pages/automation/{index, RunTab}.tsx`; `crates/nocturne-ops/src/reach.rs`; `ui/tests/devices.spec.ts` | `lib.rs` of ops | `pieces`; `dev-page` (the form, the test, the import of a list); `discovery` (`DeviceList.tsx`); `desk-figures` (`reach.rs`); radio K0, L1 | M |
+| **`qos`** Quality of service on the screen | QoS in the one drawer of a port and in the table; ports nobody uses are no problem; the menu of a port (10e, 11.3, 11.14) | `ui/src/pages/monitoring/{Interfaces, InterfaceDrawer}.tsx`; `ui/src/pages/monitoring/qos/**`; `crates/nocturne-monitor/src/interfaces.rs`; `docs/dev/spec-qos.md`; `ui/tests/qos.spec.ts` | — | `pieces` | M |
+| **`follow-ups-1`** Who looked, and what was heard | Detections count subjects; a trickle of log lines; when a receiver listened; around a line, who says most, bursts; a log as a file, a rule from a line (10f, 10h, 11.6, 11.13 nos. 8, 9) | `crates/nocturne-{detect, logs}/src/**`; `ui/src/pages/logs/**`; `ui/src/api/types/{logs, detect}.ts`; `docs/dev/features/{detect, logs}.md`; `ui/tests/{logs.spec, logs.shots}.ts` | — | `guard`; `vault`; `flakes` | M |
+| **`follow-ups-2`** Limits and judgements | Work limits for expressions; one alert for a habit; runs as they come; the version you want; findings several at once; again for those that did not answer (10i, 10j, 11.13 nos. 7, 14, 15, 19, 11.14) | `crates/nocturne-drivers/src/expr.rs`; `crates/nocturne-{automation, insights}/src/**`; `ui/src/pages/automation/{RunView, RunDevices, Compare}.tsx`; `ui/src/pages/automation/{useRun, comparison}.ts`; `ui/src/pages/insights/**`; `ui/src/api/types/{insights, automation}.ts`; `docs/dev/features/{insights, automation}.md`; `ui/tests/{insights.spec, insights.shots}.ts` | — | `base` (for `about`); `pieces`; `apart-end`; radio K0, L1; radio B3 (`expr.rs`) | L |
+| **`twins`** What a twin must hide | The secrets of a twin’s source everywhere; an export hides secrets unless told; what a policy covers (10g, 10f, 11.14) | `crates/nocturne-lab/src/{devices, redact}.rs`; `crates/nocturne-config/src/**`; `crates/nocturne-config/tests/redaction.rs`; `crates/nocturne-terminal/src/platform.rs`; `crates/nocturne-ops/src/redact.rs`; `crates/nocturne-assistant/src/redact.rs`; `docs/dev/features/config.md` | — | `base` (`source_profiles`); `cfg-all`; `lab-files`; radio K0, L1; `flakes` (the assistant) | M |
+| **`words`** Text and types | One rule for text that turns text; types as the wire has them, and the script that watches them; copying without https; the audit trail as a file; what the tests inherit (10a, 10d, 10k, 11.6) | `ui/src/lib/{visible, clipboard}.ts`; `ui/src/design/{Shown, Table, KeyValue, Panel, Drawer, Dialog, Badge, Menu}/**`; `ui/src/app/Header/pageHeader.ts`; `ui/src/pages/ops/**`; `ui/src/pages/assistant/Shown.tsx`; `ui/src/pages/assistant/request.ts`; `ui/src/api/types/topology.ts`; `ui/scripts/**`; `ui/tests/support/backend.ts`; `ui/tests/{ops.spec, print.spec, ops.shots}.ts` | `design/Toast` | `pieces`; `desk-figures` (the pages of Operations); `apart-again` (`topology.ts`); `flakes` | M |
+| **`files`** A place for pictures | The store, its methods, and picking a picture (part 3) | `crates/nocturne-app/src/{files, store, app}.rs`; `crates/nocturne-app/Cargo.toml`; `ui/src/lib/files.ts`; `ui/src/design/FileDrop/**`; `ui/src/api/types/files.ts`; `docs/dev/features/files.md`; `THIRD-PARTY-NOTICES.md` | `lib.rs` of the core | `floats` (`store.rs`) | M |
+| **`snmp-tool`** Looking into a device | The walk, names as one types them, devices named by a name (part 7) | `crates/nocturne-toolbox/src/**`; `crates/nocturne-snmp/src/names.rs`; `crates/nocturne-app/src/snmp/session.rs`; `ui/src/pages/tools/**`; `ui/src/api/types/toolbox.ts`; `docs/dev/features/toolbox.md`; `ui/tests/{tools.spec, tools.shots}.ts` | — | `snmp-l2`; `flakes` | M |
 
-#### Third wave
+### Second wave
 
 | Delivery | What | Owns | One line in | Needs | Size |
 |---|---|---|---|---|---|
-| **`wall`** The wall | Boards, the wall, its window on another screen; on the overview the small map, what was opened last and what is coming up (part 8, 11.4, 11.17) | `ui/src/pages/wall/**`; `ui/src/app/WallShell/**`; `ui/src/pages/overview/**`; `apps/desktop/src-tauri/capabilities/**`; `crates/nocturne-ops/src/{boards, upcoming, overview}.rs`; `ui/src/pages/ops/{Boards, index}.tsx`; `apps/desktop/src-tauri/src/{wall, capabilities}.rs`; `ui/src/api/types/boards.ts`; `docs/dev/features/ops.md`; `ui/tests/wall.spec.ts` | `routes.tsx`; `lib.rs` of ops and of the desktop shell; *Put on a board…* in the menus of the charts, the alerts, the services and the map | `maps`, `readings`, `parents`, `finding` | L |
-| **`addresses`** Everything has an address | What can be opened is in the address, copy a link, pinned pages, unsaved work asks, one switch for lab devices (11.7, 11.8, 11.17) | `ui/src/pages/{assistant, automation, config, devices, insights, ipam, lab, logs, monitoring, settings, terminal}/**` for their addresses and forms; `ui/src/pages/topology/**` but `vlan/**`; `ui/src/pages/changes/**` but `login/**`; `ui/src/pages/ops/**` but `Boards.tsx`, `index.tsx`; `ui/src/app/{links, unsaved, labScope, pinned}.ts`; `ui/src/app/Header/{CopyLink, Pin, LabSwitch}.tsx`; `docs/dev/spec-ui-pages.md`; `ui/tests/addresses.spec.ts` | `Header.tsx`, `Nav.tsx` and the empty palette; `general.pinned` in the core’s `system.rs` | the second wave merged | L |
-| **`tools`** Trying a network out | Who hands out addresses here, how fast it really is; a tool’s fields in the address, its list on a phone (11.14, 11.7, 11.15) | `crates/nocturne-toolbox/src/**`; `ui/src/pages/tools/**`; `crates/nocturne-netprobe/src/throughput.rs`; `ui/src/api/types/toolbox.ts`; `docs/dev/spec-netprobe.md`; `docs/dev/features/toolbox.md`; `ui/tests/tools.spec.ts` | `lib.rs` of the probes | `kinds` (for the DHCP exchange), `snmp-tool` | M |
-| **`logins`** A new login on many devices | The third operation, the vault’s value put in when it is sent, the second login as its proof (11.14) | `crates/nocturne-drivers/profiles/**`; `ui/src/pages/changes/login/**`; `crates/nocturne-changes/src/{login, model, operations, plan, protect, risk, apply, verify, rollback, rpc}.rs`; `crates/nocturne-changes/tests/logins.rs`; `crates/nocturne-drivers/src/profile.rs`; `ui/src/api/types/changes.ts`; `docs/profiles.md`; `docs/dev/features/changes.md`; `ui/tests/logins.spec.ts` | `Credentials.tsx` | `changes`, `leases` (for the profiles), `settings` | L |
-| **`phone`** A narrow screen, and a finger | The shell, drawers, dialogs, menus and tables below 640 pixels; what is tapped; the keys a phone lacks (11.15) | `ui/src/app/Nav/**`; `ui/src/app/StatusBar/**`; `ui/src/app/AssistantDock/**`; `ui/src/app/CommandPalette/**`; `ui/src/app/PhoneKeys/**`; `ui/src/design/**`; `ui/src/app/{AppShell, Page}.tsx`; `ui/src/app/{AppShell, Page}.module.css`; `ui/src/app/Header/{Header, Notifications}.tsx`; `ui/src/app/Header/Header.module.css`; `ui/playwright.config.ts`; `docs/dev/spec-ui.md`; `ui/tests/phone.spec.ts` | the row of keys in the terminal | `finding`, `shell`, `notices` | L |
-| **`vlans`** Where a VLAN goes | One VLAN across all switches, its gaps, the tree and its root (11.16) | `crates/nocturne-insights/src/**`; `ui/src/pages/topology/vlan/**`; `crates/nocturne-app/src/snmp/stp.rs`; `crates/nocturne-automation/src/builtins.rs`; `ui/src/api/types/insights.ts`; `docs/dev/features/insights.md`; `ui/tests/vlans.spec.ts` | `index.tsx` and `Canvas.tsx` of the map; `Vlans.tsx` of IPAM; `snmp/mod.rs` of the core | `leases` (for the two tables), `maps`, `follow-ups-2` | L |
-| **`growth`** What is filling up | The report about busy hours and where they lead (11.17) | `crates/nocturne-ops/src/{growth, reports}.rs` | `lib.rs` of ops | `readings` (for the numbers), `routines` | S |
+| **`notices`** Until somebody has it | Again, quiet hours, a rise, up and down, taking back, who hears it; *I have it*, several at once, what to do; Telegram, ntfy and Teams as it is now; a link to the alert (part 5, 11.14, 11.15) | `crates/nocturne-monitor/src/{notices, titles, messengers, what_to_do, alerts, notify, status, scheduler, db}.rs`; `crates/nocturne-monitor/src/tests/{notices, notifications}.rs`; `ui/src/pages/monitoring/{ChannelDrawer, Rules, Alerts, AlertDrawer, WhoHears, WhatToDo, StatusStrip}.tsx`; `ui/src/pages/monitoring/channelForm.ts`; `ui/src/design/Prose/**`; `ui/src/pages/assistant/markup.ts`; `ui/src/app/LocalAlerts/{memory, schedule}.ts`; `ui/src/app/LocalAlerts/{Strip, AckDialog}.tsx`; `docs/dev/features/monitor.md`; `ui/tests/{monitoring.spec, monitoring.shots}.ts` | monitor: `model.rs` (two kinds of channel), `lib.rs`; `RuleDrawer.tsx` | `parents` | L |
+| **`kinds`** More to check | UDP, mail, databases, file servers, who hands out addresses, words in a page, slow answers, answers that changed (part 4, 11.14) | `crates/nocturne-netprobe/src/**`; `crates/nocturne-monitor/src/checks/**`; `ui/src/pages/monitoring/services/**`; `docs/dev/spec-netprobe.md`; `ui/tests/services.spec.ts` | two built-in rules in `rules.rs` | `services`; `snmp-tool` (an object as a check) | L |
+| **`readings`** Any object, charted | Named readings, rules on states, charts with an address, their numbers and peaks, broadcasts, how often the tree changed, how long samples are kept (part 6, 11.14, 11.16) | `crates/nocturne-monitor/src/{readings, poll, read, rules, metrics, settings}.rs`; `crates/nocturne-monitor/src/readings.yaml`; `crates/nocturne-monitor/src/tests/readings.rs`; `crates/nocturne-app/src/store.rs`; `ui/src/pages/monitoring/readings/**`; `ui/src/pages/monitoring/{Charts, MetricChart, RangePicker, RuleDrawer}.tsx`; `ui/src/pages/monitoring/{vocab, series}.ts`; `ui/src/design/TimeSeriesChart/**`; `docs/dev/spec-readings.md`; `ui/tests/readings.spec.ts` | monitor: `lib.rs`, the call in `scheduler.rs` | `services`; `parents`; `snmp-tool` (the names of objects) | L |
+| **`maps`** Maps people draw on | Scenes, things, maps in maps, live values, hovering, what changed (part 3, 11.13 no. 13) | `crates/nocturne-topology/src/**` but `settings_check.rs`; `ui/src/pages/topology/**`; `ui/src/api/types/topology.ts`; `ui/src/design/Viewport/**`; `docs/dev/features/topology.md`; `ui/tests/{maps.spec, maps.shots, topology.spec, topology.shots}.ts` | — | `files`; `parents`; `apart-again`; `words` (`topology.ts`) | L |
+| **`settings`** Every setting has a screen | The sections, checked where they are written; key pairs; a device type tried before it is saved (11.5) | `ui/src/pages/settings/{index, parts, Credentials, General, DeviceTypes}.tsx`; `ui/src/pages/settings/sections.ts`; `ui/src/pages/settings/sections/**`; `crates/nocturne-{assistant, automation, changes, config, detect, discovery, ipam, lab, logs, monitor, ops, terminal, toolbox, topology}/src/settings_check.rs`; `crates/nocturne-app/src/{profiles, testing, settings}.rs`; `ui/tests/settings.spec.ts` | `lib.rs` of each feature crate: the module and its call; tests that store a value out of its range | `shell` (`Security.tsx`) | M |
+| **`finding`** Finding and going | The palette finds things, shortcuts, what was opened last, rows, columns, times, copying, a list as a file (11.4, 11.6, 11.13 nos. 11, 12) | `ui/src/app/{CommandPalette, Shortcuts, NotLive}/**`; `ui/src/app/{recents, askAssistant}.ts`; `ui/src/app/Header/Header.{tsx, module.css}`; `ui/src/design/{Table, TimeAgo}/**`; `ui/src/lib/{time, serverClock, tsv}.ts`; `ui/src/api/hooks.ts`; `ui/src/pages/terminal/assistant.ts`; `crates/nocturne-ops/src/search.rs`; `docs/dev/spec-ui.md`; `ui/tests/{finding.spec, smoke.spec}.ts` | `AppShell.tsx`; `pages/{assistant, isp}/index.tsx`: their commands move to `offers.ts` | `shell`; `words` (`design/Table`) | L |
+| **`backup`** A copy of everything | Making, checking, keeping and restoring it; downloads that arrive on the desktop; what Nocturne itself says (11.11, 11.14) | `crates/nocturne-app/src/{backup, own_log, vault}.rs`; `crates/nocturne-server/src/cli/**`; `crates/nocturne-server/src/logging.rs`; `apps/desktop/src-tauri/src/{download, logging, main}.rs`; `ui/src/pages/settings/{YourData, About}.tsx`; `ui/src/pages/overview/FirstRun.tsx`; `ui/src/lib/download.ts`; `ui/src/api/types/backup.ts`; `docs/dev/{spec-backup, spec-desktop}.md`; `ui/tests/{backup.spec, desktop.spec}.ts` | `lib.rs` and `app.rs` of the core, `lib.rs` of the desktop shell; `sections.ts` | `files` (`app.rs`); `shell`; `alerts-5` (the desktop shell) | L |
+| **`transfers`** Files on devices | Through the browser, folders, names, text; the break signal; the web page of a device behind another; a configuration over a console; twenty sessions with one question (11.12, 11.14) | `crates/nocturne-terminal/src/{sftp, tunnel, send_lines}.rs`; `crates/nocturne-transport/src/ssh/client.rs`; `ui/src/pages/terminal/**` but `assistant.ts`; `ui/src/api/types/terminal.ts`; `docs/dev/features/terminal.md`; `ui/tests/{terminal.spec, terminal.shots}.ts` | `lib.rs` of the terminal; `connect.rs` of the core | `devices` (`terminal/index.tsx`) | M |
+| **`routines`** Work that happens by itself | Reports that arrive; schedules, triggers and variables in words; what runs is what is on the screen (11.13 nos. 14, 18, 11.14) | `crates/nocturne-automation/src/**` but `settings_check.rs`; `crates/nocturne-ops/src/reports.rs`; `crates/nocturne-monitor/src/{send, smtp}.rs`; `ui/src/pages/automation/**`; `ui/src/pages/ops/{Reports, SendReport}.tsx`; `ui/src/pages/ops/data.ts`; `ui/src/api/types/{automation, ops}.ts`; `docs/dev/features/{automation, ops}.md`; `ui/tests/{automation.spec, automation.shots}.ts` | `lib.rs` of the monitor | `parents` (for `alerts.raised`); `follow-ups-2`; `words`; `backup-origin` | L |
+| **`leases`** Three more tables | Leases collected from routers, names and use in IPAM, cells from a spreadsheet; the two tables of the tree (11.3 *Importing*, 11.14, 11.16) | `crates/nocturne-drivers/profiles/{cisco_ios, mikrotik_routeros}.yaml`; `crates/nocturne-drivers/tests/profiles/**`; `crates/nocturne-ipam/src/**` but `settings_check.rs`; `ui/src/pages/ipam/**`; `ui/src/api/types/ipam.ts`; `docs/dev/features/ipam.md`; `ui/tests/{ipam.spec, ipam.shots}.ts` | — | `base`; `changes` (the profiles); `ipam-ranges` | M |
+| **`swap`** A device replaced, or taken out of service | Putting aside and bringing back, the four steps of a replacement, serial numbers with their days (11.14) | `crates/nocturne-app/src/{inventory, collect, model}.rs`; `crates/nocturne-config/src/versions.rs`; `ui/src/pages/devices/**`; `ui/tests/devices.spec.ts` | `scheduler.rs` of the monitor, `scan.rs` of the insights, `api.rs` of IPAM, a column in `reports.rs` of ops | `devices`; `vault` (the host key); `twins` (`versions.rs`) | M |
 
-#### Last
+### Third wave
 
 | Delivery | What | Owns | One line in | Needs | Size |
 |---|---|---|---|---|---|
-| **`last`** The last mile | Journeys end to end, every screen with a keyboard, on a phone and through an accessibility check, screenshots, the assistant’s tools `outages` and `vlan`, notes and documents as they are (10l, 11.13 14 and 15) | `crates/nocturne-assistant/src/tools/**`; `ui/src/pages/*/NOTES.md`; `ui/src/pages/discovery/**` (one switch); `ui/tests/{journeys, a11y}.spec.ts` | — | everything before it | M |
+| **`wall`** The wall | Boards, the wall, its window on another screen; on the overview the small map, what was opened last, what is missing before one relies on it, and what is coming up (part 8, 11.4, 11.13 no. 6, 11.17) | `crates/nocturne-ops/src/{boards, upcoming, ready, overview}.rs`; `ui/src/pages/wall/**`; `ui/src/app/WallShell/**`; `ui/src/pages/ops/{Boards, index}.tsx`; `ui/src/pages/overview/**`; `apps/desktop/src-tauri/src/{wall, capabilities}.rs`; `apps/desktop/src-tauri/capabilities/**`; `ui/src/api/types/boards.ts`; `docs/dev/features/ops.md`; `ui/tests/{wall.spec, wall.shots, overview.spec, overview.shots}.ts` | `routes.tsx`; `lib.rs` of ops and of the desktop shell; *Put on a board…* in the menus of the charts, the alerts, the services and the map | `maps`; `readings`; `notices`; `finding`; `backup` (the desktop shell) | L |
+| **`addresses`** Everything has an address | What can be opened is in the address, Back, copy a link, pinned pages, unsaved work asks, one switch for lab devices; and the pieces on every page that was built before them: names that are links, lists that were cut, which devices a policy covers (11.3, 11.7, 11.8, 11.14, 11.17) | `ui/src/app/{labScope, pinned}.ts`; `ui/src/app/Header/{CopyLink, Pin, LabSwitch}.tsx`; `ui/src/pages/{assistant, automation, config, devices, insights, ipam, isp, lab, logs, monitoring, settings, terminal}/**` for their addresses and forms; `ui/src/pages/topology/**` but `vlan/**`; `ui/src/pages/changes/**` but `login/**`; `ui/src/pages/ops/**` but `Boards.tsx`, `index.tsx`; `docs/dev/spec-ui-pages.md`; `ui/tests/{addresses.spec, isp.spec, locale.spec}.ts` | `links.ts`, `Header.tsx`, `Nav.tsx` and the empty palette; `general.pinned` in the core’s `system.rs` | `notices`; `kinds`; `readings`; `maps`; `settings`; `finding`; `lab-design`; `cfg-all`; `isp-history`; `transfers`; `routines`; `leases`; `swap` | L |
+| **`tools`** Trying a network out | Ten names watched at once, who hands out addresses here, how fast it really is; a tool’s fields in the address, its list on a phone (11.7, 11.13 no. 20, 11.14, 11.15) | `crates/nocturne-netprobe/src/throughput.rs`; `crates/nocturne-toolbox/src/**`; `ui/src/pages/tools/**`; `ui/src/api/types/toolbox.ts`; `docs/dev/spec-netprobe.md`; `docs/dev/features/toolbox.md`; `ui/tests/{tools.spec, tools.shots}.ts` | `lib.rs` of the probes | `kinds` (the DHCP exchange); `snmp-tool` | M |
+| **`logins`** A new login on many devices | The third operation, the vault’s value put in when it is sent, the second login as its proof (11.14) | `crates/nocturne-changes/src/{login, model, operations, plan, protect, risk, apply, verify, rollback, rpc}.rs`; `crates/nocturne-changes/tests/logins.rs`; `crates/nocturne-drivers/src/profile.rs`; `crates/nocturne-drivers/profiles/**`; `ui/src/pages/changes/login/**`; `ui/src/api/types/changes.ts`; `docs/profiles.md`; `docs/dev/features/changes.md`; `ui/tests/logins.spec.ts` | `Credentials.tsx` | `changes`; `leases` (the profiles); `settings` (`Credentials.tsx`) | L |
+| **`phone`** A narrow screen, and a finger | The shell, drawers, dialogs, menus and tables below 640 pixels; what is tapped; the keys a phone lacks (11.15) | `ui/src/app/{AppShell, Page}.{tsx, module.css}`; `ui/src/app/Header/Header.{tsx, module.css}`; `ui/src/app/Header/Notifications.tsx`; `ui/src/app/{Nav, StatusBar, AssistantDock, CommandPalette, PhoneKeys}/**`; `ui/src/design/**`; `ui/playwright.config.ts`; `docs/dev/spec-ui.md`; `ui/tests/phone.spec.ts` | the row of keys in the terminal | `finding`; `shell`; `notices` (*I have it*) | L |
+| **`vlans`** Where a VLAN goes | One VLAN across all switches, its gaps, the tree and its root (11.16) | `crates/nocturne-insights/src/**`; `crates/nocturne-app/src/snmp/stp.rs`; `crates/nocturne-automation/src/builtins.rs`; `ui/src/pages/topology/vlan/**`; `ui/src/api/types/insights.ts`; `docs/dev/features/insights.md`; `ui/tests/{vlans.spec, insights.spec}.ts` | `index.tsx` and `Canvas.tsx` of the map; `Vlans.tsx` of IPAM; `snmp/mod.rs` of the core | `leases` (the two tables); `maps`; `follow-ups-2`; `routines` (`builtins.rs`) | L |
+| **`growth`** What is filling up | The report about busy hours and where they lead (11.17) | `crates/nocturne-ops/src/{growth, reports}.rs` | `lib.rs` of ops | `readings` (the numbers); `routines` | S |
 
-**In which order, when not all of a wave fits at once.** First wave: `shell`
-(it removes a dead end that locks a person out), then `services`, `parents`,
-`devices` and `changes`; then the rest. Second wave: `notices`, `maps` and
-`finding`; then `readings`, `routines`, `kinds`, `config` and `settings`; then
-the rest. Third wave: `phone`, `wall` and `logins`, then `vlans`, `addresses`,
-`tools` and `growth`.
-`twins`, `follow-ups-1` and `files` need nothing, so they fill whatever is free
-from the start.
+### Last
 
-**What a person has after each wave.** After the first: no way to be locked
-out; one message for an outage; services watched from a screen; a device whose
-page leads everywhere; another VLAN on a port without a line typed; saving,
-restarting and changes at night. After the second: maps of their own; reminders
-and quiet hours; any object charted, with its peaks; reports that arrive; names
-from the leases; every setting; everything found from one box; the whole lab; a
-copy of everything. After the third: the wall; an alert read and answered on a
-phone; a VLAN followed from end to end; new passwords everywhere on one
-afternoon; an address for whatever is on the screen. The last goes over all of
-it once more, as the people who use it do.
+| Delivery | What | Owns | One line in | Needs | Size |
+|---|---|---|---|---|---|
+| **`last`** The last mile | Journeys end to end, every screen with a keyboard, on a phone and through an accessibility check, screenshots, the assistant’s tools `outages` and `vlan`, notes and documents as they are (10l, 11.13 nos. 22, 23) | `ui/tests/{journeys.spec, a11y.spec, screens.shots}.ts`; `crates/nocturne-assistant/src/tools/**`; `ui/src/pages/*/NOTES.md`; `ui/src/pages/discovery/**` (one switch) | — | `wall`; `addresses`; `tools`; `logins`; `phone`; `vlans`; `growth`; `backup`; `discovery` | M |
+
+### Who works where, and after whom
+
+Four more plans want the same crates: radio links (`spec-radio.md`, letters
+and numbers), places, racks and cables (`spec-physical.md`, "Places" and a
+number), cameras, and people (`spec-people.md`, P and a number). Nobody edits
+a file somebody else has open. An arrow is an order that has to be kept;
+between commas whoever is ready goes first. Beside each other in a crate go
+only those that own different files of it, as the tables above say.
+
+| Crate or folder | Under way | Then, from this plan | From the others, one at a time |
+|---|---|---|---|
+| `nocturne-changes`, `pages/changes` | `guard` → `eng-names` → `eng-words` → `eng-defects`; radio K2 | `changes` → `logins` | radio F0 to F7; Places D15 after `changes`; P6 before `logins`; P8d |
+| `nocturne-drivers`, `profiles/` | `snmp-l2`; radio B1b to B3 | `base` → `changes` → `leases` → `logins`; `follow-ups-2` in `expr.rs` | radio E1, E2 (the RouterOS profile) and the profile for ONV, not beside `leases`; Places D2, D17 |
+| `nocturne-monitor` | `alerts`, `snmp-l2`, `vault` | `base` → `parents`, beside it `services` in `checks/` and `qos` in `interfaces.rs` → `notices`, `readings`, beside them `kinds` in `checks/` and `routines` in `send.rs` and `smtp.rs` | after `parents`: radio G1, G2; Places D2, D3, D4, D11, D16; P7f, P8b |
+| `pages/monitoring` | `alerts`, radio K1a | `pieces` (one drawer) → `services`, `parents`, `qos` → `notices`, `kinds`, `readings` → `addresses` | radio K1b in its own folder; P7f last |
+| `nocturne-app` | `snmp-l2`, `vault`, `floats`, `dev-login` to `dev-import` | `base` → `files`, `shell` in `jobs.rs`, `snmp-tool` in `snmp/session.rs` → `backup`, `swap`, `readings` in `store.rs`, `settings` → `vlans` in `snmp/stp.rs` | after `files`: Places D1, D3, D7. After `base`: radio D2 to D3b (`testing.rs`, before `settings`); P1a, P1b, P2, P8a and what follows them |
+| `nocturne-ops`, `pages/ops`, `pages/overview` | `vault`, `desk-*`, `discovery` | `devices` in `reach.rs`, `twins` in `redact.rs`, `words` on the pages → `finding` in `search.rs`, `routines` in `reports.rs`, `backup` in `FirstRun.tsx` → `wall`, `growth` | Places D10, D11; P1a, P7a, P8d, P5 |
+| `nocturne-automation`, `pages/automation` | radio K0, L1, `vault` → `backup-origin` | `pieces` (one file) → `follow-ups-2`, beside it `devices` in two files → `routines` → `vlans` in `builtins.rs` | P7b, P8d |
+| `nocturne-insights`, `pages/insights` | `apart-*` | `follow-ups-2` → `vlans` | P7g, P8c, P4d |
+| `nocturne-topology`, `pages/topology` | `apart-*` | `maps` → `vlans` in its folder | Places D2, D5, after `maps` on the page; P8b, P4c |
+| `nocturne-config`, `pages/config` | radio K0, L1, `cfg-*` → `backup-origin` | `twins` → `swap` in `versions.rs`; the page `addresses` | P7g, P8c, P4d |
+| `nocturne-lab`, `pages/lab` | `lab-*` | `twins` in two files; the page `addresses` | radio H, K3; Places D4; P8b, P4f |
+| `nocturne-ipam`, `pages/ipam` | `ipam-*` | `leases` | Places D1 in `names.rs`; P4e |
+| `nocturne-logs`, `-detect`, `pages/logs` | `guard`, `vault`, `flakes` | `follow-ups-1` | P7e, P8c, P4d |
+| `nocturne-terminal`, `pages/terminal` | radio K0, L1 | `twins` in `platform.rs`, `devices` in `index.tsx` → `transfers` | P7d |
+| `nocturne-toolbox`, `-netprobe`, `pages/tools` | `flakes` | `snmp-tool` → `kinds` in the probes → `tools` | P7g, P4f |
+| `nocturne-assistant` | `flakes`, `vault`, radio K0, L1 | `twins` in `redact.rs` → `last` in `tools/` | radio J, Places D3 and D18, P7c |
+| `nocturne-server`, the desktop shell | `vault`, `alerts-5` | `backup` → `wall` (the shell) | Places D9; P3, P9, P11 to P13 |
+| `ui/src/app`, `ui/src/design`, `ui/src/api` | `alerts`, `discovery`, `vault` | `pieces` → `shell`, `words` in eight components → `finding`, and in one component each `readings`, `maps`, `notices` → `addresses`, `phone` | Places D1 in `routes.tsx` and `destinations.ts`; P4a, P4b before `phone` |
+| every other page | | this plan first | then the rights on its buttons, P4c to P4f |
+
+### What this asks of the other specifications
+
+* **Places**: `failing_since` of its D2 is called `first_failed_at` (part 2).
+  `deviceColumns` and the actions of a hit, which it asked for, are in
+  `offers.ts`. What it adds to a scope (`places`, `ports`) goes into
+  `scope::matches` and gets its field in `app/ScopeForm`, not a form of its
+  own. `trace.dark` is asked by *What if this fails…*, `portView` draws its
+  card, `gear.replace` is for gear that is no device: a device goes through
+  *Replace it…* (11.14).
+* **Cameras**: *Live view* is an entry in the menu of a device, by
+  `deviceActions`. Restarting a camera by switching its port off and on
+  changes a device, so it is an operation of the change engine as *Restart…*
+  is (part 9), over SNMP too.
+* **People**: the methods of part 12 come with their right and their reach;
+  who has an alert, who wrote a handover and who acknowledged are free text
+  until `access.me` answers. The address in a notice (11.15) and
+  `access.address` are one setting.
+* **Local alerts**: a rise rings again (part 5), and *Acknowledge…* on the
+  strip becomes *I have it* (11.14).
+
+**In which order, when not all of a wave fits at once.** `files`, `snmp-tool`
+and `follow-ups-1` need nothing of this plan and fill whatever is free. First
+wave: `parents` and `services`, `changes`, `devices`; then `shell`, `words`,
+`qos`, `follow-ups-2`, `twins`. Second wave: `notices`, `maps` and `finding`;
+then `readings`, `routines`, `kinds` and `settings`; then `backup`, `leases`,
+`transfers`, `swap`. Third wave: `phone`, `wall` and `logins`; then `vlans`,
+`addresses`, `tools` and `growth`.
+
+**What a person has after each wave.** After what is under way: no way to be
+locked out; a right change that stays; devices that come in from a list and
+are read over SNMP; a map that does not mix the lab with the network; a night
+handed over on one page; configurations that say what changed; the whole lab.
+After the first wave: one message for an outage; services watched from a
+screen; a device whose page leads everywhere; another VLAN on a port without a
+line typed; saving, restarting and changes at night; a bell and jobs one can
+follow. After the second: maps of their own; reminders and quiet hours; any
+object charted, with its peaks; reports that arrive; names from the leases;
+every setting; everything found from one box; a copy of everything. After the
+third: the wall; an alert read and answered on a phone; a VLAN followed from
+end to end; new passwords everywhere on one afternoon; an address for whatever
+is on the screen. The last goes over all of it once more, as the people who
+use it do.
 
 **When a delivery is done**: its tests by the names above, and that they fail
 without it; `cargo fmt`, `clippy -D warnings`, the crate's tests; the
-interface's unit tests, build and its own end-to-end file; screenshots of each
-new screen in both themes at 1440 × 900 and 1280 × 720 with the dock open; its
-lines in the specifications named; and a report that says what was not
-checked.
+interface's unit tests, build and its own end-to-end file; a run of its tests
+on Windows (`try.yml`); screenshots of each new screen in both themes at 1440
+× 900 and 1280 × 720 with the dock open, and from the third wave on at 390 ×
+844; its lines in the specifications named; its rows of part 12 for the
+boundary; and a report that says what was not checked.
 
 ---
 
