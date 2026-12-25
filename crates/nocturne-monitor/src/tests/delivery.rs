@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::listeners;
 use super::notifications::{Answer, answering, listen, smtp_relay};
 use crate::db::{channel_secret_id, collections::CHANNELS};
 use crate::model::{Alert, Channel, ChannelKind, EmailSettings, Severity};
@@ -643,6 +644,66 @@ async fn a_failure_keeps_when_a_channel_last_worked_and_the_next_notice_that_goe
     let working = stored(&harness, &id);
     assert_eq!(working.last_error, None, "{working:?}");
     assert_eq!(working.last_sent_at, Some(harness.now()), "{working:?}");
+}
+
+/// Three attempts take a while, and a person can rename the channel or delete
+/// it meanwhile. The event log is read beside the list of channels, and the
+/// name a delivery set out with is no longer in it.
+#[tokio::test]
+async fn a_failure_is_logged_by_the_name_the_channel_has_by_then_and_not_at_all_once_it_is_deleted()
+{
+    let harness = Harness::new().await;
+    for id in ["renamed", "deleted"] {
+        stored_before_the_rule(&harness, id, "http://hooks.example.net/T0/verysecrettoken");
+    }
+    crate::alerts::fire(
+        &harness.app,
+        &crate::alerts::AlertSpec {
+            dedup_key: "k1".into(),
+            severity: Severity::Critical,
+            title: "Something".into(),
+            ..Default::default()
+        },
+        harness.now(),
+    )
+    .unwrap();
+    // On a runtime of one thread: both deliveries have been given their copy
+    // of the channel, and neither has begun.
+    let store = harness.app.store();
+    let renamed = Channel {
+        name: "NOC pager".into(),
+        ..stored(&harness, &json!("renamed"))
+    };
+    store.put(CHANNELS, "renamed", &renamed).unwrap();
+    store.delete(CHANNELS, "deleted").unwrap();
+
+    let logged = || -> Vec<String> {
+        store
+            .log_query(&nocturne_app::store::LogQuery {
+                stream: Some("event".into()),
+                limit: Some(500),
+                ..Default::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.message)
+            .filter(|message| message.starts_with("Nothing was sent to"))
+            .collect()
+    };
+    let deadline = listeners::soon();
+    while logged().is_empty() {
+        assert!(Instant::now() < deadline, "the refusal was never logged");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Long enough for the other to have been logged beside it.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let logged = logged();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(logged[0].contains("`NOC pager`"), "{logged:?}");
+    assert!(
+        store.get::<Value>(CHANNELS, "deleted").unwrap().is_none(),
+        "what became of its last notice does not bring a channel back"
+    );
 }
 
 /// On the virtual clock: nothing here touches the network once the rule

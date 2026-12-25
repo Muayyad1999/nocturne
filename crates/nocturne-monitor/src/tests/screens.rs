@@ -171,6 +171,18 @@ async fn ends(
     ended
 }
 
+/// Count every device as polled just now. The clock stands still, so the
+/// scheduler polls none of them after this: an evaluation closes what nothing
+/// watches any more as well, and nobody would notice that what a test is
+/// about had not.
+fn no_poll_is_due(harness: &Harness) {
+    let state = harness.app.state::<MonitorState>();
+    let now = state.monotonic();
+    for row in inventory::list(&harness.app, &DeviceFilter::default()).expect("the inventory") {
+        state.device(&row.device.id, |runtime| runtime.last_poll_mono = Some(now));
+    }
+}
+
 /// Start the scheduler's tasks, and come back once the look at everything
 /// that a start begins with is over. It finds whatever a test changes before
 /// then, and nobody would notice that the event about the change went
@@ -178,9 +190,6 @@ async fn ends(
 ///
 /// The last thing it does is to say that checks stopped counting, if it came
 /// across a device nobody monitors; so one is put there.
-///
-/// A poll would find the change as well. None is due from here on: every
-/// device counts as polled just now, and the clock stands still.
 async fn start(harness: &Harness) {
     let unmonitored = harness
         .device("OFF", "10.0.0.99", json!({"monitor": {"enabled": false}}))
@@ -192,11 +201,7 @@ async fn start(harness: &Harness) {
         json!({"device_id": unmonitored, "notify": []}),
     )
     .await;
-    let state = harness.app.state::<MonitorState>();
-    let now = state.monotonic();
-    for row in inventory::list(&harness.app, &DeviceFilter::default()).expect("the inventory") {
-        state.device(&row.device.id, |runtime| runtime.last_poll_mono = Some(now));
-    }
+    no_poll_is_due(harness);
     let mut events = harness.app.subscribe();
     crate::scheduler::spawn(&harness.app);
     loop {
@@ -1530,37 +1535,45 @@ async fn deleting_a_rule_ends_what_rings_because_of_it_for_whoever_the_rule_told
         );
     }
     a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
-    assert_eq!(hears.events(2).await, ["firing", "firing"]);
-    assert_eq!(somebody_else_hears.events(1).await, ["firing"]);
+    // Somebody is looking after the second one already. What is open about it
+    // is open all the same, and its end is news to the same people.
+    let looked_after = a_device_that_goes_down(&harness, &clock, "10.0.0.2").await;
+    for alert in harness.open_alerts() {
+        if alert.device_id.as_ref() == Some(&looked_after) {
+            harness.rpc("alerts.ack", json!({"id": alert.id})).await;
+        }
+    }
+    assert_eq!(hears.events(4).await, ["firing"; 4]);
+    assert_eq!(somebody_else_hears.events(2).await, ["firing", "firing"]);
 
     for rule in &rules {
         harness
             .rpc("alerts.rules.delete", json!({"id": rule["id"]}))
             .await;
     }
-    let ringing = harness.open_alerts();
-    assert_eq!(ringing.len(), 2, "nothing has looked yet: {ringing:?}");
-    for alert in &ringing {
+    let open = harness.open_alerts();
+    assert_eq!(open.len(), 4, "nothing has looked yet: {open:?}");
+    for alert in &open {
         assert_eq!(alert.screens, [BUILTIN_SCREENS], "{alert:?}");
     }
+    no_poll_is_due(&harness);
     let mut events = harness.app.subscribe();
     crate::scheduler::spawn(&harness.app);
 
-    for ended in ends(&mut events, 2).await {
+    for ended in ends(&mut events, 4).await {
         assert_eq!(
             ended["alert"]["detail"],
             "The alert rule was deleted, so this is no longer being watched."
         );
         assert_eq!(ended["notification"], "resolved");
     }
-    assert_eq!(
-        hears.events(4).await,
-        ["firing", "firing", "resolved", "resolved"]
-    );
-    somebody_else_hears.events(2).await;
+    let told = hears.events(8).await;
+    assert_eq!(told[..4], ["firing"; 4]);
+    assert_eq!(told[4..], ["resolved"; 4]);
+    somebody_else_hears.events(4).await;
     assert_eq!(
         somebody_else_hears.events_after_a_pause().await,
-        ["firing", "resolved"],
+        ["firing", "firing", "resolved", "resolved"],
         "of the rule that told everybody, and nothing of the other"
     );
     harness.app.shutdown();

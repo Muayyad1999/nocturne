@@ -370,6 +370,53 @@ async fn a_condition_waits_from_nothing_when_its_rule_or_its_devices_monitoring_
     assert_eq!(look(60).await, 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn switching_one_rule_or_one_device_off_starts_no_other_wait_again() {
+    // Two rules wait out ten minutes on two switches. In the ninth, one of
+    // the rules is switched off, and the monitoring of one of the switches.
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    let mut rules = Vec::new();
+    for name in ["Mine", "Yours"] {
+        let rule = json!({"name": name, "condition": {"type": "device_down"}, "for_s": 600});
+        rules.push(harness.rpc("alerts.rules.save", rule).await["id"].clone());
+    }
+    let mut devices = Vec::new();
+    for (name, address) in [("SW8", "10.5.0.8"), ("SW9", "10.5.0.9")] {
+        devices.push(harness.device(name, address, json!({})).await);
+        harness.probe.down(address);
+    }
+    let look = async |after: u64| {
+        tokio::time::sleep(Duration::from_secs(after)).await;
+        for device in &devices {
+            harness.poll_and_evaluate(device).await;
+        }
+        harness.open_alerts().len()
+    };
+    // Down from the second poll on.
+    assert_eq!([look(0).await, look(60).await, look(540).await], [0, 0, 0]);
+
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"id": rules[1], "enabled": false}),
+        )
+        .await;
+    harness
+        .rpc(
+            "devices.update",
+            json!({"id": devices[1], "monitor": {"enabled": false, "icmp": true}}),
+        )
+        .await;
+    assert_eq!(look(30).await, 0);
+    look(30).await;
+    assert_eq!(
+        titles(&harness.open_alerts()),
+        ["Mine — SW8"],
+        "ten minutes after it was first seen down, and not after the others were switched off"
+    );
+}
+
 #[tokio::test]
 async fn switching_a_check_off_closes_its_alert_without_waiting_for_a_poll_that_may_never_come() {
     let harness = Harness::new().await;

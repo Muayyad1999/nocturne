@@ -1073,9 +1073,10 @@ and no AUTH, `never` with a user name or password refused at save, a refused
 password named and not quoted; a channel stored before the rule listed with
 `refused`, then brought back by ticking `own_network` alone (its URL stored
 with a pasted newline included) with the stale refusal gone from
-`last_error`; a failure keeping when the channel last worked, and the next
-notice that goes out ending the error; an e-mail channel stored set to
-`never` with a user name not
+`last_error`; a failure keeping when the channel last worked, the next
+notice that goes out ending the error, and a failure logged by the name the
+channel has by then, or not at all once it is deleted; an e-mail channel
+stored set to `never` with a user name not
 even greeting its server; a webhook client that cannot be built not replaced
 by the library's default; a read of a series nobody records creating no
 row and answering `recorded: false`, apart from a recorded series quiet in
@@ -1171,7 +1172,7 @@ keeping the rest, and an evaluation closing what its rules no longer look at
 without having been told; a configuration-change alert staying open when its
 rule is switched off or narrowed and closing when it is deleted; a condition
 waiting out its `for_s` from nothing when its rule, or its device's
-monitoring, is switched on again;
+monitoring, is switched on again, and no other wait with it;
 switching a check off closing its alert at
 once; the scheduler, the CLI cadence and a `for_s` wait all carrying on
 when the time of day is set back an hour;
