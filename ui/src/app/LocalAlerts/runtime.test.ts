@@ -398,6 +398,29 @@ describe('what is said aloud', () => {
   });
 });
 
+describe('an alert that is seen again', () => {
+  it('goes on as it was: what sounds is not cut, and what waits for a click is still owed', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(2_100);
+    expect(screen.sirens()).toBe(1);
+    screen.change({ ...alert, count: 2 });
+    expect(cut(screen)).toEqual([]);
+    expect(screen.speech.cancelled).toBe(0);
+
+    const waiting = await started(screenHarness());
+    const early = firing({ severity: 'high' });
+    waiting.announce(early);
+    await pass(5 * MINUTE);
+    waiting.change({ ...early, count: 2 });
+    expect(waiting.lines()).toMatchObject([{ heldBack: true }]);
+    waiting.click();
+    await pass(0);
+    expect(waiting.frequencies()).toEqual([880, 880, 880]);
+  });
+});
+
 describe('an alert that grows worse', () => {
   it('while its burst gathers is heard and said as what it has become', async () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
@@ -451,6 +474,8 @@ describe("the strip's lines", () => {
     const slow = firing({ severity: 'high', notified_at: T0 - 5 * MINUTE });
     screen.announce(slow);
     await pass(20_000);
+    // Seen again, which is not announced again.
+    screen.change({ ...yesterday, count: 40 });
     const date = new Date(T0 - 26 * 60 * MINUTE);
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     expect(screen.status(yesterday.id)).toBe(`Announced at ${localTime(T0 - 26 * 60 * MINUTE)} on ${day} while this screen was closed`);
@@ -610,6 +635,16 @@ describe('a test of a channel', () => {
     screen.click();
     await pass(0);
     expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
+  });
+
+  it('is heard once when the click that turns sound on comes while its burst gathers', async () => {
+    const screen = await started(screenHarness());
+    screen.emit('notify.screen_tested', tested);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', heldBack: true }]);
+    await pass(1_000);
+    screen.click();
+    await pass(4_000);
+    expect(screen.sirens()).toBe(1);
   });
 
   it('asked for twice in a row is one sound, and is said once', async () => {
@@ -988,9 +1023,12 @@ describe('what goes wrong around it', () => {
     const untouched = await started(tab('untouched'));
     clicked.click();
     await pass(0);
-    for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
-    await pass(3_000);
-    expect(clicked.sirens()).toBe(1);
+    // The second time this one knows from the start that the other plays.
+    for (const times of [1, 2]) {
+      for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+      await pass(3_000);
+      expect(clicked.sirens()).toBe(times);
+    }
     untouched.click();
     await pass(3_000);
     expect(untouched.lines()).toMatchObject([{ kind: 'test' }]);

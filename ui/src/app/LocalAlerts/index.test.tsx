@@ -9,6 +9,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useConnection } from '@/api/connection';
+import { browserElection } from './election';
 import {
   askForBrowserNotifications,
   chooseVoice,
@@ -149,6 +150,21 @@ describe('what the settings read of this screen', () => {
     act(() => root?.unmount());
     useConnection.setState({ transport: 'tauri' });
     expect(live(useElectionMode)()).toBe('desktop');
+    Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+  });
+
+  it('how the tabs decide is told as the browser turned out to allow, once local alerts have tried', async () => {
+    const refused = async () => {
+      throw new DOMException('denied', 'SecurityError');
+    };
+    vi.stubGlobal('BroadcastChannel', undefined);
+    Object.defineProperty(navigator, 'locks', { value: { request: refused }, configurable: true });
+    const mode = live(useElectionMode);
+    expect(mode()).toBe('locks');
+    const election = browserElection(false);
+    await act(async () => election.setCanPlay(true));
+    expect(mode()).toBe('every_tab');
+    election.dispose();
     Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
   });
 });

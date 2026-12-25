@@ -730,8 +730,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       test = { channel, until: apis.localNow() + TEST_LINE_MS, owed: apis.gate.snapshot().state === 'waiting' && !elsewhere };
       fromSpeaker(() => apis.notifier?.test(channel, prefs, screenSilent() !== null));
       // A test is a person's deliberate act, so a channel's quiet hours do
-      // not hold it back; this screen's mute does.
-      if (screenSilent() === null) burst.add(testItem(channel));
+      // not hold it back; this screen's mute does, when its burst has come.
+      burst.add(testItem(channel));
       return true;
     });
     evaluate();

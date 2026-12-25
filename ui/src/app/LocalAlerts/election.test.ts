@@ -171,6 +171,15 @@ describe('one tab plays', () => {
     const tested = await heardFrom(one, test);
     expect(tested).toEqual([tested[0], 0, 0]);
     expect(tested[0]).toBeGreaterThan(0);
+    // Gone back to while the test is still on the strip, it plays nothing again.
+    const before = tabs.map((screen) => screen.frequencies().length);
+    for (const screen of [two, one]) {
+      screen.click();
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(one.lines()).toMatchObject([{ kind: 'test' }]);
+    expect(tabs.map((screen) => screen.frequencies().length)).toEqual(before);
     // One nobody had clicked before, too: its own click turns its sound on.
     expect(await heardFrom(untouched, test)).toEqual([0, 0, tested[0]]);
   });
