@@ -61,7 +61,7 @@ describe('the ports of a sweep', () => {
   it('says what is left that could find anything when none is tried', () => {
     const hint = (change: Parameters<typeof sweep>[0]) => {
       const form = sweep(change);
-      return portsHint(form, shownPorts(form, SETTINGS));
+      return portsHint(form, SETTINGS);
     };
     expect(hint({})).toMatch(/^The settings’ ports/);
     expect(hint({ ports: '22' })).toBe('Tried on every address. Empty: none.');
@@ -73,6 +73,17 @@ describe('the ports of a sweep', () => {
       'Empty: no port is tried, so only SNMP can find anything.',
     );
     expect(hint({ ports: '', icmp: false })).toBe('Empty: no port is tried, and nothing else is sent either.');
+  });
+
+  it('does not say that no port is tried while nobody has read which the settings name', () => {
+    // Left out of the request, so the engine takes the settings' list, whatever it is.
+    const untouched = sweep({});
+    expect(portsHint(untouched, undefined)).toBe('The settings’ ports, which have not been read yet. Type a list to choose others.');
+    expect(portsHint(untouched, { ...SETTINGS, ports: '' })).toBe(
+      'Empty: no port is tried, so only echo requests can find anything.',
+    );
+    // What the person typed is known whatever the settings say.
+    expect(portsHint(sweep({ ports: '22' }), undefined)).toBe('Tried on every address. Empty: none.');
   });
 
   it('refuses what no list can hold, and leaves the rest to the engine, which knows more than numbers', () => {

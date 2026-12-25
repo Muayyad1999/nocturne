@@ -20,7 +20,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useEvent, useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
-import type { RpcError } from '@/api/errors';
+import { RpcError } from '@/api/errors';
 import type { Credential, DeviceRow, Facets, Job, JobCancelled } from '@/api/types/core';
 import type {
   AddParams,
@@ -166,10 +166,30 @@ export function useSuggestions(enabled: boolean) {
   return useRpc<Suggestions>('discovery.suggest', undefined, { enabled });
 }
 
-export function useDiscoverySettings() {
-  return useRpc<DiscoverySettings>('settings.get', { section: 'discovery' }, {
+/** Whether every value this screen goes by is of the kind the engine reads it as. */
+function readable(settings: DiscoverySettings): boolean {
+  const { max_hosts, rate, timeout_ms, max_crawl_depth, ports, allow_public } = settings;
+  return (
+    [max_hosts, rate, timeout_ms, max_crawl_depth].every(Number.isInteger) &&
+    typeof ports === 'string' &&
+    typeof allow_public === 'boolean'
+  );
+}
+
+/**
+ * What the settings let a scan do. `settings.get` answers whatever is stored,
+ * and what was stored before the engine checked it can hold a value of the
+ * wrong kind. No scan starts then, and these count as settings that could not
+ * be read: the screen stays, and shows the engine's reason.
+ */
+export function useDiscoverySettings(): { data: DiscoverySettings | undefined; error: RpcError | null } {
+  const { data, error } = useRpc<DiscoverySettings>('settings.get', { section: 'discovery' }, {
     invalidateOn: ['settings.changed'],
   });
+  if (data && !readable(data)) {
+    return { data: undefined, error: new RpcError('invalid', 'one of them holds a value of the wrong kind') };
+  }
+  return { data, error };
 }
 
 export function useCredentials() {

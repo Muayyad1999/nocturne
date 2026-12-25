@@ -50,6 +50,7 @@ import {
   emptySweep,
   portsHint,
   shownPorts,
+  wasRefused,
   withTarget,
   type CrawlForm,
   type FormErrors,
@@ -273,7 +274,9 @@ const SEED_COLUMNS: TableColumn<DeviceRow>[] = [
     header: 'Device',
     cell: (row) => (
       <span className={styles.seedName}>
-        <span className={styles.truncate}>{row.name}</span>
+        <span className={styles.truncate} title={row.name}>
+          {row.name}
+        </span>
         {row.lab && <LabPill />}
       </span>
     ),
@@ -283,7 +286,7 @@ const SEED_COLUMNS: TableColumn<DeviceRow>[] = [
   {
     id: 'address',
     header: 'Address',
-    cell: (row) => row.address || '—',
+    cell: (row) => (row.address ? <span title={row.address}>{row.address}</span> : '—'),
     compare: (a, b) => compareIp(a.address, b.address),
     mono: true,
     width: 134,
@@ -358,8 +361,6 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
     setErrors({});
     startCrawl.mutate(built.request, { onSuccess: (started) => onStarted(started.scan_id) });
   };
-
-  const portsShown = shownPorts(sweep, limits);
 
   return (
     <Drawer
@@ -448,13 +449,13 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
 
             <Field
               label="TCP ports"
-              hint={portsHint(sweep, portsShown)}
+              hint={portsHint(sweep, limits)}
               error={errors.ports}
             >
               <Input
                 mono
-                value={portsShown}
-                placeholder="22,23,80,443,161,8291"
+                value={shownPorts(sweep, limits)}
+                placeholder={sweep.ports !== null || limits ? 'none' : ''}
                 onChange={(event) => setSweep({ ...sweep, ports: event.target.value })}
               />
             </Field>
@@ -602,7 +603,7 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
                 <Input
                   mono
                   value={crawl.ports}
-                  placeholder={limits?.ports ?? '22,23,80,443,161,8291'}
+                  placeholder={limits ? limits.ports.trim() || 'none' : ''}
                   onChange={(event) => setCrawl({ ...crawl, ports: event.target.value })}
                 />
               </Field>
@@ -663,7 +664,9 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
 
         {failure && (
           <p className={styles.error} role="alert">
-            Nothing was sent. {failure.message}
+            {wasRefused(failure)
+              ? `Nothing was sent. ${failure.message}`
+              : `${failure.message} No answer says whether the scan started; it may have started all the same, and is then in the list of scans.`}
           </p>
         )}
       </div>

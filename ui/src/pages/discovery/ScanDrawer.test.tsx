@@ -9,6 +9,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RpcError, unreachableError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
 import type { DiscoverySettings } from '@/api/types/discovery';
 import { SETTINGS, SUGGESTIONS } from './recorded.fixture';
@@ -18,6 +19,7 @@ const engine = vi.hoisted(() => ({
   settings: (): Promise<unknown> => new Promise(() => {}),
   suggestions: undefined as unknown,
   crawls: [] as { seed_device_ids: string[]; depth: number }[],
+  crawl: (): Promise<unknown> => Promise.resolve({ job_id: 'job', scan_id: 'scan' }),
 }));
 
 /** Four access switches in two buildings, as far as the drawer reads a device. */
@@ -38,7 +40,7 @@ vi.mock('@/api/client', () => ({
     if (method === 'discovery.suggest') return Promise.resolve(engine.suggestions);
     if (method === 'discovery.crawl') {
       engine.crawls.push(params as (typeof engine.crawls)[number]);
-      return Promise.resolve({ job_id: 'job', scan_id: 'scan' });
+      return engine.crawl();
     }
     return new Promise(() => {});
   },
@@ -54,6 +56,7 @@ beforeEach(() => {
   engine.settings = () => Promise.resolve(SETTINGS);
   engine.suggestions = SUGGESTIONS;
   engine.crawls = [];
+  engine.crawl = () => Promise.resolve({ job_id: 'job', scan_id: 'scan' });
   client = createQueryClient();
   host = document.createElement('div');
   host.id = 'root';
@@ -153,6 +156,64 @@ describe('how deep a crawl goes', () => {
       expect(engine.crawls.at(-1)?.depth).toBe(1);
       render(false);
     }
+  });
+});
+
+describe('a scan that did not start', () => {
+  it('sent nothing when the engine refused it, and may have when no answer came', async () => {
+    const drawer = await open();
+    click(drawer, ALL);
+    engine.crawl = () => Promise.reject(new RpcError('invalid', 'a crawl may go 3 levels deep under the settings'));
+    startCrawl(drawer);
+    await until(() => drawer.textContent.includes('3 levels deep under the settings'));
+    expect(drawer.textContent).toContain('Nothing was sent. a crawl may go 3 levels deep under the settings');
+
+    engine.crawl = () => Promise.reject(unreachableError());
+    startCrawl(drawer);
+    await until(() => drawer.textContent.includes('Nocturne is not reachable'));
+    expect(drawer.textContent).not.toContain('Nothing was sent.');
+    expect(drawer.textContent).toContain('it may have started all the same');
+  });
+});
+
+describe('the ports tried on what a crawl finds', () => {
+  const field = (drawer: HTMLElement) => {
+    const label = [...drawer.querySelectorAll('label')].find((entry) => entry.textContent === 'TCP ports for candidates');
+    const input = label && drawer.querySelector<HTMLInputElement>(`#${CSS.escape(label.htmlFor)}`);
+    if (!input) throw new Error('no field for the ports');
+    return input;
+  };
+
+  it('are the settings’ while the field is empty, and are not made up before those are read', async () => {
+    const drawer = await open();
+    await until(() => field(drawer).placeholder === SETTINGS.ports);
+
+    act(() => root?.unmount());
+    root = createRoot(host as HTMLElement);
+    client = createQueryClient();
+    engine.settings = () => new Promise(() => {});
+    expect(field(await open()).placeholder).toBe('');
+
+    act(() => root?.unmount());
+    root = createRoot(host as HTMLElement);
+    client = createQueryClient();
+    engine.settings = () => Promise.resolve({ ...SETTINGS, ports: '' });
+    const none = await open();
+    await until(() => field(none).placeholder === 'none');
+  });
+});
+
+describe('settings that no scan can read', () => {
+  // Stored before the engine checked what it stores: it refuses every scan with
+  // the reason, and the drawer has to be there to show it.
+  it.each([{ ports: null }, { max_hosts: 'many' }])('leave the drawer standing: %o', async (stored) => {
+    engine.settings = () => Promise.resolve({ ...SETTINGS, ...stored });
+    const drawer = await open();
+    await until(() => drawer.textContent.includes('The settings could not be read'));
+    click(drawer, ALL);
+    engine.crawl = () => Promise.reject(new RpcError('invalid', 'what a scan may touch is not known, so none can start'));
+    startCrawl(drawer);
+    await until(() => drawer.textContent.includes('Nothing was sent. what a scan may touch is not known'));
   });
 });
 

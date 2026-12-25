@@ -15,8 +15,28 @@
  *   a scan believing it will go faster than it can.
  */
 
+import type { RpcError } from '@/api/errors';
 import type { CrawlRequest, DiscoverySettings, ScanRequest } from '@/api/types/discovery';
 import { formatCount } from '@/lib/format';
+
+/** The codes of a plain no: the engine read the request and did none of it. */
+const REFUSALS: ReadonlySet<string> = new Set([
+  'invalid',
+  'forbidden',
+  'not_found',
+  'conflict',
+  'unauthorized',
+  'unknown_method',
+]);
+
+/**
+ * Whether a request that failed was refused, so that nothing of it was done.
+ * Any other failure (the connection broke, no answer came in time) leaves it
+ * open whether the request arrived, and the screen must not say it did not.
+ */
+export function wasRefused(error: RpcError): boolean {
+  return REFUSALS.has(error.code);
+}
 
 // ------------------------------------------------------------------ sweep
 
@@ -161,8 +181,14 @@ export function buildScan(form: SweepForm, settings: DiscoverySettings | undefin
  * will, what is left that could find anything. SNMP is asked of every address
  * whatever its ports do, so with a credential chosen a sweep needs no ports.
  */
-export function portsHint(form: Pick<SweepForm, 'ports' | 'icmp' | 'snmpCredentialIds'>, shown: string): string {
-  if (shown.trim() !== '') {
+export function portsHint(
+  form: Pick<SweepForm, 'ports' | 'icmp' | 'snmpCredentialIds'>,
+  settings: DiscoverySettings | undefined,
+): string {
+  if (form.ports === null && !settings) {
+    return 'The settings’ ports, which have not been read yet. Type a list to choose others.';
+  }
+  if (shownPorts(form, settings).trim() !== '') {
     return form.ports === null ? 'The settings’ ports. Empty the field to try none.' : 'Tried on every address. Empty: none.';
   }
   const left = [form.icmp ? 'echo requests' : null, form.snmpCredentialIds.length > 0 ? 'SNMP' : null].filter(Boolean);

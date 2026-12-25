@@ -5,8 +5,9 @@
  * table here is exactly what the add will do — the names it will give
  * (one that is taken, or that several rows would get, has the address
  * appended), the device type, the transport, how it will be monitored, and
- * every row it will skip with the engine's reason. The credential attached is not tried: that would be a
- * login, and the first login is the person's own act.
+ * every row it will skip with the engine's reason. The credential attached is
+ * not tried: that would be a login, and the first login is the person's own
+ * act.
  *
  * What is added is what the person ticked, or every new find when they asked
  * for that in so many words. The second is a preview of `all: true`, and then
@@ -32,6 +33,7 @@ import { TagInput } from '@/design/TagInput';
 import { formatCount, plural } from '@/lib/format';
 import { compareIp } from '@/lib/net';
 import { useAdd, useCredentials, useDevices, useFacets, usePreview } from './data';
+import { wasRefused } from './requests';
 import styles from './Dialogs.module.css';
 
 /** Which finds: the ticked addresses, or every new find of the scan. */
@@ -136,6 +138,15 @@ export function watchLabel(row: Pick<PreviewRow, 'monitor' | 'monitor_snmp' | 's
 }
 
 /**
+ * The whole name, for a column that cuts a long one, and what it rests on:
+ * what the device or the name server said, or why its address stands in it.
+ */
+function nameDetail(row: PreviewRow): string {
+  const why = row.evidence.filter((entry) => entry.field === 'suggested.name').at(-1)?.detail;
+  return why ? `${row.name}: ${why}` : row.name;
+}
+
+/**
  * The widths are what each column's content takes, and together the 720 px of
  * the dialog: an address is never cut off in what someone is about to create.
  */
@@ -143,7 +154,7 @@ const COLUMNS: TableColumn<PreviewRow>[] = [
   {
     id: 'address',
     header: 'Address',
-    cell: (row) => row.address,
+    cell: (row) => <span title={row.address}>{row.address}</span>,
     compare: (a, b) => compareIp(a.address, b.address),
     mono: true,
     required: true,
@@ -165,14 +176,14 @@ const COLUMNS: TableColumn<PreviewRow>[] = [
   {
     id: 'name',
     header: 'Name',
-    cell: (row) => (row.status === 'new' ? row.name : '—'),
+    cell: (row) => (row.status === 'new' ? <span title={nameDetail(row)}>{row.name}</span> : '—'),
   },
   {
     id: 'type',
     header: 'Device type',
     cell: (row) =>
       row.profile ? (
-        row.profile
+        <span title={row.profile}>{row.profile}</span>
       ) : (
         <span className={styles.quiet} title="No device type matched: it is detected on the first connection">
           detected later
@@ -403,7 +414,9 @@ export function AddDialog({ open, scanId, what, running = false, onClose, onAdde
         )}
         {add.error && (
           <p className={styles.error} role="alert">
-            Nothing was added: {add.error.message}
+            {wasRefused(add.error)
+              ? `Nothing was added: ${add.error.message}`
+              : `${add.error.message} No answer says whether they were added; some of them may be in the inventory. Adding again is safe: what is there by then is skipped.`}
           </p>
         )}
 
