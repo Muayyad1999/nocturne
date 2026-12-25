@@ -38,7 +38,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { DeviceRow, Job } from '../src/api/types/core';
-import type { Ignored, Scan, ScanGetResult } from '../src/api/types/discovery';
+import type { Ignored, Scan, ScanGetResult, StartedScan } from '../src/api/types/discovery';
 import { openApp, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 import { startSnmpAgent, type SnmpAgent } from './support/snmp-agent';
@@ -325,6 +325,37 @@ test('an ignored address can be given back, and is new again', async ({ page }) 
 
   await page.getByRole('tab', { name: 'Scans' }).click();
   await expect(row(page, OTHER_CONSOLE)).toContainText('New');
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a scan somebody else starts joins the list, and leaves the open one as it was left', async ({ page }) => {
+  const console = watchConsole(page);
+  await openApp(page, '/discovery', { backend });
+  const tick = row(page, TELNET_CONSOLE).getByRole('checkbox', { name: 'Select row' });
+  await tick.check();
+
+  // The call another window makes, or the assistant.
+  const theirs = await rpc<StartedScan>('discovery.scan', {
+    targets: QUIET_BLOCK,
+    icmp: false,
+    ports: ports.join(','),
+    rate: 3,
+  });
+  const listed = page.getByRole('list', { name: 'Scans kept' }).getByRole('listitem').filter({ hasText: QUIET_BLOCK });
+  await expect(listed).toContainText('Running');
+  await expect(scanRegion(page, BLOCK)).toBeVisible();
+  await expect(tick).toBeChecked();
+
+  // It can be stopped from here all the same, and deleted from there.
+  await listed.getByRole('link').click();
+  const view = scanRegion(page, QUIET_BLOCK);
+  await view.getByRole('button', { name: 'Stop' }).click();
+  await expect(view.getByText('Stopped', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await rpc('discovery.scan_delete', { scan_ids: [theirs.scan_id] });
+  await expect(page.getByText('This scan is no longer kept')).toBeVisible();
+  await page.getByRole('button', { name: 'Open the newest scan' }).click();
+  await expect(scanRegion(page, BLOCK)).toBeVisible();
 
   expect(console.messages).toEqual([]);
 });

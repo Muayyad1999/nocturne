@@ -14,6 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RpcError } from '@/api/errors';
 import type { AppEvent } from '@/api/events';
 import { createQueryClient } from '@/api/queryClient';
 import type { Found, Scan } from '@/api/types/discovery';
@@ -32,6 +33,7 @@ vi.mock('@/api/client', () => ({
   rpc: (method: string, params: { only_new?: boolean; query?: string } | null) => {
     if (method === 'discovery.scan_get') {
       engine.reads += 1;
+      if (engine.scan === null) return Promise.reject(new RpcError('not_found', 'no scan with that id'));
       const hosts = (engine.hosts as Found[])
         .filter((host) => !params?.only_new || standing(host) === 'new')
         .filter((host) => !params?.query || host.address.includes(params.query));
@@ -138,6 +140,19 @@ describe('a crawl that was told of more than it may probe', () => {
   it('says so over its finds', async () => {
     await open({ ...CRAWL_SCAN, planned: CRAWL_SCAN.found + 40 });
     expect(host?.textContent).toContain('named 40 more addresses than a crawl may probe');
+  });
+});
+
+describe('a scan that is deleted in another window', () => {
+  it('is not left standing as if it were still kept', async () => {
+    engine.hosts = [SWEEP_NEW];
+    await open({ ...RUNNING_SCAN, state: 'finished' });
+    expect(shown()).toEqual([SWEEP_NEW.address]);
+    engine.scan = null;
+    act(() => publish('discovery.scans_changed', { deleted: 1 }));
+    await pass(1_000);
+    expect(host?.textContent).toContain('This scan is no longer kept');
+    expect(shown()).toEqual([]);
   });
 });
 

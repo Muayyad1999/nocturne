@@ -10,12 +10,13 @@
  * sentence when absent, never to a guess.
  *
  * It is live by events. The scans list moves on `discovery.finished` and
- * `discovery.scans_changed`; an open scan is re-read on `discovery.finished`,
- * on `discovery.progress` (the engine's signal that finds have stopped
- * streaming and are to be read instead), and whenever the inventory or the
- * ignore list moves, because where each find stands is re-evaluated on every
- * read. Finds that stream in (`discovery.found`) are merged without a read,
- * except into a filtered list, which is read again for them.
+ * `discovery.scans_changed`, and so does an open scan: it may be the one that
+ * was deleted, in another window. It is re-read as well on
+ * `discovery.progress` (the engine's signal that finds have stopped streaming
+ * and are to be read instead), and whenever the inventory or the ignore list
+ * moves, because where each find stands is re-evaluated on every read. Finds
+ * that stream in (`discovery.found`) are merged without a read, except into a
+ * filtered list, which is read again for them.
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -99,6 +100,7 @@ export function useScanFinds(scanId: string | null, { onlyNew, query, limit }: F
     enabled: scanId !== null,
     invalidateOn: [
       'discovery.finished',
+      'discovery.scans_changed',
       'discovery.progress',
       'discovery.added',
       'discovery.ignored_changed',
