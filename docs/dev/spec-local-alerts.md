@@ -987,7 +987,9 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   installation — and change nothing for anybody else; where the browser keeps
   nothing for the page, that they last until it is closed. Then:
   * a card with what sound does here now and why: which channels ring here,
-    muted and until when, whose quiet hours, what is switched off and where.
+    or that theirs have None for an alert, muted and until when, whose quiet
+    hours, what is switched off and where; and, while the engine is away,
+    that no new alert reaches this screen.
     It has **Mute here**, **Unmute** and, while sound waits for a click, the
     click notice with **Turn on sound here**, which says what to do where the
     browser still refuses. The first press anywhere on the page turns sound
@@ -995,18 +997,22 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
     a click: nothing moves away from under it;
   * in a browser only: which channels this screen listens to — every one,
     also those added later, or those ticked, each with its floor, whether it
-    speaks, its quiet hours and whether it is switched off, and a search
-    above ten of them; the tab mark; browser notifications, with the one
-    button that asks for permission, **Show one here**, and why there are
-    none over plain HTTP; and "Play sound without waiting for a click", with
-    what it needs from the browser and, while it is on, that the browser
-    refused when the page loaded;
+    speaks, that it makes no sound or only for resolved alerts, its quiet
+    hours and whether it is switched off, and a search above ten of them; the
+    tab mark; browser notifications, with the one button that asks for
+    permission, **Show one here**, and why there are none over plain HTTP;
+    and "Play sound without waiting for a click", with what it needs from the
+    browser and, while it is on, that the browser refused when the page
+    loaded. That last is known only where the page loaded with this section
+    open: the sound gate forgets a refusal at the first click, and whoever
+    comes from another screen has clicked;
   * in both: sound and speech on or off; volume with **Play a sample here**;
     the voice (local voices only, or why there are none) with **Hear it
     here**; a sound of one's own with **Play it here**. What a person asks to
     hear is heard also while sound is muted or off here. **Hear it here** and
     **Show one here** use a test's words, with the name of the first channel
-    that rings here, or of none where none does.
+    that rings here, or of none where none does. What a press came to is said
+    beside it, and only for as long as that voice or file is the one chosen.
 
   Every row of Settings folds its control under its label by the width of
   the section, not of the window (`Settings.module.css`): beside the

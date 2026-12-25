@@ -159,6 +159,9 @@ function anyOf(channels: readonly ScreenChannel[]): string {
 const canSound = ({ min_severity: floor, screen: { sounds } }: ScreenChannel) =>
   SEVERITIES.slice(0, SEVERITIES.indexOf(floor) + 1).some((severity) => sounds[severity] !== 'none');
 
+/** The end of an alert has a sound of its own, also on a channel that has none for the alert. */
+const endSounds = ({ screen }: ScreenChannel) => screen.resolved !== 'none';
+
 /** The channel a sample's words name: the first that rings here. Where none does they name none. */
 const exampleOf = (ringing: readonly ScreenChannel[] | undefined) => ringing?.[0]?.name ?? '';
 
@@ -309,7 +312,7 @@ function lineOf({ state, gate, prefs, channels = [] }: Moment, desktop: boolean)
         text:
           audible.length > 0
             ? `An alert on ${anyOf(audible)} makes its sound here${quietAtTimes ? ', outside its channel’s quiet hours' : ''}.`
-            : `An alert on ${anyOf(ringing)} is shown here without a sound: its channel’s sounds are all None.`,
+            : `An alert on ${anyOf(ringing)} is shown here without a sound: its channel has None for it.`,
       };
     }
     case 'waiting_for_click':
@@ -356,9 +359,10 @@ function lineOf({ state, gate, prefs, channels = [] }: Moment, desktop: boolean)
 /** For the hours in which every channel here is quiet: each until its own end of them. */
 function quietNow(channels: readonly ScreenChannel[]): string {
   if (channels.length > 3) return `All ${plural(channels.length, 'channel')} this screen listens to are in their quiet hours.`;
-  const each = channels.map(
-    ({ name, screen: { quiet } }) => `${name} until ${quiet?.to}${quiet?.keep === 'critical' ? ' (critical alerts still sound)' : ''}`,
-  );
+  const each = channels.map(({ name, screen: { quiet, sounds } }) => {
+    const still = quiet?.keep === 'critical' && sounds.critical !== 'none';
+    return `${name} until ${quiet?.to}${still ? ' (critical alerts still sound)' : ''}`;
+  });
   return `Quiet now: ${each.join(', ')}.`;
 }
 
@@ -595,9 +599,9 @@ function channelFacts(channel: ScreenChannel): string[] {
   const facts = [
     floor === 'critical' ? 'Critical only' : floor === 'info' ? 'Every severity' : `${severityLabel(floor)} and above`,
   ];
-  // An alert is said with its sound, and without one not at all.
-  if (!canSound(channel)) facts.push('Makes no sound');
-  else if (speak) facts.push('Speaks');
+  if (!canSound(channel)) facts.push(endSounds(channel) ? 'Sounds only for resolved alerts' : 'Makes no sound');
+  // What is said is said with its sound, and without one not at all.
+  if (speak && (canSound(channel) || endSounds(channel))) facts.push('Speaks');
   if (quiet) {
     const on = quiet.days.length < 7 ? ` on ${quiet.days.map((day) => WEEKDAY[day]).join(', ')}` : '';
     facts.push(`Quiet ${quiet.from} to ${quiet.to}${on}${quiet.keep === 'critical' ? ', but for critical alerts' : ''}`);
@@ -634,13 +638,18 @@ function howToAllow(): string {
   return 'look for autoplay in its settings for this site.';
 }
 
+/**
+ * That the browser refused stays true until the page loads again: the first
+ * click ends the wait, and going to another section is no answer either. Only
+ * a page that was on this section by then can know.
+ */
+let refusedAtLoad = false;
+
 function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnapshot }) {
   const [sample, setSample] = useState(SAMPLES[0]!.value);
   const [heard, play] = useSample(prefs, desktop);
   const tabs = useElectionMode();
-  // The first click ends the wait; that the browser refused stays true until the page loads again.
-  const [refusedAtLoad, setRefusedAtLoad] = useState(false);
-  if (gate.reason === 'policy' && !refusedAtLoad) setRefusedAtLoad(true);
+  if (gate.reason === 'policy') refusedAtLoad = true;
 
   return (
     <Group title="Sound">
@@ -714,10 +723,23 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
   );
 }
 
+/**
+ * What a press came to, for as long as it is about what is chosen now: that
+ * one voice stayed silent, or one file was played, says nothing of the next.
+ */
+function useOutcome(about: string): [string | null, (words: string | null) => void] {
+  const [outcome, setOutcome] = useState<{ about: string; words: string | null }>({ about, words: null });
+  return [outcome.about === about ? outcome.words : null, (words) => setOutcome({ about, words })];
+}
+
 /** Plays a sample on this screen, and what became of it, in words that say where to look next. */
-function useSample(prefs: ThisScreenPrefs, desktop: boolean): [string | null, (sound: ScreenSound | 'own') => Promise<void>] {
-  const [words, setWords] = useState<string | null>(null);
-  return [words, async (sound) => setWords(sampleWords(await playSample(sound), sound, prefs.volume, desktop))];
+function useSample(
+  prefs: ThisScreenPrefs,
+  desktop: boolean,
+  about = '',
+): [string | null, (sound: ScreenSound | 'own') => Promise<void>] {
+  const [heard, setHeard] = useOutcome(about);
+  return [heard, async (sound) => setHeard(sampleWords(await playSample(sound), sound, prefs.volume, desktop))];
 }
 
 function sampleWords(result: SampleResult, sound: ScreenSound | 'own', volume: number, desktop: boolean): string {
@@ -770,7 +792,6 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
   const voices = useLocalVoices();
   const [waited, setWaited] = useState(() => performance.now() - LOADED_AT > VOICES_LATE_MS);
   const [saying, setSaying] = useState(false);
-  const [heard, setHeard] = useState<string | null>(null);
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), VOICES_LATE_MS);
     return () => clearTimeout(timer);
@@ -779,6 +800,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
   const none = voices === null || (voices.length === 0 && waited);
   /** The one that speaks here now. */
   const voice = chooseVoice(voices ?? [], prefs.voice);
+  const [heard, setHeard] = useOutcome(voice?.voiceURI ?? '');
   const gone = voice !== null && prefs.voice !== null && voice.voiceURI !== prefs.voice;
 
   const say = async (voice: SpeechSynthesisVoice) => {
@@ -786,7 +808,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
     setSaying(true);
     const said = await sayHere(testSpokenLine(exampleOf(ringing)), voice, prefs.volume);
     setSaying(false);
-    setHeard(said ? heardAt('Said', prefs.volume, desktop) : 'This voice did not speak. Choose another one.');
+    if (said !== null) setHeard(said ? heardAt('Said', prefs.volume, desktop) : 'This voice did not speak. Choose another one.');
   };
 
   return (
@@ -842,7 +864,9 @@ function WhatIsSaid({ prefs, ringing }: { prefs: ThisScreenPrefs; ringing: reado
   if (!prefs.sound || prefs.volume === 0) return 'Nothing is said while sound is off on this screen.';
   const speaking = ringing?.filter((channel) => channel.screen.speak);
   if (!speaking) return 'An alert is said once, with its first sound, if its channel speaks.';
-  if (speaking.length > 0) return `An alert on ${anyOf(speaking)} is said once, with its first sound.`;
+  const heard = speaking.filter(canSound);
+  if (heard.length > 0) return `An alert on ${anyOf(heard)} is said once, with its first sound.`;
+  if (speaking.length > 0) return `An alert on ${anyOf(speaking)} is not said here: it is said with its sound, and its channel has None for it.`;
   return (
     <>
       None of the channels that ring here speaks. Turn on Speak for one in <RulesLink />.
@@ -883,31 +907,34 @@ function VoiceOptions({ voices, gone }: { voices: readonly SpeechSynthesisVoice[
 
 /** A voice that has not begun by then says nothing. */
 const SILENT_MS = 15_000;
+/** Behind others it is given that long so many times over: three alerts can take longer to say than once. */
+const TURNS = 4;
 
 /** The line being said. Chromium forgets an utterance nothing refers to, and then never says that it ended. */
 let saidHere: SpeechSynthesisUtterance | null = null;
 
 /**
  * Says a line on this computer with `voice` — always one of the local ones —
- * and answers, when it is over, whether it was said. It cuts nothing short: an
- * alert's line that is being said ends first, and one that comes meanwhile
- * follows.
+ * and answers, when it is over, whether it was said, or null where it was
+ * called off before it began. It cuts nothing short: an alert's line that is
+ * being said ends first, and one that comes meanwhile follows.
  */
-function sayHere(text: string, voice: SpeechSynthesisVoice, volume: number): Promise<boolean> {
+function sayHere(text: string, voice: SpeechSynthesisVoice, volume: number): Promise<boolean | null> {
   return new Promise((resolve) => {
     const line = new SpeechSynthesisUtterance(text);
     line.voice = voice;
     line.lang = voice.lang;
     line.volume = volume / 100;
     let late: ReturnType<typeof setTimeout>;
-    const over = (said: boolean) => {
+    const over = (said: boolean | null) => {
       clearTimeout(late);
       saidHere = null;
       resolve(said);
     };
+    let turns = speechSynthesis.speaking ? TURNS : 1;
     const silent = () => {
-      // Three alerts can take longer to say than that: this line still waits its turn.
-      if (speechSynthesis.speaking && speechSynthesis.pending) late = setTimeout(silent, SILENT_MS);
+      turns -= 1;
+      if (turns > 0 && speechSynthesis.pending) late = setTimeout(silent, SILENT_MS);
       else over(false);
     };
     late = setTimeout(silent, SILENT_MS);
@@ -917,8 +944,8 @@ function sayHere(text: string, voice: SpeechSynthesisVoice, volume: number): Pro
       late = setTimeout(() => over(true), text.length * 120);
     };
     line.onend = () => over(true);
-    // Cut short, by a mute for one, is not a voice that does not work.
-    line.onerror = ({ error }) => over(error === 'canceled' || error === 'interrupted');
+    // Cut short or called off, by a mute for one, is not a voice that does not work.
+    line.onerror = ({ error }) => over(error === 'canceled' ? null : error === 'interrupted');
     saidHere = line;
     speechSynthesis.speak(saidHere);
   });
@@ -1025,10 +1052,10 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
   const [canKeep] = useState(canKeepOwnSound);
   const [reading, setReading] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const [heard, play] = useSample(prefs, desktop);
   const { problem } = useOwnSoundProblem();
   const input = useRef<HTMLInputElement>(null);
   const own = prefs.own_sound;
+  const [heard, play] = useSample(prefs, desktop, own ? `${own.name} ${own.bytes} ${own.duration_ms}` : '');
   const keeper = desktop ? 'installation' : 'browser';
 
   /** Both of these reject with the sentence to show. */
@@ -1086,7 +1113,7 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
               </Button>
             )}
           </div>
-          <Result>{own && heard}</Result>
+          <Result>{heard}</Result>
           <input
             ref={input}
             hidden
