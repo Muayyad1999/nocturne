@@ -35,7 +35,7 @@ import { DevicePane, UnsavedPane } from './Compare';
 import { useHistory, useVersion } from './data';
 import { DeleteVersions } from './DeleteVersions';
 import { DevicePicker } from './DevicePicker';
-import { NOWHERE, type HistoryPlace } from './place';
+import type { HistoryPlace } from './place';
 import styles from './History.module.css';
 import { VersionList } from './VersionList';
 import { VersionPane, type Go } from './VersionPane';
@@ -78,17 +78,10 @@ export function HistoryTab({
     if (strayed) go({ device: named.device_id, kind: named.kind }, 'refine');
   }, [strayed, named, go]);
 
-  // Another device, or the other configuration: nothing of the old place is about it.
+  // Another device, or the other configuration: nothing that was open is about it. What
+  // was looked for in the one can be looked for in the other.
   const another = (changes: Partial<HistoryPlace>) =>
-    go({
-      ...NOWHERE,
-      device: place.device,
-      kind: place.kind,
-      find: place.find,
-      regex: place.regex,
-      matchCase: place.matchCase,
-      ...changes,
-    });
+    go({ version: null, against: null, view: null, other: null, hideOwn: false, line: null, ...changes });
 
   const waiting = unsaved?.devices.find((entry) => entry.device_id === deviceId);
 

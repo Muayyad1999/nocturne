@@ -1,0 +1,150 @@
+// @vitest-environment happy-dom
+/**
+ * The address of the page, with the router the application uses. It renders an
+ * address in a transition: what is pressed next is pressed on what is still on
+ * screen, and must not undo what was asked for just before.
+ */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConfigVersion, Coverage } from '@/api/types/config';
+import ConfigPage from './index';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const VERSIONS: ConfigVersion[] = [3, 2, 1].map((number) => ({
+  id: number * 100,
+  number,
+  device_id: 'd1',
+  kind: 'running',
+  sha256: 'abcdef0123456789',
+  lines: 2,
+  bytes: 30,
+  first_seen: 1_700_000_000_000 + number,
+  last_seen: 1_700_000_000_000 + number,
+  origin: 'manual',
+  pinned: false,
+}));
+
+const COVERAGE: Coverage[] = [
+  {
+    device_id: 'd1',
+    name: 'SW1',
+    profile: 'cisco_ios',
+    lab: false,
+    versions: 3,
+    running: { version_id: 300, number: 3, versions: 3, fetched_at: 1, lines: 2, sha256: 'x' },
+  },
+];
+
+vi.mock('./methods', () => ({ useMethods: () => ['config.devices'] }));
+vi.mock('./ConfigView', () => ({ default: () => <div /> }));
+vi.mock('./data', () => {
+  const idle = { isPending: false, isError: false, isFetching: false, refetch: () => undefined };
+  const mutation = () => ({ isPending: false, mutate: () => undefined });
+  return {
+    useCoverage: () => ({ ...idle, data: COVERAGE }),
+    useUnsaved: () => ({ ...idle, data: undefined }),
+    useBackup: () => ({ starting: false, running: false, job: null, start: () => undefined }),
+    useHistory: () => ({ ...idle, data: { pages: [VERSIONS] }, hasNextPage: false, isFetchingNextPage: false }),
+    useVersion: () => ({ ...idle, isPending: true, data: undefined }),
+    useConfigText: () => ({ ...idle, data: { version: VERSIONS[0], text: 'hostname SW1\nvlan 10\n', redacted: true } }),
+    useDiff: () => ({ ...idle, isPending: true, data: undefined }),
+    useSearch: () => ({ ...idle, data: undefined }),
+    useMissing: () => ({ ...idle, data: undefined }),
+    usePin: mutation,
+    useUnpin: mutation,
+    useRestore: mutation,
+  };
+});
+
+let root: Root;
+let host: HTMLElement;
+let router: ReturnType<typeof createMemoryRouter>;
+
+async function open(address: string): Promise<void> {
+  router = createMemoryRouter([{ path: '/config/:tab?', element: <ConfigPage /> }], {
+    initialEntries: ['/config', address],
+  });
+  await act(async () => root.render(<RouterProvider router={router} />));
+}
+
+/** Where the router is, whether or not it is on screen yet. */
+const at = () => ({
+  path: router.state.location.pathname,
+  ...Object.fromEntries(new URLSearchParams(router.state.location.search)),
+});
+const button = (name: string) =>
+  [...host.querySelectorAll('button')].find(
+    (entry) => (entry.getAttribute('aria-label') ?? entry.textContent) === name,
+  ) as HTMLElement;
+const field = () => host.querySelector('input[type="search"]') as HTMLInputElement;
+const type = (value: string) => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field(), value);
+  field().dispatchEvent(new Event('input', { bubbles: true }));
+};
+const leave = () => field().dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+});
+
+describe('the address of the page', () => {
+  it('counts two buttons that are pressed one right after the other', async () => {
+    await open('/config/search?q=vlan');
+    await act(async () => {
+      button('Regex').click();
+      button('Match case').click();
+    });
+    expect(at()).toEqual({ path: '/config/search', q: 'vlan', regex: '1', case: '1' });
+  });
+
+  it('does not take back what was opened right after something was typed', async () => {
+    await open('/config/history?device=d1&view=text');
+    await act(async () => type('vlan'));
+    const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    await act(async () => {
+      leave();
+      boxes[0]?.click();
+    });
+    // The field's moment is over while the comparison is asked for and not yet on screen.
+    await act(async () => {
+      boxes[2]?.click();
+      vi.advanceTimersByTime(1000);
+    });
+    expect(at()).toEqual({ path: '/config/history', device: 'd1', version: '300', against: '100', q: 'vlan' });
+  });
+
+  it('takes a search along to the tab that is pressed right after it, and stays there', async () => {
+    await open('/config/search');
+    await act(async () => type('ntp server'));
+    await act(async () => {
+      leave();
+      button('History').click();
+      vi.advanceTimersByTime(1000);
+    });
+    expect(at()).toEqual({ path: '/config/history', q: 'ntp server' });
+  });
+
+  it('leads to the history of a device when it names one and no tab', async () => {
+    await open('/config?device=d1');
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('History');
+    expect(host.querySelectorAll('[data-testid="version-row"]')).toHaveLength(3);
+  });
+
+  it('forgets what was open in a history when another tab is opened, but not the device', async () => {
+    await open('/config/history?device=d1&version=200&against=100&q=vlan');
+    await act(async () => button('Intended').click());
+    expect(at()).toEqual({ path: '/config/intended', device: 'd1', q: 'vlan' });
+  });
+});

@@ -30,6 +30,7 @@ import { LabPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { formatCount, plural } from '@/lib/format';
+import { useAddressedText } from './addressed';
 import { useMissing, useSearch } from './data';
 import { splitMatches } from './find';
 import { hitPath } from './place';
@@ -39,6 +40,8 @@ import { sectionLabel } from './vocab';
 
 /** Long enough that typing is not a request per keystroke, short enough to feel live. */
 const DEBOUNCE_MS = 180;
+
+const trimmed = (text: string) => text.trim();
 
 export interface NetworkSearchProps {
   query: string;
@@ -67,20 +70,15 @@ export function NetworkSearchTab({
   onOpen,
   focusRef,
 }: NetworkSearchProps) {
-  const [typed, setTyped] = useState(query);
-  const [sent, setSent] = useState(query);
+  // The field is the fast thing; the request follows it.
+  const {
+    text: typed,
+    setText: setTyped,
+    settled: sent,
+    settle,
+  } = useAddressedText(query, { delay: DEBOUNCE_MS, publish: onQuery, clean: trimmed });
   /** Also ask which devices do *not* have the line. */
   const [invert, setInvert] = useState(false);
-
-  // The field is the fast thing; the request follows it.
-  useEffect(() => {
-    const timer = setTimeout(() => setSent(typed.trim()), DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [typed]);
-
-  useEffect(() => {
-    if (sent !== query) onQuery(sent);
-  }, [sent, query, onQuery]);
 
   useEffect(() => {
     focusRef.current?.focus();
@@ -110,6 +108,7 @@ export function NetworkSearchTab({
           ref={focusRef}
           value={typed}
           onChange={setTyped}
+          onBlur={() => settle()}
           aria-label="Search every device's configuration"
           placeholder="A line, or part of one: snmp-server community, ip helper-address 10.1.1.1, vlan 30…"
           className={styles.input}

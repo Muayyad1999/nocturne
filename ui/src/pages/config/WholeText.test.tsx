@@ -178,7 +178,7 @@ describe('searching in the text', () => {
     type('hostname SW');
     expect(go).not.toHaveBeenCalled();
     act(() => void vi.advanceTimersByTime(400));
-    expect(go).toHaveBeenCalledExactlyOnceWith({ find: 'hostname SW' }, 'refine');
+    expect(go).toHaveBeenCalledExactlyOnceWith({ find: 'hostname SW', line: null }, 'refine');
   });
 
   it('tells a version that has been deleted from one that could not be read', async () => {

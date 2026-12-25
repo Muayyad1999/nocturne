@@ -21,7 +21,7 @@
  */
 
 import { Camera, FileClock, HardDriveDownload, Search, ShieldCheck, Target } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import type { ConfigKind } from '@/api/types/config';
 import { registerCommand } from '@/app/CommandPalette/commands';
@@ -40,7 +40,7 @@ import { ComplianceTab } from './Compliance';
 import styles from './Config.module.css';
 import { useBackup, useCoverage, useUnsaved } from './data';
 import { HistoryTab } from './History';
-import { HISTORY_ONLY, historyPath, NOWHERE, placeQuery, readPlace } from './place';
+import { HISTORY_ONLY, placeQuery, readPlace, type HistoryPlace } from './place';
 import { IntendedTab } from './Intended';
 import { useMethods } from './methods';
 import { NetworkSearchTab } from './NetworkSearch';
@@ -90,7 +90,7 @@ function NotInstalled() {
 
 function Config({ canHandOver }: { canHandOver: boolean }) {
   const { tab } = useParams();
-  const [search, setSearch] = useSearchParams();
+  const [search] = useSearchParams();
   const navigate = useNavigate();
   const place = useMemo(() => readPlace(search), [search]);
   const current = TABS.some((entry) => entry.id === tab)
@@ -107,51 +107,65 @@ function Config({ canHandOver }: { canHandOver: boolean }) {
 
   const { device: deviceId, kind, find: query, regex, matchCase } = place;
 
-  /** One place that writes the query string, so a change never drops the rest. */
-  const put = useCallback(
-    (changes: Record<string, string | null>) => {
-      setSearch(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          for (const [key, value] of Object.entries(changes)) {
-            if (value === null || value === '') next.delete(key);
-            else next.set(key, value);
-          }
-          return next;
-        },
-        { replace: true },
-      );
-    },
-    [setSearch],
-  );
-
-  const goTab = (next: string) => {
-    // The device and the search come along; which version was open does not.
-    const rest = new URLSearchParams(search);
-    if (next !== 'history') for (const key of HISTORY_ONLY) rest.delete(key);
-    void navigate(`${areaPath}/${next}?${rest.toString()}`);
-  };
+  // The router renders an address in a transition, so for a moment what is on screen is a
+  // step behind what was asked for. What asks next builds on that and not on what it still
+  // sees: two buttons pressed one after the other both count.
+  const asked = useRef(search);
+  useLayoutEffect(() => {
+    asked.current = search;
+  }, [search]);
 
   /**
    * Opening something is a step that Back undoes. Typing, sorting and hiding
    * only refine what is on screen, and would fill the way back with it.
    */
-  const go: Go = useCallback(
-    (changes, how = 'step') => {
-      void navigate(`${areaPath}/history?${placeQuery({ ...place, ...changes })}`, {
-        replace: how === 'refine',
-      });
+  const visit = useCallback(
+    (next: string, params: URLSearchParams, how: 'step' | 'refine') => {
+      asked.current = params;
+      void navigate(
+        { pathname: `${areaPath}/${next}`, search: params.toString() },
+        { replace: how === 'refine' },
+      );
     },
-    [navigate, place],
+    [navigate],
   );
 
-  const openDevice = useCallback(
-    (id: string) => void navigate(historyPath({ device: id, kind })),
-    [navigate, kind],
+  /** Changes parts of the query string of this tab, and never drops the rest. */
+  const put = useCallback(
+    (changes: Record<string, string | null>) => {
+      const next = new URLSearchParams(asked.current);
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null || value === '') next.delete(key);
+        else next.set(key, value);
+      }
+      visit(current, next, 'refine');
+    },
+    [visit, current],
   );
-  const openUnsaved = (id: string) => void navigate(historyPath({ device: id, view: 'unsaved' }));
+
+  const goTab = (next: string) => {
+    // The device and the search come along; which version was open does not.
+    const rest = new URLSearchParams(asked.current);
+    if (next !== 'history') for (const key of HISTORY_ONLY) rest.delete(key);
+    visit(next, rest, 'step');
+  };
+
+  const go: Go = useCallback(
+    (changes, how = 'step') =>
+      visit('history', new URLSearchParams(placeQuery({ ...readPlace(asked.current), ...changes })), how),
+    [visit],
+  );
+
+  /** From the other tabs into a history, with nothing left of what was open there before. */
+  const open = useCallback(
+    (at: Partial<HistoryPlace> & { device: string }) =>
+      visit('history', new URLSearchParams(placeQuery(at)), 'step'),
+    [visit],
+  );
+  const openDevice = useCallback((id: string) => open({ device: id, kind }), [open, kind]);
+  const openUnsaved = (id: string) => open({ device: id, view: 'unsaved' });
   const openComparison = (id: string, other?: string) =>
-    void navigate(historyPath({ ...NOWHERE, device: id, view: 'device', other: other ?? null }));
+    open({ device: id, view: 'device', other: other ?? null });
 
   const rows = coverage.data ?? [];
   const backable = useMemo(() => rows.filter((row) => !row.skipped), [rows]);

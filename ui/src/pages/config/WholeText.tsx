@@ -18,6 +18,7 @@ import { SearchInput } from '@/design/SearchInput';
 import { Skeleton } from '@/design/Skeleton';
 import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
+import { useAddressedText } from './addressed';
 import { useConfigText } from './data';
 import { findInText, lineRange, matchOnLine } from './find';
 import type { HistoryPlace } from './place';
@@ -41,7 +42,14 @@ export interface WholeTextProps {
 }
 
 export function WholeText({ version, kind, place, go, revealed, onSecrets }: WholeTextProps) {
-  const [query, setQuery] = useState(place.find);
+  const {
+    text: query,
+    setText: setQuery,
+    settle,
+  } = useAddressedText(place.find, {
+    delay: ADDRESS_MS,
+    publish: (find) => go({ find, line: null }, 'refine'),
+  });
   /** The match the reader is at; null while they are at the line they were sent to. */
   const [hit, setHit] = useState<number | null>(null);
   const text = useConfigText(version.id, !revealed);
@@ -60,19 +68,11 @@ export function WholeText({ version, kind, place, go, revealed, onSecrets }: Who
   const at = hit ?? (onLine >= 0 ? onLine : opened ? null : 0);
   const current = at === null || count === 0 ? null : ((at % count) + count) % count;
 
-  // The address keeps up with what is typed, so that it can be handed on.
-  const publish = useEffectEvent((find: string) => {
-    if (find !== place.find) go({ find }, 'refine');
-  });
-  useEffect(() => {
-    const timer = setTimeout(() => publish(query), ADDRESS_MS);
-    return () => clearTimeout(timer);
-  }, [query]);
-
   const search = (next: string) => {
     setQuery(next);
     setHit(null);
-    if (line !== null) go({ find: next, line: null }, 'refine');
+    // Whoever looks for something else is no longer at the line they were sent to.
+    if (line !== null) settle(next);
   };
 
   const step = (by: 1 | -1) => {
@@ -129,6 +129,7 @@ export function WholeText({ version, kind, place, go, revealed, onSecrets }: Who
           placeholder="Find in this configuration"
           value={query}
           onChange={search}
+          onBlur={() => settle()}
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
             if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
             event.preventDefault();
@@ -143,7 +144,7 @@ export function WholeText({ version, kind, place, go, revealed, onSecrets }: Who
           aria-pressed={regex}
           onClick={() => {
             setHit(null);
-            go({ regex: !regex, find: query }, 'refine');
+            go({ regex: !regex }, 'refine');
           }}
         />
         <IconButton
@@ -154,7 +155,7 @@ export function WholeText({ version, kind, place, go, revealed, onSecrets }: Who
           aria-pressed={matchCase}
           onClick={() => {
             setHit(null);
-            go({ matchCase: !matchCase, find: query }, 'refine');
+            go({ matchCase: !matchCase }, 'refine');
           }}
         />
         {query !== '' && (
