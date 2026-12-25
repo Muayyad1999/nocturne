@@ -150,7 +150,7 @@ const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
     align: 'right',
     required: true,
     cell: (key) => (
-      <Button size="sm" aria-label={`Look at the key of ${whose(key)}`} onClick={() => lookAtHostKey(key)}>
+      <Button size="sm" aria-label={`Look at it… ${whose(key)}`} onClick={() => lookAtHostKey(key)}>
         Look at it…
       </Button>
     ),

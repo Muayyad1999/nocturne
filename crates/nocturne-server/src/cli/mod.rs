@@ -380,6 +380,23 @@ mod tests {
     }
 
     #[test]
+    fn the_master_password_is_named_by_a_file_and_never_by_itself() {
+        assert_eq!(serve_args(&[]).vault_password_file, None);
+        for args in [
+            &["--vault-password-file", "vault password.txt"][..],
+            &["serve", "--vault-password-file", "vault password.txt"][..],
+        ] {
+            assert_eq!(
+                serve_args(args).vault_password_file,
+                Some(PathBuf::from("vault password.txt"))
+            );
+        }
+        // Every user of a machine can read the command lines on it.
+        assert!(parse(&["--vault-password", "correct horse"]).is_err());
+        assert!(parse(&["--vault-password-file"]).is_err());
+    }
+
+    #[test]
     fn client_commands() {
         let cli = parse(&[
             "call",

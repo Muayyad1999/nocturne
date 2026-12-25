@@ -400,7 +400,10 @@ fn refused(app: &App) -> AppResult<Vec<Refused>> {
         .collect())
 }
 
+// Both are strict: a misspelled `port` would otherwise be the usual one, and
+// the decision would be about another host.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HostParams {
     host: String,
     #[serde(default = "default_ssh_port")]
@@ -412,6 +415,7 @@ fn default_ssh_port() -> u16 {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TrustParams {
     host: String,
     #[serde(default = "default_ssh_port")]
@@ -858,6 +862,27 @@ mod tests {
             assert_eq!(refused.code, "invalid");
             assert_eq!(refused.details.unwrap()["field"], field);
         }
+    }
+
+    #[tokio::test]
+    async fn a_misspelled_port_does_not_decide_about_the_usual_one() {
+        let (lab, _) = with_device().await;
+        let app = &lab.app;
+        shows(app, HOST, &key("old")).await.unwrap();
+        shows(app, HOST, &key("new")).await.unwrap_err();
+        for (method, params) in [
+            (
+                "hostkeys.trust",
+                json!({"host": HOST, "prot": 2222, "algorithm": "ssh-ed25519", "fingerprint": "SHA256:new"}),
+            ),
+            ("hostkeys.forget", json!({"host": HOST, "prot": 2222})),
+        ] {
+            let said = app.rpc(method, params).await.unwrap_err();
+            assert_eq!(said.code, "invalid", "{method}");
+            assert!(said.message.contains("prot"), "{said}");
+        }
+        assert_eq!(refused(app).await.len(), 1, "it is still to be judged");
+        shows(app, HOST, &key("old")).await.unwrap();
     }
 
     /// The key that is refused on the way to a device may be its jump host's.

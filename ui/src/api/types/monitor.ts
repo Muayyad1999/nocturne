@@ -1340,7 +1340,9 @@ export interface CheckKindInfo {
  */
 /**
  * `monitor.poll_now` — poll the named devices at once, as a job.
- * `PollNowParams` → `JobStarted`.
+ * `PollNowParams` → `JobStarted`. The job's result counts `{polled, up, down,
+ * unknown, failed}`; `unknown` are the devices that could not be asked,
+ * because the vault with their logins is locked.
  */
 /**
  * `monitor.device` — everything known about one device right now.

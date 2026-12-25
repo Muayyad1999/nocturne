@@ -5,7 +5,7 @@
  * behind. `tests/way-back-in.spec.ts` unlocks a real vault with it.
  */
 
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router';
@@ -45,7 +45,16 @@ vi.mock('@/api/client', () => ({
 const MASTER = 'correct horse battery';
 let vault: VaultStatus;
 
-const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, INVALIDATION_WINDOW_MS + 20)));
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function settle(): Promise<void> {
+  await act(() => pause(INVALIDATION_WINDOW_MS + 20));
+  // What that set off may ask for more, and a busy machine takes its time.
+  for (let quiet = 0; quiet < 3; ) {
+    await act(() => pause(0));
+    quiet = client.isFetching() + client.isMutating() > 0 ? 0 : quiet + 1;
+  }
+}
 
 /** The vault becomes this, for whatever reason: here or on another screen. */
 async function become(state: VaultStatus['state'], since: number): Promise<void> {
@@ -57,6 +66,7 @@ async function become(state: VaultStatus['state'], since: number): Promise<void>
 }
 
 let root: Root | null = null;
+let client: QueryClient;
 let path = '';
 
 /** The page behind the question: where it is, and something it reads that needs the vault. */
@@ -70,10 +80,11 @@ async function open(): Promise<void> {
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  client = createQueryClient();
   act(() =>
     root?.render(
       <MemoryRouter initialEntries={['/devices']}>
-        <QueryClientProvider client={createQueryClient()}>
+        <QueryClientProvider client={client}>
           <Page />
           <VaultBand />
           <VaultGate />
@@ -272,6 +283,17 @@ describe('carrying on without it', () => {
 
     await become('locked', 3_000);
     expect(gate()).not.toBeNull();
+  });
+
+  it('is taken back when somebody clicks on what the desktop said about the locked vault', async () => {
+    await open();
+    press('Carry on without it');
+    expect(gate()).toBeNull();
+    for (const listener of engine.listeners.get('shell.ask_for_password') ?? []) {
+      act(() => listener({ topic: 'shell.ask_for_password', payload: {}, at: 0 }));
+    }
+    expect(gate()?.textContent).toContain('Unlock Nocturne');
+    expect(document.activeElement).toBe(field());
   });
 
   it('has every page read again what it could not read, wherever the vault was opened', async () => {

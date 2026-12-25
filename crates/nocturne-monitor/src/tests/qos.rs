@@ -2077,7 +2077,10 @@ async fn an_snmp_polled_device_is_asked_for_its_classes_alone_and_timed_by_its_s
     );
     let second = poll(&lab, &id).await;
     assert_eq!(second.qos_read, Some(true));
-    assert_eq!(second.sources.cli.at, None, "the CLI fallback was not due");
+    assert_eq!(
+        second.sources.cli.at, first.sources.cli.at,
+        "the CLI fallback was not due"
+    );
     assert_eq!(shown(&lab), ["show policy-map interface"]);
     // The read before was timed by the session's own uptime and this one by
     // sysUpTime: two clocks, so no interval between them.

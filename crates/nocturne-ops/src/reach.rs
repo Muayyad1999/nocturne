@@ -159,8 +159,8 @@ fn resolution_of(
 /// One observation is expected per slot, a slot being the longer of that
 /// interval and the bucket width. A point counts as one observation; the
 /// share of its polls that failed is downtime of that share of a slot, or of
-/// the time until the next observation when that came sooner (a device that
-/// is only logged in to is tried again at once after a failure).
+/// the time until the next observation when that came well before its turn (a
+/// device that is only logged in to is tried again at once after a failure).
 /// Consecutive observations with failed polls form one outage; a hole in the
 /// observations of more than two and a half slots ends it, because nothing is
 /// known about the device while nobody was looking.
@@ -189,10 +189,13 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
             outages.extend(open.take().map(|(outage, _)| outage));
             continue;
         }
+        // Half a slot, because no two polls are exactly one apart.
         let stands_for = series
             .points
             .get(index + 1)
-            .map_or(slot, |next| slot.min((next.ts - point.ts).max(0)));
+            .map(|next| next.ts - point.ts)
+            .filter(|gap| (0..slot / 2).contains(gap))
+            .unwrap_or(slot);
         let down_ms = (stands_for as f64 * (1.0 - point.avg.clamp(0.0, 1.0))).round() as i64;
         match &mut open {
             Some((outage, last)) => {

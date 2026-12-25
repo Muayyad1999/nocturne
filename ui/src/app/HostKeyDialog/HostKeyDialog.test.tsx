@@ -5,7 +5,7 @@
  * `tests/way-back-in.spec.ts` meets a real device whose key changed.
  */
 
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router';
@@ -45,8 +45,16 @@ vi.mock('@/api/client', () => ({
 let vault: VaultStatus;
 let refused: RefusedHostKey[];
 
-const settle = (ms = INVALIDATION_WINDOW_MS + 20) =>
-  act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function settle(ms = INVALIDATION_WINDOW_MS + 20): Promise<void> {
+  await act(() => pause(ms));
+  // What that set off may ask for more, and a busy machine takes its time.
+  for (let quiet = 0; quiet < 3; ) {
+    await act(() => pause(0));
+    quiet = client.isFetching() + client.isMutating() > 0 ? 0 : quiet + 1;
+  }
+}
 
 async function publish(topic: string, payload: unknown): Promise<void> {
   for (const listener of engine.listeners.get(topic) ?? []) act(() => listener({ topic, payload, at: 0 }));
@@ -78,6 +86,7 @@ async function meet(row: RefusedHostKey): Promise<void> {
 }
 
 let root: Root | null = null;
+let client: QueryClient;
 let path = '';
 
 function Where() {
@@ -89,10 +98,11 @@ async function open(): Promise<void> {
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  client = createQueryClient();
   act(() =>
     root?.render(
       <MemoryRouter initialEntries={['/terminal']}>
-        <QueryClientProvider client={createQueryClient()}>
+        <QueryClientProvider client={client}>
           <Where />
           <HostKeyDialog />
           <VaultGate />

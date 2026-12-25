@@ -27,12 +27,15 @@ export function VaultGate() {
   const gate = useGate();
   const queryClient = useQueryClient();
 
-  // What failed while the vault was locked is asked for again, on every
-  // screen: a page that keeps showing "the vault is locked" after it was
-  // unlocked sends people looking for a second lock.
-  useEvent<VaultStatus>('vault.changed', (status) => {
-    if (status.state !== 'locked') void queryClient.invalidateQueries();
-  });
+  // Everything is asked for again, on every screen. What failed while the
+  // vault was locked works now: a page that keeps showing "the vault is
+  // locked" sends people looking for a second lock. And once it is locked,
+  // channels, schedules and forwarders are rows that wait.
+  useEvent<VaultStatus>('vault.changed', () => void queryClient.invalidateQueries());
+
+  // The desktop shell's: no window was on the screen, the system said that
+  // the vault is locked, and somebody clicked on that (`src/locked.rs`).
+  useEvent('shell.ask_for_password', openVaultGate);
 
   const passed = gate?.state === 'passed';
   useEffect(() => {

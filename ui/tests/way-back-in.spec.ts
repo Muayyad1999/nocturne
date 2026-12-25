@@ -17,18 +17,22 @@
 
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test } from '@playwright/test';
-import { openApp } from './support/app';
+import { expect, test, type Page } from '@playwright/test';
+import { goTo, openApp, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
-import { rpcFor, type Rpc } from './support/seed';
+import { rpcFor } from './support/seed';
+import { sshDevice } from './support/ssh';
 
 const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const MASTER = 'correct horse battery';
+const OUTAGE = 'Core switch unreachable';
 
 test.describe.configure({ mode: 'serial', timeout: 300_000 });
 
@@ -60,46 +64,43 @@ async function restart(): Promise<void> {
   backend = await startBackend({ uiDir, dataDir });
 }
 
-/**
- * A device that is a real SSH server: a lab router's console on a real port.
- * Serving it again on the same port gives it a new host key, which is what
- * replacing a device, or making its keys again, looks like from here.
- */
-async function sshDevice(rpc: Rpc, name: string): Promise<{ id: string; replace: () => Promise<void> }> {
-  const lab = await rpc<{ id: string }>('labs.create', { name: `${name} bench` });
-  await rpc('labs.node.add', { lab_id: lab.id, model: 'router', name: 'R1' });
-  const expose = (port: number) =>
-    rpc<{ id: string; address: string }>('labs.expose', {
-      lab_id: lab.id,
-      node: 'R1',
-      protocol: 'ssh',
-      port,
+/** Somebody who is told things: the receiving end of a webhook channel, on this machine. */
+async function receiver(): Promise<{ url: string; told: () => string[]; close: () => Promise<void> }> {
+  const told: string[] = [];
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { alert?: { title?: string } };
+      told.push(body.alert?.title ?? '');
+      response.end();
     });
-  let exposed = await expose(0);
-  const port = Number(exposed.address.split(':').pop());
-  const credential = await rpc<{ id: string }>('credentials.create', {
-    name: `${name} login`,
-    username: 'netops',
-    password: 'not-a-real-password',
   });
-  const device = await rpc<{ id: string }>('devices.create', {
-    name,
-    address: '127.0.0.1',
-    port,
-    transport: 'ssh',
-    profile: 'cisco_ios',
-    credential_id: credential.id,
-  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
   return {
-    id: device.id,
-    async replace() {
-      await rpc('labs.unexpose', { id: exposed.id });
-      exposed = await expose(port);
-    },
+    url: `http://127.0.0.1:${port}/hook`,
+    told: () => told,
+    close: () => new Promise((done) => server.close(() => done())),
   };
 }
 
-test('a locked vault is unlocked from any page', async ({ page, request }) => {
+const gateOf = (page: Page) => page.getByRole('dialog', { name: 'Unlock Nocturne' });
+const bandOf = (page: Page) => page.getByRole('status').filter({ hasText: 'The vault is locked:' });
+
+test('a locked vault is unlocked from any page, and what waited goes on by itself', async ({ page, context, request }) => {
+  const console = watchConsole(page);
+  let rpc = rpcFor(request, backend);
+  const nightShift = await receiver();
+  await rpc('credentials.create', { name: 'Campus', username: 'netops', password: 'not-a-real-password' });
+  await rpc('notify.channels.save', {
+    name: 'Night shift',
+    kind: 'webhook',
+    url: nightShift.url,
+    own_network: true,
+    enabled: true,
+  });
+
   // The password is set where a person sets it.
   await openApp(page, '/settings/security', { backend });
   await page.getByRole('button', { name: 'Set a master password' }).click();
@@ -110,38 +111,148 @@ test('a locked vault is unlocked from any page', async ({ page, request }) => {
   await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
 
   await restart();
-  const rpc = rpcFor(request, backend);
+  rpc = rpcFor(request, backend);
   expect(await rpc<{ state: string }>('vault.state')).toMatchObject({ state: 'locked' });
+  // Something breaks before anybody has come to unlock it.
+  await rpc('alerts.raise', { severity: 'critical', title: OUTAGE, dedup_key: 'e2e:core' });
 
-  // Any page asks, and the right answer is all it takes.
+  // Any page asks, on every screen, and says what stands still until then.
+  const other = await context.newPage();
+  await openApp(other, '/monitoring', { backend });
+  await expect(gateOf(other)).toBeVisible();
   await openApp(page, '/devices', { backend });
-  const gate = page.getByRole('dialog', { name: 'Unlock Nocturne' });
-  await expect(gate).toBeVisible();
-  await gate.getByRole('textbox', { name: 'Master password' }).fill(MASTER);
-  await gate.getByRole('button', { name: 'Unlock' }).click();
-  await expect(gate).toBeHidden();
-  expect(await rpc<{ state: string }>('vault.state')).toMatchObject({ state: 'unlocked' });
+  const gate = gateOf(page);
+  await expect(gate).toContainText('devices cannot be logged in to');
+  await expect(gate).toContainText('1 notification channel sends nothing (1 notice waits)');
+  await expect(gate.getByRole('alert')).toContainText(`Critical alert: ${OUTAGE}`);
+  const field = gate.getByRole('textbox', { name: 'Master password' });
+  await expect(field).toBeFocused();
 
-  await rpc('vault.set_password', { current: MASTER, new: '' });
+  // The wrong one says so and stays, with what was typed.
+  await field.fill('correct horse batter');
+  await field.press('Enter');
+  await expect(gate.getByText('That is not the master password.')).toBeVisible();
+  await expect(field).toHaveValue('correct horse batter');
+  await expect(field).toBeFocused();
+  expect(nightShift.told()).not.toContain(OUTAGE);
+
+  // The right answer is all it takes, for every screen and for what waited.
+  await field.fill(MASTER);
+  await gate.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(gate).toBeHidden();
+  await expect(gateOf(other)).toBeHidden();
+  await expect(bandOf(other)).toBeHidden();
+  expect(await rpc<{ state: string }>('vault.state')).toMatchObject({ state: 'unlocked' });
+  await expect.poll(nightShift.told, { timeout: 20_000 }).toContain(OUTAGE);
+
+  // What was typed, right or wrong, is written down nowhere.
+  const everything = JSON.stringify(await rpc('audit.list', { limit: 200 })) + backend.log();
+  expect(everything).toContain('vault.wrong_password');
+  expect(everything).not.toContain('horse');
+
+  await other.close();
+  await nightShift.close();
+  expect(console.messages.filter((message) => !message.includes('WebSocket')), backend.log()).toEqual([]);
+});
+
+test('carrying on without it leaves a band on every page until the vault changes', async ({ page, request }) => {
+  const rpc = rpcFor(request, backend);
+  await rpc('vault.lock');
+  await openApp(page, '/devices', { backend });
+  await gateOf(page).getByRole('button', { name: 'Carry on without it' }).click();
+  await expect(gateOf(page)).toBeHidden();
+  await expect(bandOf(page)).toContainText(
+    'The vault is locked: devices cannot be logged in to and 1 notification channel sends nothing.',
+  );
+
+  // Not asked again on the next page, nor after a reload.
+  await goTo(page, '/lab');
+  await expect(bandOf(page)).toBeVisible();
+  await page.reload();
+  await expect(bandOf(page)).toBeVisible();
+  await expect(gateOf(page)).toBeHidden();
+
+  // Where a person looks for it: no more a button the engine refuses.
+  await goTo(page, '/settings/security');
+  await expect(page.getByRole('button', { name: 'Change master password' })).toHaveCount(0);
+  await page.getByRole('main').getByRole('button', { name: 'Unlock…' }).last().click();
+  await gateOf(page).getByRole('textbox', { name: 'Master password' }).fill(MASTER);
+  await page.keyboard.press('Enter');
+  await expect(gateOf(page)).toBeHidden();
+  await expect(bandOf(page)).toBeHidden();
+  await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
+
+  // Locked anew, it is a new question.
+  await page.getByRole('button', { name: 'Lock now' }).click();
+  await expect(gateOf(page)).toBeVisible();
+  await rpc('vault.unlock', { password: MASTER });
+  await expect(gateOf(page)).toBeHidden();
+
+  await rpc('vault.set_password', { current: MASTER, remove: true });
 });
 
 test('a changed key is refused until it is trusted by name', async ({ page, request }) => {
+  const console = watchConsole(page);
   const rpc = rpcFor(request, backend);
   const device = await sshDevice(rpc, 'EDGE-1');
   const reach = () =>
     rpc<{ ok: boolean; error?: { code: string; message: string } }>('devices.test', { id: device.id });
   expect(await reach()).toMatchObject({ ok: true });
 
+  await openApp(page, '/devices', { backend });
   await device.replace();
   expect(await reach()).toMatchObject({ ok: false, error: { code: 'host_key' } });
 
-  // Where the refusal says to go, there is something to do there.
-  await openApp(page, '/settings/security', { backend });
-  await expect(page.getByText('EDGE-1')).toBeVisible();
-  await page.getByRole('button', { name: 'Look at it…' }).click();
-  const question = page.getByRole('dialog', { name: /EDGE-1/ });
-  await question.getByRole('textbox').fill('EDGE-1');
-  await question.getByRole('button', { name: 'Trust the new key' }).click();
+  // It asks by itself, and Enter is the answer that changes nothing.
+  const question = page.getByRole('dialog', { name: 'EDGE-1 shows another key than before' });
+  await expect(question).toBeVisible();
+  await expect(question.getByRole('button', { name: 'Keep refusing' })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(question).toBeHidden();
+  expect(await reach()).toMatchObject({ ok: false, error: { code: 'host_key' } });
+  // The poll of a minute later is no new question.
+  await page.waitForTimeout(500);
+  await expect(question).toBeHidden();
+
+  // Where the refusal says to go, there is something to do there.
+  await goTo(page, '/settings/security');
+  const row = page.getByLabel('Refused SSH host keys').getByRole('row').filter({ hasText: 'EDGE-1' });
+  await expect(row).toContainText('Another key');
+  await row.getByRole('button', { name: 'Look at it…' }).click();
+  const trust = question.getByRole('button', { name: 'Trust the new key' });
+  await expect(trust).toBeDisabled();
+  await question.getByRole('textbox', { name: /to trust it$/ }).fill('EDGE-1');
+  await trust.click();
+  await expect(question).toBeHidden();
+  await expect(page.getByText('No key is refused')).toBeVisible();
   expect(await reach()).toMatchObject({ ok: true });
+  expect(console.messages, backend.log()).toEqual([]);
+});
+
+test('under strict a new device can be accepted', async ({ page, request }) => {
+  const rpc = rpcFor(request, backend);
+  await rpc('settings.set', { section: 'connections', value: { host_key_policy: 'strict' } });
+  const device = await sshDevice(rpc, 'SW-7');
+
+  // From where a person adds a device and tries it.
+  await openApp(page, `/devices/${device.id}`, { backend });
+  await page.getByRole('button', { name: 'More device actions' }).click();
+  await page.getByRole('menuitem', { name: 'Edit device…' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Edit SW-7' });
+  await drawer.getByRole('button', { name: 'Test connection' }).click();
+  await expect(page.getByText('SW-7 showed a key nobody has confirmed')).toBeVisible();
+
+  await drawer.getByRole('button', { name: 'Look at the key…' }).click();
+  const question = page.getByRole('dialog', { name: 'SW-7 shows a key nobody has confirmed' });
+  await expect(question).toContainText('show ip ssh');
+  await question.getByRole('textbox', { name: /to trust it$/ }).fill('sw-7');
+  await question.getByRole('button', { name: 'Trust this key' }).click();
+  await expect(question).toBeHidden();
+
+  // Back where the person was, and it works now.
+  await drawer.getByRole('button', { name: 'Test connection' }).click();
+  await expect(drawer.getByRole('status')).toContainText('Connected');
+  expect(await rpc('devices.test', { id: device.id })).toMatchObject({ ok: true });
+
+  await rpc('settings.set', { section: 'connections', value: { host_key_policy: 'tofu' } });
 });
