@@ -94,6 +94,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rustls-platform-verifier = "0.7"
 x509-parser = "0.18"
 if-addrs = "0.15"
+# Windows only: the system's own echo call, behind a safe interface. Pinned to the letter, because
+# nocturne-netprobe reads the TTL of a reply out of what exactly this version shows of its buffer.
+winping = { package = "winping-rs", version = "=0.11.0" }
 axum = { version = "0.8", features = ["ws", "macros"] }
 tower-http = { version = "0.7", features = ["cors", "trace"] }
 rust-embed = { version = "8", features = ["mime-guess"] }

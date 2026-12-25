@@ -4046,6 +4046,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "winping-rs",
  "x509-parser",
 ]
 
@@ -8546,6 +8547,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winping-rs"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c08a5615d567391ec0bd3563e6530219887ffbe07731dedb45690125ce8fba44"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
