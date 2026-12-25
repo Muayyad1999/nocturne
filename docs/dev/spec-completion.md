@@ -4160,83 +4160,115 @@ Built in: the card and what is coming up `wall`, the report `growth`, the pins
 
 ## 12. Methods, events and settings added
 
-"Never": the assistant cannot reach it. Where a method exists already only what
-changes is listed. All go through the one router; none is reachable only from a
-screen.
+Where a method exists already only what changes is listed. All go through the
+one router; none is reachable only from a screen. "Assistant: never" means
+that it stands on the list of what the assistant cannot reach.
 
-| Method | Built in | Audited | Assistant |
-|---|---|---|---|
-| `monitor.outages`, `monitor.parents.below` | `parents` | reads | allowed: a new tool, `outages` ("what is out, and what hangs on it"), in `last` |
-| `monitor.parents.list`, `.suggest`; `metrics.latest` | `parents` | reads | never |
-| `monitor.parents.save` | `parents` | yes | never |
-| `files.begin`, `.piece`, `.finish`, `.abort`, `.get` | `files` | `finish` | never: a person's pictures |
-| `topology.scene.get`, `topology.gates`, `topology.things.list` | `maps` | reads | never |
-| `topology.scene.save`, `topology.things.save`, `.delete` | `maps` | yes | never |
-| `checks.try` | `kinds` | no: it keeps nothing | never |
-| `checks.accept` | `kinds` | yes | never |
-| `alerts.unack` | `notices` | yes | never: `alerts.ack` asks first, giving it back is the person's |
-| `notify.audience` | `notices` | reads | never |
-| `monitor.readings.list`, `.get`, `.try` | `readings` | reads | never |
-| `monitor.readings.save`, `.delete` | `readings` | yes | never |
-| `probe.snmp`, `probe.snmp.result`, `tools.oid.search` | `snmp-tool` | `redact: false` is | never |
-| `boards.list`, `.get`, `.save`, `.delete` | `wall` | writes | never |
-| `changes.unschedule` | `changes` | yes | never |
-| `hostkeys.refused` | `shell` | reads | never |
-| `app.backup.create`, `.list`, `.read`, `.check`, `.delete`, `app.restore.prepare`, `.cancel` | `backup` | all but `list` | never |
-| `sftp.read`, `sftp.write` | `transfers` | yes | never |
-| `tunnels.open`, `.list`, `.close`; `terminal.send_lines` | `transfers` | all but `list` | never |
-| `devices.retire`, `.unretire` | `swap` | yes | never |
-| `reports.send`, `notify.send` | `routines` | yes | never: what leaves the building is a person's |
-| `reports.availability` | `devices` | reads | never |
-| `probe.dhcp` | `tools` | like the other probes | never |
-| `probe.throughput`, `throughput.start`, `.stop`, `.status` | `tools` | all but `status` | never |
-| `app.log` | `backup` | reads | never |
-| `insights.vlan`, `insights.vlans` | `vlans` | reads | allowed: a new tool, `vlan` ("where does VLAN 20 go, and where does it stop"), in `last` |
+*Right* and *reach* are the words of `spec-people.md` ("Which method needs
+what"). Until people can sign in they change nothing. A delivery quotes its
+rows of this table in its report; whoever builds the table of rights
+(`access/table.rs`) copies them, and a method without a row is refused there
+to everybody but the person at the machine itself.
+
+| Method | Right, reach | Built in | Audited | Assistant |
+|---|---|---|---|---|
+| `monitor.outages` | `see`, `narrow` | `parents` | reads | a new tool, `outages` ("what is out, and what hangs on it"), in `last` |
+| `monitor.parents.below` | `see`, `dev` | `parents` | reads | by the same tool |
+| `monitor.parents.list`, `.suggest`; `metrics.latest` | `see`, `narrow` | `parents` | reads | never |
+| `monitor.parents.save` | `arrange`, `dev` | `parents` | yes | never |
+| `monitor.scope` | `see`, `narrow` | `base` | reads | never |
+| `files.begin`, `.piece`, `.finish`, `.abort` | `field`, `own` | `files` | `finish` | never: a person's pictures |
+| `files.get` | `see`, `thing`, and the right of what it belongs to | `files` | reads | never |
+| `topology.scene.get`, `topology.gates`, `topology.things.list` | `see`, `narrow` | `maps` | reads | never |
+| `topology.scene.save`, `topology.things.save`, `.delete` | `arrange`, `whole` | `maps` | yes | never |
+| `checks.try` | `ask`, `any` | `kinds` | no: it keeps nothing | never |
+| `checks.accept` | `arrange`, `thing` | `kinds` | yes | never |
+| `alerts.unack`, `alerts.note` | `shift`, `thing` | `notices` | yes | never: `alerts.ack` asks first, giving it back is the person's |
+| `notify.audience` | `arrange`, `whole` | `notices` | reads | never |
+| `notify.telegram.chats` | `arrange`, `whole` | `notices` | no: it keeps nothing | never: it takes a secret |
+| `monitor.readings.list`, `.get` | `see`, `narrow` | `readings` | reads | never |
+| `monitor.readings.try` | `ask`, `dev` | `readings` | reads | never |
+| `monitor.readings.save`, `.delete` | `arrange`, `whole` | `readings` | yes | never |
+| `probe.snmp` | `read` and `ask`, `dev` | `snmp-tool` | no | never |
+| `probe.snmp.result` | `read`, `own`; `redact: false` also `unhide` | `snmp-tool` | `redact: false` is | never |
+| `tools.oid.search` | `see`, `any` | `snmp-tool` | reads | never |
+| `boards.list`, `.get` | `see`, `any` | `wall` | reads | never |
+| `boards.save`, `.delete` | `arrange`, `whole` | `wall` | yes | never |
+| `changes.unschedule` | `apply`, `thing` | `changes` | yes | never |
+| `changes.copy` | `propose`, `thing` | `changes` | as a change that is made | never |
+| `labs.node.save` | `lab`, `whole` | `lab` | yes | never |
+| `profiles.try` | `manage`, `whole` | `settings` | when it asks a device | never |
+| `compliance.policies.scope` | `read`, `narrow` | `config` | reads | never |
+| `app.backup.list` | `manage`, `whole` | `backup` | reads | never |
+| `app.backup.create`, `.add`, `.read`, `.check`, `.delete`, `app.restore.prepare`, `.cancel` | `manage`, `whole`, *proof* | `backup` | yes | never |
+| `app.log` | `manage`, `whole` | `backup` | reads | never |
+| `sftp.read`, `sftp.write` | `terminal`, `own` | `transfers` | yes | never |
+| `tunnels.open` | `terminal`, `dev` | `transfers` | yes | never |
+| `tunnels.list`, `.close`; `terminal.send_lines` | `terminal`, `own` | `transfers` | all but `list` | never |
+| `devices.retire`, `.unretire` | `arrange`, `dev` | `swap` | yes | never |
+| `reports.send`, `notify.send` | `shift`, `whole` | `routines` | yes | never: what leaves the building is a person's |
+| `reports.availability` | `see`, `dev` | `devices` | reads | never |
+| `probe.dhcp` | `ask`, `whole` | `tools` | like the other probes | never |
+| `probe.throughput` | `ask`, `any` | `tools` | yes | never |
+| `throughput.start`, `.stop`, `.status` | `automate`, `whole` | `tools` | all but `status` | never |
+| `insights.vlan`, `insights.vlans` | `see`, `narrow` | `vlans` | reads | a new tool, `vlan` ("where does VLAN 20 go, and where does it stop"), in `last` |
 
 | Method that changes | How |
 |---|---|
-| `alerts.list` | `behind`, `cause`; rows carry `behind`, `waits_until`, `carries`, `metric`, `about` |
-| `alerts.summary` | an outage counts once; `behind` |
+| `checks.list` | `sort`, `watched`, `filter` over the device as well; rows carry `watched` |
+| `checks.save` | `address` in place of `device_id`; answers `made_device` |
+| `alerts.list` | `behind`, `cause`; rows carry `behind`, `waits_until`, `carries`, `metric`, `about`, `acked_until`, `flaps` |
+| `alerts.summary` | an outage counts once; `behind`; `worst` |
 | `alerts.raise` | `about: {kind, id}` |
-| `alerts.ack`, `.snooze`, `.resolve`; `insights.dismiss` | `ids` in place of `id`; `alerts.ack` also `for_min` |
-| `alerts.rules.save` | `threshold` takes `eq` and `ne`; `what_to_do` |
+| `alerts.ack`, `.snooze`, `.resolve`; `insights.dismiss` | `ids` in place of `id`; `alerts.ack` also `for_min` and `take_over` |
+| `alerts.rules.save` | `threshold` takes `eq` and `ne`; `check_id`; `what_to_do`; a scope that is not sent stays |
+| `maintenance.save` | the same for its scope; four more ways to come again |
 | `metrics.query`, `.query_many` | `highs`, and with `stats: true` the numbers beside a chart |
-| `monitor.status`, `monitor.device`, `monitor.interfaces` | outages and problems of channels; `behind` and `parents`; `in_use` |
-| `notify.channels.save`, `.list` | `again`, `quiet` |
+| `monitor.status`, `monitor.device`, `monitor.interfaces` | outages, `nobody_told` and problems of channels; `behind` and `parents`; `in_use`, `last_up_at` |
+| `notify.channels.save`, `.list` | `again`, `quiet`; the kinds `telegram` and `ntfy` |
 | `changes.create`, `.preview`, `.update` | the intents `save`, `restart` and `login` |
 | `changes.approve` | `confirm_login`, for a change that brings a new login |
 | `changes.apply` | `at`, `until` |
+| `config.drift` | without a device: one row for each that has an intended configuration |
 | `config.export` | hides secrets unless `redact: false` |
-| `vault.set_password` | strict parameters; `remove`; works on a locked vault with the right `current` |
+| `devices.test` | asks SNMP too: `snmp: {ok, sys_name?, error?, elapsed_ms}` |
+| `devices.import` | tabs and semicolons; four more columns; which it did not use |
+| `incidents.update`, `notes.save`, `handover.save` | `seen_at`: a `conflict` instead of a colleague's text lost |
+| `jobs.list`, `jobs.get` | `failed: [device_id]` |
 | `logs.histogram` | each bucket says whether anything was listening |
 | `runner.get` | results as they come |
 | `triggers.save`, `.list` | a list in `match_payload` is "one of these"; `seen`, `matched`, `last_seen_at` |
 | `collect.run`, `collect.get` | the kinds `leases`, `stp`, `stp_ports` |
-| `overview.get` | `upcoming` |
+| `overview.get` | `upcoming`, `ready`, the worst five alerts |
 | `reports.kinds`, `reports.generate` | the kind `growth` |
 | `ipam.address.get`, `ipam.prefix.get`, `ipam.search` | the source `lease`, and until when |
 | `config.versions`, `config.get` | also for a device that was put aside |
 | `search.query` | `checks` among what it asks |
 
-| Event | When |
-|---|---|
-| `monitor.outages.changed` `{alert_id, device_id, total}` | an outage begins, grows or ends |
-| `alerts.raised`, the alert | a firing notice went out (three places count on this event today, and nothing sends it) |
-| `topology.changed` `{reason: "scene", view}` | a map was drawn on |
-| `probe.snmp.rows` `{job_id, run_id, rows, total}` | a walk goes on |
-| `boards.changed` `{id}` | a board was saved or deleted |
-| `runner.device` `{run_id, result}` | one device of a run is done |
+| Event | When | Who may hear it |
+|---|---|---|
+| `monitor.outages.changed` `{alert_id, device_id, total}` | an outage begins, grows or ends | `see`, `dev` |
+| `alerts.raised`, the alert | a firing notice went out (three places count on this event today, and nothing sends it) | `see`, `dev` |
+| `topology.changed` `{reason: "scene", view}` | a map was drawn on | `see`, `whole` |
+| `probe.snmp.rows` `{job_id, run_id, rows, total}` | a walk goes on | `see`, `job` |
+| `boards.changed` `{id}` | a board was saved or deleted | `see`, `any` |
+| `runner.device` `{run_id, result}` | one device of a run is done | `read`, `job` |
 
-| Setting | Default |
-|---|---|
-| `monitoring`: `one_notice_per_outage`, `root_device_id`, `parents_from_map`, `outage_wait_s`, `outage_settle_s` | on, none, `fill`, 60, 180 |
-| `monitoring`: `flap_count`, `flap_window_min`, `flap_quiet_min` | 4, 60, 15 |
-| `monitoring`: `retention_days_raw`, `retention_days_fine`, `retention_days_rollup` | 2 (says 7 today), 30 (new), 365 |
-| `insights`: `wanted_versions` | none |
-| `access`: `address` (the plan for people brings the same) | empty: notices hold no link |
-| `general`: `pinned` | none |
-| `files`: `max_total_mb` | 4,096 |
-| `backup`: `every`, `at`, `keep` | `off`, `03:10`, 7 |
+| Setting | Default | Written with |
+|---|---|---|
+| `monitoring`: `one_notice_per_outage`, `root_device_id`, `parents_from_map`, `outage_wait_s`, `outage_settle_s` | on, none, `fill`, 60, 180 | `arrange` |
+| `monitoring`: `flap_count`, `flap_window_min`, `flap_quiet_min` | 4, 60, 15 | `arrange` |
+| `monitoring`: `messages_not_wanted` | off | `arrange` |
+| `monitoring`: `retention_days_raw`, `retention_days_fine`, `retention_days_rollup` | 2 (says 7 today), 30 (new), 365 | `manage`: what was kept goes away |
+| `insights`: `wanted_versions` | none | `arrange` |
+| `access`: `address` (the plan for people brings the same) | empty: notices hold no link | `manage` |
+| `general`: `pinned` | none | everybody for themselves |
+| `general`: `ready_dismissed` | none | `manage` |
+| `files`: `max_total_mb` | 4,096 | `manage` |
+| `backup`: `every`, `at`, `keep` | `off`, `03:10`, 7 | `manage` |
+
+`hostkeys.refused`, `vault.set_password` and the rest of the way back in are
+in `spec-way-back-in.md`.
 
 ---
 
