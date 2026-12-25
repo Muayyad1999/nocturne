@@ -1,0 +1,116 @@
+/* Settings → This screen. Rows, groups and notes are the page's own (Settings.module.css). */
+
+.kept {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+}
+
+/* What this screen's sound does now: one card above the groups. */
+.now {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-12) var(--sp-16);
+  align-items: center;
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-1);
+}
+
+.now[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--line));
+}
+
+.nowText {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6) var(--sp-12);
+  min-width: 0;
+}
+
+.nowText p {
+  flex: 1 1 260px;
+  min-width: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.nowActions,
+.place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+@media (max-width: 640px) {
+  .now {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The channels to listen to: a list of its own height, however many there are. */
+.find {
+  max-width: 300px;
+}
+
+.channels {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.channels li + li {
+  border-top: 1px solid var(--line);
+}
+
+.channel {
+  display: flex;
+  align-items: flex-start;
+  padding: var(--sp-8) var(--sp-12);
+}
+
+.channel:hover {
+  background: var(--bg-3);
+}
+
+.channelName,
+.channelFacts {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.channelFacts {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.noMatch {
+  padding: var(--sp-8) var(--sp-12);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+/* A sample's name beside its button. */
+.sample {
+  flex: 1 1 110px;
+  width: auto;
+}
+
+.result {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.result:empty {
+  display: none;
+}
+
+.severities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6) var(--sp-16);
+}
