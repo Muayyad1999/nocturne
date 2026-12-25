@@ -789,10 +789,11 @@ async fn a_crawl_that_is_stopped_keeps_what_it_found_and_says_it_was_stopped() {
         .rpc("jobs.cancel", json!({"id": job_id}))
         .await
         .unwrap();
+    // Counted here and not when the job has ended: a crawl that first finished
+    // the addresses it was at would send the rest of their probes meanwhile.
+    let sent = probes.sent().len();
     let job = nocturne_app::jobs::wait(&lab.app, &job_id).await.unwrap();
     assert_eq!(job.state, JobState::Cancelled);
-
-    let sent = probes.sent().len();
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(
         probes.sent().len(),
@@ -1206,19 +1207,26 @@ async fn a_lab_crawl_that_may_add_adds_nothing_and_says_why() {
 #[tokio::test]
 async fn a_lab_address_is_never_taken_for_a_device_on_the_real_network() {
     let (lab, probes, community) = lab_chain().await;
-    // A device on the real network that happens to use an address the lab
-    // uses too. It is monitor-only, so nothing could log into it anyway.
-    let real = lab
-        .app
-        .rpc(
-            "devices.create",
-            json!({"name": "REAL-10-0-0-2", "address": "10.0.0.2", "transport": "none"}),
-        )
-        .await
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    // Two devices on the real network that happen to use addresses the lab
+    // uses too: one that a lab device holds, and one (PRN1's) that none does.
+    // They are monitor-only, so nothing could log into them anyway.
+    let mut real = String::new();
+    for (name, address) in [
+        ("REAL-10-0-0-50", "10.0.0.50"),
+        ("REAL-10-0-0-2", "10.0.0.2"),
+    ] {
+        real = lab
+            .app
+            .rpc(
+                "devices.create",
+                json!({"name": name, "address": address, "transport": "none"}),
+            )
+            .await
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    }
 
     // A crawl inside the lab: 10.0.0.2 is SW2 there, not the real device —
     // which is never read on the strength of a simulated table.
@@ -1237,11 +1245,16 @@ async fn a_lab_address_is_never_taken_for_a_device_on_the_real_network() {
         support::host_at(&hosts, "10.0.0.2")["device_id"],
         lab.id("SW2")
     );
+    let printer = support::host_at(&hosts, "10.0.0.50");
+    assert_eq!(
+        printer["device_id"],
+        json!(null),
+        "no lab device holds it, and the real device at that address is another one: {printer:#}"
+    );
+    assert_eq!(printer["lab_id"], "testlab");
     assert!(
-        !job.log
-            .iter()
-            .any(|line| line.message.contains("REAL-10-0-0-2")),
-        "the real device was never read: {:?}",
+        !job.log.iter().any(|line| line.message.contains("REAL-")),
+        "neither real device was read: {:?}",
         job.log
     );
 
