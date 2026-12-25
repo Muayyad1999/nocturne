@@ -11,7 +11,7 @@ use std::time::Duration;
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppBuilder, AppResult};
 use nocturne_cabling::ident::{Names, Ref, RefKind};
-use nocturne_cabling::model::{Body, How};
+use nocturne_cabling::model::Body;
 use nocturne_cabling::rules::listing;
 use rusqlite::params;
 use serde_json::json;
@@ -100,7 +100,7 @@ async fn labs_that_are_gone(app: &App) -> AppResult<()> {
     if gone(&picture::now(app)?.view()).is_empty() {
         return Ok(());
     }
-    inner(app, &Caller::nocturne(), How::Typed, |draft: &mut Draft, _| {
+    inner(app, &Caller::nocturne(), |draft: &mut Draft, _| {
         let gone = gone(&draft.view());
         let count = |kind: RefKind| gone.iter().filter(|of| of.is(kind)).count();
         let parts: Vec<String> = [
@@ -149,7 +149,7 @@ async fn secrets_of_the_gone(app: &App) -> AppResult<()> {
     if gone(&picture::now(app)?.view()).is_empty() {
         return Ok(());
     }
-    inner(app, &Caller::nocturne(), How::Typed, |draft: &mut Draft, _| {
+    inner(app, &Caller::nocturne(), |draft: &mut Draft, _| {
         let gone = gone(&draft.view());
         let names: Vec<String> = gone.iter().map(|of| draft.view().name(of)).collect();
         for of in &gone {

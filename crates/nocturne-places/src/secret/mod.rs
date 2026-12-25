@@ -16,7 +16,7 @@ use nocturne_app::{App, AppBuilder, AppError, AppResult};
 use nocturne_cabling::escape;
 use nocturne_cabling::ident::{Names, Ref, RefKind, same_name};
 use nocturne_cabling::model::{
-    Body, DOOR_CODE, Gear, How, MAX_SECRET_NAME, MAX_SECRETS, Rec, Secret, Who,
+    Body, DOOR_CODE, Gear, MAX_SECRET_NAME, MAX_SECRETS, Rec, Secret, Who,
 };
 use nocturne_cabling::op::{Right, Said};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -174,7 +174,7 @@ async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Applied
             return Err(locked());
         }
     }
-    let (applied, _) = inner(app, caller, How::Typed, |draft: &mut Draft, moment| {
+    let (applied, _) = inner(app, caller, |draft: &mut Draft, moment| {
         let of = whose(&draft.view(), &params.of)?;
         let mut body = match draft.view().records.row(&of) {
             Some(row) => row.body.clone(),
@@ -236,7 +236,6 @@ async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Applied
             title: format!("{did} “{name}” of {holder}"),
             for_good: for_good.then(|| "What stood there before is gone for good".into()),
             texts,
-            ..Inner::default()
         })
     })
     .await?;
@@ -324,10 +323,6 @@ fn locked() -> AppError {
 
 fn key(of: &Ref, name: &str) -> String {
     format!("places:{of}:{name}")
-}
-
-pub(crate) fn is_there(app: &App, of: &Ref, name: &str) -> AppResult<bool> {
-    app.vault().exists(&key(of, name))
 }
 
 /// A text on its way into the vault. Never printed: it has no `Debug`.

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::{self, Miss, Ref, RefKind, Wanted};
-use nocturne_cabling::model::{Body, GearKind, Nowhere, PlaceKind};
+use nocturne_cabling::model::{GearKind, Nowhere, PlaceKind};
 use nocturne_cabling::op::{GearOp, MAX_OPS, Op, PlaceOp, PutGear, Said, SaveGear, SavePlace, Set};
 use nocturne_cabling::rules::Level;
 use nocturne_drivers::expr::normalize_mac;
@@ -19,9 +19,9 @@ use serde_json::{Value, json};
 
 use super::prepare::{self, Prepared};
 use super::types::{Applied, Counts, Item, Request, Status};
-use super::{hash, may_be_written, step, through, too_many};
+use super::{Make, hash, may_be_written, through, too_many};
 use crate::out::Caller;
-use crate::picture::{self, Change, View};
+use crate::picture::{self, Change, Picture, View};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,9 +42,9 @@ pub struct SetParams {
 }
 
 /// A level of the way down that was not there.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Made {
-    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub of: Option<Ref>,
     pub name: String,
     pub kind: PlaceKind,
@@ -241,6 +241,44 @@ fn new_thing(by: &ByMac, place: Option<&Said>, nowhere: Option<Nowhere>) -> Save
     }
 }
 
+/// Several things for one place.
+struct Several<'a> {
+    app: &'a App,
+    caller: &'a Caller,
+    asked: Asked,
+    request: Request,
+    ops_hash: String,
+}
+
+impl Several<'_> {
+    async fn prepare(&self, base: Picture) -> AppResult<Prepared> {
+        let (items, made) = self.asked.items(&base.view())?;
+        let request = Request {
+            items,
+            ..self.request.clone()
+        };
+        let request = Arc::new(request.checked()?);
+        let mut prepared =
+            prepare::list(self.app, self.caller, base, &request, &self.ops_hash).await?;
+        only_the_things(&mut prepared.answer, made);
+        Ok(prepared)
+    }
+}
+
+impl Make for Several<'_> {
+    fn ops_hash(&self) -> &str {
+        &self.ops_hash
+    }
+
+    async fn make(&self, base: Picture) -> AppResult<Prepared> {
+        let mut prepared = self.prepare(base).await?;
+        may_be_written(self.app, &self.request, &prepared)?;
+        let made = json!(what_was_made(&prepared.changes));
+        prepared.also.insert("made".into(), made);
+        Ok(prepared)
+    }
+}
+
 pub async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<SetResult> {
     let asked = Asked::read(&params)?;
     let ops_hash = hash::of_text(
@@ -259,42 +297,25 @@ pub async fn set(app: &App, caller: &Caller, params: SetParams) -> AppResult<Set
         fill_site: params.fill_site,
         ..Request::default()
     };
-    let prepare = async || -> AppResult<Prepared> {
-        let base = picture::now(app)?;
-        let (items, made) = asked.items(&base.view())?;
-        let request = Arc::new(
-            Request {
-                items,
-                ..request.clone()
-            }
-            .checked()?,
-        );
-        let mut prepared = prepare::list(app, caller, base, &request, &ops_hash).await?;
-        only_the_things(&mut prepared.answer, made);
-        Ok(prepared)
+    let several = Several {
+        app,
+        caller,
+        asked,
+        request,
+        ops_hash,
     };
     if params.dry_run {
-        let prepared = prepare().await?;
+        let prepared = several.prepare(picture::now(app)?).await?;
         let mut made = what_was_made(&prepared.changes);
         for level in &mut made {
             level.of = None;
         }
         return Ok(answer(prepared.shown(), made));
     }
-    let (applied, prepared) = through(app, params.once.as_deref(), &ops_hash, async || {
-        let prepared = prepare().await?;
-        may_be_written(app, &request, &prepared)?;
-        Ok(prepared)
-    })
-    .await?;
-    let made = if applied.again {
-        // The answer of the first time knows the things; the places it made
-        // stand in the step.
-        made_by(app, applied.step.unwrap_or_default())?
-    } else {
-        what_was_made(&prepared.changes)
-    };
-    Ok(answer(applied, made))
+    let (applied, prepared) = through(app, params.once.as_deref(), &several).await?;
+    let made = prepared.also.get("made").cloned().unwrap_or_default();
+    let made: Option<Vec<Made>> = serde_json::from_value(made)?;
+    Ok(answer(applied, made.unwrap_or_default()))
 }
 
 fn answer(applied: Applied, made: Vec<Made>) -> SetResult {
@@ -332,23 +353,6 @@ fn only_the_things(answer: &mut Applied, made: usize) {
         }
         answer.counts.count(op.status);
     }
-}
-
-/// The places a step from before has made.
-fn made_by(app: &App, step: i64) -> AppResult<Vec<Made>> {
-    let rows = step::detail(app.store(), step)?.unwrap_or_default().rows;
-    Ok(rows
-        .iter()
-        .filter(|row| row.before.is_none())
-        .filter_map(|row| match row.read(row.after.as_ref()) {
-            Ok(Some(Body::Place(place))) => Some(Made {
-                of: Some(row.of.clone()),
-                name: place.rec.name,
-                kind: place.kind,
-            }),
-            _ => None,
-        })
-        .collect())
 }
 
 fn what_was_made(changes: &[Change]) -> Vec<Made> {

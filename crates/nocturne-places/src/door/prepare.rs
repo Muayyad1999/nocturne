@@ -9,16 +9,16 @@ use nocturne_cabling::ident::{Names, Ref, RefKind};
 use nocturne_cabling::model::{How, Who};
 use nocturne_cabling::op::{MAX_OPS, Op, PlaceOp};
 use nocturne_cabling::rules::{Code, Level, clean_name, clean_note};
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 use super::forget::Forgetting;
 use super::sites::{self, Sites};
 use super::step::{self, Sent, Why};
 use super::types::{Applied, AppliedOp, Request, Status, day};
-use super::{hash, too_many};
+use super::{Make, hash, too_many};
 use crate::ops::{self, Moment, Outcome, Ran, SecretMove};
 use crate::out::Caller;
-use crate::picture::{self, Change, Draft, Picture};
+use crate::picture::{Change, Draft, Picture};
 use crate::secret::Text;
 use crate::settings::{self, PlacesSettings};
 
@@ -59,13 +59,18 @@ pub(crate) struct Prepared {
     /// The word in the audit trail.
     pub action: &'static str,
     pub answer: Applied,
+    /// What else this method answers.
+    pub also: Map<String, Value>,
 }
 
 impl Prepared {
     /// For whoever has the answer already.
-    pub(super) fn nothing(base: Picture) -> Prepared {
+    pub(super) fn answered(base: Picture, also: Map<String, Value>) -> Prepared {
         let draft = Draft::of(&base);
-        Prepared::of(base, draft, Who::nocturne(), now_ms())
+        Prepared {
+            also,
+            ..Prepared::of(base, draft, Who::nocturne(), now_ms())
+        }
     }
 
     pub(super) fn of(base: Picture, draft: Draft, by: Who, at: i64) -> Prepared {
@@ -94,6 +99,7 @@ impl Prepared {
             moved: Vec::new(),
             action: "places.step",
             answer: Applied::default(),
+            also: Map::new(),
         }
     }
 
@@ -349,24 +355,45 @@ async fn labs(app: &App, request: &Request) -> Option<Arc<HashSet<String>>> {
 ///
 /// `change` writes into the draft, and says in the [`Prepared`] what else
 /// there is to say.
-pub(crate) async fn inner(
+pub(crate) async fn inner<F>(
     app: &App,
     caller: &Caller,
-    how: How,
-    change: impl Fn(&mut Draft, &Moment) -> AppResult<Inner>,
-) -> AppResult<(Applied, Prepared)> {
-    let settings = Arc::new(settings::get(app)?);
-    super::through(app, None, "", async || {
-        let base = picture::now(app)?;
-        let moment = moment(caller, how, &settings);
+    change: F,
+) -> AppResult<(Applied, Prepared)>
+where
+    F: Fn(&mut Draft, &Moment) -> AppResult<Inner> + Send + Sync,
+{
+    let own = Own {
+        caller,
+        settings: Arc::new(settings::get(app)?),
+        change,
+    };
+    super::through(app, None, &own).await
+}
+
+struct Own<'a, F> {
+    caller: &'a Caller,
+    settings: Arc<PlacesSettings>,
+    change: F,
+}
+
+impl<F> Make for Own<'_, F>
+where
+    F: Fn(&mut Draft, &Moment) -> AppResult<Inner> + Send + Sync,
+{
+    fn ops_hash(&self) -> &str {
+        ""
+    }
+
+    async fn make(&self, base: Picture) -> AppResult<Prepared> {
+        let moment = moment(self.caller, How::Typed, &self.settings);
         let mut draft = Draft::of(&base);
-        let said = change(&mut draft, &moment)?;
+        let said = (self.change)(&mut draft, &moment)?;
         if let Some(wrong) = ops::at_the_end(&draft, &base, &moment).into_iter().next() {
             return Err(AppError::invalid(wrong.problem.text));
         }
         ops::retire_and_give(&mut draft, &base, &moment, false);
-        let mut prepared = Prepared::of(base, draft, caller.who.clone(), moment.at);
-        prepared.how = how;
+        let mut prepared = Prepared::of(base, draft, self.caller.who.clone(), moment.at);
         prepared.title = said.title;
         prepared.for_good = said.for_good;
         prepared.texts = said.texts;
@@ -386,8 +413,7 @@ pub(crate) async fn inner(
             });
         }
         Ok(prepared)
-    })
-    .await
+    }
 }
 
 /// What a step of our own says of itself.

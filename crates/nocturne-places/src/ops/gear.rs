@@ -2,7 +2,7 @@
 
 use nocturne_app::util::new_id;
 use nocturne_cabling::ident::{Names, Ref, Sockets, same_name};
-use nocturne_cabling::model::{At, Body, End, Gear, GearState, MAX_UNITS, PlaceKind, Src};
+use nocturne_cabling::model::{At, Body, End, Gear, GearState, MAX_UNITS, PlaceKind};
 use nocturne_cabling::op::{Cables, GearOp, Op, PutGear, RemoveGear, RetireGear, SaveGear};
 use nocturne_cabling::rules::{Code, Problem};
 use serde_json::Value;
@@ -296,9 +296,7 @@ impl Doing<'_> {
     /// Write what is known of a thing. Where nothing is any more, a device of
     /// the inventory has no row here.
     pub(super) fn write_gear(&mut self, of: &Ref, gear: Gear) {
-        let mut bare = gear.clone();
-        bare.rec.src = Src::default();
-        if of.device_id().is_some() && bare == Gear::default() {
+        if of.device_id().is_some() && gear.is_blank() {
             self.draft.remove(of);
         } else {
             self.write(of, Body::Gear(gear));

@@ -23,7 +23,7 @@ use serde_json::Value;
 use super::prepare::{Prepared, moment};
 use super::step::{Detail, Head};
 use super::types::{Status, day};
-use super::{AppliedOp, hash, sites, through};
+use super::{AppliedOp, Make, hash, sites, through};
 use crate::ops::{self, is_a_person};
 use crate::out::Caller;
 use crate::picture::{self, Draft, Picture};
@@ -126,30 +126,15 @@ pub async fn forget(app: &App, caller: &Caller, params: ForgetParams) -> AppResu
         let (app, erase) = (app.clone(), erase.clone());
         blocking(move || erase.history(app.store(), 0, read_until)).await?
     };
-    let read = Arc::new(read);
-    let ops_hash = hash::of_text(&format!("forget {of} {what:?}"));
-    let (_, prepared) = through(app, None, &ops_hash, async || {
-        let base = picture::now(app)?;
-        let now = every_text(app, &of, &what)?;
-        if !now.any {
-            return Err(nothing_there(&base, &of, &what));
-        }
-        let erase = Erase {
-            stood: now,
-            ..(*erase).clone()
-        };
-        let mut history = if erase.stood == read.stood {
-            let mut history = read.history.clone();
-            history.append(&mut erase.history(app.store(), read_until, base.records.step)?.history);
-            history
-        } else {
-            // Somebody wrote another one meanwhile: that one goes too.
-            erase.history(app.store(), 0, base.records.step)?.history
-        };
-        history.sort_by_key(|step| step.step);
-        prepare(app, caller, base, &erase, history, &ops_hash).await
-    })
-    .await?;
+    let gone = Gone {
+        app,
+        caller,
+        ops_hash: hash::of_text(&format!("forget {of} {what:?}")),
+        erase: (*erase).clone(),
+        read,
+        read_until,
+    };
+    let (_, prepared) = through(app, None, &gone).await?;
     let forgetting = prepared.forgetting.unwrap_or_default();
     let titles = erase.what == What::Name && !is_a_person(&erase.of);
     Ok(Forgotten {
@@ -161,6 +146,46 @@ pub async fn forget(app: &App, caller: &Caller, params: ForgetParams) -> AppResu
             Vec::new()
         },
     })
+}
+
+/// A text on its way out.
+struct Gone<'a> {
+    app: &'a App,
+    caller: &'a Caller,
+    erase: Erase,
+    /// What was read of the history before the lock was taken, and how far.
+    read: Read,
+    read_until: i64,
+    ops_hash: String,
+}
+
+impl Make for Gone<'_> {
+    fn ops_hash(&self) -> &str {
+        &self.ops_hash
+    }
+
+    async fn make(&self, base: Picture) -> AppResult<Prepared> {
+        let (of, what) = (&self.erase.of, &self.erase.what);
+        let stood = every_text(self.app, of, what)?;
+        if !stood.any {
+            return Err(nothing_there(&base, of, what));
+        }
+        let erase = Erase {
+            stood,
+            ..self.erase.clone()
+        };
+        let (store, last) = (self.app.store(), base.records.step);
+        let mut history = if erase.stood == self.read.stood {
+            let mut history = self.read.history.clone();
+            history.append(&mut erase.history(store, self.read_until, last)?.history);
+            history
+        } else {
+            // Somebody wrote another one meanwhile: that one goes too.
+            erase.history(store, 0, last)?.history
+        };
+        history.sort_by_key(|step| step.step);
+        prepare(self.app, self.caller, base, &erase, history, &self.ops_hash).await
+    }
 }
 
 async fn blocking<T: Send + 'static>(

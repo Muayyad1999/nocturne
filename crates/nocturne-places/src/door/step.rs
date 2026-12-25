@@ -11,7 +11,7 @@ use nocturne_cabling::model::{Body, End, Row};
 use nocturne_cabling::rules::Code;
 use rusqlite::{OptionalExtension, Row as SqlRow, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::types::Applied;
 use crate::picture::{Change, View};
@@ -29,6 +29,16 @@ pub struct Head {
     /// Why it cannot be taken back, where that is so from the beginning.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub for_good: Option<String>,
+}
+
+/// What a method answered: what all of them do, and what else this one has to
+/// say.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    #[serde(flatten)]
+    pub applied: Applied,
+    #[serde(flatten)]
+    pub also: Map<String, Value>,
 }
 
 /// A record and what it is called.
@@ -66,7 +76,7 @@ pub struct Detail {
     pub sent: Option<Sent>,
     /// What was answered, for whoever asks the same again (`once`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub answer: Option<Applied>,
+    pub answer: Option<Answer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -224,7 +234,7 @@ pub fn last_of(store: &Store, of: &Ref) -> AppResult<Option<Line>> {
 }
 
 /// The answer that was given when this was sent the first time.
-pub fn answered(store: &Store, once: &str, ops_hash: &str) -> AppResult<Option<Applied>> {
+pub fn answered(store: &Store, once: &str, ops_hash: &str) -> AppResult<Option<Answer>> {
     let known: Option<(i64, String, Option<Vec<u8>>)> = store.with(|conn| {
         conn.query_row(
             "SELECT id, ops_hash, body FROM places_step WHERE once = ?1",
@@ -247,8 +257,8 @@ pub fn answered(store: &Store, once: &str, ops_hash: &str) -> AppResult<Option<A
         .transpose()?
         .and_then(|detail| detail.answer);
     let mut answer = answer.unwrap_or_default();
-    answer.step = Some(step);
-    answer.again = true;
+    answer.applied.step = Some(step);
+    answer.applied.again = true;
     Ok(Some(answer))
 }
 

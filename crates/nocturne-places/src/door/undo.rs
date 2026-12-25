@@ -5,23 +5,23 @@
 //! on by now. Both are named with who and why, and the rest can be taken back
 //! without them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::{Names, Ref, RefKind, same_name};
-use nocturne_cabling::model::{Body, How};
+use nocturne_cabling::model::{Body, How, Row, Secret};
 use nocturne_cabling::rules::listing;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::prepare::{Prepared, moment};
 use super::step::{self, Detail, SiteWrite};
 use super::types::{Applied, AppliedOp, Status, day};
-use super::{hash, through};
-use crate::ops::{self, counted};
+use super::{Make, hash, through};
+use crate::ops::{self, SecretMove, counted};
 use crate::out::Caller;
-use crate::picture::{self, Draft};
+use crate::picture::{self, Draft, Picture};
 use crate::settings;
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -39,15 +39,15 @@ pub struct UndoParams {
 }
 
 /// A row that stays as it is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptRow {
     #[serde(rename = "ref")]
     pub of: Ref,
     pub name: String,
     pub why: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
 }
 
@@ -55,57 +55,69 @@ pub struct KeptRow {
 pub struct Undone {
     #[serde(flatten)]
     pub applied: Applied,
+    #[serde(flatten)]
+    pub found: Found,
+}
+
+/// What an Undo found out.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Found {
     pub title: String,
     pub kept: Vec<KeptRow>,
     /// What can be put back: to be sent as `only`.
     pub rest: Vec<Ref>,
+    /// What nobody can put back.
     pub for_good: Vec<String>,
 }
 
-/// What an Undo found out.
-#[derive(Clone, Debug, Default)]
-struct Found {
-    kept: Vec<KeptRow>,
-    rest: Vec<Ref>,
-    for_good: Vec<String>,
+/// A step to be taken back.
+struct TakeBack<'a> {
+    app: &'a App,
+    caller: &'a Caller,
+    params: &'a UndoParams,
+    ops_hash: String,
+}
+
+impl Make for TakeBack<'_> {
+    fn ops_hash(&self) -> &str {
+        &self.ops_hash
+    }
+
+    async fn make(&self, base: Picture) -> AppResult<Prepared> {
+        let (mut prepared, found) =
+            prepare(self.app, self.caller, base, self.params, &self.ops_hash)?;
+        if let Some(shown) = &self.params.hash {
+            hash::is_what_was_shown(self.app, shown, &prepared)?;
+        }
+        may_be_taken_back(self.params, &found)?;
+        if let Value::Object(also) = serde_json::to_value(found)? {
+            prepared.also = also;
+        }
+        Ok(prepared)
+    }
 }
 
 pub async fn undo(app: &App, caller: &Caller, params: UndoParams) -> AppResult<Undone> {
     let ops_hash = hash::of_text(&format!("undo {} {:?}", params.step, params.only));
-    let found = std::sync::Mutex::new(Found::default());
-    let prepare = async || {
-        let (prepared, now) = prepare(app, caller, &params, &ops_hash)?;
-        *found.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = now;
-        Ok::<Prepared, AppError>(prepared)
+    if params.dry_run {
+        let base = picture::now(app)?;
+        let (prepared, found) = prepare(app, caller, base, &params, &ops_hash)?;
+        return Ok(Undone {
+            applied: prepared.answer,
+            found,
+        });
+    }
+    let step = TakeBack {
+        app,
+        caller,
+        params: &params,
+        ops_hash,
     };
-    let (applied, title) = if params.dry_run {
-        let prepared = prepare().await?;
-        (prepared.answer.clone(), prepared.title)
-    } else {
-        let (applied, prepared) = through(app, params.once.as_deref(), &ops_hash, async || {
-            let prepared = prepare().await?;
-            if let Some(shown) = &params.hash {
-                hash::is_what_was_shown(app, shown, &prepared)?;
-            }
-            let found = found
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            may_be_taken_back(&params, &found)?;
-            Ok(prepared)
-        })
-        .await?;
-        (applied, prepared.title)
-    };
-    let found = found
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (applied, prepared) = through(app, params.once.as_deref(), &step).await?;
     Ok(Undone {
         applied,
-        title,
-        kept: found.kept,
-        rest: found.rest,
-        for_good: found.for_good,
+        found: serde_json::from_value(Value::Object(prepared.also))?,
     })
 }
 
@@ -138,6 +150,7 @@ fn may_be_taken_back(params: &UndoParams, found: &Found) -> AppResult<()> {
 fn prepare(
     app: &App,
     caller: &Caller,
+    base: Picture,
     params: &UndoParams,
     ops_hash: &str,
 ) -> AppResult<(Prepared, Found)> {
@@ -149,7 +162,6 @@ fn prepare(
     }
     let detail = step::detail(store, params.step)?
         .ok_or_else(|| AppError::invalid("What it changed is not kept any more"))?;
-    let base = picture::now(app)?;
     let settings = Arc::new(settings::get(app)?);
     let moment = moment(caller, How::Typed, &settings);
 
@@ -188,22 +200,23 @@ fn prepare(
     // and look again: a closet that stays keeps what is in it from going
     // elsewhere.
     let mut draft;
+    let mut texts;
     loop {
         draft = Draft::of(&base);
-        found.for_good.clear();
+        texts = TextsBack::of(&base, &open);
         for (of, before) in &open {
-            let body = before
-                .clone()
-                .map(|body| without_lost_secrets(app, &base, of, body, &mut found.for_good))
-                .transpose()?;
-            draft.put(of, body.map(|body| {
+            let row = before.clone().map(|mut body| {
+                if let Some(rec) = body.rec_mut() {
+                    rec.secrets = texts.named.remove(of).unwrap_or_default();
+                }
                 let rev = base.records.row(of).map_or(0, |row| row.rev);
-                Arc::new(nocturne_cabling::model::Row {
+                Arc::new(Row {
                     of: of.clone(),
                     rev,
                     body,
                 })
-            }));
+            });
+            draft.put(of, row);
         }
         let mut stay: BTreeMap<Ref, KeptRow> = BTreeMap::new();
         for (of, before) in &open {
@@ -239,6 +252,7 @@ fn prepare(
     }
 
     let mut prepared = Prepared::of(base, draft, caller.who.clone(), moment.at);
+    prepared.secrets = texts.moves;
     prepared.sites.writes = sites_back(&prepared, &detail);
     keep_sites_true(&mut prepared);
     // It is taken back as a whole once nothing of it is left.
@@ -272,8 +286,8 @@ fn prepare(
     }
     found.rest = open.into_iter().map(|(of, _)| of).collect();
     found.kept = kept.into_values().collect();
-    found.for_good.sort();
-    found.for_good.dedup();
+    found.for_good = texts.lost;
+    found.title.clone_from(&prepared.title);
     Ok((prepared, found))
 }
 
@@ -364,46 +378,92 @@ fn hangs_on_it(draft: &Draft, of: &Ref) -> Option<String> {
     })
 }
 
-/// A record as it was, without the passwords that are gone. A text that was
-/// replaced or taken away is in no history, so nobody can put it back.
-fn without_lost_secrets(
-    app: &App,
-    base: &picture::Picture,
-    of: &Ref,
-    mut body: Body,
-    for_good: &mut Vec<String>,
-) -> AppResult<Body> {
-    let own = base
-        .records
-        .row(of)
-        .and_then(|row| row.body.rec())
-        .map(|rec| rec.secrets.clone())
-        .unwrap_or_default();
-    let Some(rec) = body.rec_mut() else {
-        return Ok(body);
-    };
-    let name = if rec.name.is_empty() {
-        base.view().name(of)
-    } else {
-        rec.name.clone()
-    };
-    let mut secrets = Vec::new();
-    for secret in std::mem::take(&mut rec.secrets) {
-        let now = own.iter().find(|own| same_name(&own.name, &secret.name));
-        if now == Some(&secret) {
-            secrets.push(secret);
-            continue;
+/// The codes and passwords of what is put back.
+///
+/// The history knows that there was one and never what it said. So a text
+/// comes back only from where it still is: at the record itself, or at the
+/// one a merge had given it to. A text that was replaced or taken away is in
+/// no history, and nobody can put it back.
+#[derive(Default)]
+struct TextsBack {
+    /// What each record names afterwards.
+    named: HashMap<Ref, Vec<Secret>>,
+    moves: Vec<SecretMove>,
+    lost: Vec<String>,
+}
+
+impl TextsBack {
+    fn of(base: &Picture, open: &[(Ref, Option<Body>)]) -> TextsBack {
+        let mut back = TextsBack::default();
+        let now = |of: &Ref| {
+            let rec = base.records.row(of).and_then(|row| row.body.rec());
+            rec.map(|rec| rec.secrets.as_slice()).unwrap_or_default()
+        };
+        let then = |before: &Option<Body>| -> Vec<Secret> {
+            let rec = before.as_ref().and_then(Body::rec);
+            rec.map(|rec| rec.secrets.clone()).unwrap_or_default()
+        };
+        let mut left: Vec<(&Ref, Secret)> = Vec::new();
+        for (of, before) in open {
+            let named = back.named.entry(of.clone()).or_default();
+            for secret in then(before) {
+                if now(of).contains(&secret) {
+                    named.push(secret);
+                } else {
+                    left.push((of, secret));
+                }
+            }
         }
-        for_good.push(format!("“{}” of {name}", secret.name));
-        // What stands in the vault by that name is the later text.
-        if let Some(now) = now
-            && crate::secret::is_there(app, of, &now.name)?
-        {
-            secrets.push(now.clone());
+        for (of, secret) in left {
+            let elsewhere = open.iter().find_map(|(other, before)| {
+                let there = now(other)
+                    .iter()
+                    .find(|there| there.is_the_text_of(&secret))
+                    .filter(|there| other != of && !then(before).contains(there))?;
+                Some((other, there))
+            });
+            let Some((other, there)) = elsewhere else {
+                let name = base.view().canonical(of).map_or_else(
+                    || {
+                        let rec = open
+                            .iter()
+                            .find(|(open, _)| open == of)
+                            .and_then(|(_, before)| before.as_ref()?.rec());
+                        rec.map(|rec| rec.name.clone()).unwrap_or_default()
+                    },
+                    |of| base.view().name(&of),
+                );
+                back.lost.push(format!("“{}” of {name}", secret.name));
+                continue;
+            };
+            back.moves.push(SecretMove {
+                from: other.clone(),
+                from_name: there.name.clone(),
+                to: of.clone(),
+                to_name: secret.name.clone(),
+            });
+            back.named.entry(of.clone()).or_default().push(secret);
         }
+        // What was written there since stays, unless it is what just went
+        // back to where it had come from.
+        for (of, before) in open {
+            let named = back.named.entry(of.clone()).or_default();
+            for secret in then(before) {
+                let later = now(of)
+                    .iter()
+                    .find(|now| same_name(&now.name, &secret.name))
+                    .filter(|_| named.iter().all(|one| !same_name(&one.name, &secret.name)))
+                    .filter(|now| {
+                        !back
+                            .moves
+                            .iter()
+                            .any(|step| step.from == *of && step.from_name == now.name)
+                    });
+                named.extend(later.cloned());
+            }
+        }
+        back
     }
-    rec.secrets = secrets;
-    Ok(body)
 }
 
 /// What the step wrote into the inventory, where it still reads like that.

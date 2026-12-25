@@ -47,15 +47,15 @@ pub fn of(step: i64, ops_hash: &str, changes: &[Change]) -> String {
     format!("{step}.{ops_hash}.{}", of_rows(changes))
 }
 
+fn parts(hash: &str) -> Option<[&str; 3]> {
+    hash.split('.').collect::<Vec<_>>().try_into().ok()
+}
+
 /// `conflict` where the rows are not those that were shown.
 pub fn is_what_was_shown(app: &App, shown: &str, prepared: &Prepared) -> AppResult<()> {
-    let parts: Vec<&str> = shown.split('.').collect();
-    let (&[step, ops, rows], [_, own_ops, own_rows]) = (
-        parts.as_slice(),
-        prepared.answer.hash.split('.').collect::<Vec<_>>()[..]
-            .try_into()
-            .unwrap_or([""; 3]),
-    ) else {
+    let (Some([step, ops, rows]), Some([_, own_ops, own_rows])) =
+        (parts(shown), parts(&prepared.answer.hash))
+    else {
         return Err(AppError::invalid("`hash` is not one of a preview"));
     };
     if ops != own_ops {

@@ -40,9 +40,9 @@ pub use undo::{UndoParams, Undone};
 pub(crate) use prepare::{Inner, Prepared, inner, places_put_into};
 
 use crate::out::{self, Assistant, Caller, Mark, Reach, Takes};
-use crate::picture::{self, Pictures};
+use crate::picture::{self, Picture, Pictures};
 use crate::secret::Texts;
-use step::{Detail, Head, SiteWrite, StepRow};
+use step::{Answer, Detail, Head, SiteWrite, StepRow};
 use write::{Refused, Sheet};
 
 /// Everything the door keeps while the application runs.
@@ -124,6 +124,38 @@ pub fn init(builder: &mut AppBuilder) {
     follow::init(builder);
 }
 
+/// Something that can be made into a step: of these records, and again of
+/// others when somebody was quicker.
+pub(crate) trait Make: Send + Sync {
+    /// What the caller sent, as one word. A repeat of the same `once` with
+    /// another one is no repeat.
+    fn ops_hash(&self) -> &str;
+
+    /// Work it out. An error means that nothing is written.
+    fn make(&self, base: Picture) -> impl Future<Output = AppResult<Prepared>> + Send;
+}
+
+/// A list of operations.
+struct List<'a> {
+    app: &'a App,
+    caller: &'a Caller,
+    request: Arc<Request>,
+    ops_hash: String,
+}
+
+impl Make for List<'_> {
+    fn ops_hash(&self) -> &str {
+        &self.ops_hash
+    }
+
+    async fn make(&self, base: Picture) -> AppResult<Prepared> {
+        let prepared =
+            prepare::list(self.app, self.caller, base, &self.request, &self.ops_hash).await?;
+        may_be_written(self.app, &self.request, &prepared)?;
+        Ok(prepared)
+    }
+}
+
 /// Check a list of operations, and unless it is only to be shown, write it as
 /// one step.
 pub async fn apply(app: &App, caller: &Caller, request: Request) -> AppResult<Applied> {
@@ -134,15 +166,15 @@ pub async fn apply(app: &App, caller: &Caller, request: Request) -> AppResult<Ap
         let prepared = prepare::list(app, caller, base, &request, &ops_hash).await?;
         return Ok(prepared.shown());
     }
-    let once = request.once.as_deref();
-    through(app, once, &ops_hash, async || {
-        let base = picture::now(app)?;
-        let prepared = prepare::list(app, caller, base, &request, &ops_hash).await?;
-        may_be_written(app, &request, &prepared)?;
-        Ok(prepared)
-    })
-    .await
-    .map(|(applied, _)| applied)
+    let once = request.once.clone();
+    let list = List {
+        app,
+        caller,
+        request,
+        ops_hash,
+    };
+    let (applied, _) = through(app, once.as_deref(), &list).await?;
+    Ok(applied)
 }
 
 /// So often a step is made again outside the lock because somebody was
@@ -154,27 +186,28 @@ const AGAIN: usize = 3;
 /// Making it is the long part, and is done while others may write. If they
 /// did, what was made is thrown away: it was made for records that are not
 /// those any more.
-pub(crate) async fn through(
+pub(crate) async fn through<M: Make>(
     app: &App,
     once: Option<&str>,
-    ops_hash: &str,
-    prepare: impl AsyncFn() -> AppResult<Prepared>,
+    step: &M,
 ) -> AppResult<(Applied, Prepared)> {
     let answered = |app: &App| match once {
-        Some(once) => step::answered(app.store(), once, ops_hash),
+        Some(once) => step::answered(app.store(), once, step.ops_hash()),
         None => Ok(None),
     };
     let door = app.state::<Door>();
     let mut tries = 0;
     loop {
         if let Some(before) = answered(app)? {
-            return Ok((before, Prepared::nothing(picture::now(app)?)));
+            let base = picture::now(app)?;
+            return Ok((before.applied, Prepared::answered(base, before.also)));
         }
-        let mut prepared = prepare().await?;
+        let mut prepared = step.make(picture::now(app)?).await?;
         let writing = door.writing.lock().await;
         // Whoever sent the same a moment ago may have been let in first.
         if let Some(before) = answered(app)? {
-            return Ok((before, prepared));
+            prepared.also = before.also;
+            return Ok((before.applied, prepared));
         }
         if picture::now(app)?.records.step != prepared.base.records.step {
             tries += 1;
@@ -182,9 +215,9 @@ pub(crate) async fn through(
                 drop(writing);
                 continue;
             }
-            prepared = prepare().await?;
+            prepared = step.make(picture::now(app)?).await?;
         }
-        let applied = commit(app, &mut prepared, once, ops_hash).await?;
+        let applied = commit(app, &mut prepared, once, step.ops_hash()).await?;
         drop(writing);
         return Ok((applied, prepared));
     }
@@ -290,8 +323,14 @@ async fn commit(
     let step = prepared.base.records.step + 1;
     applied.step = Some(step);
     sign(prepared, step);
+    let new = std::mem::take(&mut prepared.texts);
+    let texts = Texts::of(app, new, &prepared.secrets, &prepared.changes)?;
     let (before, after) = (prepared.base.view(), prepared.draft.view());
-    let (detail, head) = kept(prepared, once.map(|_| &applied));
+    let answer = once.map(|_| Answer {
+        applied: applied.clone(),
+        also: prepared.also.clone(),
+    });
+    let (detail, head) = kept(prepared, answer);
     let about = step::about(&prepared.about, &prepared.changes, before, after);
     let how = serde_json::to_value(prepared.how)?;
     let given = prepared.draft.changes_given();
@@ -316,12 +355,6 @@ async fn commit(
         about: &about,
         forgetting: prepared.forgetting.as_ref(),
     };
-    let texts = Texts::of(
-        app,
-        std::mem::take(&mut prepared.texts),
-        &prepared.secrets,
-        &prepared.changes,
-    )?;
     with_the_others(app, &prepared.sites.writes, &texts, &sheet).await?;
 
     let mut records = prepared.draft.finished(step, &prepared.changes);
@@ -356,7 +389,7 @@ fn sign(prepared: &mut Prepared, step: i64) {
 }
 
 /// What is kept of a step: the part that can be taken back, and the line.
-fn kept(prepared: &Prepared, answer: Option<&Applied>) -> (Detail, Head) {
+fn kept(prepared: &Prepared, answer: Option<Answer>) -> (Detail, Head) {
     let (before, after) = (prepared.base.view(), prepared.draft.view());
     let names = step::names(&prepared.about, &prepared.changes, before, after);
     let of = prepared.changes.iter().map(|change| &change.of);
@@ -384,7 +417,7 @@ fn kept(prepared: &Prepared, answer: Option<&Applied>) -> (Detail, Head) {
         sites: prepared.sites.writes.clone(),
         whys: prepared.whys.clone(),
         sent: prepared.sent,
-        answer: answer.cloned(),
+        answer,
     };
     (detail, head)
 }

@@ -234,6 +234,12 @@ impl Serialize for Ref {
     }
 }
 
+impl Serialize for RefKind {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.word())
+    }
+}
+
 impl<'de> Deserialize<'de> for Ref {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Ref, D::Error> {
         let text = std::borrow::Cow::<str>::deserialize(deserializer)?;

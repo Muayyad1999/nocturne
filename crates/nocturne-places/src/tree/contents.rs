@@ -6,7 +6,7 @@ use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::{Names, Ref, RefKind, fold, in_order as as_people_sort};
 use nocturne_cabling::model::{
-    At, Basis, Beside, Face, Frame, From as CountedFrom, GearKind, GearState, Half, OtherOwner,
+    At, Basis, Beside, CountedFrom, Face, Frame, GearKind, GearState, Half, OtherOwner,
 };
 use nocturne_cabling::op::Said;
 use serde::{Deserialize, Serialize};
