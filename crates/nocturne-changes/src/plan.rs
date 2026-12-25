@@ -18,6 +18,7 @@ use nocturne_drivers::hier::{self, ApplyReport, ConfigTree, Syntax};
 use nocturne_drivers::model::{Interface, Kind, Neighbor};
 use nocturne_drivers::policy::CommandClass;
 use nocturne_drivers::profile::Platform;
+use nocturne_drivers::session::DriverError;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -522,7 +523,23 @@ pub async fn plan_on(
             ),
         );
     }
-    let guard = guard_plan(&guard_spec, options, &settings, risk.level, left.is_some());
+    let wanted = guard_plan(&guard_spec, options, &settings, risk.level, left.is_some());
+    let saved = match &wanted {
+        Some(_) => read_saved(cli, &platform).await,
+        None => None,
+    };
+    // A switch that reloads the device is a way back only to what is saved.
+    // With nothing saved it takes everything away, which is worse than a
+    // change that went wrong, so none is armed there: not by the risk, and
+    // not because somebody asked for one.
+    let nothing_saved = matches!(saved, Some(Saved::Nothing));
+    let guard = wanted.clone().filter(|_| !nothing_saved);
+    if nothing_saved {
+        risk::without_a_switch(
+            &mut risk,
+            "nothing is saved on this device for a dead-man switch to go back to",
+        );
+    }
     if let Some(left) = &left {
         let (earlier, switch) = (&left.armed.title, &left.armed.guard);
         let state = if left.needed {
@@ -534,7 +551,12 @@ pub async fn plan_on(
         };
         let what_now = match &guard {
             None => format!(
-                "This change arms none of its own (`guard_minutes` is 0), so nothing in it cancels that one: cancel it by hand first ({}), or it goes off during this change or after it.",
+                "This change arms none of its own ({}), so nothing in it cancels that one: cancel it by hand first ({}), or it goes off during this change or after it.",
+                if nothing_saved {
+                    "nothing is saved on the device"
+                } else {
+                    "`guard_minutes` is 0"
+                },
                 apply::cancelling(switch)
             ),
             Some(_) => {
@@ -559,10 +581,15 @@ pub async fn plan_on(
             apply::clause(&switch.effect),
         ));
     }
-    if let Some(guard) = &guard
-        && let Some(warning) = unsaved(cli, &platform, guard, &running, &hide).await
-    {
-        warnings.push(warning);
+    if let (Some(saved), Some(switch)) = (&saved, &wanted) {
+        warnings.extend(comes_back_with(
+            saved,
+            &device.name,
+            switch,
+            &running,
+            syntax,
+            &hide,
+        ));
     }
     if guard.is_none()
         && protected_hits
@@ -570,6 +597,10 @@ pub async fn plan_on(
             .any(|hit| protect::is_management_or_access(&hit.kind))
     {
         warnings.push(match guard_spec {
+            Some(_) if nothing_saved => format!(
+                "This change touches the way Nocturne reaches `{}`: if it cuts the session, the device will not undo it by itself.",
+                device.name
+            ),
             Some(_) => "This change touches the management path and no dead-man switch will be armed; set `guard_minutes` so the device undoes the change by itself if it cuts the session.".into(),
             None => format!(
                 "`{}` has no dead-man switch, and this change touches the way Nocturne reaches `{}`: if it cuts the session, the device will not undo it by itself.",
@@ -607,30 +638,75 @@ pub async fn plan_on(
     Ok(plan)
 }
 
+/// What is saved on a device whose dead-man switch would go back to it.
+enum Saved {
+    /// The saved configuration, as it was read.
+    Text(String),
+    /// Nothing was ever saved, or it was erased.
+    Nothing,
+    /// It could not be read, so whether there is any is not known.
+    Unread(DriverError),
+}
+
+/// Read what a device would come back with. `None` for a platform that has no
+/// saved configuration beside the running one: its switch goes back to
+/// something else.
+async fn read_saved(cli: &mut Cli, platform: &Platform) -> Option<Saved> {
+    let config = &platform.profile.config;
+    config.startup.as_ref()?;
+    Some(match cli.session().fetch_config(true).await {
+        Ok(text)
+            if platform.nothing_saved(&text)
+                || ConfigTree::parse(&text, config.syntax).roots.is_empty() =>
+        {
+            Saved::Nothing
+        }
+        Ok(text) => Saved::Text(text),
+        Err(DriverError::Rejected { error, .. }) if platform.nothing_saved(&error) => {
+            Saved::Nothing
+        }
+        Err(err) => Saved::Unread(err),
+    })
+}
+
 /// What the dead-man switch would take away besides the change, or bring back:
 /// the device comes back with its *saved* configuration, and somebody may have
 /// changed the running one since it was saved. A person is told while there is
 /// still time to save it.
-async fn unsaved(
-    cli: &mut Cli,
-    platform: &Platform,
-    guard: &GuardPlan,
+fn comes_back_with(
+    saved: &Saved,
+    device: &str,
+    switch: &GuardPlan,
     running: &str,
+    syntax: Syntax,
     hide: &Hider,
 ) -> Option<String> {
-    platform.profile.config.startup.as_ref()?;
-    let device = cli.device.name.clone();
-    let saved = match cli.session().fetch_config(true).await {
-        Ok(saved) => saved,
-        Err(err) => {
+    let saved = match saved {
+        Saved::Text(text) => text,
+        Saved::Nothing => {
             return Some(format!(
-                "Nocturne could not read the saved configuration of `{device}` ({err}). If its {} fires, the device comes back with whatever is saved, which may be nothing: save its configuration before this change if it never was.",
-                guard.name
+                "Nothing is saved on `{device}`: its {} would bring it back empty, so this change arms none. Save the running configuration and plan again to have a dead-man switch.",
+                switch.name
+            ));
+        }
+        Saved::Unread(err) => {
+            return Some(format!(
+                "Nocturne could not read what `{device}` has saved ({err}). If the dead-man switch fires, the device comes back with that, and empty if nothing was ever saved: make sure that its configuration is saved before this change."
             ));
         }
     };
-    hide.learn(&saved);
-    let mut differ = compare::differences_of(&saved, running, platform.profile.config.syntax);
+    hide.learn(saved);
+    // A device starts every configuration it writes with the same statement
+    // (its software's version, on the IOS family). One that somebody typed or
+    // copied there, or that another release wrote, also differs from the
+    // running one in lines that nobody changed.
+    let written_by = |text: &str| {
+        ConfigTree::parse(text, syntax)
+            .roots
+            .first()
+            .map(|node| node.text.trim().to_string())
+    };
+    let mut differ = compare::differences_of(saved, running, syntax);
     // The IOS family prints a certificate by its bytes in the running
     // configuration and by the name of its file in the saved one.
     for lines in [&mut differ.missing, &mut differ.unexpected] {
@@ -638,6 +714,11 @@ async fn unsaved(
     }
     if differ.is_empty() {
         return None;
+    }
+    if written_by(saved) != written_by(running) {
+        return Some(format!(
+            "Nocturne cannot tell whether everything `{device}` runs is saved: the software it runs now did not write its saved configuration. If the dead-man switch fires, the device comes back with the saved one. Save the running one before this change to be sure that nothing is lost."
+        ));
     }
     let mut parts: Vec<String> = Vec::new();
     if !differ.unexpected.is_empty() {
@@ -647,8 +728,7 @@ async fn unsaved(
         parts.push(format!("with {}", named(&differ.missing, hide)));
     }
     Some(format!(
-        "What `{device}` runs is not what it has saved. If its {} fires it comes back with its saved configuration: {}. Save the running one before this change if it is to stay.",
-        guard.name,
+        "What `{device}` runs is not what it has saved. If the dead-man switch fires, it comes back with its saved configuration: {}. Save the running one before this change if it is to stay.",
         parts.join(", and ")
     ))
 }

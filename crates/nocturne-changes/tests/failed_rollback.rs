@@ -162,8 +162,19 @@ impl Routers {
     }
 }
 
-/// Simulated routers, as lab devices driven with the `cisco_ios` device type.
+/// Simulated routers, as lab devices driven with the `cisco_ios` device type,
+/// their configuration saved as on any router in service: one with nothing
+/// saved gets no reload timer.
 async fn routers(names: &[&str]) -> Routers {
+    let routers = routers_out_of_the_box(names).await;
+    for name in names {
+        routers.exec(name, "write memory");
+    }
+    routers
+}
+
+/// The same with nothing ever saved on them.
+async fn routers_out_of_the_box(names: &[&str]) -> Routers {
     let mut builder = testing::builder();
     nocturne_changes::init(&mut builder);
     let lab = testing::lab(builder, &[]).await;
@@ -1137,6 +1148,93 @@ async fn a_rollback_a_lab_router_cannot_finish_leaves_its_reload_timer_armed_to_
         canonical(&r.running("R1")),
         canonical(&before),
         "the reload put the router back"
+    );
+}
+
+/// A reload is a way back only to what is saved. A router that was never saved
+/// would come back empty, which is worse than any change that went wrong: no
+/// timer is armed on it, not for the risk and not because one was asked for.
+/// The plan says so, and how to have one.
+#[tokio::test]
+async fn a_router_with_nothing_saved_gets_no_reload_timer_because_it_would_come_back_empty() {
+    let r = routers_out_of_the_box(&["R1"]).await;
+    let app = r.app();
+    assert_eq!(
+        r.exec("R1", "show startup-config").trim(),
+        "startup-config is not present"
+    );
+    let warnings = |change: &Value| {
+        plan(change)["warnings"]
+            .as_array()
+            .expect("the plan's warnings")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let why = "Nothing is saved on `R1`: its reload timer would bring it back empty, so this change arms none. Save the running configuration and plan again to have a dead-man switch.";
+
+    // Asked for, on a change with hardly any risk.
+    let asked = planned(
+        app,
+        &r.id("R1"),
+        desk_change(),
+        json!({"guard_minutes": 10}),
+    )
+    .await;
+    assert!(plan(&asked)["guard"].is_null(), "{}", plan(&asked));
+    assert!(warnings(&asked).contains(why), "{}", warnings(&asked));
+
+    // By the risk, on a change to the way in — one whose rollback cannot
+    // finish, which is when an armed timer is left to fire.
+    let vty = lines(&texts(&["line vty 5 15", " exec-timeout 30 0"]));
+    let pings = json!({"verify": {"pings": ["192.0.2.250"]}});
+    let change = planned(app, &r.id("R1"), vty.clone(), pings.clone()).await;
+    assert!(plan(&change)["guard"].is_null(), "{}", plan(&change));
+    let said = warnings(&change);
+    assert!(said.contains(why), "{said}");
+    assert!(
+        said.contains("if it cuts the session, the device will not undo it by itself"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("guard_minutes"),
+        "no setting arms one here: {said}"
+    );
+    let reasons = plan(&change)["risk"]["reasons"].to_string();
+    assert!(
+        reasons.contains("nothing is saved on this device for a dead-man switch to go back to, so a change that cuts the session cannot undo itself"),
+        "{reasons}"
+    );
+
+    let applied = apply(app, &change).await;
+    assert_eq!(
+        target_state(&applied),
+        "rollback_failed",
+        "{}",
+        story(&applied)
+    );
+    let scheduled = r.exec("R1", "show reload");
+    assert!(
+        !scheduled.contains("Reload scheduled"),
+        "nothing is going to take the router's configuration away: {scheduled}"
+    );
+    let left = r.running("R1");
+    {
+        let mut sim = r.sim.lock();
+        sim.advance(30 * 60 * 1_000_000);
+        sim.settle(30_000_000);
+    }
+    assert_eq!(canonical(&r.running("R1")), canonical(&left));
+
+    // Saved, it has something to come back with.
+    r.exec("R1", "write memory");
+    let again = planned(app, &r.id("R1"), vty, pings).await;
+    assert_eq!(plan(&again)["guard"]["name"], "reload timer");
+    assert!(
+        !warnings(&again).contains("saved"),
+        "what it runs is what it has saved: {}",
+        warnings(&again)
     );
 }
 

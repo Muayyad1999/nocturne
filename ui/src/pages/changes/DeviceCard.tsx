@@ -285,7 +285,8 @@ export function DeviceCard({
                     <TriangleAlert size={14} aria-hidden /> None will be armed for this change: if
                     it cuts Nocturne off, {name} keeps the new configuration until somebody reaches
                     it another way. Nocturne arms one when the risk is high or when the change asks
-                    for it — and when a device type has none at all, the plan says so above.
+                    for it — and when a device type has none at all, or the device has nothing saved
+                    to come back with, the plan says so above.
                   </p>
                 )}
               </div>

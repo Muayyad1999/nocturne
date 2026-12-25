@@ -273,16 +273,30 @@ For each target, over one CLI session:
    refuse for a QoS reason are refused here too (`invalid`, with the line and
    the way past it) — see [Quality of service](#quality-of-service).
 6. Risk and protected resources — rules below.
-7. The dead-man switch, if one is to be armed (Applying, step 4). Two things
-   are said about it while there is still time to act on them. What it
-   brings back is the *saved* configuration, so the plan reads that too and
-   names the lines in which the running one differs: somebody's unsaved work
-   would go with this change. And a switch an earlier change left armed on
-   this device goes off whatever this one does: the plan names that change
-   and the time, and arms a switch of its own whatever its risk. Armed, that
-   takes the place of the one that is running (`reload in` again), and it is
-   cancelled once this change has passed its checks. With `guard_minutes: 0`
-   the plan arms none, and says that the other has to be cancelled by hand.
+7. The dead-man switch, if one is to be armed (Applying, step 4). Where it
+   reloads the device, what it brings back is the *saved* configuration, so
+   the plan reads that too, while there is still time to act on it:
+   * nothing is saved (the device type's `config.no_startup`, or a saved
+     configuration without a statement in it): the reload would bring the
+     device back empty, which is worse than any change that went wrong. No
+     switch is armed, not for the risk and not because `guard_minutes` asked
+     for one; the plan says so and how to have one (save, plan again), and a
+     change of high risk or more is a level riskier for it;
+   * the saved one differs from the running one: the plan names the lines,
+     because somebody's unsaved work would go with this change;
+   * it does not begin with the statement the running one begins with (the
+     software's version, which the device writes first): it was typed, copied
+     there or written by another release, and differs in lines nobody changed.
+     The plan says that it cannot tell whether anything is unsaved;
+   * it could not be read: the switch stays, and the plan says that the
+     device may come back empty.
+
+   And a switch an earlier change left armed on this device goes off whatever
+   this one does: the plan names that change and the time, and arms a switch
+   of its own whatever its risk. Armed, that takes the place of the one that
+   is running (`reload in` again), and it is cancelled once this change has
+   passed its checks. Where the plan arms none (`guard_minutes: 0`, or
+   nothing saved), it says that the other has to be cancelled by hand.
    Where the device still holds something of the earlier change (it is not
    what it was before it), its switch is the way back: the risk is then high
    at least, with that as the first reason, because this change takes that
@@ -345,15 +359,16 @@ Per device (in `options.parallel` lanes, in target order):
    interfaces / routes as requested) — best effort: a kind the platform
    cannot collect disables that check with a note, it does not fail the change.
 3. Store the pre-change running-config (`before_version_id`), pin it.
-4. **Guard**: when the profile has a `config.guard` and
-   (`options.guard_minutes` is set, or risk ≥ high), arm it (default 10
-   minutes) — e.g. `reload in 10` on IOS: if the change cuts the session, the
-   device reloads into its saved configuration by itself. Never save while a
-   guard is armed. A guard whose device type gives no command to arm it, or
-   none to cancel it (it would fire after every change, and be saved over),
-   fails the device before anything is sent. If the platform has no guard
-   and the plan has a management-path hit, say so as a warning at planning
-   time. When it was
+4. **Guard**: when the profile has a `config.guard`, the device has
+   something saved for it to go back to (Planning, step 7), and
+   `options.guard_minutes` is set or the risk is high at least, arm it
+   (default 10 minutes) — e.g. `reload in 10` on IOS: if the change cuts the
+   session, the device reloads into its saved configuration by itself. Never
+   save while a guard is armed. A guard whose device type gives no command to
+   arm it, or none to cancel it (it would fire after every change, and be
+   saved over), fails the device before anything is sent. If no guard will be
+   armed and the plan has a management-path hit, say so as a warning at
+   planning time. When it was
    armed, by Nocturne's clock, and what the device answered (on IOS `Reload
    scheduled for …`, by its own clock; its questions and the answers typed
    to them left out) are kept for step 8, and the answer is quoted in the
@@ -1107,7 +1122,13 @@ in the meantime is an ordinary one, whose timer goes with the next change; the
 assistant, which may change any other lab device, may not change one that is
 waiting for its reload; a guard whose time has passed is not one that is
 armed; a plan that arms a guard names the unsaved lines a reload would take
-away, no secret among them, and one that arms none does not. An apply
+away, no secret among them, and one that arms none does not; a certificate
+printed two ways is no such line, and a saved configuration the device did not
+write is not compared line by line; a device that will not show what it has
+saved keeps its guard, and is said to; a lab router with nothing saved gets
+none, whatever its risk and whatever was asked for, and one once it is saved
+(`tests/failed_rollback.rs`, and through the screen in
+`ui/tests/changes.spec.ts`). An apply
 interrupted by a restart says when the guard it had armed fires
 (`tests/orchestration.rs`). On a device type that commits, lines whose order
 IOS would refuse are planned (`tests/planning.rs`).

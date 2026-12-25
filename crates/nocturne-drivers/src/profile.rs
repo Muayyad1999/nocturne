@@ -258,6 +258,10 @@ pub struct ConfigSpec {
     /// Command that prints the running configuration.
     pub running: String,
     pub startup: Option<String>,
+    /// What `startup` answers when nothing was ever saved: known to be empty,
+    /// which is not a read that failed. A guard that goes back to the saved
+    /// configuration would leave such a device without any.
+    pub no_startup: Vec<String>,
     /// Lines to drop from a fetched configuration (timestamps, byte counts)
     /// so that two fetches of an unchanged device compare equal.
     pub ignore: Vec<String>,
@@ -280,6 +284,7 @@ impl Default for ConfigSpec {
             save: Vec::new(),
             running: String::new(),
             startup: None,
+            no_startup: Vec::new(),
             ignore: Vec::new(),
             errors: Vec::new(),
             answers: Vec::new(),
@@ -1010,6 +1015,7 @@ pub struct Platform {
     pub(crate) exec_answers: Vec<(Regex, String)>,
     pub(crate) config_answers: Vec<(Regex, String)>,
     pub(crate) config_ignore: Vec<Regex>,
+    pub(crate) no_startup: Vec<Regex>,
     pub(crate) unsolicited: Vec<Regex>,
     pub(crate) banner: Vec<Regex>,
     pub(crate) sysdescr: Vec<Regex>,
@@ -1088,6 +1094,13 @@ impl Platform {
             .map(str::trim)
     }
 
+    /// Whether what `config.startup` answered says that nothing is saved.
+    pub fn nothing_saved(&self, answer: &str) -> bool {
+        answer
+            .lines()
+            .any(|line| self.no_startup.iter().any(|pattern| pattern.is_match(line)))
+    }
+
     /// Drop volatile lines from a fetched configuration.
     pub fn clean_config(&self, text: &str) -> String {
         let mut cleaned = String::with_capacity(text.len());
@@ -1150,6 +1163,11 @@ impl Platform {
         let exec_errors = compile_list(&mut problems, "cli.errors", &cli.errors);
         let config_errors = compile_list(&mut problems, "config.errors", &profile.config.errors);
         let config_ignore = compile_list(&mut problems, "config.ignore", &profile.config.ignore);
+        let no_startup = compile_list(
+            &mut problems,
+            "config.no_startup",
+            &profile.config.no_startup,
+        );
         let unsolicited = compile_list(&mut problems, "cli.unsolicited", &cli.unsolicited);
         let banner = compile_list(&mut problems, "detect.banner", &profile.detect.banner);
         let sysdescr = compile_list(&mut problems, "detect.sysdescr", &profile.detect.sysdescr);
@@ -1287,6 +1305,7 @@ impl Platform {
             exec_answers,
             config_answers,
             config_ignore,
+            no_startup,
             unsolicited,
             banner,
             sysdescr,
@@ -2038,6 +2057,33 @@ config:
         assert_eq!(listed.len(), 1, "abstract bases are not selectable");
         assert_eq!(listed[0].collects, vec![Kind::Vlans, Kind::Facts]);
         assert!(listed[0].can_configure);
+    }
+
+    /// A dead-man switch that reloads the device is armed or not on this
+    /// answer: "nothing is saved" must not be read into a refusal, nor missed.
+    #[test]
+    fn an_ios_device_that_has_nothing_saved_is_told_from_one_that_does_not_show_it() {
+        let (registry, _) = Registry::builtin();
+        let ios = registry.get("cisco_ios").expect("the IOS device type");
+        for nothing in [
+            "startup-config is not present",
+            // The next two are what users of older releases report.
+            "%% Non-volatile configuration memory is not present",
+            "%% Non-volatile configuration memory invalid or not present",
+        ] {
+            assert!(ios.nothing_saved(nothing), "{nothing}");
+            assert!(ios.nothing_saved(&format!("\n{nothing}\n")), "{nothing}");
+        }
+        for other in [
+            "",
+            "% Authorization failed.",
+            "Command authorization failed.",
+            "% Invalid input detected at '^' marker.",
+            "%Error opening nvram:/startup-config (Device or resource busy)",
+            "Using 1234 out of 65536 bytes\n!\nversion 15.2\nhostname SW1\nend\n",
+        ] {
+            assert!(!ios.nothing_saved(other), "{other}");
+        }
     }
 
     #[test]

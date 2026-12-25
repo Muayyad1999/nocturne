@@ -76,6 +76,11 @@ config:
   save: [write memory]
   running: show running-config
   startup: show startup-config
+  # What it answers when nothing was ever saved (or it was erased). The second
+  # is the wording users of older releases report.
+  no_startup:
+    - '^startup-config is not present'
+    - '^%% ?Non-volatile configuration memory (?:is|has|invalid)\b'
   ignore:
     - '^Building configuration'
     - '^Current configuration\s*:'

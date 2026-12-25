@@ -852,6 +852,8 @@ export interface ConfigSpec {
   /** The command that prints the running configuration. */
   running: string;
   startup?: string | null;
+  /** Patterns for what `startup` answers when nothing was ever saved. */
+  no_startup: string[];
   ignore: string[];
   errors: string[];
   answers: { prompt: string; answer: string }[];

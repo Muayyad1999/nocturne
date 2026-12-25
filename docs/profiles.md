@@ -419,6 +419,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `commit`, `abort` | For platforms with a candidate configuration. |
 | `save` | Commands that persist the running configuration. Empty means nothing needs saving — say so in a comment, so the next reader knows it is not an oversight. |
 | `running`, `startup` | Commands that print each configuration. Leave `running` empty for a platform that has no such thing. |
+| `no_startup` | Patterns for what `startup` answers when nothing was ever saved. That is an answer, not a read that failed: a guard that reloads such a device would bring it back empty, so the change pipeline arms none on it. |
 | `ignore` | Patterns for lines to drop from a fetched configuration. **This is what makes two fetches of an unchanged device compare equal**: timestamps, byte counts, "Last configuration change at …", RouterOS's dated export header, log lines a console printed into the listing. |
 | `errors` | Patterns for a rejected configuration line, when they differ from `cli.errors`. |
 | `answers` | Questions asked while configuring. |

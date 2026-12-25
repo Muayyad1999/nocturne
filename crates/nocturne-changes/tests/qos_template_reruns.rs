@@ -138,7 +138,8 @@ impl Devices {
 }
 
 /// Simulated devices of the given catalogue models, driven with the device
-/// type the lab feature gives them (`cisco_ios`).
+/// type the lab feature gives them (`cisco_ios`), their configuration saved
+/// as on any device in service: one with nothing saved gets no reload timer.
 async fn lab_nodes(nodes: &[(&str, &str)]) -> Devices {
     let mut builder = testing::builder();
     nocturne_changes::init(&mut builder);
@@ -149,6 +150,10 @@ async fn lab_nodes(nodes: &[(&str, &str)]) -> Devices {
             .unwrap_or_else(|err| panic!("a {model}: {err}"));
     }
     sim.settle(30_000_000);
+    for (name, _) in nodes {
+        let node = sim.node_by_name(name).expect("the device");
+        sim.exec(node, "write memory").expect("it is saved");
+    }
     let sim = Arc::new(Mutex::new(sim));
     lab.app
         .state::<ConnectState>()

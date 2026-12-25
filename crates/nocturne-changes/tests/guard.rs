@@ -604,7 +604,7 @@ async fn a_plan_that_arms_a_switch_names_the_unsaved_lines_a_reload_would_take_a
         &said,
         &[
             "What `SW1` runs is not what it has saved",
-            "If its reload timer fires it comes back with its saved configuration: without `ntp server 192.0.2.99`",
+            "If the dead-man switch fires, it comes back with its saved configuration: without `ntp server 192.0.2.99`",
             "Save the running one before this change",
         ],
     );
@@ -658,5 +658,96 @@ async fn a_certificate_the_device_prints_two_ways_is_not_an_unsaved_change() {
     says(
         &warnings(&change),
         &["comes back with its saved configuration: without `ntp server 192.0.2.99`. Save"],
+    );
+}
+
+/// A saved configuration that somebody typed or copied to the device, or that
+/// another release wrote, differs from the running one in lines nobody
+/// changed (`no shutdown`, defaults one of them writes out). To name those as
+/// unsaved work would be a false alarm on every such device — every lab that
+/// starts from a written configuration is one — so the plan says that it
+/// cannot tell, and what to do. The device's own are compared line by line.
+#[tokio::test]
+async fn a_saved_configuration_the_device_did_not_write_is_not_called_unsaved_work() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let options = json!({"guard_minutes": 10});
+    load(&lab, "SW1", &format!("version 15.2\n{BASE_CONFIG}"));
+    for saved in [
+        // Written by hand.
+        format!("{BASE_CONFIG}interface GigabitEthernet0/3\n no shutdown\n"),
+        // Saved before the software was upgraded.
+        format!("version 12.2\n{BASE_CONFIG}ip subnet-zero\n"),
+    ] {
+        lab.fake("SW1").with(|state| {
+            state.outputs.insert("show startup-config".into(), saved);
+        });
+        let change = planned(app, &lab.id("SW1"), desk_change(), options.clone()).await;
+        assert!(plan(&change)["guard"].is_object(), "{}", plan(&change));
+        let said = warnings(&change);
+        says(
+            &said,
+            &[
+                "Nocturne cannot tell whether everything `SW1` runs is saved: the software it runs now did not write its saved configuration.",
+                "If the dead-man switch fires, the device comes back with the saved one.",
+                "Save the running one before this change",
+            ],
+        );
+        assert!(
+            !said.contains("runs is not what it has saved")
+                && !said.contains("no shutdown")
+                && !said.contains("ip subnet-zero"),
+            "nobody changed those: {said}"
+        );
+    }
+
+    lab.fake("SW1").with(|state| {
+        state.outputs.insert(
+            "show startup-config".into(),
+            format!("version 15.2\n{BASE_CONFIG}ntp server 192.0.2.99\n"),
+        );
+    });
+    let change = planned(app, &lab.id("SW1"), desk_change(), options).await;
+    says(
+        &warnings(&change),
+        &["comes back with its saved configuration: with `ntp server 192.0.2.99`. Save"],
+    );
+}
+
+/// "Nothing is saved" and "I may not see what is saved" are different
+/// answers. The first takes the switch away (a reload would bring the device
+/// back empty); the second leaves it, and is said.
+#[tokio::test]
+async fn what_a_device_has_saved_is_empty_only_when_it_says_so() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let options = json!({"guard_minutes": 10});
+    let answers = |text: &str| {
+        lab.fake("SW1").with(|state| {
+            state
+                .outputs
+                .insert("show startup-config".into(), text.to_string());
+        });
+    };
+
+    // A configuration without one statement in it is none.
+    answers("!\nend\n");
+    let change = planned(app, &lab.id("SW1"), desk_change(), options.clone()).await;
+    assert!(plan(&change)["guard"].is_null(), "{}", plan(&change));
+    says(
+        &warnings(&change),
+        &["Nothing is saved on `SW1`: its reload timer would bring it back empty"],
+    );
+
+    // Command authorization keeps the account from seeing it.
+    answers("% Authorization failed.\n");
+    let change = planned(app, &lab.id("SW1"), desk_change(), options).await;
+    assert!(plan(&change)["guard"].is_object(), "{}", plan(&change));
+    says(
+        &warnings(&change),
+        &[
+            "Nocturne could not read what `SW1` has saved (the device rejected `show startup-config`: % Authorization failed.)",
+            "and empty if nothing was ever saved: make sure that its configuration is saved before this change",
+        ],
     );
 }
