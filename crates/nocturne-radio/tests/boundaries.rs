@@ -395,11 +395,13 @@ fn pieces(text: &str) -> Vec<Piece<'_>> {
                 (open + inside + close.len()).min(rest.len()),
                 Some((open, open + inside)),
             )
-        } else if rest.starts_with('"') {
-            let end = 1 + end_of_quoted(&rest[1..], '"');
+        } else if let Some(quoted) = rest.strip_prefix('"') {
+            let end = 1 + end_of_quoted(quoted, '"');
             ((end + 1).min(rest.len()), Some((1, end)))
-        } else if rest.starts_with('\'') && is_a_character(rest) {
-            let end = 1 + end_of_quoted(&rest[1..], '\'');
+        } else if let Some(quoted) = rest.strip_prefix('\'')
+            && is_a_character(rest)
+        {
+            let end = 1 + end_of_quoted(quoted, '\'');
             ((end + 1).min(rest.len()), Some((1, end)))
         } else {
             at += rest.chars().next().map_or(1, char::len_utf8);

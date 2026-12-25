@@ -223,9 +223,9 @@ async fn a_row_holds_what_each_end_hears_by_its_own_account_or_the_others() {
 async fn a_channel_that_was_not_read_whole_is_not_filled_in() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;
-    let radio = with(master("wlan1", A), json!({"offset_mhz": null}));
+    let radios = [with(master("wlan1", A), json!({"offset_mhz": null}))];
     for _ in 0..3 {
-        net.read(&tower, &[radio.clone()], &[peer("wlan1", B, "house")])
+        net.read(&tower, &radios, &[peer("wlan1", B, "house")])
             .await;
     }
     let row = &net.links().await[0];

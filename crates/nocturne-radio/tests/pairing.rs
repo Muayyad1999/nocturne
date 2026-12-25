@@ -191,9 +191,9 @@ async fn a_station_whose_row_was_not_understood_still_counts() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;
     // One row of the peers came through, and the radio itself says two.
-    let radio = with(master("wlan1", A), json!({"peers": 2}));
+    let radios = [with(master("wlan1", A), json!({"peers": 2}))];
     for _ in 0..4 {
-        net.read(&tower, &[radio.clone()], &[peer("wlan1", B, "house")])
+        net.read(&tower, &radios, &[peer("wlan1", B, "house")])
             .await;
     }
     let page = net.list().await;
