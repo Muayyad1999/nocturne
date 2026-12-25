@@ -15,6 +15,8 @@ import { evaluation, link, manyLinks, RADIO_METHODS, RadioWorld } from './suppor
 
 // Every worker loads the app from the dev server, which compiles it on the way.
 test.describe.configure({ timeout: 120_000 });
+// Hours are read off the screen here, and they are the hours of the browser's place.
+test.use({ timezoneId: 'UTC' });
 const expect = playwrightExpect.configure({ timeout: 20_000 });
 
 let world: RadioWorld;

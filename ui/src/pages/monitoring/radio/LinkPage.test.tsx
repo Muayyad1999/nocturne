@@ -478,6 +478,14 @@ describe('what a person says about the link', () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
+  it('is not deleted under a change that is being applied, and the menu says why', async () => {
+    world.find('rl-tower').detail.link.state = 'executing';
+    await open();
+    await press('More');
+    expect(control('Not deleted while a change of it runs').getAttribute('aria-disabled')).toBe('true');
+    expect(controls('Delete the link…')).toEqual([]);
+  });
+
   it('is saved with an emptied rate as none, so that the old one does not stay', async () => {
     world.find('rl-tower').detail.link.policy = { committed_down_bps: 40_000_000, committed_up_bps: 10_000_000, exclude_mhz: [[5600, 5650]], evaluate: true };
     await open();

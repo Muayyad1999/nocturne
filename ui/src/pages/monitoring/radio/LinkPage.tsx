@@ -206,13 +206,9 @@ function LinkView({
                 aria-label="More for this link"
                 trigger={<IconButton size="sm" icon={Ellipsis} aria-label="More" loading={remove.isPending} />}
                 items={[
-                  {
-                    label: 'Delete the link…',
-                    icon: Trash,
-                    tone: 'danger',
-                    disabled: link.state === 'executing',
-                    onSelect: () => void onDelete(),
-                  },
+                  link.state === 'executing'
+                    ? { label: 'Not deleted while a change of it runs', disabled: true, onSelect: () => undefined }
+                    : { label: 'Delete the link…', icon: Trash, tone: 'danger', onSelect: () => void onDelete() },
                 ]}
               />
             )}
