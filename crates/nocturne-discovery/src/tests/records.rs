@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use nocturne_app::model::collections::DEVICES;
 use nocturne_app::{AppBuilder, AppConfig};
 use serde_json::json;
 
@@ -101,6 +102,38 @@ async fn deleting_a_running_scan_stops_it_first() {
             .code,
         "not_found"
     );
+    // Nor does the job, which ended after that, write its finds back.
+    assert_eq!(lab.app.store().count(db::HOSTS).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_scan_that_cannot_go_on_is_recorded_as_failed_with_the_reason() {
+    let (lab, probes) = support::lab(&[]).await;
+    probes.host("10.0.0.1", FakeHost::alive());
+    // One device's record cannot be read, so which of the finds are managed
+    // already could not be told.
+    lab.app
+        .store()
+        .put(DEVICES, "broken", &json!({"name": 5}))
+        .unwrap();
+    let mut events = support::Events::new(&lab.app);
+
+    let (scan_id, job) = support::scan(&lab.app, json!({"targets": "10.0.0.1", "ports": ""}))
+        .await
+        .unwrap();
+    assert_eq!(job.state, nocturne_app::jobs::JobState::Failed);
+    let scans = lab.app.rpc("discovery.scans", json!({})).await.unwrap();
+    assert_eq!(scans[0]["id"], scan_id.as_str());
+    assert_eq!(scans[0]["state"], "failed", "and not running for ever");
+    assert!(scans[0]["finished_at"].as_i64().unwrap() > 0);
+    let why = scans[0]["error"].as_str().unwrap();
+    assert!(why.contains("devices/broken"), "{why}");
+
+    let finished = events.of("discovery.finished");
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0]["scan_id"], scan_id.as_str());
+    assert_eq!(finished[0]["summary"]["state"], "failed");
+    assert_eq!(finished[0]["summary"]["error"], why);
 }
 
 #[tokio::test]
