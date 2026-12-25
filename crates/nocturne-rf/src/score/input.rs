@@ -3,11 +3,10 @@
 //! from it, and the change engine recomputes a proposal's figures from the
 //! proposal's own input.
 //!
-//! No list and no flag here has a default. An input that never mentions the
-//! radios beside this one, the links it could harm or a refusal is not one
-//! that says there are none, and recomputed as if it were it would agree with
-//! any figure that rests on leaving them out: an absent field is refused,
-//! and only an `Option` can say "not read".
+//! An input that never mentions the radios beside this one, the links it
+//! could harm or a refusal is not one that says there are none: recomputed as
+//! if it were, it would agree with any figure that rests on leaving them out.
+//! It is refused, as the crate's documentation says of every stored type.
 
 use serde::{Deserialize, Serialize};
 

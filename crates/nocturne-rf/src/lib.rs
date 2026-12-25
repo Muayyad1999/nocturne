@@ -18,6 +18,13 @@
 //! | [`mod@need`] | What a link needs in each direction, and what it achieves in its busy hours |
 //! | [`score`] | Every channel scored, the three kinds of candidate, the ranking, and whether a move is worth a person's look: [`evaluate`] |
 //! | [`mod@timers`] | The deadlines of a radio change, their floor and their limit, and what set each one |
+//!
+//! No list, flag or figure of a stored type has a default: a document without
+//! one is refused by its name, and only an `Option` can be left out, which
+//! says "not read". A survey that never mentions networks did not say that
+//! it decoded none. A document an earlier version stored without a field that
+//! was added since is refused in the same way: evaluate again, or show it as
+//! recorded by an earlier version.
 
 #![forbid(unsafe_code)]
 

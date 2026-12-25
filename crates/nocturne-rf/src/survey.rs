@@ -76,7 +76,6 @@ pub struct Coverage {
     /// named list), and it rules no channel in.
     pub known: bool,
     /// The control frequencies it walked, each a 20 MHz channel.
-    #[serde(default)]
     pub control_mhz: Vec<u32>,
 }
 
@@ -101,12 +100,9 @@ pub struct Survey {
     /// measured.
     pub outage_s: Option<u32>,
     pub covered: Coverage,
-    #[serde(default)]
     pub rows: Vec<SurveyRow>,
-    #[serde(default)]
     pub networks: Vec<SurveyNetwork>,
     /// Addresses left out because they are this link's own peer.
-    #[serde(default)]
     pub removed: Vec<String>,
     pub ok: bool,
     pub error: Option<String>,
@@ -114,11 +110,9 @@ pub struct Survey {
     pub unverified: bool,
     /// The radio's own noise floor on its working channel, read with the
     /// survey: the quiet level of a `networks` survey. `None`: not reported.
-    #[serde(default)]
     pub noise_floor_dbm: Option<i32>,
     /// The channel the radio was working on when that floor was read; its
     /// width says how many bins the floor is spread over.
-    #[serde(default)]
     pub working: Option<Channel>,
 }
 
@@ -150,7 +144,6 @@ pub struct SurveyNetwork {
     pub noise_floor_dbm: Option<i32>,
     /// One of the operator's own radios, matched by MAC against collected
     /// `radio` rows.
-    #[serde(default)]
     pub own: bool,
 }
 

@@ -159,7 +159,6 @@ pub struct ListRow {
     /// The control frequency the row names, in MHz.
     pub control_mhz: u32,
     /// The widths the device allows with this control frequency.
-    #[serde(default)]
     pub widths: Vec<u32>,
     /// `Some(true)` marked radar, `Some(false)` marked not radar, `None`: the
     /// device printed no mark.
@@ -167,7 +166,6 @@ pub struct ListRow {
     /// The power the device permits on this row, in dBm. `None`: no figure.
     pub max_power_dbm: Option<i32>,
     /// The device's own restriction words for the row.
-    #[serde(default)]
     pub restrictions: Vec<String>,
 }
 

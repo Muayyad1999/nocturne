@@ -112,7 +112,6 @@ pub struct TimerSettings {
 pub struct Leaving {
     pub channel: Channel,
     pub radar: Radar,
-    #[serde(default)]
     pub waits: Vec<Figure>,
 }
 
@@ -123,11 +122,9 @@ pub struct TimerInput {
     pub settings: TimerSettings,
     /// The follow figures of this link's last three retunes, way out and
     /// way home alike: the caller chooses the three, from its records.
-    #[serde(default)]
     pub follows: Vec<FollowFigure>,
     /// The times this link's far end took to answer after the peer
     /// registered.
-    #[serde(default)]
     pub management_returns: Vec<Figure>,
     /// How many entries the slave's scan list holds now. `None`: not read.
     /// A follow figure taken with the list at another known length is

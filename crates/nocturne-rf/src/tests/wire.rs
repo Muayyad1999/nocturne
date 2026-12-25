@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use super::{NOV_21, real_link_settings, spec_bin_constants};
 use crate::{
-    Bins, Channel, Coverage, End, Estimates, FollowFigure, Leaving, Measures, Peer, Radar, Survey,
-    SurveyNetwork, TimerInput, Timers, TooLong, timers,
+    Bins, Channel, Coverage, End, Estimates, Figure, FollowFigure, Leaving, Measures, Peer, Radar,
+    Survey, SurveyNetwork, TimerInput, Timers, TooLong, timers,
 };
 
 fn round_trip<T>(value: &T) -> Value
@@ -172,14 +172,13 @@ fn the_engines_types_travel_under_the_names_the_specification_gives_them() {
     assert_eq!(refused_json["because"][0]["kind"], json!("follow"));
 }
 
-#[test]
-fn the_scores_types_travel_under_the_names_the_specification_gives_them() {
+/// A master-only link seen by `scan`, with a channel the scan never reached:
+/// the answer that carries the most.
+fn with_a_finding_and_a_channel_never_surveyed() -> crate::EngineInput {
     use super::fixtures::{ch, clean_now, link, master_only, network, scan};
-    use crate::{Candidate, EngineInput, Outcome, Sample, evaluate};
+    use crate::{Candidate, Sample};
 
-    // A master-only link seen by `scan`, with a channel the scan never
-    // reached: the answer that carries the most.
-    let mut input: EngineInput = link(
+    let mut input = link(
         ch(5755, 40),
         vec![scan(
             "m",
@@ -208,6 +207,15 @@ fn the_scores_types_travel_under_the_names_the_specification_gives_them() {
     };
     input.achieved = vec![vec![sample; 2]];
     input.assumed = vec!["the busy hours".to_string()];
+    input
+}
+
+#[test]
+fn the_scores_types_travel_under_the_names_the_specification_gives_them() {
+    use super::fixtures::ch;
+    use crate::{Outcome, evaluate};
+
+    let input = with_a_finding_and_a_channel_never_surveyed();
     let input_json = round_trip(&input);
     let keys =
         |value: &Value| -> Vec<String> { value.as_object().unwrap().keys().cloned().collect() };
@@ -345,40 +353,83 @@ fn the_scores_types_travel_under_the_names_the_specification_gives_them() {
 }
 
 /// Every field of every object in `value`, as the pointer to its object and
-/// its name; not inside `skip`.
-fn fields(value: &Value, at: &str, skip: &[&str], found: &mut Vec<(String, String)>) {
+/// its name; not inside `maps`, whose keys are data and no fields.
+fn fields(value: &Value, at: &str, maps: &[&str], found: &mut Vec<(String, String)>) {
     match value {
         Value::Object(object) => {
             for (key, inner) in object {
                 found.push((at.to_string(), key.clone()));
-                if !skip.contains(&key.as_str()) {
-                    fields(inner, &format!("{at}/{key}"), skip, found);
+                if !maps.contains(&key.as_str()) {
+                    fields(inner, &format!("{at}/{key}"), maps, found);
                 }
             }
         }
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                fields(item, &format!("{at}/{i}"), skip, found);
+                fields(item, &format!("{at}/{i}"), maps, found);
             }
         }
         _ => {}
     }
 }
 
+/// Reads `value` with each of its fields left out in turn: what is left is
+/// refused by the field's name, or the field reads as `null`, which is "not
+/// read". Anything else would be an answer the document never gave. Returns
+/// how many fields were tried.
+fn tried_without_each_field<T>(value: &T) -> usize
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let whole = serde_json::to_value(value).unwrap();
+    let mut found = Vec::new();
+    // The rate table's subcarriers are a map by width.
+    fields(&whole, "", &["nsd"], &mut found);
+    for (at, key) in &found {
+        let mut cut = whole.clone();
+        let object = cut.pointer_mut(at).unwrap().as_object_mut().unwrap();
+        object.remove(key);
+        match serde_json::from_value::<T>(cut) {
+            Err(refused) => assert!(refused.to_string().contains(key), "{at}/{key}: {refused}"),
+            Ok(read) => assert_eq!(
+                serde_json::to_value(read)
+                    .unwrap()
+                    .pointer(at)
+                    .unwrap()
+                    .get(key),
+                Some(&Value::Null),
+                "without {at}/{key} it is read as if it had said so"
+            ),
+        }
+    }
+    found.len()
+}
+
 #[test]
-fn what_an_input_or_an_answer_does_not_say_is_refused_or_not_known_and_never_none() {
-    use super::fixtures::{candidates, ch, clean_now, link, usage};
-    use crate::{Coupling, EngineInput, OtherLink, Outcome, OwnRadio, Verdict, evaluate};
+fn what_a_document_does_not_say_is_refused_or_not_known_and_never_none() {
+    use super::fixtures::{candidates, ch, clean_now, link, network, scan, usage};
+    use crate::{Coupling, OtherLink, OwnRadio, Verdict, evaluate};
 
     // The change engine recomputes a proposal from the input the proposal
     // carries, and shows the figures to the person who approves it. An input
-    // that never mentions the site's other radios, the links beside this one
-    // or a refusal would be recomputed as if there were none, and agree with
-    // every figure that rests on leaving them out. An empty list says there
-    // are none; an absent one says nothing.
+    // that never mentions the site's other radios, the links beside this one,
+    // the networks a survey decoded or a restriction of the device's list
+    // would be recomputed as if there were none, and agree with every figure
+    // that rests on leaving them out. An empty list says there are none; an
+    // absent one says nothing.
     let mut input = link(
         ch(5745, 20),
-        vec![usage("m", End::Master, &[])],
+        vec![
+            usage("m", End::Master, &[]),
+            scan(
+                "m2",
+                End::Master,
+                &[5745, 5765, 5785, 5805, 5825],
+                -92,
+                ch(5745, 20),
+                vec![network("4C:5E:0C:11:22:33", 5805, 20, -70)],
+            ),
+        ],
         vec![usage("s", End::Slave, &[])],
     );
     input.candidates = candidates(&[ch(5765, 20), ch(5825, 20)]);
@@ -404,67 +455,33 @@ fn what_an_input_or_an_answer_does_not_say_is_refused_or_not_known_and_never_non
             synchronised: false,
         }],
     }];
-    let whole = serde_json::to_value(&input).unwrap();
-    let answer = serde_json::to_value(evaluate(&input)).unwrap();
-
-    // Those whose type can say "not read", which is what their absence says.
-    let not_read = [
-        "signal_dbm",
-        "present",
-        "radio",
-        "allowed",
-        "bounds_power",
-        "country",
-        "scan",
-        "effective_mhz",
-        "coupled_dbm",
-        "verdict",
-        "best",
-        "committed_down_bps",
-        "committed_up_bps",
-        "p95_down_bps",
-        "p95_up_bps",
-        "downlink_share",
-        "need",
-        "down_bps",
-        "up_bps",
-        "ref_bps",
-        "achieved",
-        "current",
-        "base",
-        "gain",
-        "required",
-        "rank",
-    ];
-    // Not inside a survey, a device's list or the rate table's widths: the
-    // first two are types of their own, the last is a map and no field.
-    let skip = ["survey", "rows", "nsd"];
-    let mut cuts = 0;
-    for (value, is_input) in [(&whole, true), (&answer, false)] {
-        let mut found = Vec::new();
-        fields(value, "", &skip, &mut found);
-        for (at, key) in found {
-            let mut cut = value.clone();
-            let object = cut.pointer_mut(&at).unwrap().as_object_mut().unwrap();
-            object.remove(&key);
-            let read = if is_input {
-                serde_json::from_value::<EngineInput>(cut).map(|_| ())
-            } else {
-                serde_json::from_value::<Outcome>(cut).map(|_| ())
-            };
-            match read {
-                Err(refused) => {
-                    assert!(refused.to_string().contains(&key), "{at}/{key}: {refused}")
-                }
-                Ok(()) => assert!(
-                    not_read.contains(&key.as_str()),
-                    "without {at}/{key} it is read as if it had said so"
-                ),
-            }
-            cuts += 1;
-        }
+    let mut tried = tried_without_each_field(&input);
+    let survey = &input.link.master.surveys[1].survey;
+    for (_, bin) in survey
+        .bins(&Peer::default(), &spec_bin_constants(), true)
+        .iter()
+    {
+        tried += tried_without_each_field(bin);
     }
-    assert!(cuts > 200, "{cuts}");
+    let one_end = with_a_finding_and_a_channel_never_surveyed();
+    tried += tried_without_each_field(&one_end);
+    let answer = evaluate(&one_end);
+    assert!(!answer.candidates.is_empty() && !answer.not_scored.is_empty());
+    assert!(!answer.findings.is_empty() && answer.current.is_some());
+    tried += tried_without_each_field(&answer);
+    // What the change engine keeps of a plan is held to the same.
+    let mut plan = input_timers();
+    plan.management_returns = vec![Figure {
+        seconds: 90,
+        at: NOV_21,
+        change_id: "change-0".into(),
+    }];
+    plan.leaving.waits = plan.management_returns.clone();
+    tried += tried_without_each_field(&plan);
+    tried += tried_without_each_field(&timers(&plan).unwrap());
+    plan.follows[0].seconds = 301;
+    tried += tried_without_each_field(&timers(&plan).unwrap_err());
+    assert!(tried > 1000, "{tried}");
 }
 
 /// A plan whose one follow figure was taken with a list of three entries.
