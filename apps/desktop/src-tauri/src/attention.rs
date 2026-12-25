@@ -64,16 +64,15 @@ impl Attention {
         if self.focused() {
             return;
         }
-        let mut standing = self.standing.lock();
         // On Windows a request replaces the one before it: the few flashes
         // of a medium alert would end the flashing a critical one asked for,
         // which is to go on until somebody comes.
-        if *standing == Some(UserAttentionType::Critical)
+        if *self.standing.lock() == Some(UserAttentionType::Critical)
             && wanted == UserAttentionType::Informational
         {
             return;
         }
-        *standing = Some(wanted);
+        *self.standing.lock() = Some(wanted);
         taskbar.request_user_attention(Some(wanted));
     }
 

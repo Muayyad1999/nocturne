@@ -96,6 +96,21 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   notification; that is the way back on a desktop that shows no tray icons
   (GNOME without the AppIndicator extension): the window still hides there,
   and the log says the icon could not be made only when it could not.
+  While alerts are firing on a screen channel that is switched on, the icon
+  carries a mark — a dot in the alert colour with a dark ring, in its
+  top-right quarter, drawn at run time from the application's own icon — and
+  says how many: "Nocturne — 2 alerts need attention" when it is pointed at,
+  and the same words in the menu, "Show Nocturne — 2 alerts need attention",
+  which is where Linux says them, since an indicator there has no tooltip.
+  The number is the engine's (`alerts.summary`, `on_screens.firing`), read at
+  the start and after every `alerts.changed` and channel event, at most once
+  a second; when it cannot be read the sign stays as it is, because unknown
+  is not zero. It is on the Dock icon on macOS too, on a Linux dock that
+  reads counts through `libunity`, and on Windows, whose taskbar has no
+  number, as the dot over the taskbar button — with this setting on or off.
+  The two editions' icons have ids of their own: on Linux the icon is a file
+  named after its id, and side by side under one name they would take each
+  other's picture away.
   The shell reads the setting the way any client does — `settings.get` for
   the `general` section once the engine is up, then every
   `settings.changed` for it — and the core declares the section. On Linux
@@ -199,12 +214,26 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   process ends inside the event loop with `std::process::exit`, which runs
   no destructor, and the lines still queued are the ones about why.
 * **Notifications**: when an `alerts.changed` event carries
-  `notification: "firing"` for an alert of severity high or critical and the
-  window is not focused (its own focus events say so; a hidden window is
-  not), show a system notification (`tauri-plugin-notification`), at most
-  one per 10 s. The events are read from the engine's own stream
-  (`App::subscribe`, `notify::watch`), not from the window channel, which
-  a script in the page could write to. Clicking a notification brings the
+  `notification: "firing"`, the first of the alert's `screens` that is a
+  screen channel switched on now decides (`docs/dev/spec-local-alerts.md`,
+  "The desktop shell"): its `system_notification` says whether the system
+  shows a notification (`tauri-plugin-notification`) always, never, or only
+  while the window is not focused — its own focus events say so; a hidden
+  window is not. An alert with no such channel shows none. The words are
+  "Critical alert" and the rule's name; the device and the title, which can
+  hold what a device wrote, only where the channel includes them, because
+  the system keeps what it shows and may show it on a locked screen. At most
+  one per 10 s: what comes in between is counted, and one notification at
+  the end says "3 more alerts need attention". Testing a screen channel shows
+  a notification that says it is a test, with the window in front too. Each
+  alert announced on a channel also asks the window system for attention
+  while the window is not focused (`src/attention.rs`: the taskbar button
+  flashes, the Dock icon bounces, a Linux window manager gets the urgency
+  hint), and takes it back when it is. The events are read from the engine's
+  own stream (`App::subscribe`, `notify::watch`), not from the window
+  channel, which a script in the page could write to, and the channels and
+  the count through `App::rpc`; the page has no permission to notify, to ask
+  for attention or to touch the tray. Clicking a notification brings the
   window forward — shown, restored, focused — on every platform: the shell
   registers the plugin's action handler (`on_action`, `tap`) before the
   first notification can be shown, since one shown while nothing listens
@@ -215,10 +244,11 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   which one event an alert's firing notice went to the channels
   (`docs/dev/features/monitor.md`), so maintenance windows, snoozes and a
   notice held back until a window closes are honoured here by reading that
-  field and nothing else. `state`, `count`, `muted_by_maintenance` and
-  `snoozed_until` are not looked at — guessing from them announced alerts
-  the channels had kept quiet about, and announced an alert again whenever
-  it was snoozed.
+  field. `count` and `muted_by_maintenance` are not looked at, and `state`
+  and `snoozed_until` only to leave out of the "more alerts" what has been
+  dealt with meanwhile: guessing from them what is new announced alerts the
+  channels had kept quiet about, and announced an alert again whenever it
+  was snoozed.
 
 ## Starting, in order
 
@@ -471,8 +501,12 @@ the free edition's identifier and name.
    which folder a second launch asked for and which arguments are refused
    (`src/data_dir.rs`), where the window may navigate (`src/navigation.rs`),
    and — with the real engine behind `App::rpc` — which alert events become
-   a notification (`src/notify.rs`), what the tray setting makes closing do
-   (`src/tray.rs`), and that quitting waits for a job to record that it was
-   stopped (`src/stopping.rs`).
+   a notification and in what words (`src/notify.rs`), when attention is
+   asked for and taken back (`src/attention.rs`), what the tray setting makes
+   closing do, how many alerts the tray and the badge count and what their
+   marked icons look like (`src/tray.rs`), and that quitting waits for a job
+   to record that it was stopped (`src/stopping.rs`). What the tests about
+   alerts share is `src/testing.rs`: the engine, and a window that writes
+   down what is done to it.
 5. `cargo check -p nocturne-desktop --target x86_64-pc-windows-gnu` if the
    toolchain allows it; otherwise report what blocked it.
