@@ -1218,9 +1218,9 @@ once that an alert fires and once that it resolved. If that one message is
 missed, nothing follows. A channel has no quiet hours. When an open alert is
 seen again with a higher severity the record changes and nobody hears of it;
 its title stays the old one (`alerts.rs`, `fire`, the counted sighting). An
-acknowledgement cannot be taken back. A channel that would send nothing — no
-address stored, the vault locked — is shown as a problem only after the first
-alert was lost on it (`status.rs` looks at `last_error`).
+acknowledgement cannot be taken back. A channel that would send nothing
+because it has no address is shown as a problem only after the first alert
+was lost on it (`status.rs` looks at `last_error`).
 
 Screen channels have their own repeats and quiet hours
 (`spec-local-alerts.md`); nothing here changes them. Of what follows, a screen
@@ -1320,6 +1320,12 @@ finds the repeats that are due, what quiet hours hold back, and which channels
 a *resolved* goes to — the ones that heard the alert, even if the rule names
 others by now. Rows go with their alert. A restart repeats nothing early.
 
+Two things can hold a message back, and they are asked in this order: the
+quiet hours, then the locked vault, whose own list (`held.rs`) stays as it is.
+What quiet hours held is given to it when they end and the vault is locked.
+Neither keeps a reminder: the next one says the same. A rise is kept as a
+first notice is, with the title it has when it goes out.
+
 `Stage` gains `Worse`, `Again` and `Digest`. The generic webhook's body gains
 `stage` with these words, `reminder: n`, `previous_severity`, and for a digest
 `alerts: [...]` in place of `alert`; Slack, Teams, Discord and e-mail get the
@@ -1334,7 +1340,7 @@ address here". What is sent becomes an Adaptive Card in a message:
 
 ```json
 {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive",
-  "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard", "version": "1.4",
+  "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard", "version": "1.2",
     "body": [{"type": "TextBlock", "weight": "Bolder", "wrap": true, "text": "…"}, {"type": "FactSet", "facts": [{"title": "…", "value": "…"}]}],
     "actions": [{"type": "Action.OpenUrl", "title": "Open the alert", "url": "…"}]}}]}
 ```
@@ -1351,10 +1357,10 @@ an alert, a reminder and an end.
 * **`monitor.status.problems`** gains one entry of kind `channel` for each
   enabled channel that would send nothing, in the words its test gives
   (`notify::refusal`): "`Night phone` sends nothing: it has no address
-  stored"; and one, once, when the vault is locked and a channel's address is
-  it: "The credential vault is locked, so 3 notification channels send
-  nothing until it is unlocked." It is there from the moment it is true, not
-  from the first loss.
+  stored". It is there from the moment it is true, not from the first loss.
+  (A locked vault is one problem and one alert of its own, and what was due
+  while it was locked is kept and sent afterwards: `spec-way-back-in.md`,
+  being built, `held.rs`.)
 * **Nobody is told.** Once a device that is no lab's is monitored and no
   enabled channel sends anything anywhere, the problems gain (kind
   `nobody_told`): "Nobody is told of an alert unless Nocturne is open on a
@@ -1418,7 +1424,8 @@ the list says who has it.
 `a_flapping_alert_of_another_feature_ends_by_itself`,
 `a_resolved_goes_to_who_heard_the_alert_though_the_rule_changed`,
 `a_channel_without_an_address_is_a_problem_before_any_alert`,
-`a_locked_vault_is_one_problem_not_one_per_channel`,
+`what_waits_for_the_morning_and_for_the_vault_is_sent_once`,
+`a_reminder_is_not_sent_late`,
 `an_installation_without_a_channel_says_so`,
 `the_teams_card_is_the_documented_one` (field by field against the example of
 Microsoft's page),
@@ -2159,7 +2166,8 @@ is back.
 ## 10. What reviews left open
 
 Each point was looked up in the code again; all of them are still there. (c)
-and (e) are in parts 9 and 10e; the letters are those of the reviews' list.
+is in part 9; the letters are those of the reviews' list, and (m) was found
+while this was written.
 
 ### a. Text that turns the text around it
 
@@ -2195,16 +2203,27 @@ began; the tools are off; a read that fails while there is a picture is a line
 above it, never instead of it. The same rule goes into `useRpc`'s callers with
 a helper, `design/Kept` (`data`, `error`, `since`), used here first.
 
+**What would be lost is asked before it is lost.** *Stop* names the devices
+whose running configuration was never saved and asks; *Reset* and *Power off*
+lose the same and do not (read). All three ask alike: "AS1 and AS2 have
+configuration that was never saved. [Save it, then reset] [Reset and lose it]
+[Leave it running]". Saving is `labs.node.save {lab_id, nodes?: [name]}` →
+`{saved: [name]}` (new; left out: every node with something unsaved), which
+types `write memory` on the simulated device as `labs.node.config_set` types
+its lines today.
+
 Tests: `a_lab_being_reset_keeps_its_picture`,
-`a_first_read_that_fails_is_a_page`.
+`a_first_read_that_fails_is_a_page`, `a_reset_names_what_it_would_lose`,
+`powering_a_node_off_asks_for_that_node_only`.
 
 ### d. Types that say less than the wire
 
 `ui/src/api/types/`: `topology.ts` — `Link.util_at`, `NeighborRow.util_at`,
 `Neighbors.generated_at`; `insights.ts` — `Insight.suggestion` is `null` when
 there is none, `CheckCoverage.scanned_at`, `Coverage.settings_problems`,
-`ScanSummary.settings_problems`; `changes.ts` — `Check.not_run` (part 9);
-`core.ts` — `AppInfo.local_access`. And so that it does not happen again: a
+`ScanSummary.settings_problems`; `core.ts` — `AppInfo.local_access`
+(`changes.ts` gets `Check.not_run` with the radio links). And so that it does
+not happen again: a
 test in the suite calls the read methods the interface uses against the demo
 lab and compares the keys of each answer with a list generated from the type
 files (`ui/scripts/type-keys.mjs`, TypeScript's own parser):
@@ -2254,6 +2273,14 @@ has a description, a neighbour or an address. The others are counted apart:
 "96 ports have nothing on them". `monitor.interfaces` answers
 `in_use: true | false | null`; `problem_only`, the status strip and the
 insight "up without link" follow it.
+
+Where it comes from: `interfaces::replace` writes the whole table of a device
+at every poll. It carries `last_up_at` over from the row it replaces, and the
+first time takes it from the recorded `if.oper` of the last 30 days; `in_use`
+is worked out there too, with the last collected neighbours and addresses, so
+the poll itself changes nothing. The column is added as `monitor_qos` got its
+own (`db.rs`, `drop_unkeyed_qos_table`): a table of the old shape is dropped
+and the next poll fills it. `null` means that none of it could be looked up.
 
 Tests: `each_absence_of_qos_reads_differently`,
 `a_class_under_a_class_is_indented_once`,
@@ -2306,11 +2333,14 @@ knows the right ones (`LabRecord.source_profiles`) and nobody can ask it.
 when it makes the inventory device of a node, and at start for labs that
 exist. One function answers for everybody:
 `nocturne_app::profiles::secret_patterns(app, &device) -> Vec<String>`: the
-device's own type and the types it came from. It replaces the look-ups by one
-profile in config (`redact.rs`, `versions.rs`, `diff.rs`, `intended.rs`,
-`search.rs`, `export.rs`, `compliance.rs`, `compliance/run.rs`), changes
-(`redact.rs`, and its callers), terminal (`platform.rs`), ops (`redact.rs`)
-and the assistant (`redact.rs`).
+device's own type and the types it came from. Both are `base`'s, with the
+eight places that write a `LabRef` out in full (two of them outside tests).
+It replaces the look-ups by one profile in config (`redact.rs`,
+`versions.rs`, `diff.rs`, `intended.rs`, `search.rs`, `export.rs`,
+`compliance.rs`, `compliance/run.rs`), terminal (`platform.rs`), ops
+(`redact.rs`) and the assistant (`redact.rs`), which are delivery `twins`; and
+in changes (`redact.rs` and its callers in `rpc.rs`, `apply.rs`, `plan.rs` and
+`rollback.rs`), which are delivery `changes`, because that one has the files.
 
 Tests: `a_twins_backup_hides_what_its_source_would`, one through each of the
 five features; `a_lab_from_before_gets_its_sources_at_the_next_start`.
@@ -2379,6 +2409,27 @@ a machine where `NOCTURNE_TOKEN` or `NOCTURNE_DATA_DIR` is set the tests'
 server would take that token, or that folder. Both are taken out of the
 environment the child gets; a unit test sets them and looks.
 
+### m. A rule about two series fires for neither
+
+*Read, not reproduced.* The built-in rule "Interface errors above 10/s for 5
+minutes" watches `if.*_err_ps`: errors in, and errors out. Every poll makes
+two findings for one port, and both get the same key (`rules.rs`,
+`dedup_key`: rule, device, instance; no metric). The clean direction answers
+*clear* and takes away the wait the other has just begun, so the five minutes
+begin again at every poll. A port with errors in one direction only, which is
+what a bad cable looks like, never raises anything; and an alert that is open
+because both were bad is closed by the first that recovers. No test has the
+two directions differ. The same holds for every rule with a pattern in its
+metric.
+
+`Finding` gains `metric`, and where a rule's metric is a pattern the key names
+the series: `rule:<id>:<device>:<instance>:<metric>`. Alerts open under the
+old key are closed once, without a message; what still holds is raised under
+its own key after `for_s`.
+
+Tests: `errors_in_one_direction_fire_while_the_other_is_clean`,
+`two_directions_are_two_alerts_and_each_ends_by_itself`.
+
 ### l. Documents behind the code
 
 Listed for whoever edits them (part 13, delivery `last`); a builder does not:
@@ -2403,63 +2454,27 @@ Listed for whoever edits them (part 13, delivery `last`); a builder does not:
 
 ### 11.1 The way back in: a locked vault, and an unknown host key
 
-**A dead end, seen.** Set a master password, restart Nocturne, and the vault
-is locked. Nothing in the interface unlocks it. Settings → Security says
-"Locked", offers *Change master password*, and the engine refuses that too:
-"the credential vault is locked; unlock it before changing the master
-password". *Lock now* does the same without a restart. Until somebody calls
-`vault.unlock` by hand no device can be logged in to, SNMP stops, and
-notification channels whose address is in the vault send nothing. This is the
-first thing to repair.
+**A dead end, seen.** Set a master password and restart Nocturne: the vault is
+locked, and nothing in the interface unlocks it. A device whose host key
+changed, and under the policy `strict` every new one, can be accepted nowhere.
+This was the first thing to repair. It has a specification of its own,
+`spec-way-back-in.md`, and is being built; no delivery of part 13 repeats it.
+What the others rely on:
 
-* **`app/VaultGate`**: while `vault.state` is `locked`, a dialog over
-  everything: "Unlock Nocturne" — the master password
-  (`autocomplete="current-password"`, a sign when Caps Lock is on), [Unlock].
-  Wrong: "That is not the master password", the field stays. *Carry on without
-  it* closes it and leaves a band at the top of every page: "The vault is
-  locked: devices cannot be logged in to, SNMP is not read, and 3 notification
-  channels send nothing." [Unlock…]. It follows `vault.changed`, so unlocking
-  on one screen unlocks all.
-* Security shows [Unlock…] instead of *Change* while it is locked, and stops
-  saying "once per session": the password is asked for after every start.
-* `vault.set_password` with the right `current` works on a locked vault. Its
-  parameters are strict (`deny_unknown_fields`), and taking the password away
-  has to be said: `remove: true`. Today any call without `new` — a misspelled
-  name is enough — removes the master password and answers "ok" (tried).
-* **A server that restarts at night** must not wait for a person:
-  `nocturne-server --vault-password-file <file>` unlocks at start from a file
-  only its owner can read (refused otherwise, saying which mode it has;
-  systemd's `LoadCredential` fits). The log says that it was used, never what
-  it held.
-
-**An unknown or changed host key** has no control either (read).
-`hostkeys.trust` is called by nothing, and the engine's refusals point to one:
-"trust it under Settings → Security → Known hosts". Under the policy `strict`
-no new device can ever be reached.
-
-* `hostkeys.refused {}` → `[{host, port, known?, presented: {algorithm,
-  fingerprint, openssh}, at, devices: [{id, name}]}]`: what the engine already
-  remembers of its refusals (`ConnectState::refusals`).
-* **`app/HostKeyDialog`** on `connect.host_key_changed`: which device, both
-  fingerprints in blocks of four, when the old one was first seen, "Right
-  after the device was replaced or its keys were made again; wrong if nobody
-  knows of such a thing: then somebody may be between you and it." *Keep
-  refusing* has the focus; *Trust the new key* asks for the device's name to
-  be typed. One dialog a host, also when a poll meets it every minute; a
-  dismissed one stays in the bell and under Security → *Refused*.
-* On `connect.host_key_unknown` (strict): a toast, "SW-7 showed a key nobody
-  has confirmed" [Look at it…], and the same dialog with one fingerprint and
-  the command that prints it on the device (`show ip ssh`, `ssh-keygen -lf …`)
-  where the device type names one (`operations.host_key`, text only).
-
-Tests: `a_locked_vault_is_unlocked_from_any_page`,
-`a_wrong_password_says_so_and_stays`,
-`a_misspelled_parameter_does_not_take_the_password_away`,
-`the_password_can_be_changed_on_a_locked_vault_by_who_knows_it`,
-`a_password_file_others_can_read_is_refused`,
-`a_changed_key_is_refused_until_it_is_trusted_by_name`,
-`under_strict_a_new_device_can_be_accepted`. End to end: the dead end above,
-walked through.
+* **`app/VaultGate`** asks for the master password after a start, on any page,
+  and leaves a band over every page while the vault is locked. No screen says
+  it a second time; one that needs the vault says what waits for it ("3
+  devices are not read").
+* **`hostkeys.refused {}`** and **`app/HostKeyDialog`**: the bell (11.2) lists
+  the refusals, and *Check it works* (11.3) opens the dialog.
+* **`held.rs`** in the monitor: messages that were due while the vault was
+  locked are sent when it is open, and ten locked minutes are one alert (part
+  5).
+* **`profile.operations`**, the block of a device type for what a person does
+  on the device itself. It begins with `host_key`, the command that prints its
+  key; `restart` (part 9) is its second entry.
+* **`--vault-password-file`**: a server that restarts at night opens its vault
+  from a file only its owner can read.
 
 ### 11.2 Jobs, the bell and the badges
 
@@ -2485,23 +2500,88 @@ Tests: `the_badge_is_the_same_on_every_page`,
 `a_job_can_be_followed_after_leaving_its_page`,
 `a_line_of_the_bell_opens_what_it_is_about`.
 
-### 11.3 A device: its page and the list
+### 11.3 A device: its form, its page and the list
 
 **Seen**: from a device's page there is no way to its terminal, its
 configuration, its changes or its logs, and nothing says that it has an open
 alert. All of that is specified in `spec-ui-pages.md`. The list has no *Open
 terminals* and no *Run command…*.
 
+**The login a device is monitored with.** The form has a switch for SNMP and
+nothing under it (read, `DeviceDrawer.tsx`). The engine keeps a login, a port
+and an interval for it, and no screen sends them. So a device whose SNMP login
+is not the one its command line uses, and every device that is monitored only,
+which has no login at all, can be switched on and is never read. Under the
+switch, for both:
+
+| Field | At first | |
+|---|---|---|
+| *SNMP login* | "the same as above"; for a device that is monitored only, none, and it is asked for | the logins that hold a community or a v3 user, by name, and *New…*: version, community — or user, two passphrases and their methods —, kept in the vault as under Settings → Credentials |
+| *Port* | 161 | |
+| *Ask every* | 60 s | 5 s to a day, as the engine has it |
+
+*Check it works* is there for every device and asks what is switched on:
+`devices.test` gains `snmp: {ok, sys_name?, error?, elapsed_ms} | null`, read
+through the core's shared session (`nocturne_app::snmp`), and for a device
+that is monitored only it is the whole test: "SNMP answers: it calls itself
+`AS1`, 14 ms". With nothing but a ping switched on the button is *Ping it*
+(`probe.ping`, one line). Bulk edit and the importer can set the same four:
+SNMP on or off, login, port, interval. The problems "SNMP cannot be read" and
+"nothing is switched on" of Monitoring's strip open that device's form at this
+place (`/devices/<id>?edit=monitoring`); today one leads to Settings and one
+to the list of all devices (read, `StatusStrip.tsx`).
+
+**A name is a link.** Neighbours in the collected tables, the gateway of a
+route, a MAC in IPAM, an address in a flow or on the map are plain text
+(read). `app/Named` (`DeviceName`, `PortName`, `AddressName`, `MacName`) draws
+each of them everywhere, in a table as in a sentence:
+
+* a click opens the one page or drawer of that thing; the right button, or the
+  `…` beside it, opens its menu; the text can be marked and copied;
+* an **address** offers *Where is it plugged in* — the answer in place,
+  "Gi1/0/14 on AS2, VLAN 20", or why nobody knows —, *Ping it* and *What is
+  known about it*; a **MAC** the first of these, and says its maker;
+* a **neighbour that is no device here** is a name too, with a dashed line
+  under it, and opens the device form with what it announced filled in (name,
+  address, device type): *Add it*.
+
+No sentence a person reads names a method: one toast of the map prints
+`locate.host` (`topology/index.tsx`). A test over the sources of the interface
+finds the next one.
+
+**One page for a device.** Monitoring has a second one
+(`/monitoring/health?device=`), reached from nine places: charts there and no
+terminal, a terminal here and no charts. There is one, `/devices/<id>`. What
+Monitoring shows is its tab *Monitoring*: `offers.ts` lets a page offer the
+body of a tab (`deviceTabs`), so neither imports the other. The old address
+leads there, and every link asks `links.ts` for the tab it means.
+
+**One drawer for a port**, for the same reason: Monitoring's, with its charts,
+and in it what Devices' own shows today (description, VLANs, neighbour,
+addresses, the MACs behind it); Devices' goes. `openPort(device, name)` of
+`app/Named` opens it, whoever asks. It draws what one page offers as
+`portView`, so the card of `spec-physical.md` can take its place in one line.
+
 **One menu for a device, everywhere.** `app/DeviceMenu` draws the
 `deviceActions` of every page's `offers.ts` (part 13): each says whether it can
 be done with these devices, with a sentence where it cannot ("nothing to log in
 to: it is monitored only"). It is the menu of a row in every list of devices,
-of a node on the map, of the device in an alert's drawer and of its page. Each
-feature adds its own: Terminal · Open · Collect · Back up · New change… · Save
-its configuration… · Restart… · Run commands… · Poll now · Hangs on… · Quiet
-for… (a maintenance window) · Look into it over SNMP… · Show on the map · Its
-web page · Ping, Trace the way, Scan its ports · Ask the assistant · Copy
-link · Edit… · Duplicate… · Replace it… · Put aside… · Delete….
+of a node on the map, of the device in an alert's drawer and of its page. More
+than twenty things can be done with a device, and a menu of twenty is read by
+nobody, so it has four groups and seven entries, and *More…* for the rest:
+
+| Group | In the menu | Under *More…* |
+|---|---|---|
+| **Open** | Terminal · Its web page | Its configuration · Its logs · Show on the map |
+| **Look** | Ping it · Collect now | Trace the way · Scan its ports · Look into it over SNMP… · Run commands… · Poll now · Ask the assistant |
+| **Change** | New change… · Quiet for… | Save its configuration… · Restart… · Back up now · Hangs on… |
+| **The record** | Edit… | Duplicate… · Replace it… · Put aside… · Copy link · Delete… |
+
+*More…* opens the palette on this device ("AS1: …"), which lists all of them
+and finds one by its letters; the page of the device has its menu open there
+too, under the same four headings. `Action.first` marks the seven, and
+`base`'s test names them, so that an eighth is a decision. Another
+specification's entries come under *More…*.
 
 **The page.** *Terminal* is its primary button; *Collect* and the menu beside
 it.
@@ -2511,37 +2591,66 @@ it.
   "Hangs on SW-CORE Gi1/0/5" (part 2), and for a device without neighbours the
   port its address is seen on (`locate.host`); how long it was up (11.14);
   round-trip and CPU of the last day as sparklines.
+* **Monitoring**: above.
 * **Configuration**: when it was last backed up, unsaved lines [Save…], the
   newest text (hidden values, *Show them* as in Config), its versions with what
   changed in each [Compare] [Open in Config].
 * **Changes** (`changes.list {device_id}`), **Logs** (`logs.query`, the newest
-  200, live) [Open in Logs], and *Data*, *Interfaces*, *Notes* as they are.
+  200, live) [Open in Logs], and *Data* and *Interfaces* as they are.
+* **Notes**: the device's own field, and under it the notes of Operations that
+  name it (`notes.list {device_id}`, sent by no screen), with *New note about
+  it*.
 * A tab whose feature is not in the build is not there. The tab is in the
   address: `/devices/<id>/<tab>`.
+* A table of collected data has a search box (`/`): "3 of 412". `design/Table`
+  brings it (`search`), and it is on for every kind of data: the 300th MAC
+  address of a switch is found by typing four of its digits.
 * "Uptime 0 ms" (seen) reads "less than a minute".
 
 **The list**: the bulk bar gains *Open terminals* (asks from six on, 20 at
 most), *Run commands…* (`/automation/run?devices=…`, which that page learns to
-read) and *Quiet for…*.
+read) and *Quiet for…*, a window for exactly these devices: an hour, until
+tomorrow 08:00, until…, with a note. (Editing such a window takes its devices
+away today: 11.14, *Which devices it covers*.)
 
 **The terminal**: `/terminal?device=<id>` shows that device's session or opens
-one. `Ctrl+Shift+Escape` leaves the terminal for the session list, because
-nothing does today and a keyboard user is caught in it.
+one. `F6` leaves the terminal for the next part of the window — the list of
+sessions, the tabs, the page — and `Shift+F6` goes the other way, as in other
+programs for Windows: nothing does today, and a keyboard user is caught in it.
+(Not `Ctrl+Shift+Escape`, which is Windows' Task Manager.) The list under `?`
+names it, and the tab's menu has *Send F6* for the program on the device that
+wants it.
 
 **Importing** (Devices, and IPAM): a table copied from a spreadsheet arrives
 with tabs, and in many countries a CSV with semicolons; both importers read
 commas only (`inventory.rs`, `portability.rs`) and see one column. They take
 the separator — tab, semicolon, comma — that splits the header line into the
 most known columns, and the preview says which it was. A header with none of
-the known names is refused with the names that are.
+the known names is refused with the names that are. New for devices:
+`snmp` (yes or no), `snmp_credential` (the name of a login), `snmp_port`,
+`interval`. The preview names the columns it does not use ("not used: Rack,
+Owner"), and a column `community` or `password` in particular: "a community
+does not belong in a table; make a login for it under Settings → Credentials
+and put its name into `snmp_credential`".
 
 Tests: `a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
+`a_devices_menu_has_seven_entries_and_the_rest_one_step_away`,
 `an_action_that_is_not_possible_says_why`,
+`a_device_that_is_only_monitored_can_be_given_a_community`,
+`the_check_asks_snmp_too_and_says_the_name_it_answered`,
+`editing_a_device_keeps_its_snmp_login`,
+`every_link_to_a_device_ends_on_one_page`,
+`a_port_opens_the_same_drawer_from_everywhere`,
+`an_unknown_neighbour_opens_the_form_filled_in`,
+`no_sentence_names_a_method` (over the sources),
+`a_mac_in_row_300_is_found`, `a_note_about_a_device_is_on_its_page`,
 `a_devices_page_opens_its_terminal`,
 `a_link_to_a_device_in_the_terminal_reuses_its_session`,
+`f6_leaves_the_terminal_and_comes_back`,
 `cells_copied_from_a_spreadsheet_are_imported`,
-`a_semicolon_file_is_read`. End to end: from an alert to the device, its
-terminal, its last change and its log lines, without the navigation rail.
+`a_semicolon_file_is_read`, `a_community_in_a_table_is_not_taken`. End to end:
+from an alert to the device, its terminal, its last change and its log lines,
+without the navigation rail.
 
 ### 11.4 Finding anything
 
