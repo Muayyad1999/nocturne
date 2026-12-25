@@ -4277,7 +4277,8 @@ that it stands on the list of what the assistant cannot reach.
 what"). Until people can sign in they change nothing. A delivery quotes its
 rows of this table in its report; whoever builds the table of rights
 (`access/table.rs`) copies them, and a method without a row is refused there
-to everybody but the person at the machine itself.
+to everybody but the person at the machine itself. *Built in* names a
+delivery of part 13, or a piece that is being built already (its first table).
 
 | Method | Right, reach | Built in | Audited | Assistant |
 |---|---|---|---|---|
@@ -4305,9 +4306,9 @@ to everybody but the person at the machine itself.
 | `boards.save`, `.delete` | `arrange`, `whole` | `wall` | yes | never |
 | `changes.unschedule` | `apply`, `thing` | `changes` | yes | never |
 | `changes.copy` | `propose`, `thing` | `changes` | as a change that is made | never |
-| `labs.node.save` | `lab`, `whole` | `lab` | yes | never |
+| `labs.node.save` | `lab`, `whole` | `lab-files` | yes | never |
 | `profiles.try` | `manage`, `whole` | `settings` | when it asks a device | never |
-| `compliance.policies.scope` | `read`, `narrow` | `config` | reads | never |
+| `compliance.policies.scope` | `read`, `narrow` | `cfg-rules` | reads | never |
 | `app.backup.list` | `manage`, `whole` | `backup` | reads | never |
 | `app.backup.create`, `.add`, `.read`, `.check`, `.delete`, `app.restore.prepare`, `.cancel` | `manage`, `whole`, *proof* | `backup` | yes | never |
 | `app.log` | `manage`, `whole` | `backup` | reads | never |
@@ -4322,59 +4323,61 @@ to everybody but the person at the machine itself.
 | `throughput.start`, `.stop`, `.status` | `automate`, `whole` | `tools` | all but `status` | never |
 | `insights.vlan`, `insights.vlans` | `see`, `narrow` | `vlans` | reads | a new tool, `vlan` ("where does VLAN 20 go, and where does it stop"), in `last` |
 
-| Method that changes | How |
-|---|---|
-| `checks.list` | `sort`, `watched`, `filter` over the device as well; rows carry `watched` |
-| `checks.save` | `address` in place of `device_id`; answers `made_device` |
-| `alerts.list` | `behind`, `cause`; rows carry `behind`, `waits_until`, `carries`, `metric`, `about`, `acked_until`, `flaps` |
-| `alerts.summary` | an outage counts once; `behind`; `worst` |
-| `alerts.raise` | `about: {kind, id}` |
-| `alerts.ack`, `.snooze`, `.resolve`; `insights.dismiss` | `ids` in place of `id`; `alerts.ack` also `for_min` and `take_over` |
-| `alerts.rules.save` | `threshold` takes `eq` and `ne`; `check_id`; `what_to_do`; a scope that is not sent stays |
-| `maintenance.save` | the same for its scope; four more ways to come again |
-| `metrics.query`, `.query_many` | `highs`, and with `stats: true` the numbers beside a chart |
-| `monitor.status`, `monitor.device`, `monitor.interfaces` | outages, `nobody_told` and problems of channels; `behind` and `parents`; `in_use`, `last_up_at` |
-| `notify.channels.save`, `.list` | `again`, `quiet`; the kinds `telegram` and `ntfy` |
-| `changes.create`, `.preview`, `.update` | the intents `save`, `restart` and `login` |
-| `changes.approve` | `confirm_login`, for a change that brings a new login |
-| `changes.apply` | `at`, `until` |
-| `config.drift` | without a device: one row for each that has an intended configuration |
-| `config.export` | hides secrets unless `redact: false` |
-| `devices.test` | asks SNMP too: `snmp: {ok, sys_name?, error?, elapsed_ms}` |
-| `devices.import` | tabs and semicolons; four more columns; which it did not use |
-| `incidents.update`, `notes.save`, `handover.save` | `seen_at`: a `conflict` instead of a colleague's text lost |
-| `jobs.list`, `jobs.get` | `failed: [device_id]` |
-| `logs.histogram` | each bucket says whether anything was listening |
-| `runner.get` | results as they come |
-| `triggers.save`, `.list` | a list in `match_payload` is "one of these"; `seen`, `matched`, `last_seen_at` |
-| `collect.run`, `collect.get` | the kinds `leases`, `stp`, `stp_ports` |
-| `overview.get` | `upcoming`, `ready`, the worst five alerts |
-| `reports.kinds`, `reports.generate` | the kind `growth` |
-| `ipam.address.get`, `ipam.prefix.get`, `ipam.search` | the source `lease`, and until when |
-| `config.versions`, `config.get` | also for a device that was put aside |
-| `search.query` | `checks` among what it asks |
-
-| Event | When | Who may hear it |
+| Method that changes | How | Built in |
 |---|---|---|
-| `monitor.outages.changed` `{alert_id, device_id, total}` | an outage begins, grows or ends | `see`, `dev` |
-| `alerts.raised`, the alert | a firing notice went out (three places count on this event today, and nothing sends it) | `see`, `dev` |
-| `topology.changed` `{reason: "scene", view}` | a map was drawn on | `see`, `whole` |
-| `probe.snmp.rows` `{job_id, run_id, rows, total}` | a walk goes on | `see`, `job` |
-| `boards.changed` `{id}` | a board was saved or deleted | `see`, `any` |
-| `runner.device` `{run_id, result}` | one device of a run is done | `read`, `job` |
+| `checks.list` | `sort`, `watched`, `filter` over the device as well; rows carry `watched` | `services` |
+| `checks.save` | `address` in place of `device_id`; answers `made_device` | `services` |
+| `alerts.list` | `behind`, `cause`; rows carry `behind`, `waits_until`, `carries`, `metric`, `about`; `acked_until`, `flaps` | `parents`; `notices` |
+| `alerts.summary` | an outage counts once; `behind`; `worst` | `parents` |
+| `alerts.raise` | `about: {kind, id}` | `base` |
+| `alerts.ack`, `.snooze`, `.resolve` | `ids` in place of `id`; `alerts.ack` also `for_min` and `take_over` | `notices` |
+| `insights.dismiss` | `ids` in place of `id` | `follow-ups-2` |
+| `alerts.rules.save` | `threshold` takes `eq` and `ne`; `check_id`; a scope that is not sent stays; `what_to_do` | `base`; `parents` |
+| `maintenance.save` | the same for its scope; four more ways to come again | `base` |
+| `metrics.query`, `.query_many` | `highs`, and with `stats: true` the numbers beside a chart | `readings` |
+| `monitor.status`, `monitor.device`, `monitor.interfaces` | outages, `nobody_told` and problems of channels; `behind` and `parents`; `in_use`, `last_up_at` | `parents`; the last two `base` |
+| `notify.channels.save`, `.list` | `again`, `quiet`; the kinds `telegram` and `ntfy` | `notices` |
+| `changes.create`, `.preview`, `.update` | the intents `save` and `restart`; `login` | `changes`; `logins` |
+| `changes.approve` | `confirm_login`, for a change that brings a new login | `logins` |
+| `changes.apply` | `at`, `until` | `changes` |
+| `config.drift` | without a device: one row for each that has an intended configuration | `cfg-all` |
+| `config.export` | hides secrets unless `redact: false` | `twins` |
+| `devices.test` | asks SNMP too: `snmp: {ok, sys_name?, error?, elapsed_ms}` | `dev-try` |
+| `devices.import` | tabs and semicolons; four more columns; which it did not use | `dev-import` |
+| `incidents.update`, `handover.save` | `seen_at`: a `conflict` instead of a colleague's text lost | `desk-incidents`, `desk-handover` |
+| `notes.save` | the same | `words` |
+| `jobs.list`, `jobs.get` | `failed: [device_id]` | `shell` |
+| `logs.histogram` | each bucket says whether anything was listening | `follow-ups-1` |
+| `runner.get` | results as they come | `follow-ups-2` |
+| `triggers.save`, `.list` | a list in `match_payload` is "one of these"; `seen`, `matched`, `last_seen_at` | `routines` |
+| `collect.run`, `collect.get` | the kinds `leases`, `stp`, `stp_ports` | `base`, filled by `leases` |
+| `overview.get` | `upcoming`, `ready`, the worst five alerts | `wall`; the alerts `desk-figures` |
+| `reports.kinds`, `reports.generate` | the kind `growth` | `growth` |
+| `ipam.address.get`, `ipam.prefix.get`, `ipam.search` | the source `lease`, and until when | `leases` |
+| `config.versions`, `config.get` | also for a device that was put aside | `swap` |
+| `search.query` | `checks` among what it asks | `finding` |
 
-| Setting | Default | Written with |
-|---|---|---|
-| `monitoring`: `one_notice_per_outage`, `root_device_id`, `parents_from_map`, `outage_wait_s`, `outage_settle_s` | on, none, `fill`, 60, 180 | `arrange` |
-| `monitoring`: `flap_count`, `flap_window_min`, `flap_quiet_min` | 4, 60, 15 | `arrange` |
-| `monitoring`: `messages_not_wanted` | off | `arrange` |
-| `monitoring`: `retention_days_raw`, `retention_days_fine`, `retention_days_rollup` | 2 (says 7 today), 30 (new), 365 | `manage`: what was kept goes away |
-| `insights`: `wanted_versions` | none | `arrange` |
-| `access`: `address` (the plan for people brings the same) | empty: notices hold no link | `manage` |
-| `general`: `pinned` | none | everybody for themselves |
-| `general`: `ready_dismissed` | none | `manage` |
-| `files`: `max_total_mb` | 4,096 | `manage` |
-| `backup`: `every`, `at`, `keep` | `off`, `03:10`, 7 | `manage` |
+| Event | When | Who may hear it | Built in |
+|---|---|---|---|
+| `monitor.outages.changed` `{alert_id, device_id, total}` | an outage begins, grows or ends | `see`, `dev` | `parents` |
+| `alerts.raised`, the alert | a firing notice went out (three places count on this event today, and nothing sends it) | `see`, `dev` | `parents` |
+| `topology.changed` `{reason: "scene", view}` | a map was drawn on | `see`, `whole` | `maps` |
+| `probe.snmp.rows` `{job_id, run_id, rows, total}` | a walk goes on | `see`, `job` | `snmp-tool` |
+| `boards.changed` `{id}` | a board was saved or deleted | `see`, `any` | `wall` |
+| `runner.device` `{run_id, result}` | one device of a run is done | `read`, `job` | `follow-ups-2` |
+
+| Setting | Default | Written with | Built in |
+|---|---|---|---|
+| `monitoring`: `one_notice_per_outage`, `root_device_id`, `parents_from_map`, `outage_wait_s`, `outage_settle_s` | on, none, `fill`, 60, 180 | `arrange` | `parents` |
+| `monitoring`: `flap_count`, `flap_window_min`, `flap_quiet_min` | 4, 60, 15 | `arrange` | `parents`, used by `notices` |
+| `monitoring`: `messages_not_wanted` | off | `arrange` | `parents`, asked by `notices` |
+| `monitoring`: `retention_days_raw`, `retention_days_fine`, `retention_days_rollup` | 2 (says 7 today), 30 (new), 365 | `manage`: what was kept goes away | `readings` |
+| `insights`: `wanted_versions` | none | `arrange` | `follow-ups-2` |
+| `access`: `address` (the plan for people brings the same) | empty: notices hold no link | `manage` | `notices` |
+| `general`: `pinned` | none | everybody for themselves | `addresses` |
+| `general`: `ready_dismissed` | none | `manage` | `wall` |
+| `files`: `max_total_mb` | 4,096 | `manage` | `files` |
+| `backup`: `every`, `at`, `keep` | `off`, `03:10`, 7 | `manage` | `backup` |
 
 `hostkeys.refused`, `vault.set_password` and the rest of the way back in are
 in `spec-way-back-in.md`.
@@ -4588,16 +4591,16 @@ only those that own different files of it, as the tables above say.
 | Crate or folder | Under way | Then, from this plan | From the others, one at a time |
 |---|---|---|---|
 | `nocturne-changes`, `pages/changes` | `guard` → `eng-names` → `eng-words` → `eng-defects`; radio K2 | `changes` → `logins` | radio F0 to F7; Places D15 after `changes`; P6 before `logins`; P8d |
-| `nocturne-drivers`, `profiles/` | `snmp-l2`; radio B1b to B3 | `base` → `changes` → `leases` → `logins`; `follow-ups-2` in `expr.rs` | radio E1, E2 (the RouterOS profile) and the profile for ONV, not beside `leases`; Places D2, D17 |
+| `nocturne-drivers`, `profiles/` | `snmp-l2`; radio B1b to B3 | `base` → `changes` → `leases` → `logins`; `follow-ups-2` in `expr.rs` | radio E1, E2 (the RouterOS profile) and the profile for ONV, not beside `leases`; Places D2, D15, D17 |
 | `nocturne-monitor` | `alerts`, `snmp-l2`, `vault` | `base` → `parents`, beside it `services` in `checks/` and `qos` in `interfaces.rs` → `notices`, `readings`, beside them `kinds` in `checks/` and `routines` in `send.rs` and `smtp.rs` | after `parents`: radio G1, G2; Places D2, D3, D4, D11, D16; P7f, P8b |
 | `pages/monitoring` | `alerts`, radio K1a | `pieces` (one drawer) → `services`, `parents`, `qos` → `notices`, `kinds`, `readings` → `addresses` | radio K1b in its own folder; P7f last |
-| `nocturne-app` | `snmp-l2`, `vault`, `floats`, `dev-login` to `dev-import` | `base` → `files`, `shell` in `jobs.rs`, `snmp-tool` in `snmp/session.rs` → `backup`, `swap`, `readings` in `store.rs`, `settings` → `vlans` in `snmp/stp.rs` | after `files`: Places D1, D3, D7. After `base`: radio D2 to D3b (`testing.rs`, before `settings`); P1a, P1b, P2, P8a and what follows them |
+| `nocturne-app` | `snmp-l2`, `vault`, `floats`, `dev-login` to `dev-import` | `base` → `files`, `shell` in `jobs.rs`, `snmp-tool` in `snmp/session.rs` → `backup`, `swap`, `readings` in `store.rs`, `settings` → `vlans` in `snmp/stp.rs` | after `files`: Places D1, D2, D3, D7. After `base`: radio D2 to D3b (`testing.rs`, before `settings`); P1a, P1b, P2, P8a and what follows them |
 | `nocturne-ops`, `pages/ops`, `pages/overview` | `vault`, `desk-*`, `discovery` | `devices` in `reach.rs`, `twins` in `redact.rs`, `words` on the pages → `finding` in `search.rs`, `routines` in `reports.rs`, `backup` in `FirstRun.tsx` → `wall`, `growth` | Places D10, D11; P1a, P7a, P8d, P5 |
 | `nocturne-automation`, `pages/automation` | radio K0, L1, `vault` → `backup-origin` | `pieces` (one file) → `follow-ups-2`, beside it `devices` in two files → `routines` → `vlans` in `builtins.rs` | P7b, P8d |
 | `nocturne-insights`, `pages/insights` | `apart-*` | `follow-ups-2` → `vlans` | P7g, P8c, P4d |
 | `nocturne-topology`, `pages/topology` | `apart-*` | `maps` → `vlans` in its folder | Places D2, D5, after `maps` on the page; P8b, P4c |
 | `nocturne-config`, `pages/config` | radio K0, L1, `cfg-*` → `backup-origin` | `twins` → `swap` in `versions.rs`; the page `addresses` | P7g, P8c, P4d |
-| `nocturne-lab`, `pages/lab` | `lab-*` | `twins` in two files; the page `addresses` | radio H, K3; Places D4; P8b, P4f |
+| `nocturne-lab`, `pages/lab` | `lab-*` | `twins` in two files; the page `addresses` | radio H, K3; Places D2, D4; P8b, P4f |
 | `nocturne-ipam`, `pages/ipam` | `ipam-*` | `leases` | Places D1 in `names.rs`; P4e |
 | `nocturne-logs`, `-detect`, `pages/logs` | `guard`, `vault`, `flakes` | `follow-ups-1` | P7e, P8c, P4d |
 | `nocturne-terminal`, `pages/terminal` | radio K0, L1 | `twins` in `platform.rs`, `devices` in `index.tsx` → `transfers` | P7d |
@@ -4609,13 +4612,16 @@ only those that own different files of it, as the tables above say.
 
 ### What this asks of the other specifications
 
-* **Places**: `failing_since` of its D2 is called `first_failed_at` (part 2).
-  `deviceColumns` and the actions of a hit, which it asked for, are in
-  `offers.ts`. What it adds to a scope (`places`, `ports`) goes into
-  `scope::matches` and gets its field in `app/ScopeForm`, not a form of its
-  own. `trace.dark` is asked by *What if this fails…*, `portView` draws its
-  card, `gear.replace` is for gear that is no device: a device goes through
-  *Replace it…* (11.14).
+* **Places** (`spec-physical.md`): `failing_since` of its D2 is called
+  `first_failed_at` (part 2). `deviceColumns` and the actions of a hit, which
+  it asked for, are in `offers.ts`, and come with `pieces`, not `base`. The
+  import of devices is `dev-import`, not `devices`. What it adds to a scope
+  (`places`, `ports`) goes into `scope::matches` and gets its field in
+  `app/ScopeForm`, not a form of its own. Pages write a port with `PortName`
+  of `app/Named`, which draws `design/PortLink` where Places is in the build,
+  so no page is changed twice. `trace.dark` is asked by *What if this fails…*,
+  `portView` draws its card, `gear.replace` is for gear that is no device: a
+  device goes through *Replace it…* (11.14).
 * **Cameras**: *Live view* is an entry in the menu of a device, by
   `deviceActions`. Restarting a camera by switching its port off and on
   changes a device, so it is an operation of the change engine as *Restart…*
@@ -4752,17 +4758,19 @@ boundary; and a report that says what was not checked.
     nobody types them.
 13. **The time of a change belongs to its approval.** Schedules go on refusing
     to apply changes.
-14. **One click opens a row.** Marking without opening helps nobody who has
-    not read the manual.
+14. **One click opens a row**, and the second click of a double click does
+    nothing. Marking without opening helps nobody who has not read the
+    manual, and nobody has to give up a habit.
 15. **A backup is always sealed.** An open one would be the shortest way to
     every login of the network.
 16. **An export hides secrets unless told**, like everything else.
 17. **The assistant gains two tools, and both only read**: what is out, and
     where a VLAN goes. Restarting, saving, parents, boards, backups and files
     stay with people.
-18. **The contract comes first** (`base`): the shared fields are written once,
-    by one builder, so that the others need not wait for each other; and what a
-    page offers elsewhere lies in its own folder, so that no list is shared.
+18. **The contract comes first**: the shared fields are written once (`base`),
+    and so are the pieces every page uses (`pieces`), so that the others need
+    not wait for each other; and what a page offers elsewhere lies in its own
+    folder, so that no list is shared.
 19. **A password enters a line when the line is sent, and not before.** A plan
     is shown, hashed, kept and read by an assistant, and none of that needs it.
 20. **A trigger runs on the notice people get**, not on every alert. What is
@@ -4776,6 +4784,32 @@ boundary; and a report that says what was not checked.
 24. **What was not read is not a gap.** A VLAN that ends at a switch nobody
     manages is "not known", never "cut off".
 25. **Nothing is foretold further than there is history behind.**
+26. **A rise is heard again**, on the channels and on the screens it now
+    reaches. An alert that got worse is news to who had slept through it.
+27. **One warning, one name.** A rule about certificates speaks of
+    certificates; every other warning of a check has a rule of its own.
+28. **A new channel starts with reminders for critical alerts ticked.** It is
+    what the form proposes, not what the engine assumes: a channel stored
+    before, or saved without the field, repeats nothing.
+29. **An alert has one button, *I have it*.** *Not now* stands under it. Two
+    buttons that both offered four hours were one too many.
+30. **The list of dangerous commands stays in force for lines of a
+    configuration**, and a device type names the few it lets through. The
+    other way round, everything nobody thought of would go out.
+31. **A device has one page and a port one drawer.** A feature brings a tab or
+    a part of them, never a second one.
+32. **A menu shows seven entries and *More…*.** That is what fits a screen
+    720 pixels high with its headings; the twenty-four that exist did not.
+33. **What only reads does not ask, what can lose something does.** Whoever is
+    asked forty times a day presses Enter without reading.
+34. **`F6` leaves the terminal.** It is the key for the next part of a window,
+    and `Ctrl+Shift+Escape` belongs to Windows.
+35. **Telegram and ntfy are channels, other messengers a webhook.** These two
+    take a message with one request and no approval by anybody.
+36. **How fast it really is speaks the protocol of iperf3**, though a review
+    would drop it or measure only between two Nocturnes: the other end of a
+    line has the program itself, never a Nocturne. It comes last, and does not
+    count as done before it has spoken with that program.
 
 ---
 
@@ -4783,14 +4817,28 @@ boundary; and a report that says what was not checked.
 
 **What this rests on.** The code was read at `a5ee94e`, and for the monitor,
 the change engine and SNMP in the branches being finished at the time; whoever
-builds looks again at the names. The application was used once: a build of the
-server on Linux with the demo campus, in Chromium. What was seen there says
-*seen*. Nothing was seen on Windows, macOS or in the desktop window, and
-nothing here was built or measured.
+builds looks again at the names. The application was used twice, on Linux, as
+a server, in Chromium: gone through screen by screen with the demo campus, and
+on 25 December by five automated testers, each with the working day of one
+person to get through (a night shift, an engineer, a help desk, a small
+provider, somebody new). What was seen there says *seen*. No person was
+watched. **Nothing was seen on Windows or in the desktop window**, although
+that is what this is built for first; every delivery looks there. The Dude was
+compared by its manual, not by running it. Nothing in this document was built,
+run as a test or measured by whoever wrote it.
 
-* The six defects of part 9 and most of part 11 were found by reading. Each
-  needs a failing test before it is repaired; one that cannot be made to fail
-  is reported, not repaired.
+* The defects of part 9 were found by reading and confirmed in the code; five
+  are being repaired. Most of part 11 was found by reading. Each needs a
+  failing test before it is repaired; one that cannot be made to fail is
+  reported, not repaired.
+* What is being built already was compared by its orders, not by its result.
+  The delivery that goes on there compares its part with what was merged.
+* The plan for cameras had no text yet on 25 December, only the one that names
+  devices (`spec-identify.md`). Its words for a menu entry and for switching a
+  port off and on are to be compared when it is there.
+* The way into Teams, Telegram's and ntfy's messages are from their own
+  documentation. Each is tried once against the real service before it counts
+  as done.
 * How each platform asks before it restarts is from what is written about it;
   only the simulator can be tried here. Every `restart` block starts
   `unverified`, and the plan says so.
@@ -4798,18 +4846,18 @@ nothing here was built or measured.
   documentation (MySQL's `host_cache`, PostgreSQL's protocol, MS-TDS). The
   tests speak the same bytes; a real server of each kind should be asked once
   by hand.
-* That macOS saves nothing for a *Download* button is read from the shell's
-  source. It needs a Mac.
+* Whether a *Download* button leaves a file on the desktop, and where, has to
+  be looked at on Windows first. (*Later*: by reading, macOS saves nothing.)
 * The comparison of parameter names (11.14) covers the 284 calls a script could
   read. A call whose parameters are put together elsewhere was not compared;
   the test it asks for has to say which ones it leaves out.
 * Every `login` block starts `unverified`: the line that sets a password, and
   the one that shows today's, are from what is written about each platform. The
   first device of each type is done alone.
-* What a DHCP server answers can only be heard on port 68. Linux asks for
-  rights for it, and on Windows the system's own client may hold it. Whether
-  both can listen at once has to be tried there; if not, the check says
-  `cannot_run` on Windows and the leases (11.14) remain.
+* What a DHCP server answers can only be heard on port 68, and on Windows the
+  system's own client may hold it. Whether both can listen at once has to be
+  tried there; if not, the check says `cannot_run` and the leases (11.14)
+  remain. (*Later*: Linux asks for rights for that port.)
 * The protocol of iperf3 is written down in its source and in no standard.
   Without the test against the real program the tool is not finished.
 * What a phone shows was seen in Chromium at the size of one, with touch. No
