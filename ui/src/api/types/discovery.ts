@@ -256,7 +256,7 @@ export interface ScanRequest {
   rate?: number;
   /** Addresses in flight at once, bounded by the settings' `concurrency`. */
   concurrency?: number;
-  /** Per-probe timeout, bounded by the settings. */
+  /** Per-probe timeout, 50 to 30000. Left out = the settings'; it may be longer than theirs. */
   timeout_ms?: number;
   /** The UDP port SNMP is asked on. Default 161. */
   snmp_port?: number;

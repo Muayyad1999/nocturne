@@ -182,11 +182,11 @@ Events:
 | `discovery.scans_changed` | `{deleted}` |
 
 Settings (section `discovery`), the leash on every scan — a request may ask
-for less and never for more, and each value is brought into range when it is
-read: `max_hosts` 4096 (≤ 65536), `rate` 500 (≤ 20000), `concurrency` 64
-(≤ 512), `timeout_ms` 800 (50–30000), `ports` `"22,23,80,443,161,8291"`,
-`allow_public` false, `never_scan` [], `keep_scans` 20 (≤ 200),
-`max_crawl_depth` 3 (≤ 8).
+for less and never for more (only a longer timeout: that sends nothing more),
+and each value is brought into range when it is read: `max_hosts` 4096
+(≤ 65536), `rate` 500 (≤ 20000), `concurrency` 64 (≤ 512), `timeout_ms` 800
+(50–30000), `ports` `"22,23,80,443,161,8291"`, `allow_public` false,
+`never_scan` [], `keep_scans` 20 (≤ 200), `max_crawl_depth` 3 (≤ 8).
 
 ## Tests
 

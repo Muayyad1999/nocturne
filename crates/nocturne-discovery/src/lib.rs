@@ -22,10 +22,10 @@
 //!    no sweep at startup, and no "while we are here" probing from any other
 //!    code path in this crate.
 //! 2. **The settings are the leash, not a suggestion.** `max_hosts`, `rate`,
-//!    `concurrency`, `timeout_ms` and the `never_scan` list bound every scan
-//!    ([`settings`]). A request may ask for *less* than the settings allow
-//!    and never for more, and a block in `never_scan` is dropped from the
-//!    plan whatever the request says.
+//!    `concurrency` and the `never_scan` list bound every scan ([`settings`]).
+//!    A request may ask for *less* than the settings allow and never for more
+//!    (it may wait longer for an answer: that sends nothing more), and a block
+//!    in `never_scan` is dropped from the plan whatever the request says.
 //! 3. **Targets are vetted before a packet is sent** ([`targets`]):
 //!    multicast, broadcast and unspecified addresses are refused outright;
 //!    anything that is not private, link-local, unique-local or loopback is

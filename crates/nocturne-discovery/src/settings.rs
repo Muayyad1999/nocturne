@@ -88,7 +88,8 @@ pub struct Limits {
 impl DiscoverySettings {
     /// A request may lower any of these; asking for more than the settings
     /// allow silently gets the settings' value, because the settings are the
-    /// administrator's decision and the request is a user's wish.
+    /// administrator's decision and the request is a user's wish. The timeout
+    /// is the exception: a longer wait sends nothing more.
     pub fn limits(&self, asked: &crate::model::ScanRequest) -> Limits {
         let narrow = |asked: u32, allowed: u32| match asked {
             0 => allowed,
