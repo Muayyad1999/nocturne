@@ -36,7 +36,7 @@ use std::collections::BTreeSet;
 use crate::channel::{Channel, MAX_WIDTH_MHZ, Span};
 use crate::level::{db, hundredths, lin, meets};
 use crate::rate::RateTable;
-use crate::survey::{BinState, Bins, Coverage, End, Peer, combine, placements};
+use crate::survey::{BinState, Bins, Coverage, End, Peer, combine, heard_on};
 
 use super::input::{EndInput, Leak, OwnRadio, Policy, Verdict};
 use super::key;
@@ -256,12 +256,10 @@ impl<'a> EndEvidence<'a> {
                         )
                     });
                 }
-                heard.extend(
-                    placements(network)
-                        .iter()
-                        .map(Channel::span)
-                        .filter(|span| !span.is_empty()),
-                );
+                let (span, _) = heard_on(network);
+                if !span.is_empty() {
+                    heard.push(span);
+                }
             }
             each.push(bins);
         }

@@ -385,6 +385,48 @@ fn an_end_that_does_not_know_its_peer_is_not_scored_on_what_may_be_that_peer() {
     let airtime = evaluate(&airtime);
     assert!(airtime.not_scored.is_empty(), "{:?}", airtime.not_scored);
     share(scored(&airtime, ch(5755, 40)).q, 0.3, 0.300);
+
+    // A neighbour on the same mast whose slave does not know its master:
+    // read as drowned by that master already, it would have nothing left to
+    // lose to this link beside it, and the harm would be none.
+    let mut neighbour = link(
+        ch(5785, 20),
+        vec![usage("l2-m", End::Master, &[])],
+        vec![scan(
+            "l2-s",
+            End::Slave,
+            &[5785],
+            -95,
+            ch(5785, 20),
+            vec![network("00:0C:42:CC:00:07", 5785, 20, -55)],
+        )],
+    )
+    .link;
+    neighbour.id = "link-2".to_string();
+    neighbour.slave.peer = Vec::new();
+    let mut input = link(
+        ch(5745, 20),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5765, 20)]);
+    input.others = vec![OtherLink {
+        link: neighbour,
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: Vec::new(),
+            coupled_dbm: Some(-48.0),
+            synchronised: false,
+        }],
+    }];
+    assert_eq!(
+        scored(&evaluate(&input), ch(5765, 20)).assumed,
+        vec![
+            "the harm to link link-2: the address of the link's own peer is not known at the \
+             slave, and a network its survey decoded may be that peer"
+        ]
+    );
 }
 
 #[test]

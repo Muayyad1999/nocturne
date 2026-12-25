@@ -45,7 +45,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::channel::{CONTROL_WIDTH_MHZ, Channel, MAX_WIDTH_MHZ};
+use crate::channel::{CONTROL_WIDTH_MHZ, Channel, MAX_WIDTH_MHZ, Span};
 use crate::level::{db, lin};
 
 /// Which end of a link a survey looked from.
@@ -569,13 +569,7 @@ impl Survey {
             if peer.is_peer(&network.address) {
                 continue;
             }
-            let placements = placements(network);
-            let Some(own_bins) = placements
-                .first()
-                .map(|channel| channel.span().bins().len())
-            else {
-                continue;
-            };
+            let (span, own_bins) = heard_on(network);
             if own_bins == 0 {
                 continue;
             }
@@ -592,11 +586,7 @@ impl Survey {
                 p_assumed,
                 measured_in_busy_hours: false,
             };
-            let keys: BTreeSet<u32> = placements
-                .iter()
-                .flat_map(|channel| channel.span().bins())
-                .collect();
-            for k in keys {
+            for k in span.bins() {
                 bins.add(k, heard);
             }
         }
@@ -615,31 +605,40 @@ impl Survey {
     }
 }
 
-/// Where a decoded network may sit. With its offset, or 20 MHz or narrower,
-/// one place; wider with no offset, every place its control channel could
-/// hold within it.
-pub(crate) fn placements(network: &SurveyNetwork) -> Vec<Channel> {
+/// The stretch of spectrum a decoded network may lie on, and how many bins
+/// its own width is. With its offset, or 20 MHz or narrower, that is one place;
+/// wider with no offset, every place its control channel could hold within it.
+///
+/// Those places follow each other 20 MHz apart and each is wider than that,
+/// so they are one stretch, and are given as one: the widest network has 432
+/// of them, and two scans that listed a thousand such networks each took a
+/// minute and a half to score when they were laid over the bins place by place.
+pub(crate) fn heard_on(network: &SurveyNetwork) -> (Span, usize) {
+    let at = |width, offset| Channel::new(network.control_mhz, width, offset).span();
+    let one = |span: Span| (span, span.bins().len());
     let width = network.width_mhz.unwrap_or(CONTROL_WIDTH_MHZ);
     // Wider than any radio's, the width places it nowhere: it was decoded on
     // its control channel, and is heard there.
     if width > MAX_WIDTH_MHZ {
-        return vec![Channel::new(network.control_mhz, CONTROL_WIDTH_MHZ, 0)];
+        return one(at(CONTROL_WIDTH_MHZ, 0));
     }
     if let Some(offset) = network.offset_mhz {
-        return vec![Channel::new(network.control_mhz, width, offset)];
+        return one(at(width, offset));
     }
     if width <= CONTROL_WIDTH_MHZ {
-        return vec![Channel::new(network.control_mhz, width, 0)];
+        return one(at(width, 0));
     }
-    let half = i64::from(width) / 2;
-    (0..i64::from(width / CONTROL_WIDTH_MHZ))
-        .filter_map(|i| {
-            let offset = half - i64::from(CONTROL_WIDTH_MHZ) / 2 - i * i64::from(CONTROL_WIDTH_MHZ);
-            i32::try_from(offset)
-                .ok()
-                .map(|offset| Channel::new(network.control_mhz, width, offset))
-        })
-        .collect()
+    // The control channel at the bottom of it, and at the top. Both are within
+    // half of `MAX_WIDTH_MHZ` of 0.
+    let step = CONTROL_WIDTH_MHZ as i32;
+    let above = (width / 2) as i32 - step / 2;
+    let below = above - (width / CONTROL_WIDTH_MHZ - 1) as i32 * step;
+    let highest = at(width, above);
+    let span = Span {
+        lo_khz: at(width, below).lo_khz,
+        hi_khz: highest.hi_khz,
+    };
+    (span, highest.bins().len())
 }
 
 fn finite(x: Option<f64>) -> Option<f64> {

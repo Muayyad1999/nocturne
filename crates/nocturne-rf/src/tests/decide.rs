@@ -1306,6 +1306,17 @@ fn a_master_nocturne_cannot_ask_still_gets_its_best_channel_for_whoever_controls
     assert_eq!(worth_it.best, Some(ch(5795, 40)));
     assert_eq!(worth_it.decision, Decision::Proposal);
 
+    // Surveys of the master from the days before it could no longer be asked
+    // show that end, and what is recommended to somebody else still has to
+    // gain twice what a move Nocturne makes must.
+    let mut lost_since = input.clone();
+    lost_since.link.master.signal_dbm = Some(-55.0);
+    lost_since.link.master.surveys = vec![fresh(usage("m", End::Master, &[]))];
+    let lost = evaluate(&lost_since);
+    assert!(!lost.one_sided);
+    assert_eq!(lost.best, Some(ch(5795, 40)));
+    figure(lost.required.unwrap(), 0.2, 0.20, 2);
+
     // What the slave rules out stays ruled out: a channel it does not look on
     // is recommended to nobody, and the person is told to prepare the slave,
     // not that the channel is a radar channel.

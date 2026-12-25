@@ -351,6 +351,20 @@ fn a_wide_network_whose_place_was_not_given_is_heard_wherever_it_could_be() {
         assert_eq!(bin.p_dbm, -61.0 - db(8.0));
     }
 
+    // An 80 MHz one has four places, and the widest there is has 432. They are
+    // one stretch, from the lowest to the highest of them, and what lies below
+    // 0 MHz is nowhere.
+    for (width, stretch, own_bins) in [(80, 5675..5815, 16.0), (8_640, 0..14_375, 1_728.0)] {
+        let mut wide = network("02:00:00:00:00:06", 5745, width, 0, -61);
+        wide.offset_mhz = None;
+        let heard = bins(&scan("wide", End::Master, &[], vec![wide]), false);
+        let keys: Vec<u32> = heard.iter().map(|(k, _)| k).collect();
+        assert_eq!(keys, stretch.step_by(5).collect::<Vec<u32>>());
+        for (_, bin) in heard.iter() {
+            assert_eq!(bin.p_dbm, -61.0 - db(own_bins));
+        }
+    }
+
     // With its offset given, it is where it is.
     let placed = bins(
         &scan(

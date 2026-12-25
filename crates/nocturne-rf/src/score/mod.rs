@@ -198,16 +198,19 @@ impl<'a> Ctx<'a> {
         };
         let for_the_master = judged.only_the_master_unseen;
         let rankable = judged.reasons.is_empty() || for_the_master;
-        // Doubled where an end is blind; and a radar channel is shown with
-        // what it would have had to clear, twice what a clear one must. A
-        // master that cannot be asked makes every channel's status unknown,
-        // the present one's too: a recommendation to whoever controls it goes
-        // by the list that was read, or it would have to gain twice what a
-        // move of a link must whose slave is the end that cannot be asked.
+        // Doubled where an end is blind, and for a recommendation to somebody
+        // else also where surveys from before the master could no longer be
+        // asked show its end; and a radar channel is shown with what it would
+        // have had to clear, twice what a clear one must. A master that cannot
+        // be asked makes every channel's status unknown, the present one's
+        // too: a recommendation to whoever controls it goes by the list that
+        // was read, or it would have to gain twice what a move of a link must
+        // whose slave is the end that cannot be asked.
         let policy = &self.input.policy;
+        let one_ended = self.blind() || link.master.radio.is_none();
         let clear = rules::radar_status_read(self.input, c) == Radar::NotRadar;
         let required =
-            policy.min_gain * if self.blind() { 2.0 } else { 1.0 } * if clear { 1.0 } else { 2.0 };
+            policy.min_gain * if one_ended { 2.0 } else { 1.0 } * if clear { 1.0 } else { 2.0 };
         let mut assumed = Vec::new();
         let named = master
             .assumed

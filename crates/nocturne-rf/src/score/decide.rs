@@ -3,7 +3,8 @@
 //! ```text
 //! base     = max( A(cur), k_dfs(cur) * Qach(cur) )      A(cur) alone where Qach is unknown
 //! gain     = A(best) - base
-//! required = min_gain * (2 if an end is blind)           (shown as twice that for a radar channel)
+//! required = min_gain * (2 if an end is blind, or the master cannot be asked)
+//!                                                       (shown as twice that for a radar channel)
 //! qualifies today = gain >= required AND A(best) >= min_ratio * base
 //! ```
 //!
