@@ -1107,10 +1107,11 @@ offered.
 * **A login that may write** is a vault entry of its own, chosen by a person for
   this switch and used for nothing else; v3 with encryption stands first, and of
   a 2c word the plan says "readable on the wire".
-* **Refused while planning**, each with its sentence: an uplink, a neighbour
-  that is a network device, a port with a second MAC (a box: then everybody
-  behind it is listed and the words are typed), a port that `ports.leads` or a
-  person keeps off, our own way to that switch, no login that may write.
+* **Refused while planning**, each with its sentence: an uplink; a neighbour
+  that is a network device; a port with a second MAC, unless that is a box which
+  gets its power there (then everybody behind it is listed and the words are
+  typed); a port that `ports.leads` or a person keeps off; our own way to that
+  switch; no login that may write.
 * **Order.** The step stands in the journal · state, MACs and neighbours are
   read again and are those of the plan · *on* is written while it still is on: a
   switch that refuses this has refused before anything went dark · *off*, read
@@ -1566,10 +1567,10 @@ change of its own, as today. And `Intent::Port` (S29), planned by
 Called by name, each may be absent: `places.where, .coverage, .set, .apply,
 .search`, `locate.hosts, .history, .host`, `unmanaged.*`, `porttest.*`,
 `ports.card, .change`, `plans.get`, `topology.manual.save`,
-`monitor.parents.save, .outages, .watch.start`, `alerts.raise, .clear`,
-`maintenance.save`, `changes.create, .plan, .get, .apply`, `config.versions,
-.get, .diff`, `ipam.next_address, .search`, `tickets.save`, `files.*`,
-`reports.*`, `identity.*`, `discovery.*`.
+`monitor.parents.save`, `monitor.outages`, `monitor.watch.start`, `alerts.raise,
+.clear`, `maintenance.save`, `changes.create, .plan, .get, .apply`,
+`config.versions, .get, .diff`, `ipam.next_address, .search`, `tickets.save`,
+`files.*`, `reports.*`, `identity.*`, `discovery.*`.
 
 **Errors** as everywhere, `details.why` beside the code: `refused`
 (`{tries_left?}`), `locked` (`{until?}`), `no_login`, `not_set_up`, `full`
@@ -1730,16 +1731,18 @@ the marked ones (●) in the lab:
 | | | forty unmanaged switches from a list | 5 |
 
 **On other screens**, in one line each: *Devices* cameras in the list, a small
-picture if wanted · *a switch* the strip "Cameras on this switch" by port, and
-before a port is shut "Camera 21 hangs here", with its picture · *alerts and
-incidents* cause and place, last picture, *Test now* · *Topology* a camera is a
-leaf of its box or port, folded into a number until asked · *Places*: a box with
-the pictures of what hangs there, the port test with the picture of the one that
-went dark, the floor plan with state, cone and live picture · *Overview and
-boards* the counting line, "38 of 40 recorded last night", causes, one camera ·
-*Changes* the table above · *Search* number, name, nickname, old name, address,
-serial number, the last four of a MAC in any spelling; "b nrth" is found; `W`
-shows the picture right there · *Assistant* the sentence, the verdict, tables.
+picture if wanted, and in the menu of a device *Live view*, *Test now* and
+*Where is it* (`deviceActions` of `pieces`, given by `u/offers.ts`) · *a switch*
+the strip "Cameras on this switch" by port, and before a port is shut "Camera 21
+hangs here", with its picture · *alerts and incidents* cause and place, last
+picture, *Test now* · *Topology* a camera is a leaf of its box or port, folded
+into a number until asked · *Places*: a box with the pictures of what hangs
+there, the port test with the picture of the one that went dark, the floor plan
+with state, cone and live picture · *Overview and boards* the counting line, "38
+of 40 recorded last night", causes, one camera · *Changes* the table above ·
+*Search* number, name, nickname, old name, address, serial number, the last four
+of a MAC in any spelling; "b nrth" is found; `W` shows the picture right there ·
+*Assistant* the sentence, the verdict, tables.
 
 **On the phone**, from 360 px: `/go/c/:id` is a camera: picture on top,
 sentence, place, *Test now*, *Note*. `/go/aim/:id` is the ladder's page: the
@@ -1793,7 +1796,7 @@ so in one sentence.
 * **Days**: the number of days a grant of `back` carries holds for film, small
   pictures, clips and copies alike. Beyond it: "You may look back 7 days", never
   "nothing recorded".
-* **Held to Building B**: cameras whose place there a person *wrote* (`Places`
+* **Held to Building B**: cameras whose place there a person *wrote* (Places
   answers nothing else). A place that only follows from the network gives nobody
   a right; "write it for these 40" is offered to whoever may. Everything counts
   only what the caller may see and says so: "18 of 40 shown".
@@ -1840,7 +1843,7 @@ whatever hangs. The plan for 200 addresses: 60 s, eight at a time, the store's
 lock held half a second at most.
 
 **The picture**: a tile somebody else already watches shows its first picture in
-300 ms, a new one one second after its first whole picture came. 64 light
+300 ms, any other one second after its first whole picture came. 64 light
 streams of 512 kbit/s to 16 windows cost Nocturne one processor core at most,
 because it passes bytes and touches no picture. 200 lost streams are back 30 s
 after the power, with at most eight sign-ins a second. A source keeps 8 MB at
@@ -2241,6 +2244,7 @@ recorded or documented answers under `crates/nocturne-drivers/tests/web/<id>/`.
 `nothing_but_these_objects_is_ever_written` (an agent that writes down every
 SET), `commands_and_snmp_make_the_same_plan`,
 `the_reading_login_is_never_used_to_write`.
+
 ## Compared with the four programs of the two makers
 
 ConfigTool and EZTools set up (A), SmartPSS and EZStation watch (V), and both
@@ -2649,7 +2653,7 @@ stands in for it.
 
 | | Deliveries | At its end a person can say |
 |---|---|---|
-| 1 | S1, S2, S3, S4, S5, S6a, S8a | "Here are my cameras, with switch, port and building", for those typed, pasted, or seen in a switch's table |
+| 1 | S1, S2, S3, S4, S5, S6a, S8a | "Here are my cameras, with switch, port and building", for those typed, pasted, or already among the devices |
 | 2 | S7, S9a, **S10**, S6b, S11, S29 | "It found all of them, says what is not known, shows me the picture beside the port, and restarts one that hangs" |
 | 3 | S8b, S12, S14, S16 | "This login works on 38 of 40. That grey box is a UPS. The gate is on the second screen" |
 | 4 | S9b, S13, S15, S23 | "Camera 14 is dark because ATTIC-B has no power. Now it has the right name, time and picture" |
