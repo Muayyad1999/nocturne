@@ -35,9 +35,12 @@ Methods used: `radio.status`, `radio.links`, `radio.link.get/.save/.delete`,
 `radio.links.refresh`, `radio.evaluate`, `radio.surveys`, `radio.history`, the
 five that make a change (`radio.survey.request`, `radio.retune.propose`,
 `radio.prepare.propose`, `radio.drill.propose`, `radio.guard.remove.propose`),
-`changes.guards`, `metrics.series`, `metrics.query_many`, `settings.get`,
-`devices.list`. A build that lacks one of them loses the button or the panel
-and says so; it is never asked for what `app.methods` does not list.
+`changes.guards`, `monitor.radio` (the radios of a device, when two are paired
+by hand), `metrics.series`, `metrics.query_many`, `settings.get`,
+`devices.list`, `app.methods`. A build that lacks one of them loses the button
+or the panel and says so; it is never asked for what `app.methods` does not
+list. Events: the five of the feature, `monitor.radio.updated`,
+`changes.changed`, `settings.changed`.
 
 ## Decisions
 
