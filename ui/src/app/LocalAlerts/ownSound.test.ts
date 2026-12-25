@@ -62,8 +62,11 @@ describe('a sound of your own', () => {
       '“big.wav” is 2.5 MiB; a sound of your own can be at most 2 MiB.',
     );
     await expect(keepOwnSound(file('long.ogg', '22.4'), ['critical'], browser)).rejects.toThrow(
-      '“long.ogg” lasts 22.4 s; a sound of your own can last at most 15 s.',
+      '“long.ogg” lasts 22.4 s; a sound of your own can last at most 15 s.',
     );
+    // Hardly over it, and still said to be.
+    await expect(keepOwnSound(file('big.wav', '3', 2 * 1024 * 1024 + 1), ['critical'], browser)).rejects.toThrow('“big.wav” is 2.1 MiB; ');
+    await expect(keepOwnSound(file('long.ogg', '15.001'), ['critical'], browser)).rejects.toThrow('“long.ogg” lasts 15.1 s; ');
     await expect(keepOwnSound(file('notes.txt', 'garbage'), ['critical'], browser)).rejects.toThrow(
       'This browser cannot play “notes.txt”. Choose a sound in a format it plays, such as WAV, MP3 or Ogg.',
     );

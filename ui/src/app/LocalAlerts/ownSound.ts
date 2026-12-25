@@ -13,7 +13,6 @@
 
 import { create } from 'zustand';
 import type { Severity } from '@/api/types/monitor';
-import { formatBytes } from '@/lib/format';
 import { getThisScreen, setThisScreen } from './prefs';
 import type { OwnSoundInfo } from './types';
 
@@ -47,8 +46,9 @@ export type SoundFile = Pick<File, 'name' | 'size' | 'arrayBuffer'>;
 const NO_STORE =
   'This browser does not keep files for this page (a private window may not), so a sound of your own cannot be kept here.';
 
-function seconds(ms: number): string {
-  return `${Math.round(ms / 100) / 10} s`;
+/** What is over a limit, rounded up to tenths of its unit: a byte too many must not read as the limit itself. */
+function over(value: number, one: number, unit: string): string {
+  return `${Math.ceil((value * 10) / one) / 10}\u00a0${unit}`;
 }
 
 /**
@@ -57,7 +57,7 @@ function seconds(ms: number): string {
  */
 export async function checkOwnSound(file: SoundFile, apis: OwnSoundApis): Promise<{ bytes: ArrayBuffer; duration_ms: number }> {
   if (file.size > OWN_SOUND_MAX_BYTES) {
-    throw new Error(`“${file.name}” is ${formatBytes(file.size)}; a sound of your own can be at most 2 MiB.`);
+    throw new Error(`“${file.name}” is ${over(file.size, 1024 * 1024, 'MiB')}; a sound of your own can be at most 2 MiB.`);
   }
   const bytes = await file.arrayBuffer();
   let duration: number;
@@ -72,7 +72,7 @@ export async function checkOwnSound(file: SoundFile, apis: OwnSoundApis): Promis
   const durationMs = Math.round(duration * 1000);
   if (!(durationMs > 0)) throw new Error(`There is no sound in “${file.name}”.`);
   if (durationMs > OWN_SOUND_MAX_MS) {
-    throw new Error(`“${file.name}” lasts ${seconds(durationMs)}; a sound of your own can last at most 15 s.`);
+    throw new Error(`“${file.name}” lasts ${over(durationMs, 1000, 's')}; a sound of your own can last at most 15 s.`);
   }
   return { bytes, duration_ms: durationMs };
 }

@@ -96,6 +96,17 @@ describe('quiet hours, mute and silence here', () => {
     expect(screen.sirens()).toBe(1);
   });
 
+  it('a mute taken back before the burst has come costs no sound', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    screen.announce(firing());
+    await pass(500);
+    screen.setPrefs({ muted_until: 'manual' });
+    await pass(500);
+    screen.setPrefs({ muted_until: null });
+    await pass(1_500);
+    expect(screen.sirens()).toBe(1);
+  });
+
   it('muting cuts the siren and the line that are playing', async () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
     screen.announce(firing());
@@ -982,6 +993,18 @@ describe('when it is closed', () => {
     await pass(SETTLE_MS);
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     waiting.runtime.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('while it asks whether another tab plays, the answer changes nothing any more', async () => {
+    const screen = await started(screenHarness());
+    let answer = (_plays: boolean) => {};
+    vi.spyOn(screen.election, 'playsElsewhere').mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    screen.announce(firing());
+    screen.runtime.dispose();
+    answer(true);
+    await pass(0);
+    expect(screen.lines()).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

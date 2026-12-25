@@ -283,11 +283,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   let ticker: ReturnType<typeof setInterval> | undefined;
   let tickedAt = 0;
-  /** This look is a tick that came late, and so would any timer it sets. */
-  let timersLate = false;
-  let flushing = false;
   let disposed = false;
-  let started = false;
   const stops: (() => void)[] = [];
 
   const context = (): ScreenContext => ({ channels, listen: prefs.listen, desktop: apis.desktop, lists: LISTS_EVERY_ALERT });
@@ -420,10 +416,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   /**
    * Looks at everything again: what is due goes into a burst, and the strip,
    * the live regions and the tab say what is so now. Run on every change and,
-   * while anything rings, every second.
+   * while anything rings, every second. `timersLate`: this look is a tick that
+   * came late, and so would any timer it sets.
    */
-  function evaluate(): void {
-    if (disposed || !started) return;
+  function evaluate(timersLate = false): void {
+    if (disposed) return;
     const local = apis.localNow();
     const now = clock.now();
     const here = context();
@@ -445,7 +442,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
         return;
       }
       if (apis.gate.snapshot().state !== 'running') {
-        heldBack.set(alert.id, Math.max(slot, heldBack.get(alert.id) ?? 0));
+        heldBack.set(alert.id, slot);
         return;
       }
       // Another tab plays it, and records it for this one.
@@ -457,7 +454,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       // a burst set off by one of them would come a minute later, when the
       // slot is over. That one look finds all there is to gather, and the
       // strip is written before the first tone all the same.
-      if (timersLate && !flushing) late.push(item);
+      if (timersLate) late.push(item);
       else burst.add(item);
     };
 
@@ -560,10 +557,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   function tick(): void {
     const local = apis.localNow();
-    timersLate = local - tickedAt > LATE_TICK_MS;
+    const timersLate = local - tickedAt > LATE_TICK_MS;
     tickedAt = local;
-    evaluate();
-    timersLate = false;
+    evaluate(timersLate);
   }
 
   // --------------------------------------------------------------- playing
@@ -619,9 +615,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     }
     // Whatever changed in the meantime — a mute, a tab that took over, sound
     // that stopped running — is looked at again from the start.
-    flushing = true;
     evaluate();
-    flushing = false;
   }
 
   /** Once sound runs and this tab plays: each alert held back that still rings sounds once, and so does a test. */
@@ -834,8 +828,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   return {
     start(initial) {
-      if (started) return;
-      started = true;
       prefs = initial;
       stops.push(apis.subscribe('*', (event) => clock.observe(event.at)));
       stops.push(judged<AlertsChangedEvent>('alerts.changed', onAlertsChanged));
