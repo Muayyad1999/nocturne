@@ -113,6 +113,9 @@ describe('speech', () => {
     const body = notificationWords(long, TITLE).body;
     expect(Array.from(body)).toHaveLength(TEXT_LIMIT);
     expect(cleanText('Zürich-CORE_1 (rack 4): 95%')).toBe('Zürich-CORE_1 (rack 4): 95%');
+    // Vowel signs and tone marks are part of their letters: "device down" in Thai and Hindi, whole.
+    expect(cleanText('อุปกรณ์ล่ม')).toBe('อุปกรณ์ล่ม');
+    expect(cleanText('डिवाइस बंद है')).toBe('डिवाइस बंद है');
     // A device's name goes through the same cleaning.
     expect(notificationWords(alert({ device: 'SW<script>1' }), DEVICE).title).toBe('Critical alert on SW script 1');
   });
@@ -203,5 +206,55 @@ describe('the speaker', () => {
     const speaker = createSpeaker(remoteOnly.apis, () => {});
     speaker.say('anything', { voice: 'Google UK English', volume: 70 });
     expect(remoteOnly.spoken).toEqual([]);
+  });
+
+  it('takes a line back while it is said, while it waits, and not once it is over', () => {
+    const fake = fakeSynthesis([local]);
+    const cancel = vi.spyOn(fake.apis.synthesis, 'cancel');
+    const speaker = createSpeaker(fake.apis, () => {});
+    const options = { voice: null, volume: 70 };
+    const first = speaker.say('first', options);
+    const second = speaker.say('second', options);
+    second();
+    expect(cancel).not.toHaveBeenCalled();
+    const third = speaker.say('third', options);
+    first();
+    // Cut short, and the one waiting behind it goes on.
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'third']);
+    fake.spoken[1]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    third();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not held up for good by an engine that never says a line has ended', () => {
+    vi.useFakeTimers();
+    const fake = fakeSynthesis([local]);
+    const cancel = vi.spyOn(fake.apis.synthesis, 'cancel');
+    const speaker = createSpeaker(fake.apis, () => {});
+    speaker.say('Critical alert: Device down.', { voice: null, volume: 70 });
+    speaker.say('High alert: Interface down.', { voice: null, volume: 70 });
+    vi.advanceTimersByTime(3_000);
+    expect(fake.spoken).toHaveLength(1);
+    vi.advanceTimersByTime(2_000);
+    // Its queue is emptied first, or the next line would wait behind the stuck one.
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['Critical alert: Device down.', 'High alert: Interface down.']);
+    // A late word about the first line does not end the second.
+    fake.spoken[0]?.onerror?.({ error: 'canceled' } as unknown as SpeechSynthesisErrorEvent);
+    speaker.say('third', { voice: null, volume: 70 });
+    expect(fake.spoken).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it('asks for the voices as soon as it is made: a browser loads them only when asked', () => {
+    const fake = fakeSynthesis([local]);
+    const voices = vi.spyOn(fake.apis.synthesis, 'getVoices');
+    createSpeaker(fake.apis, () => {});
+    expect(voices).toHaveBeenCalledTimes(1);
+    // No speech in this browser at all.
+    const none = createSpeaker({ synthesis: undefined, Utterance: undefined }, () => {});
+    expect(() => none.say('anything', { voice: null, volume: 70 })()).not.toThrow();
+    expect(() => none.stop()).not.toThrow();
   });
 });

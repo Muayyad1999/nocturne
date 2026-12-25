@@ -81,4 +81,32 @@ describe('bursts', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(busy.frequencies().filter((frequency) => frequency === 880)).toHaveLength(13 * 3);
   });
+
+  it('a site that comes back is one line, not one for each alert that resolved', async () => {
+    const resolved = item({ kind: 'resolved', stage: 'resolved', slot: null, sound: 'chime', line: 'Resolved: Device down.' });
+    const news = item({ severity: 'critical', line: 'Critical alert: Device down.' });
+    expect(composeBurst([resolved, resolved, news]).line).toBe('Resolved: Device down. Resolved: Device down. Critical alert: Device down.');
+    expect(composeBurst([resolved, resolved, news, news]).line).toBe('2 new alerts, 2 critical. 2 alerts resolved.');
+    expect(composeBurst([news, resolved, resolved, resolved, resolved]).line).toBe('1 new alert, 1 critical. 4 alerts resolved.');
+    // A test is said whatever else is due: somebody is listening for it.
+    const test = item({ kind: 'test', alertId: null, severity: null, line: 'This is a test.' });
+    expect(composeBurst([resolved, resolved, resolved, test]).line).toBe('3 alerts resolved. This is a test.');
+
+    const screen = screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true })] });
+    screen.start();
+    await vi.advanceTimersByTimeAsync(0);
+    for (let index = 0; index < 40; index += 1) {
+      screen.change(firing({ severity: 'high', state: 'resolved', resolved_at: Date.now() }), 'resolved');
+    }
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(screen.speech.lines).toEqual(['40 alerts resolved.']);
+    expect(screen.frequencies()).toEqual([1318.51, 1046.5]);
+  });
+
+  it("a clock that is set back does not count yesterday's sounds against this minute", () => {
+    const limit = new RateLimit(12, 60_000);
+    for (let index = 0; index < 12; index += 1) limit.allow(T0 + index);
+    expect(limit.allow(T0 + 20)).toBe(false);
+    expect(limit.allow(T0 - 3_600_000)).toBe(true);
+  });
 });

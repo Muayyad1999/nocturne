@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createElection, electFrom, SPEAKER_LOCK } from './election';
+import { createElection, electFrom, SPEAKER_LOCK, type Election } from './election';
 import { fakeBroadcast, fakeLocks, fakeStorage } from './fakes.fixture';
 import { SETTLE_MS } from './gate';
 import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
@@ -150,5 +150,89 @@ describe('one tab plays', () => {
     // Slot 1 is the new speaker's.
     await vi.advanceTimersByTimeAsync(30_000);
     expect([one.sirens(), two.sirens()]).toEqual([1, 1]);
+  });
+
+  it('where the browser refuses its locks to the page, the tabs elect without them', async () => {
+    // Site data blocked: the API is there, and every request is refused at once.
+    const request = vi.fn(async () => {
+      throw new DOMException('Access to the Locks API is denied in this context.', 'SecurityError');
+    });
+    const locks = { request, query: async () => ({ held: [], pending: [] }) } as unknown as LockManager;
+    const Channel = fakeBroadcast();
+    const tab = (id: string, BroadcastChannelApi: typeof BroadcastChannel | undefined) =>
+      createElection({ desktop: false, locks, BroadcastChannel: BroadcastChannelApi, id, now: () => Date.now() });
+    const changes = vi.fn();
+    const a = tab('a', Channel);
+    const b = tab('b', Channel);
+    a.subscribe(changes);
+    for (const election of [a, b]) election.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect([a.mode, b.mode]).toEqual(['broadcast', 'broadcast']);
+    expect([a.isSpeaker(), b.isSpeaker()]).toEqual([true, false]);
+    expect(changes).toHaveBeenCalled();
+    b.clicked();
+    expect([a.isSpeaker(), b.isSpeaker()]).toEqual([false, true]);
+
+    // And without a channel either, or with one that is refused as well, every tab plays.
+    class Refused {
+      constructor() {
+        throw new DOMException('denied', 'SecurityError');
+      }
+    }
+    for (const Api of [undefined, Refused as unknown as typeof BroadcastChannel]) {
+      const alone = tab('c', Api);
+      alone.setCanPlay(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect([alone.mode, alone.isSpeaker()]).toEqual(['every_tab', true]);
+    }
+  });
+
+  it('two hidden tabs whose timers run once a minute know each other, and only one is the speaker throughout', async () => {
+    const set = globalThis.setInterval;
+    vi.stubGlobal('setInterval', (callback: () => void) => set(callback, 60_000));
+    const Channel = fakeBroadcast();
+    const speakers = (): string[] => tabs.filter((tab) => tab.election.isSpeaker()).map((tab) => tab.id);
+    const seen: string[][] = [];
+    const tabs: { id: string; election: Election }[] = ['a', 'b', 'c'].map((id) => {
+      const election = createElection({ desktop: false, locks: undefined, BroadcastChannel: Channel, id, now: () => Date.now() });
+      election.subscribe(() => seen.push(speakers()));
+      return { id, election };
+    });
+    for (const { election } of tabs) election.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(10);
+    tabs[2]?.election.clicked();
+    expect(speakers()).toEqual(['c']);
+    seen.length = 0;
+    for (let minute = 0; minute < 5; minute += 1) await vi.advanceTimersByTimeAsync(60_000);
+    expect(speakers()).toEqual(['c']);
+    // Not for a moment did another one take itself for the speaker.
+    expect(seen).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it('a tab that is closed tells the others, and one that vanished is found out by its silence', async () => {
+    const Channel = fakeBroadcast();
+    let leave: () => void = () => {};
+    const tab = (id: string, onLeave?: (callback: () => void) => () => void) =>
+      createElection({ desktop: false, locks: undefined, BroadcastChannel: Channel, id, now: () => Date.now(), onLeave });
+    const staying = tab('b');
+    const closed = tab('a', (callback) => {
+      leave = callback;
+      return () => {};
+    });
+    for (const election of [staying, closed]) election.setCanPlay(true);
+    expect([staying.isSpeaker(), closed.isSpeaker()]).toEqual([false, true]);
+    leave();
+    expect(staying.isSpeaker()).toBe(true);
+    closed.dispose();
+
+    // A crash says nothing.
+    const crashed = new Channel('nocturne.screen');
+    crashed.postMessage({ id: '0', canPlay: true, clickedAt: Date.now() });
+    expect(staying.isSpeaker()).toBe(false);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(staying.isSpeaker()).toBe(true);
+    staying.dispose();
   });
 });
