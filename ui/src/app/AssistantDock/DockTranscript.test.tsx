@@ -107,10 +107,23 @@ let browser: Browser;
 /** Something at the end needs the reader. */
 let waiting: boolean;
 
-/** Draws the transcript, as a task of its own: what waits for the end of one has run. */
+/**
+ * Draws the transcript, as a task of its own: what waits for the end of one
+ * has run. What is said comes and goes inside an element of its own, as it
+ * does in the real one.
+ */
 async function show(...content: ReactNode[]): Promise<void> {
-  await act(async () => root.render(<DockTranscript waiting={waiting}>{content}</DockTranscript>));
+  await act(async () =>
+    root.render(
+      <DockTranscript waiting={waiting}>
+        <div>{content}</div>
+      </DockTranscript>,
+    ),
+  );
 }
+
+/** Whether the reader is told that something waits for them further down. */
+const line = () => host.textContent?.includes('The assistant is waiting for you') ?? false;
 
 beforeEach(async () => {
   watched.clear();
@@ -186,6 +199,14 @@ describe('a transcript whose reader is at the end', () => {
     browser.view = 357;
     browser.frame();
     expect(browser.below).toBe(0);
+    // The message is sent and its field is one line again. There is less to
+    // scroll, so the browser moves the view, and says so before anything else.
+    browser.view = 557;
+    browser.layout();
+    browser.frame();
+    await show(above(300), card(500, 'one'), card(300, 'two'));
+    browser.frame();
+    expect(browser.below).toBe(0);
   });
 
   it('is at the end of the next conversation, having read the beginning of the last', async () => {
@@ -231,7 +252,6 @@ describe('a transcript whose reader has scrolled up', () => {
   });
 
   it('is told that something waits at the end, and is taken there', async () => {
-    const line = () => host.textContent?.includes('The assistant is waiting for you') ?? false;
     await show(above(900), card(400, 'one'));
     browser.frame();
     browser.read(200);
@@ -263,6 +283,18 @@ describe('a transcript whose reader has scrolled up', () => {
     browser.read(0);
     waiting = false;
     await show(above(900), card(400, 'one'));
+    expect(line()).toBe(false);
+  });
+
+  it('is not sent to an end that is in view', async () => {
+    await show(above(2_000));
+    browser.frame();
+    browser.read(0);
+    // Another chat is chosen, and all of it fits. The view was at the top and
+    // still is: no scroll says that this is the end as well.
+    waiting = true;
+    await show(above(60), card(300, 'asked in the other chat'));
+    browser.frame();
     expect(line()).toBe(false);
   });
 
