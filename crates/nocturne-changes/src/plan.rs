@@ -28,6 +28,7 @@ use crate::apply;
 use crate::compare;
 use crate::db;
 use crate::model::{GuardPlan, Intent, Options, Plan, RiskLevel};
+use crate::names::Names;
 use crate::protect;
 use crate::redact::{self, Hider};
 use crate::risk;
@@ -77,8 +78,9 @@ pub fn predict(running: &str, commands: &[String], syntax: Syntax) -> (ConfigTre
 
 /// Check a hand-written list of configuration lines.
 ///
-/// Returns the lines as they will be sent, plus the words in them Nocturne
-/// does not recognise (which stop the change from being called low risk).
+/// Returns the lines as they will be sent — an interface the device has goes
+/// by the name the device writes — plus the words in them Nocturne does not
+/// recognise (which stop the change from being called low risk).
 ///
 /// A refusal names the line it is about, and a refusal is an error message:
 /// it goes to the caller, into a job's record and its log. So the line is
@@ -87,6 +89,7 @@ pub fn predict(running: &str, commands: &[String], syntax: Syntax) -> (ConfigTre
 fn validate_lines(
     lines: &[String],
     syntax: Syntax,
+    names: &Names,
     hide: &Hider,
 ) -> AppResult<(Vec<String>, Vec<String>)> {
     let mut commands: Vec<String> = Vec::new();
@@ -146,6 +149,11 @@ fn validate_lines(
                 )));
             }
         }
+        let spelled = match names.header(line) {
+            Ok(spelled) => spelled,
+            Err(why) => return refuse(hide.text(&why)),
+        };
+        let line = spelled.as_deref().unwrap_or(line);
         let opens = hier::opens_section(line, syntax);
         if lower == "exit" || lower == "quit" || lower == "end" {
             section = None;
@@ -306,14 +314,17 @@ pub async fn plan_on(
             what = spec.what
         ));
     }
+    let names = Names::of(&ConfigTree::parse(&running, syntax));
     let (mut commands, unknown) = match intent {
-        Intent::Lines { lines } => validate_lines(lines, syntax, &hide)?,
+        Intent::Lines { lines } => validate_lines(lines, syntax, &names, &hide)?,
         Intent::Intended {
             config,
             exact,
             apart,
         } => {
-            let config = apart::whole(config, apart.as_deref());
+            let config = names
+                .config(&apart::whole(config, apart.as_deref()), syntax)
+                .map_err(|why| AppError::invalid(hide.text(&why)))?;
             let remediation = hier::remediate(&running, &config, syntax);
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
@@ -873,7 +884,7 @@ mod tests {
     /// The checks of a hand-written list, with the engine's own rules for
     /// what is a secret.
     fn validate_lines(lines: &[String], syntax: Syntax) -> AppResult<(Vec<String>, Vec<String>)> {
-        super::validate_lines(lines, syntax, &Hider::for_patterns(&[]))
+        super::validate_lines(lines, syntax, &Names::default(), &Hider::for_patterns(&[]))
     }
 
     #[test]

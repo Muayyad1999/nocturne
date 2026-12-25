@@ -101,6 +101,25 @@ pub fn same(a: &str, b: &str) -> bool {
     long(a).eq_ignore_ascii_case(&long(b))
 }
 
+/// What every spelling of an interface's name has in common: its long form in
+/// lower case, the numbers without leading zeros. `fa0/1`, `Fa 0/1` and
+/// `fastethernet0/01` are one port to the device they are typed into.
+pub fn key(name: &str) -> String {
+    let long = long(name);
+    let mut out = String::with_capacity(long.len());
+    let mut in_number = false;
+    let mut chars = long.chars().peekable();
+    while let Some(c) = chars.next() {
+        let digit_follows = chars.peek().is_some_and(char::is_ascii_digit);
+        if c == '0' && !in_number && digit_follows {
+            continue;
+        }
+        in_number = c.is_ascii_digit();
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
 /// A sort key that orders `Gi1/0/2` before `Gi1/0/10` and groups by kind.
 pub fn sort_key(name: &str) -> (String, Vec<u64>) {
     let canonical = long(name);
@@ -140,6 +159,42 @@ mod tests {
         assert_eq!(short("Port-channel5"), "Po5");
         assert_eq!(short("TenGigabitEthernet1/1/1"), "Te1/1/1");
         assert_eq!(short("ether1"), "ether1");
+    }
+
+    #[test]
+    fn every_spelling_of_a_name_has_the_same_key() {
+        for spellings in [
+            &[
+                "FastEthernet0/1",
+                "fa0/1",
+                "Fa 0/1",
+                "FASTETHERNET0/1",
+                "FastEthernet 0/1",
+                "fa0/01",
+            ][..],
+            &["GigabitEthernet0/1.100", "gi0/1.100", "Gi 0/1.0100"],
+            &["Vlan99", "vlan 99", "VLAN 099", "vl99"],
+            &["port-channel1", "Port-channel1", "po 1", "Port-Channel1"],
+            &["TenGigE0/0/0/10", "te0/0/0/10"],
+            &["Loopback0", "lo0", "loopback 0", "lo00"],
+            &["A2", "a2"],
+        ] {
+            for spelling in spellings {
+                assert_eq!(key(spelling), key(spellings[0]), "{spelling}");
+            }
+        }
+        // Not the same port, however close.
+        for (one, other) in [
+            ("fa0/1", "fa0/10"),
+            ("fa0/10", "fa0/100"),
+            ("fa0/1", "gi0/1"),
+            ("gi0/1", "gi0/1.1"),
+            ("gi1/0/1", "gi10/1"),
+            ("vlan 9", "vlan 90"),
+            ("vlan 10", "vlan 1"),
+        ] {
+            assert_ne!(key(one), key(other), "{one}, {other}");
+        }
     }
 
     #[test]

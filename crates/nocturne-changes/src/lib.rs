@@ -15,6 +15,7 @@ pub mod autonomy;
 pub mod compare;
 pub mod db;
 pub mod model;
+mod names;
 pub mod plan;
 pub mod protect;
 pub mod redact;

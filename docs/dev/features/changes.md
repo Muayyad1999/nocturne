@@ -365,6 +365,32 @@ Lines for several VLANs (`vlan 10,20-22`, `no vlan 10,20`) are a section for
 each VLAN wherever configurations are compared, typed or undone: to undo
 `vlan 10,20` where VLAN 10 was there is `no vlan 20`.
 
+### Names the way the device writes them
+
+A device takes `interface fa0/1` and `interface vlan 99`, and writes
+`interface FastEthernet0/1` and `interface Vlan99`. Everything in a plan goes
+by the text of a section's header: what the change is predicted from, the
+protected resources, the way back, the check afterwards. So the header of an
+interface the device has is written the way its running configuration has it
+before any of them sees it — `interface X`, `no interface X` and `default
+interface X`, in typed lines and at the top level of an intended
+configuration; upper and lower case, a kind cut short, a blank in front of
+the number and leading zeros are all the same name. A change that only spells
+a port differently has the same commands, way back, risk, protected hits and
+`plan_hash` as the one that spells it as the device does. Taken as typed it was
+a section beside the real one: missing after the change, and undone with
+`default interface fa0/1`, which empties the port, or `no interface vlan 99`,
+which deletes the interface the switch is managed through.
+
+* The header of a sub-interface can say more than its name (`interface
+  Serial0/0/0.1 point-to-point`): it is entered by its name alone, and one
+  that says something else than the device has is refused (`invalid`) — it
+  would be a second section, whose way back removes the first.
+* `int gi0/1` is refused like any abbreviated keyword, in an intended
+  configuration too.
+* An interface the device does not have is a new one, under the name it was
+  given.
+
 ### Risk and protected resources
 
 Protected hits (each forces a typed confirmation — the device name — at

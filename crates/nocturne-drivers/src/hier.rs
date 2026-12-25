@@ -1197,11 +1197,14 @@ impl ConfigTree {
         }
         if let Some(name) = line.strip_prefix("default interface ") {
             let section = format!("interface {}", name.trim());
-            match self
-                .roots
-                .iter_mut()
-                .find(|node| node.text.eq_ignore_ascii_case(&section))
-            {
+            // The header can say more than the name does (`interface
+            // Serial0/0/0.1 point-to-point`).
+            let is_it = |text: &str| {
+                text.get(..section.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(&section))
+                    && matches!(text.as_bytes().get(section.len()), None | Some(b' '))
+            };
+            match self.roots.iter_mut().find(|node| is_it(&node.text)) {
                 Some(node) => node.children.clear(),
                 None => self.roots.push(Node {
                     text: section.clone(),
@@ -4056,6 +4059,15 @@ end
             "hostname SW1\ninterface Gi0/2\nvlan 20\n name Guests\nip route 0.0.0.0 0.0.0.0 10.0.0.1\n"
         );
         assert!(report.warnings[0].contains("resets the port"), "{report:?}");
+        // The same one where its header says more than its name, and never
+        // one whose name only begins with it.
+        assert_eq!(
+            apply_to(
+                "interface Serial0/0/0.10 point-to-point\n ip address 10.0.0.9 255.255.255.252\ninterface Serial0/0/0.1 point-to-point\n ip address 10.0.0.1 255.255.255.252\n",
+                &["default interface Serial0/0/0.1"],
+            ),
+            "interface Serial0/0/0.10 point-to-point\n ip address 10.0.0.9 255.255.255.252\ninterface Serial0/0/0.1 point-to-point\n"
+        );
     }
 
     #[test]

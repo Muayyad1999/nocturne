@@ -114,6 +114,19 @@ pub fn inspect(line: &str) -> Verdict {
                 // The rest of the line is a value chosen by a human.
                 return Verdict::Full;
             }
+            if lower == "interface" {
+                // What follows is a name, in two words as well as in one:
+                // `Vlan 99` is no keyword in capitals, and the `fa` of
+                // `fa 0/1` no `fair-queue` cut short.
+                let mut name = words.clone();
+                let kind = name.next();
+                let number = name.next();
+                if kind.is_some_and(|word| !word.eq_ignore_ascii_case("range"))
+                    && number.is_some_and(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+                {
+                    return Verdict::Full;
+                }
+            }
             skip_next = NAMED.contains(&lower.as_str());
             qualifiers = match lower.as_str() {
                 "class-map" => &["match-any", "match-all"],
@@ -566,6 +579,30 @@ mod tests {
         ));
         // A label in capitals is a value, not a keyword.
         assert_eq!(inspect("ip access-list extended WEB"), Verdict::Full);
+    }
+
+    #[test]
+    fn the_name_of_an_interface_is_a_name_in_two_words_as_well() {
+        for line in [
+            "interface Vlan 99",
+            "interface VLAN 99",
+            "interface vlan 99",
+            "interface fa 0/1",
+            "interface gi 0/1",
+            "interface Port-channel 1",
+            "no interface Vlan 99",
+            "default interface fa 0/1",
+            "ip nat inside source list 1 interface fa 0/1 overload",
+        ] {
+            assert_eq!(inspect(line), Verdict::Full, "{line}");
+        }
+        // The keyword in front of it is a keyword like any other.
+        for line in ["int fa 0/1", "int vlan 99", "INTERFACE Vlan 99"] {
+            assert!(
+                matches!(inspect(line), Verdict::Refuse(message) if message.contains("`interface`")),
+                "{line}"
+            );
+        }
     }
 
     #[test]
