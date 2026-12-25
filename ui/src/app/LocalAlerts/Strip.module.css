@@ -196,6 +196,11 @@
   white-space: normal;
 }
 
+.rest {
+  padding: var(--sp-4);
+  text-align: center;
+}
+
 .allAlerts {
   display: inline-block;
   margin: var(--sp-8) var(--sp-4) var(--sp-4);

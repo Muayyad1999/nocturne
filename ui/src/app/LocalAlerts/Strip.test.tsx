@@ -325,4 +325,18 @@ describe('the strip', () => {
     for (let index = 0; index < 14; index += 1) await announce(firing({ severity: 'high' }), 3_000);
     expect(strip()?.textContent).toContain('2 alerts made no sound: too many at once');
   });
+
+  it('a network that loses its core is listed a hundred alerts at a time, all of them within reach', async () => {
+    const started = await startScreen();
+    started.setList(Array.from({ length: 230 }, (_, index) => firing({ severity: 'high', title: `Access switch ${index}` })));
+    act(() => started.reconnect());
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    act(() => button('229 more need attention', strip()!).click());
+    const rows = () => list()!.querySelectorAll('li [aria-describedby]').length / 3;
+    expect(rows()).toBe(100);
+    act(() => button('Show 100 more of 130', list()!).click());
+    act(() => button('Show 30 more of 30', list()!).click());
+    expect(rows()).toBe(230);
+    expect(list()!.textContent).not.toContain('Show');
+  });
 });

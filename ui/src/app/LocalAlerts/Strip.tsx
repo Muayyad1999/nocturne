@@ -13,7 +13,7 @@
  */
 
 import { BellOff, BellRing, ChevronDown, CircleCheck, ExternalLink, Volume2, VolumeX, X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, type ComponentProps, type MouseEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Button } from '@/design/Button';
 import { DropdownMenu } from '@/design/DropdownMenu';
@@ -30,6 +30,9 @@ import { MUTE_CHOICES, muteThisScreen, turnOnSound, unmuteThisScreen, useThisScr
 
 /** How long after the strip changed a press on it is ignored. */
 export const PRESS_GUARD_MS = 500;
+
+/** How many alerts the list shows at a time: a network that loses its core rings for hundreds. */
+export const LIST_PAGE = 100;
 
 /** Monitoring → Alerts, with the alert's drawer open. */
 export function alertPath(alertId: string): string {
@@ -165,6 +168,38 @@ function Line({ line, runtime, describedBy, onLeave }: LineProps) {
   );
 }
 
+/** Every alert ringing here, the first hundred at once and the rest when asked for. */
+function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; runtime: Runtime; close: () => void }) {
+  const id = useId();
+  const [shown, setShown] = useState(LIST_PAGE);
+  const left = lines.length - shown;
+  return (
+    <>
+      <div className={styles.panelHeader}>
+        <h2 className={styles.panelTitle}>Ringing on this screen</h2>
+        <MuteMenu />
+      </div>
+      <ul className={styles.list}>
+        {lines.slice(0, shown).map((line) => (
+          <li key={line.key} className={styles.item} data-tone={toneOf(line)}>
+            <Line line={line} runtime={runtime} describedBy={`${id}-${line.key}`} onLeave={close} />
+          </li>
+        ))}
+        {left > 0 && (
+          <li className={styles.rest}>
+            <Button size="sm" onClick={() => setShown(shown + LIST_PAGE)}>
+              Show {Math.min(left, LIST_PAGE)} more of {left}
+            </Button>
+          </li>
+        )}
+      </ul>
+      <Link className={styles.allAlerts} to="/monitoring/alerts" onClick={close}>
+        Open Monitoring → Alerts
+      </Link>
+    </>
+  );
+}
+
 /** What the list's button says: how many more ring here, else how many have just resolved beside the one on the line. */
 function othersText(lines: readonly StripLine[]): string | null {
   const others = lines.slice(1);
@@ -176,7 +211,6 @@ function othersText(lines: readonly StripLine[]): string | null {
 export function Strip({ runtime }: { runtime: Runtime }) {
   const lines = useStrip((state) => state.lines);
   const dropped = useStrip((state) => state.dropped);
-  const id = useId();
   // What a press could land on: which lines, in which order, with which buttons.
   const shape = lines.map((line) => `${line.key}:${line.kind}:${line.heldBack}:${line.silenced}`).join('|');
   const changedAt = useRef(0);
@@ -226,24 +260,7 @@ export function Strip({ runtime }: { runtime: Runtime }) {
             </Button>
           }
         >
-          {(close) => (
-            <>
-              <div className={styles.panelHeader}>
-                <h2 className={styles.panelTitle}>Ringing on this screen</h2>
-                <MuteMenu />
-              </div>
-              <ul className={styles.list}>
-                {lines.map((line, index) => (
-                  <li key={line.key} className={styles.item} data-tone={toneOf(line)}>
-                    <Line line={line} runtime={runtime} describedBy={`${id}-${index}`} onLeave={close} />
-                  </li>
-                ))}
-              </ul>
-              <Link className={styles.allAlerts} to="/monitoring/alerts" onClick={close}>
-                Open Monitoring → Alerts
-              </Link>
-            </>
-          )}
+          {(close) => <RingingList lines={lines} runtime={runtime} close={close} />}
         </Popover>
       )}
       <MuteMenu />
