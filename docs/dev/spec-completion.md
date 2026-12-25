@@ -3127,8 +3127,18 @@ Listed for whoever edits them (part 13, delivery `last`); a builder does not:
   evidence, snippets, QoS and radio are missing or partial in its tables; it
   says no neighbour template exists for EOS, and two are bundled
   (`arista_eos_show_lldp_neighbors.textfsm` and its detail).
-* `docs/TRYING-IT.md` says nothing of making a copy of the data (part 11.11) or
-  of what happens when a master password is forgotten.
+* `docs/TRYING-IT.md` says nothing of making a copy of the data (part 11.11),
+  of what happens when a master password is forgotten, of a list of devices,
+  the first message by mail or a make nobody knows (11.21, 11.22). The
+  newcomer among the testers followed it word for word: the lab has to be
+  *started* before anything after it can be seen, the key for a model goes to
+  *Assistant → Models*, devices show nothing before they were read (until
+  11.3), and a camera or a printer needs no login. The server's `--version`
+  does not name the edition, as the desktop's does; its log is no file, only
+  the desktop's is.
+* `README.md` once more: Discovery's screen; "for a team", while there is one
+  token for everybody; and that a change by lines does not work on MikroTik
+  yet (part 9, defect 6).
 * `docs/dev/features/logs.md` describes `logs.follow` differently from what it
   does; the notes in `pages/{overview,monitoring,lab}/NOTES.md` list as missing
   what exists, and the lab's as not in the build what is.
@@ -3325,15 +3335,18 @@ it.
   can read, by a job that shows itself like any other. The core does it when
   the device is saved, whichever screen saved it; devices that come in
   together, from a list or a scan, are one job. The first such device brings
-  the schedule *Read the devices every night* (`collect.run {all: true}` at
-  03:10, made once and never again after somebody took it away), to be changed
-  in Automation; today it can be made only by somebody who writes its settings
-  as JSON. `all` is new: every device with a login that is no lab's, as they
-  are on that night. A list of names, which is all the method takes today,
-  would leave out whatever came later. MAC and ARP tables come round more
-  often: every hour where a switch answers SNMP (being built, `snmp-l2`), and
-  from those with nothing but a command line with the plan for places (its
-  D2).
+  the schedule *Read the devices every night* (`collect.run {filter: {lab:
+  false}}` at 03:10, made once and never again after somebody took it away),
+  to be changed in Automation; today it can be made only by somebody who
+  writes its settings as JSON. `filter` is new there and means what it means
+  in `config.backup`, judged at the moment it runs: a list of names, which is
+  all the method takes today, would leave out whatever came later. A call with
+  neither is refused as it is now; a device with nothing to log in to is
+  skipped, and said. The night reads all that a type can read, MAC and ARP
+  tables too. By day MAC and ARP tables come round by themselves: every hour
+  where a switch answers SNMP (being built, `snmp-l2`), and from those with
+  nothing but a command line with the plan for places (its D2). Until then
+  what rests on last night's tables says so with their age.
 * **Uptime** is the newest there is, on the page and in the list: the
   monitor's, once a minute, where the device is monitored (`monitor.device`,
   `metrics.latest`), else that of the last look with its age. Today it is that
@@ -3369,12 +3382,14 @@ twice, and three critical alerts told a person to renumber one of the two.
 That an address and port are there already is said when a device is saved and
 in the preview (being built, `dev-import`). What a second name for the same
 address hides comes out with the first facts: two devices of the inventory
-with one serial number are the finding `one_device_twice` (medium), "*core-1*
-and *Core router* are one device: both have the serial number FOC1"
-[Put one aside…] (11.14, *A device replaced*), and as long as both are there
-the checks for an address used twice take the two for one, in the findings and
-in IPAM. A serial number that is empty, that says nothing ("Default string",
-"To be filled by O.E.M.") or that three devices share is none.
+with one serial number are the finding `one_device_twice` (low), "*core-1* and
+*Core router* are one device: both have the serial number FOC1" [Open both]
+[Put one aside…] (11.14, *A device replaced*), and an address that both hold
+is used once: `duplicate_ip` and IPAM's conflicts count them as one holder.
+Whoever had followed today's advice would have renumbered a switch that works.
+Nothing is merged: one of them goes, and the other has its history. A serial
+number that is empty, that says nothing ("Default string", "To be filled by
+O.E.M.") or that three devices share is none.
 
 **Importing** (Devices, and IPAM): a table copied from a spreadsheet arrives
 with tabs, and in many countries a CSV with semicolons; both importers read
@@ -3423,12 +3438,14 @@ monitored with (`dev-login`, `dev-try`), the import of devices, and site and
 role in the form (`dev-import`), and on today's page the uptime, the notes and
 the search box of its tables (`dev-page`).
 
-Built in: the first reading of a device, `all` and the strip `monitor-says`,
-the nightly reading `routines`; one device entered twice `follow-ups-2`, in
-IPAM `leases`; the names, the menu and the doors for tabs and the port's
-drawer `pieces`; the one page with its tabs, the list and its filters, the
-terminal's address and `F6` `devices`; that Monitoring's old address leads to
-the page `services`; the one drawer of a port `qos`; IPAM's importer `leases`.
+Built in: the first reading of a device, the `filter` and the strip
+`monitor-says`, the nightly reading `routines`; one device entered twice
+`follow-ups-2`, in IPAM `leases`, unless `apart-end` and `ipam-true`, which
+have those two checks open now, bring it with them; the names, the menu and
+the doors for tabs and the port's drawer `pieces`; the one page with its tabs,
+the list and its filters, the terminal's address and `F6` `devices`; that
+Monitoring's old address leads to the page `services`; the one drawer of a
+port `qos`; IPAM's importer `leases`.
 
 ### 11.4 Finding anything
 
@@ -3449,7 +3466,7 @@ screen calls it.
   VLAN 10", from `monitor.interfaces {filter, limit: 5}` in Monitoring's
   `offers.ts`, and for what is not monitored from the stored `interfaces`
   (`ops/src/search.rs`). Enter opens the port. The map's "nothing found" lists
-  the same five.
+  the same five (being built, `apart-again`).
 * **A name nobody knows** can be asked of the name service, on a click and
   never by itself: *Ask the name service for `lib-pc-14`* (`probe.dns`), and
   the address it gives is looked up like one that was typed. The domain of the
@@ -3563,9 +3580,10 @@ half is there to copy, with the lines that install it on the device types that
 say how.
 
 *Device types* says "Can read 10 of 9 kinds" (seen), because the engine knows
-more kinds than the list in `core.ts`: the number comes from the engine. It
-gains **Try it on…**: a type somebody wrote is saved today before anybody
-knows whether it reads anything. `profiles.try {yaml, device_id?
+twelve and the list in `core.ts` nine: number and kinds come from the engine,
+and each has a word. It gains **Try it on…**: a type somebody wrote is saved
+today before anybody knows whether it reads anything. `profiles.try {yaml,
+device_id?
 | text?, kind?}` → `{detected?, prompt?, reads: [{kind, command, rows, sample,
 problem?}], problems}` logs in to the chosen device with the type as it stands
 in the editor, runs its reads — only commands that *this* type's own policy
@@ -3581,7 +3599,7 @@ section without one, or without its line under *elsewhere*, fails),
 `a_stored_value_out_of_range_can_be_put_right`,
 `letting_the_assistant_apply_asks_first`, `a_setting_is_found_by_its_words`,
 `a_changed_setting_goes_back_to_its_default`,
-`a_device_type_is_tried_before_it_is_saved`,
+`a_device_type_is_tried_before_it_is_saved`, `every_kind_of_data_has_a_word`,
 `trying_a_device_type_sends_no_command_its_policy_refuses`.
 
 Built in: `settings`.
@@ -4115,7 +4133,9 @@ engine and are not in the panel (read).
   feed, as RFC 854 has it. Nocturne sends a bare LF, which many small switches
   do not take for *Enter*: the login hangs at the name (`drivers/profile.rs`,
   `session.rs`, `terminal/autologin.rs`; one place writes it: `encode_data` in
-  `telnet/protocol.rs`).
+  `telnet/protocol.rs`). SSH and a serial line stay as they are; a device type
+  may ask for CR NUL. And a login nobody answered says how long it waited:
+  today it names the limit, "no response for 25s" after 17 (seen).
 
 Tests: `a_blank_after_a_paste_goes_to_the_device`,
 `a_name_and_enter_open_a_session`, `a_double_click_opens_one_session`,
@@ -4137,7 +4157,7 @@ Built in: `terminal` *Repaired first*; `transfers` the rest.
 | 2 | Alerts | An alert raised by an insight, a detection or a log rule says who raised it and leads nowhere (seen). `alerts.raise` and `Alert` gain `about: {kind, id}` — `finding`, `detection`, `log_rule`, and from here on `change` and `backup` —; the drawer shows *Open the finding* and so on. `?alert=<id>` in every place that names one: a finding, an incident (which prints its id today) | `parents`; each raiser passes it |
 | 3 | IPAM | A /30 between two routers and a loopback /32 are "100 %" in red (seen). A block of four addresses or fewer is meant to be full: neutral | being built: `ipam-true` |
 | 4 | IPAM | `next_address` writes a time as thirteen digits, a disagreement about a device carries ids, two syncs at once make one block twice (read, `addresses.rs`, `sync.rs`): the time in words, names beside ids, one sync at a time | being built: `ipam-true` |
-| 5 | Overview | "Needs attention" can show one alert only: `alerts.summary` answers one (`newest: Option<Alert>`, read and seen). It answers `worst: [Alert]` as well, five of those nobody has, by severity and then the oldest, and how many there are: `untaken`, `taken`, `snoozed`, `muted`. The tile of the overview, the number in the menu, the status bar and the first filter of Alerts all read `untaken`: "29 nobody has · 27 taken · 1 not now". Only an alert that says so takes the place of a dead device's own row (seen: another one about it did, and the device was in no list) | being built with what `alerts.list` answers: `desk-figures`; the answer and the filter `who-has-it`; the number in the menu `shell` |
+| 5 | Overview | "Needs attention" can show one alert only: `alerts.summary` answers one (`newest: Option<Alert>`, read and seen). It answers `worst: [Alert]` as well, five of those nobody has, by severity and then the oldest, and how many there are: `untaken`, `taken`, `snoozed`, `muted` (`alerts.list {state}` takes the same four words, so a number and the list behind it cannot differ). The tile of the overview, the number in the menu, the status bar and the first filter of Alerts all read `untaken`: "29 nobody has · 27 taken · 1 not now". Only an alert that says so takes the place of a dead device's own row (seen: another one about it did, and the device was in no list) | being built with what `alerts.list` answers: `desk-figures`; the answer and the filter `who-has-it`; the number in the menu `shell` |
 | 6 | Overview | The map in small at the bottom, specified and missing: the wall's `map` tile | `wall` |
 | 7 | Automation | A run over fifty devices shows nothing until the last one is done. `runner.device {run_id, result}` as each finishes, and `runner.get` holds what there is | `follow-ups-2` |
 | 8 | Logs | An hour without lines and an hour in which the receiver was off look the same. The engine keeps when each receiver listened; `logs.histogram` says so for each bucket | `follow-ups-1` |
@@ -4157,6 +4177,7 @@ Built in: `terminal` *Repaired first*; `transfers` the rest.
 | 22 | Discovery | Another *Look for new devices every night* is one tick away from a scan (`schedules.save`, `discovery.scan`) | `last`, with that screen's builder |
 | 23 | Accessibility | A test that goes over every screen with axe-core's rules in both themes, and one with the keyboard only | `last` |
 | 24 | Tools | *Trace the way* from a device lists bare addresses, although each belongs to a known one (seen): the name beside each, all in one call (`locate.hosts`, `ipam.names`, where the build has them) | `tools` |
+| 25 | Logs | The lines of a device that was deleted stand under its id, `ncyyupblz5xr…` (seen: `LinesPane.tsx`, `DetectionsPane.tsx`, `ReceiversPane.tsx`): "a deleted device", and the address they came from | `follow-ups-1` |
 
 **The 81 methods no screen calls.** Discovery's ten have a screen on its way.
 Fifty-eight get one here: `checks.*` (1); `monitor.qos` (10e); `vault.unlock`,
@@ -5120,8 +5141,9 @@ for, and it ends in the dark.
   report the empty field says "16,000 assumed for a local address"; emptied,
   it is empty again (today the old number stays). Beside the model: "10 of 60
   tools, because a window of 16,000 is assumed" [Set it].
-* A model's name that was typed is taken as if it had been chosen, and a
-  button that waits for something says what for.
+* A model's name that was typed is taken as if it had been chosen, also after
+  *List models*, where a list that takes only what it holds stands in place of
+  the field today (seen); and a button that waits for something says what for.
 
 Tests: `a_planned_change_stands_in_the_conversation_with_its_lines_and_risk`,
 `the_card_says_when_it_was_applied`, `nothing_is_approved_in_a_conversation`,
@@ -5129,7 +5151,10 @@ Tests: `a_planned_change_stands_in_the_conversation_with_its_lines_and_risk`,
 `the_window_an_endpoint_reports_is_used`, `a_window_can_be_emptied_again`,
 `a_typed_model_name_is_taken`.
 
-Built in: `assistant-page`.
+Built in: `assistant-page`, after `eng-names`: the assistant writes `interface
+Fa0/5`, as its own tool tells it to, and until the engine knows that as the
+port the device has, a good card only leads people sooner to a change that is
+undone.
 
 ### 11.19 What is wrong here?
 
@@ -5175,11 +5200,12 @@ It calls what is there, by name, in the order in which a person would look:
   the port (11.14), the alert, the window. Nothing is sent.
 
 *What is wrong here?* is a button on the card of a found host and in the
-drawer of a port, and an entry behind every address (11.3). The same card and
-drawer show, without being asked, one line for each setting of the port that
-changed in the last 30 days, from the same `config.section_history`: "VLAN 30
-since between 04:31 and 04:33, before that 10, by hand" [See] [Put it back…].
-The assistant has it as one tool that only reads (`last`).
+drawer of a port, and an entry behind every address (11.3). The card (being
+built, `apart-again`) and the drawer show, without being asked, one line for
+each setting of the port that changed in the last 30 days, from the same
+`config.section_history`: "VLAN 30 since between 04:31 and 04:33, before that
+10, by hand" [See] [Put it back…]. The assistant has it as one tool that only
+reads (`last`).
 
 Tests: `a_port_that_was_switched_off_is_the_first_sentence`,
 `a_table_nobody_read_is_not_fine`, `it_never_says_a_vlan_is_wrong`,
@@ -5197,8 +5223,9 @@ MAC address on it and does not even say that an access point hangs there
 (seen). Radio links leave access points with clients out, and racks can say no
 more than "on the wireless of AP-12".
 
-* **At once, from what is there**: a port whose collected neighbour is an
-  access point says so: "On the Wi-Fi of AP-12, which hangs on AS2 Fa0/10".
+* **At once, from what is there** (being built, `apart-again`): a port whose
+  collected neighbour is an access point says so: "On the Wi-Fi of AP-12,
+  which hangs on AS2 Fa0/10".
 * **A kind of collected data, `wireless_clients`**: `WirelessClient {mac,
   radio, network?, band?, channel?, signal_dbm?, rate_bps?, since?,
   address?}`. RouterOS: the registration tables, whose reader the plan for
@@ -5207,7 +5234,10 @@ more than "on the wireless of AP-12".
   clients, with their counters over SNMP as for others. It is written from
   recordings of a real one or not at all, and is `unverified` until then;
   configuration stays in the controller, and the page of the device says so
-  and leads there (*Its web page*, 11.14).
+  and leads there (*Its web page*, 11.14). Switches of that maker need no type
+  for this: with SNMP switched on in the controller they are read as any
+  switch is (`snmp-l2`), which is to be tried on one before anybody writes a
+  second type.
 * **On the card of a found host**: "On *Staff*, 5 GHz, of AP-12 · −74 dBm,
   weak · since 10:02 · 31 on this radio". A word stands beside the number:
   good to −67, enough to −75, weak below; a habit of the trade, not a
@@ -5249,7 +5279,12 @@ dead-man switch is, or how a switch gets its community.
   some thirty others, two sentences each, found from the palette; where a
   sentence of the program uses one that most people do not know, it is a link.
 * The palette finds help by its words (`searches`), below what it finds in the
-  network.
+  network. About and the first page name it. A change that was undone links
+  *drift check* and *dead-man switch* to their two sentences, because that is
+  where a newcomer stood before them (seen).
+* Five pages come first, if not all fit at once: the first switch, a switch
+  over SNMP, a change that was undone, the first message by mail, a make
+  nobody knows.
 * What can be tried with the demo network is being built on its own page
   (`lab-true`); the first page of help leads there, and the overview while
   there is no device but those of a lab.
@@ -5275,13 +5310,20 @@ SNMP where it answers) and **Teach Nocturne this make…**
 what the device printed:
 
 1. *Is this its prompt?* The last line after the login, marked; the part that
-   is its name is marked too. Another line can be marked instead.
+   is its name is marked too. Another line can be marked instead. Many small
+   switches stop at `>` and show no configuration there: when the prompt ends
+   in it, the page asks for the second password (*enable*), keeps it in the
+   vault with the login, and goes on from the prompt behind it.
 2. *Which command shows its configuration?* Five are offered (`show
    running-config`, `show configuration`, `display current-configuration`,
-   `show config`, `/export`), or one is typed. It is shown before it is sent,
-   sent once, and its answer stands there: [This is it] [Another one]. It is
-   read a second time a little later, and lines that differ, a clock say, are
-   offered to be left out of comparisons.
+   `show config`, `/export`), or one is typed. It is shown before it is sent
+   and goes out as every read does (`devices.exec`), judged by the policy of
+   the type `generic`, which such a device has: what begins with `show`,
+   `display`, `get`, `print` or `export`. Anything else is refused: "That is
+   no command that only reads. Try it in the terminal". Its answer stands
+   there: [This is it] [Another one]. It is read a second time a little later,
+   and lines that differ, a clock say, are offered to be left out of
+   comparisons.
 3. *How does one know it again?* Its maker and model, filled in from what it
    said when it was asked, and the words in there by which the next one is
    recognised.
@@ -5295,12 +5337,17 @@ what the device printed:
   under Settings → Device types, and can be made better there.
 * It can do: terminal, backup, history, comparison, search. Its policy calls
   read-only what was confirmed here and nothing else, and it has no
-  configuration mode, so *New change* says why it cannot be chosen.
+  configuration mode, so *New change* says why it cannot be chosen. How a long
+  answer is paged it takes over from `generic`, which knows the usual
+  `--More--`.
 * *Save it as a file* gives the type without a name, an address or a line of
   the device, so that it can be passed on.
 
 Tests: `a_switch_nobody_knows_is_backed_up_after_four_questions` (against a
 scripted device), `a_taught_type_sends_only_what_was_confirmed`,
+`a_command_that_is_not_a_read_is_not_sent`,
+`a_switch_that_needs_a_second_password_is_backed_up`,
+`a_configuration_of_three_pages_is_read_whole`,
 `a_taught_type_takes_no_change`, `a_clock_in_a_configuration_is_no_change`,
 `nothing_of_the_device_is_in_the_file`,
 `the_next_one_of_this_make_is_recognised`.
@@ -5454,9 +5501,12 @@ delivery of part 13, or a piece that is being built already (its first table).
 | `files.get` | `see`, `thing`, and the right of what it belongs to | `files` | reads | never |
 | `topology.scene.get`, `topology.gates`, `topology.things.list` | `see`, `narrow` | `maps` | reads | never |
 | `topology.scene.save`, `topology.things.save`, `.delete` | `arrange`, `whole` | `maps` | yes | never |
+| `locate.check` | `see`, `narrow`; what the person may not ask is `not_known` | `here` | reads | a new tool, `check_host` ("what is wrong with this computer's connection"), in `last` |
 | `checks.try` | `ask`, `any` | `kinds` | no: it keeps nothing | never |
 | `checks.accept` | `arrange`, `thing` | `kinds` | yes | never |
-| `alerts.unack`, `alerts.note` | `shift`, `thing` | `notices` | yes | never: `alerts.ack` asks first, giving it back is the person's |
+| `alerts.note` | `shift`, `thing` | `who-has-it` | yes | never: a note is a person's |
+| `alerts.unack` | `shift`, `thing` | `notices` | yes | never: `alerts.ack` asks first, giving it back is the person's |
+| `alerts.rules.except`, `.unexcept` | `arrange`, `dev` | `who-has-it` | yes | never |
 | `notify.audience` | `arrange`, `whole` | `notices` | reads | never |
 | `notify.telegram.chats` | `arrange`, `whole` | `notices` | no: it keeps nothing | never: it takes a secret |
 | `monitor.readings.list`, `.get` | `see`, `narrow` | `readings` | reads | never |
@@ -5467,16 +5517,20 @@ delivery of part 13, or a piece that is being built already (its first table).
 | `tools.oid.search` | `see`, `any` | `snmp-tool` | reads | never |
 | `boards.list`, `.get` | `see`, `any` | `wall` | reads | never |
 | `boards.save`, `.delete` | `arrange`, `whole` | `wall` | yes | never |
-| `changes.unschedule` | `apply`, `thing` | `changes` | yes | never |
+| `changes.unschedule`, `changes.remind` | `apply`, `thing` | `changes` | yes | never |
 | `changes.copy` | `propose`, `thing` | `changes` | as a change that is made | never |
 | `labs.node.save` | `lab`, `whole` | `lab-files` | yes | never |
+| `labs.node.to_change` | `lab` and `propose`, `dev`: the device it was copied from | `lab-to-real` | as a change that is made | never |
 | `profiles.try` | `manage`, `whole` | `settings` | when it asks a device | never |
+| `profiles.draft` | `manage`, `whole` | `teach` | no: it keeps nothing and asks nobody | never |
 | `compliance.policies.scope` | `read`, `narrow` | `twins` | reads | never |
+| `config.section_history` | `read`, `dev` | `cfg-changed` | reads | that track's |
+| `config.like` | `read`, `dev`; `redact: false` also `unhide` | `another` | `redact: false` is | never |
 | `app.backup.list` | `manage`, `whole` | `backup` | reads | never |
 | `app.backup.create`, `.add`, `.read`, `.check`, `.delete`, `app.restore.prepare`, `.cancel` | `manage`, `whole`, *proof* | `backup` | yes | never |
 | `app.log` | `manage`, `whole` | `backup` | reads | never |
 | `sftp.read`, `sftp.write` | `terminal`, `own` | `transfers` | yes | never |
-| `tunnels.open` | `terminal`, `dev` | `transfers` | yes | never |
+| `tunnels.open` | `terminal`, `dev`, and only at the machine itself | `transfers` | yes | never |
 | `tunnels.list`, `.close`; `terminal.send_lines` | `terminal`, `own` | `transfers` | all but `list` | never |
 | `devices.retire`, `.unretire` | `arrange`, `dev` | `swap` | yes | never |
 | `reports.send`, `notify.send` | `shift`, `whole` | `routines` | yes | never: what leaves the building is a person's |
@@ -5489,36 +5543,44 @@ delivery of part 13, or a piece that is being built already (its first table).
 | Method that changes | How | Built in |
 |---|---|---|
 | `checks.list` | `sort`, `watched`, `filter` over the device as well; rows carry `watched` | `services` |
-| `checks.save` | `address` in place of `device_id`; answers `made_device` | `services` |
-| `alerts.list` | `behind`, `cause`; rows carry `behind`, `waits_until`, `carries`, `metric`, `about`; `acked_until`, `flaps` | `parents`; `notices` |
-| `alerts.summary` | an outage counts once; `behind`; `worst` | `parents` |
-| `alerts.raise` | `about: {kind, id}` | `base` |
-| `alerts.ack`, `.snooze`, `.resolve` | `ids` in place of `id`; `alerts.ack` also `for_min` and `take_over` | `notices` |
+| `checks.save` | `address` in place of `device_id`; answers `made_device`. The kinds of part 4 | `services`; `kinds` |
+| `alerts.list` | `dedup_key`, `query`, and in `state` also `untaken`, `taken`, `snoozed`, `muted`; `behind`, `cause`; rows carry `behind`, `waits_until`, `carries`, `metric`, `about`; `acked_until`, `flaps` | `who-has-it`; `parents`; the last two `notices` |
+| `alerts.summary` | `worst`, `untaken`, `taken`, `snoozed`, `muted`; an outage counts once; `behind` | `who-has-it`; the last two `parents` |
+| `alerts.raise` | `about: {kind, id}`; `ends_after_s` and `news`; `with_outage` | `base`; `who-has-it`; `parents` |
+| `alerts.ack`, `.snooze`, `.resolve` | `by`; `alerts.ack` refuses what somebody has unless `take_over`; `ids` in place of `id`, and `alerts.ack` also `for_min` | `who-has-it`; the last two `notices` |
+| `alerts.rules.save` | `exceptions` that were not sent stay; `threshold` takes `eq` and `ne`; `check_id`; the condition `not_readable`; a scope that is not sent stays; `what_to_do` | `who-has-it`; `base`; `monitor-says`; `base`; `parents` |
 | `insights.dismiss` | `ids` in place of `id` | `follow-ups-2` |
-| `alerts.rules.save` | `threshold` takes `eq` and `ne`; `check_id`; a scope that is not sent stays; `what_to_do` | `base`; `parents` |
-| `maintenance.save` | the same for its scope; four more ways to come again | `base` |
+| `maintenance.save` | changes only what it is given, and keeps `agreed_ends_at`; four more ways to come again | `planned-work`; `base` |
 | `metrics.query`, `.query_many` | `highs`, and with `stats: true` the numbers beside a chart | `readings` |
-| `monitor.status`, `monitor.device`, `monitor.interfaces` | outages, `nobody_told` and problems of channels; `behind` and `parents`; `in_use`, `last_up_at` | `parents`; the last two `base` |
-| `notify.channels.save`, `.list` | `again`, `quiet`; the kinds `telegram` and `ntfy` | `notices` |
-| `changes.create`, `.preview`, `.update` | the intents `save` and `restart`; `login` | `changes`; `logins` |
-| `changes.approve` | `confirm_login`, for a change that brings a new login | `logins` |
-| `changes.apply` | `at`, `until` | `changes` |
+| `monitor.status`, `monitor.device` | the reasons of devices that cannot be read; what is down inside a window and outside one; outages, `cut_off`, `nobody_told` and problems of channels; `behind` and `parents` | `monitor-says`; `planned-work`; `parents`; `nobody_told` and the channels `notices` |
+| `monitor.interfaces` | `since`, `last_up_at`, `in_use` | `ports-say` |
+| `notify.channels.save`, `.list` | `again`, `quiet`; the kinds `telegram` and `ntfy`; TLS from the first byte for mail | `notices`; the last `routines` |
+| `changes.create`, `.preview`, `.update` | the intents `save` and `restart`, and `back_at` as a proposal; `login`; `send_file` | `changes`; `logins`; `send-file` |
+| `changes.approve` | one typed count for a group of equal plans; `confirm_login`, for a change that brings a new login | `eng-defects`; `logins` |
+| `changes.apply` | `at`, `until`, `remind_at`, `back_at` | `changes` |
+| `changes.get` | `undo_from` in the result of a device | `changes-page` |
 | `config.drift` | without a device: one row for each that has an intended configuration | `cfg-all` |
-| `config.export` | hides secrets unless `redact: false` | `twins` |
+| `config.versions`, `config.get` | the kind `apart` beside `running` and `startup`; also for a device that was put aside | `cfg-all`; `swap` |
+| `config.search`, `.diff`, `.export`, `compliance.run` | what a switch keeps apart is taken with the rest; `config.export` hides secrets unless `redact: false` | `twins` |
 | `devices.test` | asks SNMP too: `snmp: {ok, sys_name?, error?, elapsed_ms}` | `dev-try` |
 | `devices.import` | tabs and semicolons; four more columns; which it did not use | `dev-import` |
+| `devices.list`, `devices.get`, and whatever else hands out a device's state | `state.why`; `state.quiet` | `monitor-says`; `planned-work` |
 | `incidents.update`, `handover.save` | `seen_at`: a `conflict` instead of a colleague's text lost | `desk-incidents`, `desk-handover` |
 | `notes.save` | the same | `words` |
 | `jobs.list`, `jobs.get` | `failed: [device_id]` | `shell` |
 | `logs.histogram` | each bucket says whether anything was listening | `follow-ups-1` |
 | `runner.get` | results as they come | `follow-ups-2` |
+| `runner.export` | `as: "rows"`: the rows of all devices as one table | `templates` |
+| `templates.render`, `.apply` | `per_device`; the names that exist when one does not; `until`, for a template with an end; variables of the kind `secret` | `templates`; `routines`; `logins` |
 | `triggers.save`, `.list` | a list in `match_payload` is "one of these"; `seen`, `matched`, `last_seen_at` | `routines` |
-| `collect.run`, `collect.get` | the kinds `leases`, `stp`, `stp_ports` | `base`, filled by `leases` |
-| `overview.get` | `upcoming`, `ready`, the worst five alerts | `wall`; the alerts `desk-figures` |
+| `collect.run` | `filter`, as `config.backup` has it, judged when it runs | `monitor-says` |
+| `collect.run`, `collect.get` | the kinds `leases`, `stp`, `stp_ports`, `wireless_clients`, `storage` | their types `base`; read by `leases`, `wireless` and `readings` |
+| `overview.get` | the worst five alerts; one row for a window; `upcoming`, `ready` | `desk-figures`; `planned-work`; `wall` |
 | `reports.kinds`, `reports.generate` | the kind `growth` | `growth` |
+| `topology.export` | `title`, `ports`, `list` | `maps` |
 | `ipam.address.get`, `ipam.prefix.get`, `ipam.search` | the source `lease`, and until when | `leases` |
-| `config.versions`, `config.get` | also for a device that was put aside | `swap` |
-| `search.query` | `checks` among what it asks | `finding` |
+| `probe.wol` | `host`, a name or an address, in place of the MAC; `via`, a router that sends it | `tools` |
+| `search.query` | service checks, and ports by what is written on them, among what it asks | `finding` |
 
 | Event | When | Who may hear it | Built in |
 |---|---|---|---|
@@ -5529,6 +5591,12 @@ delivery of part 13, or a piece that is being built already (its first table).
 | `boards.changed` `{id}` | a board was saved or deleted | `see`, `any` | `wall` |
 | `runner.device` `{run_id, result}` | one device of a run is done | `read`, `job` | `follow-ups-2` |
 
+| Series the monitor records | For | Built in |
+|---|---|---|
+| `own.<key>` | a reading of one's own (part 6) | `readings` |
+| `storage.used_pct` | a disk, by its name (part 6) | `readings` |
+| `if.in_bcast_pps`, `if.out_bcast_pps` | broadcasts, by port (11.14) | `readings` |
+
 | Setting | Default | Written with | Built in |
 |---|---|---|---|
 | `monitoring`: `one_notice_per_outage`, `root_device_id`, `parents_from_map`, `outage_wait_s`, `outage_settle_s` | on, none, `fill`, 60, 180 | `arrange` | `parents` |
@@ -5536,6 +5604,7 @@ delivery of part 13, or a piece that is being built already (its first table).
 | `monitoring`: `messages_not_wanted` | off | `arrange` | `parents`, asked by `notices` |
 | `monitoring`: `retention_days_raw`, `retention_days_fine`, `retention_days_rollup` | 2 (says 7 today), 30 (new), 365 | `manage`: what was kept goes away | `readings` |
 | `insights`: `wanted_versions` | none | `arrange` | `follow-ups-2` |
+| `ops`: `search_domain` | empty | `arrange` | `finding` |
 | `access`: `address` (the plan for people brings the same) | empty: notices hold no link | `manage` | `notices` |
 | `general`: `pinned` | none | everybody for themselves | `addresses` |
 | `general`: `ready_dismissed` | none | `manage` | `wall` |
@@ -5867,17 +5936,36 @@ boundary; and a report that says what was not checked.
   that bring messages to it.
 * **A program run on an alert**, a sound file, an online voice: as in
   `spec-local-alerts.md`.
-* **An upgrade with one button.** What it takes differs between makers, between
-  models of one maker and between two versions of one model (a file and one
-  line; packages that are installed and committed; two halves of a stack). The
-  pieces are there, each with its own proof: the file with its checksum
-  (11.12), the line that says what is started (a change), a restart that fails
-  when the wrong version comes back (11.14).
+* **An upgrade with one button.** What it takes differs between makers,
+  between models of one maker and between two versions of one model (a file
+  and one line; packages that are installed and committed; two halves of a
+  stack). The pieces are there, each with its own proof, and lead from one to
+  the next: the file on twenty devices with a checksum from each (11.23), the
+  line that says what is started (a change), a restart that fails when the
+  wrong version comes back (11.14).
 * **Communities and SNMPv3 users changed everywhere**, as logins are. It is the
   same road, and it is built when the login has shown that it holds.
 * **Capturing packets on a device.** Few platforms can, each in its own way,
-  and what is captured is other people's traffic. The lab shows every packet
-  (11.8).
+  and what is captured is other people's traffic. A switch can copy a port to
+  another one, where somebody listens with a program made for it: *Mirror a
+  port*, which ends by itself (11.14). The lab shows every packet (11.8).
+* **Setting up access points that have a controller.** The controller writes
+  its own configuration over whatever anybody else put there. Nocturne reads
+  what they say of themselves and leads to the controller (11.20).
+* **Accounts for guests of the network**: vouchers, a page to sign in on. That
+  is an access system, one maker's differs from the next one's, and a slip of
+  paper with a password on it is a secret in a document. A cable for a day is
+  *Guest port* (11.14).
+* **Signing in to a mail server over the web.** It takes an application
+  registered with the maker of the mailbox, whose secret would lie in a public
+  program. A password made for programs, a relay of one's own, Telegram and
+  ntfy remain (part 5).
+* **Trying a change on a copy with one button.** The three steps are there: a
+  copy of the devices, the lines written there, and what held becomes a draft
+  for the real one (11.8). One button would promise that the simulator takes
+  whatever the switch takes, and it says itself which lines it does not know.
+* **Merging two records of one device.** One of them is put aside (11.3); two
+  histories poured together could not be read by anybody.
 * **A second Nocturne that polls for the first**, in a branch behind a slow
   line. It needs an identity and a road of its own between the two. Until
   then, a server in each place and its page in the other's browser.
@@ -5916,9 +6004,9 @@ boundary; and a report that says what was not checked.
     adds later can never have the same name.
 11. **A tile of the wall is a piece of the interface, not of the engine.** The
     engine keeps where it stands; a feature brings its own.
-12. **Three operations, not a way to run anything.** Saving, restarting and a
-    new login have a beginning, an end and a proof. The profile spells them;
-    nobody types them.
+12. **Four operations, not a way to run anything.** Saving, restarting, a new
+    login and one file have a beginning, an end and a proof. The profile
+    spells them; nobody types them.
 13. **The time of a change belongs to its approval.** Schedules go on refusing
     to apply changes.
 14. **One click opens a row**, and the second click of a double click does
@@ -5927,9 +6015,9 @@ boundary; and a report that says what was not checked.
 15. **A backup is always sealed.** An open one would be the shortest way to
     every login of the network.
 16. **An export hides secrets unless told**, like everything else.
-17. **The assistant gains two tools, and both only read**: what is out, and
-    where a VLAN goes. Restarting, saving, parents, boards, backups and files
-    stay with people.
+17. **The assistant gains three tools, and all of them only read**: what is
+    out, where a VLAN goes, and what is wrong with one computer's connection.
+    Restarting, saving, parents, boards, backups and files stay with people.
 18. **The contract comes first**: the shared fields are written once (`base`),
     and so are the pieces every page uses (`pieces`), so that the others need
     not wait for each other; and what a page offers elsewhere lies in its own
@@ -5973,6 +6061,38 @@ boundary; and a report that says what was not checked.
     would drop it or measure only between two Nocturnes: the other end of a
     line has the program itself, never a Nocturne. It comes last, and does not
     count as done before it has spoken with that program.
+37. **A refusal is an answer.** A device that is there and cannot be read is
+    *not readable*, amber, with the reason. *Down* means that nobody answers.
+38. **Alerts are joined by a cause that is known**: a parent, two ends of one
+    cable, one port. Never because they came at the same moment, and never
+    when somebody would hear less of it.
+39. **Both directions of a port are one alert**, which names the worse one. Two
+    would be two alerts for one cable.
+40. **An exception says yes or no.** Another limit for one device is a second
+    rule with that device in it: a limit hidden in an exception is found by
+    nobody.
+41. **An alert that nobody can end says so.** What repeats itself is over when
+    it stops; for the rest a person closes it.
+42. **No alert carries a customer's name or a line of a configuration.** It
+    leaves the building through channels, and an assistant reads it.
+43. **Who has an alert is a name typed once in this browser**, until people
+    sign in. An honest "Hasan" today is worth more than an account next year.
+44. **A change that goes back by itself sends its own few lines**, not the
+    configuration from before: others have worked on the switch since. When a
+    section it wrote looks different, it sends nothing and calls a person.
+45. **Equal plans are approved as one, by their number.** Nobody types thirteen
+    names with care. A plan that touches Nocturne's own way in stands alone.
+46. **The conversation shows a change and never approves it.** The look at the
+    plan and the typed name belong to one page.
+47. **Nocturne does not say that a VLAN is wrong.** Nobody told it the right
+    one; it says what is, since when, and what was before.
+48. **Teaching a make is no way around a rule.** What is typed there is judged
+    as a read like any other, and a taught type takes no change.
+49. **Nothing is deleted to make room** on a device for a file.
+50. **What is read by itself is read by one schedule a person can see**, change
+    and take away, and it judges its filter on the night it runs.
+51. **An end of its own is asked for where it is usually forgotten**: a port
+    for a guest, a mirror. Elsewhere it is offered.
 
 ---
 
@@ -5990,18 +6110,28 @@ that is what this is built for first; every delivery looks there. The Dude was
 compared by its manual, not by running it. Nothing in this document was built,
 run as a test or measured by whoever wrote it.
 
-* The defects of part 9 were found by reading and confirmed in the code; five
-  are being repaired. Most of part 11 was found by reading. Each needs a
-  failing test before it is repaired; one that cannot be made to fail is
-  reported, not repaired.
+* The defects of part 9 were found by reading and confirmed in the code, the
+  seventh was seen; 1 to 5 and 7 are being repaired. Most of part 11 was found
+  by reading. Each needs a failing test before it is repaired; one that cannot
+  be made to fail is reported, not repaired. What the five testers found was
+  tried again by a second person each, who gave the causes in the code that
+  are named here; what he could not bring about is not here.
 * What is being built already was compared by its orders, not by its result.
   The delivery that goes on there compares its part with what was merged.
-* The plan for cameras had no text yet on 25 December, only the one that names
-  devices (`spec-identify.md`). Its words for a menu entry and for switching a
-  port off and on are to be compared when it is there.
-* The way into Teams, Telegram's and ntfy's messages are from their own
-  documentation. Each is tried once against the real service before it counts
-  as done.
+* The plan for cameras (`spec-cameras.md`) had no build plan yet on 25
+  December. It takes from here `Login {credential_id}`,
+  `monitor.parents.save`, `monitor.outages` and the way a port is switched off
+  and on, as a change to the switch; these names are to be compared once more
+  when it is finished.
+* The way into Teams, Telegram's and ntfy's messages, and what Microsoft 365
+  and Gmail ask of a program that sends mail, are from their own documentation
+  and announcements, read on 25 December. Each is tried once against the real
+  service before it counts as done.
+* The lines with which IOS says that a port has recovered, the line ends of
+  Telnet (RFC 854), the levels a printer answers (RFC 3805) and the letters of
+  CDP and LLDP are from documentation; recordings from devices decide.
+* What an access point of UniFi prints is not known here. Its device type is
+  written from a recording of a real one, or not at all.
 * How each platform asks before it restarts is from what is written about it;
   only the simulator can be tried here. Every `restart` block starts
   `unverified`, and the plan says so.
