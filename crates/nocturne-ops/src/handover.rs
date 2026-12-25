@@ -53,9 +53,6 @@ const SCAN: usize = 1_000;
 /// device was down, give or take the poll that noticed.
 const RAISED_AROUND_MS: i64 = 60_000;
 
-/// A name, not a paragraph.
-const MAX_NAME: usize = 200;
-
 // ------------------------------------------------------------ what is stored
 
 /// A thing, and whether the handover before this one told it already and it
@@ -798,7 +795,7 @@ pub struct SaveParams {
     /// The human part. The only field that is stored as sent; left out, the
     /// words of a handover that is being changed stay as they are.
     pub notes: Option<String>,
-    /// Who writes it, or, with `id`, who changes it.
+    /// Who writes it, or, with `id`, who changes it. Never without.
     pub author: String,
     /// The handover to change. Without it, saving makes a new one, whatever
     /// else is there.
@@ -824,24 +821,12 @@ impl SaveParams {
     }
 }
 
-/// A name as it is stored: on one line, and short enough to be one.
-fn name(typed: &str) -> AppResult<String> {
-    let name = text::one_line(typed);
-    let length = name.chars().count();
-    if length > MAX_NAME {
-        return Err(AppError::invalid(format!(
-            "a name is at most {MAX_NAME} characters, and this is {length}"
-        )));
-    }
-    Ok(name)
-}
-
 pub async fn save(app: &App, params: SaveParams) -> AppResult<Value> {
     if let Some(notes) = &params.notes {
         text::prose("a handover's notes", notes)?;
     }
     let zone = Zone::resolve(params.utc_offset_minutes)?;
-    let author = name(&params.author)?;
+    let author = text::name(&params.author)?;
     let period = params.period()?;
     let saved = match params.id.as_deref().filter(|id| !id.is_empty()) {
         None => write(app, period, params.notes, author, &zone).await?,
@@ -913,6 +898,12 @@ async fn change(
             "to change a handover, send `seen_at`: the `updated_at` it was opened with",
         ));
     };
+    // Without one it would read as if its writer had changed it.
+    if author.is_empty() {
+        return Err(AppError::invalid(
+            "say who changes it: a handover tells whose words are in it",
+        ));
+    }
     let stored = load(app, id)?;
     if stored.updated_at != seen_at {
         return Err(changed_meanwhile(app, stored)?);
@@ -939,8 +930,7 @@ async fn change(
         if let Some(notes) = notes {
             saved.notes = notes;
         }
-        saved.changed_by =
-            (!author.is_empty() && !same_name(&author, &saved.author)).then_some(author);
+        saved.changed_by = (!same_name(&author, &saved.author)).then_some(author);
         // Never the moment it was opened with, however quick the hand.
         saved.updated_at = now_ms().max(seen_at + 1);
         Ok((Some(record(&saved)?), Ok(saved)))
@@ -1048,7 +1038,7 @@ pub struct TakeOverParams {
 /// *I have taken over*: the name and the time stay with the handover, and
 /// nobody is asked about it any more.
 pub fn take_over(app: &App, params: &TakeOverParams) -> AppResult<Value> {
-    let by = name(&params.author)?;
+    let by = text::name(&params.author)?;
     if by.is_empty() {
         return Err(AppError::invalid(
             "say who takes over: whoever wrote it wants to know who has it now",
@@ -1268,7 +1258,7 @@ pub async fn export(app: &App, params: &ExportParams) -> AppResult<Value> {
                 period,
                 data: gather(app, period, &before).await?,
                 notes: params.notes.clone().unwrap_or_default(),
-                author: name(params.author.as_deref().unwrap_or_default())?,
+                author: text::name(params.author.as_deref().unwrap_or_default())?,
                 ..SavedHandover::default()
             }
         }

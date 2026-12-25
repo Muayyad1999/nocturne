@@ -139,11 +139,13 @@ function Row({
       </span>
       <span className={styles.what}>
         <span className={styles.title}>
-          {row.title}
+          <span className={styles.words} title={row.title}>
+            {row.title}
+          </span>
           {row.lab && <LabPill />}
         </span>
         <span className={styles.where}>
-          {row.where}
+          {row.where && <span className={styles.words}>{row.where}</span>}
           {row.since !== undefined && (
             <>
               {row.where && <span className={styles.dot}>·</span>}

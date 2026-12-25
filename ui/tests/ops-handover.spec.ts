@@ -372,6 +372,12 @@ test('two people who change one handover see both texts, and it stays its writer
   await expect(notesBox(page)).toHaveValue(HASANS_WORDS, { timeout: 30_000 });
   await notesBox(page).fill('The key is with me now.');
 
+  // Left by mistake: *Undo* is back in the form, with the words.
+  await page.getByRole('button', { name: 'Leave it as it was' }).click();
+  await expect(page.getByTestId('handover-notes')).toHaveText(HASANS_WORDS, { timeout: 30_000 });
+  await undo(page, 'It is left as it was').click();
+  await expect(notesBox(page)).toHaveValue('The key is with me now.', { timeout: 30_000 });
+
   // Meanwhile Hasan adds what he forgot.
   await rpc('handover.save', {
     id: written.hasan,

@@ -120,6 +120,9 @@ async fn a_line_that_says_nothing_or_too_much_or_what_has_not_happened_is_refuse
     let err = refused(app, json!({"text": "x".repeat(2_001)})).await;
     assert_eq!(err.code, "invalid");
     assert!(err.message.contains("at most 2000"), "{}", err.message);
+    let err = refused(app, json!({"text": "Hello", "author": "x".repeat(201)})).await;
+    assert_eq!(err.code, "invalid");
+    assert!(err.message.contains("at most 200 "), "{}", err.message);
     let err = refused(app, json!({"text": "Tomorrow", "at": now_ms() + HOUR})).await;
     assert_eq!(err.code, "invalid");
     assert!(err.message.contains("future"), "{}", err.message);

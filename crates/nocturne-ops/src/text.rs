@@ -170,6 +170,21 @@ pub fn prose(what: &str, text: &str) -> nocturne_app::AppResult<()> {
     })))
 }
 
+/// Longer than any name, and short enough for a row of a list.
+const MAX_NAME: usize = 200;
+
+/// Somebody's name as it is stored: on one line, and short enough to be one.
+pub fn name(typed: &str) -> nocturne_app::AppResult<String> {
+    let name = one_line(typed);
+    let length = name.chars().count();
+    if length > MAX_NAME {
+        return Err(nocturne_app::AppError::invalid(format!(
+            "a name is at most {MAX_NAME} characters, and this is {length}"
+        )));
+    }
+    Ok(name)
+}
+
 /// A list of names as a sentence takes it: `SW1, SW2 and SW5`, a run of
 /// numbered ones by its ends (`SW1 to SW10`), and past `max` pieces how many
 /// more there are. The names come in the order they are to be read in.

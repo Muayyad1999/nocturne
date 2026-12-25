@@ -183,6 +183,7 @@ pub async fn add(app: &App, params: AddParams) -> AppResult<Value> {
         ))
         .with_details(json!({"limit": "log_chars", "max": MAX_CHARS, "actual": length})));
     }
+    let author = text::name(&params.author)?;
     let at = params.at.unwrap_or(now);
     if at > now + AHEAD_MS {
         return Err(AppError::invalid(
@@ -229,7 +230,7 @@ pub async fn add(app: &App, params: AddParams) -> AppResult<Value> {
         at: at.min(now),
         text: words,
         called,
-        author: text::one_line(&params.author),
+        author,
         device,
         alert,
         incident_ids: Vec::new(),

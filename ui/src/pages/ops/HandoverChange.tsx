@@ -14,6 +14,7 @@
 
 import { Clock3, CornerDownLeft, Save, X } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import type { SavedHandover } from '@/api/types/ops';
 import { Button } from '@/design/Button';
 import { ErrorState } from '@/design/ErrorState';
@@ -76,6 +77,7 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
     since: opened.period.since,
     until: opened.period.until,
   }));
+  const navigate = useNavigate();
   const [author, setAuthor] = useAuthor();
   const [unsigned, setUnsigned] = useState(false);
   const [hours, setHours] = useState(false);
@@ -134,7 +136,13 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
             onDone();
             if (mine.notes !== opened.notes || moved) {
               toast.info('It is left as it was', {
-                action: { label: 'Undo', onSelect: () => kept.keep(mine) },
+                action: {
+                  label: 'Undo',
+                  onSelect: () => {
+                    kept.keep(mine);
+                    void navigate(`/ops/handover?saved=${encodeURIComponent(opened.id)}&change=1`);
+                  },
+                },
               });
             }
           }}

@@ -1003,6 +1003,15 @@ async fn saving_never_writes_over_a_colleagues_handover() {
     .await;
     assert_eq!(err.code, "invalid");
     assert!(err.message.contains("seen_at"), "{}", err.message);
+    // And a name: without one it would read as if she had changed it.
+    let err = refused(
+        app,
+        "handover.save",
+        json!({"id": hers["id"], "seen_at": hers["updated_at"], "notes": "Overwritten"}),
+    )
+    .await;
+    assert_eq!(err.code, "invalid");
+    assert!(err.message.contains("say who"), "{}", err.message);
     let read = rpc(app, "handover.get", json!({"id": hers["id"]})).await;
     assert_eq!(read["notes"], "Fibre cut 04:20.");
 }

@@ -232,7 +232,8 @@ has moved since, it is a `conflict` with the record as it is in
 `details.handover`, and nothing is stored. A change to the notes leaves `data`
 as it was that night; only other hours make it again. `author` stays who
 wrote it; somebody else who changes it is `changed_by`, there and in the
-document. Reading one changes nothing in it.
+document, and a change without a name is `invalid` like a handover without
+one. Reading one changes nothing in it.
 
 **Taking over** is a field of its own, written once, and no edit: `seen_at`
 stays good over it. `waiting` is true until somebody has. A handover saved by
