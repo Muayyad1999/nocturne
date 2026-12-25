@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo build -p nocturne-server", "NOCTURNE_SERVER_BIN=$CARGO_TARGET_DIR/debug/nocturne-server pnpm --dir ui exec playwright test tests/topology.networks.shots.ts --project=shots --trace off --grep \"a real network and the lab\""], "tests": [], "keep": ["ui/tests/shots"]}
