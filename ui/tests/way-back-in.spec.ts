@@ -110,6 +110,9 @@ test('a locked vault is unlocked from any page, and what waited goes on by itsel
   await set.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
 
+  // Closed meanwhile: what an open page asks of an engine that is just away is
+  // an error in its console, and the console is looked at below.
+  await page.goto('about:blank');
   await restart();
   rpc = rpcFor(request, backend);
   expect(await rpc<{ state: string }>('vault.state')).toMatchObject({ state: 'locked' });
@@ -152,7 +155,7 @@ test('a locked vault is unlocked from any page, and what waited goes on by itsel
 
   await other.close();
   await nightShift.close();
-  expect(console.messages.filter((message) => !message.includes('WebSocket')), backend.log()).toEqual([]);
+  expect(console.messages, backend.log()).toEqual([]);
 });
 
 test('carrying on without it leaves a band on every page until the vault changes', async ({ page, request }) => {
@@ -185,16 +188,21 @@ test('carrying on without it leaves a band on every page until the vault changes
 
   // Where a person looks for it: no more a button the engine refuses.
   await goTo(page, '/settings/security');
-  await expect(page.getByRole('button', { name: 'Change master password' })).toHaveCount(0);
-  await page.getByRole('main').getByRole('button', { name: 'Unlock…' }).last().click();
+  const vault = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Credential vault' }) });
+  await expect(vault.getByText('Locked', { exact: true })).toBeVisible();
+  await expect(vault.getByRole('button')).toHaveText(['Unlock…']);
+  await expect(vault).toContainText('--vault-password-file');
+  await vault.getByRole('button', { name: 'Unlock…' }).click();
   await gateOf(page).getByRole('textbox', { name: 'Master password' }).fill(MASTER);
   await page.keyboard.press('Enter');
   await expect(gateOf(page)).toBeHidden();
   await expect(bandOf(page)).toBeHidden();
-  await expect(page.getByText('Unlocked', { exact: true })).toBeVisible();
+  await expect(vault.getByText('Unlocked', { exact: true })).toBeVisible();
+  await expect(vault).toContainText('asks for it after every start');
+  await expect(vault.getByRole('button')).toHaveText(['Change master password', 'Lock now']);
 
   // Locked anew, it is a new question.
-  await page.getByRole('button', { name: 'Lock now' }).click();
+  await vault.getByRole('button', { name: 'Lock now' }).click();
   await expect(gateOf(page)).toBeVisible();
   await rpc('vault.unlock', { password: MASTER });
   await expect(gateOf(page)).toBeHidden();
