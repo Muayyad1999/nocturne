@@ -558,7 +558,7 @@ pub fn init(builder: &mut AppBuilder) {
                 free_child_prefixes: prefixes::free_child_space(entry, &entries)?,
                 grid,
                 note: if grid {
-                    "every address of the block is listed; `free` means nothing documented it, nothing has answered on it and no stored configuration speaks for it".to_string()
+                    "every address of the block is listed; `free` means nothing documented it and nothing has answered on it, and no stored configuration speaks for it".to_string()
                 } else {
                     "the block is too large to list address by address: only addresses with a record, a sighting or a reason to be taken are here".to_string()
                 },

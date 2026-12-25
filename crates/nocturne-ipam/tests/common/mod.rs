@@ -13,6 +13,13 @@
 //! arp` and `show vlan` as the simulated device prints them, parsed by the
 //! same ntc-templates a Catalyst's output goes through. What IPAM then reads
 //! is what a device said about itself.
+//!
+//! [`network`] is the other kind: tables of a time the test chooses.
+
+// Every test binary uses its own part of this.
+#![allow(dead_code)]
+
+pub mod network;
 
 use std::sync::Arc;
 
@@ -39,11 +46,12 @@ pub const CAMPUS: [(&str, &str); 6] = [
 ];
 
 /// What a collection reads from each device.
-const COMMANDS: [&str; 5] = [
+const COMMANDS: [&str; 6] = [
     "show version",
     "show interfaces",
     "show ip arp",
     "show vlan",
+    "show vlan brief",
     "show ip interface brief",
 ];
 
@@ -135,16 +143,19 @@ impl Campus {
             .unwrap_or_else(|| panic!("a lab node called {name}"))
     }
 
-    /// Read the device again: what the simulated device prints now goes
-    /// through the real collectors.
-    pub async fn collect(&mut self, name: &str) {
-        let node = self.node(name);
-        let (_, id, fake) = self
-            .devices
+    pub fn fake(&self, name: &str) -> FakeDevice {
+        self.devices
             .iter()
             .find(|(known, ..)| known == name)
-            .cloned()
-            .unwrap_or_else(|| panic!("a device called {name}"));
+            .map(|(.., fake)| fake.clone())
+            .unwrap_or_else(|| panic!("a device called {name}"))
+    }
+
+    /// What the simulated device would print if somebody asked it now. Nobody
+    /// has asked: what was collected before is as it was.
+    pub fn let_answer(&mut self, name: &str) {
+        let node = self.node(name);
+        let fake = self.fake(name);
         for command in COMMANDS {
             let output = self
                 .lab
@@ -152,6 +163,26 @@ impl Campus {
                 .unwrap_or_else(|err| panic!("{name} answers `{command}`: {err:?}"));
             fake.with(|state| state.outputs.insert(command.to_string(), output));
         }
+    }
+
+    /// Keep the running configuration of a device, as a backup does.
+    pub fn keep_configuration(&mut self, name: &str) {
+        let node = self.node(name);
+        let text = self
+            .lab
+            .exec(node, "show running-config")
+            .unwrap_or_else(|err| panic!("{name} prints its configuration: {err:?}"));
+        self.app
+            .store()
+            .config_insert(&self.id(name), "running", &text, "test", "")
+            .expect("the store");
+    }
+
+    /// Read the device again: what the simulated device prints now goes
+    /// through the real collectors.
+    pub async fn collect(&mut self, name: &str) {
+        self.let_answer(name);
+        let id = self.id(name);
         let snapshot = collect::run(
             &self.app,
             &id,
@@ -178,6 +209,12 @@ impl Campus {
     /// Change the real configuration of a simulated device, through its own
     /// CLI, and read it again.
     pub async fn configure(&mut self, name: &str, lines: &[&str]) {
+        self.change(name, lines);
+        self.collect(name).await;
+    }
+
+    /// The same change with nobody reading the device afterwards.
+    pub fn change(&mut self, name: &str, lines: &[&str]) {
         let node = self.node(name);
         let outcome = self
             .lab
@@ -197,7 +234,7 @@ impl Campus {
             .collect();
         assert!(refused.is_empty(), "{name} refused {refused:?}");
         self.lab.settle(10_000_000);
-        self.collect(name).await;
+        self.let_answer(name);
     }
 
     /// A device in the inventory that has never been collected — the honest

@@ -91,10 +91,19 @@ pub struct Dispute {
     pub why: Why,
     /// The best evidence for each holder, the one that is there now first.
     pub sides: Vec<Side>,
+    /// Where it goes back and forth: how it does.
+    pub flapping: Option<Flapping>,
+}
+
+/// An address that goes from one holder to another and back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flapping {
     /// How often it changed hands within the last day, in the table that
     /// showed it, and when it last did.
     pub changes: u32,
-    pub last_change_at: Option<i64>,
+    pub last_change_at: i64,
+    /// How long that table has to show one holder before it is over.
+    pub quiet_ms: i64,
 }
 
 /// One holder and where it was seen.
@@ -159,7 +168,7 @@ enum Who {
 /// tablet leaves the laptop's MAC in the other router's table for hours, and
 /// an alarm about that teaches people to ignore alarms.
 pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
-    let arp_floor = |sighting: &&Observation| sighting.kind == ObservationKind::Arp;
+    let answered = |sighting: &&Observation| sighting.kind == ObservationKind::Arp;
     let is_virtual = |mac: &str| settings.recognise_virtual_macs && virtual_protocol(mac).is_some();
     let configured: Vec<&Observation> = case
         .sightings
@@ -175,7 +184,7 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
             || case
                 .sightings
                 .iter()
-                .filter(arp_floor)
+                .filter(answered)
                 .any(|sighting| is_virtual(&holders::bare(sighting.mac.as_deref())))
             || is_anycast(&configured));
 
@@ -203,7 +212,7 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
     };
 
     if let Some(sides) = two_configured(settings, case, &configured, shared) {
-        return Some(dispute(case, Why::Configured, sides, 0, None));
+        return Some(dispute(case, Why::Configured, sides, None));
     }
 
     // -------------------------------------------------- back and forth
@@ -221,7 +230,7 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
     let window = i64::from(settings.mac_change_window_minutes) * MINUTE_MS;
     for table in tables.values_mut() {
         table.sort_by_key(|(stay, _)| (stay.first_seen, stay.last_seen));
-        let Some((one, other, last_change_at)) = back_and_forth(table, window) else {
+        let Some(back) = back_and_forth(table, window) else {
             continue;
         };
         let latest = |who: &Who| {
@@ -238,12 +247,15 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
         return Some(dispute(
             case,
             Why::ChangedHands,
-            [latest(&one), latest(&other)]
+            [latest(&back.who), latest(&back.between)]
                 .into_iter()
                 .flatten()
                 .collect(),
-            u32::try_from(changes.count()).unwrap_or(u32::MAX),
-            Some(last_change_at),
+            Some(Flapping {
+                changes: u32::try_from(changes.count()).unwrap_or(u32::MAX),
+                last_change_at: back.at,
+                quiet_ms: back.quiet_ms,
+            }),
         ));
     }
 
@@ -283,7 +295,6 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
                     case,
                     Why::Answered,
                     vec![Side::of(one, case.address), Side::of(other, case.address)],
-                    0,
                     None,
                 ));
             }
@@ -292,13 +303,7 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
     None
 }
 
-fn dispute(
-    case: &Case<'_>,
-    why: Why,
-    mut sides: Vec<Side>,
-    changes: u32,
-    last_change_at: Option<i64>,
-) -> Dispute {
+fn dispute(case: &Case<'_>, why: Why, mut sides: Vec<Side>, flapping: Option<Flapping>) -> Dispute {
     sides.sort_by_key(|side| std::cmp::Reverse((side.stay.open, side.stay.last_seen)));
     Dispute {
         scope: sides
@@ -308,8 +313,7 @@ fn dispute(
         address: case.address.clone(),
         why,
         sides,
-        changes,
-        last_change_at,
+        flapping,
     }
 }
 
@@ -407,13 +411,24 @@ fn only_one_answers(sightings: &[Observation], holder: &Observation, former: &Ob
     heard(has) && !heard(had)
 }
 
+/// A holder that came back, and what is known from it.
+struct Back {
+    who: Who,
+    /// The one that had the address meanwhile.
+    between: Who,
+    /// When it last came back.
+    at: i64,
+    /// How long the table has to show one of them before it is over.
+    quiet_ms: i64,
+}
+
 /// Find an address that went from one holder to another **and back** in one
-/// table: `(the one that came back, the one in between, when it last did)`.
+/// table.
 ///
-/// It is over when the table has shown the same holder for as long as the
-/// change may take. That is measured against the table's newest reading and
-/// not against the clock: when nobody reads any more, nothing has ended.
-fn back_and_forth(table: &[(&Stay, Who)], window: i64) -> Option<(Who, Who, i64)> {
+/// It is over when the table has shown the same holder for long enough. That
+/// is measured against the table's newest reading and not against the clock:
+/// when nobody reads any more, nothing has ended.
+fn back_and_forth(table: &[(&Stay, Who)], window: i64) -> Option<Back> {
     let newest = table.iter().map(|(stay, _)| stay.last_seen).max()?;
     let mut found = None;
     for (at, (back, who)) in table.iter().enumerate() {
@@ -426,21 +441,31 @@ fn back_and_forth(table: &[(&Stay, Who)], window: i64) -> Option<(Who, Who, i64)
             continue;
         };
         let away = back.first_seen - table[before].0.last_seen;
-        if away <= window && newest - back.first_seen <= window {
-            found = Some((who.clone(), between.clone(), back.first_seen));
-            continue;
-        }
-        // The other one came back before that as well, each time in the very
-        // next reading: twice is no accident, however rarely the table is read.
-        let earlier = table[..before].iter().rposition(|(_, of)| of == between);
-        if let Some(earlier) = earlier
-            && back.first_seen - table[earlier].0.last_seen <= RARE_MS
-            && table[earlier..=at]
-                .windows(2)
-                .all(|pair| pair[1].0.first_seen - pair[0].0.last_seen <= REMEMBERED_MS)
-            && newest - back.first_seen <= REMEMBERED_MS.max(window)
-        {
-            found = Some((who.clone(), between.clone(), back.first_seen));
+        let quiet_ms = if away <= window {
+            window
+        } else {
+            // Read too rarely to show what happens within the window. When the
+            // other one came back before that as well, each time in the very
+            // next reading, it says the same: twice is no accident.
+            let earlier = table[..before].iter().rposition(|(_, of)| of == between);
+            let twice = earlier.is_some_and(|earlier| {
+                back.first_seen - table[earlier].0.last_seen <= RARE_MS
+                    && table[earlier..=at]
+                        .windows(2)
+                        .all(|pair| pair[1].0.first_seen - pair[0].0.last_seen <= REMEMBERED_MS)
+            });
+            if !twice {
+                continue;
+            }
+            REMEMBERED_MS.max(window)
+        };
+        if newest - back.first_seen <= quiet_ms {
+            found = Some(Back {
+                who: who.clone(),
+                between: between.clone(),
+                at: back.first_seen,
+                quiet_ms,
+            });
         }
     }
     found
@@ -514,7 +539,7 @@ pub fn holders_of(store: &Store, dispute: &Dispute) -> AppResult<Vec<Holder>> {
         .collect()
 }
 
-fn sentence(settings: &Settings, dispute: &Dispute, holders: &[Holder]) -> String {
+fn sentence(dispute: &Dispute, holders: &[Holder]) -> String {
     let ip = &dispute.address.text;
     let place = |side: &Side| {
         if side.stay.interface.is_empty() {
@@ -562,18 +587,19 @@ fn sentence(settings: &Settings, dispute: &Dispute, holders: &[Holder]) -> Strin
         Why::ChangedHands => {
             let names: Vec<String> = holders.iter().map(identity::label).collect();
             let table = dispute.sides.first().map(place).unwrap_or_default();
+            let quiet_ms = dispute.flapping.map_or(0, |flapping| flapping.quiet_ms);
             format!(
                 "{ip} goes back and forth between {} in the table of {table}. It is over when \
                  the table has shown one of them for {} without a change",
                 names.join(" and "),
-                minutes(settings.mac_change_window_minutes)
+                minutes(quiet_ms / MINUTE_MS)
             )
         }
     }
 }
 
 /// "an hour", "45 minutes".
-fn minutes(count: u32) -> String {
+fn minutes(count: i64) -> String {
     match count {
         60 => "an hour".to_string(),
         1 => "a minute".to_string(),
@@ -595,15 +621,9 @@ pub fn duplicate_key(scope: &str, ip: &str) -> String {
     }
 }
 
-fn conflict_of(
-    store: &Store,
-    settings: &Settings,
-    entries: &[Entry],
-    dispute: &Dispute,
-) -> AppResult<Conflict> {
+fn conflict_of(store: &Store, entries: &[Entry], dispute: &Dispute) -> AppResult<Conflict> {
     let holders = holders_of(store, dispute)?;
-    let detail = sentence(settings, dispute, &holders);
-    let changed = dispute.why == Why::ChangedHands;
+    let detail = sentence(dispute, &holders);
     Ok(Conflict {
         id: duplicate_key(&dispute.scope, &dispute.address.text),
         kind: ConflictKind::DuplicateIp,
@@ -630,8 +650,8 @@ fn conflict_of(
         lab: None,
         prefix_id: prefixes::containing(entries, &dispute.scope, &dispute.address)
             .map(|entry| entry.prefix.id.clone()),
-        changes: changed.then_some(dispute.changes),
-        last_change_at: dispute.last_change_at,
+        changes: dispute.flapping.map(|flapping| flapping.changes),
+        last_change_at: dispute.flapping.map(|flapping| flapping.last_change_at),
         dismissed: None,
     })
 }
@@ -642,16 +662,9 @@ fn conflict_of(
 #[derive(Debug, Default)]
 pub struct Report {
     pub conflicts: Vec<Conflict>,
-    /// The addresses in one, for a row that has to say so.
-    addresses: BTreeSet<(String, String)>,
 }
 
 impl Report {
-    pub fn has(&self, scope: &str, ip: &str) -> bool {
-        self.addresses
-            .contains(&(scope.to_string(), ip.to_string()))
-    }
-
     /// Those that still want somebody's attention.
     pub fn open(&self) -> Vec<Conflict> {
         self.conflicts
@@ -659,12 +672,6 @@ impl Report {
             .filter(|conflict| conflict.dismissed.is_none())
             .cloned()
             .collect()
-    }
-
-    fn add_address(&mut self, conflict: Conflict) {
-        self.addresses
-            .insert((conflict.scope.clone(), conflict.subject.clone()));
-        self.conflicts.push(conflict);
     }
 }
 
@@ -688,11 +695,9 @@ fn between_records(id: String, kind: ConflictKind, scope: &str, subject: &str) -
 /// Look for every kind of conflict across the whole estate.
 pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Report> {
     let store = app.store();
-    let mut report = Report::default();
-
-    for conflict in duplicates(app, settings, entries)? {
-        report.add_address(conflict);
-    }
+    let mut report = Report {
+        conflicts: two_holders(store, settings, entries)?,
+    };
 
     // ------------------------------------------------------ overlapping blocks
     for (index, entry) in entries.iter().enumerate() {
@@ -741,14 +746,14 @@ pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Re
     for entry in entries {
         for record in db::records_outside(store, &entry.prefix.id, &entry.net)? {
             if let Some(conflict) = misfiled(entries, &record) {
-                report.add_address(conflict);
+                report.conflicts.push(conflict);
             }
         }
     }
     // A record that names no prefix, and that none contains.
     for record in db::unfiled_records(store, MAX_UNFILED)? {
         if let Some(conflict) = misfiled(entries, &record) {
-            report.add_address(conflict);
+            report.conflicts.push(conflict);
         }
     }
 
@@ -813,13 +818,16 @@ pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Re
     Ok(report)
 }
 
+fn two_holders(store: &Store, settings: &Settings, entries: &[Entry]) -> AppResult<Vec<Conflict>> {
+    disputes(store, settings, Span::Everywhere)?
+        .iter()
+        .map(|dispute| conflict_of(store, entries, dispute))
+        .collect()
+}
+
 /// The addresses with two holders, those that were put aside among them.
 pub fn duplicates(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Vec<Conflict>> {
-    let store = app.store();
-    let mut found = disputes(store, settings, Span::Everywhere)?
-        .iter()
-        .map(|dispute| conflict_of(store, settings, entries, dispute))
-        .collect::<AppResult<Vec<_>>>()?;
+    let mut found = two_holders(app.store(), settings, entries)?;
     finish(app, &mut found)?;
     Ok(found)
 }
@@ -838,7 +846,7 @@ pub fn about(
     if let Some(dispute) =
         disputes(store, settings, Span::One(scope, address))?.get(scope, &address.text)
     {
-        found.push(conflict_of(store, settings, entries, dispute)?);
+        found.push(conflict_of(store, entries, dispute)?);
     }
     found.extend(record.and_then(|record| misfiled(entries, record)));
     finish(app, &mut found)?;
@@ -1126,8 +1134,25 @@ mod tests {
         )
     }
 
+    /// With the owners the interfaces themselves tell of, as the store does.
     fn judged(sightings: &[Observation], stays: &[Stay]) -> Option<Dispute> {
-        judged_with(sightings, stays, false, &BTreeMap::new())
+        let owners: BTreeMap<String, Owner> = sightings
+            .iter()
+            .filter(|sighting| sighting.kind == ObservationKind::Interface)
+            .map(|sighting| {
+                (
+                    holders::bare(sighting.mac.as_deref()),
+                    Owner {
+                        device_id: sighting.device_id.clone(),
+                        device: sighting.device.clone(),
+                        interface: sighting.interface.clone(),
+                        has_address: true,
+                        addresses: 1,
+                    },
+                )
+            })
+            .collect();
+        judged_with(sightings, stays, false, &owners)
     }
 
     fn macs(dispute: &Dispute) -> Vec<&str> {
@@ -1168,8 +1193,9 @@ mod tests {
         let dispute = judged(&[], &stays).expect("a conflict");
         assert_eq!(dispute.why, Why::ChangedHands);
         assert_eq!(macs(&dispute), [B, A], "both, the newest first");
-        assert_eq!(dispute.changes, 3);
-        assert_eq!(dispute.last_change_at, Some(after(15)));
+        let flapping = dispute.flapping.expect("how it goes back and forth");
+        assert_eq!(flapping.changes, 3);
+        assert_eq!(flapping.last_change_at, after(15));
 
         // Back within the hour is enough; after longer, the laptop was away
         // and somebody else had its address meanwhile.
@@ -1188,6 +1214,18 @@ mod tests {
         let until = |last: i64| [stay(A, -600, 0), stay(B, 5, 5), stay(A, 10, last)];
         assert!(judged(&[], &until(69)).is_some());
         assert_eq!(judged(&[], &until(71)), None);
+        // However often it went back and forth before that.
+        let often = |last: i64| {
+            [
+                stay(A, -600, 0),
+                stay(B, 5, 5),
+                stay(A, 10, 10),
+                stay(B, 15, 15),
+                stay(A, 20, last),
+            ]
+        };
+        assert!(judged(&[], &often(79)).is_some());
+        assert_eq!(judged(&[], &often(81)), None);
     }
 
     #[test]
@@ -1202,6 +1240,10 @@ mod tests {
         ];
         let dispute = judged(&[], &twice).expect("a conflict");
         assert_eq!(macs(&dispute), [B, A]);
+        // An hour of quiet is one reading here, and one reading is no quiet:
+        // the sentence says how long this table takes.
+        assert_eq!(dispute.flapping.map(|it| it.quiet_ms), Some(REMEMBERED_MS));
+        assert_eq!(minutes(REMEMBERED_MS / MINUTE_MS), "4 hours");
     }
 
     #[test]

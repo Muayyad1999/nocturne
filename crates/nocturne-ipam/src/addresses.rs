@@ -48,7 +48,7 @@ fn strongest(observations: &[Observation]) -> Option<&Observation> {
         let configured = observation.kind == ObservationKind::Interface;
         (
             configured && !observation.is_shut(),
-            observation.current,
+            observation.current && !observation.is_shut(),
             observation.heard_at(),
             configured,
             observation.collected_at,

@@ -1018,7 +1018,13 @@ fn learn_alone(
                 ip: address.text.clone(),
                 scope: observation.scope.clone(),
                 prefix_id: entry.map(|entry| entry.prefix.id.clone()),
-                status: Status::Active,
+                // An interface that is shut down has the address and does
+                // not use it.
+                status: if observation.is_shut() {
+                    Status::Reserved
+                } else {
+                    Status::Active
+                },
                 hostname: String::new(),
                 // The epoch used to be in here, and this one is *stored*:
                 // a record's description would have carried
