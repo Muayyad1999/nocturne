@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { LabNetwork, Node } from '@/api/types/topology';
+import type { LabNetwork, LocateParams, Node } from '@/api/types/topology';
 import {
   answerFromDetails,
   askedIn,
+  hasToSay,
   labShare,
   labsNamed,
   networkName,
@@ -42,6 +43,26 @@ describe('telling networks apart', () => {
   });
 });
 
+describe('whether an answer has to say whose it is', () => {
+  it('goes without saying where one network is drawn and the answer is of it', () => {
+    expect(hasToSay(null, [device(), device()])).toBe(false);
+    expect(hasToSay(campus, [device(campus), device(campus)])).toBe(false);
+  });
+
+  it('is said of a lab beside anything else', () => {
+    expect(hasToSay(campus, [device(), device(campus)])).toBe(true);
+    expect(hasToSay(campus, [device(branch), device(campus)])).toBe(true);
+    // What is drawn beside it need not even be the lab: a view can leave it out.
+    expect(hasToSay(campus, [device()])).toBe(true);
+  });
+
+  it('is said of the real network only where nothing real is drawn', () => {
+    expect(hasToSay(null, [device(), device(campus)])).toBe(false);
+    expect(hasToSay(null, [device(campus), device(campus)])).toBe(true);
+    expect(hasToSay(null, [])).toBe(false);
+  });
+});
+
 describe('how many of the devices are simulated', () => {
   it('says so where real and simulated ones are counted in one number', () => {
     expect(labShare([device(), device(campus), device(campus)])).toBe('2 of them in the lab Campus');
@@ -64,7 +85,7 @@ describe('how many of the devices are simulated', () => {
 
 describe('asking the same question somewhere else', () => {
   it('names the lab, and names none to go back to the real network', () => {
-    const question = { query: '10.0.0.2' };
+    const question: LocateParams = { query: '10.0.0.2' };
     const inTheLab = askedIn(question, campus);
     expect(inTheLab).toEqual({ query: '10.0.0.2', lab_id: 'l1' });
     expect(askedIn(inTheLab, branch)).toEqual({ query: '10.0.0.2', lab_id: 'l2' });

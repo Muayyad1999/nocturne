@@ -59,6 +59,40 @@ afterEach(() => {
   host = null;
 });
 
+function node(id: string, extra: Partial<Node> = {}): Node {
+  return {
+    id,
+    kind: 'switch',
+    name: id,
+    device_id: id,
+    lab: false,
+    status: 'up',
+    unmanaged: false,
+    x: 0,
+    y: 0,
+    pinned: false,
+    ...extra,
+  };
+}
+
+function graph(nodes: Node[], extra: Partial<Graph> = {}): Graph {
+  return {
+    nodes,
+    links: [],
+    groups: [],
+    warnings: [],
+    stats: { devices: nodes.length, links: 0, unmanaged: 0, stale_devices: 0, endpoints: 0 },
+    generated_at: 0,
+    data_age: {},
+    layer: 'physical',
+    view: 'default',
+    ...extra,
+  };
+}
+
+const simulated = (id: string, extra: Partial<Node> = {}) =>
+  node(id, { lab: true, network: campus, ...extra });
+
 function location(device: string): Location {
   return {
     device_id: device,
@@ -92,7 +126,7 @@ describe('find a host', () => {
       located={undefined}
       pending={false}
       error={null}
-      several
+      nodes={[node('SW1'), simulated('Campus/SW1')]}
       onSelectDevice={() => undefined}
       onLook={(network) => asked.push(network)}
       {...props}
@@ -135,7 +169,9 @@ describe('find a host', () => {
   });
 
   it('says nothing about networks where there is only a lab', () => {
-    render(panel({ located: located(campus, [], 'Campus/SW1'), several: false }));
+    render(
+      panel({ located: located(campus, [], 'Campus/SW1'), nodes: [simulated('Campus/SW1')] }),
+    );
     expect(words()).toContain('The port it decided on');
     expect(words()).not.toContain('This is about');
     expect(document.querySelector('[aria-label="Which network this is about"]')).toBeNull();
@@ -147,46 +183,20 @@ describe('find a host', () => {
     expect(words()).not.toContain('Look there');
   });
 
+  it('says that a port is real where the drawing is of nothing but a lab', () => {
+    render(panel({ located: located(null, [], 'SW1'), nodes: [simulated('Campus/SW1')] }));
+    expect(words()).toContain('This is about the real network.');
+    // Beside real devices that goes without saying.
+    render(panel({ located: located(null, [], 'SW1') }));
+    expect(words()).not.toContain('This is about');
+  });
+
   it('shows a plain failure as it is, with nothing to look for elsewhere', () => {
     render(panel({ error: new RpcError('unavailable', 'Nocturne is not reachable.') }));
     expect(words()).toContain('Nocturne is not reachable.');
     expect(words()).not.toContain('This is about');
   });
 });
-
-function node(id: string, extra: Partial<Node> = {}): Node {
-  return {
-    id,
-    kind: 'switch',
-    name: id,
-    device_id: id,
-    lab: false,
-    status: 'up',
-    unmanaged: false,
-    x: 0,
-    y: 0,
-    pinned: false,
-    ...extra,
-  };
-}
-
-function graph(nodes: Node[], extra: Partial<Graph> = {}): Graph {
-  return {
-    nodes,
-    links: [],
-    groups: [],
-    warnings: [],
-    stats: { devices: nodes.length, links: 0, unmanaged: 0, stale_devices: 0, endpoints: 0 },
-    generated_at: 0,
-    data_age: {},
-    layer: 'physical',
-    view: 'default',
-    ...extra,
-  };
-}
-
-const simulated = (id: string, extra: Partial<Node> = {}) =>
-  node(id, { lab: true, network: campus, ...extra });
 
 describe('trace a path', () => {
   const trace = (network: InNetwork, also_in: InNetwork[]): Trace => ({

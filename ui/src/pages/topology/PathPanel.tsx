@@ -29,7 +29,6 @@ import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
 import { plural } from '@/lib/format';
 import { Elsewhere } from './Elsewhere';
-import { severalNetworks } from './network';
 import styles from './PathPanel.module.css';
 import { viaLabel } from './trace';
 
@@ -144,7 +143,7 @@ export function PathPanel({
             network={trace.network}
             alsoIn={trace.also_in}
             what="both ends"
-            several={severalNetworks(graph.nodes)}
+            nodes={graph.nodes}
             onLook={onLook}
           />
           <TraceResult trace={trace} />

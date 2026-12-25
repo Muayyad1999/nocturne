@@ -106,7 +106,7 @@ import {
   serverNow,
   type LinkLoad,
 } from './load';
-import { askedIn, labShare, severalNetworks } from './network';
+import { askedIn, labShare } from './network';
 import { classify, matches, pathBetween, pathReference } from './search';
 import { sessionAction, sessionOffer, sessionOn, type SessionOffer } from './session';
 import { traceOverlay } from './trace';
@@ -1257,7 +1257,7 @@ export default function TopologyPage() {
                 located={located.data}
                 pending={hostQuery !== null && located.isFetching}
                 error={located.error ?? null}
-                several={severalNetworks(nodes)}
+                nodes={nodes}
                 onLook={(network) => setHostQuery((asked) => asked && askedIn(asked, network))}
                 onSelectDevice={(deviceId) => {
                   const node = nodes.find((candidate) => candidate.device_id === deviceId);

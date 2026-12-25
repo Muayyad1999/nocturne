@@ -33,6 +33,21 @@ export function severalNetworks(nodes: readonly Pick<Node, 'network'>[]): boolea
 }
 
 /**
+ * Whether an answer has to say which network it is about, because the drawing
+ * beside it does not: a lab's answer where devices of another network are
+ * drawn, and one about the real network where nothing real is (the drawing can
+ * be of one lab alone). A real answer beside real devices goes without saying.
+ */
+export function hasToSay(
+  network: InNetwork,
+  nodes: readonly Pick<Node, 'device_id' | 'network'>[],
+): boolean {
+  const devices = nodes.filter((node) => node.device_id);
+  const there = devices.filter((node) => sameNetwork(node.network, network)).length;
+  return network ? there < devices.length : there === 0 && devices.length > 0;
+}
+
+/**
  * How many of the devices drawn are simulated, in words for the line that
  * counts them, or `null` when all of them are or none is: then the number
  * needs no explaining.

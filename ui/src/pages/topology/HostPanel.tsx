@@ -16,7 +16,7 @@
  */
 
 import { MapPin, Search } from 'lucide-react';
-import type { InNetwork, Located, Location } from '@/api/types/topology';
+import type { InNetwork, Located, Location, Node } from '@/api/types/topology';
 import type { RpcError } from '@/api/errors';
 import { Badge } from '@/design/Badge';
 import { EmptyState } from '@/design/EmptyState';
@@ -33,8 +33,8 @@ export interface HostPanelProps {
   located: Located | undefined;
   pending: boolean;
   error: RpcError | null;
-  /** There is more than one network on the map. */
-  several: boolean;
+  /** What is on the map, which may be more than one network. */
+  nodes: readonly Node[];
   onSelectDevice: (deviceId: string) => void;
   /** Ask the same question in another network. */
   onLook: (network: InNetwork) => void;
@@ -51,7 +51,7 @@ export function HostPanel({
   located,
   pending,
   error,
-  several,
+  nodes,
   onSelectDevice,
   onLook,
 }: HostPanelProps) {
@@ -94,7 +94,7 @@ export function HostPanel({
         <Elsewhere
           {...from}
           what={classify(query).kind === 'name' ? 'a device of this name' : 'this address'}
-          several={several}
+          nodes={nodes}
           onLook={onLook}
         />
       )}

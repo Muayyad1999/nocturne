@@ -8,15 +8,15 @@
 
 import { Button } from '@/design/Button';
 import { LabPill } from '@/design/StatusPill';
-import type { InNetwork } from '@/api/types/topology';
+import type { InNetwork, Node } from '@/api/types/topology';
 import styles from './Elsewhere.module.css';
-import { networkName, type AnswerFrom } from './network';
+import { hasToSay, networkName, type AnswerFrom } from './network';
 
 export interface ElsewhereProps extends AnswerFrom {
   /** What the other network has as well: "this address", "both ends". */
   what: string;
-  /** There is more than one network on the map, so an answer of a lab says so. */
-  several: boolean;
+  /** What is drawn beside the answer; see `hasToSay`. */
+  nodes: readonly Node[];
   /** Ask the same question in another network. */
   onLook: (network: InNetwork) => void;
 }
@@ -26,8 +26,8 @@ function sentenceStart(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
-export function Elsewhere({ network, alsoIn, what, several, onLook }: ElsewhereProps) {
-  if (alsoIn.length === 0 && !(several && network)) return null;
+export function Elsewhere({ network, alsoIn, what, nodes, onLook }: ElsewhereProps) {
+  if (alsoIn.length === 0 && !hasToSay(network, nodes)) return null;
   return (
     <section className={styles.elsewhere} aria-label="Which network this is about">
       <p className={styles.here}>
