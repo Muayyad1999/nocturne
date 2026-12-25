@@ -665,6 +665,14 @@ impl Collector {
             });
             return None;
         }
+        if rows.is_empty() && kind.is_never_empty() {
+            snapshot.problems.push(Problem {
+                kind,
+                code: ProblemCode::Unsupported,
+                message: "the commands ran, and the device says nothing of any".into(),
+            });
+            return None;
+        }
         if single && rows.first().is_none_or(Row::is_empty) {
             snapshot.problems.push(Problem {
                 kind,
@@ -1598,6 +1606,85 @@ Vlan10 is down, mtu 9000, address 10.0.10.1/24
                 .commands_run()
                 .iter()
                 .all(|command| command != "show arp")
+        );
+    }
+
+    /// The output follows the shape of IOS's `show power inline`; the ports
+    /// are made up.
+    #[tokio::test]
+    async fn a_device_without_the_hardware_a_command_is_about_has_none_and_did_not_fail_a_read() {
+        const POWERED: &str = r#"
+id: powered
+name: Powered
+maturity: experimental
+policy: {read_only: ['^show\s+\S']}
+collect:
+  arp:
+    - {command: show arp, parser: {regex: '(?m)^(?P<ip>\S+) (?P<mac>\S+)$'}, map: {ip: ip, mac: mac}}
+  poe:
+    - command: show power
+      parser: {regex: '(?m)^(?P<port>\S+) (?P<state>on|off)$'}
+      map: {interface: port, delivering: "state == 'on'"}
+  poe_budget:
+    - command: show power
+      parser: {regex: '(?m)^Available (?P<watts>\d+)$'}
+      map: {capacity_w: watts}
+"#;
+        let mut registry = Registry::empty();
+        let platform = registry.add(POWERED, Origin::Builtin).unwrap();
+        let collector = Collector::new(registry.expressions());
+        let power = [Kind::Poe, Kind::PoeBudget];
+
+        // It does not know the command: it gives no power. That is not the
+        // read of a table every device has, going wrong.
+        let snapshot = collector
+            .collect(
+                &mut Recorded::new(),
+                &platform,
+                &[Kind::Arp, power[0], power[1]],
+            )
+            .await;
+        assert_eq!(codes(&snapshot, Kind::Arp), vec![ProblemCode::Failed]);
+        for kind in power {
+            assert_eq!(codes(&snapshot, kind), vec![ProblemCode::Unsupported]);
+            let said = snapshot.problems_for(kind).next().unwrap();
+            assert!(
+                said.message.contains("does not seem to have any")
+                    && said.message.contains("`show power`"),
+                "{}",
+                said.message
+            );
+        }
+        assert!(snapshot.poe.is_none() && snapshot.poe_budget.is_none());
+
+        // A line that breaks says nothing about the hardware.
+        let mut device = Dying {
+            inner: Recorded::new(),
+            dies_on: "show power",
+        };
+        let snapshot = collector.collect(&mut device, &platform, &power).await;
+        for kind in power {
+            assert_eq!(codes(&snapshot, kind), vec![ProblemCode::Failed]);
+        }
+
+        // Ports and not a word of their supply: no ports is something a
+        // switch can say, no supply is not.
+        let mut device = Recorded::new().with("show power", "Gi0/1 on\nGi0/2 off\n");
+        let snapshot = collector.collect(&mut device, &platform, &power).await;
+        assert_eq!(snapshot.poe.as_ref().unwrap().len(), 2);
+        assert_eq!(
+            codes(&snapshot, Kind::PoeBudget),
+            vec![ProblemCode::Unsupported]
+        );
+        assert_eq!(snapshot.poe_budget, None);
+
+        let mut device = Recorded::new().with("show power", "Available 370\n");
+        let snapshot = collector.collect(&mut device, &platform, &power).await;
+        assert_eq!(snapshot.problems, vec![]);
+        assert_eq!(snapshot.poe, Some(vec![]));
+        assert_eq!(
+            snapshot.poe_budget.as_ref().unwrap()[0].capacity_w,
+            Some(370.0)
         );
     }
 

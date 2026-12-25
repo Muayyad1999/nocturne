@@ -1,0 +1,23 @@
+kinds:
+  poe:
+    count: 4
+    rows:
+      # 16.2 W out of the supply are 15.4 W at the port.
+      - interface: GigabitEthernet2/5
+        enabled: true
+        delivering: true
+        class: 4
+        allotted_w: 15.4
+        group: ""
+      - interface: GigabitEthernet3/47
+        delivering: true
+        class: 4
+        allotted_w: 30.0
+      - interface: GigabitEthernet9/48
+        enabled: true
+        delivering: false
+        allotted_w: 0.0
+  poe_budget:
+    count: 1
+    rows:
+      - {group: "", capacity_w: 6200.0, allotted_w: 443.0}

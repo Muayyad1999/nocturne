@@ -86,6 +86,12 @@ impl Kind {
         matches!(self, Kind::Poe | Kind::PoeBudget)
     }
 
+    /// Kinds of which there is always one where there is any: that a command
+    /// printed none says that it does not tell, and not that there are none.
+    pub fn is_never_empty(self) -> bool {
+        self == Kind::PoeBudget
+    }
+
     /// A row of this kind with nothing in it. Its keys are the fields a
     /// profile's `map` may fill; a field that is itself an object lists its
     /// own fields (`counters`), or is empty when it takes any key (`extra`).

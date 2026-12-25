@@ -1,0 +1,38 @@
+kinds:
+  poe:
+    count: 15
+    rows:
+      - interface: FiveGigabitEthernet1/0/2
+        enabled: true
+        delivering: true
+        class: 2
+        allotted_w: 6.3
+        group: "1"
+      # An old phone that was powered without being classed.
+      - interface: FiveGigabitEthernet1/0/32
+        delivering: true
+        class: null
+        allotted_w: 6.3
+      - interface: TenGigabitEthernet2/0/48
+        delivering: true
+        class: 6
+        allotted_w: 39.5
+        group: "2"
+      - interface: FiveGigabitEthernet3/0/1
+        enabled: true
+        delivering: false
+        allotted_w: 0.0
+        group: "3"
+      - interface: FiveGigabitEthernet5/0/1
+        delivering: true
+        class: 0
+        allotted_w: 15.4
+        group: "5"
+  poe_budget:
+    count: 5
+    rows:
+      - {group: "1", capacity_w: 1827.0, allotted_w: 526.6, drawn_w: null}
+      - {group: "2", capacity_w: 1779.0, allotted_w: 462.2}
+      - {group: "3", capacity_w: 1734.0, allotted_w: 386.6}
+      - {group: "4", capacity_w: 1648.0, allotted_w: 374.4}
+      - {group: "5", capacity_w: 1902.0, allotted_w: 685.5}

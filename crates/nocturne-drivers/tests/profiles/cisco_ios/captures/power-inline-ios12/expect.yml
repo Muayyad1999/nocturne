@@ -1,0 +1,25 @@
+kinds:
+  poe:
+    count: 7
+    rows:
+      - interface: FastEthernet0/2
+        enabled: true
+        delivering: true
+        class: 2
+        allotted_w: 6.3
+        drawn_w: null
+        group: ""
+        fault: ""
+      - interface: FastEthernet0/21
+        delivering: true
+        class: 4
+        allotted_w: 15.4
+      - interface: FastEthernet0/23
+        enabled: true
+        delivering: false
+        class: null
+        allotted_w: 0.0
+  poe_budget:
+    count: 1
+    rows:
+      - {group: "", capacity_w: 370.0, allotted_w: 55.6, drawn_w: null, state: ""}

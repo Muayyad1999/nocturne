@@ -864,7 +864,9 @@ fn judge(oid: &str, shape: Shape, comments: &[(String, String)]) -> Option<Strin
         return Some(format!("`{oid}` is not written on a line of the block"));
     };
     let without_module = described.rsplit("::").next().unwrap_or(&described);
-    if ![without_module, bare, described.as_str()].contains(&first.as_str()) {
+    // A name that two MIBs have is told apart by its module.
+    let in_full = first.contains("::") && names::resolve(first).as_ref() == Some(&parsed);
+    if first != without_module && first != bare && !in_full {
         return Some(format!(
             "`{oid}` is {described}, and the comment on its line begins `{first}`"
         ));

@@ -300,7 +300,6 @@ impl Reader {
     }
 
     /// What a maker's table says of each port, and the `entPhysicalIndex` of
-    /// What a maker's table says of each port, and the `entPhysicalIndex` of
     /// the port where it has that.
     async fn ports_of(&mut self, table: &SnmpPoe) -> Asked<Vec<(At, Said, Option<u32>)>> {
         let mut columns = of_ports(table);
@@ -434,7 +433,6 @@ fn of_supply(table: &SnmpPoe) -> Vec<Oid> {
         .collect()
 }
 
-/// `group.port`, or a port by itself.
 /// `group.port`, or a port by itself.
 fn numbered(index: &[u32]) -> Option<Number> {
     match index {

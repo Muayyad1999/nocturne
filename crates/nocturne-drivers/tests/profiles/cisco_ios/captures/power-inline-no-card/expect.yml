@@ -1,0 +1,8 @@
+kinds:
+  # A read that worked: the switch says that there is no port to give power.
+  poe:
+    count: 0
+  # Nothing is said of a supply, which is not the same as one that gives 0 W.
+  poe_budget: {}
+problems:
+  - {kind: poe_budget, code: unsupported, contains: says nothing of any}

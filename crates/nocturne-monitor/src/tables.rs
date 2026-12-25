@@ -34,8 +34,10 @@ use crate::settings::MonitorSettings;
 use crate::state::MonitorState;
 
 /// Read once every `tables_interval_s`: what changes when somebody plugs
-/// something in or walks off with it.
-const OFTEN: [Kind; 2] = [Kind::MacTable, Kind::Arp];
+/// something in or walks off with it. Whether a port still gives power is
+/// the next question after which port a dark camera is on, and is a page or
+/// two to read.
+const OFTEN: [Kind; 4] = [Kind::MacTable, Kind::Arp, Kind::Poe, Kind::PoeBudget];
 /// Read once every `tables_slow_interval_s`: what changes when somebody
 /// configures the device or puts a cable elsewhere.
 const SELDOM: [Kind; 1] = [Kind::Neighbors];

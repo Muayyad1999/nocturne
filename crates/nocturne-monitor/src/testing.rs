@@ -478,6 +478,8 @@ impl SnmpSession for FakeSession {
                 (oid(oids::IF_NAME), Value::from(interface.name.as_str())),
                 (oid(oids::IF_DESCR), Value::from(interface.name.as_str())),
                 (oid(oids::IF_ALIAS), Value::from(interface.alias.as_str())),
+                // ethernetCsmacd, as every port of a switch is.
+                (oid(oids::IF_TYPE), Value::Integer(6)),
                 (
                     oid(oids::IF_ADMIN_STATUS),
                     Value::Integer(if interface.admin_up { 1 } else { 2 }),

@@ -109,6 +109,41 @@ async fn a_switchs_table_is_read_round_after_round_without_anybody_asking() {
     harness.app.shutdown();
 }
 
+/// The next question about a dark camera, after which port it is on.
+#[tokio::test(start_paused = true)]
+async fn a_port_that_stops_giving_power_is_known_by_the_next_round() {
+    let harness = harness().await;
+    let mut agent = switch(&[CAMERA]);
+    // POWER-ETHERNET-MIB: port 1 is allowed to give power and does.
+    let state = "1.3.6.1.2.1.105.1.1.1.6.1.1";
+    agent.scalars.extend([
+        ("1.3.6.1.2.1.105.1.1.1.3.1.1".to_string(), 1i32.into()),
+        (state.to_string(), 3i32.into()),
+    ]);
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent).await;
+    let delivering = || {
+        let stored = collect::latest(&harness.app, &id, Kind::Poe).unwrap()?;
+        assert_eq!(stored.rows.len(), 1, "{:?}", stored.rows);
+        assert_eq!(stored.rows[0]["interface"], "GigabitEthernet0/1");
+        stored.rows[0]["delivering"].as_bool()
+    };
+    crate::scheduler::spawn(&harness.app);
+    run_for(110).await;
+    assert_eq!(delivering(), Some(true));
+
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        for (oid, value) in &mut agent.scalars {
+            if oid == state {
+                // searching(2): there is nothing on it to give power to.
+                *value = 2i32.into();
+            }
+        }
+    });
+    run_for(300).await;
+    assert_eq!(delivering(), Some(false));
+    harness.app.shutdown();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_device_that_is_down_is_left_alone_and_read_as_soon_as_it_is_back() {
     let harness = harness().await;
@@ -175,10 +210,12 @@ async fn only_so_many_tables_are_read_at_once_and_everybody_gets_a_turn() {
 async fn what_keeps_failing_is_asked_for_at_the_slower_pace() {
     let harness = harness().await;
     let mut agent = switch(&[CAMERA]);
-    // It has an address on port 1, and does not say which interface that is.
-    agent
-        .scalars
-        .retain(|(oid, _)| !oid.starts_with(oids::DOT1D_BASE_PORT_IF_INDEX));
+    // It has an address on port 7, and does not say which interface that is.
+    for (oid, value) in &mut agent.scalars {
+        if oid.starts_with(oids::DOT1Q_TP_FDB_PORT) {
+            *value = 7i32.into();
+        }
+    }
     let id = harness.snmp_device("SW1", "10.0.0.1", agent).await;
     crate::scheduler::spawn(&harness.app);
     let attempts = || {

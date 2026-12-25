@@ -1,0 +1,31 @@
+kinds:
+  poe:
+    count: 9
+    rows:
+      # 30 W set aside. What the access point draws is not printed.
+      - interface: GigabitEthernet1/0/1
+        enabled: true
+        delivering: true
+        class: 4
+        allotted_w: 30.0
+        drawn_w: null
+        group: "1"
+        fault: ""
+      - interface: GigabitEthernet1/0/4
+        enabled: true
+        delivering: false
+        class: null
+        allotted_w: 0.0
+        fault: ""
+      - interface: GigabitEthernet1/0/5
+        enabled: true
+        delivering: false
+        fault: fault
+  poe_budget:
+    count: 1
+    rows:
+      - group: "1"
+        capacity_w: 740.0
+        allotted_w: 330.0
+        drawn_w: null
+        state: ""

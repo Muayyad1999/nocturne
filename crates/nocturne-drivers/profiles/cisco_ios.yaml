@@ -312,6 +312,39 @@ collect:
         part_id: PID
         serial: SN
 
+  # Which ports give power, and what the switch has set aside for each: that
+  # is the Power column. What a port draws stands in no list of them all. The
+  # SNMP agent has both, and is asked first where the device has one.
+  poe:
+    - command: show power inline
+      parser: {ntc: auto}
+      map:
+        interface: INTERFACE
+        enabled: "ADMIN_STATUS not in ['off', 'never']"
+        delivering: OPERATIONAL_STATUS == 'on'
+        class: "CLASS | regex_search('^[0-9]$') if OPERATIONAL_STATUS == 'on' else none"
+        allotted_w: POWER
+        # The number of the switch in its stack, which is what the supplies
+        # are listed by. A chassis has one figure for all of its slots.
+        group: INTERFACE | regex_search('^[A-Za-z]+([0-9]+)/[0-9]+/[0-9]+$')
+        fault: >-
+          'budget' if OPERATIONAL_STATUS == 'power-deny'
+          else 'fault' if OPERATIONAL_STATUS == 'faulty'
+          else none
+
+  # The same output begins with what the supply can give and has given away:
+  # a line for a switch by itself, a table for a stack. Zero is a switch, or
+  # a member of a stack, that gives no power.
+  poe_budget:
+    - command: show power inline
+      parser:
+        regex: '(?m)^(?:(?P<group>\d+)\s+|Available:)(?P<capacity>\d+(?:\.\d+)?)(?:\(w\)\s+Used:|\s+)(?P<used>\d+(?:\.\d+)?)(?:\(w\)\s+Remaining:|\s+)\d+(?:\.\d+)?(?:\(w\))?\s*$'
+      map:
+        group: group
+        capacity_w: capacity
+        allotted_w: used
+      when: capacity | num > 0
+
   qos:
     # Per-class statistics of every policy attached to an interface (MQC).
     # A device with no policy attached answers with nothing, which is a
