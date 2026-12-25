@@ -95,6 +95,38 @@ mod tests {
         assert_eq!(modulation(i64::MAX), Some(9));
         // 15 dB is the fourth modulation, two bits: 2 × 108 × 2 / 4.
         assert_eq!(rate_tenths(1500, 40), 1080);
+        // Every step at 20 MHz: where it begins, and what it carries.
+        let steps = [
+            (4, 130),
+            (7, 260),
+            (9, 390),
+            (12, 520),
+            (16, 780),
+            (20, 1040),
+            (21, 1170),
+            (22, 1300),
+            (27, 1560),
+            (29, 1733),
+        ];
+        let mut below = 0;
+        for (need, tenths) in steps {
+            assert_eq!(rate_tenths(need * 100 - 1, 20), below, "under {need} dB");
+            assert_eq!(rate_tenths(need * 100, 20), tenths, "{need} dB");
+            below = tenths;
+        }
+    }
+
+    /// The tables are written down so that no logarithm is computed where a
+    /// lab runs. Here one may be.
+    #[test]
+    fn the_levels_written_down_are_the_logarithms_they_stand_for() {
+        let cdb = |ratio: f64| (1000.0 * ratio.log10()).round() as i64;
+        for (width, quiet) in QUIET_CDBM {
+            assert_eq!(quiet, cdb(f64::from(width / 5)) - 10_100, "{width} MHz");
+        }
+        for (share, sixteenths) in SHARE_CDB.into_iter().zip(1..) {
+            assert_eq!(share, cdb(16.0 / f64::from(sixteenths)), "{sixteenths}/16");
+        }
     }
 
     #[test]
