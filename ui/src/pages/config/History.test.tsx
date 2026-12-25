@@ -41,6 +41,8 @@ const engine = vi.hoisted(() => ({
   /** Why a version cannot be asked for by its id, while that is so. */
   refusal: null as Error | null,
   diffs: [] as [number | null, number | null][],
+  /** What was compared between two devices. */
+  compared: [] as unknown[],
 }));
 vi.mock('./data', () => {
   const idle = { isPending: false, isError: false, isFetching: false, refetch: () => undefined };
@@ -71,7 +73,10 @@ vi.mock('./data', () => {
       data: { version: version(id / 100), text: `hostname SW1-${id}\n`, redacted: true },
     }),
     useUnsavedLines: () => ({ ...idle, data: diff(1, 2) }),
-    useCompare: () => ({ ...idle, data: diff(1, 2) }),
+    useCompare: (params: unknown) => {
+      if (params) engine.compared.push(params);
+      return { ...idle, data: diff(1, 2) };
+    },
     useDeletionPlan: () => ({
       ...idle,
       data: {
@@ -164,6 +169,7 @@ beforeEach(() => {
   engine.byId = {};
   engine.refusal = null;
   engine.diffs = [];
+  engine.compared = [];
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -256,6 +262,27 @@ describe('a version', () => {
     await click(button(/^(Try again|Retry)$/));
     await open('/config/history?device=d1&version=50&view=text');
     expect(title()).toContain('Version 1');
+  });
+
+  it('from a link that does not say whose it is, and that is gone, is said to be gone', async () => {
+    await open('/config/history?version=777');
+    expect(words()).toContain('That version is not stored');
+    expect(words()).not.toContain('Pick a device');
+    engine.refusal = new RpcError('unavailable', 'The engine did not answer.');
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open('/config/history?version=777');
+    expect(words()).toContain('That version could not be looked up');
+    expect(words()).not.toContain('deleted');
+  });
+
+  it('that is gone is not compared with another device by another version in its place', async () => {
+    coverage = [...COVERAGE, { ...COVERAGE[0]!, device_id: 'd2', name: 'SW2' }];
+    await open('/config/history?device=d1&version=777&view=device&with=d2');
+    expect(words()).toContain('That version is not in this history');
+    expect(engine.compared).toEqual([]);
+    await click(button(/^Open the newest one$/));
+    expect(engine.compared.at(-1)).toMatchObject({ a: { device_id: 'd1' }, b: { device_id: 'd2' } });
   });
 
   it('is shown in the history it belongs to, whatever the link says beside it', async () => {
@@ -467,6 +494,14 @@ describe('what else is offered', () => {
     expect(words()).toContain('No startup configuration has ever been captured from SW1');
     expect(words()).toContain('Could not read the startup-config');
     expect(words()).not.toContain('Nobody has looked');
+  });
+
+  it('does not say that there never was one when that is not known', async () => {
+    engine.listed = [];
+    coverage = [];
+    await open('/config/history?device=d1');
+    expect(words()).toContain('No running configuration of this device is stored');
+    expect(words()).not.toMatch(/ever been captured|Nobody has looked/);
   });
 
   it('does not say of a history that was deleted that there never was one', async () => {

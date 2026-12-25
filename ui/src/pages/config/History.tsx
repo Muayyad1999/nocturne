@@ -75,7 +75,8 @@ export function HistoryTab({
   // wrong device beside it, is put right: its text must not stand under another name.
   const listed = versions.some((entry) => entry.id === place.version);
   const settled = deviceId === null || !history.isPending;
-  const named = useVersion(settled && !listed ? place.version : null).data?.[0];
+  const lookup = useVersion(settled && !listed ? place.version : null);
+  const named = lookup.data?.[0];
   const strayed = named !== undefined && (named.device_id !== deviceId || named.kind !== kind);
   useEffect(() => {
     if (strayed) go({ device: named.device_id, kind: named.kind }, 'refine');
@@ -130,17 +131,28 @@ export function HistoryTab({
           </Button>
         )}
       </div>
-      {!deviceId ? (
+      {deviceId === null && place.version === null ? (
         <EmptyState
           icon={FileClock}
           title="Pick a device"
           description="Every capture Nocturne has taken of a device is kept, so you can read what it says now and see what changed since last week."
         />
-      ) : loading || history.isPending || strayed ? (
+      ) : strayed || (deviceId === null ? lookup.isPending : loading || history.isPending) ? (
         <div className={styles.loading}>
           <Skeleton shape="block" height={28} />
           <Skeleton shape="block" height={320} />
         </div>
+      ) : deviceId === null ? (
+        // The address names a version and not whose it is, and nobody can say whose.
+        lookup.isError ? (
+          <NotLookedUp error={lookup.error} onRetry={() => void lookup.refetch()} />
+        ) : (
+          <EmptyState
+            icon={FileX}
+            title="That version is not stored"
+            description="It was deleted, by hand or because newer versions took its place. Pick the device to see what is still stored of it."
+          />
+        )
       ) : history.isError && versions.length === 0 ? (
         <ErrorState
           title="The versions could not be listed"
@@ -176,6 +188,13 @@ export function HistoryTab({
   );
 }
 
+/** Nobody could be asked about a version, which is not the same as the version being gone. */
+function NotLookedUp({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  return (
+    <ErrorState title="That version could not be looked up" error={error} onRetry={onRetry} size="compact" />
+  );
+}
+
 /**
  * Nothing is stored. This is not an empty configuration and it does not
  * pretend to be one: there is no version, no time and no checksum. Whether
@@ -196,14 +215,16 @@ function NothingStored({
   backingUp: boolean;
 }) {
   const deleted = row?.absent?.[kind]?.deleted === true;
-  const from = row ? ` from ${row.name}` : '';
   return (
     <EmptyState
       icon={Camera}
       title={
-        deleted
-          ? `No ${kind} configuration${from} is stored any more`
-          : `No ${kind} configuration has ever been captured${from}`
+        !row
+          ? // The coverage could not be read: whether there ever was one is not known.
+            `No ${kind} configuration of this device is stored`
+          : deleted
+            ? `No ${kind} configuration from ${row.name} is stored any more`
+            : `No ${kind} configuration has ever been captured from ${row.name}`
       }
       description={
         <>
@@ -304,6 +325,8 @@ function Loaded({
 
   const beside = versions.findIndex((entry) => entry.id === version.version?.id);
   const failed = version.failed ?? asked.failed;
+  /** The address names a version, and that one is there: no other one is shown in its place. */
+  const found = place.version === null || version.version !== undefined;
 
   return (
     <>
@@ -371,7 +394,7 @@ function Loaded({
               onBackUp={onBackUp}
               backingUp={backingUp}
             />
-          ) : place.view === 'device' ? (
+          ) : place.view === 'device' && found ? (
             <DevicePane
               coverage={coverage}
               deviceId={deviceId}
@@ -383,7 +406,7 @@ function Loaded({
               onBackUp={onBackUp}
               backingUp={backingUp}
             />
-          ) : version.version && (against || place.against === null) ? (
+          ) : place.view !== 'device' && version.version && (against || place.against === null) ? (
             <VersionPane
               key={version.version.id}
               deviceName={deviceName}
@@ -404,12 +427,7 @@ function Loaded({
             </div>
           ) : failed ? (
             <div className={styles.pane}>
-              <ErrorState
-                title="That version could not be looked up"
-                error={failed.error}
-                onRetry={() => void failed.refetch()}
-                size="compact"
-              />
+              <NotLookedUp error={failed.error} onRetry={() => void failed.refetch()} />
             </div>
           ) : (
             <div className={styles.pane}>
