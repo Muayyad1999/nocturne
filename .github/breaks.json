@@ -1,0 +1,37 @@
+[
+ {
+  "name": "the focus goes to the top of the page with the button that was pressed",
+  "file": "ui/src/pages/topology/Elsewhere.tsx",
+  "old": "    if (document.activeElement === document.body) here.current?.focus();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology/panels.test.tsx"
+ },
+ {
+  "name": "the new answer takes the focus from somebody who has gone on",
+  "file": "ui/src/pages/topology/Elsewhere.tsx",
+  "old": "    if (document.activeElement === document.body) here.current?.focus();\n",
+  "new": "    here.current?.focus();\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology/panels.test.tsx"
+ },
+ {
+  "name": "every later answer takes the focus too",
+  "file": "ui/src/pages/topology/Elsewhere.tsx",
+  "old": "    lookedIn.current = undefined;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology/panels.test.tsx"
+ },
+ {
+  "name": "the panel forgets who asked while it waits for the answer",
+  "file": "ui/src/pages/topology/HostPanel.tsx",
+  "old": "      <Elsewhere\n        answer={pending ? null : answer}\n",
+  "new": "      <Elsewhere\n        key={String(pending)}\n        answer={pending ? null : answer}\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology/panels.test.tsx"
+ },
+ {
+  "name": "the path panel forgets who asked while it waits for the answer",
+  "file": "ui/src/pages/topology/PathPanel.tsx",
+  "old": "      <Elsewhere\n        answer={trace && !pending",
+  "new": "      <Elsewhere\n        key={String(pending)}\n        answer={trace && !pending",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology/panels.test.tsx"
+ }
+]
