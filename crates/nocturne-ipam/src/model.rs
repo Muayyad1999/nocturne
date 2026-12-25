@@ -36,9 +36,19 @@ pub struct Settings {
     /// Recognise the well-known HSRP/VRRP virtual MAC ranges, so a shared
     /// virtual address is not reported as a duplicate.
     pub recognise_virtual_macs: bool,
-    /// Two different MACs for one address within this window are a conflict;
-    /// further apart, it is a lease that moved on.
+    /// An address that goes to another MAC **and back** within this window has
+    /// two holders. One that only moves on, or comes back after longer, is a
+    /// lease doing what leases do.
     pub mac_change_window_minutes: u32,
+    /// How long it is kept who had an address, and when its router was read.
+    pub keep_holders_days: u32,
+    /// The same for a private MAC that was around for less than a day. Phones
+    /// make up a new one as they please: it names nobody, and a guest network
+    /// has thousands of them a day.
+    pub keep_private_days: u32,
+    /// Raise an alert when an address has two holders, unless Insights has
+    /// said it already.
+    pub alert_on_duplicates: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +60,9 @@ impl Default for Settings {
             grid_max_addresses: 4096,
             recognise_virtual_macs: true,
             mac_change_window_minutes: 60,
+            keep_holders_days: 400,
+            keep_private_days: 2,
+            alert_on_duplicates: true,
         }
     }
 }
@@ -108,17 +121,23 @@ pub enum Status {
     Reserved,
     /// Inside the prefix's DHCP range.
     Dhcp,
-    /// **Not documented and not seen.** It is not a promise that the address
-    /// is available — only that Nocturne has no record of it and nothing has
-    /// ever answered on it. What was collected, and when, is in the
-    /// reconciliation report's coverage.
+    /// Nobody wrote it down and nothing answers on it, and it is spoken for
+    /// all the same: a stored configuration gives it to a redundancy group, a
+    /// DHCP pool's gateway, an interface that is shut down or a NAT pool, or
+    /// the plan names it as the gateway. [`Address::taken`] says which.
+    Taken,
+    /// **Not documented, not seen and not taken.** It is not a promise that
+    /// the address is available — only that Nocturne has no record of it,
+    /// nothing has ever answered on it and no stored configuration speaks for
+    /// it. What was collected, and when, is in the reconciliation report's
+    /// coverage.
     Free,
     /// Two devices, or a record and the network, disagree about it.
     Conflict,
 }
 
 /// Which table an observation came out of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ObservationKind {
     /// An address configured on an interface of the device.
@@ -208,8 +227,8 @@ pub struct AddressRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefix_id: Option<String>,
     /// `active`, `reserved` or `dhcp` — a record cannot be `free` (there
-    /// would be nothing to record) and cannot be `conflict` (that is a
-    /// finding, not something anybody documents).
+    /// would be nothing to record), and cannot be `conflict` or `taken` (those
+    /// are findings, not something anybody documents).
     pub status: Status,
     pub hostname: String,
     pub description: String,
@@ -266,14 +285,164 @@ pub struct Observation {
     pub vendor: Option<String>,
     /// The site of the device that saw it (`lab:<id>` for a lab device).
     pub scope: String,
+    /// The first and the last reading that showed **this MAC** here. Who had
+    /// the address before is in [`crate::holders`].
     pub first_seen: i64,
     pub last_seen: i64,
+    /// ARP: when the holder was last heard from, where the table prints an
+    /// age. A table keeps an entry for hours after its host has gone, so this
+    /// and not `last_seen` is what tells a host from a memory of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<i64>,
+    /// ARP: the table says the entry never ages. It is the router's own
+    /// address or one typed in by hand, and nobody's answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed: bool,
+    /// Interface: switched on by its configuration, and working. `None` where
+    /// the device did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_up: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oper_up: Option<bool>,
     /// When the data behind this sighting was read from the device.
     pub collected_at: i64,
     /// `cli`, `lab`, `snmp`: how the collection was made.
     pub collector: String,
     /// The sighting is still in the device's latest table.
     pub current: bool,
+}
+
+/// Where a MAC is plugged in, from the MAC tables of the switches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Port {
+    pub device_id: String,
+    pub device: String,
+    pub interface: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan: Option<u64>,
+    /// `access`: the port it is on. Anything else is a port it is *behind*,
+    /// the nearest one the tables know.
+    pub kind: String,
+    #[serde(default)]
+    pub seen_at: i64,
+}
+
+/// Where a holder's name comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NameFrom {
+    /// The device of the inventory whose own interface carries the MAC.
+    Inventory,
+    /// An address record somebody wrote that names the MAC.
+    Record,
+}
+
+/// One holder of one address: a MAC, what is known about it, and from when
+/// until when it was there. The same MAC in the tables of three routers is
+/// one holder.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Holder {
+    /// `None` when only the device that has the address configured is known.
+    pub mac: Option<String>,
+    pub vendor: Option<String>,
+    /// A locally administered MAC, as phones and virtual machines make up:
+    /// it has no maker to name.
+    pub private_mac: bool,
+    /// The redundancy protocol a shared, virtual MAC belongs to.
+    pub shared_by: Option<String>,
+    pub name: Option<String>,
+    pub name_from: Option<NameFrom>,
+    /// The device of the inventory this is.
+    pub device_id: Option<String>,
+    /// `interface` when a device has the address configured, `arp` when it
+    /// only answered.
+    pub kind: ObservationKind,
+    pub first_seen: i64,
+    pub last_seen: i64,
+    /// The first reading that no longer showed it. `None` while it is there,
+    /// and `None` when nobody has looked since.
+    pub until: Option<i64>,
+    /// In the newest table of somebody who saw it.
+    pub current: bool,
+    pub seen_by: Vec<SeenBy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<Port>,
+    /// Why there is no `port`, where it was looked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port_unknown: Option<String>,
+}
+
+/// The device and interface that saw a holder, and when.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SeenBy {
+    pub device_id: String,
+    pub device: String,
+    pub interface: String,
+    pub kind: ObservationKind,
+    pub first_seen: i64,
+    pub last_seen: i64,
+    pub until: Option<i64>,
+    pub current: bool,
+}
+
+/// Why an address is taken although nothing answers on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TakenBy {
+    /// The shared address of a redundancy group.
+    Hsrp,
+    Vrrp,
+    Glbp,
+    /// One address on several routers on purpose.
+    Anycast,
+    /// What a DHCP pool hands out as the gateway.
+    DhcpGateway,
+    /// On an interface that is shut down.
+    ShutInterface,
+    /// Inside a pool a router translates to.
+    NatPool,
+    /// The far side of a fixed translation.
+    StaticNat,
+    /// The gateway the plan names for the block.
+    PlannedGateway,
+}
+
+/// An address, or a run of them, that is spoken for without answering.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Taken {
+    pub why: TakenBy,
+    /// The two are the same for a single address.
+    pub first: String,
+    pub last: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface: Option<String>,
+    /// The number of a redundancy group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The name of a DHCP or NAT pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
+    /// When the configuration that says so was read from the device. `None`
+    /// for what the plan says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<i64>,
+    /// One sentence: "the HSRP address of group 30 on DS1 (Vlan30)".
+    #[serde(default)]
+    pub says: String,
+}
+
+/// The lab a namespace belongs to, by its name.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LabName {
+    pub id: String,
+    /// `None` when nothing that is left knows what it was called.
+    pub name: Option<String>,
+    /// The lab was deleted; what a person documented for it is still here.
+    pub gone: bool,
 }
 
 impl Observation {
@@ -304,7 +473,10 @@ pub struct PrefixRow {
     /// Addresses in use: documented as in use, or seen on the network.
     pub used: u32,
     pub reserved: u32,
-    /// `usable - used - reserved`, saturated like `usable`.
+    /// Spoken for without answering and without a record: shared addresses,
+    /// a pool's gateway, interfaces that are shut down, NAT pools.
+    pub taken: u32,
+    /// `usable - used - reserved - taken`, saturated like `usable`.
     pub free: u64,
     /// Percentage used, `0.0` when `util_known` is false.
     pub util_pct: f32,
@@ -320,6 +492,8 @@ pub struct PrefixRow {
     pub child_coverage_pct: f32,
     /// Interfaces configured inside this block, newest collection first.
     pub devices: Vec<PrefixDevice>,
+    /// The lab whose block this is; `None` for production.
+    pub lab: Option<LabName>,
 }
 
 /// An interface configured inside a prefix — an observation, so it carries
@@ -367,6 +541,11 @@ pub struct Address {
     /// Where the record and the network say different things. Reported, never
     /// resolved on its own.
     pub disagreements: Vec<Disagreement>,
+    /// Everybody who has it, when that is more than one. The fields above
+    /// have room for one MAC, and a row that shows one of two is wrong.
+    pub holders: Vec<Holder>,
+    /// Why it is spoken for although nothing may answer on it.
+    pub taken: Vec<Taken>,
 }
 
 /// A record and the network disagreeing about one field of one address.
@@ -380,13 +559,16 @@ pub struct Disagreement {
     /// For `interface` and `mac` these are the values themselves. **For
     /// `device` they are inventory ids**, not names: they are produced by
     /// `addresses::compose`, which is a pure function of a record and its
-    /// sightings and has no inventory to look a name up in. That is worth
-    /// keeping — it is why composing is cheap and testable — but it does mean
-    /// a caller that shows a `device` disagreement must resolve both sides
-    /// itself. [`Self::device`] below is already a name, which makes the
-    /// difference easy to miss.
+    /// sightings and has no inventory to look a name up in. The two names
+    /// stand beside them, in the two fields below.
     pub documented: String,
     pub observed: String,
+    /// The names of the two devices of a `device` disagreement. The documented
+    /// one is `None` when the inventory no longer has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub documented_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_name: Option<String>,
     pub device_id: String,
     pub device: String,
     pub interface: String,
@@ -416,6 +598,8 @@ pub struct VlanRow {
     pub prefixes: Vec<VlanPrefix>,
     pub documented: bool,
     pub observed: bool,
+    /// The lab whose VLAN this is; `None` for production.
+    pub lab: Option<LabName>,
 }
 
 /// A VLAN as one device reports it.
@@ -457,12 +641,43 @@ pub enum ConflictKind {
 /// guessing which side is right.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Conflict {
+    /// The same trouble has the same id in every answer, so that it can be
+    /// put aside and be found put aside.
+    pub id: String,
     pub kind: ConflictKind,
     /// The address, the prefix or the VLAN the conflict is about.
     pub subject: String,
     /// One sentence a person can act on.
     pub detail: String,
     pub involved: Vec<Involved>,
+    /// Production (`""`) or a lab (`lab:<lab id>`).
+    pub scope: String,
+    pub lab: Option<LabName>,
+    /// The block to open to see it.
+    pub prefix_id: Option<String>,
+    /// How often the address changed hands within a day, and when it last
+    /// did, for the conflict that is made of nothing but that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_change_at: Option<i64>,
+    /// Somebody has seen it and put it aside: who, why, and until when.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dismissed: Option<Dismissed>,
+}
+
+/// A conflict somebody has put aside.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Dismissed {
+    pub at: i64,
+    /// `None`: for good, until somebody takes it up again.
+    #[serde(default)]
+    pub until: Option<i64>,
+    /// Whoever pressed the button, by the name this machine knows them by.
+    #[serde(default)]
+    pub by: Option<String>,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// One side of a conflict, and whether it is a record or a sighting.
@@ -486,6 +701,10 @@ pub struct Involved {
     pub mac: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collected_at: Option<i64>,
+    /// Whose MAC it is, for a conflict about who has an address. `device`
+    /// above is the one that saw it; this is the one that has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holder: Option<Holder>,
 }
 
 impl Involved {

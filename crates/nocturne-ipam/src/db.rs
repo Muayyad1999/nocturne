@@ -31,7 +31,10 @@ CREATE TABLE IF NOT EXISTS ipam_address (
     prefix_id  TEXT NOT NULL DEFAULT '',
     status     TEXT NOT NULL,
     search     TEXT NOT NULL DEFAULT '',
-    body       TEXT NOT NULL
+    body       TEXT NOT NULL,
+    -- The MAC the record names, as twelve hex digits: what gives a MAC in an
+    -- ARP table the name somebody wrote down.
+    mac        TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ipam_address_range ON ipam_address (scope, family, ip_key);
 CREATE INDEX IF NOT EXISTS ipam_address_prefix ON ipam_address (prefix_id);
@@ -56,8 +59,36 @@ CREATE INDEX IF NOT EXISTS ipam_observation_device ON ipam_observation (device_i
 CREATE INDEX IF NOT EXISTS ipam_observation_age ON ipam_observation (kind, last_seen);
 ";
 
+/// The tables of this crate, brought up to date.
 pub fn init(store: &Store) -> AppResult<()> {
-    store.with(|conn| conn.execute_batch(SCHEMA))
+    store.with(|conn| conn.execute_batch(SCHEMA))?;
+    store.transaction(record_macs)?;
+    crate::holders::init(store)?;
+    crate::taken::init(store)
+}
+
+/// A database from before records had their MAC in a column gets one, filled
+/// from the records themselves.
+fn record_macs(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let known: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('ipam_address') WHERE name = 'mac'",
+        [],
+        |row| row.get(0),
+    )?;
+    if known == 0 {
+        tx.execute_batch("ALTER TABLE ipam_address ADD COLUMN mac TEXT NOT NULL DEFAULT ''")?;
+        let records: Vec<AddressRecord> = {
+            let mut statement = tx.prepare("SELECT body FROM ipam_address")?;
+            let rows = statement.query_map([], record_of)?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for record in records.iter().filter(|record| record.mac.is_some()) {
+            write_record(tx, record)?;
+        }
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS ipam_address_mac ON ipam_address (mac) WHERE mac != ''",
+    )
 }
 
 /// The document collections for the records that are few enough to be
@@ -139,10 +170,11 @@ fn write_record(conn: &Connection, record: &AddressRecord) -> rusqlite::Result<(
     let body = serde_json::to_string(record)
         .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
     conn.execute(
-        "INSERT INTO ipam_address (id, scope, family, ip, ip_key, prefix_id, status, search, body)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO ipam_address
+             (id, scope, family, ip, ip_key, prefix_id, status, search, body, mac)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (id) DO UPDATE SET prefix_id = excluded.prefix_id, status = excluded.status,
-             search = excluded.search, body = excluded.body",
+             search = excluded.search, body = excluded.body, mac = excluded.mac",
         params![
             record_id(&record.scope, &record.ip),
             record.scope,
@@ -155,6 +187,7 @@ fn write_record(conn: &Connection, record: &AddressRecord) -> rusqlite::Result<(
                 .unwrap_or_default(),
             record_search(record),
             body,
+            crate::holders::bare(record.mac.as_deref()),
         ],
     )?;
     Ok(())
@@ -182,6 +215,23 @@ pub fn record(store: &Store, scope: &str, ip: &str) -> AppResult<Option<AddressR
         )
         .optional()
     })
+}
+
+/// The record that names a MAC, the last one written when there are several.
+pub fn record_with_mac(store: &Store, scope: &str, mac: &str) -> AppResult<Option<AddressRecord>> {
+    if mac.is_empty() {
+        return Ok(None);
+    }
+    let found: Vec<AddressRecord> = store.with(|conn| {
+        let mut statement = conn
+            .prepare_cached("SELECT body FROM ipam_address WHERE mac = ?1 AND mac != '' AND scope = ?2")?;
+        let rows = statement.query_map(params![mac, scope], record_of)?;
+        rows.collect()
+    })?;
+    Ok(found
+        .into_iter()
+        .filter(|record| !record.hostname.is_empty())
+        .max_by_key(|record| record.updated_at))
 }
 
 pub fn delete_record(store: &Store, scope: &str, ip: &str) -> AppResult<bool> {
@@ -273,14 +323,17 @@ pub fn count_records(store: &Store) -> AppResult<u64> {
 
 // ----------------------------------------------------------- observations
 
-fn observation_of(row: &Row<'_>) -> rusqlite::Result<Observation> {
+pub(crate) fn observation_of(row: &Row<'_>) -> rusqlite::Result<Observation> {
     let body: String = row.get(0)?;
     serde_json::from_str(&body).map_err(|err| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(err))
     })
 }
 
-fn write_observation(conn: &Connection, observation: &Observation) -> rusqlite::Result<()> {
+pub(crate) fn write_observation(
+    conn: &Connection,
+    observation: &Observation,
+) -> rusqlite::Result<()> {
     let address = net::addr(&observation.ip).map_err(|err| {
         rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(err.message)))
     })?;
