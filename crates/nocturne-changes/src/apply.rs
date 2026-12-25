@@ -10,7 +10,9 @@
 //! happens. A device is never left half-configured by Nocturne: a rejected
 //! line, a failed check or a lost session all end in a rollback, and the
 //! configuration is only ever saved to startup after a verified apply, never
-//! while a guard is armed.
+//! while a guard is armed. When the rollback cannot put the device back, the
+//! guard is what will: it stays armed, nothing is saved, and the result says
+//! when the device reloads and what not to do until then.
 
 use std::time::Duration;
 
@@ -22,7 +24,9 @@ use nocturne_app::jobs::JobCtx;
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, inventory};
 use nocturne_drivers::hier::{self, Syntax};
+use nocturne_drivers::profile::Platform;
 use nocturne_drivers::session::DriverError;
+use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -518,11 +522,11 @@ async fn apply_device(
     }
 
     // 5. Arm the dead-man switch before anything is sent.
-    let mut armed = false;
+    let mut armed: Option<Armed> = None;
     if let Some(guard) = &plan.guard {
         match arm(&mut cli, guard).await {
-            Ok(detail) => {
-                armed = true;
+            Ok((detail, how)) => {
+                armed = Some(how);
                 run.step("arm guard", true, detail);
             }
             Err(message) => {
@@ -585,7 +589,7 @@ async fn apply_device(
                 &before,
                 settings,
                 syntax,
-                armed,
+                armed.as_ref(),
                 err,
             )
             .await;
@@ -651,7 +655,7 @@ async fn apply_device(
                     &before,
                     settings,
                     syntax,
-                    armed,
+                    armed.as_ref(),
                     err,
                 )
                 .await;
@@ -666,23 +670,19 @@ async fn apply_device(
     // 8. Anything wrong: undo it.
     if let Some(message) = failure {
         let restored = roll_back(&mut run, &mut cli, plan, &before, syntax).await;
-        if armed {
-            disarm(&mut run, &mut cli, plan).await;
+        match after_rollback(&mut run, &mut cli, plan, armed.as_ref(), restored).await {
+            None => run.fail(TargetState::RolledBack, message),
+            Some(words) => run.fail(
+                TargetState::RollbackFailed,
+                format!("{}. {words}", message.trim_end_matches('.')),
+            ),
         }
-        run.fail(
-            if restored {
-                TargetState::RolledBack
-            } else {
-                TargetState::RollbackFailed
-            },
-            message,
-        );
         finish(&mut run, cli, settings).await;
         return run.result;
     }
 
     // 9. Disarm, then save — never the other way round.
-    let disarmed = if armed {
+    let disarmed = if armed.is_some() {
         disarm(&mut run, &mut cli, plan).await
     } else {
         true
@@ -768,10 +768,29 @@ async fn pin(app: &App, version_id: i64, change_id: &str) {
         .await;
 }
 
-async fn arm(cli: &mut Cli, guard: &GuardPlan) -> Result<String, String> {
+/// The dead-man switch as it was armed.
+struct Armed {
+    /// When the device took the commands that arm it, by Nocturne's clock.
+    at: i64,
+    /// What the device answered, without the questions it asked on the way
+    /// and the answers typed to them: on IOS the time it will reload, by its
+    /// own clock — which nothing says agrees with Nocturne's.
+    said: Vec<String>,
+}
+
+async fn arm(cli: &mut Cli, guard: &GuardPlan) -> Result<(String, Armed), String> {
     if guard.arm.is_empty() {
         return Err("the device type defines no command to arm it".into());
     }
+    // With nothing to send, the disarm step would report the switch
+    // cancelled and the change would be saved over a switch still armed.
+    if guard.disarm.is_empty() {
+        return Err(
+            "the device type defines no command to cancel it, so it would fire after every change"
+                .into(),
+        );
+    }
+    let mut said = Vec::new();
     for command in &guard.arm {
         let output = cli
             .session()
@@ -781,11 +800,153 @@ async fn arm(cli: &mut Cli, guard: &GuardPlan) -> Result<String, String> {
         if let Some(error) = output.error {
             return Err(format!("`{command}`: {error}"));
         }
+        said.extend(statements(&cli.platform, &output.output));
     }
-    Ok(format!(
-        "{} armed for {} minutes — if this change cuts the session, {}",
-        guard.name, guard.minutes, guard.effect
+    let armed = Armed { at: now_ms(), said };
+    let detail = format!(
+        "{} armed for {} minutes — if this change cuts the session, {}{}",
+        guard.name,
+        guard.minutes,
+        clause(&guard.effect),
+        quoted(&armed.said)
+            .map(|said| format!(" (it answered {said})"))
+            .unwrap_or_default()
+    );
+    Ok((detail, armed))
+}
+
+/// The lines a device printed in answer to a command, without the questions
+/// it asked on the way (the device type's `cli.answers`), the answers typed
+/// to them, and whatever it prints unasked.
+fn statements(platform: &Platform, output: &str) -> Vec<String> {
+    let answers = &platform.profile.cli.answers;
+    let questions: Vec<Regex> = answers
+        .iter()
+        .filter_map(|answer| Regex::new(&answer.prompt).ok())
+        .collect();
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter(|line| !questions.iter().any(|question| question.is_match(line)))
+        .filter(|line| !answers.iter().any(|answer| answer.answer.trim() == *line))
+        .filter(|line| !platform.is_unsolicited(line) && !platform.is_prompt(line))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Lines a device said, each quoted: `` `one`, `two` ``.
+fn quoted(lines: &[String]) -> Option<String> {
+    (!lines.is_empty()).then(|| {
+        lines
+            .iter()
+            .map(|line| format!("`{line}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
+/// A sentence a device type wrote (`config.guard.effect`), made into a
+/// clause that goes on after a comma: no full stop, and no capital unless
+/// the word is a name.
+fn clause(sentence: &str) -> String {
+    let text = sentence.trim().trim_end_matches('.');
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(first), Some(second)) if first.is_uppercase() && second.is_lowercase() => {
+            format!("{}{}", first.to_lowercase(), &text[first.len_utf8()..])
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// `2026-12-04 14:05:12 UTC`: a time by Nocturne's clock, in the one zone
+/// everybody who reads the record can turn into their own.
+fn utc(ms: i64) -> String {
+    let seconds = ms.div_euclid(1000);
+    let (days, of_day) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // The civil date of a day count (Howard Hinnant, `civil_from_days`).
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let of_era = shifted.rem_euclid(146_097);
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        of_day / 3600,
+        of_day % 3600 / 60,
+        of_day % 60
+    )
+}
+
+/// What becomes of the dead-man switch once a rollback has been tried, and
+/// what a person is told: `None` when the device is back as it was (the
+/// switch, if armed, is cancelled), else the words for the result.
+///
+/// A device the rollback could not put back keeps its switch: the reload
+/// into the saved configuration is the one way back that is left, so it is
+/// neither cancelled nor overtaken by a save. The words say what is left,
+/// when the device reloads, and that the reload is to be cancelled only once
+/// a person has put the configuration right.
+async fn after_rollback(
+    run: &mut Run<'_>,
+    cli: &mut Cli,
+    plan: &Plan,
+    armed: Option<&Armed>,
+    restored: Result<(), String>,
+) -> Option<String> {
+    let left = match restored {
+        Ok(()) => {
+            if armed.is_some() {
+                disarm(run, cli, plan).await;
+            }
+            return None;
+        }
+        Err(left) => left,
+    };
+    let (Some(armed), Some(guard)) = (armed, plan.guard.as_ref()) else {
+        return Some(format!(
+            "The rollback failed: {left}. No dead-man switch was armed and nothing has been saved: `{}` stays like this until somebody puts it right.",
+            run.device_name
+        ));
+    };
+    let words = left_armed(&run.device_name, guard, armed);
+    run.step("guard", true, format!("left armed: it {words}"));
+    Some(format!(
+        "The rollback failed: {left}. Its {} is left armed and {words}",
+        guard.name
     ))
+}
+
+/// When a dead-man switch left armed fires, what it does, and what to do
+/// until then — a clause that follows its name.
+fn left_armed(device: &str, guard: &GuardPlan, armed: &Armed) -> String {
+    let fires = armed
+        .at
+        .saturating_add(i64::from(guard.minutes).saturating_mul(60_000));
+    let own_clock = quoted(&armed.said)
+        .map(|said| format!(" (by its own clock, `{device}` answered: {said})"))
+        .unwrap_or_default();
+    let cancel = guard
+        .disarm
+        .iter()
+        .map(|command| format!("`{command}`"))
+        .collect::<Vec<_>>()
+        .join(", then ");
+    format!(
+        "fires at about {} by Nocturne's clock, {} minutes after it was armed{own_clock}: {}. Nothing has been saved. Cancel it ({cancel}) only once the configuration has been put right by hand: until then it is the way back.",
+        utc(fires),
+        guard.minutes,
+        clause(&guard.effect)
+    )
 }
 
 /// Cancel the dead-man switch. Returns whether it is really disarmed.
@@ -820,13 +981,21 @@ async fn disarm(run: &mut Run<'_>, cli: &mut Cli, plan: &Plan) -> bool {
 }
 
 /// Send the rollback and check that the device really is back where it was.
+/// When it is not, what is left: the difference that remains, or why it
+/// cannot be told.
 async fn roll_back(
     run: &mut Run<'_>,
     cli: &mut Cli,
     plan: &Plan,
     before: &str,
     syntax: Syntax,
-) -> bool {
+) -> Result<(), String> {
+    let device = run.device_name.clone();
+    let unknown = |err: &dyn std::fmt::Display| {
+        format!(
+            "what `{device}` holds now is not known: the session failed while it was being put back ({err})"
+        )
+    };
     if plan.rollback.is_empty() {
         // Nothing was derived at planning time; derive it from where we are now.
         run.step(
@@ -851,7 +1020,7 @@ async fn roll_back(
             }
             Err(err) => {
                 run.step("rollback", false, err.to_string());
-                return false;
+                return Err(unknown(&err));
             }
         }
     }
@@ -866,7 +1035,9 @@ async fn roll_back(
                     false,
                     format!("the configuration could not be read back: {err}"),
                 );
-                return false;
+                return Err(format!(
+                    "what `{device}` holds now is not known: its configuration could not be read back ({err})"
+                ));
             }
         };
         run.hide.learn(&now);
@@ -877,7 +1048,7 @@ async fn roll_back(
                 true,
                 "the running configuration is back to what it was before the change",
             );
-            return true;
+            return Ok(());
         }
         if attempt == 1 {
             let remaining = differences.describe(8, &run.hide);
@@ -886,7 +1057,9 @@ async fn roll_back(
                 false,
                 format!("the device is still not what it was before the change — {remaining}"),
             );
-            return false;
+            return Err(format!(
+                "`{device}` is still not what it was before the change — {remaining}"
+            ));
         }
         // Second try: ask the engine for the difference from here.
         let second = hier::remediate(&now, before, syntax);
@@ -899,7 +1072,9 @@ async fn roll_back(
                     "the device is not what it was before the change and no further commands could be derived — {remaining}"
                 ),
             );
-            return false;
+            return Err(format!(
+                "`{device}` is not what it was before the change and no command could be worked out to put it back — {remaining}"
+            ));
         }
         run.hide.learn_lines(&second.commands);
         run.step(
@@ -914,11 +1089,13 @@ async fn roll_back(
             Ok(result) => run.sent(&result.lines),
             Err(err) => {
                 run.step("rollback", false, err.to_string());
-                return false;
+                return Err(unknown(&err));
             }
         }
     }
-    false
+    Err(format!(
+        "`{device}` is still not what it was before the change"
+    ))
 }
 
 /// The session died in the middle of the change: reconnect and undo it, or
@@ -933,7 +1110,7 @@ async fn lost(
     before: &str,
     settings: &Settings,
     syntax: Syntax,
-    armed: bool,
+    armed: Option<&Armed>,
     err: DriverError,
 ) -> TargetResult {
     // Let go of the session (and the device's lock) before trying again.
@@ -973,7 +1150,7 @@ async fn lost(
     }
 
     let Some(mut cli) = reconnected else {
-        if armed {
+        if armed.is_some() {
             let guard = plan.guard.as_ref();
             let message = format!(
                 "`{device_name}` could not be reached again after the session was lost ({err}). Its {} will fire in up to {} minutes: {}. Nothing has been saved, so the device comes back as it was.",
@@ -997,24 +1174,20 @@ async fn lost(
     };
 
     let restored = roll_back(&mut run, &mut cli, plan, before, syntax).await;
-    if armed {
-        disarm(&mut run, &mut cli, plan).await;
-    }
-    run.fail(
-        if restored {
-            TargetState::RolledBack
-        } else {
-            TargetState::RollbackFailed
-        },
-        format!(
-            "the session was lost while the change was being made ({err}); `{device_name}` was reached again and {}",
-            if restored {
-                "put back as it was"
-            } else {
-                "could not be put back completely"
-            }
+    match after_rollback(&mut run, &mut cli, plan, armed, restored).await {
+        None => run.fail(
+            TargetState::RolledBack,
+            format!(
+                "the session was lost while the change was being made ({err}); `{device_name}` was reached again and put back as it was"
+            ),
         ),
-    );
+        Some(words) => run.fail(
+            TargetState::RollbackFailed,
+            format!(
+                "the session was lost while the change was being made ({err}); `{device_name}` was reached again and could not be put back completely. {words}"
+            ),
+        ),
+    }
     finish(&mut run, cli, settings).await;
     run.result
 }
@@ -1042,4 +1215,54 @@ fn take_transcript(run: &mut Run<'_>, cli: &mut Cli, settings: &Settings) {
 async fn finish(run: &mut Run<'_>, mut cli: Cli, settings: &Settings) {
     take_transcript(run, &mut cli, settings);
     cli.close().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_by_nocturnes_clock_is_written_in_utc_with_its_date() {
+        // The expected values are `date -u -d @SECONDS`, not this function.
+        for (seconds, written) in [
+            (0, "1970-01-01 00:00:00 UTC"),
+            (951_782_400, "2000-02-29 00:00:00 UTC"),
+            (1_709_208_000, "2024-02-29 12:00:00 UTC"),
+            (1_796_355_690, "2026-12-04 03:41:30 UTC"),
+            (4_107_542_399, "2100-02-28 23:59:59 UTC"),
+            (-86_400, "1969-12-31 00:00:00 UTC"),
+        ] {
+            assert_eq!(utc(seconds * 1000 + 999), written, "{seconds}");
+        }
+    }
+
+    #[test]
+    fn what_a_device_answered_when_its_guard_was_armed_leaves_out_the_questions_and_answers() {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let ios = registry.get("cisco_ios").expect("the IOS device type");
+        // What the lab router's console gives back for `reload in 5` with an
+        // unsaved configuration, as the session reads it.
+        let output = "System configuration has been modified. Save? [yes/no]:\nno\nReload scheduled for 00:05:12 UTC Mon Mar 1 1993 (in 5 minutes) by console\nReload reason: Reload Command\nProceed with reload? [confirm]\n\n*Mar  1 00:00:12.000: %SYS-5-CONFIG_I: Configured from console by console";
+        assert_eq!(
+            statements(&ios, output),
+            [
+                "Reload scheduled for 00:05:12 UTC Mon Mar 1 1993 (in 5 minutes) by console",
+                "Reload reason: Reload Command",
+            ]
+        );
+        assert_eq!(
+            statements(&ios, "Proceed with reload? [confirm]\n"),
+            [] as [&str; 0]
+        );
+    }
+
+    #[test]
+    fn a_device_types_sentence_goes_on_after_a_comma() {
+        assert_eq!(
+            clause("The device reloads and comes back with its saved configuration."),
+            "the device reloads and comes back with its saved configuration"
+        );
+        assert_eq!(clause("IOS reloads by itself"), "IOS reloads by itself");
+        assert_eq!(clause(""), "");
+    }
 }

@@ -324,11 +324,12 @@ pub async fn plan_on(
     }
 
     // The device refuses to remove a class map or policy map in use, to name
-    // one that is not there yet and to attach a second policy in one
-    // direction, and not every one of those refusals is worded so that the
-    // driver sees it: sent, such a change would be half taken and caught
-    // only by its verification. So it is refused here, before anything is
-    // sent, with the reason.
+    // one that is not there yet, to attach a second policy in one direction
+    // and to let a policy reserve more than 99 percent, and not every one of
+    // those refusals is worded so that the driver sees it: sent, such a
+    // change would be half taken — the lines before the refused one stay —
+    // and caught only by its verification. So it is refused here, before
+    // anything is sent, with the reason and the way past it.
     if syntax == Syntax::Ios
         && let Some(refusal) = hier::qos_refusal(&running, &commands)
     {
@@ -339,7 +340,7 @@ pub async fn plan_on(
                 device.name, refusal.message
             ),
             Intent::Intended { .. } => format!(
-                "the commands worked out from the intended configuration would be refused by `{}` at `{line}`: {}. Check that the intended configuration defines every class map and policy map it uses.",
+                "the commands worked out from the intended configuration would be refused by `{}` at `{line}`: {}. Check that the intended configuration defines every class map and policy map it uses, and that no policy in it reserves more than 99 percent.",
                 device.name, refusal.message
             ),
         };
@@ -393,6 +394,20 @@ pub async fn plan_on(
                 warnings.push(format!(
                     "The computed rollback does not put the configuration back exactly ({}); after a failure the device may need attention by hand.",
                     differences.describe(4, &hide)
+                ));
+            }
+            // A rollback is sent the way the change is, and a line of it the
+            // device refuses leaves the device half way back: a person
+            // approving the change is told now, not when it fails.
+            if syntax == Syntax::Ios
+                && let Some(refusal) = hier::qos_refusal(&predicted, &rollback)
+            {
+                rollback_ok = false;
+                warnings.push(format!(
+                    "Undoing this change would be refused by `{}` at `{}`: {}; after a failure the device may need attention by hand.",
+                    device.name,
+                    hide.line(&rollback[refusal.index]),
+                    refusal.message
                 ));
             }
         }

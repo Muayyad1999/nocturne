@@ -247,9 +247,13 @@ for a change to an attached policy that would go over, "the policy map is
 not modified", command reference, `service-policy`), and the template sets
 voice, video and critical data in that order without knowing the shares
 the device has. Run again to move share from a later class to an earlier
-one (critical data down, voice up), it is refused at the first line that
-would go over and the change is rolled back; the description says to lower
-the one share in a run of its own and raise the other in the next. The
+one (critical data down, voice up), it can go over on the way: the change
+pipeline sends a change's lines in the order given, so it refuses such a
+run when it is planned, before anything is sent, and names the share to
+lower first (`docs/dev/features/changes.md`, "Quality of service"); the
+description says to lower it in a change of its own and then run the
+template again. A device held to less than 99 percent refuses the line
+itself, and the change is rolled back. The
 access-port template cannot know which input policy a port
 has: a port holds one ("Only one policy map per ingress port is
 supported"), and a policy on a port is applied before its trust state
@@ -532,8 +536,9 @@ classes, a port re-marked and then moved to `trust` — every marking ends in
 exactly one class and the port holds the one policy or none
 (`nocturne-changes`' `tests/qos_template_reruns.rs` rehearses the same runs
 through the change pipeline, dead-man switch included, and a WAN run that
-moves share to voice before critical data gives it up, which the device
-refuses half way and the pipeline rolls back to exactly what it was); **the configuration the
+moves share to voice before critical data gives it up, which planning
+refuses before anything is sent, naming the share to lower first — lowered
+in a change of its own, the run then goes through); **the configuration the
 simulated router ends up with is exactly what `nocturne_drivers::hier`
 predicts from the lines**, compared as the change pipeline compares them
 (every line with the section it is in), for defaults and for values typed as

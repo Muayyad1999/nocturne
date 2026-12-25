@@ -339,6 +339,64 @@ async fn the_guard_is_armed_before_the_change_and_disarmed_before_the_save() {
     );
 }
 
+/// A device type whose dead-man switch has no command to cancel it. Armed,
+/// it would fire after every change, verified or not; and the disarm step,
+/// with nothing to send, said `reload timer cancelled`, so the change was
+/// saved with the switch still armed. It is refused before anything is sent,
+/// as one with no command to arm it is.
+#[tokio::test]
+async fn a_dead_man_switch_nothing_can_cancel_is_not_armed_and_nothing_is_sent() {
+    let profile = format!(
+        "{}\nmaturity: verified\n",
+        nocturne_app::testing::LAB_IOS
+            .replace("id: test_ios", "id: test_ios_uncancellable")
+            .replace("disarm: ['reload cancel']", "disarm: []")
+    );
+    assert!(
+        profile.contains("disarm: []"),
+        "the fake's device type no longer has the shape this expects:\n{profile}"
+    );
+    let lab = lab_with(&["SW1"], &[profile]).await;
+    let app = &lab.app;
+    app.rpc(
+        "devices.update",
+        json!({"id": lab.id("SW1"), "profile": "test_ios_uncancellable"}),
+    )
+    .await
+    .expect("the device type");
+    let change = planned(
+        app,
+        &lab.id("SW1"),
+        desk_change(),
+        json!({"guard_minutes": 10}),
+    )
+    .await;
+    assert!(plan(&change)["guard"].is_object(), "{}", plan(&change));
+    let before = lab.fake("SW1").running_config();
+
+    let applied = apply(app, &change).await;
+    assert_eq!(target_state(&applied), "failed");
+    let error = applied["targets"][0]["result"]["error"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        error.contains("nothing was sent") && error.contains("no command to cancel it"),
+        "{error}"
+    );
+    lab.fake("SW1").with(|state| {
+        assert_eq!(state.reload_armed, 0, "the switch was armed");
+        assert_eq!(state.reload_in, None);
+    });
+    assert_eq!(lab.fake("SW1").running_config(), before);
+    let seen = lab.fake("SW1").seen();
+    assert!(
+        !seen.iter().any(|line| line.starts_with("reload")
+            || line.contains("desk 14")
+            || line == "write memory"),
+        "{seen:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_session_cut_with_a_guard_armed_leaves_the_guard_to_fire() {
     let lab = lab(&["SW1"]).await;
