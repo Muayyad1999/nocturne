@@ -1,0 +1,234 @@
+# Every field there is, how much a source is worth, and which answers say nothing.
+
+# What a field says, in the words a person reads under "why". {v} is what was seen, {via} the way it came. A field that does not stand
+# here does not exist: a rule that reads one would never match, and nobody would notice.
+words:
+  person.kind: "a person says that it is {v}"
+  person.brand: "a person says that its brand is {v}"
+  person.builder: "a person says that {v} built it"
+  person.model: "a person says that its model is {v}"
+  person.serial: "a person says that its serial number is {v}"
+  person.name: "a person calls it {v}"
+
+  mac.registry: "its MAC address is registered to {v}"
+  mac.local: "its MAC address is a private one that it made up itself"
+
+  lldp.chassis: "by LLDP its chassis is {v}"
+  lldp.system_name: "by LLDP its name is {v}"
+  lldp.system_descr: "by LLDP it describes itself as {v}"
+  lldp.capabilities: "by LLDP it says what it can do: {v}"
+  lldp.med.class: "by LLDP-MED it is an end device of class {v}"
+  lldp.med.manufacturer: "by LLDP-MED its maker is {v}"
+  lldp.med.model: "by LLDP-MED its model is {v}"
+  lldp.med.serial: "by LLDP-MED its serial number is {v}"
+  lldp.med.firmware: "by LLDP-MED its firmware is {v}"
+  lldp.med.location: "by LLDP-MED it stands at {v}"
+  cdp.platform: "by CDP it is a {v}"
+  cdp.version: "by CDP its software is {v}"
+  cdp.system_name: "by CDP its name is {v}"
+  cdp.capabilities: "by CDP it says what it can do: {v}"
+  mndp.mac: "in its neighbour broadcast its MAC address is {v}"
+  mndp.identity: "in its neighbour broadcast its name is {v}"
+  mndp.platform: "in its neighbour broadcast it calls itself {v}"
+  mndp.board: "in its neighbour broadcast its board is {v}"
+  mndp.version: "in its neighbour broadcast its version is {v}"
+
+  dhcp.host_name: "it asked for its address under the name {v}"
+  dhcp.class: "when it asked for its address it called itself {v}"
+  dhcp.client_id: "it asked for its address as client {v}"
+  dhcp.options: "it asked for its address with the options {v}"
+
+  port.poe_state: "the power supply of its switch port says {v}"
+  port.poe_class: "it takes power of class {v} from its switch port"
+  port.traffic_shape: "the traffic of its switch port is {v}"
+  port.behind: "what the switch sees behind its port: {v}"
+
+  told.by: "the list is the one of {v}"
+  told.connected: "{via} says that it is connected"
+  told.name: "{via} calls it {v}"
+  told.address: "{via} knows it at {v}"
+  told.mac: "{via} lists its MAC address as {v}"
+  told.brand: "{via} lists its maker as {v}"
+  told.model: "{via} lists its model as {v}"
+  told.serial: "{via} lists its serial number as {v}"
+  told.firmware: "{via} lists its firmware as {v}"
+
+  maker.search: "it answers a maker's own search, {v}"
+  maker.class: "to its maker's search it says that its class is {v}"
+  maker.brand: "over its maker's interface its brand is {v}"
+  maker.model: "over its maker's interface its model is {v}"
+  maker.serial: "over its maker's interface its serial number is {v}"
+  maker.firmware: "over its maker's interface its firmware is {v}"
+  maker.label: "over its maker's interface its name is {v}"
+  maker.oem: "to its maker's search it says that it was made for {v}"
+  maker.state: "to its maker's search it says that its state is {v}"
+  maker.mac: "to its maker's search it says that its MAC address is {v}"
+  maker.address: "to its maker's search it says that its address is {v}"
+  maker.mask: "to its maker's search it says that its network mask is {v}"
+  maker.gateway: "to its maker's search it says that its gateway is {v}"
+  maker.dhcp: "to its maker's search it says whether it gets its address by DHCP: {v}"
+  maker.http_port: "to its maker's search it says that its page is at port {v}"
+  maker.channels: "to its maker's search it says how many channels it has: {v}"
+
+  onvif.answers: "it answers the open camera standard (ONVIF)"
+  onvif.types: "to the ONVIF search it calls itself {v}"
+  onvif.endpoint: "its ONVIF number is {v}"
+  onvif.scope.hardware: "to the ONVIF search it says that it is a {v}"
+  onvif.scope.name: "to the ONVIF search it says that its name is {v}"
+  onvif.scope.location: "to the ONVIF search it says that it stands at {v}"
+  onvif.scope.serial: "to the ONVIF search it says that its serial number is {v}"
+  onvif.scope.mac: "to the ONVIF search it says that its MAC address is {v}"
+  onvif.manufacturer: "over ONVIF its maker is {v}"
+  onvif.model: "over ONVIF its model is {v}"
+  onvif.serial: "over ONVIF its serial number is {v}"
+  onvif.firmware: "over ONVIF its firmware is {v}"
+  onvif.hardware_type: "over ONVIF it says what sort of thing it is: {v}"
+  onvif.clock: "over ONVIF its clock says {v}"
+
+  mdns.type: "it announces the service {v}"
+  mdns.host: "it announces itself as {v}"
+  mdns.name: "it announces a service under the name {v}"
+  mdns.txt.ty: "it announces itself as a {v}"
+  mdns.txt.note: "it announces that it stands at {v}"
+  mdns.txt.usb_mfg: "it announces its maker as {v}"
+  mdns.txt.usb_mdl: "it announces its model as {v}"
+  mdns.txt.manufacturer: "it announces its maker as {v}"
+  mdns.txt.model: "it announces its model as {v}"
+  mdns.txt.serial: "it announces its serial number as {v}"
+  mdns.txt.firmware: "it announces its firmware as {v}"
+  mdns.txt.name: "it announces that it is called {v}"
+  mdns.txt.mac: "it announces its MAC address as {v}"
+  mdns.device_info: "it announces what it is made of: {v}"
+
+  ssdp.device_type: "over UPnP it says that it is a {v}"
+  ssdp.server: "over UPnP its software calls itself {v}"
+  ssdp.manufacturer: "over UPnP its maker is {v}"
+  ssdp.model: "over UPnP its model is {v}"
+  ssdp.serial: "over UPnP its serial number is {v}"
+  ssdp.friendly_name: "over UPnP its name is {v}"
+  wsd.types: "to the Windows search for devices it calls itself {v}"
+  wsd.manufacturer: "to the Windows search for devices it says that its maker is {v}"
+  wsd.model: "to the Windows search for devices it says that its model is {v}"
+  wsd.serial: "to the Windows search for devices it says that its serial number is {v}"
+  wsd.firmware: "to the Windows search for devices it says that its firmware is {v}"
+  wsd.friendly_name: "to the Windows search for devices it says that its name is {v}"
+
+  snmp.sys_descr: "over SNMP it describes itself as {v}"
+  snmp.sys_object_id: "over SNMP its object number is {v}"
+  snmp.sys_name: "over SNMP its name is {v}"
+  snmp.sys_location: "over SNMP it says that it stands at {v}"
+  snmp.forwards: "over SNMP it says that it forwards for others ({v})"
+  snmp.bridge_ports: "over SNMP it lists the ports it switches between, {v} of them"
+  snmp.engine_number: "its SNMP engine carries the number {v}"
+  snmp.engine_mac: "its SNMP engine carries the MAC address {v}"
+  entity.class: "over SNMP its largest part is a {v}"
+  entity.manufacturer: "over SNMP its parts list names the maker {v}"
+  entity.model: "over SNMP its parts list names the model {v}"
+  entity.serial: "over SNMP its parts list names the serial number {v}"
+  entity.firmware: "over SNMP its parts list names the firmware {v}"
+  ups.answers: "over SNMP it answers as a UPS does"
+  ups.manufacturer: "over SNMP the maker of its battery supply is {v}"
+  ups.model: "over SNMP the model of its battery supply is {v}"
+  ups.firmware: "over SNMP the firmware of its battery supply is {v}"
+  printer.answers: "over SNMP it answers as a printer does"
+  printer.name: "over SNMP its printer is called {v}"
+  printer.serial: "over SNMP its printer has the serial number {v}"
+
+  ports.tcp: "open ports: {v}"
+  ports.any: "open ports: {v}"
+
+  http.status: "its page answers {v}"
+  http.title: "the title of its page is {v}"
+  http.server: "its web server calls itself {v}"
+  http.realm: "its page asks for a login with the words {v}"
+  http.cookie: "its page sets the cookie {v}"
+  http.icon.mmh3: "its page has a known icon (number {v})"
+  http.icon.md5: "its page has a known icon ({v})"
+  tls.subject: "its certificate is made out to {v}"
+  tls.issuer: "its certificate was issued by {v}"
+  tls.names: "its certificate names {v}"
+  tls.sha256: "its certificate has the fingerprint {v}"
+  tls.version: "it speaks {v}"
+  tls.not_after: "its certificate ends on {v}"
+  ssh.banner: "its SSH greets with {v}"
+  ssh.key: "its SSH key is {v}"
+  telnet.banner: "its Telnet greets with {v}"
+  ftp.banner: "its FTP greets with {v}"
+
+  rtsp.status: "its video port answers {v}"
+  rtsp.server: "its video server calls itself {v}"
+  rtsp.realm: "its video server asks for a login with the words {v}"
+  rtsp.sdp: "the description of its video says {v}"
+
+  ipp.make_and_model: "over the printing protocol it says that it is a {v}"
+  ipp.name: "over the printing protocol its name is {v}"
+  ipp.location: "over the printing protocol it says that it stands at {v}"
+  sip.user_agent: "over the telephone protocol it calls itself {v}"
+  sip.server: "over the telephone protocol its server calls itself {v}"
+  netbios.name: "its Windows name is {v}"
+  netbios.mac: "with its Windows name it gives the MAC address {v}"
+  smb.guid: "its file sharing has the number {v}"
+  smb.dialect: "its file sharing speaks {v}"
+  dns.reverse: "the name server calls it {v}"
+  name.any: "one of its names is {v}"
+
+# One line a source: what a person calls it, the family it counts in, how strong its plain statements are (`login`: when it was asked
+# with one), and which of its fields answer a question as they stand. Every other field is read by rules only.
+from:
+  person:  {called: a person, family: person, strength: A,
+            answers: {kind: kind, brand: brand, builder: builder, model: model, serial: serial, name: label}}
+  maker:   {called: its maker's own interface, family: maker, strength: B, login: A,
+            answers: {brand: brand, model: model, serial: serial, firmware: firmware, label: label}}
+  # The makers' questions to one device: the refusal is the answer.
+  ask:     {called: its maker's own question, family: maker}
+  # A maker's name in the name scope is what the firmware writes there until somebody gives the camera a name.
+  onvif:   {called: the open camera standard (ONVIF), family: onvif, strength: B, login: A, brand_in: [scope.name],
+            answers: {manufacturer: brand, model: model, serial: serial, firmware: firmware, scope.hardware: model, scope.name: label,
+              scope.serial: serial, scope.location: place_told}}
+  # A recorder, a wireless controller or a telephone exchange says it of another device. What it lists is its own configuration, typed
+  # by hand or years old, unless the same answer says that the device is connected.
+  told:    {called: the list of another device, family: told, strength: B, holds_while: connected, else: E,
+            answers: {brand: brand, model: model, serial: serial, firmware: firmware, name: label}}
+  lldp:    {called: LLDP, family: neighbour, strength: B,
+            answers: {med.manufacturer: brand, med.model: model, med.serial: serial, med.firmware: firmware, system_name: label,
+              med.location: place_told}}
+  cdp:     {called: CDP, family: neighbour, strength: B, answers: {system_name: label}}
+  mndp:    {called: its neighbour broadcast, family: neighbour, strength: B, answers: {identity: label, board: model, version: firmware}}
+  entity:  {called: SNMP (its list of parts), family: snmp, strength: A,
+            answers: {manufacturer: brand, model: model, serial: serial, firmware: firmware}}
+  ups:     {called: SNMP (the battery supply), family: snmp, strength: A, answers: {manufacturer: brand, model: model, firmware: firmware}}
+  printer: {called: SNMP (the printer), family: snmp, strength: A, answers: {name: label, serial: serial}}
+  snmp:    {called: SNMP, family: snmp, strength: B, answers: {sys_name: label, sys_location: place_told}}
+  ssdp:    {called: UPnP, family: ssdp, strength: B,
+            answers: {manufacturer: brand, model: model, serial: serial, friendly_name: label}}
+  wsd:     {called: the Windows search for devices, family: wsd, strength: B,
+            answers: {manufacturer: brand, model: model, serial: serial, firmware: firmware, friendly_name: label}}
+  mdns:    {called: what it announces, family: mdns, strength: B,
+            answers: {txt.usb_mfg: brand, txt.usb_mdl: model, txt.ty: model, txt.note: place_told, host: label, name: label,
+              txt.manufacturer: brand, txt.model: model, txt.serial: serial, txt.firmware: firmware, txt.name: label}}
+  ipp:     {called: the printing protocol, family: print, strength: B,
+            answers: {make_and_model: model, name: label, location: place_told}}
+  netbios: {called: its Windows name, family: windows, strength: B, answers: {name: label}}
+  smb:     {called: its file sharing, family: windows}
+  dhcp:    {called: the way it asks for its address, family: dhcp, strength: E, answers: {host_name: label}}
+  dns:     {called: the name server, family: name, strength: E, answers: {reverse: label}}
+  name:    {called: its names, family: name}
+  rtsp:    {called: its video server, family: rtsp}
+  http:    {called: its page, family: http}
+  tls:     {called: its certificate, family: tls}
+  ssh:     {called: SSH, family: ssh}
+  telnet:  {called: Telnet, family: ssh}
+  ftp:     {called: FTP, family: ssh}
+  sip:     {called: the telephone protocol, family: sip}
+  mac:     {called: its MAC address, family: mac}
+  ports:   {called: its open ports, family: ports}
+  port:    {called: its switch port, family: port}
+
+# Values that answer nothing, compared whole and without case.
+nothing:
+  brand: [general, generic, oem, unknown, none, n/a, '-', manufacturer, onvif, ip camera, ipcamera, to be filled by o.e.m.]
+  model: [general, generic, ipc, ipcamera, ip camera, ip-camera, network camera, camera, nvr, dvr, device, unknown, none, n/a, '-',
+    onvif, embedded net dvr, linux]
+  serial: ['0', '00000000', '0123456789', '123456789', unknown, none, n/a, '-', default string]
+  label: [ipc, camera, ip camera, network camera, ipcamera, nvr, hvr, device, localhost, unknown, none, root, '(none)', admin]
+  place_told: [country/china, city/hangzhou, '0', unknown, none]

@@ -1,0 +1,27 @@
+[package]
+name = "nocturne-identify"
+description = "What a thing on the network is: its kind, make, model and a name to propose, how sure that is and why, worked out from what was seen and from packs that are data. No clock, no socket, no knowledge of the application."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+regex.workspace = true
+sha2.workspace = true
+hex.workspace = true
+# Reads the answers that are XML (one maker's search) and, in
+# `examples/import_recog.rs`, the collection Recog. No feature: it splits the
+# text and leaves entities, depth and size to `finder/answer.rs`.
+quick-xml = "0.42"
+
+[dev-dependencies]
+# Whether the registered names in the packs are names the registry really has.
+nocturne-tools.workspace = true
+
+[lints]
+workspace = true

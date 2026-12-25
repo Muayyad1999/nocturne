@@ -1,0 +1,95 @@
+# Traces of everything that is no camera: printers, telephones, switches, access points, batteries, televisions, computers.
+rules:
+  # ---- what it says over SNMP
+
+  - {id: ups_answers, see: ups.answers, is: true, gives: {kind: ups}, strength: A, from: std, note: RFC 1628, match: [true],
+     reject: [false]}
+  - {id: printer_answers, see: printer.answers, is: true, gives: {kind: printer}, strength: A, from: std,
+     note: 'RFC 3805, asked with a login a person chose', match: [true], reject: [false]}
+  - {id: bridge_ports, see: snmp.bridge_ports, min: 2,
+     gives: {kind: [switch, router, access_point, radio_bridge, wireless_controller]}, strength: B, from: std,
+     note: 'RFC 4188: it switches between ports of its own. A server that carries virtual machines has one such port, its uplink',
+     match: [2, 28], reject: [0, 1]}
+  - {id: bridge_many_ports, see: snmp.bridge_ports, min: 16, gives: {kind: switch}, strength: C, from: known,
+     note: 'nothing else has so many ports to switch between', match: [24, 52], reject: [2, 10]}
+  - {id: bridge_answers, see: snmp.forwards, is: bridge, gives: {kind: [switch, access_point, wireless_controller]}, strength: E,
+     from: std, note: 'it answers its bridge table; how many ports stand in it says more (`bridge_ports`)', match: [bridge],
+     reject: [router, neither]}
+  - {id: router_answers, see: snmp.forwards, is: router,
+     gives: {kind: [router, firewall, switch, server, hypervisor]}, strength: E, from: std,
+     note: 'a habit: every computer that runs containers or virtual machines forwards too', match: [router],
+     reject: [bridge, neither]}
+
+  # ---- what it says to its neighbours
+
+  - {id: lldp_telephone, see: lldp.capabilities, contains: telephone, gives: {kind: [phone, conference, intercom]}, strength: B,
+     from: std, note: 'IEEE 802.1AB; door stations that are called like a telephone say it as well', match: [[bridge, telephone]],
+     reject: [[bridge, router]]}
+  - {id: lldp_access_point, see: lldp.capabilities, contains: access-point, gives: {kind: [access_point, radio_bridge]},
+     strength: B, from: std, match: [[bridge, access-point]], reject: [[bridge]]}
+  - {id: lldp_med_phone, see: lldp.med.class, is: 3, gives: {kind: [phone, conference, intercom]}, strength: B, from: std,
+     note: "ANSI/TIA-1057: class 3 is an end user's communication device, a telephone above all", match: [3], reject: [1, 4]}
+  - {id: cdp_platform, see: cdp.platform,
+     re_table: {'^Cisco IP Phone': phone, '^AXIS ': camera, '^cisco (?:AIR|C9[1-3])': access_point, '^VMware ESX': hypervisor},
+     gives: {kind: '${table}'}, strength: B, from: known, match: [{v: Cisco IP Phone 8845, kind: phone}],
+     reject: [cisco WS-C2960X-48FPD-L]}
+  - {id: mikrotik_announces, see: mndp.platform, is: MikroTik,
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: B, from: known, match: [MikroTik],
+     reject: [Linux]}
+
+  # ---- what it announces
+
+  - {id: mdns_types, see: mdns.type,
+     table: {_axis-video._tcp: [camera, intercom], _axis-nvr._tcp: recorder, _ipp._tcp: printer, _ipps._tcp: printer,
+        _pdl-datastream._tcp: printer, _printer._tcp: printer, _uscan._tcp: [printer, scanner], _googlecast._tcp: media_player,
+        _sonos._tcp: speaker, _shelly._tcp: small_thing, _esphomelib._tcp: small_thing, _nut._tcp: server},
+     gives: {kind: '${table}'}, strength: B, from: ha,
+     note: 'the door station of another maker announces the service of Axis; a printer that scans announces the one of scanners',
+     match: [{v: _axis-video._tcp, kind: [camera, intercom]}, {v: _ipp._tcp, kind: printer}], reject: [_http._tcp, _ssh._tcp]}
+
+  # ---- printing and telephones
+
+  - {id: ipp_answers, see: ipp.make_and_model, re: '\S', gives: {kind: printer}, strength: B, from: std,
+     note: 'RFC 8011: only printers and print servers have this', match: [HP LaserJet M404dn, Brother HL-L5200DW series],
+     reject: ['']}
+  - {id: phone_user_agent, see: sip.user_agent,
+     re: '^(?P<maker>Yealink|Grandstream|snom|Fanvil|Polycom)[ /-]?(?P<model>[A-Za-z0-9-]+)?',
+     gives: {brand: '${maker}', kind: [phone, conference, intercom, voice_gateway], model: '${model}'}, strength: B,
+     from: recog, match: [{v: Yealink SIP-T46S 66.86.0.15, brand: yealink, model: SIP-T46S}], reject: [Asterisk PBX 18.9]}
+
+  # ---- greetings
+
+  - {id: ssh_maker, see: ssh.banner,
+     re: '^SSH-2\.0-(?:(?P<cisco>Cisco-)|(?P<mikrotik>ROSSSH)|(?P<h3c>Comware-)|(?P<huawei>HUAWEI-))',
+     gives: {brand: '${group}', builder: '${group}'}, strength: C, from: recog,
+     match: [{v: SSH-2.0-ROSSSH, brand: mikrotik}, {v: SSH-2.0-Cisco-1.25, brand: cisco}],
+     reject: [SSH-2.0-OpenSSH_9.6, SSH-2.0-dropbear_2012.55]}
+
+  # ---- habits
+
+  - {id: dhcp_class, see: dhcp.class,
+     re_table: {'^MSFT 5\.0': [computer, server], '^android-dhcp': mobile, 'IP Phone|^yealink|^Polycom': phone,
+        '^ArubaAP|^ubnt$': access_point},
+     gives: {kind: '${table}'}, strength: E, from: known, match: [{v: android-dhcp-14, kind: mobile}],
+     reject: [udhcp 1.19.4, dhcpcd-9.4.1]}
+  - {id: port_printing, see: ports.tcp, any: [9100, 515, 631], gives: {kind: [printer, label_printer]}, strength: E,
+     from: known, match: [[80, 9100]], reject: [[80]]}
+  - {id: port_file_sharing, see: ports.tcp, contains: 445, gives: {kind: [computer, server, storage]}, strength: E, from: known,
+     match: [[135, 139, 445]], reject: [[80, 443]]}
+  - {id: port_careful, see: ports.any, any: [102, 502, 20000, 44818, 47808, 104, 11112, 2575], gives: {careful: true},
+     strength: E, from: known, note: nothing more is asked of this device until a person allows it, match: [[502]],
+     reject: [[80, 443]]}
+  - {id: poe_powered, see: port.poe_state, is: delivering,
+     gives: {kind: [camera, phone, access_point, intercom, access_control, radio_bridge, small_thing]}, strength: E, from: std,
+     note: RFC 3621, match: [delivering], reject: [searching]}
+  - {id: many_behind, see: port.behind, table: {virtual: [server, hypervisor], roaming: access_point},
+     gives: {kind: '${table}'}, strength: E, from: idea,
+     note: 'many addresses of virtual machines, or private ones that come and go, on one port',
+     match: [{v: roaming, kind: access_point}], reject: [one]}
+  - {id: name_patterns, see: name.any,
+     re_table: {'^SEP[0-9A-F]{12}$': phone,
+        '^(?:NPI[0-9A-F]{6}|BR[NW][0-9A-F]{12}|RNP[0-9A-F]{12}|XRX[0-9A-F]{12}|EPSON[0-9A-F]{6})$': printer,
+        '^(?:DESKTOP|LAPTOP)-[0-9A-Z]{7,8}$': computer, '^(?:iPhone|iPad|Galaxy-|android-)': mobile,
+        '^axis-[0-9a-f]{12}$': camera},
+     gives: {kind: '${table}'}, strength: E, from: ha,
+     match: [{v: SEP001122334455, kind: phone}, {v: NPI12AB34, kind: printer}], reject: [cam-gate-3, SEPTEMBER]}

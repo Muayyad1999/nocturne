@@ -1,0 +1,20 @@
+# Where what stands in the packs was learnt. `from` of a rule, a finder or a device takes one of these names, and the page of licences
+# is made from them. `mark`: doc = the maker's published text, std = a standard, seen = recorded answers of real devices published by
+# independent projects, known = common knowledge without a source at hand, idea = ours, to be proven. Of everything with a licence the
+# text of that licence stands in `licences/`.
+sources:
+  known: {mark: known, what: 'common knowledge, no source at hand'}
+  idea: {mark: idea, what: 'our own idea, to be proven on devices whose kind is known'}
+  std: {mark: std, what: 'the standard named in the note, or the one that owns the field'}
+  retina: {mark: seen, licence: MIT or Apache-2.0, what: 'answers recorded from devices, in the tests of the open project retina',
+    link: 'https://github.com/scottlamb/retina'}
+  go2rtc: {mark: seen, licence: MIT, what: answers in the tests of the open project go2rtc, link: 'https://github.com/AlexxIT/go2rtc'}
+  recog: {mark: seen, licence: BSD-2-Clause, what: 'the open collection Recog, commit f1191e2', link: 'https://github.com/rapid7/recog'}
+  nuclei: {mark: seen, licence: MIT, what: 'icon hashes of nuclei-templates; nothing else of it',
+    link: 'https://github.com/projectdiscovery/nuclei-templates'}
+  ha: {mark: seen, licence: Apache-2.0, what: the generated lists of Home Assistant and the answers recorded for its tests,
+    link: 'https://github.com/home-assistant/core'}
+  unifi: {mark: seen, licence: Apache-2.0, what: the open project unifi-discovery, link: 'https://github.com/uilibs/unifi-discovery'}
+  librenms: {mark: seen, what: 'a recording in LibreNMS: the fact only, never its file (GPL)'}
+  maker: {mark: doc, what: "published by the maker: its interface document or its guide"}
+  maker_seen: {mark: seen, what: 'seen by independent projects, not published by the maker'}

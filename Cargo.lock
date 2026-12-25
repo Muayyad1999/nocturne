@@ -3892,6 +3892,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocturne-identify"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "nocturne-tools",
+ "quick-xml 0.42.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "nocturne-insights"
 version = "0.1.0"
 dependencies = [

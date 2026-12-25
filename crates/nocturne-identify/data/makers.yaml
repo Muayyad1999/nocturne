@@ -1,0 +1,122 @@
+makers:
+  - {id: dahua, own: true, name: Dahua, says: [Dahua, Dahua Technology, Zhejiang Dahua Technology],
+     mac: [Zhejiang Dahua Technology, ZHEJIANG DAHUA TECHNOLOGYCO, ZHEJIANG DAHUA ZHILIAN], numbers: [37496],
+     arcs: ['1.3.6.1.4.1.1004849'], mostly: [camera, recorder],
+     models: [{re: '^DHI?-', only_this_maker: true},
+        {re: '^(?:DH-|DHI-)?(?:IPC|SD|PTZ|PSD|MPTZ|TPC)', kind: camera},
+        {re: '^(?:DH-|DHI-)?(?:NVR|XVR|HCVR|DVR|EVS|IVSS)', kind: recorder},
+        {re: '^(?:DH-|DHI-)?VTO', kind: intercom},
+        {re: '^(?:DH-|DHI-)?AS[IC]', kind: access_control},
+        {re: '^(?:DH-|DHI-)?PFS', kind: switch}]}
+  - {id: imou, name: Imou, says: [Imou], mac: [Hangzhou Huacheng Network Technology, hangzhou huacheng network technology],
+     mostly: [camera], remark: "Dahua's consumer brand"}
+  - {id: uniview, own: true, name: Uniview, says: [Uniview, UNV, UNIVIEW, Zhejiang Uniview Technologies],
+     mac: [Zhejiang Uniview Technologies], numbers: [39747, 54999], mostly: [camera, recorder],
+     models: [{re: '^IPC', kind: camera}, {re: '^(?:NVR|XVR|HNVR)', kind: recorder}]}
+  - {id: hikvision, own: true, name: Hikvision,
+     says: [Hikvision, HIKVISION, HIKVISION DIGITAL TECHNOLOGY, Hangzhou Hikvision Digital Technology],
+     mac: [Hangzhou Hikvision Digital Technology, Prama Hikvision India], numbers: [39165], arcs: ['1.3.6.1.4.1.50001'],
+     mostly: [camera, recorder],
+     models: [{re: '^i?DS-(?:2[A-Z]{2}|[789][0-9]{3}|K[1-9A-Z])', only_this_maker: true},
+        {re: '^i?DS-2(?:CD|DE|DF|TD|SE|XE|DP|PT|DY|DC)', kind: camera},
+        {re: '^i?DS-(?:7[0-9]|8[0-9]|9[0-9])[0-9]{2}', kind: recorder},
+        {re: '^DS-K[DVH]', kind: intercom},
+        {re: '^DS-K[1-5]', kind: access_control},
+        {re: '^DS-3[ET]', kind: switch}]}
+  - {id: ezviz, name: EZVIZ, says: [EZVIZ], mac: [Hangzhou Ezviz Software], mostly: [camera],
+     remark: "Hikvision's consumer brand"}
+  - {id: axis, own: true, name: Axis, says: [AXIS, Axis Communications, Axis Communications AB], mac: [Axis Communications],
+     numbers: [368], mostly: [camera]}
+  - {id: hanwha, name: Hanwha Vision, says: [Hanwha, Hanwha Vision, Hanwha Techwin, Samsung Techwin, Wisenet],
+     mac: [HANWHA VISION VIETNAM COMPANY, Hanwha Vision VietNam, SAMSUNG TECHWIN], numbers: [36849],
+     mostly: [camera, recorder]}
+  - {id: bosch, name: Bosch, says: [Bosch, BOSCH, Bosch Security Systems, KEENFINITY],
+     mac: [Bosch Security Systems, Bosch Sicherheitssysteme, Keenfinity, VCS Video Communication Systems], numbers: [3967],
+     mostly: [camera]}
+  - {id: reolink, own: true, name: Reolink, says: [Reolink, Reolink Innovation Limited], mac: [Reolink Innovation],
+     numbers: [63214], mostly: [camera, recorder]}
+  - {id: tiandy, own: true, name: Tiandy, says: [Tiandy, TIANDY], mac: [Tiandy Technologies], numbers: [60913],
+     mostly: [camera, recorder]}
+  - {id: vivotek, own: true, name: Vivotek, says: [VIVOTEK], mac: [Vivotek], numbers: [23465], mostly: [camera]}
+  - {id: mobotix, own: true, name: Mobotix, says: [MOBOTIX, MOBOTIX AG], mac: [Mobotix], numbers: [21701], mostly: [camera]}
+  - {id: avigilon, name: Avigilon, says: [Avigilon, Avigilon Corporation], mac: [Avigilon Alta], numbers: [46202],
+     mostly: [camera], remark: older blocks are registered to Motorola Solutions}
+  - {id: pelco, name: Pelco, says: [Pelco], numbers: [25066], mostly: [camera],
+     remark: blocks are registered to Motorola Solutions}
+  - {id: geovision, name: GeoVision, says: [GeoVision], mac: [GeoVision], mostly: [camera, recorder]}
+  - {id: amcrest, name: Amcrest, says: [Amcrest, AMCREST], mac: [Amcrest Technologies], mostly: [camera, recorder],
+     remark: mostly built by Dahua}
+  - {id: lorex, name: Lorex, says: [Lorex], mac: [Lorex Technology], mostly: [camera, recorder]}
+  - {id: cpplus, name: CP Plus, says: [CP PLUS, CP-PLUS, CPPLUS], mac: [CP PLUS, Aditya Infotech], mostly: [camera, recorder],
+     remark: often built by Dahua}
+  - {id: i_pro, name: i-PRO, says: [i-PRO, Panasonic i-PRO], mac: [i-PRO], mostly: [camera]}
+  - {id: tvt, name: TVT, says: [TVT], mac: [TVT], mostly: [camera, recorder]}
+  - {id: raysharp, name: Raysharp, says: [Raysharp], mac: [Zhuhai Raysharp Technology], mostly: [recorder, camera]}
+  - {id: xiongmai, name: Xiongmai type, says: [Xiongmai], mostly: [recorder, camera],
+     remark: 'sold under very many names; no registry entry'}
+  - {id: milesight, name: Milesight, says: [Milesight], mac: [Milesight Taiwan, Xiamen Milesight IoT]}
+  - {id: verkada, own: true, name: Verkada, says: [Verkada], mac: [Verkada], mostly: [camera]}
+  - {id: '2n', name: '2N', says: ['2N'], mac: ['2N TELEKOMUNIKACE'], mostly: [intercom]}
+  - {id: akuvox, name: Akuvox, says: [Akuvox], mac: [AKUVOX (XIAMEN) NETWORKS], mostly: [intercom]}
+  - {id: cisco, name: Cisco, says: [Cisco, Cisco Systems, 'Cisco Systems, Inc.'],
+     mac: [Cisco Systems, Cisco Meraki, Cisco SPVTG, Cisco-Linksys], numbers: [9]}
+  - {id: mikrotik, own: true, name: MikroTik, says: [MikroTik, Mikrotik], mac: [Routerboard.com], numbers: [14988]}
+  - {id: ubiquiti, own: true, name: Ubiquiti, says: [Ubiquiti, Ubiquiti Networks, Ubiquiti Inc., UniFi], mac: [Ubiquiti],
+     numbers: [41112]}
+  - {id: tp_link, name: TP-Link, says: [TP-LINK, TP-Link, VIGI, Tapo, Omada], mac: [TP-LINK TECHNOLOGIES, TP-Link Systems],
+     numbers: [11863]}
+  - {id: h3c, name: H3C, says: [H3C], mac: [Hangzhou H3C Technologies, New H3C Technologies], numbers: [25506]}
+  - {id: huawei, name: Huawei, says: [Huawei, HUAWEI], mac: [HUAWEI TECHNOLOGIES, Huawei Technologies], numbers: [2011]}
+  - {id: hpe, name: HPE, says: [HPE, Hewlett Packard Enterprise, Aruba], mac: [Hewlett Packard Enterprise], numbers: [14823]}
+  - {id: hp, name: HP, says: [HP, Hewlett-Packard, HP Inc.], mac: [Hewlett Packard], numbers: [11]}
+  - {id: juniper, name: Juniper, says: [Juniper, Juniper Networks], mac: [Juniper Networks], numbers: [2636]}
+  - {id: extreme, name: Extreme Networks, says: [Extreme Networks], mac: [Extreme Networks], numbers: [1916]}
+  - {id: fortinet, name: Fortinet, says: [Fortinet], mac: [Fortinet], numbers: [12356]}
+  - {id: paloalto, name: Palo Alto Networks, says: [Palo Alto Networks], mac: [Palo Alto Networks], numbers: [25461]}
+  - {id: zyxel, name: Zyxel, says: [Zyxel, ZyXEL], mac: [Zyxel Communications], numbers: [890]}
+  - {id: netgear, name: Netgear, says: [NETGEAR], mac: [NETGEAR], numbers: [4526]}
+  - {id: ruckus, name: Ruckus, says: [Ruckus, Ruckus Wireless], mac: [Ruckus Wireless], numbers: [25053]}
+  - {id: ruijie, name: Ruijie, says: [Ruijie, Reyee], mac: [Ruijie Networks]}
+  - {id: cambium, name: Cambium, says: [Cambium Networks], mac: [Cambium Networks]}
+  - {id: mimosa, name: Mimosa, says: [Mimosa], mac: [Mimosa Networks], mostly: [radio_bridge]}
+  - {id: brother, name: Brother, says: [Brother], mac: [Brother Industries, Brother industries], numbers: [2435],
+     mostly: [printer]}
+  - {id: lexmark, name: Lexmark, says: [Lexmark], mac: [LEXMARK INTERNATIONAL], numbers: [641], mostly: [printer]}
+  - {id: ricoh, name: Ricoh, says: [RICOH, Ricoh], mac: [RICOH COMPANY], numbers: [367], mostly: [printer]}
+  - {id: kyocera, name: Kyocera, says: [KYOCERA, Kyocera], mac: [KYOCERA, KYOCERA Document Solutions], numbers: [1347]}
+  - {id: canon, name: Canon, says: [Canon, CANON], mac: [CANON], numbers: [1602]}
+  - {id: epson, name: Epson, says: [EPSON, Epson], mac: [Seiko Epson], numbers: [1248]}
+  - {id: xerox, name: Xerox, says: [Xerox], mac: [XEROX, Xerox], numbers: [253], mostly: [printer]}
+  - {id: konica, name: Konica Minolta, says: [KONICA MINOLTA], mac: [KONICA MINOLTA HOLDINGS], numbers: [18334],
+     mostly: [printer]}
+  - {id: zebra, name: Zebra, says: [Zebra, Zebra Technologies], mac: [Zebra Technologies], numbers: [10642]}
+  - {id: yealink, own: true, name: Yealink, says: [Yealink],
+     mac: [YEALINK(XIAMEN) NETWORK TECHNOLOGY, XIAMEN YEALINK NETWORK TECHNOLOGY], numbers: [37459], mostly: [phone]}
+  - {id: polycom, name: Poly, says: [Polycom, Poly], mac: [Polycom, Poly], numbers: [13885], mostly: [phone]}
+  - {id: grandstream, name: Grandstream, says: [Grandstream], mac: [Grandstream Networks], numbers: [42397]}
+  - {id: snom, name: Snom, says: [snom], mac: [snom technology], numbers: [7526], mostly: [phone]}
+  - {id: fanvil, name: Fanvil, says: [Fanvil], mac: [Fanvil Technology], mostly: [phone]}
+  - {id: apc, name: APC, says: [APC, American Power Conversion, Schneider Electric],
+     mac: [APC, APC by Schneider Electric, AMERICAN POWER CONVERSION], numbers: [318], mostly: [ups, pdu]}
+  - {id: eaton, name: Eaton, says: [EATON, Eaton], mac: [Eaton], numbers: [534]}
+  - {id: raritan, name: Raritan, says: [Raritan], mac: [Raritan Computer], numbers: [13742], mostly: [pdu]}
+  - {id: synology, own: true, name: Synology, says: [Synology], mac: [Synology], numbers: [6574], mostly: [storage]}
+  - {id: qnap, own: true, name: QNAP, says: [QNAP], mac: [QNAP Systems], numbers: [24681], mostly: [storage]}
+  - {id: vmware, name: VMware, says: [VMware], mac: [VMware], numbers: [6876], mostly: [virtual_machine]}
+  - {id: proxmox, name: Proxmox, mac: [Proxmox Server Solutions], mostly: [virtual_machine]}
+  - {id: dell, name: Dell, says: [Dell, Dell Inc.], mac: [Dell, Dell EMC], numbers: [674]}
+  - {id: supermicro, name: Supermicro, says: [Supermicro], mac: [Super Micro Computer], numbers: [10876], mostly: [server]}
+  - {id: raspberry, name: Raspberry Pi, mac: [Raspberry Pi (Trading), Raspberry Pi Trading, Raspberry Pi Foundation],
+     mostly: [small_thing]}
+  - {id: apple, name: Apple, says: [Apple], mac: [Apple], numbers: [63]}
+  - {id: samsung, name: Samsung, says: [Samsung], mac: [Samsung Electronics, SAMSUNG ELECTRONICS]}
+  - {id: sonos, name: Sonos, says: [Sonos], mac: [Sonos, SONOS], mostly: [speaker]}
+  - {id: espressif, name: Espressif module, mac: [Espressif, Espressif Systems (Singapore)], mostly: [small_thing]}
+  - {id: tuya, name: Tuya module, mac: [Tuya Smart], mostly: [small_thing]}
+  - {id: shelly, name: Shelly, says: [Shelly], mac: [Shelly Europe], mostly: [small_thing]}
+  - {id: gaoshengda, name: Gaoshengda (Wi-Fi module), mac: [Hui Zhou Gaoshengda Technology], module: true}
+  - {id: bilian, name: Bilian (Wi-Fi module), mac: [Shenzhen Bilian Electronic, 'SHENZHEN BILIAN ELECTRONIC CO.，LTD'],
+     module: true}
+  - {id: fn_link, name: FN-Link (Wi-Fi module), mac: [FN-LINK TECHNOLOGY, HUNAN FN-LINK TECHNOLOGY], module: true}
+  - {id: ampak, name: AMPAK (Wi-Fi module), mac: [AMPAK Technology], module: true}
+  - {id: motorola, name: Motorola Solutions, mac: [Motorola Solutions], remark: also Avigilon and Pelco cameras}

@@ -1,0 +1,66 @@
+finders:                 # one packet, whoever understands it answers. `to`: everybody here, or one address after the other elsewhere
+  - id: dahua_search
+    name: "Dahua's own search"
+    finds: cameras, recorders and door stations with Dahua firmware, whatever the label; no login is involved
+    from: maker_seen
+    ask: {udp: 37810, to: [group, broadcast, one_address], group: 239.255.255.251, again_ms: [1000, 2000], for_s: 5}
+    hear: {udp: 37810, join: 239.255.255.251}       # some answer to the group and not to us; the port is opened shared
+    head: '20000000 44484950 0000000000000000 {len:u64le} {len:u64le}'
+    text: '{"method":"DHDiscover.search","params":{"mac":"","uni":1}}'
+    answer: {starts: '20000000 44484950', skip: 32, form: json}
+    one_is: maker.mac                               # sixty at one address are told apart by this
+    fields: {maker.mac: mac, maker.class: params.deviceInfo.DeviceClass, maker.model: params.deviceInfo.DeviceType,
+      maker.serial: params.deviceInfo.SerialNo, maker.firmware: params.deviceInfo.Version, maker.label: params.deviceInfo.MachineName,
+      maker.brand: params.deviceInfo.Vendor, maker.address: params.deviceInfo.IPv4Address.IPAddress,
+      maker.mask: params.deviceInfo.IPv4Address.SubnetMask, maker.gateway: params.deviceInfo.IPv4Address.DefaultGateway,
+      maker.dhcp: params.deviceInfo.IPv4Address.DhcpEnable, maker.http_port: params.deviceInfo.HttpPort,
+      maker.channels: params.deviceInfo.RemoteVideoInputChannels}
+    state: {at: params.deviceInfo.Init, keep_bits: 3, words: {0: old, 1: new, 2: set_up}}     # old: made before there was such a state
+    empty_when: {maker.label: maker.serial}         # from the works the name is the serial number: nobody has named it
+    bytes_are: '200000004448495000000000000000003a000000000000003a000000000000007b226d6574686f64223a224448446973636f7665722e736561726368222c22706172616d73223a7b226d6163223a22222c22756e69223a317d7d'
+    example: {in: '{"mac":"3c:ef:8c:00:00:01","method":"client.notifyDevInfo","params":{"deviceInfo":{"DeviceClass":"VTO","DeviceType":"VTO2000A","HttpPort":80,"Init":150,"IPv4Address":{"IPAddress":"192.0.2.10","SubnetMask":"255.255.255.0","DefaultGateway":"192.0.2.1","DhcpEnable":false},"MachineName":"5A0ABCDPAG12345","SerialNo":"5A0ABCDPAG12345","Vendor":"General","Version":"3.120.0000.0.R"}}}',
+      gives: {maker.mac: '3c:ef:8c:00:00:01', maker.class: VTO, maker.model: VTO2000A, maker.serial: 5A0ABCDPAG12345, maker.state: set_up, maker.address: 192.0.2.10}}
+  - id: hikvision_search
+    name: "Hikvision's own search"
+    finds: cameras, recorders and door stations with Hikvision firmware, and which label they were made for
+    from: maker_seen                                # the message is in the maker's guide, port and group come from open projects
+    ask: {udp: 37020, to: [group, broadcast], group: 239.255.255.250, again_ms: [1000, 2000], for_s: 5}
+    hear: {udp: 37020, join: 239.255.255.250}
+    text: '<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>{uuid}</Uuid><Types>inquiry</Types></Probe>'
+    answer: {form: xml, same: {Uuid: '{uuid}'}}
+    one_is: maker.mac
+    fields: {maker.mac: MAC, maker.model: DeviceDescription, maker.serial: DeviceSN, maker.firmware: SoftwareVersion,
+      maker.oem: OEMInfo, maker.address: IPv4Address, maker.mask: IPv4SubnetMask, maker.gateway: IPv4Gateway, maker.dhcp: DHCP,
+      maker.http_port: HttpPort, maker.channels: DigitalChannelNum}
+    state: {at: Activated, words: {'true': set_up, 'false': new}}
+    example: {in: '<ProbeMatch><Uuid>{uuid}</Uuid><Types>inquiry</Types><DeviceDescription>DS-2CD2143G0-I</DeviceDescription><DeviceSN>DS-2CD2143G0-I20190101AAWRD12345678</DeviceSN><MAC>c0-56-e3-00-00-01</MAC><IPv4Address>192.0.2.64</IPv4Address><SoftwareVersion>V5.6.3build 190923</SoftwareVersion><Activated>true</Activated></ProbeMatch>',
+      gives: {maker.mac: 'c0:56:e3:00:00:01', maker.model: DS-2CD2143G0-I, maker.state: set_up, maker.address: 192.0.2.64}}
+  - id: ubiquiti_search
+    name: "Ubiquiti's own search"
+    finds: access points, radios, switches, consoles and cameras of Ubiquiti
+    from: unifi
+    ask: {udp: 10001, to: [group, broadcast, one_address], group: 233.89.188.1, again_ms: [1000], for_s: 5}
+    head: '01000000'
+    answer: {form: tlv, skip: 4, type: u8, length: u16be}
+    one_is: maker.mac
+    fields: {maker.mac: {type: 1, as: mac}, maker.firmware: {type: 3}, maker.label: {type: 11}, maker.model: {type: 21, else: 20}}
+    example: {hex: '01000014 010006 0418d6000001 0b0004 41502d31 150002 5537', gives: {maker.mac: '04:18:d6:00:00:01', maker.label: AP-1, maker.model: U7}}
+  - id: mikrotik_neighbours
+    name: "MikroTik's neighbour announcements"
+    finds: routers and switches of MikroTik on this segment, every 60 s by themselves
+    from: known
+    ask: {udp: 5678, to: [broadcast], for_s: 5}
+    hear: {udp: 5678, always: true}
+    head: '00000000'
+    answer: {form: tlv, skip: 4, type: u16be, length: u16be}
+    one_is: mndp.mac
+    fields: {mndp.mac: {type: 1, as: mac}, mndp.identity: {type: 5}, mndp.version: {type: 7}, mndp.platform: {type: 8}, mndp.board: {type: 12}}
+    example: {hex: '00000001 0001 0006 08550c000001 0005 0002 5231 000c 0004 52423435', gives: {mndp.mac: '08:55:0c:00:00:01', mndp.identity: R1, mndp.board: RB45}}
+questions:               # one question to one device over its web port, without a login: whatever comes, a refusal included, gives the fields
+  - {id: dahua_cgi, for: dahua, get: '/cgi-bin/magicBox.cgi?action=getDeviceType', from: maker_seen}
+  - {id: uniview_lapi, for: uniview, get: /LAPI/V1.0/System/DeviceBasicInfo, from: maker_seen}
+  - {id: hikvision_isapi, for: hikvision, get: /ISAPI/System/deviceInfo, from: maker}
+  - {id: axis_basic, for: axis, post: /axis-cgi/basicdeviceinfo.cgi, from: maker,
+     body: '{"apiVersion":"1.2","method":"getAllUnrestrictedProperties"}', form: json,
+     fields: {maker.brand: data.propertyList.Brand, maker.model: data.propertyList.ProdNbr, maker.serial: data.propertyList.SerialNumber,
+       maker.firmware: data.propertyList.Version}}
