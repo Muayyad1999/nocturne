@@ -806,6 +806,23 @@ async fn a_snooze_that_ends_in_the_next_shift_says_when() {
     );
     // A snooze that has run out keeps nothing quiet.
     assert_eq!(told(&handover, "open").len(), 1);
+
+    // Taken with a word first and made quiet afterwards: the word is told
+    // with it, for whoever sees it come back.
+    take_alert(app, "a1", since + 2 * HOUR, "UPS battery, Ali brings one");
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let taken = told(&handover, "taken");
+    assert_eq!(taken.len(), 1, "{taken:#?}");
+    assert!(
+        taken[0].starts_with("Quiet until ")
+            && taken[0].ends_with(": “UPS battery, Ali brings one”"),
+        "{taken:#?}"
+    );
 }
 
 // ------------------------------------------------------------ who wrote it
@@ -1787,8 +1804,8 @@ async fn planned_work_is_not_called_quiet_when_nobody_could_have_seen_it() {
                  known: none of it is watched"
             ),
             format!(
-                "New power supplies, agreed {from} to {to}. The one device it covers did not go \
-                 down; one more is not watched"
+                "New power supplies, agreed {from} to {to}. Of the 2 devices it covers 1 did not \
+                 go down, 1 is not watched"
             ),
         ]
     );

@@ -33,7 +33,7 @@ use crate::happened::{self, Event, Map, SAME_MINUTES_MS, Said, WentDown};
 use crate::incidents;
 use crate::model::{HandoverHead, IncidentHead, SavedHandover, TakenOver};
 use crate::overview;
-use crate::planned;
+use crate::planned::{self, Unseen};
 use crate::reach;
 use crate::records::{self, Kind, Query, Record};
 use crate::refs::{AlertRef, ChangeRef, DeviceRef, Devices, JobRef, Period, is_false};
@@ -380,9 +380,9 @@ async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> 
         config.availability_max_devices,
         before,
     ) {
-        Ok((moved, unwatched)) => {
+        Ok((moved, unseen)) => {
             let mut events = events_of(app, &devices, &moved.went_down).await;
-            match planned::in_period(app, &devices, &unwatched, period, &mut events).await {
+            match planned::in_period(app, &devices, &unseen, period, &mut events).await {
                 Ok(mut work) => {
                     for work in &mut work {
                         work.known = before.knows_planned(work);
@@ -687,15 +687,15 @@ async fn config_section(
         .collect()
 }
 
-/// What happened to the inventory and to its reachability, and the devices
-/// that have no reachability samples at all.
+/// What happened to the inventory and to its reachability, and the devices of
+/// which the latter is not known.
 fn devices_section(
     app: &App,
     devices: &Devices,
     period: Period,
     max_measured: usize,
     before: &Before,
-) -> AppResult<(DevicesMoved, HashSet<String>)> {
+) -> AppResult<(DevicesMoved, Unseen)> {
     let added = devices
         .rows()
         .iter()
@@ -725,20 +725,17 @@ fn devices_section(
         .collect();
 
     let mut went_down: Vec<WentDown> = Vec::new();
-    // Nothing has ever recorded these devices' reachability, so whether they
-    // went down is unknown — not "no".
-    let mut unwatched: HashSet<String> = HashSet::new();
-    let mut not_measured = 0;
+    // Whether these went down is unknown — not "no".
+    let mut unseen = Unseen::default();
     for (index, row) in devices.rows().iter().enumerate() {
         if index >= max_measured {
-            unwatched.insert(row.device.id.clone());
-            not_measured += 1;
+            unseen.not_measured.insert(row.device.id.clone());
             continue;
         }
         let Some((series, analysis)) =
             reach::of_device(app.store(), &row.device, period.since, period.until)?
         else {
-            unwatched.insert(row.device.id.clone());
+            unseen.unwatched.insert(row.device.id.clone());
             continue;
         };
         for (index, outage) in analysis.outages.iter().enumerate() {
@@ -774,10 +771,10 @@ fn devices_section(
                 .filter(|row| row.state.reachable == Some(false))
                 .map(DeviceRef::from)
                 .collect(),
-            without_reachability_samples: unwatched.len() - not_measured,
-            not_measured,
+            without_reachability_samples: unseen.unwatched.len(),
+            not_measured: unseen.not_measured.len(),
         },
-        unwatched,
+        unseen,
     ))
 }
 

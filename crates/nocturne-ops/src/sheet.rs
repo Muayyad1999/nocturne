@@ -730,6 +730,8 @@ impl Composer {
         }
         let mut tone = Tone::Good;
         let mut end = Some(work.until);
+        let unseen = work.unwatched + work.not_measured;
+        let seen = work.devices.saturating_sub(unseen);
         match (&work.down, work.deleted_at) {
             (Some(down), _) => {
                 say = say.words(". ");
@@ -775,29 +777,43 @@ impl Composer {
                     .moment(self.moment(at))
                     .words(", and what it covered with it");
             }
+            // A device nobody watches may have been down for hours.
             (None, None) if work.until > self.period.until => {
                 end = None;
-                say = say.words(". It is still going on; nothing it covers is down");
+                say = say.words(match (work.devices, seen, unseen) {
+                    (0, ..) => ". It is still going on, and covers no device",
+                    (_, 0, _) => {
+                        ". It is still going on; whether anything it covers is down is not known"
+                    }
+                    (_, _, 0) => ". It is still going on; nothing it covers is down",
+                    _ => {
+                        ". It is still going on; nothing it covers is down, as far as it is watched"
+                    }
+                });
             }
             (None, None) => {
-                // A device nobody watches may have been down for hours.
-                let watched = work.devices.saturating_sub(work.unwatched);
-                say = say.words(match (work.devices, watched) {
-                    (0, _) => ". It covers no device".to_string(),
-                    (_, 0) => {
-                        ". Whether anything it covers went down is not known: none of it is watched"
-                            .to_string()
-                    }
-                    (_, watched) => format!(
-                        ". {}{}",
-                        match watched {
-                            1 => "The one device it covers did not go down".to_string(),
-                            many => format!("None of the {many} devices it covers went down"),
-                        },
+                say = say.words(match (work.devices, seen, unseen) {
+                    (0, ..) => ". It covers no device".to_string(),
+                    (_, 0, _) => format!(
+                        ". Whether anything it covers went down is not known{}",
+                        if work.not_measured == 0 {
+                            ": none of it is watched"
+                        } else {
+                            ""
+                        }
+                    ),
+                    (1, ..) => ". The one device it covers did not go down".to_string(),
+                    (all, _, 0) => format!(". None of the {all} devices it covers went down"),
+                    (all, seen, _) => format!(
+                        ". Of the {all} devices it covers {seen} did not go down{}{}",
                         match work.unwatched {
                             0 => String::new(),
-                            1 => "; one more is not watched".to_string(),
-                            more => format!("; {more} more are not watched"),
+                            1 => ", 1 is not watched".to_string(),
+                            many => format!(", {many} are not watched"),
+                        },
+                        match work.not_measured {
+                            0 => String::new(),
+                            many => format!(", of {many} it is not known"),
                         }
                     ),
                 });
@@ -985,6 +1001,18 @@ impl Composer {
                 .words(": ")
                 .link(&alert.title, Target::new("alert", &alert.id));
             say = self.on_device(say, alert);
+            // Taken with a word first and made quiet afterwards: whoever
+            // sees it come back wants to know the word.
+            let written = alerts
+                .taken
+                .iter()
+                .filter(|told| told.item.alert_id == alert.id)
+                .map(|told| told.item.note.as_str())
+                .chain(alert.ack_note.as_deref());
+            let said = once_each(written);
+            if !said.is_empty() {
+                say = say.words(format!(": {}", in_quotes(&said)));
+            }
             taken.push(
                 Line {
                     when: self.since(alert.started_at),
@@ -1157,12 +1185,7 @@ impl Composer {
         let mut groups: BTreeMap<(bool, Vec<String>), Vec<Word>> = BTreeMap::new();
         for mut word in words.into_values() {
             word.said.sort_by_key(|(at, _)| *at);
-            let mut said: Vec<String> = Vec::new();
-            for (_, note) in &word.said {
-                if !note.is_empty() && !said.iter().any(|known| known == note) {
-                    said.push(note.to_string());
-                }
-            }
+            let said = once_each(word.said.iter().map(|(_, note)| *note));
             groups.entry((word.resolved, said)).or_default().push(word);
         }
         let mut lines: Vec<(i64, Line)> = groups
@@ -1220,13 +1243,7 @@ impl Composer {
                 }
                 say = match said.is_empty() {
                     true => say.words("; nothing was written"),
-                    false => {
-                        let quoted: Vec<String> = said
-                            .iter()
-                            .map(|note| format!("“{}”", text::cut(note, WORDS)))
-                            .collect();
-                        say.words(format!(": {}", quoted.join(", then ")))
-                    }
+                    false => say.words(format!(": {}", in_quotes(&said))),
                 };
                 let more = if words.len() > 1 {
                     words.iter().map(|word| single(word).line()).collect()
@@ -1645,7 +1662,7 @@ impl Composer {
                 lines.push(line);
             }
         }
-        let unwatched = devices.without_reachability_samples + devices.not_measured;
+        let unwatched = devices.without_reachability_samples;
         if unwatched > 0 {
             lines.push(
                 Say::default()
@@ -1655,6 +1672,21 @@ impl Composer {
                         if unwatched == 1 { "it" } else { "they" }
                     ))
                     .line(),
+            );
+        }
+        if devices.not_measured > 0 {
+            lines.push(
+                Say::default()
+                    .words(format!(
+                        "There are more devices than one handover measures: whether {} went down \
+                         is not known",
+                        match devices.not_measured {
+                            1 => "one of them".to_string(),
+                            many => format!("{many} of them"),
+                        }
+                    ))
+                    .line()
+                    .toned(Tone::Warn),
             );
         }
         if !lines.is_empty() {
@@ -1863,16 +1895,29 @@ fn forget_known(value: &mut Value) {
 
 /// What people wrote, once each: the same note on eleven alerts was one
 /// thing said.
-fn quoted<'a>(mut say: Say, notes: impl Iterator<Item = &'a Said>) -> Say {
-    let mut said: Vec<&str> = Vec::new();
+fn once_each<'a>(notes: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut said: Vec<String> = Vec::new();
     for note in notes {
-        let note = note.text.trim();
-        if !note.is_empty() && !said.contains(&note) {
-            said.push(note);
+        let note = note.trim();
+        if !note.is_empty() && !said.iter().any(|known| known == note) {
+            said.push(note.to_string());
         }
     }
-    for note in said {
-        say = say.words(format!(". “{}”", text::cut(note, WORDS)));
+    said
+}
+
+/// Several notes on one thing, as one was written after the other.
+fn in_quotes(said: &[String]) -> String {
+    let quoted: Vec<String> = said
+        .iter()
+        .map(|note| format!("“{}”", text::cut(note, WORDS)))
+        .collect();
+    quoted.join(", then ")
+}
+
+fn quoted<'a>(mut say: Say, notes: impl Iterator<Item = &'a Said>) -> Say {
+    for note in once_each(notes.map(|note| note.text.as_str())) {
+        say = say.words(format!(". “{}”", text::cut(&note, WORDS)));
     }
     say
 }
@@ -1977,6 +2022,22 @@ mod tests {
     }
 
     #[test]
+    fn a_device_nobody_watches_and_one_that_was_not_looked_at_are_two_things() {
+        let mut devices = quiet_devices();
+        devices["without_reachability_samples"] = json!(1);
+        devices["not_measured"] = json!(400);
+        assert_eq!(
+            told(&json!({"devices": devices, "happened": []}), night(), true)[..3],
+            [
+                "# Devices",
+                "1 device has never been watched, so whether it went down is not known",
+                "There are more devices than one handover measures: whether 400 of them went \
+                 down is not known",
+            ]
+        );
+    }
+
+    #[test]
     fn a_shift_over_a_weekend_says_which_day() {
         let line =
             |at: i64| json!({"id": "l1", "at": at, "text": "Called the guard", "author": "Sara"});
@@ -2069,8 +2130,26 @@ mod tests {
             (
                 json!({"unwatched": 1}),
                 format!(
-                    "00:00–00:06: {slot}. None of the 2 devices it covers went down; one more is \
-                     not watched"
+                    "00:00–00:06: {slot}. Of the 3 devices it covers 2 did not go down, 1 is not \
+                     watched"
+                ),
+            ),
+            (
+                json!({"devices": 9, "unwatched": 2, "not_measured": 3}),
+                format!(
+                    "00:00–00:06: {slot}. Of the 9 devices it covers 4 did not go down, 2 are \
+                     not watched, of 3 it is not known"
+                ),
+            ),
+            (
+                json!({"unwatched": 1, "not_measured": 2}),
+                format!("00:00–00:06: {slot}. Whether anything it covers went down is not known"),
+            ),
+            (
+                json!({"until": SINCE + 9 * HOUR, "unwatched": 3}),
+                format!(
+                    "since 00:00: {slot}. It is still going on; whether anything it covers is \
+                     down is not known"
                 ),
             ),
             (

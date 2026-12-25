@@ -147,7 +147,7 @@ struct Event { from, to?, ongoing?, times, longest_ms, devices: [DeviceRef + {at
                head?: DeviceRef, behind?: DeviceRef, site?, lab, incident?: {id, name},
                planned?: {id, name, from}, partly_planned?, notes: [{at, text, alert_id}], known? }
 struct PlannedWork { id, name, note, agreed_from, agreed_until, until, extended_at?, deleted_at?,
-                     devices, unwatched?, down?: {from, to?}, known? }
+                     devices, unwatched?, not_measured?, down?: {from, to?}, known? }   // the two are devices of which nobody knows
 
 struct Sheet { sections: [{ id, heading, lines: [Line], missing?: {reason, message} }] }
 struct Line  { when?: {from: Moment, to?: Moment, since?}, parts: [Part], tone?: bad|warn|good, lab?, more?: [Line] }

@@ -64,6 +64,9 @@ pub struct PlannedWork {
     /// down is not known.
     #[serde(skip_serializing_if = "is_zero")]
     pub unwatched: usize,
+    /// How many of them are past what one handover measures.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub not_measured: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub down: Option<Down>,
     /// The handover before this one told it already.
@@ -75,6 +78,16 @@ fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
+/// The devices of which nobody can say whether they went down.
+#[derive(Debug, Default)]
+pub struct Unseen {
+    /// Nobody has ever watched them.
+    pub unwatched: HashSet<String>,
+    /// There are more devices than one handover measures, and these are the
+    /// ones past that.
+    pub not_measured: HashSet<String>,
+}
+
 /// A window's times as one save left them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Saved {
@@ -84,11 +97,10 @@ struct Saved {
 }
 
 /// The planned work of a period, and with every event the slot it belongs to.
-/// `unwatched` are the devices without a single reachability sample.
 pub async fn in_period(
     app: &App,
     devices: &Devices,
-    unwatched: &HashSet<String>,
+    unseen: &Unseen,
     period: Period,
     events: &mut [Event],
 ) -> Result<Vec<PlannedWork>, Gap> {
@@ -110,7 +122,10 @@ pub async fn in_period(
         for (from, until) in slots(window, period) {
             let mut slot = slot(window, from, until, &history);
             slot.devices = covered.len();
-            slot.unwatched = covered.iter().filter(|id| unwatched.contains(**id)).count();
+            let among =
+                |ids: &HashSet<String>| covered.iter().filter(|id| ids.contains(**id)).count();
+            slot.unwatched = among(&unseen.unwatched);
+            slot.not_measured = among(&unseen.not_measured);
             slot.down = claim(&slot, &covered, events);
             work.push(slot);
         }

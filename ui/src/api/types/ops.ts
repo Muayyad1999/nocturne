@@ -711,6 +711,8 @@ export interface PlannedWork extends Known {
   devices: number;
   /** How many of those nobody watches, so that whether they went down is unknown. */
   unwatched?: number;
+  /** How many of them are past what one handover measures: unknown as well. */
+  not_measured?: number;
   /** From when to when something it covers was down. */
   down?: { from: number; to?: number };
 }

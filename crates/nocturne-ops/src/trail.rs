@@ -44,8 +44,7 @@ pub fn entries(store: &Store, action: &str, period: Option<Period>) -> AppResult
     Ok(found)
 }
 
-/// The text between the first pair of backticks, which is how audit messages
-/// carry a name.
+/// The text in backticks, which is how audit messages carry a name.
 pub fn quoted(message: &str) -> Option<String> {
     let (_, rest) = message.split_once('`')?;
     // To the last one: a name may hold a backtick of its own.
