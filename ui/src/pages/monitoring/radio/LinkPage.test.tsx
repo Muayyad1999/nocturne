@@ -244,6 +244,7 @@ describe('the recommendation', () => {
     world.links.push(theirs);
     await open('rl-theirs');
     expect(said()).toContain('For whoever controls the master: try 5795/40. Nocturne cannot write that radio.');
+    expect(text()).toContain('A better channel was found, for whoever controls the master to set. Nocturne cannot write the master');
     expect(controls('Move to 5795/40…')).toEqual([]);
     expect(controls('Move to another channel…')).toEqual([]);
   });

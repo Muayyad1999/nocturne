@@ -47,7 +47,7 @@ import { LinkSettings } from './LinkSettings';
 import { HeldBy, Notices, Unverified } from './parts';
 import styles from './Radio.module.css';
 import { RecommendationPanel } from './Recommendation';
-import { airText, CONTROL, endName, ONE_SIDED, sentence, STATE } from './words';
+import { airText, CONTROL, endName, ONE_SIDED, sentence, STATE, stateDetail } from './words';
 
 /** The five requests: a build without any of them reads links and plans nothing. */
 const REQUESTS = [
@@ -171,7 +171,7 @@ function LinkView({
             Back
           </Button>
           <h2 className={styles.name}>{airText(link.name)}</h2>
-          <StatusPill tone={state.tone} title={state.detail}>
+          <StatusPill tone={state.tone} title={stateDetail(link)}>
             {state.label}
           </StatusPill>
           {lab && <LabPill />}
@@ -221,7 +221,7 @@ function LinkView({
 
         <div className={styles.stackTight}>
           <p className={styles.quiet}>
-            {state.detail} {CONTROL[link.control].detail}
+            {stateDetail(link)} {CONTROL[link.control].detail}
           </p>
           <Paired detail={detail} />
         </div>

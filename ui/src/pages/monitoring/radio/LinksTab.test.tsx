@@ -63,6 +63,15 @@ describe('a row of the list', () => {
     );
   });
 
+  it('says whom a recommendation is for where Nocturne cannot write the master', async () => {
+    told('rl-tower', { control: 'slave_only' });
+    await open();
+    const said = [...document.querySelectorAll('[data-row="rl-tower"] [title]')].map((element) => element.getAttribute('title') ?? '');
+    expect(said).toContain('A better channel was found, for whoever controls the master to set.');
+    expect(said.join(' ')).toContain('It is for whoever controls the master: Nocturne cannot write that radio.');
+    expect(said.join(' ')).not.toContain('until you approve a plan');
+  });
+
   it('says why nothing is done with a link that is held', async () => {
     await open();
     expect(row('MAST-2 to SCHOOL-ROOF')[1]).toContain('MAST-2 chooses its own channel, so Nocturne watches this link');

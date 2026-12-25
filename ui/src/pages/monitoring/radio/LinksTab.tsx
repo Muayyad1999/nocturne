@@ -80,6 +80,7 @@ import {
   READ_STATE,
   sentence,
   STATE,
+  stateDetail,
   UNVERIFIED,
 } from './words';
 
@@ -569,10 +570,10 @@ function Pair({
 }
 
 function State({ row }: { row: LinkSummary }) {
-  const { label, tone, detail } = STATE[row.state];
+  const { label, tone } = STATE[row.state];
   const evaluation = row.last_evaluation;
   const pill = (
-    <StatusPill tone={tone} title={detail}>
+    <StatusPill tone={tone} title={stateDetail(row)}>
       {label}
     </StatusPill>
   );
@@ -582,6 +583,7 @@ function State({ row }: { row: LinkSummary }) {
     const { short, full } = qualifiers(evaluation);
     const said = [
       `${evaluation.trial ? 'A trial of' : 'A move to'} ${channelText(evaluation.best)}, with an expected gain of ${gainText(evaluation.gain, OF_ITS_NEED)}.`,
+      ...(row.control === 'slave_only' ? ['It is for whoever controls the master: Nocturne cannot write that radio.'] : []),
       ...full,
       `Evaluated ${formatRelative(evaluation.at)}.`,
     ].join(' ');

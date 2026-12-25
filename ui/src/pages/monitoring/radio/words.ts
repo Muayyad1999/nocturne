@@ -25,6 +25,7 @@ import type {
   LinkControl,
   LinkEnd,
   LinkState,
+  LinkSummary,
   Manageable,
   Move,
   Radar,
@@ -217,6 +218,13 @@ export const STATE: Record<LinkState, { label: string; tone: StatusTone; detail:
   settled: { label: 'Settled', tone: 'ok', detail: 'The last move held up against the record of the old channel.' },
   held: { label: 'Held', tone: 'warn', detail: 'Nothing is done with this link, for the reasons given.' },
 };
+
+/** What a state means for this link: where Nocturne cannot write the master there is no plan to approve. */
+export function stateDetail({ state, control }: Pick<LinkSummary, 'state' | 'control'>): string {
+  return state === 'proposal' && control === 'slave_only'
+    ? 'A better channel was found, for whoever controls the master to set.'
+    : STATE[state].detail;
+}
 
 export const ONE_SIDED =
   'Seen from one end only: nothing read from the other end has said that the two belong together.';
