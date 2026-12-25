@@ -2357,6 +2357,7 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         ("SW1", "10.0.0.1"),
         ("SW2", "10.0.0.2"),
         ("SW3", "10.0.0.3"),
+        ("SW4", "10.0.0.4"),
     ] {
         let device = call(
             &app,
@@ -2383,8 +2384,8 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         crate::alerts::fire(&app, &about(None), now).unwrap();
         devices.push(device);
     }
-    let [deleted, unmonitored, watched] = &devices[..] else {
-        unreachable!("three devices were made");
+    let [deleted, unmonitored, watched, unreadable] = &devices[..] else {
+        unreachable!("four devices were made");
     };
     call(&app, "devices.delete", json!({"ids": [deleted]})).await;
     call(
@@ -2393,6 +2394,26 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         json!({"id": unmonitored, "monitor": {"enabled": false, "icmp": true, "snmp": false, "interval_s": 60}}),
     )
     .await;
+    // And one is as a later version might have stored it, which says nothing
+    // about whether it is still there.
+    app.store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE docs SET body = json_set(body, '$.transport', 'pigeon')
+                 WHERE collection = ?1 AND id = ?2",
+                [
+                    nocturne_app::model::collections::DEVICES,
+                    unreadable.as_str(),
+                ],
+            )
+        })
+        .unwrap();
+    assert_ne!(
+        nocturne_app::inventory::get(&app, unreadable)
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
     stop(app).await;
 
     let app = start_at(directory.path());
@@ -2407,11 +2428,11 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         open.sort();
         open
     };
-    assert_eq!(open().await.len(), 6, "nothing has looked at them yet");
+    assert_eq!(open().await.len(), 8, "nothing has looked at them yet");
     let mut events = app.subscribe();
     crate::scheduler::spawn(&app);
     let deadline = listeners::soon();
-    while open().await.len() > 3 {
+    while open().await.len() > 5 {
         assert!(
             std::time::Instant::now() < deadline,
             "still open: {:?}",
@@ -2423,10 +2444,12 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         open().await,
         [
             "builtin.interface_flapping:SW3",
+            "builtin.interface_flapping:SW4",
             "by hand:SW2",
-            "by hand:SW3"
+            "by hand:SW3",
+            "by hand:SW4"
         ],
-        "what the rules said about the switch nobody watches, and all of the deleted one"
+        "ended: all about the deleted switch, and what the rules said about the one nobody watches"
     );
     let mut told: Vec<(Value, Value)> = drain(&mut events)
         .into_iter()
@@ -2722,18 +2745,19 @@ async fn a_locked_vault_takes_nothing_from_the_screens() {
     // channel has no secret, so its alarm is not to wait for one.
     let directory = tempfile::tempdir().unwrap();
     let app = start_at(directory.path());
-    let mail = |name: &str| {
+    let mail = |name: &str, username: &str| {
         json!({"name": name, "kind": "email",
                "email": {"host": "mail.example.net", "port": 587, "starttls": "required",
-                         "username": "", "from": "nocturne@example.net", "to": ["noc@example.net"]}})
+                         "username": username, "from": "nocturne@example.net",
+                         "to": ["noc@example.net"]}})
     };
-    let mut with_a_log_in = mail("mail with a log-in");
+    let mut with_a_log_in = mail("mail with a log-in", "nocturne");
     with_a_log_in["password"] = json!("a mail password");
     let mut ids = Vec::new();
     for params in [
         json!({"name": "hook", "kind": "webhook", "url": "https://hooks.example.net/T0/B1/x"}),
         with_a_log_in,
-        mail("mail without one"),
+        mail("mail without one", ""),
     ] {
         ids.push(call(&app, "notify.channels.save", params).await["id"].clone());
     }
