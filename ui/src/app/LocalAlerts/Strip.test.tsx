@@ -248,8 +248,12 @@ describe('the strip', () => {
     // Rendered once, empty, before anything rings; no role a page's error search would find.
     expect(assertive()?.textContent).toBe('');
     expect(polite()?.textContent).toBe('');
-    expect(assertive()?.getAttribute('role')).toBeNull();
-    expect(assertive()?.getAttribute('aria-atomic')).toBe('true');
+    for (const region of [assertive(), polite()]) {
+      expect(region?.getAttribute('role')).toBeNull();
+      expect(region?.getAttribute('aria-atomic')).toBe('true');
+      // Heard, and not seen a second time below the page.
+      expect(region?.className).toBe('visually-hidden');
+    }
 
     await announce(
       firing({
@@ -481,11 +485,12 @@ describe('the strip', () => {
     act(() => [...dialog()!.querySelectorAll('button')].find((found) => found.textContent === 'Close')?.click());
     expect(dialog()).toBeNull();
     expect(engine.calls.filter((call) => call.method === 'alerts.ack')).toEqual([]);
-    // The next one starts with an empty note.
+    // The next one starts with an empty note, and says what the field is.
     const next = firing();
     await announce(next, 1_000);
     act(() => button('Acknowledge…', strip()!).click());
     expect(dialog()?.querySelector('textarea')?.value).toBe('');
+    expect(dialog()?.querySelector('textarea')?.labels?.[0]?.textContent).toBe('Note');
 
     // It resolves; and once more, while the engine cannot say which of the two it was.
     const ends = async (alert: Alert, answer: unknown) => {
@@ -507,8 +512,9 @@ describe('the strip', () => {
   });
 
   it('the dialog shows why the engine refused, and stays', async () => {
-    await startScreen();
-    await announce(firing(), 1_000);
+    const started = await startScreen();
+    const alert = firing();
+    await announce(alert, 1_000);
     act(() => button('Acknowledge…', strip()!).click());
     engine.answers['alerts.ack'] = new Error('the disk is full');
     await act(async () => {
@@ -521,6 +527,18 @@ describe('the strip', () => {
     expect(useToasts.getState().toasts).toEqual([]);
     act(() => button('Cancel', dialog()!).click());
     act(() => button('Acknowledge…', strip()!).click());
+    expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
+    // Nor beside what somebody else has done about it since.
+    await act(async () => {
+      button('Acknowledge', dialog()!).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(dialog()?.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => {
+      started.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(dialog()?.textContent).toContain('Already answered');
     expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
   });
 

@@ -166,7 +166,6 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
       .catch((error: unknown) => {
         if (current !== mine) return;
         holding = false;
-        current = null;
         if (!takenOver(error)) {
           // The browser has locks and does not let this page use them (site
           // data blocked). Asking again would be refused again, at once and

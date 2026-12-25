@@ -101,6 +101,20 @@ describe('one tab plays', () => {
     expect(screen.sirens()).toBe(1);
   });
 
+  it('of three tabs the one clicked plays, and not the one that has waited longest', async () => {
+    const locks = fakeLocks();
+    const tabs = ['one', 'two', 'three'].map((id) =>
+      createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() }),
+    );
+    for (const tab of tabs) tab.setCanPlay(true);
+    for (const clicked of [2, 1, 0, 2, 0, 1]) {
+      await vi.advanceTimersByTimeAsync(0);
+      tabs[clicked]?.clicked();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tabs.map((tab) => tab.isSpeaker())).toEqual(tabs.map((_, index) => index === clicked));
+    }
+  });
+
   it('a tab leaves nothing behind: not a request for each click, and not the lock when it can no longer play', async () => {
     const locks = fakeLocks();
     const elect = (id: string) => createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() });

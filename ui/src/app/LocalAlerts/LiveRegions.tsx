@@ -22,10 +22,10 @@ export function LiveRegions() {
     announcement && announcement.assertive === assertive ? <span key={announcement.id}>{announcement.text}</span> : null;
   return (
     <Portal>
-      <div className="visually-hidden" aria-live="assertive" aria-atomic="true" data-local-alerts="assertive">
+      <div className="visually-hidden" aria-live="assertive" aria-atomic="true">
         {said(true)}
       </div>
-      <div className="visually-hidden" aria-live="polite" aria-atomic="true" data-local-alerts="polite">
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {said(false)}
       </div>
     </Portal>
