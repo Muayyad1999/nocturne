@@ -33,6 +33,7 @@ src/
   cron.rs       five-field cron and `daily`, in local time, DST included
   schedules.rs  the allow-list, the scheduler task, catch-up-once
   triggers.rs   event topics, payload filters, debounce, no overlap
+  locked.rs     which calls have to wait for a locked vault
   ansible.rs    status, export_playbook, run (env-only credentials, 0600 inventory,
                 streamed output, PLAY RECAP per host) and the caveats
 tests/
@@ -89,6 +90,14 @@ tests/
   no outcome gets `last_ok: false` and `schedules::INTERRUPTED`; a task whose
   last run that was gets `last_ok: false`. A trigger's open debounce window
   is on disk (`automation.trigger_pending`) and comes back.
+* **A locked vault holds unattended work back, by what it is for.** The first
+  thought was by method ("a backup needs the vault"); then the nightly backup
+  of a lab waits for a password it has no use for. So `locked::holds_back`
+  resolves the action's selection to devices and asks the core about each
+  (`connect::waits_for_the_vault`). What it cannot work out is not held back:
+  it runs and says itself what is wrong. A schedule simply stays due, so
+  "once" and `catch_up_within_s` come with the scheduler as it was; a
+  trigger's burst stays in `Pendings`, where it goes on collecting.
 * **A copy of a live data directory is a crash.** The restart tests hold an
   action open, copy the data directory (the SQLite WAL with it, not the lock
   file) and open a second app on the copy: exactly what a process that dies

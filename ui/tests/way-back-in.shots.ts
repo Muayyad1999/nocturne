@@ -160,6 +160,10 @@ for (const theme of THEMES) {
     await rpc('schedules.delete', { id: due.id });
 
     await goTo(page, '/monitoring/rules');
+    // The lists of this page arrive one after the other, and the channels are
+    // the last: what is scrolled to before that is a row that is replaced.
+    await page.getByText('Waits for the vault').last().waitFor();
+    await settle(page);
     await page.getByText('Waits for the vault').last().scrollIntoViewIfNeeded();
     await shoot(page, theme, 'band-channels');
     await page.getByText('Night shift').last().click();

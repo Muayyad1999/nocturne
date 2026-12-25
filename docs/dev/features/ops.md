@@ -122,6 +122,12 @@ content, generated_at, rows}`; `reports.save` / `.list` / `.get` /
 * `availability` — per device over the period from `icmp` reachability
   samples: % up, outages (count, longest), with the sampling coverage stated;
   devices with < 50 % coverage are listed separately, not given a percentage.
+  A device that is only ever logged in to (no echoes, no SNMP) is expected to
+  be seen every `monitoring.cli_interval_s`, not at every poll: between two
+  logins nothing is written and nothing was missed. A failure that was looked
+  at again well before its turn is downtime until that look, not for a whole
+  interval. Hours in which a locked vault kept anybody from asking are not
+  covered: neither up nor down.
 * `changes` — applied / failed / rolled back, by origin, with tickets.
 * `backups` — coverage, age of newest backup, devices never backed up.
 * `compliance` — latest run by policy and by device.

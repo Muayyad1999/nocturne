@@ -360,6 +360,12 @@ asks again); naming an interface from the exporter's own option data
   task still in the middle of a send would otherwise report a failure
   against settings that are gone. Stopping interrupts the send and counts
   the batch as dropped.
+* **A locked vault is not a failed send.** The URL is read from the vault
+  when a connection is made, so every start with a master password was three
+  attempts and a dropped batch, over and over, until somebody typed it. The
+  task now waits on `app.vault().opened()` with the batch in its hand. The
+  state `waiting` is worked out for each answer from the vault and the kind,
+  not kept: it is true before the forwarder has had anything to send.
 * **Framing**: octet counting for RFC 5424 over TLS (RFC 5425 requires
   it); a message to a line everywhere else, because that is what a plain
   TCP input and anything reading JSON lines expects, and a number in front

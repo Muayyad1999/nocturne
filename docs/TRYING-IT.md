@@ -166,7 +166,7 @@ Nocturne again is the way back.
 credential is encrypted at rest and never appears in a log, an event, a job
 output or anything a model is shown.
 
-Two things worth knowing before you do:
+Four things worth knowing before you do:
 
 * **It is read-only until you say otherwise.** Reads go through a policy that
   only sends a command the device's profile classifies as read-only —
@@ -178,6 +178,19 @@ Two things worth knowing before you do:
   screen says which, above the table. Tick **Interface counters and health
   over SNMP** on the device and give it a community or a v3 user, and it
   polls every sixty seconds.
+* **A master password is your choice** (**Settings → Security**). Without one,
+  whoever can read this computer's disk can read the stored passwords. With
+  one, Nocturne asks for it after every start, on whatever page is open, and
+  logs in to nothing until it has it. **Carry on without it** closes the
+  question and leaves a band at the top of every page that says what stands
+  still. Once it is entered, what has waited goes on by itself. There is no
+  way to recover a forgotten one.
+* **A device that shows another SSH key than before is refused until you have
+  judged it.** That follows every replaced device, and it is also what
+  somebody between you and the device looks like. Nocturne asks, with both
+  keys and, where it knows one, the command that prints the right one on the
+  device itself. Enter changes nothing. What you have not decided waits under
+  **Settings → Security → Refused host keys**.
 
 ## Where your data is, and removing it
 

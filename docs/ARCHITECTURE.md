@@ -102,6 +102,11 @@ not in documents, events, logs, job output or anything sent to a model.
 Device configuration is redacted (stable placeholders) before a model sees
 it, and by default before a human does.
 
+A vault with a master password is locked after every start. That is a state to
+work in, not a failure: what needs a secret waits, says so, and goes on by itself
+when somebody has entered the password, on whatever page they are
+(`docs/dev/spec-way-back-in.md`).
+
 **Lab devices are devices.** A simulated router is an inventory device with
 `transport: sim`. Monitoring, backup, the change pipeline and the assistant
 work on it exactly as on hardware — which is how Nocturne can be tried,

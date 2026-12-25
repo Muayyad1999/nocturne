@@ -140,7 +140,7 @@ Nocturne depends on the assistant.
 | `ai.chats.create` | `{title?, provider_id?}` → chat |
 | `ai.chats.get` | `{id}` → `{chat, messages: [UiMessage]}` — the UI's view: `{id, role: user|assistant, at, blocks: [text | thinking {summary} | tool {call_id, name, title, status: running|ok|error|denied, input_summary, result_summary, link?: {type: device|change|lab|alert|job, id}} | notice {text}], usage?}` |
 | `ai.chats.rename` / `.delete` | |
-| `ai.send` | `{chat_id, text, context?: Context}` → `{turn_id}` — returns at once; the turn runs in the background |
+| `ai.send` | `{chat_id, text, context?: Context}` → `{turn_id}` — returns at once; the turn runs in the background. With the vault locked: `unauthorized`, `details.reason: "vault_locked"`, and nothing is written into the chat. The passwords Nocturne knows are hidden from the model by their value, and the stand-ins a chat has handed out are kept in the vault; behind the lock neither can be read |
 | `ai.cancel` | `{chat_id}` → stops the running turn (in-flight device reads finish or time out; nothing is left half done) |
 | `ai.approve` | `{chat_id, call_id, allow: bool}` — answers an `approval_needed` event (see settings) |
 | `ai.presets` | → quick actions `[{id, title, description, needs: [device|selection|alert|change|none], prompt}]` — "Explain this output", "Why is this interface down?", "Health check this device", "Summarise open alerts", "Draft a change…", "Write the handover note", "Create a device type from this output" |

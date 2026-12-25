@@ -44,6 +44,10 @@ tests/              common/ (harness, feature stubs, reach stand-ins, HTTP fixtu
   the vault) is what makes "no secret reaches the model" hold whatever order the tools run in.
   Bounded to 250 devices / 8 MB; a bigger estate is primed partially, and the patterns plus the
   vault values still apply.
+* **No turn starts while the vault is locked** (`turn::send`). Both passes above need it: the vault's
+  values to hide, and the chat's table to keep `<secret:1>` meaning what it meant. Refused before
+  the message is appended, so the same message can be sent again. A vault locked in the middle of a
+  turn does not end it; the table is written when the vault is open again (`ai.stand_ins`).
 * **Blanket scrubbing is limited to credential-shaped values** (8+ characters, two character
   classes). The patterns are generous and collect the odd word out of a banner; replacing *those*
   everywhere would shred the text the model has to read. Values Nocturne knows are secrets (vault,

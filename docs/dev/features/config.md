@@ -31,7 +31,10 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   `config.pin {version_id, reason}` / `config.unpin`).
 * When `backup_on_change_event` is on, a `logs.config_changed {device_id}`
   event (the log feature raises it from syslog like `%SYS-5-CONFIG_I`) queues
-  a backup of that device, debounced 60 s.
+  a backup of that device, debounced 60 s. A device whose login is in a locked
+  vault is remembered instead of failed, and backed up when the vault is
+  opened (in memory: a restart in between forgets it, as it does a debounce
+  that was running).
 
 ## Reading (contract)
 
