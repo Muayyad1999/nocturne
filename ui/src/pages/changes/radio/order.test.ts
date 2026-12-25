@@ -149,6 +149,16 @@ describe('a change that finds its work done', () => {
       expect(ids(change)).toContain('before');
     }
   });
+
+  it('is not called one while its plan still arms a revert', () => {
+    const change = prepare();
+    const { facts } = read({
+      ...change,
+      targets: [{ ...change.targets[0]!, plan: { ...change.targets[0]!.plan!, commands: [] } }],
+    });
+    expect(facts.plan?.guard?.arm).not.toEqual([]);
+    expect(facts.nothing).toBe(false);
+  });
 });
 
 describe('a test of the revert', () => {

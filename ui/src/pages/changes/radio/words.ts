@@ -17,6 +17,7 @@ import type {
   ChangeState,
   Channel,
   Intent,
+  Plan,
   RadioIntent,
   RadioPlan,
   RadioReachValue,
@@ -81,7 +82,7 @@ export interface RadioFacts {
   peer: PeerEnd;
   plan?: RadioPlan;
   verify?: RadioVerify;
-  /** It is planned, and there is nothing to send: the device already has what the change asks for. */
+  /** A move or a longer list that is planned and has nothing to send: the device already has what was asked for. */
   nothing: boolean;
 }
 
@@ -106,10 +107,13 @@ export function radioFacts(
     peer: peerOf(change, intent, plan, names),
     plan,
     verify: change.options.verify?.radio ?? undefined,
-    // Only these two can find their work done already. The others have no
-    // configuration line by nature: what they send is elsewhere in the plan.
-    nothing: (step === 'prepare' || step === 'retune') && plan !== undefined && target.plan?.commands.length === 0,
+    nothing: (step === 'prepare' || step === 'retune') && target.plan != null && sendsNothing(target.plan),
   };
+}
+
+/** No line anywhere in a plan: one that only arms its dead-man sends something all the same. */
+function sendsNothing({ commands, radio }: Plan): boolean {
+  return radio != null && commands.length + radio.operate.length + (radio.guard?.arm.length ?? 0) === 0;
 }
 
 function peerOf(
