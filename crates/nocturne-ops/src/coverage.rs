@@ -423,8 +423,14 @@ mod tests {
             "Shut Gi0/3",
             json!({"state": "rolled_back", "before_version_id": 10, "after_version_id": 12}),
         );
-        let made_by = verdict(&version(12, 10, 1_600_000), &undone);
-        assert_eq!(made_by.made_by().map(|made_by| made_by.undone), Some(true));
+        assert_eq!(
+            verdict(&version(12, 10, 1_600_000), &undone),
+            Verdict::Change(MadeBy {
+                id: "id of Shut Gi0/3".into(),
+                title: "Shut Gi0/3".into(),
+                undone: true,
+            })
+        );
     }
 
     #[test]
