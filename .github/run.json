@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test -p nocturne-tools --lib subnet"], "tests": ["-p nocturne-config --test backups"], "keep": []}
