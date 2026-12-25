@@ -1,13 +1,15 @@
-//! TEMPORARY, to be taken out again: what a Windows machine says about echoes. It asserts nothing.
+//! TEMPORARY, to be taken out again: what a Windows machine says about echoes behind a real
+//! router (a small Linux in WSL2). It asserts nothing.
 #![cfg(windows)]
 
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::net::IpAddr;
-use std::process::Command;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use nocturne_netprobe::ping::{Method, Pinger};
+use socket2::{Domain, Protocol, Socket, Type};
 use winping::{AsyncPinger, Buffer, IpPair};
 
 /// Past the test runner, which keeps the output of a test that passes to itself.
@@ -18,34 +20,65 @@ fn say(text: impl AsRef<str>) {
     }
 }
 
-fn run(program: &str, args: &[&str]) {
-    let started = Instant::now();
-    match Command::new(program).args(args).output() {
-        Ok(output) => say(format!(
-            "$ {program} {} -> exit {:?} in {:?}\n{}{}",
-            args.join(" "),
+/// At most two minutes: a `wsl` that waits for a key must not hold the machine for hours.
+async fn output_of(program: &str, args: &[&str]) -> String {
+    let command = tokio::process::Command::new(program)
+        .args(args)
+        .env("WSL_UTF8", "1")
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(Duration::from_secs(120), command).await {
+        Err(_) => "KILLED after two minutes".to_owned(),
+        Ok(Ok(output)) => format!(
+            "exit {:?}\n{}{}",
             output.status.code(),
-            started.elapsed(),
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
-        )),
-        Err(error) => say(format!("$ {program} {args:?}: {error}")),
+        ),
+        Ok(Err(error)) => format!("did not start: {error}"),
     }
 }
 
-fn shell(script: &str) {
-    run(
-        "powershell",
-        &["-NoProfile", "-NonInteractive", "-Command", script],
-    );
+async fn run(program: &str, args: &[&str]) {
+    let started = Instant::now();
+    let output = output_of(program, args).await;
+    say(format!(
+        "$ {program} {} [{:?}] {output}",
+        args.join(" "),
+        started.elapsed()
+    ));
 }
 
-/// The first text of what a buffer shows of itself.
+async fn shell(script: &str) -> String {
+    output_of(
+        "powershell",
+        &["-NoProfile", "-NonInteractive", "-Command", script],
+    )
+    .await
+}
+
+/// ping.exe, without its statistics.
+async fn ping_exe(args: &[&str]) {
+    let output = output_of("ping", args).await;
+    let lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(3)
+        .collect();
+    say(format!(
+        "   ping {} -> {}",
+        args.join(" "),
+        lines.join(" | ")
+    ));
+}
+
 struct Head(String);
 impl std::fmt::Write for Head {
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
         self.0.push_str(text);
-        if self.0.len() > 330 {
+        if self.0.len() > 260 {
             Err(std::fmt::Error)
         } else {
             Ok(())
@@ -57,10 +90,11 @@ fn head(mut buffer: Buffer) -> String {
     let mut head = Head(String::new());
     let _ = write!(head, "{buffer:?}");
     head.0
-        .replace("Buffer { request_data: [], ", "")
+        .replace("Buffer { request_data: [], reply_data: ", "")
         .replace("Chunk", "")
 }
 
+#[derive(Clone)]
 struct Ask {
     target: IpAddr,
     source: Option<IpAddr>,
@@ -76,7 +110,7 @@ fn ask(target: &str) -> Ask {
         size: 32,
         ttl: 128,
         df: false,
-        timeout: 1000,
+        timeout: 2500,
     }
 }
 
@@ -88,367 +122,479 @@ async fn helper(ask: Ask) {
     let data: Vec<u8> = (0..ask.size).map(|index| index as u8).collect();
     let started = Instant::now();
     let future = match (ask.source, ask.target) {
-        (None, target) => pinger.send(target, Buffer::with_data(data.clone())),
         (Some(IpAddr::V4(src)), IpAddr::V4(dst)) => {
-            pinger.send_from(IpPair::V4 { src, dst }, Buffer::with_data(data.clone()))
+            pinger.send_from(IpPair::V4 { src, dst }, Buffer::with_data(data))
         }
         (Some(IpAddr::V6(src)), IpAddr::V6(dst)) => {
-            pinger.send_from(IpPair::V6 { src, dst }, Buffer::with_data(data.clone()))
+            pinger.send_from(IpPair::V6 { src, dst }, Buffer::with_data(data))
         }
-        _ => return,
+        (_, target) => pinger.send(target, Buffer::with_data(data)),
     };
-    let sent = started.elapsed();
-    let outcome = tokio::time::timeout(Duration::from_secs(20), future).await;
+    let outcome = future.await;
     let took = started.elapsed();
-    match outcome {
-        Err(_) => say(format!(
-            "helper {} size {} ttl {}: NOTHING IN 20 s",
-            ask.target, ask.size, ask.ttl
-        )),
-        Ok(outcome) => say(format!(
-            "helper {} from {:?} size {} ttl {} df {} timeout {} -> {:?} by {:?}, data {} same {}, call {sent:?}, took {took:?}, {}",
-            ask.target,
-            ask.source,
-            ask.size,
-            ask.ttl,
-            ask.df,
-            ask.timeout,
-            outcome.result,
-            outcome.buffer.responding_ip(),
-            outcome.buffer.reply_data().len(),
-            outcome.buffer.reply_data() == data.as_slice(),
-            head(outcome.buffer)
-        )),
-    }
+    say(format!(
+        "   helper {} size {} ttl {} df {} -> {:?} by {:?} in {took:?}, {}",
+        ask.target,
+        ask.size,
+        ask.ttl,
+        ask.df,
+        outcome.result,
+        outcome.buffer.responding_ip(),
+        head(outcome.buffer)
+    ));
 }
 
-async fn ours(method: Method, target: &str, timeout: u64, size: usize) {
+/// What a raw ICMP socket of ours is shown after one echo request, for two seconds.
+fn raw(target: &str, ttl: u32, size: usize) {
+    let target: IpAddr = target.parse().unwrap();
+    let v6 = target.is_ipv6();
+    let started = Instant::now();
+    let attempt = || -> std::io::Result<Vec<String>> {
+        let socket = if v6 {
+            Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6))?
+        } else {
+            Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4))?
+        };
+        if v6 {
+            socket.set_unicast_hops_v6(ttl)?;
+        } else {
+            socket.set_ttl_v4(ttl)?;
+        }
+        socket.set_read_timeout(Some(Duration::from_millis(300)))?;
+        let mut request = vec![if v6 { 128 } else { 8 }, 0, 0, 0, 0x4e, 0x6f, 0, 7];
+        request.extend((0..size).map(|index| index as u8));
+        if !v6 {
+            let mut sum = 0u32;
+            for pair in request.chunks(2) {
+                sum += u32::from(pair[0]) << 8 | u32::from(*pair.get(1).unwrap_or(&0));
+            }
+            while sum >> 16 != 0 {
+                sum = (sum & 0xffff) + (sum >> 16);
+            }
+            request[2..4].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+        }
+        let socket: UdpSocket = socket.into();
+        socket.send_to(&request, SocketAddr::new(target, 0))?;
+        let mut seen = Vec::new();
+        let mut buffer = vec![0u8; 70_000];
+        while started.elapsed() < Duration::from_millis(2500) {
+            match socket.recv_from(&mut buffer) {
+                Ok((len, from)) => {
+                    let icmp = if v6 { &buffer[..len] } else { &buffer[20..len] };
+                    // Neighbour discovery and the like are not what this is about.
+                    if !(v6 && (130..=143).contains(&icmp[0])) {
+                        seen.push(format!(
+                            "type {} code {} rest {:?} from {} after {:?}",
+                            icmp[0],
+                            icmp[1],
+                            &icmp[4..8],
+                            from.ip(),
+                            started.elapsed()
+                        ));
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(error) => seen.push(format!("receive failed: {error:?}")),
+            }
+            if !seen.is_empty() && started.elapsed() > Duration::from_millis(600) {
+                break;
+            }
+        }
+        Ok(seen)
+    };
+    say(format!(
+        "   raw socket {target} ttl {ttl} size {size} -> {:?}",
+        attempt()
+    ));
+}
+
+async fn ours(method: Method, target: &str) {
     let pinger = Pinger::with_method(method);
     let started = Instant::now();
     let outcome = pinger
-        .ping_once(
-            target.parse().unwrap(),
-            Duration::from_millis(timeout),
-            size,
-        )
+        .ping_once(target.parse().unwrap(), Duration::from_millis(2500), 32)
         .await;
     say(format!(
-        "{method:?} {target} size {size} timeout {timeout} -> {outcome:?} in {:?}",
+        "   {method:?} {target} -> {outcome:?} in {:?}",
         started.elapsed()
     ));
 }
 
-fn count(label: &str) {
-    let script = format!(
-        "$p = Get-Process -Id {}; \"{label}: handles $($p.HandleCount) threads $($p.Threads.Count) private $([math]::Round($p.PrivateMemorySize64/1MB,1)) MB cpu $($p.TotalProcessorTime.TotalMilliseconds) ms\"",
-        std::process::id()
-    );
-    shell(&script);
+async fn all(target: &str, ttl: u8, size: usize) {
+    say(format!("-- {target} ttl {ttl} size {size}"));
+    helper(Ask {
+        ttl,
+        size,
+        ..ask(target)
+    })
+    .await;
+    raw(target, u32::from(ttl), size);
+    if ttl == 128 && size == 32 {
+        ours(Method::IcmpRaw, target).await;
+        ours(Method::SystemCommand, target).await;
+    }
+    ping_exe(&[
+        "-n",
+        "1",
+        "-w",
+        "2500",
+        "-i",
+        &ttl.to_string(),
+        "-l",
+        &size.to_string(),
+        target,
+    ])
+    .await;
 }
 
-fn own_addresses() -> Vec<if_addrs::Interface> {
-    if_addrs::get_if_addrs().unwrap_or_default()
-}
+const ROUTER: &str = r#"
+exec 2>&1
+apk add --no-cache iproute2 iptables tcpdump > /tmp/apk.log || tail -3 /tmp/apk.log
+sysctl -qw net.ipv4.ip_forward=1 net.ipv4.icmp_ratelimit=0 net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.eth0.send_redirects=0 net.ipv6.conf.all.forwarding=1 net.ipv6.icmp.ratelimit=0
+sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.eth0.rp_filter=0
+ip link add d0 type dummy; ip link set d0 up
+ip link add d1 type dummy; ip link set d1 mtu 1000 up
+ip link add d2 type dummy; ip link set d2 mtu 1300 up
+ip addr add 10.77.0.1/24 dev d0
+ip route add 10.77.5.0/24 dev d0
+ip route add 10.77.6.0/24 dev d1
+ip route add 10.77.7.0/24 dev d0
+ip route add prohibit 10.77.1.0/24
+ip route add unreachable 10.77.2.0/24
+n=0
+for kind in icmp-net-unreachable icmp-host-unreachable icmp-proto-unreachable icmp-port-unreachable icmp-net-prohibited icmp-host-prohibited icmp-admin-prohibited; do
+  n=$((n+1)); iptables -A FORWARD -d 10.77.7.$n -j REJECT --reject-with $kind || echo "no $kind"
+done
+ip -6 addr add fd77::1/64 dev eth0 nodad
+ip -6 addr add fd77:0:0:1::1/64 dev d0 nodad
+ip -6 route add fd77:0:0:5::/64 dev d0
+ip -6 route add fd77:0:0:6::/64 dev d2
+ip -6 route add fd77:0:0:7::/64 dev d0
+ip -6 route add prohibit fd77:0:0:11::/64
+ip -6 route add unreachable fd77:0:0:12::/64
+n=0
+for kind in icmp6-no-route icmp6-adm-prohibited icmp6-addr-unreachable icmp6-port-unreachable icmp6-policy-fail icmp6-reject-route; do
+  n=$((n+1)); ip6tables -A FORWARD -d fd77:0:0:7::$n -j REJECT --reject-with $kind || echo "no $kind"
+done
+uname -r; ip -br addr; ip route; ip -6 route | grep fd77
+"#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn look() {
-    say("==== the machine");
-    run("cmd", &["/c", "ver"]);
-    shell(
-        "'administrator: ' + ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); (Get-CimInstance Win32_ComputerSystem | Select-Object NumberOfLogicalProcessors,HypervisorPresent | Out-String)",
-    );
-    run("netsh", &["advfirewall", "show", "allprofiles", "state"]);
-    run("netsh", &["interface", "ipv4", "show", "global"]);
-    run("netsh", &["interface", "ipv4", "show", "subinterfaces"]);
-    run("ipconfig", &["/all"]);
-    run("route", &["print"]);
-    run("docker", &["network", "ls"]);
-    run("docker", &["images"]);
-    run("wsl", &["--status"]);
-    say(format!(
-        "own addresses: {:?}",
-        own_addresses()
-            .iter()
-            .map(|i| (i.name.clone(), i.ip()))
-            .collect::<Vec<_>>()
-    ));
-    let udp4 = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-    say(format!("ttl of a fresh UDP socket: {:?}", udp4.ttl()));
-    let raw4 = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::DGRAM, None).unwrap();
-    say(format!(
-        "hop limit of a fresh IPv6 UDP socket: {:?}",
-        raw4.unicast_hops_v6()
-    ));
-    say(format!("Pinger::new() takes {:?}", Pinger::new().method()));
-    say(format!(
-        "blocking pinger: {:?}",
-        winping::Pinger::new().map(|_| "both handles")
-    ));
-
-    say("==== the helper, loopback");
-    for target in ["127.0.0.1", "::1"] {
-        for size in [
-            0, 1, 32, 56, 1472, 8000, 65500, 65501, 65507, 65515, 65535, 70000,
-        ] {
-            helper(Ask {
-                size,
-                ..ask(target)
-            })
-            .await;
-        }
-        for ttl in [0, 1, 2, 77, 255] {
-            helper(Ask { ttl, ..ask(target) }).await;
-        }
-    }
-    helper(ask("127.0.0.2")).await;
-    helper(ask("127.1.2.3")).await;
-    helper(Ask {
-        df: true,
-        size: 60000,
-        ..ask("127.0.0.1")
-    })
-    .await;
-
-    say("==== the helper, elsewhere");
-    let mut own4 = None;
-    for interface in own_addresses() {
-        if interface.is_loopback() {
-            continue;
-        }
-        helper(ask(&interface.ip().to_string())).await;
-        helper(Ask {
-            ttl: 1,
-            ..ask(&interface.ip().to_string())
-        })
-        .await;
-        if let IpAddr::V4(v4) = interface.ip() {
-            own4 = own4.or(Some(v4));
-            let [a, b, c, d] = v4.octets();
-            for last in [d.wrapping_add(66), d.wrapping_add(67)] {
-                let unused = format!("{a}.{b}.{c}.{last}");
-                say(format!("-- an address beside {v4} on {}", interface.name));
-                helper(Ask {
-                    timeout: 6000,
-                    ..ask(&unused)
-                })
-                .await;
-                ours(Method::IcmpRaw, &unused, 6000, 32).await;
-                run("ping", &["-n", "1", "-w", "6000", &unused]);
-            }
-        }
-    }
-    for ttl in [1, 2, 3, 4, 5, 6, 8, 128] {
-        helper(Ask {
-            ttl,
-            ..ask("8.8.8.8")
-        })
-        .await;
-    }
-    for target in [
-        "192.0.2.1",
-        "198.51.100.1",
-        "203.0.113.1",
-        "240.0.0.1",
+    say("==== small questions");
+    for address in [
         "0.0.0.0",
         "255.255.255.255",
+        "240.0.0.1",
+        "192.0.2.1",
+        "127.0.0.1",
         "224.0.0.1",
-        "10.255.255.1",
-        "168.63.129.16",
-        "169.254.169.254",
-        "169.254.77.77",
+        "::",
+        "::1",
         "2001:db8::1",
-        "2606:4700:4700::1111",
         "fe80::1",
         "ff02::1",
-        "::",
-        "fd00::77",
     ] {
-        helper(Ask {
-            timeout: 4000,
-            ..ask(target)
-        })
-        .await;
-        ours(Method::IcmpRaw, target, 4000, 32).await;
-    }
-    for (df, size) in [(true, 1472), (true, 1473), (true, 2000), (false, 2000)] {
-        helper(Ask {
-            df,
-            size,
-            ..ask("192.0.2.1")
-        })
-        .await;
-        helper(Ask {
-            df,
-            size,
-            ..ask("8.8.8.8")
-        })
-        .await;
-    }
-    helper(Ask {
-        df: true,
-        size: 3000,
-        ..ask("2001:db8::1")
-    })
-    .await;
-
-    say("==== the helper, a chosen source");
-    let mut pairs = vec![
-        ("127.0.0.1", "127.0.0.1"),
-        ("127.0.0.1", "192.0.2.1"),
-        ("192.0.2.77", "127.0.0.1"),
-        ("192.0.2.77", "192.0.2.1"),
-        ("::1", "::1"),
-        ("2001:db8::77", "::1"),
-        ("::1", "2001:db8::1"),
-        ("0.0.0.0", "127.0.0.1"),
-        ("127.0.0.9", "127.0.0.1"),
-    ];
-    let own4 = own4
-        .map(|own| own.to_string())
-        .unwrap_or_else(|| "127.0.0.1".into());
-    pairs.push((&own4, "192.0.2.1"));
-    pairs.push((&own4, "127.0.0.1"));
-    pairs.push((&own4, &own4));
-    for (source, target) in &pairs {
-        helper(Ask {
-            source: Some(source.parse().unwrap()),
-            ..ask(target)
-        })
-        .await;
-        run("ping", &["-n", "1", "-w", "1000", "-S", source, target]);
-    }
-
-    say("==== how exact is the waiting time of the helper");
-    for timeout in [1, 5, 10, 15, 20, 30, 50, 100, 200, 300, 500, 1000, 1500] {
-        let mut pinger = AsyncPinger::new();
-        pinger.set_timeout(timeout);
+        let target: IpAddr = address.parse().unwrap();
         let started = Instant::now();
-        let outcome = pinger
-            .send("192.0.2.1".parse().unwrap(), Buffer::new())
-            .await;
+        let outcome = UdpSocket::bind(if target.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        })
+        .and_then(|socket| socket.connect(SocketAddr::new(target, 9)));
         say(format!(
-            "asked for {timeout} ms: {:?} after {:?}",
-            outcome.result,
+            "UDP connect {address}: {outcome:?} in {:?}",
             started.elapsed()
         ));
     }
-
-    say("==== the program");
-    for args in [
-        vec!["-n", "1", "127.0.0.1"],
-        vec!["-n", "1", "::1"],
-        vec!["-n", "1", "-l", "65500", "127.0.0.1"],
-        vec!["-n", "1", "-l", "65501", "127.0.0.1"],
-        vec!["-n", "1", "-i", "1", "127.0.0.1"],
-        vec!["-n", "1", "-i", "0", "127.0.0.1"],
-        vec!["-n", "1", "-i", "1", "-w", "1000", "8.8.8.8"],
-        vec!["-n", "1", "-w", "1000", "192.0.2.1"],
-        vec!["-n", "1", "-w", "1000", "-6", "2001:db8::1"],
-        vec!["-n", "1", "-w", "1000", "240.0.0.1"],
-        vec!["-n", "1", "-w", "1000", "0.0.0.0"],
-        vec!["-n", "1", "-w", "1000", "255.255.255.255"],
-        vec!["-n", "1", "-w", "1000", "-f", "-l", "2000", "192.0.2.1"],
-        vec!["-n", "1", "-w", "1000", "fe80::1"],
-        vec!["-n", "1", "-w", "1", "192.0.2.1"],
-        vec!["-n", "1", "-w", "0", "192.0.2.1"],
-        vec!["-n", "1", "-w", "1000", "-4", "::1"],
-    ] {
-        run("ping", &args);
-    }
-    run("ping", &["/?"]);
-
-    say("==== raw sockets");
-    for target in ["127.0.0.1", "::1"] {
-        for size in [0, 56, 1472, 8000, 65500, 65507] {
-            ours(Method::IcmpRaw, target, 2000, size).await;
-        }
-    }
-
-    say("==== many at once");
-    count("before");
-    for many in [1usize, 100, 500, 1000, 2000, 5000] {
-        let pinger = AsyncPinger::new();
-        let started = Instant::now();
-        let mut slowest = Duration::ZERO;
-        let mut set = tokio::task::JoinSet::new();
-        for index in 0..many {
-            let before = Instant::now();
-            let future = pinger.send(
-                "127.0.0.1".parse().unwrap(),
-                Buffer::with_data(vec![7; 56 + index % 7]),
-            );
-            slowest = slowest.max(before.elapsed());
-            set.spawn(async move { (started.elapsed(), future.await, started.elapsed()) });
-        }
-        let handed = started.elapsed();
-        let (mut fine, mut whole) = (0, 0);
-        let mut bad = Vec::new();
-        while let Some(done) = set.join_next().await {
-            let (_, outcome, _) = done.unwrap();
-            match outcome.result {
-                Ok(ms) => {
-                    fine += 1;
-                    whole = whole.max(ms)
-                }
-                Err(error) => bad.push(format!("{error:?}")),
+    let started = Instant::now();
+    let interfaces = if_addrs::get_if_addrs().unwrap();
+    say(format!("get_if_addrs in {:?}", started.elapsed()));
+    for interface in &interfaces {
+        if let if_addrs::IfAddr::V4(v4) = &interface.addr {
+            say(format!(
+                "{} {} broadcast {:?}",
+                interface.name, v4.ip, v4.broadcast
+            ));
+            if let (Some(broadcast), false) = (v4.broadcast, v4.ip.is_loopback()) {
+                let outcome = UdpSocket::bind("0.0.0.0:0")
+                    .and_then(|socket| socket.connect(SocketAddr::new(broadcast.into(), 9)));
+                say(format!("UDP connect {broadcast}: {outcome:?}"));
+                helper(ask(&broadcast.to_string())).await;
+                raw(&broadcast.to_string(), 128, 32);
+                ping_exe(&["-n", "1", "-w", "1500", &broadcast.to_string()]).await;
             }
         }
-        bad.sort();
-        bad.dedup();
-        say(format!(
-            "{many} at once: {fine} answered in {:?}; all handed over in {handed:?}, slowest hand-over {slowest:?}, most ms by the system {whole}, errors {bad:?}",
-            started.elapsed()
-        ));
     }
-    count("after 8,600 echoes");
-
-    say("==== cancelled in the middle");
-    {
-        let mut pinger = AsyncPinger::new();
-        pinger.set_timeout(5000);
-        let started = Instant::now();
-        let mut set = tokio::task::JoinSet::new();
-        for _ in 0..500 {
-            let future = pinger.send("192.0.2.1".parse().unwrap(), Buffer::with_data(vec![7; 56]));
-            set.spawn(future);
+    let own: Ipv4Addr = interfaces
+        .iter()
+        .find_map(|interface| match interface.ip() {
+            IpAddr::V4(v4) if !v4.is_loopback() => Some(v4),
+            _ => None,
+        })
+        .unwrap();
+    for (source, target) in [
+        ("192.0.2.77".to_owned(), "127.0.0.1"),
+        ("127.0.0.9".to_owned(), "127.0.0.1"),
+        (own.to_string(), "127.0.0.1"),
+        ("127.0.0.1".to_owned(), "192.0.2.1"),
+        (own.to_string(), "192.0.2.1"),
+    ] {
+        let outcome = || -> std::io::Result<()> {
+            let source: Ipv4Addr = source.parse().unwrap();
+            let target: Ipv4Addr = target.parse().unwrap();
+            let udp = UdpSocket::bind(SocketAddr::from((source, 0)));
+            say(format!(
+                "source {source}: UDP bind {:?}",
+                udp.as_ref().map(|_| ())
+            ));
+            if let Ok(udp) = udp {
+                say(format!(
+                    "   UDP connect to {target}: {:?}",
+                    udp.connect(SocketAddr::from((target, 9)))
+                ));
+            }
+            let socket = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4))?;
+            say(format!(
+                "   raw bind {:?}",
+                socket.bind(&SocketAddr::from((source, 0)).into())
+            ));
+            let socket: UdpSocket = socket.into();
+            say(format!(
+                "   raw send {:?}",
+                socket.send_to(
+                    &[8, 0, 0xf7, 0xff, 0, 0, 0, 0],
+                    SocketAddr::from((target, 0))
+                )
+            ));
+            Ok(())
+        };
+        if let Err(error) = outcome() {
+            say(format!("   {error:?}"));
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        count("500 waiting");
-        let dropping = Instant::now();
-        set.shutdown().await;
-        say(format!(
-            "dropped in {:?}, {:?} after the start",
-            dropping.elapsed(),
-            started.elapsed()
-        ));
-        count("just dropped");
-        tokio::time::sleep(Duration::from_secs(6)).await;
-        count("six seconds later");
     }
-
-    say("==== the program, many");
     let started = Instant::now();
-    let pinger = Pinger::with_method(Method::SystemCommand);
-    let mut set = tokio::task::JoinSet::new();
-    for _ in 0..500 {
-        let pinger = pinger.clone();
-        set.spawn(async move {
-            pinger
-                .ping_once("127.0.0.1".parse().unwrap(), Duration::from_secs(4), 56)
-                .await
-                .is_ok()
-        });
-    }
-    let mut fine = 0;
-    while let Some(done) = set.join_next().await {
-        fine += usize::from(done.unwrap());
-    }
+    let probe = winping::Pinger::new().map(|_| ());
     say(format!(
-        "500 by the program: {fine} answered in {:?}",
+        "opening and closing both handles: {probe:?} in {:?}",
         started.elapsed()
     ));
-    shell(
-        "$t = 0; 1..20 | ForEach-Object { $p = Start-Process ping -ArgumentList '-n','1','127.0.0.1' -PassThru -WindowStyle Hidden; $null = $p.Handle; $p.WaitForExit(); $t += $p.TotalProcessorTime.TotalMilliseconds }; \"processor time of one ping.exe: $($t/20) ms\"",
+    {
+        let mut pinger = AsyncPinger::new();
+        pinger.set_timeout(1500);
+        let started = Instant::now();
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..200 {
+            let future = pinger.send("192.0.2.1".parse().unwrap(), Buffer::with_data(vec![7; 56]));
+            set.spawn(tokio::time::timeout(Duration::from_secs(1), future));
+        }
+        let mut late = 0;
+        while let Some(done) = set.join_next().await {
+            late += usize::from(done.unwrap().is_err());
+        }
+        say(format!(
+            "200 to an address nobody has, one second each: {late} silent, all done in {:?}",
+            started.elapsed()
+        ));
+    }
+
+    say("==== without an administrator's rights");
+    let file = std::env::temp_dir().join("nocturne-echo-child.txt");
+    let _ = std::fs::remove_file(&file);
+    let exe = std::env::current_exe().unwrap();
+    let line = format!("\"{}\" --exact child --ignored --nocapture", exe.display());
+    run("runas", &["/trustlevel:0x20000", &line]).await;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if std::fs::read_to_string(&file).is_ok_and(|text| text.contains("the end")) {
+            break;
+        }
+    }
+    say(format!(
+        "the child wrote: {:?}",
+        std::fs::read_to_string(&file)
+    ));
+
+    say("==== a router in WSL");
+    let dir = std::env::temp_dir().join("nocturne-router");
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.join("root.tar.gz");
+    let script = dir.join("router.sh");
+    std::fs::write(&script, ROUTER).unwrap();
+    run("wsl", &["--version"]).await;
+    run(
+        "curl",
+        &[
+            "-sSL",
+            "-o",
+            &root.display().to_string(),
+            "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.2-x86_64.tar.gz",
+        ],
+    ).await;
+    say(shell(&format!(
+        "(Get-FileHash '{}' -Algorithm SHA256).Hash.ToLower()",
+        root.display()
+    ))
+    .await);
+    run(
+        "wsl",
+        &[
+            "--import",
+            "router",
+            &dir.join("disk").display().to_string(),
+            &root.display().to_string(),
+            "--version",
+            "2",
+        ],
+    )
+    .await;
+    run("wsl", &["-l", "-v"]).await;
+    let mut alive = Command::new("wsl")
+        .args(["-d", "router", "-u", "root", "--", "sleep", "900"])
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let inside = format!(
+        "/mnt/c{}",
+        script
+            .display()
+            .to_string()
+            .replace('\\', "/")
+            .trim_start_matches("C:")
+            .trim_start_matches("c:")
     );
+    run("wsl", &["-d", "router", "-u", "root", "--", "sh", &inside]).await;
+    let address = output_of(
+        "wsl",
+        &[
+            "-d",
+            "router",
+            "-u",
+            "root",
+            "--",
+            "sh",
+            "-c",
+            "ip -4 -o addr show eth0 | awk '{print $4}'",
+        ],
+    )
+    .await;
+    say(format!("router's address: {address}"));
+    let router = address
+        .lines()
+        .nth(1)
+        .and_then(|line| line.split('/').next())
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if router.parse::<Ipv4Addr>().is_ok() {
+        run(
+            "route",
+            &["add", "10.77.0.0", "mask", "255.255.0.0", &router],
+        )
+        .await;
+        say(shell(
+            "Get-NetRoute -DestinationPrefix 10.77.0.0/16 | Format-List InterfaceAlias,NextHop; Get-NetFirewallProfile | Format-Table Name,Enabled",
+        ).await);
+        say(shell(
+            "$alias = (Get-NetRoute -DestinationPrefix 10.77.0.0/16).InterfaceAlias; New-NetIPAddress -InterfaceAlias $alias -IPAddress fd77::2 -PrefixLength 64 -SkipAsSource $false | Out-String; New-NetRoute -InterfaceAlias $alias -DestinationPrefix fd77::/48 -NextHop fd77::1 | Out-String; Start-Sleep 3; netsh interface ipv6 show addresses $alias",
+        ).await);
+        let mut dump = Command::new("wsl")
+            .args([
+                "-d",
+                "router",
+                "-u",
+                "root",
+                "--",
+                "timeout",
+                "240",
+                "tcpdump",
+                "-l",
+                "-n",
+                "-v",
+                "-i",
+                "eth0",
+                "icmp or icmp6",
+            ])
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(dir.join("dump.txt")).unwrap())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        all("10.77.0.1", 128, 32).await;
+        all("10.77.5.9", 1, 32).await;
+        all("10.77.5.9", 128, 32).await;
+        all("10.77.1.9", 128, 32).await;
+        all("10.77.2.9", 128, 32).await;
+        for last in 1..=7 {
+            all(&format!("10.77.7.{last}"), 128, 32).await;
+        }
+        all("10.77.6.9", 128, 1400).await;
+        helper(Ask {
+            df: true,
+            size: 1400,
+            ..ask("10.77.6.9")
+        })
+        .await;
+        ping_exe(&["-n", "1", "-w", "2500", "-f", "-l", "1400", "10.77.6.9"]).await;
+        helper(Ask {
+            df: true,
+            size: 1400,
+            ..ask("10.77.6.9")
+        })
+        .await;
+        all("fd77::1", 128, 32).await;
+        all("fd77:0:0:1::1", 128, 32).await;
+        all("fd77:0:0:5::9", 1, 32).await;
+        all("fd77:0:0:11::9", 128, 32).await;
+        all("fd77:0:0:12::9", 128, 32).await;
+        for last in 1..=6 {
+            all(&format!("fd77:0:0:7::{last}"), 128, 32).await;
+        }
+        all("fd77:0:0:6::9", 128, 1400).await;
+        all("fd77:0:0:6::9", 128, 1400).await;
+        let _ = dump.kill();
+        say("==== what the router saw");
+        let text = std::fs::read_to_string(dir.join("dump.txt")).unwrap_or_default();
+        for line in text.lines().take(160) {
+            say(line);
+        }
+    }
+    let _ = alive.kill();
+    run("wsl", &["--unregister", "router"]).await;
     say("==== done");
+}
+
+/// Started by `look` without an administrator's rights; writes down what it finds.
+#[tokio::test]
+#[ignore = "started by look"]
+async fn child() {
+    let file = std::env::temp_dir().join("nocturne-echo-child.txt");
+    let pinger = Pinger::new();
+    let mut text = format!("Pinger::new() takes {:?}\n", pinger.method());
+    let raw = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4)).map(|_| ());
+    let _ = writeln!(text, "raw socket: {raw:?}");
+    let helper = AsyncPinger::new();
+    for target in ["127.0.0.1", "::1", "192.0.2.1"] {
+        let outcome = helper
+            .send(target.parse().unwrap(), Buffer::with_data(vec![1; 32]))
+            .await;
+        let _ = writeln!(
+            text,
+            "helper {target}: {:?} by {:?}",
+            outcome.result,
+            outcome.buffer.responding_ip()
+        );
+        let outcome = pinger
+            .ping_once(target.parse().unwrap(), Duration::from_secs(1), 32)
+            .await;
+        let _ = writeln!(text, "{:?} {target}: {outcome:?}", pinger.method());
+    }
+    let _ = writeln!(text, "the end");
+    let _ = std::fs::write(file, text);
 }
