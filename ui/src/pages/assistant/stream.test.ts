@@ -187,6 +187,17 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.partial).toBe(false);
   });
 
+  it('a turn that begins right after a read that found none running is whole', () => {
+    // The engine says `done`, and only then stores that number with the chat.
+    // A read in between has the number and a chat that is behind it.
+    const stream = new ChatStream();
+    stream.attach(view([stored('turn0', 'assistant', 'Yes.')], 6, undefined, { storedAt: 0 }));
+    stream.receive(event(7, { type: 'text', delta: 'And the other one ' }));
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'And the other one ' }]);
+    expect(stream.snapshot().live?.partial).toBe(false);
+    expect(stream.snapshot().gap).toBe(false);
+  });
+
   it('shows the message it sent until the backend reads it back', () => {
     const stream = new ChatStream();
     stream.attach(view([], 0));

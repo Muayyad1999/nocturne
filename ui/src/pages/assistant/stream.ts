@@ -351,7 +351,7 @@ export class ChatStream {
     // A question is shown though nothing else of its turn was heard here.
     this.waiting = running ? { turn_id: running, seq: view.seq, questions: view.approvals } : null;
     if (running && !this.turn && !this.isOver(running)) {
-      this.turn = { id: running, heard: [], after: later(this.after, this.last) };
+      this.turn = { id: running, heard: [], after: this.after };
     }
 
     this.covered = view.seq;
