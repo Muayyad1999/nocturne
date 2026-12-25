@@ -171,20 +171,19 @@ async fn set_password(app: &App, params: Value) -> AppResult<VaultStatus> {
         move |app, before| {
             // What happened, for whoever reads the trail by machine: the
             // sentence says "set" for a first password and a new one alike.
-            let change = match (before, sets) {
-                (VaultState::Open, true) => "set",
-                (VaultState::Open, false) => "unchanged",
-                (_, true) => "changed",
-                (_, false) => "removed",
+            let (change, sentence) = match (before, sets) {
+                (VaultState::Open, true) => ("set", "Set the master password"),
+                (VaultState::Open, false) => (
+                    "unchanged",
+                    "Asked to remove the master password, and there was none",
+                ),
+                (_, true) => ("changed", "Set the master password"),
+                (_, false) => ("removed", "Removed the master password"),
             };
             app.audit(
                 "vault.set_password",
                 None,
-                if sets {
-                    "Set the master password"
-                } else {
-                    "Removed the master password"
-                },
+                sentence,
                 json!({ "change": change }),
             );
         },
@@ -734,7 +733,10 @@ mod tests {
                 ("set", "Set the master password"),
                 ("changed", "Set the master password"),
                 ("removed", "Removed the master password"),
-                ("unchanged", "Removed the master password"),
+                (
+                    "unchanged",
+                    "Asked to remove the master password, and there was none"
+                ),
             ]
         );
     }

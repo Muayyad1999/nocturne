@@ -90,7 +90,8 @@ something that is not so, it was corrected:
   there is exactly one; with none or several it is filed under no device and
   the evidence lists the candidates. The core publishes the event on every
   connection attempt, so the same key from the same host is one hit per
-  24 hours (remembered in memory: a restart can repeat it once).
+  24 hours (remembered in memory: a restart can repeat it once). The audit
+  trail has one entry for each key that was refused, not one an attempt.
 * `credential.save` used to be written for a new credential and for a
   replaced one alike, with no detail, so the detection fired on both and
   every first device anybody added came with an alert. The entry now carries
@@ -279,13 +280,15 @@ Without `id`, refetch the list.
   setting `notify_for_lab` is switched on. `monitor.ifindex {device_id}` →
   `{at?, interfaces: [{index, name}]}`, the index map of the last SNMP poll,
   kept across restarts.
-* The core (`nocturne-app/src/system.rs`): a wrong vault password is
+* The core (`nocturne-app/src/vault/rpc.rs`): a wrong vault password is
   audited as `vault.wrong_password {method: "vault.unlock" |
-  "vault.set_password"}`, never with the password that was tried. A locked
-  vault refuses `vault.set_password` before looking at the current password,
-  so `vault.unlock` is the one place a locked vault tests a guess — and that
-  place is audited. `vault.set_password` carries `{change: set | changed |
-  removed | unchanged}`.
+  "vault.set_password"}`, never with the password that was tried. Both
+  methods test a guess on a locked vault, both take their turn behind the
+  same slowing-down, and both record a wrong one, so neither is a quiet way
+  around the other. `vault.set_password` carries `{change: set | changed |
+  removed | unchanged}`, and `vault.unlock {method}` is the entry for a vault
+  that was opened, whichever method opened it (`spec-way-back-in.md`,
+  section 1).
 * The server (`nocturne-server/src/auth.rs`): requests refused for a wrong
   or missing token are counted, and each minute that had any becomes one
   audit entry, `server.token_refused {count, bad_token, missing_token, from:

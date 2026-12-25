@@ -28,6 +28,8 @@ src/
   ifindex.rs      ifIndex → interface name per device, stored; monitor.ifindex
   alerts.rs       lifecycle keyed on dedup_key; who is told and when
                   (announce_if_due, announce_owed); alerts.* RPC
+  held.rs         what a locked vault holds up: notices kept and sent later,
+                  and the one alert for a vault that stays locked
   rules.rs        built-ins, tri-state evaluation, for_s, suppression, alerts.rules.*
   maintenance.rs  windows (one-off and weekly)
   scope.rs        which devices a rule or window covers
@@ -56,6 +58,10 @@ src/
                   (the servers those tests start),
                   routing (alerts.raise notify, alerts.clear, lab alerts),
                   owed (notices paid by the scheduler's pass), ifindex,
+                  locked (what a locked vault does to polls, checks and
+                  notices, and what its opening does),
+                  only_cli (a switch with a real Telnet console that is only
+                  ever logged in to),
                   qos (the simulator's edge router end to end; hand-written
                   listings for restarts, cleared counters and failed reads)
 ```
@@ -302,6 +308,38 @@ a forwards one stretches the interval and understates one rate. Not fixed.
   passed 10 times in 10 on a loaded machine. `evaluations_of_one_device_
   that_overlap…` (poll rules, every evaluation a sighting) and the
   `alerts.raise` / `alerts.ack` tests failed every time, loaded or not.
+
+### A locked vault, and polls that ask nobody
+
+* **`Poll::unknown` is one flag for two causes**, because the consequence is
+  the same: nothing was found out. It is worked out once, after the reads and
+  before anything is written, and `up`, the damping, the device's state, the
+  rules and `monitor.polled` all follow it. The error says which it was.
+* **Whether echoes are evidence depends on the device.** One that answered
+  them last time, or was failing already, is judged by them behind a locked
+  vault as well: an outage must not hide behind the lock. One that drops them
+  by design (and is only ever proved by SNMP) is silent at every poll, so its
+  silence means nothing (`echoes_would_tell`).
+* **`locked_out` is asked by the scheduler, not pushed by an event.** A poll
+  that found the vault locked can end after it was opened, and a reader of
+  events that has fallen behind misses some. So each device and check carries
+  the flag, and the first tick that finds the vault open lets them in, spread
+  so that a campus is not logged in to in one second.
+* **A held notice is a pair of ids, not a message.** What is sent is what is
+  true when it can be sent. That is why `held` in `notify.channels.list` is
+  counted by looking each one up (`held::waiting`) and not by counting rows,
+  and why the row is deleted *before* the delivery: an alert that resolves
+  while its notice is on its way has then been announced, and its end follows.
+* **`serving` keeps two passes off one channel.** The pass runs every fifteen
+  seconds and a slow receiver takes longer than that.
+* **`Locking` has two clocks.** `since` is the vault's, and only ever compared
+  with itself, to tell one locking from the next; how long it has lasted is
+  measured on the clock that cannot be set back.
+* **A failed login of a device that is only logged in to is repeated at the
+  next poll** (`in_doubt`), because the damping counts polls and, for such a
+  device, only one in five asks. Without it "down" came after ten minutes
+  instead of one. It stops when the verdict is reached: every try is a login
+  on somebody's device, and some lock an account after a few.
 
 ### What the other features call (`alerts.raise {notify}`, `alerts.clear`, lab alerts, owed notices)
 
