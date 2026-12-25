@@ -212,12 +212,41 @@
   }
 }
 
+/* No room for columns: what the block is, and under it what is in it. */
 @container ipamtree (max-width: 380px) {
   .row {
-    grid-template-columns: minmax(0, 1fr) 88px;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 2px var(--sp-12);
+    padding-block: var(--sp-4);
+  }
+
+  .cellName {
+    grid-column: 1 / -1;
+  }
+
+  .cellRecord {
+    /* Under the address, not under the mark that opens a branch. */
+    padding-left: 22px;
+  }
+}
+
+@container ipamtree (max-width: 240px) {
+  .cellName {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .name,
+  .vlan {
+    flex: 0 1 auto;
+    padding-left: 22px;
+  }
+
+  .bar {
+    display: none;
   }
 
   .cellUse {
-    display: none;
+    justify-content: flex-end;
   }
 }

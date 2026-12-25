@@ -293,11 +293,12 @@ async fn a_small_block_is_listed_address_by_address_and_a_large_one_is_not() {
         (Some(false), Some(false)),
         "`free` here means nobody wrote it down and nothing has answered"
     );
+    // The word promises nothing: it says which three places were looked in.
     assert!(
-        detail["note"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("nothing documented it and nothing has answered"),
+        detail["note"].as_str().unwrap_or_default().contains(
+            "free means that nobody wrote it down, nothing has answered on it \
+             and no stored configuration speaks for it"
+        ),
         "{:#}",
         detail["note"]
     );

@@ -110,5 +110,5 @@ export function tablesText(
   if (newest === null) return 'No table has been read yet';
   const last = formatRelative(newest, now);
   const first = oldest === null ? last : formatRelative(oldest, now);
-  return first === last ? `Tables read ${last}` : `Tables read ${last}, the oldest ${first}`;
+  return first === last ? `Tables read ${last}` : `Tables read ${last}, oldest ${first}`;
 }

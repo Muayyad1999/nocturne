@@ -66,7 +66,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { Splitter } from '@/design/Splitter';
 import { TabPanel, Tabs, type TabItem } from '@/design/Tabs';
 import { toast } from '@/design/Toast';
-import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { Toolbar } from '@/design/Toolbar';
 import { Tooltip } from '@/design/Tooltip';
 import { cx } from '@/lib/cx';
 import { formatCount, plural } from '@/lib/format';
@@ -715,8 +715,7 @@ function Ipam() {
           if (next.trim() !== '' && tab !== 'prefixes') go({ tab: 'prefixes' });
         }}
       />
-      <ToolbarSpacer />
-      {tables && <span className={styles.tables}>{tables}</span>}
+      <span className={styles.tables}>{tables}</span>
       <Button
         size="sm"
         variant="ghost"

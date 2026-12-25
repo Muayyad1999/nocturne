@@ -100,7 +100,7 @@ describe('how old the tables are', () => {
   it('gives the newest, and the oldest where it is another age', () => {
     expect(tablesText(now - 3 * MINUTE, now - 3 * MINUTE, now)).toBe('Tables read 3m ago');
     expect(tablesText(now - 180 * MINUTE, now - 3 * MINUTE, now)).toBe(
-      'Tables read 3m ago, the oldest 3h ago',
+      'Tables read 3m ago, oldest 3h ago',
     );
   });
 
