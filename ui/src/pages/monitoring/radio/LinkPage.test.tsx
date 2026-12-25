@@ -304,6 +304,15 @@ describe('a link that is held', () => {
     await open('rl-school');
     expect(controls('Accept the link')).toEqual([]);
   });
+
+  it('cannot be accepted either when the radio gives no count and the latest read is the one with several', async () => {
+    const detail = seenWithMore();
+    detail.ends[0].radio!.peers = null;
+    detail.link.pairing.seen_many_at = detail.ends[0].peers_read_at ?? detail.ends[0].read_at;
+    await open('rl-school');
+    expect(text()).toContain('Held: nothing is done with this link');
+    expect(controls('Accept the link')).toEqual([]);
+  });
 });
 
 describe('the charts', () => {
@@ -589,6 +598,14 @@ describe('reading the two radios again', () => {
     ];
     await end({ result: { asked: 2, failed, made: [] } });
     expect(said()).toEqual([['warning', '2 devices could not be read', 'The first: TOWER-A: the session timed out after 10 s']]);
+  });
+
+  it('says which of them was not asked, and why', async () => {
+    const skipped = [{ device_id: 'd-tower-b', name: 'TOWER-B', why: 'it has no command line to ask it on' }];
+    await end({ result: { asked: 1, failed: [], incomplete: [], skipped, made: [] } });
+    expect(said()).toEqual([
+      ['success', 'The radios were read again', '1 device was not asked. TOWER-B: it has no command line to ask it on'],
+    ]);
   });
 
   it('is no success when rows of an answer had to be left out', async () => {

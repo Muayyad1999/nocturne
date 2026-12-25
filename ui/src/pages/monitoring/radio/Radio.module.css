@@ -291,11 +291,13 @@
   margin-top: var(--sp-6);
 }
 
-/* The buttons of a link's page stay together when its name takes the line. */
+/* The buttons of a link's page stay together when its name takes the line,
+   and take a second one themselves when a reading says how far it is. */
 .headActions {
   display: flex;
-  flex: none;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--sp-8);
   margin-left: auto;
 }

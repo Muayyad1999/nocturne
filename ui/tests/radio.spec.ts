@@ -228,6 +228,12 @@ test.describe('a narrow window', () => {
     await goTo(page, '/monitoring/radio?link=rl-long');
     await expect(page.getByTestId('week-readout')).toContainText('of 168 hours');
     expect(await widths(page)).toEqual(elsewhere);
+
+    // The widest the head of the page gets: what a reading says stands beside the buttons.
+    await page.getByRole('button', { name: 'Read again…' }).click();
+    await page.getByRole('button', { name: 'Read now' }).click();
+    await expect(page.getByRole('link', { name: 'Reading… 0 of 2 devices done' })).toBeInViewport({ ratio: 0.99 });
+    expect(await widths(page)).toEqual(elsewhere);
   });
 });
 

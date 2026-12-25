@@ -342,7 +342,7 @@ function tell(job: Job): void {
     toast.error('The radios could not be read again', { description: job.error ? airText(job.error) : undefined });
     return;
   }
-  const { failed, incomplete, made } = (job.result ?? {}) as Partial<RadioRefreshResult>;
+  const { failed, incomplete, skipped, made } = (job.result ?? {}) as Partial<RadioRefreshResult>;
   if (failed?.length) {
     toast.warning(`${plural(failed.length, 'device')} could not be read`, { description: theFirst(failed) });
     return;
@@ -351,9 +351,11 @@ function tell(job: Job): void {
     toast.warning(`${plural(incomplete.length, 'device')} could be read only in part`, { description: theFirst(incomplete) });
     return;
   }
-  toast.success('The radios were read again', {
-    description: made?.length ? `${plural(made.length, 'new link')}: ${airText(made.map(({ name }) => name).join(', '))}` : undefined,
-  });
+  const found = made?.length ? `${plural(made.length, 'new link')}: ${airText(made.map(({ name }) => name).join(', '))}` : null;
+  const left = skipped?.length
+    ? `${plural(skipped.length, 'device was', 'devices were')} not asked. ${theFirst(skipped.map(({ why, ...device }) => ({ ...device, error: why })))}`
+    : null;
+  toast.success('The radios were read again', { description: [found, left].filter(Boolean).join('. ') || undefined });
 }
 
 /**

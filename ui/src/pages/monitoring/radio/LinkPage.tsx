@@ -290,7 +290,12 @@ const seenFromOneEnd = ({ link, ends }: LinkDetail) =>
  * master was seen with more than one is held until a person says that it is
  * one. While the master still serves several it is none, whoever says so.
  */
-const mayAccept = ({ link, ends }: LinkDetail) => link.pairing.seen_many_at != null && (ends[0].radio?.peers ?? 0) <= 1;
+function mayAccept({ link, ends: [master] }: LinkDetail): boolean {
+  const many = link.pairing.seen_many_at;
+  // Not every radio gives a count; several are then only known from the read they were seen in.
+  const latest = master.peers_read_at ?? master.read_at;
+  return many != null && (master.radio?.peers ?? 0) <= 1 && (latest == null || latest > many);
+}
 
 /** Whoever saves a link has looked at it, also when nothing of it is changed. */
 function AcceptLink({ id }: { id: string }) {
