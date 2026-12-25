@@ -4,9 +4,10 @@
 use std::fmt;
 use std::net::IpAddr;
 
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::call::Reached;
+use crate::secrets::Secrets;
 
 /// The longest address that is believed to be one.
 const MAX_ADDRESS: usize = 2048;
@@ -25,11 +26,13 @@ pub struct Address {
     port: Option<u16>,
     /// Path and query, with the first slash.
     path: String,
+    /// The same with stars where a login stands in it.
+    shown: String,
     had_login: bool,
 }
 
 /// The device named somebody else's address.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[error("the device names an address that is not its own: {said}, reached at {reached}")]
 pub struct Elsewhere {
     pub said: String,
@@ -70,9 +73,17 @@ impl Address {
             scheme: scheme.to_ascii_lowercase(),
             host,
             port,
+            shown: hide(&path),
             path,
             had_login: from > 0,
         })
+    }
+
+    /// The same, with these secrets starred out as well: a password in the
+    /// path without a name beside it is known only by what it is.
+    pub fn knowing(mut self, secrets: &Secrets) -> Address {
+        self.shown = secrets.out_of(&self.shown);
+        self
     }
 
     pub fn scheme(&self) -> &str {
@@ -103,7 +114,7 @@ impl Address {
     /// `true` when something in its path or query looks like a password. Such
     /// an address is a secret as a whole.
     pub fn is_secret(&self) -> bool {
-        hide(&self.path) != self.path
+        self.shown != self.path
     }
 
     /// What stands in a request's `Host` line: the port only where it is not
@@ -131,6 +142,7 @@ impl Address {
             host: host.to_owned(),
             port: Some(port),
             path: self.path.clone(),
+            shown: self.shown.clone(),
             had_login: self.had_login,
         }
     }
@@ -307,7 +319,7 @@ impl fmt::Display for Address {
         if let Some(port) = self.port {
             write!(f, ":{port}")?;
         }
-        f.write_str(&hide(&self.path))
+        f.write_str(&self.shown)
     }
 }
 

@@ -48,14 +48,7 @@ impl Clock {
         let told = answer.find("SystemDateAndTime").unwrap_or(answer);
         let summer = told.said("DaylightSavings").and_then(truth);
         let zone = told.said("TimeZone/TZ").map(str::to_owned);
-        let (camera, sure) = match told.child("UTCDateTime").and_then(read_parts) {
-            Some(utc) => (utc.and_utc(), true),
-            None => {
-                let local = told.child("LocalDateTime").and_then(read_parts)?;
-                let zone = Zone::read(zone.as_deref()?)?;
-                (zone.to_utc(local, summer.unwrap_or(false)), false)
-            }
-        };
+        let (camera, sure) = device_moment(told)?;
         let round_trip = came.steady.saturating_sub(asked.steady);
         let round_trip = i64::try_from(round_trip.as_millis()).unwrap_or(i64::MAX / 4);
         // Said in whole seconds: on the average it is half a second later.
@@ -79,6 +72,18 @@ impl Clock {
         now.checked_add_signed(TimeDelta::milliseconds(self.off_ms))
             .unwrap_or(now)
     }
+}
+
+/// The time a device told, and whether it told it in UTC: from the local time
+/// alone it is worked out with the zone, which may be wrong itself.
+pub(crate) fn device_moment(told: &Element) -> Option<(DateTime<Utc>, bool)> {
+    if let Some(utc) = told.child("UTCDateTime").and_then(read_parts) {
+        return Some((utc.and_utc(), true));
+    }
+    let local = told.child("LocalDateTime").and_then(read_parts)?;
+    let zone = Zone::read(told.said("TimeZone/TZ")?)?;
+    let summer = told.said("DaylightSavings").and_then(truth);
+    Some((zone.to_utc(local, summer.unwrap_or(false)), false))
 }
 
 /// `Some(minutes)` when a difference is a number of half hours, give or take a

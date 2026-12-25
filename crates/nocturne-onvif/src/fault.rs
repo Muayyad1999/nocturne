@@ -4,7 +4,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::xml::{self, Element, Unreadable};
+use crate::secrets::Secrets;
+use crate::xml::{self, Element};
 
 /// The most of a device's own words that is kept: a sentence, not a page.
 pub const MAX_SAID: usize = 200;
@@ -49,20 +50,10 @@ impl Fault {
         self.code.split('/').any(|known| known == code)
     }
 
-    /// The same without these words in it: a device may repeat what it was
-    /// sent, and that can be a password.
-    pub fn without(mut self, secrets: &[&str]) -> Fault {
-        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-            if self.said.contains(secret) {
-                self.said = self.said.replace(secret, "***");
-            }
-        }
-        self
-    }
-
     /// Reads a fault of SOAP 1.2 or of 1.1, which older devices still answer
-    /// with.
-    pub(crate) fn read(element: &Element) -> Fault {
+    /// with. The secrets go out of its words before those are cut: half a
+    /// password at the end of a line is half a password.
+    pub(crate) fn read(element: &Element, secrets: &Secrets) -> Fault {
         let mut codes: Vec<&str> = Vec::new();
         let mut code = element.child("Code");
         // The codes stand inside each other. As deep as a document may be, so
@@ -117,8 +108,11 @@ impl Fault {
             .collect();
         Fault {
             kind: kind(&codes, &said),
-            code: if better.is_empty() { codes } else { better }.join("/"),
-            said: xml::cut(&one_line(&said), MAX_SAID),
+            code: xml::cut(
+                &secrets.out_of(&if better.is_empty() { codes } else { better }.join("/")),
+                MAX_SAID,
+            ),
+            said: xml::cut(&secrets.out_of(&one_line(&said)), MAX_SAID),
         }
     }
 }
@@ -153,12 +147,6 @@ fn kind(codes: &[&str], said: &str) -> Kind {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-impl From<Unreadable> for Fault {
-    fn from(why: Unreadable) -> Fault {
-        Fault::broken(why.to_string())
-    }
 }
 
 impl std::error::Error for Fault {}

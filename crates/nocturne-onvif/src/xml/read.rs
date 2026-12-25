@@ -12,9 +12,9 @@ use super::{Attribute, Element, Node};
 use super::{MAX_ATTRIBUTES, MAX_BYTES, MAX_DEPTH, MAX_ELEMENTS, MAX_TEXT};
 use crate::ns;
 
-/// Why an answer could not be read, in words a person can act on. At most the
-/// first sixty signs of it are quoted, and only when it is not XML at all.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// Why an answer could not be read, in words a person can act on. Nothing of
+/// the answer is quoted: whoever knows which secrets may be in it does that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Unreadable {
     #[error("the answer is empty")]
     Empty,
@@ -22,8 +22,8 @@ pub enum Unreadable {
     WebPage,
     #[error("the answer declares a document type, which is refused")]
     DocumentType,
-    #[error("the answer is not XML: {0}")]
-    NotXml(String),
+    #[error("the answer is not XML")]
+    NotXml,
     #[error("the answer breaks off in the middle")]
     CutOff,
     #[error("the answer is longer than {} MB", MAX_BYTES / 1024 / 1024)]
@@ -48,7 +48,7 @@ pub fn read(bytes: &[u8]) -> Result<Element, Unreadable> {
         return Err(if text.trim().is_empty() {
             Unreadable::Empty
         } else {
-            Unreadable::NotXml(beginning(&text))
+            Unreadable::NotXml
         });
     };
     let text = &text[start..];
@@ -86,18 +86,18 @@ pub fn read(bytes: &[u8]) -> Result<Element, Unreadable> {
             Ok(Event::Decl(_) | Event::Comment(_) | Event::PI(_)) => {}
             Ok(Event::Eof) => {
                 return Err(if tree.elements == 0 {
-                    Unreadable::NotXml(beginning(text))
+                    Unreadable::NotXml
                 } else {
                     Unreadable::CutOff
                 });
             }
             // An error at the very end is a document that was not finished;
             // anywhere else it is one that was never well formed.
-            Err(error) => {
+            Err(_) => {
                 return Err(if reader.buffer_position() as usize >= text.len() {
                     Unreadable::CutOff
                 } else {
-                    Unreadable::NotXml(cut(&error.to_string(), 120))
+                    Unreadable::NotXml
                 });
             }
         }
@@ -365,18 +365,6 @@ fn clean(text: &str) -> String {
             .map(|c| if is_xml(c) { c } else { '\u{fffd}' })
             .collect()
     }
-}
-
-/// The first signs of something that is no answer, on one line: enough to
-/// recognise a banner or an error of a proxy.
-fn beginning(text: &str) -> String {
-    let line: String = text
-        .trim_start()
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(60)
-        .collect();
-    format!("it begins with \"{}\"", line.trim_end())
 }
 
 pub(crate) fn cut(text: &str, signs: usize) -> String {

@@ -15,7 +15,11 @@ use crate::ns;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Late {
     /// The secret of this name, which only the caller can fetch.
-    Secret(Arc<str>),
+    Secret {
+        name: Arc<str>,
+        /// The most signs the device takes, where it says so.
+        at_most: Option<u32>,
+    },
     /// The moment of sending, moved by this many milliseconds: 0 for our own
     /// time, a camera's own error where its clock is to go on as it was.
     Clock { off_ms: i64 },
@@ -25,7 +29,7 @@ impl Late {
     /// What stands in its place where a person reads the request.
     pub(crate) fn shown(&self) -> String {
         match self {
-            Late::Secret(name) => format!("{{secret:{name}}}"),
+            Late::Secret { name, .. } => format!("{{secret:{name}}}"),
             Late::Clock { off_ms: 0 } => "{clock}".to_owned(),
             Late::Clock { .. } => "{its own clock}".to_owned(),
         }
@@ -238,7 +242,7 @@ pub(crate) fn escape_text(text: &str) -> String {
     escape(text, false)
 }
 
-fn escape_attribute(text: &str) -> String {
+pub(crate) fn escape_attribute(text: &str) -> String {
     escape(text, true)
 }
 

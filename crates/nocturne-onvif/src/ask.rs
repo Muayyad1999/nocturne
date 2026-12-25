@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 use crate::clock::read_moment;
 use crate::ns;
 use crate::op::{Class, Op, Purpose};
+use crate::secrets::Secrets;
 use crate::token::Token;
 use crate::xml::{self, Element, Late};
 
@@ -83,6 +84,13 @@ impl Args {
     /// it is sent; what a person approves and what a log shows is the name.
     pub fn secret(self, name: &str, kept_as: &str) -> Args {
         self.with(name, json!({ "secret": kept_as }))
+    }
+
+    /// The same for a device that says how many signs a secret may have. One
+    /// that is longer is refused when it is sent and never cut: a device that
+    /// cuts a password by itself is one nobody can sign in to.
+    pub fn secret_of(self, name: &str, kept_as: &str, at_most: u32) -> Args {
+        self.with(name, json!({ "secret": kept_as, "at_most": at_most }))
     }
 
     /// The moment of sending, moved by `off_ms`.
@@ -154,6 +162,8 @@ pub(crate) enum Takes {
     Number,
     Whole(u32, u32),
     Flag,
+    /// A yes or a no for which the standard has two words.
+    Either(&'static str, &'static str),
     Lasting,
     Moment,
     Secret,
@@ -188,6 +198,8 @@ const LEVELS: &[(&str, &str)] = &[
     ("operator", "Operator"),
     ("user", "User"),
     ("anonymous", "Anonymous"),
+    // What a device calls a level of its own.
+    ("extended", "Extended"),
 ];
 
 /// How a stream is fetched. Through the RTSP connection itself: it is the way
@@ -200,7 +212,7 @@ pub(crate) fn shape(op: Op) -> &'static [Part] {
     match op {
         Op::GetServices => const { &[must("IncludeCapability", "with_capabilities", Flag)] },
         Op::GetCapabilities => const { &[always("Category", "All")] },
-        Op::SetHostname => const { &[must("Name", "name", Text)] },
+        Op::SetHostname => const { &[must("Name", "text", Text)] },
         Op::SetDNS => {
             const {
                 &[
@@ -232,8 +244,8 @@ pub(crate) fn shape(op: Op) -> &'static [Part] {
             const {
                 &[must(
                     "DiscoveryMode",
-                    "answers",
-                    Word(&[("yes", "Discoverable"), ("no", "NonDiscoverable")]),
+                    "enabled",
+                    Either("Discoverable", "NonDiscoverable"),
                 )]
             }
         }
@@ -275,11 +287,7 @@ pub(crate) fn shape(op: Op) -> &'static [Part] {
             const {
                 &[
                     must("RelayOutputToken", "relay", Text),
-                    must(
-                        "LogicalState",
-                        "state",
-                        Word(&[("on", "active"), ("off", "inactive")]),
-                    ),
+                    must("LogicalState", "on", Either("active", "inactive")),
                 ]
             }
         }
@@ -400,9 +408,9 @@ pub(crate) fn shape(op: Op) -> &'static [Part] {
             const {
                 &[
                     must("ProfileToken", "profile", Text),
-                    may("Velocity/PanTilt@x", "right", Number),
-                    may("Velocity/PanTilt@y", "up", Number),
-                    may("Velocity/Zoom@x", "in", Number),
+                    may("Velocity/PanTilt@x", "pan", Number),
+                    may("Velocity/PanTilt@y", "tilt", Number),
+                    may("Velocity/Zoom@x", "zoom", Number),
                     // Optional in the standard and not here: a connection that
                     // breaks must not leave a dome turning.
                     must("Timeout", "for_s", Lasting),
@@ -604,7 +612,7 @@ pub fn question(
             Some(value) => {
                 let filled = fill(op, part, value)?;
                 secrets.extend(filled.iter().filter_map(|filled| match filled {
-                    Filled::Late(Late::Secret(name)) => Some(name.clone()),
+                    Filled::Late(Late::Secret { name, at_most }) => Some((name.clone(), *at_most)),
                     _ => None,
                 }));
                 put(&mut body, space, part.at, filled);
@@ -624,7 +632,7 @@ pub fn question(
     if op == Op::ContinuousMove && body.child("Velocity").is_none() {
         return Err(Unasked::Missing {
             op,
-            what: "right, up or in",
+            what: "pan, tilt or zoom",
         });
     }
     Ok(Request {
@@ -685,6 +693,11 @@ fn fill(op: Op, part: &Part, value: &Value) -> Result<Vec<Filled>, Unasked> {
             Value::Bool(flag) => one(flag.to_string()),
             _ => refused("must be yes or no"),
         },
+        Takes::Either(yes, no) => match value {
+            Value::Bool(true) => one(yes.to_owned()),
+            Value::Bool(false) => one(no.to_owned()),
+            _ => refused("must be yes or no"),
+        },
         Takes::Lasting => match value.as_f64() {
             Some(seconds) if seconds >= 0.001 && seconds <= 86_400.0 => {
                 one(lasting(Duration::from_secs_f64(seconds)))
@@ -696,7 +709,13 @@ fn fill(op: Op, part: &Part, value: &Value) -> Result<Vec<Filled>, Unasked> {
             None => refused("must be a moment, as in 2026-12-25T09:30:00Z"),
         },
         Takes::Secret => match value.get("secret").and_then(Value::as_str) {
-            Some(name) => Ok(vec![Filled::Late(Late::Secret(name.into()))]),
+            Some(name) => Ok(vec![Filled::Late(Late::Secret {
+                name: name.into(),
+                at_most: value
+                    .get("at_most")
+                    .and_then(Value::as_u64)
+                    .and_then(|most| u32::try_from(most).ok()),
+            })]),
             // Without the value in it: it may well be the password itself.
             None => refused("a secret goes in by the name it is kept under, never by itself"),
         },
@@ -843,7 +862,8 @@ pub struct Request {
     op: Op,
     body: Element,
     to: Option<Reference>,
-    secrets: Vec<Arc<str>>,
+    /// Each with the most signs the device takes, where it says so.
+    secrets: Vec<(Arc<str>, Option<u32>)>,
     sign: Sign,
 }
 
@@ -873,7 +893,7 @@ impl Request {
 
     /// The names of the secrets it needs.
     pub fn secrets(&self) -> impl Iterator<Item = &str> {
-        self.secrets.iter().map(|name| &**name)
+        self.secrets.iter().map(|(name, _)| &**name)
     }
 
     pub fn sign(&self) -> &Sign {
@@ -903,9 +923,22 @@ impl Request {
     /// The bytes, with everything put in that was kept for this moment.
     pub fn bytes(&self, fill: &Fill<'_>) -> Result<Body, Unasked> {
         let mut secrets: Vec<(&str, Zeroizing<String>)> = Vec::new();
-        for name in &self.secrets {
+        let mut sent = Secrets::none();
+        for (name, at_most) in &self.secrets {
             let secret = (fill.secret)(name).ok_or_else(|| Unasked::NoSecret(name.to_string()))?;
-            sendable(&format!("the secret \"{name}\""), &secret)?;
+            let what = format!("the secret \"{name}\"");
+            sendable(&what, &secret)?;
+            // Without saying how long it is: that is a thing about a password.
+            if at_most.is_some_and(|most| secret.chars().count() > most as usize) {
+                return Err(Unasked::refused(
+                    what,
+                    format!(
+                        "is longer than the {} signs this device takes",
+                        at_most.unwrap_or(0)
+                    ),
+                ));
+            }
+            sent.add(&secret);
             secrets.push((name, Zeroizing::new(xml::escape_text(&secret))));
         }
         let mut header = Element::new(ns::SOAP, "Header");
@@ -938,7 +971,7 @@ impl Request {
         envelope.push(Element::new(ns::SOAP, "Body").with(body));
 
         let written = Zeroizing::new(xml::write_with(&envelope, &|late| match late {
-            Late::Secret(name) => secrets
+            Late::Secret { name, .. } => secrets
                 .iter()
                 .find(|(known, _)| **known == **name)
                 .map(|(_, secret)| secret.to_string())
@@ -948,7 +981,7 @@ impl Request {
         let mut bytes = Zeroizing::new(Vec::with_capacity(written.len() + 40));
         bytes.extend_from_slice(b"<?xml version=\"1.0\" encoding=\"utf-8\"?>");
         bytes.extend_from_slice(written.as_bytes());
-        Ok(Body(bytes))
+        Ok(Body { bytes, sent })
     }
 }
 
@@ -961,17 +994,26 @@ impl fmt::Debug for Request {
 /// The bytes of a message. They may hold a password, so they are wiped when
 /// they are dropped and never shown.
 #[derive(Clone)]
-pub struct Body(Zeroizing<Vec<u8>>);
+pub struct Body {
+    bytes: Zeroizing<Vec<u8>>,
+    sent: Secrets,
+}
 
 impl Body {
     pub fn as_bytes(&self) -> &[u8] {
-        &self.0
+        &self.bytes
+    }
+
+    /// The secrets that are in it, to be taken out of whatever the device
+    /// answers. Whoever signs with a password adds that one.
+    pub fn secrets(&self) -> &Secrets {
+        &self.sent
     }
 }
 
 impl fmt::Debug for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Body({} bytes)", self.0.len())
+        write!(f, "Body({} bytes)", self.bytes.len())
     }
 }
 

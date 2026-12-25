@@ -21,20 +21,21 @@ const MAX_INTERIM: usize = 8;
 
 /// Sends one question and reads one answer.
 ///
-/// `body` are the bytes `ask` was made into, `headers` the caller's own, the
-/// login of HTTP among them. There is no clock here: whoever calls decides how
+/// `body_sent` are the bytes `ask` was made into, `headers` the caller's own,
+/// the login of HTTP among them; whoever put a password into one adds it to
+/// [`Reply::secrets`]. There is no clock here: whoever calls decides how
 /// long to wait, and dropping the future ends it.
 pub async fn exchange<S>(
     io: &mut S,
     to: &Address,
     ask: &Request,
-    body: &Body,
+    body_sent: &Body,
     headers: &[(&str, &[u8])],
 ) -> Result<Reply, NoAnswer>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let request = head_and_body(to, ask, body, headers)?;
+    let request = head_and_body(to, ask, body_sent, headers)?;
     // One write for all of it: there are devices that read one packet and
     // take what is in it for the whole question.
     if io.write_all(&request).await.is_err() || io.flush().await.is_err() {
@@ -56,6 +57,7 @@ where
                 challenges: head.challenges,
                 location: head.location,
                 body,
+                secrets: body_sent.secrets().clone(),
             });
         }
     }

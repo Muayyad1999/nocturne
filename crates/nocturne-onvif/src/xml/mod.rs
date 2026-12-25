@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 pub(crate) use read::cut;
 pub use read::{Unreadable, read};
-pub(crate) use write::{Late, at_moment, escape_text, write_with};
+pub(crate) use write::{Late, at_moment, escape_attribute, escape_text, write_with};
 pub use write::{fits, write};
 
 use crate::ns;
@@ -100,18 +100,18 @@ impl Element {
 
     // ------------------------------------------------------------ building
 
-    pub(crate) fn with(mut self, child: Element) -> Element {
+    pub fn with(mut self, child: Element) -> Element {
         self.children.push(Node::Element(child));
         self
     }
 
-    pub(crate) fn with_all(mut self, children: impl IntoIterator<Item = Element>) -> Element {
+    pub fn with_all(mut self, children: impl IntoIterator<Item = Element>) -> Element {
         self.children
             .extend(children.into_iter().map(Node::Element));
         self
     }
 
-    pub(crate) fn with_text(mut self, text: impl Into<String>) -> Element {
+    pub fn with_text(mut self, text: impl Into<String>) -> Element {
         self.set_text(text);
         self
     }
@@ -121,11 +121,11 @@ impl Element {
         self
     }
 
-    pub(crate) fn with_attribute(self, local: &str, value: impl Into<String>) -> Element {
+    pub fn with_attribute(self, local: &str, value: impl Into<String>) -> Element {
         self.with_attribute_in("", local, value)
     }
 
-    pub(crate) fn with_attribute_in(
+    pub fn with_attribute_in(
         mut self,
         space: &str,
         local: &str,
@@ -146,7 +146,7 @@ impl Element {
         self
     }
 
-    pub(crate) fn push(&mut self, child: Element) {
+    pub fn push(&mut self, child: Element) {
         self.children.push(Node::Element(child));
     }
 
@@ -232,7 +232,7 @@ impl Element {
     }
 
     /// Every child of this name.
-    pub fn each<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Element> {
+    pub fn each<'e>(&'e self, name: &str) -> impl Iterator<Item = &'e Element> {
         self.elements().filter(move |e| &*e.local == name)
     }
 
@@ -300,10 +300,10 @@ impl Element {
     }
 }
 
-/// The bytes it would be written with: what a log or a failed test should
-/// show, and no secret, because a secret is never in the tree.
+/// Its name and no more. What a device wrote into it may be a login; whoever
+/// wants to see all of it writes it out with [`write`] and knows why.
 impl fmt::Debug for Element {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&write(self))
+        write!(f, "<{}>", self.local)
     }
 }
