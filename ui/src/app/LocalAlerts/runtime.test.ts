@@ -641,6 +641,14 @@ describe('sound that waited', () => {
     await pass(3_000);
     expect(screen.status(alert.id)).toBeDefined();
     expect([screen.frequencies(), screen.speech.lines]).toEqual([[], []]);
+
+    // Nor is that of a channel switched off since.
+    const off = await started(screenHarness());
+    off.announce(firing());
+    off.setChannels([screenChannel('builtin.screens', { enabled: false })]);
+    off.click();
+    await pass(3_000);
+    expect(off.frequencies()).toEqual([]);
   });
 
   it('because the browser took it away while a burst was gathering has not been heard, and comes at the next click', async () => {

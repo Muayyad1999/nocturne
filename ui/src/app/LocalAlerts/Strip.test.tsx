@@ -446,6 +446,16 @@ describe('the strip', () => {
     act(() => started.click());
     for (let index = 0; index < 14; index += 1) await announce(firing({ severity: 'high' }), 3_000);
     expect(strip()?.textContent).toContain('2 alerts made no sound: too many at once');
+    expect(() => button('Turn on sound here', strip()!)).toThrow();
+  });
+
+  it('offers to turn sound on once, however many alerts wait for it', async () => {
+    await startScreen({ desktop: false });
+    for (const title of ['Uplink errors', 'Fan speed high']) await announce(firing({ title }), 1_000);
+    act(() => button('1 more needs attention', strip()!).click());
+    expect(list()?.querySelectorAll('li')).toHaveLength(2);
+    const offers = [...document.querySelectorAll('button')].filter((found) => found.textContent === 'Turn on sound here');
+    expect(offers).toEqual([button('Turn on sound here', strip()!)]);
   });
 
   // Rendering 230 rows takes a second or two of a processor, and a machine that builds something else has less to give.
