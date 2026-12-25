@@ -435,14 +435,15 @@ that has the file.
 | When | Also needed | Built by |
 |---|---|---|
 | `devices.exec`, `runner.run`, `playbooks.run`, `probe.http` | `ask`: they read, and go out to do it | door |
+| `templates.apply` of a template of kind `commands`, which runs them at once | `read` and `ask`: it is a run | P7b |
 | any parameter whose name is or ends in `credential_id` or `credential_ids`: an ad hoc terminal, a scan, a crawl, and whatever comes later | `logins`: a stored login goes to an address the caller chose. Exceptions, by name, judged by the next row: `devices.{create, update, bulk_update, import}`, `discovery.add` | door |
 | a device that has or gets a login (`credential_id`, `monitor.snmp_credential_id`) and whose `address`, `port`, `transport`, `jump_device_id` or login changes, by whatever method | `logins`, for the same reason: whoever may point "SW1" at their own laptop would be handed the password. Decided where devices are saved, from the device before and after | `inventory.rs`, P1b |
 | `discovery.crawl` with `add` | `arrange` | door |
 | `compliance.policies.save` | `unhide`: a saved rule is judged on the text as it is stored | door |
-| `labs.twin` | `read` everywhere, because the copy is a lab nobody vouches for | door |
+| `labs.twin`; `labs.{export, node.config_set}` of a lab nobody vouched for | `read` everywhere: there are real configurations in it | door |
 | a method marked *proof* below | a session that proved itself in the last ten minutes; a key or a phone let in by picture never can | P2 |
 | a device gets a `site`, or another one | the right in both places | P8a |
-| the lines of a change, in any answer or event: `changes.*`, `compliance.remediate`, `config.drift.fix`, `insights.fix`, `templates.apply` | `read` on its device. Without it: title, devices, states, risk, times, counts and names, and no line of configuration (`nocturne-changes/src/redact.rs`, where every one of these answers passes already) | P6 |
+| the lines of a change, in any answer or event of `changes.*` (`nocturne-changes/src/redact.rs`, where they pass already); `rendered` of a dry `templates.apply` | `read` on its device. Without it: title, devices, states, risk, times, counts and names, and no line of configuration | P6, P7b |
 | `changes.cancel` of a change that is approved or being applied | `apply` | P6 |
 | `changes.assistant_apply` of a change no person approved | `approve`: the policy signs in the caller's name | P6 |
 | `tasks.run`, `schedules.run_now`, `triggers.fire_now` | what the method they start needs, for whoever pressed (`app.check`), before anything starts | P7b |
@@ -463,10 +464,11 @@ is the one function that decides who sees them: for whoever holds `unhide` on
 that device it gives the text back; for everybody else it passes
 `nocturne_ai::Redactor` and the device type's `config.secrets`.
 
-* **On the way in.** `devices.exec`, `runner.run`, `playbooks.run` and
-  `probe.http` hide the moment the answer arrives, before `register`, `when`,
-  `assert`, parsing, the job or the store sees it. Otherwise a playbook of one
-  `assert` prints a configuration into its own error message.
+* **On the way in.** `devices.exec`, `runner.run`, `playbooks.run`,
+  `templates.apply` and `probe.http` hide the moment the answer arrives,
+  before `register`, `when`, `assert`, parsing, the job or the store sees it.
+  Otherwise a playbook of one `assert` prints a configuration into its own
+  error message.
 * **On the way out.** What was kept for somebody who holds `unhide`, or by
   Nocturne, is hidden again for a reader who does not, before it is searched
   or compared, and its parsed rows are left out:
@@ -929,11 +931,12 @@ asks, which it sends as `base` (scheme, host and port are taken, nothing
 else). When that is a loopback address the interface says that no phone can
 open it and where to set another.
 
-Settings section `access` (P1b declares it): `address` (""; notices lead there
-too, and whoever needs it before P1b declares it), `session_idle_h` (12, 1 to
-72), `keep_days` (30, 0 to 90; 0 takes the tick away), `proof_minutes` (10, 1
-to 60), `require_second` (`nobody`), `visit_max_days` (30, 1 to 90),
-`trail_days` (400, 30 to 3,650), `show_who_is_here` (true).
+Settings section `access` (P1b declares it, P9 adds `visit_max_days` and P10
+`require_second`): `address` (""; notices lead there too, and whoever needs it
+before P1b declares it), `session_idle_h` (12, 1 to 72), `keep_days` (30, 0 to
+90; 0 takes the tick away), `proof_minutes` (10, 1 to 60), `require_second`
+(`nobody`), `visit_max_days` (30, 1 to 90), `trail_days` (400, 30 to 3,650),
+`show_who_is_here` (true).
 
 ## Records with names
 
@@ -1023,9 +1026,11 @@ Setting `changes.two_people`:
 * An edit after the approval throws it away, as today, and makes the editor an
   author.
 * A change of lab devices alone is never asked.
-* Switching it on is refused while fewer than two active people could approve.
-  If it later comes to that, the refusal says so. For one night an owner can
-  switch the setting off, which takes a proof and is in the trail with a name.
+* Switching it on is refused while fewer than two active people could approve
+  (`access::holders(&app, Right::Approve)` names them, for the refusal above
+  too). If it later comes to that, the refusal says so. For one night an owner
+  can switch the setting off, which takes a proof and is in the trail with a
+  name.
 * The desktop application does not offer it, and there it does nothing.
 
 ### What runs by itself
@@ -1589,15 +1594,14 @@ the server's door.
   list in `table.rs`
 * `no_secret_of_a_device_reaches_somebody_without_unhide` — a lab device with
   a marker in its configuration; every method that takes commands, a playbook,
-  a task or `redact` (with `false`, and without the word) called as each role,
-  and every answer, error, job, kept run and event searched for the marker.
-  Fails on a method of these kinds it has no sample for
+  a template, a task or `redact` (with `false`, and without the word) called
+  as each role, and every answer, error, job, kept run and event searched for
+  the marker. Fails on a method of these kinds it has no sample for
 * `giving_a_device_another_address_needs_logins_when_it_has_a_login`,
   `a_login_is_sent_to_an_address_only_by_somebody_who_may_keep_logins` — every
   method called with a key ending in `credential_id`
 * `a_job_is_seen_by_whoever_may_call_its_method_and_by_nobody_else`
-* `the_look_of_the_application_is_kept_per_person`,
-  `a_settings_write_is_in_the_trail_with_before_and_after`,
+* `a_settings_write_is_in_the_trail_with_before_and_after`,
   `a_setting_that_deletes_what_was_kept_is_an_owners`
 * `on_a_made_up_lab_device_lab_is_enough_and_on_a_copy_of_a_real_one_it_is_not`
   (`terminal.open`), `a_lab_nobody_vouched_for_counts_as_a_copy`
@@ -1627,6 +1631,7 @@ the server's door.
   the sweep of `nocturne-changes/tests/secrets.rs`, over the new methods, and
   the database searched for the clear values
 * `an_account_with_an_end_and_an_address_outside_its_networks_open_nothing`
+* `the_look_of_the_application_is_kept_per_person`
 
 **P3, server** (`crates/nocturne-server/tests/it`)
 
@@ -1698,7 +1703,8 @@ the server's door.
   `a_technician_cannot_print_a_configuration_through_a_playbook`,
   `a_kept_run_is_hidden_before_it_is_searched_or_compared`,
   `pressing_somebody_elses_task_lends_none_of_their_rights`,
-  `a_playbook_with_a_template_in_it_needs_propose_before_the_first_device`,
+    `a_playbook_with_a_template_in_it_needs_propose_before_the_first_device`,
+  `a_template_of_commands_needs_what_a_run_needs`,
   `a_schedule_acts_with_the_rights_its_person_has_today`,
   `a_schedule_of_somebody_who_left_raises_an_alert_and_says_who_can_take_it_over`,
     `a_schedule_from_before_names_runs_as_before`,
@@ -1802,9 +1808,9 @@ everything before P3 can go to `main` as it gets ready, and nobody notices.
 
 | # | Delivery | Owns | Needs | Size |
 |---|---|---|---|---|
-| **P1a** | **A name on every call**: the caller, the trail's columns and their *Who* on the audit page, jobs with names | `crates/nocturne-app/src/access/{mod,caller}.rs` (new), `app.rs`, `store.rs` (one step of `SCHEMA`), `jobs.rs`, `system.rs`, `testing.rs`, `lib.rs`; the lines named above in `nocturne-lab`, `nocturne-logs` (`background`), and one each in `nocturne-assistant/src/turn.rs`, `nocturne-automation/src/{schedules,triggers}.rs` (`through`) and `nocturne-server/src/server.rs` (the name); `crates/nocturne-suite/tests/access.rs` (new); `ui/src/api/types/people.ts` (new, this document's types), `ui/src/pages/ops/Audit.tsx`, `ui/src/pages/settings/You.tsx` (new, with *Your name in records*) and its line in `sections.ts` and `index.tsx` | the SNMP work and the repair of the vault's and host keys' dialogs in `nocturne-app` landed | medium |
-| **P1b** | **One door**: rights, table, door, leases, the rules for events and settings (and the section `access`), hiding, `people.me` for the desk, `access.rights` | `access/{rights,table,door,lease,hide,sections,me}.rs` (new), its call in `app.rs`; `settings.rs`, `inventory.rs` (the rule about logins), `connect.rs` (the handler of `devices.exec`), `testing.rs`; `lab_is_made_up` in `nocturne-lab`; the suite's `access.rs`; `docs/dev/features/README.md`, `docs/ARCHITECTURE.md` (a paragraph each) | P1a | large |
-| **P2** | **People, the engine's half**: accounts, passwords, sessions, keys, links, waits, proof, `people.*`, `access.*`; a link drawn as a picture | `access/{people,password,sessions,keys,links,slow,picture,rpc}.rs`, `access/common.txt` (new), a line in `access/mod.rs`; `qrcode` in the core's `Cargo.toml`; `THIRD-PARTY-NOTICES.md` | P1b | large |
+| **P1a** | **A name on every call**: the caller (`caller`, `through`, `background`), the trail's columns and their *Who* on the audit page, jobs with names | `crates/nocturne-app/src/access/{mod,caller}.rs` (new), `app.rs`, `store.rs` (one step of `SCHEMA`), `jobs.rs`, `system.rs`, `testing.rs`, `lib.rs`; the lines named above in `nocturne-lab`, `nocturne-logs` (`background`), and one each in `nocturne-assistant/src/turn.rs`, `nocturne-automation/src/{schedules,triggers}.rs` (`through`) and `nocturne-server/src/server.rs` (the name); `crates/nocturne-suite/tests/access.rs` (new); `ui/src/api/types/people.ts` (new, this document's types), `ui/src/pages/ops/Audit.tsx`, `ui/src/pages/settings/You.tsx` (new, with *Your name in records*) and its line in `sections.ts` and `index.tsx` | the SNMP work and the repair of the vault's and host keys' dialogs in `nocturne-app` landed | medium |
+| **P1b** | **One door**: rights, table, door, the other functions of `App` but `acting_for`, leases, the rules for events and settings (and the section `access`), hiding, `people.me` for the desk, `access.rights` | `access/{rights,table,door,lease,hide,sections,me}.rs` (new), its call in `app.rs`; `settings.rs`, `inventory.rs` (the rule about logins), `connect.rs` (the handler of `devices.exec`), `testing.rs`; `lab_is_made_up` in `nocturne-lab`; the suite's `access.rs`; `docs/dev/features/README.md`, `docs/ARCHITECTURE.md` (a paragraph each) | P1a | large |
+| **P2** | **People, the engine's half**: accounts, passwords, sessions, keys, links, waits, proof, `people.*`, `access.*`, `acting_for`, `holders`, the `Doorkeeper`; a link drawn as a picture | `access/{people,password,sessions,keys,links,slow,picture,rpc}.rs`, `access/common.txt` (new), a line in `access/mod.rs`, a person's own look in `settings.rs`; `qrcode` in the core's `Cargo.toml`; `THIRD-PARTY-NOTICES.md` | P1b | large |
 | **P3** | **People, the server's half**: nobody and the doorkeeper, routes, cookies, the filtered stream, proxies, `recover` | `crates/nocturne-server/src/{auth,events,guard,options,router,rpc,server,state,lib,token}.rs`, `session.rs`, `recover.rs` (new), `cli/{mod,serve}.rs`, `tests/it/*`; `docs/dev/spec-server.md` | P2, which lands the signatures of the `Doorkeeper` first. **It lands behind P6 and P7a to P7g**: each of them closes a door that stands open until then | medium |
 | **P4a** | **What a person may press**: `useMay`, `Who`, `ProofDialog`, `denied`, in their final form | `ui/src/app/Access/{useMay.ts,Who.tsx,ProofDialog.tsx,index.ts}` (new), `ui/src/api/hooks.ts`, `ui/src/design/{Button,Menu}`, `ui/src/dev/mock.ts` | P1a's types | small |
 | **P4b** | **Signing in**, and a shell that knows who is there | `ui/src/app/Access/{SignIn,Sheet,Person}.tsx` (new), `ui/src/api/{client,errors,token,queryClient}.ts`, `transports/http.ts`, `ui/src/main.tsx`, `ui/src/app/{App.tsx,AppShell.tsx,routes.tsx,destinations.ts,builtins.ts}`, `Nav/Nav.tsx`, `Header/Header.tsx`, `VaultGate/`; `docs/dev/spec-ui.md` | P4a, P3 for the end-to-end test; the discovery screen and local alerts landed | medium |
@@ -1814,9 +1820,9 @@ everything before P3 can go to `main` as it gets ready, and nobody notices.
 | **P4f** | … tools, lab, the settings that exist | `ui/src/pages/{tools,lab}/*`, `ui/src/pages/settings/*` but P5's files | P4a, P1b | medium |
 | **P4g** | **No refusal after a click** | `ui/tests/roles.spec.ts` (new); what it finds goes to the owner of the file | P4b to P7g | small |
 | **P5** | **People, keys, rules, you** | `ui/src/pages/settings/{People,PersonDrawer,Keys,Rules}.tsx` (new), `You.tsx`, `sections.ts`, `index.tsx`; `ui/tests/people.{spec,shots}.ts` (new); `docs/dev/spec-ui-pages.md` | P3, P4b; P6 and P7b for *Rules* and *Take over* | medium |
-| **P6** | **Changes with two names**, and their lines for readers only | `crates/nocturne-changes/src/{model,rpc,db,apply,redact,rollback,autonomy,settings}.rs`, `tests/two_people.rs` (new); `ui/src/pages/changes/*`, `types/changes.ts`; `features/changes.md` | P1b, P4a; the dead-man-switch work in this crate landed | medium |
+| **P6** | **Changes with two names**, and their lines for readers only | `crates/nocturne-changes/src/{model,rpc,db,apply,redact,rollback,autonomy,settings}.rs`, `tests/two_people.rs` (new); `ui/src/pages/changes/*`, `types/changes.ts`; `features/changes.md` | P1b, P4a, `holders` from P2; the dead-man-switch work in this crate landed | medium |
 | **P7a** | **Operations with names** | `crates/nocturne-ops/src/*`, `ui/src/pages/ops/*`, `ui/src/app/KeepAsEvidence/`, `types/ops.ts`; `features/ops.md` | P1b, P4a | medium |
-| **P7b** | **What runs by itself has a person**, and prints nothing to those who may not read | `crates/nocturne-automation/src/{model,db,schedules,triggers,tasks,runner,playbooks,templates}.rs`, `ui/src/pages/automation/*`, `types/automation.ts`; `features/automation.md` | P1b, P4a, a person's standing from P2 | medium |
+| **P7b** | **What runs by itself has a person**, and prints nothing to those who may not read | `crates/nocturne-automation/src/{model,db,schedules,triggers,tasks,runner,playbooks,templates}.rs`, `ui/src/pages/automation/*`, `types/automation.ts`; `features/automation.md` | P1b, P4a, `acting_for` from P2 | medium |
 | **P7c** | **The assistant as the person asking** | `crates/nocturne-assistant/src/{chats,turn,view,usage,prompt}.rs`, `tools/{mod,boundary}.rs`, `ui/src/pages/assistant/*`, `ui/src/app/AssistantDock/`, `types/ai.ts`; `features/assistant.md` | P1b, P4a; the approvals fix in this crate landed | small |
 | **P7d** | **Terminals of one's own** | `crates/nocturne-terminal/src/{model,session,api,open,sftp,logs}.rs`, `snippets/send.rs`, `ui/src/pages/terminal/*`, `types/terminal.ts`; `features/terminal.md` | P1b, P4a | small |
 | **P7e** | **Logs, detections, and a trail with a life of its own** | `crates/nocturne-logs/src/{query,tail,lib,db,settings}.rs`, `forward/{mod,wire}.rs`, `crates/nocturne-detect/src/{catalogue,hits,rpc}.rs`, `checks/audit.rs`; `features/{logs,detect}.md` | P1b | small |
