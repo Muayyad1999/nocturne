@@ -524,8 +524,9 @@ node — so this is interop, not a dependency.
 ## Tests
 
 Runner: read-only gate (whole run refused, nothing sent; a radio survey in its
-own words, with no change suggested), per-device failures isolated, compare
-grouping with volatile-line trimming, parse with and without a template, output cap, retention. Templates: strict undefined,
+own words, with no change suggested), per-device
+failures isolated, compare grouping with volatile-line trimming, parse with
+and without a template, output cap, retention. Templates: strict undefined,
 each variable kind's validation, render context from collected data and the
 "collect first" error, every built-in renders to the expected lines,
 `templates.apply` → the right `changes.create` call (stub it), `fail` (the

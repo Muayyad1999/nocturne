@@ -292,9 +292,9 @@ test.describe('Terminal', () => {
     context,
   }) => {
     const console = watchConsole(page);
-    // A device type of the person's own whose policy lists a survey: no type
-    // that ships lists one yet. The scan also looks like a read to it, which
-    // is how a survey gets taken for one.
+    // A device type of the person's own whose policy lists a survey, so that
+    // the test needs nothing of the types that ship. The scan also looks like
+    // a read to it, which is how a survey gets taken for one.
     await engine.rpc('profiles.save', {
       yaml: [
         'id: e2e_radio',
