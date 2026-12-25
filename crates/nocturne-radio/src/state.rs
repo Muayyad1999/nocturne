@@ -435,7 +435,7 @@ impl Hub {
             }
         };
         for link in links.values_mut() {
-            let judged = pairing::judge(air, &index, link);
+            let judged = pairing::judge(air, &index, link, settings.pair_after_reads);
             if settings.enabled {
                 learn(link, &judged, now);
                 if let Some(seen) = history::seen(air, link, judged.connected) {

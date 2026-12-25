@@ -4,66 +4,35 @@
 //! look at the [`Air`] as it stands. [`standings`] says of every radio that
 //! is no end of a link what it is instead, a pair to be made among the
 //! answers; [`judge`] checks a link that exists against the reads. They
-//! share one rule: a read that contradicts is told, and a read that is
-//! missing is not a contradiction.
+//! share two rules. A read that contradicts is told, and a read that is
+//! missing is not a contradiction. And what speaks against a pair counts
+//! until as many reads as make a pair have borne it out anew: two ends that
+//! go on contradicting each other would otherwise be believed in turn, each
+//! at its own read.
 
 use std::collections::HashMap;
 
 use nocturne_drivers::model::{Radio, RadioRole};
 
-use crate::air::{Air, Found, Index, Reads, Spot, World, physical};
+use crate::air::{Air, Found, Index, Reads, Says, Spot, World, physical};
 use crate::links::{EndRecord, LinkRecord, MASTER, Removed, SLAVE};
 use crate::mac::Mac;
 
-/// What a slave last said of the master it is connected to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Says {
-    /// Its radio has not been read.
-    Unread,
-    /// It was read, and the read has nothing on the matter.
-    Nothing,
-    /// It is connected to nobody.
-    Nobody { at: i64 },
-    /// It is connected to one of these.
-    To { masters: Vec<Mac>, at: i64 },
+/// What the slave at an end last said of its master.
+fn says(air: &Air, slave: &EndRecord) -> Says {
+    let reads = slave.device_id.as_deref().and_then(|id| air.reads(id));
+    reads
+        .zip(slave.interface.as_deref())
+        .map_or(Says::Unread, |(reads, interface)| reads.says(interface))
 }
 
-/// A slave names its master twice: by the `bssid` of its radio row and by
-/// the one row of its peers. The two are read apart, so the later one is
-/// its answer.
-fn says(reads: Option<&Reads>, interface: Option<&str>) -> Says {
-    let Some((reads, table, radio)) = reads.zip(interface).and_then(|(reads, interface)| {
-        let radio = reads.radio(interface)?;
-        Some((reads, reads.radios.as_ref()?, radio))
-    }) else {
-        return Says::Unread;
-    };
-    let mut heard: Vec<(i64, Vec<Mac>)> = Vec::new();
-    if let Some(bssid) = radio.bssid.as_deref() {
-        // All zeros is what a radio prints when it is connected to nobody.
-        heard.push((table.at, Mac::parse(bssid).into_iter().collect()));
-    }
-    if let Some(peers) = &reads.peers
-        && peers.unreadable == 0
-    {
-        let named = reads
-            .peers_on(&radio.interface)
-            .filter_map(|peer| Mac::parse(&peer.peer_mac));
-        heard.push((peers.at, named.collect()));
-    }
-    let Some(at) = heard.iter().map(|(at, _)| *at).max() else {
-        return Says::Nothing;
-    };
-    let masters: Vec<Mac> = heard
-        .into_iter()
-        .filter(|(heard_at, _)| *heard_at == at)
-        .flat_map(|(_, masters)| masters)
-        .collect();
-    if masters.is_empty() {
-        Says::Nobody { at }
-    } else {
-        Says::To { masters, at }
-    }
+/// The first of the latest reads running that bear a master and its one
+/// station out, going back no further than as many as make a pair. What
+/// contradicts the two counts unless it is older than that.
+fn borne_out_since(reads: &Reads, radio: &str, station: Mac, enough: u32) -> Option<i64> {
+    let running = reads.serving(radio, station);
+    let first = running.len().saturating_sub(enough as usize);
+    running.get(first).copied()
 }
 
 /// How a sentence names whoever has this address.
@@ -146,12 +115,14 @@ pub struct Judgement {
     pub problems: Vec<String>,
 }
 
-/// Check a link against the reads.
-pub fn judge(air: &Air, index: &Index, link: &LinkRecord) -> Judgement {
+/// Check a link against the reads. `enough`: how many reads running make a
+/// pair.
+pub fn judge(air: &Air, index: &Index, link: &LinkRecord, enough: u32) -> Judgement {
     Judge {
         air,
         index,
         link,
+        enough,
         world: link.world(),
         out: Judgement::default(),
     }
@@ -159,9 +130,11 @@ pub fn judge(air: &Air, index: &Index, link: &LinkRecord) -> Judgement {
 }
 
 /// What one end last said of the other, and when that was read.
-struct Word {
+struct Word<'a> {
     at: i64,
     says: Verdict,
+    /// The reads running that said yes; none for any other word.
+    running: &'a [i64],
 }
 
 #[derive(PartialEq)]
@@ -174,16 +147,30 @@ enum Verdict {
     No(String),
 }
 
-impl Word {
-    /// Whether the other end has said the opposite since. The two ends are
-    /// read at different moments, and a radio can come or go in between: the
-    /// later read is the one to believe, and of two at the same moment the
-    /// one that does not say yes.
-    fn overruled(&self, other: Option<&Word>) -> bool {
-        let yes = self.says == Verdict::Yes;
-        other.is_some_and(|other| match other.says == Verdict::Yes {
-            true => !yes && other.at > self.at,
-            false => yes && other.at >= self.at,
+impl Word<'_> {
+    /// Whether this is a yes that settles what the other end said before.
+    ///
+    /// The two ends are read at different moments, and a radio can come or go
+    /// in between. That the link was down is over as soon as one end has seen
+    /// it up since. That a radio belongs with somebody else is over when the
+    /// end that said it says otherwise, or, where that end is not read any
+    /// more, when the pair would be made again by now.
+    fn settles(&self, objection: &Word, enough: u32) -> bool {
+        let since = self.running.iter().filter(|at| **at > objection.at);
+        let needed = match objection.says {
+            Verdict::No(_) => enough as usize,
+            _ => 1,
+        };
+        since.count() >= needed
+    }
+
+    /// Whether what the other end says stands against this.
+    fn overruled(&self, other: Option<&Word>, enough: u32) -> bool {
+        other.is_some_and(|other| match (&self.says, &other.says) {
+            (Verdict::Yes, Verdict::Yes) => false,
+            (Verdict::Yes, _) => !self.settles(other, enough),
+            (_, Verdict::Yes) => other.settles(self, enough),
+            _ => false,
         })
     }
 }
@@ -192,11 +179,12 @@ struct Judge<'a> {
     air: &'a Air,
     index: &'a Index<'a>,
     link: &'a LinkRecord,
+    enough: u32,
     world: World,
     out: Judgement,
 }
 
-impl Judge<'_> {
+impl<'a> Judge<'a> {
     fn title(&self, end: usize) -> String {
         self.link.ends[end].title(self.air)
     }
@@ -217,7 +205,7 @@ impl Judge<'_> {
         let mut agree = [false, false];
         for (end, word) in words.iter().enumerate() {
             let Some(word) = word else { continue };
-            if word.overruled(words[1 - end].as_ref()) {
+            if word.overruled(words[1 - end].as_ref(), self.enough) {
                 continue;
             }
             match &word.says {
@@ -306,7 +294,7 @@ impl Judge<'_> {
     }
 
     /// What the master has registered.
-    fn registered(&mut self) -> Option<Word> {
+    fn registered(&mut self) -> Option<Word<'a>> {
         let (air, master) = (self.air, self.title(MASTER));
         let spot = self.link.ends[MASTER].spot()?;
         let on = air.master(&spot)?;
@@ -315,13 +303,16 @@ impl Judge<'_> {
             0 => Some(Word {
                 at,
                 says: Verdict::Down(format!("no station is registered on {master}")),
+                running: &[],
             }),
             1 => {
                 let (peer, mac) = on.stations.sole()?;
                 if mac == self.mac(SLAVE)? {
+                    let reads = air.reads(&spot.device_id)?;
                     return Some(Word {
                         at,
                         says: Verdict::Yes,
+                        running: reads.serving(physical(on.radio), mac),
                     });
                 }
                 let reported = peer.peer_name.as_deref();
@@ -332,6 +323,7 @@ impl Judge<'_> {
                         "{other} is registered on {master} in place of {}",
                         self.title(SLAVE)
                     )),
+                    running: &[],
                 })
             }
             many => {
@@ -353,34 +345,42 @@ impl Judge<'_> {
         let on = self.air.master(&master)?;
         let (peer, slave) = on.stations.sole()?;
         let here = Spot::new(&master.device_id, &peer.interface);
+        let reads = self.air.reads(&master.device_id)?;
+        let since =
+            borne_out_since(reads, physical(on.radio), slave, self.enough).or(on.stations.at)?;
         let other = self
             .index
-            .registered_elsewhere(&self.world, slave, &here, on.stations.at?)?;
+            .registered_elsewhere(&self.world, slave, &here, since)?;
         Some(format!(
-            "{} is registered on {} {}, by a read no older than that of {}",
+            "{} is registered on {} {} as well, and a station has one master at a time",
             self.title(SLAVE),
             device_name(self.air, &other.device_id),
             other.interface,
-            self.title(MASTER)
         ))
     }
 
     /// Which master the slave names.
-    fn named(&self) -> Option<Word> {
-        let slave = &self.link.ends[SLAVE];
-        let reads = slave.device_id.as_deref().and_then(|id| self.air.reads(id));
-        match says(reads, slave.interface.as_deref()) {
+    fn named(&self) -> Option<Word<'a>> {
+        let air = self.air;
+        match says(air, &self.link.ends[SLAVE]) {
             Says::Unread | Says::Nothing => None,
             Says::Nobody { at } => Some(Word {
                 at,
                 says: Verdict::Down(format!("{} is connected to no master", self.title(SLAVE))),
-            }),
-            Says::To { masters, at } if masters.contains(&self.mac(MASTER)?) => Some(Word {
-                at,
-                says: Verdict::Yes,
+                running: &[],
             }),
             Says::To { masters, at } => {
-                let other = who(self.air, self.index, &self.world, masters[0], None);
+                let master = self.mac(MASTER)?;
+                if masters.contains(&master) {
+                    let slave = self.link.ends[SLAVE].spot()?;
+                    let reads = air.reads(&slave.device_id)?;
+                    return Some(Word {
+                        at,
+                        says: Verdict::Yes,
+                        running: reads.naming(&slave.interface, master),
+                    });
+                }
+                let other = who(air, self.index, &self.world, masters[0], None);
                 Some(Word {
                     at,
                     says: Verdict::No(format!(
@@ -388,6 +388,7 @@ impl Judge<'_> {
                         self.title(SLAVE),
                         self.title(MASTER)
                     )),
+                    running: &[],
                 })
             }
         }
@@ -644,7 +645,10 @@ pub fn standings(air: &Air, index: &Index, rules: &Rules) -> Vec<Stand> {
 /// Why a slave is in no link. A link is only ever made from what a master
 /// has registered, so the reason is with its master.
 fn waiting(air: &Air, index: &Index, world: &World, spot: &Spot) -> String {
-    let masters = match says(air.reads(&spot.device_id), Some(&spot.interface)) {
+    let said = air
+        .reads(&spot.device_id)
+        .map_or(Says::Unread, |reads| reads.says(&spot.interface));
+    let masters = match said {
         Says::Unread | Says::Nothing => {
             return "it does not say which master it is connected to".to_string();
         }
@@ -736,8 +740,15 @@ impl Seeking<'_> {
             seen_as: peer.peer_name.clone(),
             ..slave
         };
-        let at = stations.at.unwrap_or(i64::MIN);
-        if let Some(other) = self.index.registered_elsewhere(self.world, mac, &spot, at) {
+        let reads = self.air.reads(self.device_id);
+        let since = reads
+            .and_then(|reads| borne_out_since(reads, physical, mac, self.rules.reads))
+            .or(stations.at)
+            .unwrap_or(i64::MIN);
+        if let Some(other) = self
+            .index
+            .registered_elsewhere(self.world, mac, &spot, since)
+        {
             return Err(format!(
                 "its station, {station}, is registered on {} {} as well",
                 device_name(self.air, &other.device_id),
@@ -745,11 +756,8 @@ impl Seeking<'_> {
             ));
         }
         let address = self.air.mac_of(&spot);
-        self.agreed(&slave, address, at, &station)?;
-        let reads = self
-            .air
-            .reads(self.device_id)
-            .map_or(0, |reads| reads.reads_running(physical, mac));
+        self.agreed(&slave, address, since, &station)?;
+        let reads = reads.map_or(0, |reads| reads.serving(physical, mac).len() as u32);
         if reads < self.rules.reads {
             return Err(format!(
                 "{station} has been its one station on {reads} of the {} reads running that make a link",
@@ -828,19 +836,14 @@ impl Seeking<'_> {
         &self,
         slave: &EndRecord,
         master: Option<Mac>,
-        at: i64,
+        since: i64,
         station: &str,
     ) -> Result<(), String> {
-        let reads = slave.device_id.as_deref().and_then(|id| self.air.reads(id));
-        let Says::To {
-            masters,
-            at: said_at,
-        } = says(reads, slave.interface.as_deref())
-        else {
+        let Says::To { masters, at } = says(self.air, slave) else {
             return Ok(());
         };
         match master {
-            Some(master) if !masters.contains(&master) && said_at >= at => {
+            Some(master) if !masters.contains(&master) && at >= since => {
                 let other = who(self.air, self.index, self.world, masters[0], None);
                 Err(format!(
                     "its station, {station}, says it is connected to {other}"
@@ -879,75 +882,119 @@ mod tests {
         LinkRecord::new(&World::Real, [end(master), end(slave)], 1)
     }
 
-    /// `TOWER` read at one moment with these stations, and `HOUSE` at
-    /// another, connected to one of these.
-    fn read(tower: (i64, &[&str]), house: Option<(i64, &str)>) -> Air {
-        let mut air = network(&["TOWER", "HOUSE", "OTHER"]);
-        let stations = tower.1.iter().map(|mac| peer("wlan1", mac)).collect();
-        air.absorb(
-            "TOWER",
-            Generations {
-                radios: Some(table(tower.0, vec![radio("wlan1", "master", A)])),
-                peers: Some(table(tower.0, stations)),
+    /// `TOWER`, `HOUSE` and `OTHER`, and none of them read yet.
+    fn unread() -> Air {
+        network(&["TOWER", "HOUSE", "OTHER"])
+    }
+
+    /// The master of the link read at each of these moments, always with
+    /// these stations.
+    fn tower(air: &mut Air, reads: &[i64], stations: &[&str]) {
+        let mut before = None;
+        for at in reads {
+            let stations = stations.iter().map(|mac| peer("wlan1", mac)).collect();
+            let peers = table(*at, stations);
+            let held = Generations {
+                radios: Some(table(*at, vec![radio("wlan1", "master", A)])),
+                peers_before: before.replace(peers.clone()),
+                peers: Some(peers),
                 ..Generations::default()
-            },
-        );
-        if let Some((at, master)) = house {
+            };
+            air.absorb("TOWER", held);
+        }
+    }
+
+    /// Its slave read at each of these moments, always connected to
+    /// `master`.
+    fn house(air: &mut Air, reads: &[i64], master: &str) {
+        let mut before = None;
+        for at in reads {
             let mut slave = radio("wlan1", "slave", B);
             slave["bssid"] = json!(master);
-            air.absorb(
-                "HOUSE",
-                Generations {
-                    radios: Some(table(at, vec![slave])),
-                    ..Generations::default()
-                },
-            );
+            let radios = table(*at, vec![slave]);
+            let held = Generations {
+                radios_before: before.replace(radios.clone()),
+                radios: Some(radios),
+                ..Generations::default()
+            };
+            air.absorb("HOUSE", held);
         }
-        air
     }
 
     fn judged(air: &Air) -> Judgement {
-        judge(air, &air.index(), &link(("TOWER", A), ("HOUSE", B)))
+        judge(air, &air.index(), &link(("TOWER", A), ("HOUSE", B)), 3)
     }
 
     #[test]
-    fn of_two_ends_that_disagree_the_later_read_is_believed() {
-        const NOBODY: &str = "00:00:00:00:00:00";
-        // The slave went to another master after the first was read.
-        let left = judged(&read((5, &[B]), Some((9, C))));
-        assert_eq!(
-            left.against,
-            [format!(
-                "HOUSE wlan1 is connected to {C}, not to TOWER wlan1"
-            )]
-        );
-        assert!(!left.mutual && !left.connected);
-        // It came back, and has not been read since.
-        let back = judged(&read((9, &[B]), Some((5, C))));
+    fn what_a_read_says_against_a_link_stands_until_three_others_bear_it_out() {
+        // The slave says that it is somebody else's, at 10.
+        let left = |reads: &[i64]| {
+            let mut air = unread();
+            house(&mut air, &[10], C);
+            tower(&mut air, reads, &[B]);
+            judged(&air)
+        };
+        let elsewhere = format!("HOUSE wlan1 is connected to {C}, not to TOWER wlan1");
+        for reads in [&[5][..], &[10], &[11], &[5, 11, 12]] {
+            let judged = left(reads);
+            assert_eq!(judged.against, [elsewhere.as_str()], "{reads:?}");
+            assert!(!judged.mutual && !judged.connected);
+        }
+        let back = left(&[5, 11, 12, 13]);
         assert_eq!((&back.against, &back.problems), (&vec![], &vec![]));
         assert!(!back.mutual, "but it has not said so");
-        // Read at one moment there is no telling, so nothing is assumed.
-        assert_eq!(judged(&read((5, &[B]), Some((5, C)))).against.len(), 1);
 
-        // The same for a link that is down.
-        let down = judged(&read((9, &[]), Some((5, A))));
-        assert_eq!(down.against, Vec::<String>::new());
-        assert_eq!(down.problems, ["no station is registered on TOWER wlan1"]);
-        let up = judged(&read((5, &[]), Some((9, A))));
-        assert_eq!(up.problems, Vec::<String>::new());
-        assert!(up.connected);
-        let gone = judged(&read((5, &[B]), Some((9, NOBODY))));
-        assert_eq!(gone.problems, ["HOUSE wlan1 is connected to no master"]);
+        // The master says that it serves somebody else, at 10.
+        let replaced = |reads: &[i64]| {
+            let mut air = unread();
+            tower(&mut air, &[10], &[C]);
+            house(&mut air, reads, A);
+            judged(&air)
+        };
+        let in_its_place = format!("{C} is registered on TOWER wlan1 in place of HOUSE wlan1");
+        for reads in [&[5][..], &[10], &[11], &[5, 11, 12]] {
+            let judged = replaced(reads);
+            assert_eq!(judged.against, [in_its_place.as_str()], "{reads:?}");
+            assert!(!judged.connected);
+        }
+        let back = replaced(&[5, 11, 12, 13]);
+        assert_eq!(back.against, Vec::<String>::new());
+        assert!(back.connected && !back.mutual);
 
         // Several stations are told whatever the slave says of itself.
-        let many = judged(&read((5, &[B, C]), Some((9, A))));
+        let mut air = unread();
+        tower(&mut air, &[5], &[B, C]);
+        house(&mut air, &[11, 12, 13], A);
+        let many = judged(&air);
         assert_eq!(many.many, Some((2, 5)));
         assert_eq!(many.against.len(), 1);
     }
 
     #[test]
+    fn a_link_that_was_down_is_up_by_the_first_read_that_says_so() {
+        const NOBODY: &str = "00:00:00:00:00:00";
+        let problems = |(tower_at, stations): (i64, &[&str]), (house_at, master): (i64, &str)| {
+            let mut air = unread();
+            tower(&mut air, &[tower_at], stations);
+            house(&mut air, &[house_at], master);
+            let judged = judged(&air);
+            assert_eq!(judged.against, Vec::<String>::new());
+            judged.problems
+        };
+        let nobody_here = ["no station is registered on TOWER wlan1"];
+        assert_eq!(problems((9, &[]), (5, A)), nobody_here);
+        assert_eq!(problems((9, &[]), (9, A)), nobody_here);
+        assert_eq!(problems((5, &[]), (9, A)), Vec::<String>::new());
+        let nowhere = ["HOUSE wlan1 is connected to no master"];
+        assert_eq!(problems((5, &[B]), (9, NOBODY)), nowhere);
+        assert_eq!(problems((9, &[B]), (5, NOBODY)), Vec::<String>::new());
+    }
+
+    #[test]
     fn an_end_that_was_not_read_neither_confirms_nor_contradicts() {
-        let one = judged(&read((5, &[B]), None));
+        let mut air = unread();
+        tower(&mut air, &[5], &[B]);
+        let one = judged(&air);
         assert_eq!((&one.against, &one.problems), (&vec![], &vec![]));
         assert!(!one.mutual);
         assert_eq!(
@@ -957,31 +1004,38 @@ mod tests {
                 "seen from one end only: HOUSE: its radios have not been read",
             ]
         );
-        let both = judged(&read((5, &[B]), Some((6, A))));
+        house(&mut air, &[6], A);
+        let both = judged(&air);
         assert!(both.mutual);
         assert_eq!(both.evidence.len(), 2);
     }
 
     #[test]
     fn a_station_is_on_one_master_at_a_time() {
-        let registered_too = |at: i64| {
-            let mut air = read((5, &[B]), None);
-            air.absorb(
-                "OTHER",
-                Generations {
-                    radios: Some(table(at, vec![radio("wlan1", "master", C)])),
-                    peers: Some(table(at, vec![peer("wlan1", B)])),
-                    ..Generations::default()
-                },
-            );
+        // Another master has it registered, at 10.
+        let registered_too = |reads: &[i64]| {
+            let mut air = unread();
+            tower(&mut air, reads, &[B]);
+            let other = Generations {
+                radios: Some(table(10, vec![radio("wlan1", "master", C)])),
+                peers: Some(table(10, vec![peer("wlan1", B)])),
+                ..Generations::default()
+            };
+            air.absorb("OTHER", other);
             judged(&air).against
         };
-        assert_eq!(registered_too(4), Vec::<String>::new(), "before");
-        assert_eq!(
-            registered_too(6),
-            [
-                "HOUSE wlan1 is registered on OTHER wlan1, by a read no older than that of TOWER wlan1"
-            ]
-        );
+        for reads in [&[5][..], &[10], &[5, 11], &[5, 11, 12]] {
+            assert_eq!(
+                registered_too(reads),
+                [
+                    "HOUSE wlan1 is registered on OTHER wlan1 as well, and a station has one \
+                     master at a time"
+                ],
+                "{reads:?}"
+            );
+        }
+        assert_eq!(registered_too(&[5, 11, 12, 13]), Vec::<String>::new());
+        // It came here after it was seen there.
+        assert_eq!(registered_too(&[11]), Vec::<String>::new());
     }
 }

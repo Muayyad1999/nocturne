@@ -86,10 +86,14 @@ pair is made when all of this holds:
   and it is the same one on `pair_after_reads` reads running (setting, 3);
 * the station's address is no radio of a link already, and is on at most one
   device of that world, and not on the master's own;
-* if that device's radio has been read: it is a slave, and it does not say,
-  by a read that is not older, that it is connected to another master;
-* no other master has the same station by a read that is not older;
+* if that device's radio has been read: it is a slave, and it does not say
+  that it is connected to another master;
+* no other master has the same station;
 * a person has not deleted this very pair before.
+
+What another read says against a pair is overtaken once the master has had
+its one station on `pair_after_reads` reads running since. A radio that said
+something else and is not read any more does not stand in the way for ever.
 
 **Stations are counted by the physical radio.** An access point drawn on top
 of a radio (`virtual_of`) moves with it, so its stations count as the
@@ -140,9 +144,14 @@ not vanish and nobody rewrites it. It is held as long as one of these is so:
   radios its device reports;
 * one of its devices has left the inventory, or its world.
 
-The two ends are read at different moments. Where they disagree the later
-read is believed, and of two of the same moment the one that contradicts. An
-end that was not read contradicts nothing.
+The two ends are read at different moments, and a radio can go or come back
+in between. What a read says against a link stands until the end that said
+it says otherwise, or until the other end has borne the link out on
+`pair_after_reads` reads running since. Two ends that go on contradicting
+each other would otherwise be believed in turn, and the link held and let go
+at every read. That a link is down is said more lightly: the first later read
+of either end that sees it up settles it. An end that was not read
+contradicts nothing.
 
 `problems` are the sentences about what is wrong without making it another
 link: no station registered, a slave connected to nobody, a radio that is

@@ -10,6 +10,9 @@ use serde_json::Value;
 
 pub const SECTION: &str = "radio";
 
+/// The most reads running that a pair can be asked to take.
+pub const MOST_READS: u32 = 100;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -61,7 +64,7 @@ impl Settings {
         Settings {
             enabled: stored["enabled"].as_bool().unwrap_or(defaults.enabled),
             // At least one read: a pair nobody has seen is not a pair.
-            pair_after_reads: number(&stored["pair_after_reads"], 1, 100)
+            pair_after_reads: number(&stored["pair_after_reads"], 1, MOST_READS)
                 .unwrap_or(defaults.pair_after_reads),
         }
     }

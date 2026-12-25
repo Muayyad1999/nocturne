@@ -7,11 +7,11 @@
 //! the core's documents: it is a view, and nothing in it is a record.
 //!
 //! **Three reads running.** A pair is made from a master that has had the
-//! same one peer on several reads in a row, and "in a row" is counted here.
-//! The core keeps two generations of a kind, so a read is counted when it is
-//! seen, and a read that was missed (this feature was behind, or Nocturne
-//! was closed) starts the count again. It can only make a pair later, never
-//! sooner.
+//! same one peer on several reads in a row, and which reads those are is kept
+//! here, as it is for a slave that goes on naming the same master. The core
+//! keeps two generations of a kind, so a read is counted when it is seen, and
+//! a read that was missed (this feature was behind, or Nocturne was closed)
+//! starts the count again. It can only make a pair later, never sooner.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,6 +24,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::mac::Mac;
+use crate::settings::MOST_READS;
 
 // ------------------------------------------------------------------- tables
 
@@ -52,6 +53,19 @@ impl<T: DeserializeOwned> Table<T> {
             unverified: stored.unverified,
         }
     }
+}
+
+fn read_at<T>(table: &Option<Table<T>>) -> Option<i64> {
+    table.as_ref().map(|table| table.at)
+}
+
+/// Whether a read went by between the one last looked at and the latest.
+fn went_by<T>(
+    seen: &Option<Table<T>>,
+    before: &Option<Table<T>>,
+    latest: &Option<Table<T>>,
+) -> bool {
+    read_at(latest) != read_at(seen) && read_at(before) != read_at(seen)
 }
 
 // ------------------------------------------------------------------ devices
@@ -179,12 +193,35 @@ impl<'a> Stations<'a> {
     }
 }
 
-/// A master that has had one peer, and how many reads running it was the
-/// same one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Run {
-    peer: Mac,
-    reads: u32,
+/// What a slave last said of the master it is connected to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Says {
+    /// Its radio has not been read.
+    Unread,
+    /// It was read, and the read has nothing on the matter.
+    Nothing,
+    /// It is connected to nobody.
+    Nobody { at: i64 },
+    /// It is connected to one of these.
+    To { masters: Vec<Mac>, at: i64 },
+}
+
+/// When each of the reads running was in which a radio was with the same
+/// other one, oldest first. A radio that was with none, with several or with
+/// another one in the latest read is not in it: that is what "running" means.
+type Running = HashMap<(String, Mac), Vec<i64>>;
+
+/// One more read in which `who` were together.
+fn go_on(before: &mut Running, running: &mut Running, who: (String, Mac), at: i64) {
+    let mut reads = before.remove(&who).unwrap_or_default();
+    if reads.last() != Some(&at) {
+        reads.push(at);
+    }
+    // Nobody asks for more of them.
+    if reads.len() > MOST_READS as usize {
+        reads.remove(0);
+    }
+    running.insert(who, reads);
 }
 
 /// What one device's radios last said.
@@ -192,8 +229,10 @@ struct Run {
 pub struct Reads {
     pub radios: Option<Table<Radio>>,
     pub peers: Option<Table<RadioPeer>>,
-    /// By physical radio.
-    runs: HashMap<String, Run>,
+    /// The masters, by physical radio, with their one station.
+    serving: Running,
+    /// The slaves, by interface, with the master they name.
+    naming: Running,
 }
 
 /// The two generations of both kinds that the core holds for a device.
@@ -314,24 +353,57 @@ impl Reads {
             .filter(move |peer| peer.interface == interface)
     }
 
-    /// The addresses a slave gives for its master, in its own row and in
-    /// that of its peers. None for any other radio.
-    pub fn masters_of<'a>(&'a self, radio: &'a Radio) -> impl Iterator<Item = Mac> {
-        let slave = radio.role == RadioRole::Slave;
-        let peers = self
-            .peers_on(&radio.interface)
-            .map(|peer| peer.peer_mac.as_str());
-        let named = radio.bssid.as_deref().into_iter().chain(peers);
-        named.filter(move |_| slave).filter_map(Mac::parse)
+    /// What the slave on this interface last said.
+    ///
+    /// A slave names its master twice: by the `bssid` of its radio row and
+    /// by the one row of its peers. The two are read apart, so the later one
+    /// is its answer.
+    pub fn says(&self, interface: &str) -> Says {
+        let Some((table, radio)) = self.radios.as_ref().zip(self.radio(interface)) else {
+            return Says::Unread;
+        };
+        let mut heard: Vec<(i64, Vec<Mac>)> = Vec::new();
+        if let Some(bssid) = radio.bssid.as_deref() {
+            // All zeros is what a radio prints when it is connected to nobody.
+            heard.push((table.at, Mac::parse(bssid).into_iter().collect()));
+        }
+        if let Some(peers) = &self.peers
+            && peers.unreadable == 0
+        {
+            let named = self.peers_on(interface);
+            let named = named.filter_map(|peer| Mac::parse(&peer.peer_mac));
+            heard.push((peers.at, named.collect()));
+        }
+        let Some(at) = heard.iter().map(|(at, _)| *at).max() else {
+            return Says::Nothing;
+        };
+        let mut masters: Vec<Mac> = Vec::new();
+        for (_, named) in heard.into_iter().filter(|(heard_at, _)| *heard_at == at) {
+            for master in named {
+                if !masters.contains(&master) {
+                    masters.push(master);
+                }
+            }
+        }
+        if masters.is_empty() {
+            Says::Nobody { at }
+        } else {
+            Says::To { masters, at }
+        }
     }
 
-    /// How many reads running the master on this physical radio has had
-    /// `peer` and no other.
-    pub fn reads_running(&self, radio: &str, peer: Mac) -> u32 {
-        self.runs
-            .get(radio)
-            .filter(|run| run.peer == peer)
-            .map_or(0, |run| run.reads)
+    /// The reads running in which the master on this physical radio had
+    /// `station` and no other: when each was, oldest first.
+    pub fn serving(&self, radio: &str, station: Mac) -> &[i64] {
+        let running = self.serving.get(&(radio.to_string(), station));
+        running.map_or(&[], Vec::as_slice)
+    }
+
+    /// The reads running in which the slave on this interface named
+    /// `master`.
+    pub fn naming(&self, interface: &str, master: Mac) -> &[i64] {
+        let running = self.naming.get(&(interface.to_string(), master));
+        running.map_or(&[], Vec::as_slice)
     }
 
     /// Whether a read kept here has not been checked against a real device.
@@ -341,30 +413,42 @@ impl Reads {
     }
 
     /// Count one read of the peers.
-    fn count(&mut self, moment: &Moment<'_>) {
-        let mut runs = HashMap::new();
+    fn count_stations(&mut self, radios: &Table<Radio>, peers: &Table<RadioPeer>) {
+        let moment = Moment {
+            radios,
+            peers: Some(peers),
+        };
+        let mut running = Running::new();
         for (radio, master) in moment.masters() {
-            if let Some((_, peer)) = master.stations.sole() {
-                let before = self
-                    .runs
-                    .get(radio)
-                    .filter(|run| run.peer == peer)
-                    .map_or(0, |run| run.reads);
-                let reads = before.saturating_add(1);
-                runs.insert(radio.to_string(), Run { peer, reads });
+            if let Some((_, station)) = master.stations.sole() {
+                let who = (radio.to_string(), station);
+                go_on(&mut self.serving, &mut running, who, peers.at);
             }
         }
-        // A master that had none, several or another one is not carried over:
-        // that is what "running" means.
-        self.runs = runs;
+        self.serving = running;
+    }
+
+    /// Count what the slaves say now.
+    fn count_masters(&mut self) {
+        let mut running = Running::new();
+        let mut before = std::mem::take(&mut self.naming);
+        let radios = self.radios.iter().flat_map(|table| &table.rows);
+        for slave in radios.filter(|radio| radio.role == RadioRole::Slave) {
+            if let Says::To { masters, at } = self.says(&slave.interface) {
+                for master in masters {
+                    let who = (slave.interface.clone(), master);
+                    go_on(&mut before, &mut running, who, at);
+                }
+            }
+        }
+        self.naming = running;
     }
 
     /// Take over what the core holds now. The same read looked at twice is
     /// one read.
     pub fn absorb(&mut self, held: Generations) {
-        let seen = self.peers.as_ref().map(|table| table.at);
-        let latest = held.peers.as_ref().map(|table| table.at);
-        if let (Some(peers), true) = (&held.peers, latest != seen) {
+        let news = read_at(&held.peers) != read_at(&self.peers);
+        if let (Some(peers), true) = (&held.peers, news) {
             let as_of = |at: i64| {
                 let radios = [&held.radios, &held.radios_before]
                     .into_iter()
@@ -376,28 +460,28 @@ impl Reads {
                     .or(held.radios_before.as_ref())
                     .or(held.radios.as_ref())
             };
-            let before = held.peers_before.as_ref();
-            if before.map(|table| table.at) != seen {
-                // At least one read went by unseen, and what it said of the
-                // peers cannot be known any more.
-                self.runs.clear();
-                if let Some(before) = before
+            if went_by(&self.peers, &held.peers_before, &held.peers) {
+                // What it said of the peers cannot be known any more.
+                self.serving.clear();
+                if let Some(before) = &held.peers_before
                     && let Some(radios) = as_of(before.at)
                 {
-                    let peers = Some(before);
-                    self.count(&Moment { radios, peers });
+                    self.count_stations(radios, before);
                 }
             }
             match as_of(peers.at) {
-                Some(radios) => {
-                    let peers = Some(peers);
-                    self.count(&Moment { radios, peers });
-                }
-                None => self.runs.clear(),
+                Some(radios) => self.count_stations(radios, peers),
+                None => self.serving.clear(),
             }
+        }
+        if went_by(&self.radios, &held.radios_before, &held.radios)
+            || went_by(&self.peers, &held.peers_before, &held.peers)
+        {
+            self.naming.clear();
         }
         self.radios = held.radios;
         self.peers = held.peers;
+        self.count_masters();
     }
 }
 
@@ -617,8 +701,13 @@ impl Air {
             let stranger = |mac: Mac| !index.radios.contains_key(&(&device.world, mac));
             let mut radios = reads.radios.iter().flat_map(|table| &table.rows);
             radios.any(|radio| {
+                let slave = radio.role == RadioRole::Slave;
                 let nameless = radio.mac.as_deref().and_then(Mac::parse).is_none();
-                nameless || reads.masters_of(radio).any(stranger)
+                nameless
+                    || match reads.says(&radio.interface) {
+                        Says::To { masters, .. } if slave => masters.into_iter().any(stranger),
+                        _ => false,
+                    }
             }) || reads.masters().values().any(|master| {
                 let sole = master.stations.sole();
                 sole.is_some_and(|(_, mac)| stranger(mac))
@@ -702,9 +791,8 @@ pub struct Index<'a> {
 
 impl Index<'_> {
     /// Another master than `master` that has this address registered, by a
-    /// read that is not older than `at`. A station is on one master at a
-    /// time, so the later read is the one to believe, and between two of the
-    /// same moment there is no telling.
+    /// read that is not older than `at`: a station is on one master at a
+    /// time, and between two reads of the same moment there is no telling.
     pub fn registered_elsewhere(
         &self,
         world: &World,
@@ -849,22 +937,69 @@ pub(crate) mod tests {
         let mut reads = Reads::default();
         let mut after = |at, before| {
             reads.absorb(held(at, before, B));
-            reads.reads_running("wlan1", mac(B))
+            reads.serving("wlan1", mac(B)).to_vec()
         };
-        assert_eq!(after(10, None), 1);
-        assert_eq!(after(10, None), 1, "the same read again");
-        assert_eq!(after(20, Some(10)), 2);
-        assert_eq!(after(20, Some(10)), 2);
-        assert_eq!(after(30, Some(20)), 3);
+        assert_eq!(after(10, None), [10]);
+        assert_eq!(after(10, None), [10], "the same read again");
+        assert_eq!(after(20, Some(10)), [10, 20]);
+        assert_eq!(after(20, Some(10)), [10, 20]);
+        assert_eq!(after(30, Some(20)), [10, 20, 30]);
         // The read at 40 was never seen, and who was registered then cannot
         // be known any more: only the last two are certain.
-        assert_eq!(after(60, Some(50)), 2);
-        assert_eq!(after(70, Some(60)), 3);
-        assert_eq!(
-            reads.reads_running("wlan1", mac(C)),
-            0,
+        assert_eq!(after(60, Some(50)), [50, 60]);
+        assert_eq!(after(70, Some(60)), [50, 60, 70]);
+        assert!(
+            reads.serving("wlan1", mac(C)).is_empty(),
             "of another station"
         );
+        for at in 8..200 {
+            reads.absorb(held(at * 10, Some(at * 10 - 10), B));
+        }
+        let kept = reads.serving("wlan1", mac(B));
+        assert_eq!(
+            (kept.len(), kept[0]),
+            (100, 1_000),
+            "as many as are asked for"
+        );
+    }
+
+    #[test]
+    fn what_a_slave_goes_on_saying_is_counted_by_the_master_it_names() {
+        let mut reads = Reads::default();
+        let mut after = |at: i64, before: Option<i64>, master: &str| {
+            let says = |at| {
+                let mut slave = radio("wlan1", "slave", B);
+                slave["bssid"] = json!(master);
+                table(at, vec![slave])
+            };
+            reads.absorb(Generations {
+                radios: Some(says(at)),
+                radios_before: before.map(says),
+                ..Generations::default()
+            });
+            [A, C].map(|master| reads.naming("wlan1", mac(master)).to_vec())
+        };
+        assert_eq!(after(10, None, A), [vec![10], vec![]]);
+        assert_eq!(after(20, Some(10), A), [vec![10, 20], vec![]]);
+        assert_eq!(after(20, Some(10), A), [vec![10, 20], vec![]]);
+        assert_eq!(after(30, Some(20), C), [vec![], vec![30]]);
+        // Another read went by, and it may have said anything.
+        assert_eq!(after(50, Some(40), C), [vec![], vec![50]]);
+        // Said twice in one read, it is said once.
+        let twice = Generations {
+            peers: Some(table(60, vec![peer("wlan1", C)])),
+            radios: Some(table(
+                60,
+                vec![{
+                    let mut slave = radio("wlan1", "slave", B);
+                    slave["bssid"] = json!(C);
+                    slave
+                }],
+            )),
+            ..Generations::default()
+        };
+        reads.absorb(twice);
+        assert_eq!(reads.naming("wlan1", mac(C)), [60]);
     }
 
     #[test]
@@ -878,12 +1013,12 @@ pub(crate) mod tests {
             ..held(20, None, B)
         };
         reads.absorb(became.clone());
-        assert_eq!(reads.reads_running("wlan1", mac(B)), 0);
+        assert!(reads.serving("wlan1", mac(B)).is_empty());
         reads.absorb(Generations {
             radios: Some(table(20, vec![radio("wlan1", "master", A)])),
             ..held(40, Some(20), B)
         });
-        assert_eq!(reads.reads_running("wlan1", mac(B)), 1);
+        assert_eq!(reads.serving("wlan1", mac(B)), [40]);
     }
 
     #[test]

@@ -39,9 +39,13 @@ alerts, `radio.status`).
 * **A link stores what cannot be read again.** Its control, state and
   reasons are worked out for every answer (`LinkRecord::view`). `state` and
   `held_by` are stored as well, only to know what was last announced.
-* **Both ends are judged by when they were read.** `pairing::Word` carries
-  the time of its read; the later one is believed. Without that a link that
-  comes up would be held for one round of reads.
+* **Two ends that disagree are not believed in turn.** What one read says
+  against a link stands until its own end takes it back, or the other end
+  has borne the link out on as many reads running as make a pair
+  (`pairing::Word::settles`). By the later read alone, a link whose ends go
+  on contradicting each other was held and let go at every read. That a link
+  is down is settled by the first later read that sees it up: a link that
+  comes up again should not be called down for another round.
 * **`seen_many` does not pass by itself.** The specification says that such
   a link is held and not until when. A sector with one station awake is what
   the rule is there for, so only a person ends it, by saving the link
@@ -50,7 +54,8 @@ alerts, `radio.status`).
   three reads would make it again. A person who names the pair brings it
   back; another station on the same master is another pair.
 * **Three reads running are counted here**, from the two generations the
-  core keeps. A gap starts the count again at two.
+  core keeps. A gap starts the count again: at two for a master and its
+  station, at one for what a slave says of its master.
 * **An automatic link follows its radios by their address**, a link a person
   made is only completed: "never silently rewritten".
 * **The interface tables are asked for only when an address needs them.** On
