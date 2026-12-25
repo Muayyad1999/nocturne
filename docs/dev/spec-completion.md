@@ -1148,3 +1148,324 @@ menu the same. The `Alerts` state filter needs nothing new.
 `who_would_be_told_agrees_with_who_is_told` (the same function answers both).
 
 ---
+## 6. A chart of any SNMP object
+
+**Today** (read): the monitor records a fixed set of series — reachability,
+CPU, memory, temperature, interfaces, QoS classes, checks. The state of a UPS
+battery, the power a switch gives its cameras, the free space of a server, the
+number of connections through a firewall: the device answers, `nocturne-snmp`
+can read and name it, and there is no way to say "record this".
+
+### Readings (contract)
+
+Collection `monitor_readings`:
+
+```rust
+struct Reading {
+    id: String,
+    name: String,                   // "Battery charge"; 1 to 64, unique ignoring case
+    key: String,                    // the metric is `own.<key>`: a-z, 0-9, `_`, 1 to 32; made from the name, fixed for good
+    scope: Scope,                   // which devices, as an alert rule's
+    object: String,                 // as typed: `upsEstimatedChargeRemaining.0` or a number
+    oid: String,                    // what that is; worked out when saved
+    shape: Shape,                   // single | rows
+    label_oid: Option<String>,      // rows: the column that names each row
+    only: Option<String>,           // rows: a glob on that name
+    kind: ReadingKind,              // gauge | counter (recorded as a rate per second)
+    unit: String,                   // "%", "W", "V", "°C", "dBm", "b/s", "B", "s", "/s" or typed, at most 8
+    scale: f64,                     // the value times this; 1
+    names: BTreeMap<i64, String>,   // for a state: 2 → "on battery"; at most 32
+    every_s: u32,                   // 0 = with every SNMP poll, else no more often than this
+    enabled: bool, created_at, updated_at,
+}
+```
+
+* Read in the device's own SNMP session after the interface tables, for asked
+  devices with an SNMP source; in a poll at most 32 single objects and four
+  tables of 256 rows. What a cap leaves out is said, never dropped.
+* A **row's instance** is the text of `label_oid` at the same index; without
+  one, and where the table is indexed by `ifIndex`, the interface's name
+  (`ifindex.rs`); else the index. Two rows with the same label get the index
+  after it (`Drive (3)`).
+* A **counter** is a rate from the difference over the device's own uptime,
+  through `rates::rate`: a restart, a counter that went backwards or a missed
+  poll leaves a gap.
+* A **value** may be an integer, a gauge, a counter, time ticks (as seconds)
+  or text that is a number (`23.5`, `-61 dBm`: the number at its start). Other
+  text is no sample; the reading's status says "it answered `normal`, which is
+  not a number".
+* A device without the object is `no_such_object`: not a failure of the device
+  and not a zero. It is asked again once an hour, not every minute.
+* Lab devices have no agent: "a simulated device answers no SNMP".
+
+| Method | Params → Result |
+|---|---|
+| `monitor.readings.list` | `{}` → `[Reading + {devices: n, answering: n, no_such_object: n, failing: n}]` |
+| `monitor.readings.get` | `{id}` → the same with `per_device: [{device_id, device, state: ok\|no_such_object\|failed\|not_yet\|no_snmp, why?, at?, rows, newest: [{instance, value}]}]`, 500 at most |
+| `monitor.readings.save` | `Reading` without `id`, `key`, `oid`, or with `id` → `Reading` |
+| `monitor.readings.delete` | `{id, history?: "keep"\|"delete"}` → `{deleted, rules: [name]}`; `conflict` naming the rules that use it, unless `force: true` |
+| `monitor.readings.try` | `{device_id, object, shape?, label_oid?, only?, kind?, scale?}` → `{oid, name?, type, rows: [{instance, raw, value?}] (20), total, note?}`; a counter is read twice, five seconds apart |
+| `metrics.latest` | `{metrics: [..8], device_ids?: [..1000], instance?, within_s?: 900}` → `{rows: [{device_id, metric, instance, value, at}], truncated}`, 20,000 at most |
+
+`metrics.latest` is the newest sample of each series, by the store's own index.
+Health reads its columns with it: today it uses `metrics.top`, which stops at
+500 rows, so on a larger network the columns of the other devices are blank
+(read, `Health.tsx`).
+
+Refusals: `object` "`upsCharge` is not an object Nocturne knows; type its
+number, or pick one from the list"; `object` for a shape that does not fit "this
+is a table: choose *every row*"; `scale` "a number other than 0"; `names` "only
+for whole numbers"; `name` taken; the 51st reading "at most 50 readings". A
+subtree that holds secrets (part 7) is refused: "this table holds the device's
+SNMP secrets".
+
+**Rules.** `threshold` takes `own.<key>` as it is. `Op` gains `Eq` and `Ne` (`eq`,
+`ne`) for states: "Battery status is *on battery*"; with them `clear_value` is
+refused and the alert clears when the comparison stops holding. An alert of a
+rule on such a series records `metric` beside `instance` — for every threshold
+rule, so that an alert of a rule with a glob (`if.*_err_ps`) can be charted too,
+which it cannot today (seen: "there is no one series to draw").
+
+### Screens
+
+**Monitoring → Charts** gains *Own readings…* (a drawer): the list with its
+counts, and an editor:
+
+1. *Start from* — a short list of ready ones, data in the crate
+   (`readings.yaml`), names and units filled in: battery charge, battery
+   status, time on battery, output load (UPS-MIB); PoE drawn by a switch
+   (`pethMainPseConsumptionPower`); storage used (`hrStorageUsed`, named by
+   `hrStorageDescr`); temperature and other sensors (`entPhySensorValue`,
+   named by `entPhysicalName`); BGP and OSPF neighbour state; spanning-tree
+   topology changes; connections of a host (`tcpCurrEstab`). Or *an object of
+   my own*.
+2. *The object*: a box that suggests names as one types (`tools.oid.search`,
+   part 7) and accepts a number.
+3. *Try it on* a device: what comes back, raw and as it would be recorded.
+   Rows show in a small table; a click on a column makes it the label.
+4. *Gauge or counter*, unit, scale, names of states, which devices.
+
+Under *Save*: "Recorded as `own.battery_charge` on 4 devices from their next
+poll." In the chart explorer, the rule editor, the map's values and the wall
+the reading appears under its own name and unit (`readings/names.ts`, a small
+store fed by `monitor.readings.list`; a metric whose reading is gone keeps its
+key as its name). A state's axis and values are words.
+
+**Charts are kept.** The explorer's devices, series, range and overlay go into
+the address (`/monitoring/charts?s=<device>~<metric>~<instance>&…&range=`), so a
+chart can be sent and reopened, and *Put on a board…* (part 8) makes one stay.
+
+### Tests
+
+`an_object_is_recorded_under_its_own_name`,
+`a_table_is_recorded_row_by_row_under_its_labels`,
+`an_interface_table_uses_the_interfaces_names`,
+`a_counter_is_a_rate_and_a_restart_is_a_gap`,
+`text_that_is_not_a_number_is_said_and_not_recorded`,
+`a_device_without_the_object_is_not_failing_and_is_asked_less`,
+`a_state_fires_when_it_is_that_state_and_clears_when_it_is_not`,
+`the_key_outlives_a_new_name`,
+`a_reading_in_use_by_a_rule_is_not_deleted_by_accident`,
+`a_table_that_holds_communities_is_refused`,
+`an_alert_of_a_glob_names_its_series`,
+`the_newest_values_of_two_thousand_devices_come_in_one_answer`. Against
+net-snmp where it is installed: `a_real_agents_storage_table_is_recorded`.
+
+---
+
+## 7. Looking into a device over SNMP
+
+**Today** (read): `tools.oid` translates one name. Nothing walks a tree, so a
+person who wonders what a UPS answers opens another program.
+
+### The method (`nocturne-toolbox`, contract)
+
+`probe.snmp {device? , host?, credential_id?, port?, object?: "", how: "get" |
+"next" | "walk", max_rows?: 2000, timeout_ms?: 2000}` → `{job_id, run_id}`, a job
+like the other probes, stopped with `jobs.cancel`.
+
+* `device` uses the device's own SNMP credential and session
+  (`nocturne_app::snmp::session`), so it takes its turn with the poller. `host`
+  needs a `credential_id`. An address that is a name is resolved
+  (`tokio::net::lookup_host`, kept five minutes). That is done in
+  `session::target`, for polling as well: a device whose address is a name is
+  never polled over SNMP today (read: "which is not an IP address SNMP can be
+  sent to").
+* `object`: a name, a number, or empty for everything under `1.3.6.1.2.1`.
+  `max_rows` 1 to 20,000.
+* While it runs: `probe.snmp.rows {job_id, run_id, rows: [SnmpRow], total}`, at
+  most five times a second.
+* The job's result: `{run_id, total, hidden, ended: "end" | "limit" | "stopped" |
+  "silent" | "looping", took_ms}`. The rows of the last five runs are kept in
+  memory: `probe.snmp.result {run_id, after?: 0, limit?: 500}` → `{rows, total,
+  hidden}`, so leaving the screen loses nothing; a restart does. The history
+  keeps the question and the summary.
+
+```rust
+struct SnmpRow { oid: String, name: Option<String>,   // "ifDescr.3"
+    module: Option<String>, kind: String,              // "OCTET STRING", "Counter64" …
+    value: String,                                     // printable; bytes as hex; enumerations as the number
+    hidden: bool }
+```
+
+`tools.oid.search {text, limit?: 20}` → `[{name, module, oid, kind: "object" |
+"notification"}]`: names that begin with the text, then names that contain it
+(`names::search`, new in `nocturne-snmp`).
+
+**Nocturne sends no SNMP SET**, here or anywhere.
+
+**Secrets.** An agent can hand out communities and key material:
+`names::holds_secrets(oid)` knows `snmpCommunityTable` (1.3.6.1.6.3.18.1.1) and
+`usmUserTable` (1.3.6.1.6.3.15.1.2.2), index included, and any value equal to the
+community or passphrase the session uses is a secret wherever it stands. Those
+rows arrive as `hidden`, "holds an SNMP secret". `redact: false` shows them, is
+audited (`probe.view_unredacted`) and is never the assistant's. Under a walk
+that entered a maker's own tree (1.3.6.1.4.1) the screen says: "This maker's own
+objects may hold secrets nobody has listed. Look before you share it."
+
+### The screen
+
+Tools → Probes → *SNMP*: a device or an address with a credential; the object,
+with suggestions; Get · Next · Walk; how many rows. The answer fills in as it
+arrives, under a line "1,204 objects, still walking" [Stop]. Two shapes:
+
+* *As a list*: name, number (hidden until asked for), type, value; a filter box
+  over all of it;
+* *As a table*, offered when the walked object is a table whose columns are
+  known: columns by name, a row for each index — how a person reads `ifTable`.
+
+A row's menu: Copy the value · Copy the number · Walk from here · What is this
+(`tools.oid`) · **Chart this…** (part 6, filled in with device, object, type and,
+in a table, the row's label). Copy all as text or CSV. The page of a device has
+*Look into it over SNMP…* in its menu. When nothing answers: which of the usual
+reasons can be told apart — no route, a closed port, silence, which with SNMP
+also means a wrong community: "SNMP does not say when a community is wrong; it
+does not answer."
+
+### Tests
+
+`a_walk_ends_where_the_table_ends`, `a_walk_stops_at_its_limit_and_says_so`,
+`a_stopped_walk_keeps_what_it_had`, `an_agent_that_goes_in_circles_is_left`,
+`a_community_is_hidden_in_a_walk_and_shown_only_on_request`,
+`a_value_equal_to_the_sessions_own_community_is_hidden_anywhere`,
+`names_are_found_by_any_part_of_them`, `the_rows_are_there_after_leaving_the_page`,
+`a_device_named_by_a_name_is_reached`, `no_set_is_ever_sent` (the fake agent
+records every PDU).
+
+---
+
+## 8. The wall
+
+**Today** (read): nothing. The overview is a page for the morning; a screen on
+the wall of a control room needs large type, no menus, no hands and no
+surprises after three weeks.
+
+### Boards (contract, `nocturne-ops`)
+
+Collection `ops_boards`:
+
+```rust
+struct Board { id, name, version: u64, pages: Vec<BoardPage>,       // 1 to 12
+    turn_s: u32,                       // 0 = the page stays; else 10 to 3,600 a page
+    jump: Option<Jump>,                // go to a page when something new is this bad
+    night: Option<Night>,              // { from: "19:00", to: "06:30", dim: 0.2..=1.0 }
+    theme: "night" | "day" | "as_the_screen",
+    updated_at }
+struct Jump { min_severity: Severity, page: u8, for_s: u32 }
+struct BoardPage { title: String, columns: u8, rows: u8,             // 2..=24, 2..=16
+    tiles: Vec<Tile> }                 // at most 24, never overlapping
+struct Tile { id, x, y, w, h, kind: String, title: Option<String>, options: Value }   // options at most 8 KiB
+```
+
+`boards.list` → `[{id, name, pages, updated_at}]`; `boards.get {id}`;
+`boards.save {board}` (`conflict` with the stored board when `version` is
+older); `boards.delete {id}`. Audited. Event `boards.changed {id}`. The engine
+checks sizes and places. What a tile *is* belongs to the interface, which holds
+the registry `ui/src/pages/wall/tiles/index.ts`:
+
+```ts
+registerTile({ kind, label, icon, requires: ['alerts.list'], Component, Form, defaults, minSize })
+```
+
+so that cameras, radio links or a floor plan add a tile without touching this
+feature. A tile whose kind this build does not know says so in its place.
+
+| Kind | Shows |
+|---|---|
+| `map` | a map (part 3) with its scene, live, without controls; *follow trouble*: moves to the devices of a new alert and back |
+| `alerts` | open alerts in large type, worst first, outages folded; how many, from which severity, which sites |
+| `outages` | "Nothing is out" in green words, or each outage with its cause, since when, and how many devices |
+| `numbers` | up to eight figures: devices silent, cut off, open alerts, services down, changes waiting, devices never backed up, incidents open |
+| `devices` | one square for each device of a scope, coloured and shaped by state, name on hover: four hundred devices at a glance |
+| `services` | checks that are not up, or all |
+| `chart` | up to eight series over 15 min to 7 days |
+| `top` | the busiest interfaces |
+| `incidents`, `changes` | what is being worked on; what is planned for tonight |
+| `log` | the last lines of a log query |
+| `text`, `clock` | a note in Markdown; the time here or in another zone |
+
+A tile's figure that could not be read is "—" with why, as everywhere.
+
+### The screen
+
+`/wall/:id?page=2` is a route of its own beside the shell (`WallShell`): no rail,
+no header, no status bar. It mounts the same connection, theme and local alerts
+as the shell (`app/LocalAlerts`), so a wall sounds and speaks like any screen.
+
+* *Turning*: pages change by themselves; dots at the bottom show which. Moving
+  the pointer shows a thin bar for five seconds: name, ← →, Pause, Full screen,
+  Edit, Leave.
+* *Keys*: ← → pages, Space pauses, `F` full screen, `M` mutes this screen, `E`
+  edits, `0` fits the maps, Escape shows the bar.
+* *A new alert as bad as `jump` says* brings its page for `for_s`, then turning
+  goes on; a second one does not flip back and forth: the time starts again.
+* *Night*: dimmed between the hours given, on the clock of the machine the wall
+  runs on. *The screen itself* is kept from burning in by moving everything two
+  pixels every five minutes.
+* *Not live*: when the connection has been gone for five seconds, a band across
+  the top: "Not live. This is what it showed at 14:02:10", and every tile loses
+  its colour. A wall that looks fine while its engine is dead is the worst thing
+  it could be.
+* *Awake*: `navigator.wakeLock` while in full screen, where the browser allows
+  it (HTTPS or this machine); else the bar says that the computer's own setting
+  has to keep the screen on.
+* *A new version*: when `app.info` names another version than the page was built
+  as, it reloads by itself at the next minute in which nothing rings.
+* *Type*: sized by the tile (`cqmin`), never under 18 px on a 1080-line screen.
+
+**Operations → Boards** lists them: Open · Open on another screen · Edit… · Copy
+· Delete…. Empty: "A board is a page for a screen on the wall." [Outages] [The
+whole network] [Services] [An empty one] — the first three are made of what is
+there and open at once. *Edit* shows the grid: drag and pull tiles; by keyboard
+the arrows move the chosen tile, with Shift they size it, Delete removes it;
+overlapping is shown and not saved. *Put on a board…* is in the menu of every
+chart, map, saved filter of alerts and services list, and makes a board when
+there is none.
+
+**The desktop** (`apps/desktop/src-tauri/src/wall.rs`): *Open on another screen*
+opens a second window with `#/wall/<id>?sound=off` in full screen on a monitor
+the person picks (`available_monitors`), one wall at a time, remembered by the
+monitor's name; Escape twice closes it. The main window makes the sound. The
+window gets the same command and event channel as the main one and no further
+permission: `capabilities/default.json` names both windows, and the test that
+pins it is changed on purpose.
+
+*Signing in*: a wall in a browser signs in like any browser. A key that opens
+one board and can only read is asked of the specification for people; until it
+exists, the board's page says: "Whoever can touch this screen can use all of
+Nocturne: the wall is signed in with the full key."
+
+### Tests
+
+Engine: `a_board_with_overlapping_tiles_is_refused`,
+`a_second_save_from_the_same_version_is_a_conflict`. Interface:
+`a_tile_of_an_unknown_kind_says_so_and_the_rest_work`,
+`pages_turn_and_a_new_alert_brings_its_page`,
+`two_alerts_do_not_make_it_flicker`,
+`a_wall_without_its_engine_says_when_it_stopped`,
+`a_new_version_reloads_only_while_nothing_rings`. End to end
+(`ui/tests/wall.spec.ts`): the *Outages* board of the demo campus shows a
+powered-off switch within ten seconds, full screen at 1920 × 1080 and 3840 ×
+2160, with a screenshot of each.
+
+---
