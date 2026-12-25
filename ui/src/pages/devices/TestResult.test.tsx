@@ -212,6 +212,14 @@ describe('what SNMP answers', () => {
     expect(render(recognised, { onUseProfile: use })).not.toContain('Named cisco_ios');
   });
 
+  it('offers the name it gives itself', () => {
+    const use = vi.fn();
+    const text = render(ANSWERED, { login: false, onUseName: use });
+    expect(text).toContain('It is listed under its address here.');
+    act(() => host?.querySelector('button')?.click());
+    expect(use).toHaveBeenCalledWith('AS1');
+  });
+
   it('says that there is nothing to test when nothing was asked', () => {
     const text = render(
       {

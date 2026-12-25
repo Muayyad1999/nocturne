@@ -330,6 +330,19 @@ describe('“Check it works”', () => {
     expect(sent('devices.update')[0]).toMatchObject({ profile: 'cisco_ios' });
   });
 
+  it('offers the name the device gives itself in place of its address', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    const unnamed = { ...monitored, name: monitored.address };
+    await show({ device: unnamed, devices: [unnamed] });
+    await press('Test SNMP');
+    await press('Call it “block-c”');
+    expect(field('Name').value).toBe('block-c');
+    // Taken: it is not offered twice.
+    expect(() => button('Call it “block-c”')).toThrow();
+    await press('Save changes');
+    expect(sent('devices.update')[0]).toMatchObject({ name: 'block-c' });
+  });
+
   it('says that it saves first when something was changed', async () => {
     logins = [login('Campus', COMMUNITY)];
     await show({ device: monitored, devices: [monitored] });

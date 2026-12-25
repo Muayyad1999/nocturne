@@ -46,7 +46,14 @@ import {
   type DeviceForm,
   type FormField,
 } from './form';
-import { checkOf, draftTouched, loginProblem, monitoredOf, type Check } from './monitoring';
+import {
+  checkOf,
+  draftTouched,
+  loginProblem,
+  monitoredOf,
+  ownName,
+  type Check,
+} from './monitoring';
 import { MonitoringFields } from './MonitoringFields';
 import { PingAnswer, usePing } from './Ping';
 import { useSnmpDraft } from './SnmpLogin';
@@ -646,6 +653,9 @@ function OpenDrawer({
                 profileName={profileName}
                 profile={form.profile}
                 onUseProfile={(profile) => edit({ profile })}
+                onUseName={
+                  ownName(form, test.result.snmp?.sys_name) ? (name) => edit({ name }) : undefined
+                }
                 onPing={canPing && !ping.asked ? () => void ping.start(form.address) : undefined}
               />
             )}

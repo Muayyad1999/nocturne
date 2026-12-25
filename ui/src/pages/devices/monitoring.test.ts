@@ -14,6 +14,7 @@ import {
   intervalProblem,
   loginProblem,
   newDraft,
+  ownName,
   portProblem,
   snmpChoice,
   snmpLogin,
@@ -106,6 +107,20 @@ describe('what is typed beside it', () => {
     expect(hostOf('[2001:db8::1]:161')).toBe('2001:db8::1');
     expect(hostOf(' 2001:db8::1 ')).toBe('2001:db8::1');
     expect(hostOf('sw1.example')).toBe('sw1.example');
+  });
+});
+
+describe('what a device calls itself', () => {
+  it('is offered as its name when it is listed by its address, and only then', () => {
+    expect(ownName({ name: '', address: '10.0.0.1' }, 'PoE-SW-05')).toBe('PoE-SW-05');
+    expect(ownName({ name: '10.0.0.1', address: '10.0.0.1' }, 'PoE-SW-05')).toBe('PoE-SW-05');
+    expect(ownName({ name: '10.0.0.1', address: '10.0.0.1:2222' }, 'PoE-SW-05')).toBe('PoE-SW-05');
+    // Somebody called it something else on purpose.
+    expect(ownName({ name: 'Annex', address: '10.0.0.1' }, 'PoE-SW-05')).toBeNull();
+    expect(ownName({ name: '', address: '10.0.0.1' }, '  ')).toBeNull();
+    expect(ownName({ name: '', address: '10.0.0.1' }, null)).toBeNull();
+    // Called that already, by its address.
+    expect(ownName({ name: '10.0.0.1', address: '10.0.0.1' }, '10.0.0.1')).toBeNull();
   });
 });
 

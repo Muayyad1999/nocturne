@@ -71,10 +71,10 @@ export function describe(
     );
   }
   if (edits.monitor_enabled !== null) {
-    lines.push(edits.monitor_enabled ? 'turn monitoring on' : 'turn monitoring off');
+    lines.push(edits.monitor_enabled ? 'turn on monitoring' : 'turn off monitoring');
   }
   if (edits.monitor_snmp !== null) {
-    lines.push(edits.monitor_snmp ? 'switch SNMP on' : 'switch SNMP off');
+    lines.push(edits.monitor_snmp ? 'switch on SNMP' : 'switch off SNMP');
   }
   if (edits.snmp_credential_id !== null) {
     lines.push(

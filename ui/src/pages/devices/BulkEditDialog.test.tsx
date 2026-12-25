@@ -14,7 +14,7 @@ import { createQueryClient } from '@/api/queryClient';
 import type { Credential, CredentialInput, DeviceRow } from '@/api/types/core';
 import { BulkEditDialog } from './BulkEditDialog';
 import { COMMUNITY, deviceRow, login } from './fixtures';
-import { button, choose, field, flip, key, press, settle, type } from './testing';
+import { button, choose, field, flip, key, press, said, settle, type } from './testing';
 
 const backend = vi.hoisted(() => ({
   rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>(),
@@ -95,7 +95,7 @@ it('sets SNMP, its login, its port and how often, and nothing that was not ticke
   await flip('Ask every');
   await type('Ask every', '300');
   expect(text()).toContain(
-    'This will switch SNMP on, ask over SNMP with “Campus”, ask on SNMP port 1161, ask every 5m on 2 devices.',
+    'This will switch on SNMP, ask over SNMP with “Campus”, ask on SNMP port 1161, ask every 5m on 2 devices.',
   );
   await press('Apply to 2 devices');
   expect(sent('devices.bulk_update')).toEqual([
@@ -163,6 +163,6 @@ it('does not send a port or an interval that cannot be', async () => {
   await show();
   await flip('Ask every');
   await type('Ask every', '2');
-  expect(text()).toContain('From 5 seconds to 86400');
+  expect(said(field('Ask every'))).toContain('From 5 seconds to 86400');
   expect(button('Apply to 2 devices').disabled).toBe(true);
 });

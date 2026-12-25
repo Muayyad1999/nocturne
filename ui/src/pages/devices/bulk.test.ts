@@ -14,7 +14,7 @@ group('what a bulk edit says it will do', () => {
     expect(
       words({ monitor_snmp: true, snmp_credential_id: 'campus', snmp_port: '1161', interval_s: '300' }),
     ).toEqual([
-      'switch SNMP on',
+      'switch on SNMP',
       'ask over SNMP with “Campus”',
       'ask on SNMP port 1161',
       'ask every 5m',

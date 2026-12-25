@@ -164,6 +164,20 @@ export function addressProblem(form: Monitored): string | null {
   return `SNMP is sent to an IP address, and “${address}” is not one, so nothing can be read over it. Write the IP address of the device instead.`;
 }
 
+/**
+ * What a device calls itself, when that is worth offering as its name: nobody
+ * has given it one yet, and it is listed under its address.
+ */
+export function ownName(
+  device: { name: string; address: string },
+  sysName: string | null | undefined,
+): string | null {
+  const own = sysName?.trim() ?? '';
+  const name = device.name.trim();
+  const unnamed = ['', device.address.trim(), hostOf(device.address)].includes(name);
+  return own !== '' && own !== name && unnamed ? own : null;
+}
+
 // ------------------------------------------------------ what can be tried
 
 /** What "Check it works" does for a device as the form has it. */

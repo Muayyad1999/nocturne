@@ -72,7 +72,7 @@ import {
 } from './device';
 import { DeviceDrawer } from './DeviceDrawer';
 import { InterfaceDrawer } from './InterfaceDrawer';
-import { checkOfDevice, monitoredOf, snmpLogin } from './monitoring';
+import { checkOfDevice, monitoredOf, ownName, snmpLogin } from './monitoring';
 import { PingAnswer, usePing } from './Ping';
 import { TestResult, TestResultPending } from './TestResult';
 import { useHasMethod } from '@/api/hooks';
@@ -135,10 +135,11 @@ export default function DeviceDetail({ id }: { id: string }) {
   });
   const ping = usePing();
   const canPing = useHasMethod('probe.ping') === true;
-  const setType = useRpcMutation<DeviceRow, DeviceUpdateParams>('devices.update', {
+  /** Takes over what a test found out: the device type, or the name it gives itself. */
+  const adopt = useRpcMutation<DeviceRow, DeviceUpdateParams>('devices.update', {
     invalidates: ['devices.'],
-    successToast: 'Its device type is set',
-    errorToast: 'The device type was not set',
+    successToast: 'Saved',
+    errorToast: 'It was not saved',
   });
   const remove = useRpcMutation<CountResult, { ids: string[] }>('devices.delete', {
     invalidates: ['devices.'],
@@ -433,10 +434,11 @@ export default function DeviceDetail({ id }: { id: string }) {
                 login={test.login}
                 profileName={profileName}
                 profile={data.profile}
-                onUseProfile={
-                  setType.isPending
-                    ? undefined
-                    : (type) => setType.mutate({ id: data.id, profile: type })
+                onUseProfile={(type) => adopt.mutate({ id: data.id, profile: type })}
+                onUseName={
+                  ownName(data, test.result.snmp?.sys_name)
+                    ? (name) => adopt.mutate({ id: data.id, name })
+                    : undefined
                 }
                 onPing={canPing && !ping.asked ? () => void ping.start(data.address) : undefined}
               />

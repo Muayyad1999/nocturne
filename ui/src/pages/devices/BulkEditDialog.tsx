@@ -23,7 +23,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
-import { plural } from '@/lib/format';
+import { formatCount, plural } from '@/lib/format';
 import {
   consequences,
   describe,
@@ -44,8 +44,8 @@ interface ArmedRowProps {
   label: string;
   armed: boolean;
   onArm: (armed: boolean) => void;
-  /** What is wrong with the value, said under it. */
-  error?: string;
+  /** What is wrong with the value, said under it, and the id it is said with. */
+  error?: { id: string; message: string | undefined };
   children: ReactNode;
 }
 
@@ -57,9 +57,9 @@ function ArmedRow({ label, armed, onArm, error, children }: ArmedRowProps) {
       </Checkbox>
       <div className={styles.control} data-off={!armed}>
         {children}
-        {armed && error && (
-          <p className={styles.error} role="alert">
-            {error}
+        {armed && error?.message && (
+          <p id={error.id} className={styles.error} role="alert">
+            {error.message}
           </p>
         )}
       </div>
@@ -141,7 +141,7 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
       toast.success(`Changed ${plural(result.count, 'device')}`, {
         description:
           result.without_snmp > 0
-            ? `${plural(result.without_snmp, 'simulated device')} kept what ${result.without_snmp === 1 ? 'it has' : 'they have'} for SNMP.`
+            ? `The SNMP settings of ${plural(result.without_snmp, 'simulated device')} stay as they are.`
             : undefined,
       });
       onClose();
@@ -314,15 +314,31 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
             onCancel={snmp.close}
           />
         )}
+        {/* Here and not at the end of the form, which can be below the fold. */}
+        {lacking.length > 0 && (
+          <p className={styles.caution} role="status">
+            {`${plural(lacking.length, 'device')} would be switched on for SNMP and have no login to be asked with: ${namesOf(lacking)}. Choose an SNMP login for ${lacking.length === 1 ? 'it' : 'them'} here.`}
+          </p>
+        )}
+        {simulated.length > 0 && (
+          <p className={styles.nothing}>
+            {simulated.length === 1 && ids.length > 1
+              ? 'One of them is simulated and has no SNMP: its settings for it stay as they are.'
+              : ids.length === 1
+                ? 'It is simulated and has no SNMP: its settings for it stay as they are.'
+                : `${simulated.length === ids.length ? 'All' : formatCount(simulated.length)} of them are simulated and have no SNMP: their settings for it stay as they are.`}
+          </p>
+        )}
 
         <ArmedRow
           label="SNMP port"
           armed={edits.snmp_port !== null}
           onArm={(armed) => armText('snmp_port', armed)}
-          error={wrong.snmp_port}
+          error={{ id: 'bulk-snmp-port', message: wrong.snmp_port }}
         >
           <Input
             aria-label="SNMP port"
+            aria-describedby={wrong.snmp_port ? 'bulk-snmp-port' : undefined}
             mono
             inputMode="numeric"
             disabled={edits.snmp_port === null}
@@ -339,10 +355,11 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
           onArm={(armed) =>
             setEdits((state) => ({ ...state, interval_s: armed ? String(INTERVAL_S) : null }))
           }
-          error={wrong.interval_s}
+          error={{ id: 'bulk-interval', message: wrong.interval_s }}
         >
           <Input
             aria-label="Ask every"
+            aria-describedby={wrong.interval_s ? 'bulk-interval' : undefined}
             mono
             inputMode="numeric"
             disabled={edits.interval_s === null}
@@ -394,22 +411,6 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
           </p>
         ) : (
           <p className={styles.nothing}>Tick a field to change it. Nothing is changed yet.</p>
-        )}
-        {simulated.length > 0 && (
-          <p className={styles.nothing}>
-            {simulated.length === ids.length
-              ? 'All of them are simulated. A simulated device has no SNMP and keeps what it has for it.'
-              : `${plural(simulated.length, 'of them is', 'of them are')} simulated, ${
-                  simulated.length === 1 ? 'has' : 'have'
-                } no SNMP and ${simulated.length === 1 ? 'keeps' : 'keep'} what ${
-                  simulated.length === 1 ? 'it has' : 'they have'
-                } for it.`}
-          </p>
-        )}
-        {lacking.length > 0 && (
-          <p className={styles.caution} role="note">
-            {`${plural(lacking.length, 'device')} would be switched on for SNMP and have no login to be asked with: ${namesOf(lacking)}. Choose an SNMP login for them here.`}
-          </p>
         )}
       </div>
     </Dialog>

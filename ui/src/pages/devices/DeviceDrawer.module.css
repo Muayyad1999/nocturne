@@ -72,9 +72,10 @@
 
 .inlineHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-8);
+  gap: var(--sp-2) var(--sp-8);
 }
 
 .inlineTitle {

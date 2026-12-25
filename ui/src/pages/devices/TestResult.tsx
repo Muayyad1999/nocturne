@@ -59,6 +59,8 @@ export interface TestResultProps {
   profile?: string;
   /** Offers the type a device was recognised as over SNMP. */
   onUseProfile?: (id: string) => void;
+  /** Offers what the device calls itself as its name, when that is worth it. */
+  onUseName?: (name: string) => void;
   /** Offers a ping to a device that is silent over SNMP: is it there at all? */
   onPing?: () => void;
 }
@@ -220,7 +222,15 @@ interface SnmpResultProps extends Omit<TestResultProps, 'result' | 'login'> {
 }
 
 /** What came of asking it over SNMP with the login it is monitored with. */
-function SnmpResult({ snmp, loggedIn, profile, profileName, onUseProfile, onPing }: SnmpResultProps) {
+function SnmpResult({
+  snmp,
+  loggedIn,
+  profile,
+  profileName,
+  onUseProfile,
+  onUseName,
+  onPing,
+}: SnmpResultProps) {
   const silent = snmp.error?.code === 'timeout';
   const type = loggedIn ? null : (snmp.detection?.profile_id ?? null);
   const typeName = type ? (profileName?.(type) ?? type) : null;
@@ -283,6 +293,15 @@ function SnmpResult({ snmp, loggedIn, profile, profileName, onUseProfile, onPing
               Use this device type
             </Button>
           )}
+        </div>
+      )}
+
+      {snmp.sys_name && onUseName && (
+        <div className={styles.offer}>
+          <p className={styles.hint}>It is listed under its address here.</p>
+          <Button size="sm" onClick={() => onUseName(snmp.sys_name ?? '')}>
+            Call it “{snmp.sys_name}”
+          </Button>
         </div>
       )}
 
