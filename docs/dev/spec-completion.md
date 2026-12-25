@@ -811,8 +811,10 @@ struct FileInfo { id, owner: String,        // the feature that keeps it: "topol
   `files.max_total_mb` (4,096). Refusals name the limit and the number.
 * **Whoever keeps a file says so.** `files::claims(builder, owner, fn)`
   registers a function that answers which files the feature still uses. Once a
-  day a file nobody has claimed for 48 hours is deleted. When a feature's
-  function fails, none of its files is touched.
+  day a file its owner has not claimed for 48 hours is deleted. When an
+  owner's function fails, none of its files is touched; and the files of an
+  owner that registered none are never touched, because the feature may only
+  be missing from this build or this edition.
 * Uploads and deletions are audited with owner, name and size. The assistant
   never reads a file. A file is not evidence: `spec-capture.md` keeps pictures
   out of evidence, and that stays.
@@ -820,9 +822,9 @@ struct FileInfo { id, owner: String,        // the feature that keeps it: "topol
 Interface: `ui/src/lib/files.ts` (`uploadPicture(file, owner, onProgress)`,
 `useFileUrl(id, size)`: pieces to a `Blob` to an object URL, revoked when
 unused — both content policies allow `blob:` images) and `design/FileDrop`,
-the drop zone taken out of the Devices import (the file input covers the zone
-while something is dragged, because WebKitGTK gives a page no files from a
-drop).
+the drop zone of the Devices import, taken out as it is (its file input covers
+the zone while something is dragged, which the web view of Linux needs and
+the one of Windows does not mind).
 
 Tests: `a_file_comes_back_as_it_was_written_in_every_size`,
 `the_place_in_a_photo_is_gone_from_every_size` (a JPEG with GPS written by the
@@ -830,7 +832,9 @@ test), `a_picture_held_sideways_stands_upright`,
 `a_file_that_is_not_a_picture_is_refused_whatever_its_name`,
 `a_picture_too_large_to_decode_is_refused_before_it_is_decoded`,
 `an_unclaimed_file_goes_after_two_days_and_a_claimed_one_stays`,
-`a_claim_that_fails_deletes_nothing`, `pieces_out_of_order_are_refused`,
+`a_claim_that_fails_deletes_nothing`,
+`the_files_of_a_feature_that_is_not_here_stay`,
+`pieces_out_of_order_are_refused`,
 `an_upload_left_alone_is_forgotten`, `files_work_without_a_data_folder`.
 
 ### The scene of a map (contract)
@@ -884,9 +888,10 @@ Places are in the map's own units and shared by both layers, like the devices'.
 `topology.scene.save` refuses (`invalid`, `details.field` as
 `notes[3].text`): a list over its cap, a text over its length, a picture that
 is not in the store or belongs to another feature, a gate to the map itself, a
-size of zero or less, a place beyond ±1,000,000. Audit: one entry an hour for
-each map and person's session with what was added and removed, not one per
-drag. Event: `topology.changed {reason: "scene", view}`.
+size of zero or less, a place beyond ±1,000,000. Audit: one entry for each
+save that adds, removes or replaces something, with the counts ("Site north: 2
+notes added, 1 picture replaced"); a save that only moves or resizes writes
+none. Event: `topology.changed {reason: "scene", view}`.
 
 **Things.** `Thing { id, name, kind: NodeKind, note, address, created_at,
 updated_at }` in the collection `topology.things`, drawn as the node
@@ -914,15 +919,19 @@ struct GateLink { a: String, b: String,        // a gate id or a node id
 
 Two gates are joined by one line when at least one physical link joins a
 device of one with a device of the other, and a gate to a device drawn on the
-same map in the same way. State comes from the monitor by name
-(`monitor.outages`, `alerts.list`) and is `unknown` without it. The screen asks
-again on `topology.changed`, `devices.state` and `alerts.changed`, at most
-every five seconds.
+same map in the same way. State comes from the monitor by name and is
+`unknown` without it: up, silent and cut off from `status` in
+`monitor.parents.list {device_ids}` for exactly the devices of the maps (500 a
+call), the alerts from `alerts.list`, and `monitor.outages` only for the name
+of a cause: its `devices` stop at 200, so counting them would draw the rest of
+a large outage as up. The screen asks again on `topology.changed`,
+`devices.state` and `alerts.changed`, at most every five seconds.
 
 ### The screen
 
 **The address**: `/topology?view=&layer=&node=&link=&find=&from=&to=&edit=1`.
-Everything the panels show can be sent to a colleague, and Back works.
+Everything the panels show can be sent to a colleague, and Back closes a panel
+before it leaves the map (part 11.7).
 
 **Editing.** The pencil in the toolbar becomes *Edit this map* (`E`), and
 hand-drawn links move into it. A strip of tools appears at the left: Select ·
@@ -934,9 +943,9 @@ of the page goes away: a double click still opens a device.
   with Shift held draws a frame around many. Devices, things and scene items
   are selected alike and move together (`topology.layout.save` for nodes, the
   scene for the rest). Arrows move the selection by 8, with Shift by 1; Ctrl
-  or ⌘ with `A` everything, `D` duplicates items, `Z` undoes, Shift `Z` redoes;
-  Delete removes items (a device or a thing is *hidden on this map* instead);
-  Escape clears the selection, then leaves editing.
+  with `A` everything, `D` duplicates items, `Z` undoes, `Y` or Shift `Z`
+  redoes; Delete removes items (a device or a thing is *hidden on this map*
+  instead); Escape clears the selection, then leaves editing.
 * *Snapping* to a grid of 8 and to the edges and centres of what is near, with
   thin guide lines; Alt switches it off while held. *Line up* (left, centre,
   right, top, middle, bottom) and *Spread evenly* in the selection's menu.
@@ -954,8 +963,9 @@ of the page goes away: a double click still opens a device.
   a map of gates laid out by the same algorithm as devices. Maps that exist
   under those names are left alone and used.
 * *Live value*: a device's reading or a check. Shown as label and value in the
-  metric's own unit; `—` when the newest sample is older than 2.5 times its
-  cadence, with the age on hover. A check shows its state's word.
+  metric's own unit; `—` when the newest sample is older than 2.5 times
+  `every_s`, which `metrics.latest` says for each series (part 6), with the
+  age on hover. A check shows its state's word.
 * *Choose the devices by hand…* (Views menu): the device picker over the
   view's filter, stored as `filter.device_ids`. *Rename…*, *Copy this map…*
   (places and scene with it) and *Start with this map* are in the same menu.
@@ -984,9 +994,9 @@ neighbour, PRN-2, since 09:14"), with the snapshots it rests on and the
 engine's notes. A click shows it on the map; what is gone is drawn as a ghost
 line until the panel closes.
 
-**Devices behind an outage** (part 2) are drawn hollow, "cut off", not red;
-the cause is marked. A gate shows its counts: "36 devices · 1 down, 30 cut
-off".
+**Devices behind an outage** (part 2) are drawn hollow, "cut off", not red,
+from their own `status` in `monitor.parents.list`; the cause is marked. A gate
+shows its counts: "36 devices · 1 down, 30 cut off".
 
 **Names.** When every device on a map begins with the same text up to a `/`,
 `-`, `.`, `_` or a space (three characters or more), the cards leave it out and
@@ -1013,6 +1023,8 @@ Engine: `a_scene_is_kept_when_an_older_screen_saves_the_view`,
 `a_gate_counts_a_device_once_however_many_maps_hold_it`,
 `a_gate_that_leads_back_to_its_own_map_ends`,
 `a_gate_without_monitoring_says_unknown`,
+`an_outage_of_three_hundred_devices_is_counted_whole_at_a_gate`,
+`moving_a_note_writes_no_audit_entry_and_deleting_one_does`,
 `two_gates_are_joined_when_a_cable_joins_their_devices`,
 `a_picture_of_another_feature_is_refused`,
 `a_map_claims_its_pictures`,
@@ -1113,11 +1125,34 @@ person accepts the new one or the old one comes back.
 `CheckState` gains `accepted: Option<{ value, at }>` and `seen: Option<{ value,
 at }>`. `checks.accept {id}` → `ServiceCheckView` makes what was last seen the
 accepted answer (`conflict` when nothing was seen yet; audited:
-`monitor.check.accept`). Editing what a check asks forgets both. A built-in
-rule, "A watched answer changed" (`check_state {kinds: ["dns", "tls", "https",
-"snmp"], state: "changed"}`, `medium`), tells people; `CheckAlertState` gains
-`changed`, and the built-in "Certificate about to expire" no longer matches a
-warning with that code.
+`monitor.check.accept`). Editing what a check asks forgets both.
+
+### Which warning a rule is about
+
+**Today** (read, `rules.rs`) one built-in rule, "Certificate about to expire",
+matches every warning of every check. With a slow page, a changed answer and
+a server that speaks an old dialect among the warnings, its name would lie.
+`CheckAlertState` therefore gains three words (`base` writes them and their
+evaluation):
+
+| `state` | Matches a run that ended in |
+|---|---|
+| `expiring` | a warning with the code `tls_expiring` |
+| `changed` | a warning with the code `changed` |
+| `other_warning` | a warning with any other code |
+| `warning` | any warning, as today |
+
+* "Certificate about to expire" becomes `expiring`; new are "A watched answer
+  changed" (`changed`, `medium`) and "A service check warns" (`other_warning`,
+  `low`).
+* `ensure_builtins` writes only rules that are missing, so a stored one would
+  keep its old condition for good. The crate therefore keeps, for each
+  built-in it has changed, the condition it shipped before: a stored rule
+  that still has exactly that condition gets the new one, once, at start,
+  with one audit entry; its name, severity, channels and switch stay a
+  person's. A rule somebody gave another condition is left alone. "A service
+  check warns" starts with the scope, channels and switch the certificate
+  rule has, so nobody who heard of such warnings stops hearing of them.
 
 `checks.try {device_id, spec, host?, timeout_ms?}` runs once and answers
 `{state: CheckState}`, keeping nothing: the form's **Try it** button.
@@ -1131,6 +1166,12 @@ Refusals (`invalid`, `details.field`):
 | `starttls` | "`smtps` is encrypted from the first byte; use `smtp` with STARTTLS or leave it off" |
 | `watch` | "a port has no answer to compare; watch a `dns`, `tls`, `https` or `snmp` check" |
 | `warn_ms` | "the warning time must be shorter than the time a run may take (2,000 ms)" |
+| `object` | of an `snmp` check, in `checks.save` as in `checks.try`: "this table holds the device's SNMP secrets" (`names::holds_secrets`, part 7). Without this the answer of a check would show a community that the walk hides |
+
+**A lost datagram is no outage.** `udp` sends again at one and at two thirds
+of the time allowed, on the same socket, and any answer counts. When more than
+one was sent, the answer's time is not recorded: nobody knows which of them it
+answers. The run says "answered at the second try".
 
 The screen: four more cards in `CheckDrawer`, with ready-made payloads for
 `udp` (SIP `OPTIONS`, a TFTP read request, a line of text); *Warn when slower
@@ -1148,6 +1189,7 @@ errors as `ProbeError`), and `http.rs` the search;
 
 Against servers the tests start on loopback, speaking real bytes:
 `a_silent_udp_port_and_a_closed_one_read_differently`,
+`one_lost_datagram_is_no_outage`,
 `an_unexpected_udp_answer_is_a_warning_not_an_outage`,
 `a_word_past_the_first_two_kilobytes_is_found`,
 `a_page_that_says_it_is_broken_is_down_though_it_answers_200`,
@@ -1162,7 +1204,10 @@ Against servers the tests start on loopback, speaking real bytes:
 `a_changed_dns_answer_warns_until_it_is_accepted`,
 `records_in_another_order_are_the_same_answer`,
 `a_renewed_certificate_from_the_same_issuer_is_no_change`,
-`a_slow_answer_warns`, `trying_a_check_keeps_nothing`.
+`a_slow_answer_warns`, `a_slow_page_is_not_called_an_expiring_certificate`,
+`the_certificate_rule_is_exchanged_once_and_an_edited_one_stays`,
+`a_check_of_a_table_that_holds_communities_is_refused`,
+`trying_a_check_keeps_nothing`.
 
 ---
 
@@ -1178,7 +1223,8 @@ address stored, the vault locked — is shown as a problem only after the first
 alert was lost on it (`status.rs` looks at `last_error`).
 
 Screen channels have their own repeats and quiet hours
-(`spec-local-alerts.md`); nothing here changes them.
+(`spec-local-alerts.md`); nothing here changes them. Of what follows, a screen
+hears the first notice, a rise and the end.
 
 ### Channels (contract)
 
@@ -1192,9 +1238,12 @@ struct Again { every_min: u32,     // 5 to 1,440
     at_most: u32 }                 // 1 to 100 repeats after the first message
 ```
 
-A new channel starts without either. The editor offers: *Say it again* — never
-(the default), every 15 min, 30 min, 1 h, 4 h, or typed — *for* critical alerts
-(the default) *at most* 20 times.
+The editor offers: *Say it again* — never, every 15 min, 30 min, 1 h, 4 h, or
+typed — *for* critical alerts (the default) *at most* 20 times. For a **new**
+channel it is ticked: every 30 minutes, critical alerts, 20 times. One message
+nobody saw is how an outage is slept through, and one click takes it away.
+That default is the form's: channels there are, and channels saved through
+the method without `again`, are told once as today.
 
 **Again.** While an alert is `firing`, has been announced, and is not
 snoozed, muted by a window, or behind an outage, a channel with `again` is told
@@ -1214,7 +1263,14 @@ clock: 14:32 now"). In them nothing is sent, except critical alerts with
   channel was quiet (22:00 to 07:00): 2 alerts are still open and follow; 4
   came and went", with the four in one line each, 20 at most, "and 11 more".
 
-**A rise.** A counted sighting takes the new title with it, always. When its
+**A title is put together in one place.** Three things want a say in it: the
+rule or the feature that raised the alert, the outage ("SW-CORE is down; 31
+devices hang on it", part 2) and the flaps (below). The alert keeps what the
+raiser said (`said`, written by `base`), and one function, `titles::of(alert)`,
+makes the title of it at every sighting, whenever an outage grows and whenever
+a port flaps again. So no sighting takes away what another part had added.
+
+**A rise.** A counted sighting takes what it says with it, always. When its
 severity is higher than the alert's, the channels are told `worse`: those that
 heard the alert, and those whose `min_severity` it now reaches. It is sent once
 for each rise, also for an acknowledged alert — whoever took it on should
@@ -1224,21 +1280,36 @@ does not change. A fall in severity is recorded and not sent. (So
 `docs/dev/features/detect.md` no longer has to say that a rise reaches no
 channel.)
 
+*Screens ring for a rise as they ring for a first notice.* `alert.screens` is
+worked out again (those it had, and those it now reaches), `notified_at` moves
+to the rise (the first time stays in `monitor_notices`), and `alerts.changed`
+carries `notification: "firing"` once more. That field keeps its two words.
+A screen takes everything in it that is not `firing` for a *resolved* (read,
+`LocalAlerts/decide.ts`), so a third word would play the falling chime for a
+reminder: `again` and `digest` are `null` there. One line changes on the
+screen: what it remembers of an alert (`Heard`, in `memory.ts` and
+`schedule.ts`) also holds the `notified_at` it belongs to, or the rise would
+count as played. An alert somebody has acknowledged does not ring again; its
+channels are told.
+
 **Up and down.** A link that flaps every few minutes sends two messages each
 time (read: every resolve ends the alert, and the next sighting is a new one).
 When the same key fires for the `flap_count`th time (4) within
 `flap_window_min` (60), the alert says so — "Gi1/0/3 on AS2 keeps going down
 (4 times in 37 min)" — and stays open until its condition has been clear for
 `flap_quiet_min` (15): one message when it begins, one when it is over.
-`Alert` gains `flaps: u32`, how often it came back while open. `flap_count: 0`
-switches it off.
+`Alert` gains `flaps: u32`, how often it came back while open, and
+`clear_since`, since when its condition has been clear: a sighting empties it,
+and the pass that comes every 15 s closes an alert whose time is up. That
+pass, not an evaluation, because an alert raised by another feature through
+`alerts.raise` is evaluated by nobody. `flap_count: 0` switches it off.
 
 **Taking an acknowledgement back**: `alerts.unack {id, note?}` → `Alert`:
 `firing` again, `acked_at` and `ack_note` cleared, the note and who had it kept
 in the event log, repeats run on from now. `conflict` when it is not
-acknowledged. `alerts.ack` gains `for_min: Option<u32>` (15 to 10,080):
-"I have it, but ask me again tomorrow" — it takes itself back when the time is
-up and the alert is still open.
+acknowledged. `alerts.ack` gains `for_min: Option<u32>` (15 to 10,080), kept
+as `acked_until`: "I have it, but ask me again tomorrow" — it takes itself
+back when the time is up and the alert is still open.
 
 ### What was sent to whom
 
@@ -1255,15 +1326,42 @@ others by now. Rows go with their alert. A restart repeats nothing early.
 sentences. A receiver that matches `stage: "firing"` keeps working: the first
 message is still that.
 
+**Teams.** The help text sends people to "a Teams connector", and Microsoft
+switched those off in May 2026 (its page on creating webhooks in Teams, as of
+14 December). A webhook now comes from the *Workflows* app, and the form says
+how: "In Teams: Workflows → *Send webhook alerts to a channel* → copy the
+address here". What is sent becomes an Adaptive Card in a message:
+
+```json
+{"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive",
+  "content": {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard", "version": "1.4",
+    "body": [{"type": "TextBlock", "weight": "Bolder", "wrap": true, "text": "…"}, {"type": "FactSet", "facts": [{"title": "…", "value": "…"}]}],
+    "actions": [{"type": "Action.OpenUrl", "title": "Open the alert", "url": "…"}]}}]}
+```
+
+That page says a workflow still shows the card sent today (`MessageCard`) but
+not its buttons that post; the new one is documented for both, and its button
+opens the alert (11.15). `docs/dev/features/monitor.md` says that a workflow
+belongs to the person who made it and stops when they leave, unless somebody
+is made its second owner. It counts as done when one real workflow has shown
+an alert, a reminder and an end.
+
 ### Seeing it before it matters
 
 * **`monitor.status.problems`** gains one entry of kind `channel` for each
   enabled channel that would send nothing, in the words its test gives
   (`notify::refusal`): "`Night phone` sends nothing: it has no address
   stored"; and one, once, when the vault is locked and a channel's address is
-  in it: "The credential vault is locked, so 3 notification channels send
+  it: "The credential vault is locked, so 3 notification channels send
   nothing until it is unlocked." It is there from the moment it is true, not
   from the first loss.
+* **Nobody is told.** Once a device that is no lab's is monitored and no
+  enabled channel sends anything anywhere, the problems gain (kind
+  `nobody_told`): "Nobody is told of an alert unless Nocturne is open on a
+  screen: there is no channel for messages" [Add a channel], or, where no
+  screen rings either, "Nobody is told of any alert". *That is how we want
+  it* in its menu sets `messages_not_wanted` (section `monitoring`) and ends
+  it.
 * **`notify.audience {rule_id?, severity, device_id?, at?}`** → `{channels:
   [{id, name, kind, hears: bool, why, repeats: Option<String>}]}`: who would
   be told, and why not. "`E-mail` — not now: quiet until 07:00, then in one
@@ -1277,10 +1375,28 @@ Refusals: `every_min` "say it again every 5 minutes to a day"; `at_most` "1 to
 100 times"; `quiet` as for screens; `again` on a screen channel "a screen's
 repeats are set with its sounds".
 
-*Interface*: `ChannelDrawer` gains the two groups; `AlertDrawer` *Acknowledge*
-becomes a split button (*until it is resolved* · *for 4 hours* · *until
-tomorrow 08:00*), and for an acknowledged alert *Give it back*; the list's row
-menu the same. The `Alerts` state filter needs nothing new.
+*Interface*: `ChannelDrawer` gains the two groups, and a new channel is saved
+and tried in one step: [Save and send a test], with what the receiver said.
+
+**One button for an alert.** Today there are three that sound alike —
+*Acknowledge*, *Snooze*, *Resolve*, the last one the most prominent (read,
+`AlertDrawer.tsx`) — and none says what becomes of the messages. There is one,
+**I have it**, in the same words in the drawer, in a row, for several rows, on
+the strip of a ringing screen, in the header's list and on a phone, with a
+menu under it. Each entry says what it does:
+
+| Entry | Does | Says |
+|---|---|---|
+| **I have it** (the button) | `alerts.ack` | "No more messages. The list shows that somebody has it" |
+| …for 4 hours · until tomorrow 08:00 · until… | `alerts.ack {for_min}` | "People are told again at 18:32 if it is still there" |
+| **Not now**: 1 hour · 4 hours · until tomorrow 08:00 · until… | `alerts.snooze` | "Nobody has it. People are told again at 15:32" |
+| *It is over* | `alerts.resolve` | "Closes it by hand. If it is still there, the next look opens it again" |
+| *Give it back* (when somebody has it) | `alerts.unack` | "Nobody has it any more, and the reminders go on" |
+
+A note can be typed in the same menu, and is asked for nowhere. The filter of
+the list calls the states *Nobody has it*, *Somebody has it*, *Not now*,
+*Over*; the names on the wire stay. Where people sign in (`spec-people.md`),
+the list says who has it.
 
 ### Tests
 
@@ -1292,13 +1408,20 @@ menu the same. The `Alerts` state filter needs nothing new.
 `what_came_and_went_is_one_message`,
 `quiet_hours_over_midnight_belong_to_the_day_they_began`,
 `a_rise_is_told_once_with_the_new_title`,
+`the_next_sighting_keeps_what_an_outage_and_a_flap_added_to_the_title`,
 `a_rise_reaches_a_channel_the_first_severity_did_not`,
+`a_rise_rings_on_a_screen_that_had_played_the_alert_already`,
+`a_reminder_is_never_heard_as_a_resolved_on_a_screen`,
 `a_rise_ends_a_snooze_but_not_a_window`, `a_fall_is_recorded_and_not_told`,
 `an_acknowledgement_with_a_time_takes_itself_back`,
 `a_link_that_flaps_is_one_alert_until_it_has_been_quiet`,
+`a_flapping_alert_of_another_feature_ends_by_itself`,
 `a_resolved_goes_to_who_heard_the_alert_though_the_rule_changed`,
 `a_channel_without_an_address_is_a_problem_before_any_alert`,
 `a_locked_vault_is_one_problem_not_one_per_channel`,
+`an_installation_without_a_channel_says_so`,
+`the_teams_card_is_the_documented_one` (field by field against the example of
+Microsoft's page),
 `a_restart_does_not_repeat_early`,
 `who_would_be_told_agrees_with_who_is_told` (the same function answers both).
 
@@ -1320,7 +1443,7 @@ Collection `monitor_readings`:
 struct Reading {
     id: String,
     name: String,                   // "Battery charge"; 1 to 64, unique ignoring case
-    key: String,                    // the metric is `own.<key>`: a-z, 0-9, `_`, 1 to 32; made from the name, fixed for good
+    key: String,                    // the metric is `own.<key>`: a-z, 0-9, `_`, 1 to 32; made by the engine, fixed for good
     scope: Scope,                   // which devices, as an alert rule's
     object: String,                 // as typed: `upsEstimatedChargeRemaining.0` or a number
     oid: String,                    // what that is; worked out when saved
@@ -1337,6 +1460,10 @@ struct Reading {
 }
 ```
 
+* The **key** is the name in small letters, everything else an `_`, cut at 32.
+  What gives no letter ("Аккумулятор", "电池") becomes `reading`, and what is
+  taken gets a number: `battery_charge_2`. `monitor.readings.save` answers
+  it. A key of a deleted reading whose history was kept counts as taken.
 * Read in the device's own SNMP session after the interface tables, for asked
   devices with an SNMP source; in a poll at most 32 single objects and four
   tables of 256 rows. What a cap leaves out is said, never dropped.
@@ -1365,12 +1492,17 @@ struct Reading {
 | `monitor.readings.save` | `Reading` without `id`, `key`, `oid`, or with `id` → `Reading` |
 | `monitor.readings.delete` | `{id, history?: "keep"\|"delete"}` → `{deleted, rules: [name]}`; `conflict` naming the rules that use it, unless `force: true` |
 | `monitor.readings.try` | `{device_id, object, shape?, label_oid?, only?, kind?, of?, scale?}` → `{oid, name?, type, rows: [{instance, raw, value?}] (20), total, note?}`; a counter is read twice, five seconds apart |
-| `metrics.latest` | `{metrics: [..8], device_ids?: [..1000], instance?, within_s?: 900}` → `{rows: [{device_id, metric, instance, value, at}], truncated}`, 20,000 at most |
+| `metrics.latest` | `{metrics: [..8], device_ids?: [..1000], instance?, within_s?}` → `{rows: [{device_id, metric, instance, value, at, every_s}], truncated}`, 20,000 at most |
 
-`metrics.latest` is the newest sample of each series, by the store's own index.
-Health reads its columns with it: today it uses `metrics.top`, which stops at
-500 rows, so on a larger network the columns of the other devices are blank
-(read, `Health.tsx`).
+`metrics.latest` is the newest sample of each series, by the store's own index,
+however old it is: `at` says when. `every_s` is how often the monitor means to
+record that series (the device's interval, the command line's for what is read
+there, the reading's, the check's), `null` where nobody records it any more:
+so one rule for "too old", 2.5 times `every_s`, fits a ping and a temperature
+that is read once an hour. `within_s` leaves older ones out. Health reads its
+columns with it: today it uses `metrics.top`, which stops at 500 rows, so on a
+larger network the columns of the other devices are blank (read,
+`Health.tsx`).
 
 Refusals: `object` "`upsCharge` is not an object Nocturne knows; type its
 number, or pick one from the list"; `object` for a shape that does not fit
@@ -1385,7 +1517,8 @@ the device's SNMP secrets".
 holding. An alert of a rule on such a series records `metric` beside
 `instance` — for every threshold rule, so that an alert of a rule with a glob
 (`if.*_err_ps`) can be charted too, which it cannot today (read,
-`AlertDrawer.tsx`: "there is no one series to draw").
+`AlertDrawer.tsx`: "there is no one series to draw"). What a rule with a glob
+does wrong today is mended first (10m).
 
 ### Screens
 
@@ -1404,7 +1537,8 @@ counts, and an editor:
    part 7) and accepts a number.
 3. *Try it on* a device: what comes back, raw and as it would be recorded.
    Rows show in a small table; a click on a column makes it the label.
-4. *Gauge or counter*, unit, scale, names of states, which devices.
+4. *Gauge or counter*, unit, scale, names of states, which devices (the form
+   for a scope, 11.14: "covers 4 devices").
 
 Under *Save*: "Recorded as `own.battery_charge` on 4 devices from their next
 poll." In the chart explorer, the rule editor, the map's values and the wall
@@ -1419,6 +1553,17 @@ the address (`/monitoring/charts?s=<device>~<metric>~<instance>&…&range=`), so
 a chart can be sent and reopened, and *Put on a board…* (part 8) makes one
 stay.
 
+**A range is not only "the last…".** **Today** (read) a chart shows the last 5
+minutes to 30 days, dragging over it does nothing, and last Tuesday's outage
+cannot be looked at. *From … to …* stands beside the ranges (two fields; it
+opens with what is on the screen). Dragging across a chart zooms into that
+stretch, a double click or Backspace goes back one step, and on the keyboard
+`+`, `-` and the arrows do the same around the cursor. `range=` takes a word
+(`24h`) or two moments (`<from>~<to>`, milliseconds), so a zoom can be sent.
+All charts of one page show one range and zoom together. While a fixed range
+is open nothing moves under the reader, and the page says "Not live" [Back to
+now].
+
 ### Tests
 
 `an_object_is_recorded_under_its_own_name`,
@@ -1429,7 +1574,10 @@ stay.
 `text_that_is_not_a_number_is_said_and_not_recorded`,
 `a_device_without_the_object_is_not_failing_and_is_asked_less`,
 `a_state_fires_when_it_is_that_state_and_clears_when_it_is_not`,
-`the_key_outlives_a_new_name`,
+`the_key_outlives_a_new_name`, `two_names_never_share_a_series`,
+`a_name_without_latin_letters_gets_a_key_of_its_own`,
+`the_newest_sample_is_answered_whatever_its_age_and_says_when_the_next_is_due`,
+`a_range_in_the_past_survives_a_reload` (end to end),
 `a_reading_in_use_by_a_rule_is_not_deleted_by_accident`,
 `a_table_that_holds_communities_is_refused`,
 `an_alert_of_a_glob_names_its_series`,
