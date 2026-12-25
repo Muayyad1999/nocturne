@@ -166,4 +166,6 @@ fallback page that says so.
   and build, the end-to-end suite, and a compile of the desktop shell
   (which `cargo test` never touches, because it is outside
   `default-members`). Installers and server binaries are built by
-  `release.yml` on a tag, not on every push.
+  `release.yml` on a tag, not on every push. `try.yml` runs only the crates and
+  browser tests you name, on any branch, by hand: quicker while working, and
+  never a substitute for all of CI before something goes onto `main`.
