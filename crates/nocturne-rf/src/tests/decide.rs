@@ -813,6 +813,23 @@ fn a_master_nocturne_cannot_ask_still_gets_its_best_channel_for_whoever_controls
         words.text
     );
 
+    // T1 turned round, the neighbour 60 % of the time on the slave's channel:
+    // a move worth making where the slave is the one nobody can ask is worth
+    // saying where it is the master. Asked for four times a link's usual gain
+    // instead of twice, it would be kept from the person who could make it.
+    let mut t1_from_the_slave = link(
+        ch(5755, 40),
+        Vec::new(),
+        vec![usage("s", End::Slave, &[(5745, 20, -70.0, 60.0)])],
+    );
+    slave_only(&mut t1_from_the_slave, clean_now());
+    t1_from_the_slave.candidates = candidates(&[ch(5795, 40)]);
+    let worth_it = evaluate(&t1_from_the_slave);
+    share(worth_it.base.unwrap(), 0.551, 0.551);
+    share(worth_it.gain.unwrap(), 0.399, 0.399);
+    assert_eq!(worth_it.best, Some(ch(5795, 40)));
+    assert_eq!(worth_it.decision, Decision::Proposal);
+
     // What the slave rules out stays ruled out: a channel it does not look on
     // is recommended to nobody, and the person is told to prepare the slave,
     // not that the channel is a radar channel.
@@ -826,6 +843,19 @@ fn a_master_nocturne_cannot_ask_still_gets_its_best_channel_for_whoever_controls
     assert_eq!(not_there.decision, Decision::Stay);
     let kinds: Vec<FindingKind> = not_there.findings.iter().map(|f| f.kind).collect();
     assert_eq!(kinds, vec![FindingKind::SlaveCannotFollow]);
+
+    // Where the slave cannot be asked either, no list says that anybody may
+    // use the channel: it is recommended to nobody, and nothing read says that
+    // it is clear.
+    let mut nobody = input.clone();
+    nobody.link.slave.radio = None;
+    let neither = evaluate(&nobody);
+    let unread = scored(&neither, ch(5795, 40));
+    share(unread.q, 1.0, 1.000);
+    assert_eq!(unread.not_a_target.len(), 2);
+    assert_eq!(unread.rank, None);
+    figure(unread.required, 0.4, 0.40, 2);
+    assert_eq!((neither.best, neither.decision), (None, Decision::Stay));
 
     // A master that can be read is judged by its own list, and a proposal
     // for it is not this recommendation.

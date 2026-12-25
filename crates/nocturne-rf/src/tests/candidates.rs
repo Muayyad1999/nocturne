@@ -1395,6 +1395,79 @@ fn an_operators_radio_at_an_end_nobody_surveyed_still_counts() {
 }
 
 #[test]
+fn radios_that_add_as_much_on_paper_add_no_more_by_a_last_digit() {
+    // Three of the operator's radios at a master nobody surveyed, none of
+    // their levels measured. The link is on 5755/80, all of which L3 fills,
+    // with L4 beside it; on 5695/80 a quarter of L3 and three quarters of L4
+    // fall into it, with L2 beside it. That is one radio's whole power and one
+    // radio's leakage both times, and as doubles the second sum comes out
+    // 7e-21 mW over the first. It is no more: the present figures stand, and
+    // no coupling is named for what rests on none.
+    let mut input = link(ch(5755, 80), Vec::new(), vec![usage("s", End::Slave, &[])]);
+    input.link.master.present = Some(Present {
+        width_mhz: 80,
+        ..clean_now()
+    });
+    input.link.master.own = [
+        ("MAST/L2", ch(5645, 20)),
+        ("MAST/L3", ch(5755, 80)),
+        ("MAST/L4", ch(5675, 80)),
+    ]
+    .map(|(name, channel)| OwnRadio {
+        name: name.to_string(),
+        addresses: Vec::new(),
+        channel,
+        coupled_dbm: None,
+        synchronised: false,
+    })
+    .to_vec();
+    input.candidates = candidates(&[ch(5695, 80)]);
+    let outcome = evaluate(&input);
+    let candidate = scored(&outcome, ch(5695, 80));
+    assert_eq!(candidate.ends.master.quiet_snr_db, 37.0);
+    assert!(
+        !candidate
+            .assumed
+            .iter()
+            .any(|what| what.starts_with("coupling")),
+        "{:?}",
+        candidate.assumed
+    );
+}
+
+#[test]
+fn a_width_the_band_cannot_carry_is_said_before_what_nobody_knows_of_it() {
+    // 160 MHz, in a band whose table stops at 80, over spectrum the slave
+    // never surveyed.
+    let mut input = t1();
+    let wide = Channel::new(5825, 160, 70);
+    input.candidates = candidates(&[wide]);
+    let outcome = evaluate(&input);
+    assert_eq!(outcome.not_scored.len(), 1);
+    assert_eq!(
+        outcome.not_scored[0].reason,
+        "the radio's band has no rate table for 160 MHz"
+    );
+    // The same of the channel in use: there is no baseline, and nothing to
+    // compare the others with.
+    input.link.need = NeedInput {
+        committed_down_bps: Some(20e6),
+        committed_up_bps: Some(20e6),
+        ..NeedInput::default()
+    };
+    input.link.current = wide;
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let no_baseline = evaluate(&input);
+    assert_eq!(no_baseline.current, None);
+    assert_eq!(
+        no_baseline.why,
+        "the current channel cannot be scored: the radio's band has no rate table for 160 MHz"
+    );
+    assert_eq!(scored(&no_baseline, ch(5795, 40)).gain, None);
+    assert_eq!(no_baseline.decision, Decision::Stay);
+}
+
+#[test]
 fn a_neighbour_nobody_surveyed_is_harmed_all_the_same() {
     // T6 with L2 never surveyed: its present figures are clean at both ends,
     // signal -55. L1 beside it takes 0.700 of its share as in T6, and the

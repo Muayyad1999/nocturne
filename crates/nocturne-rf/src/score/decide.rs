@@ -3,7 +3,7 @@
 //! ```text
 //! base     = max( A(cur), k_dfs(cur) * Qach(cur) )      A(cur) alone where Qach is unknown
 //! gain     = A(best) - base
-//! required = min_gain * (2 if an end is blind)           (and twice that for a radar channel)
+//! required = min_gain * (2 if an end is blind)           (shown as twice that for a radar channel)
 //! qualifies today = gain >= required AND A(best) >= min_ratio * base
 //! ```
 //!
@@ -193,15 +193,7 @@ pub(super) fn decide(
                     "Nocturne can read nothing of the master and cannot write it: {channel} is a \
                      recommendation for whoever controls the master. Set it on the master: Nocturne \
                      cannot write it. Whether the master may use {channel} (its own list, its radar \
-                     marks, its power limit) could not be read, and is that person's to check{}",
-                    if slave_unseen {
-                        format!(
-                            ", with that the slave looks on {} MHz: its list cannot be read either",
-                            channel.control_mhz
-                        )
-                    } else {
-                        String::new()
-                    }
+                     marks, its power limit) could not be read, and is that person's to check"
                 ),
             });
         } else if slave_unseen {

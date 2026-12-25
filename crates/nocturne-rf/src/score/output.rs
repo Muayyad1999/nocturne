@@ -84,7 +84,8 @@ pub struct Scored {
     /// `a` less the baseline; `None` for the current channel, and where the
     /// current channel cannot be scored.
     pub gain: Option<f64>,
-    /// What a move there would have had to gain.
+    /// What a move there has to gain; for a radar channel, which is never
+    /// moved to, what it would have had to.
     pub required: f64,
     pub evidence: Ends<Class>,
     pub ends: Ends<EndFigures>,
@@ -176,7 +177,8 @@ pub struct Outcome {
     pub candidates: Vec<Scored>,
     pub not_scored: Vec<NotScored>,
     pub decision: Decision,
-    /// Why, in one sentence.
+    /// Why, in one sentence. A proposal for a link whose need is not known
+    /// says so here.
     pub why: String,
     /// The highest-ranked possible target other than the current channel;
     /// where the master cannot be asked, the highest-ranked channel that only

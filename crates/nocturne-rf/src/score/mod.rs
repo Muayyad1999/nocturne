@@ -21,6 +21,18 @@
 //! is not finite never enters the arithmetic, and no sum is taken over no
 //! bins: either would read as a perfect channel or as no modulation at all.
 //!
+//! A link of which Nocturne can ask only one end is scored all the same.
+//! Where that is the master, its own list decides and a person states that
+//! the slave will follow. Where it is the slave, no channel is a possible
+//! target, because Nocturne changes nothing on a master it cannot read; the
+//! channel that only this keeps from being one is ranked, and recommended with
+//! its evidence to whoever controls the master, who sets it there by hand.
+//!
+//! The operator's own radios are counted at both ends of a link and at the
+//! ends of the other links at its sites, surveyed or not: where they stand is
+//! known, and a channel one of them is on is never "as good as now" for want
+//! of a survey.
+//!
 //! The same input always gives the same answer, on every machine: the
 //! arithmetic is `lin` and `db` and the four operations, in a fixed order,
 //! and every comparison with a threshold is made in whole hundredths of a

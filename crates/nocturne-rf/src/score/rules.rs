@@ -53,10 +53,12 @@ pub(super) fn radar_status(input: &EngineInput, c: &Channel) -> Radar {
 /// master makes every channel's status unknown, the present one's too, which
 /// says nothing of this one: so this is what a gain on such a link is held
 /// against, and what says why a channel is not offered. Never what a channel
-/// is priced by.
+/// is priced by. Where neither end can be asked nothing was read, and
+/// nothing says that a channel is clear.
 pub(super) fn radar_status_read(input: &EngineInput, c: &Channel) -> Radar {
-    let mut status = Radar::NotRadar;
-    for facts in [&input.link.master.radio, &input.link.slave.radio]
+    let link = &input.link;
+    let mut read: Option<Radar> = None;
+    for facts in [&link.master.radio, &link.slave.radio]
         .into_iter()
         .flatten()
     {
@@ -64,13 +66,13 @@ pub(super) fn radar_status_read(input: &EngineInput, c: &Channel) -> Radar {
             Some(rows) => rows_spanned(c, rows).radar(),
             None => Radar::Unknown,
         };
-        status = match (status, here) {
-            (Radar::Radar, _) | (_, Radar::Radar) => Radar::Radar,
-            (Radar::Unknown, _) | (_, Radar::Unknown) => Radar::Unknown,
+        read = Some(match (read, here) {
+            (Some(Radar::Radar), _) | (_, Radar::Radar) => Radar::Radar,
+            (Some(Radar::Unknown), _) | (_, Radar::Unknown) => Radar::Unknown,
             _ => Radar::NotRadar,
-        };
+        });
     }
-    status
+    read.unwrap_or(Radar::Unknown)
 }
 
 /// What the transmitter `end` gives up on `c` against the channel in use, dB:
@@ -114,9 +116,11 @@ pub(super) fn power_term(
 pub(super) struct Judged {
     /// Rule by rule; empty where it is a possible target.
     pub reasons: Vec<String>,
-    /// The master cannot be asked, and that is all that keeps the channel
-    /// from being a possible target: Nocturne cannot change such a link, and
-    /// the channel is recommended to whoever controls the master.
+    /// The master cannot be asked, the slave can, and that is all that keeps
+    /// the channel from being a possible target: Nocturne cannot change such
+    /// a link, and the channel is recommended to whoever controls the
+    /// master. Where the slave cannot be asked either, no list says that
+    /// anybody may use the channel, and it is recommended to nobody.
     pub only_the_master_unseen: bool,
     /// The slave's list does not hold the channel's control frequency, and
     /// beside a master that cannot be asked that is all that keeps it from
@@ -160,7 +164,9 @@ pub(super) fn not_a_target(
     };
     let (others, unprepared) = judged(input, c, master, slave, lowest_snr_db);
     Judged {
-        only_the_master_unseen: !unseen.is_empty() && others.is_empty(),
+        only_the_master_unseen: !unseen.is_empty()
+            && link.slave.radio.is_some()
+            && others.is_empty(),
         only_unprepared: unprepared && others.len() == 1,
         reasons: unseen.into_iter().chain(others).collect(),
     }

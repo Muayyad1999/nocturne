@@ -34,7 +34,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::channel::{Channel, MAX_WIDTH_MHZ, Span};
-use crate::level::{db, lin, meets};
+use crate::level::{db, hundredths, lin, meets};
 use crate::rate::RateTable;
 use crate::survey::{BinState, Bins, Coverage, End, Peer, combine, placements};
 
@@ -344,6 +344,11 @@ impl<'a> EndEvidence<'a> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        // A width the band cannot carry is what is wrong with the channel,
+        // whatever is known or not known of its spectrum.
+        if arith.rate(0.0, case.channel.width_mhz).is_none() {
+            return Err(no_table(case.channel));
+        }
         if self.observed {
             self.surveyed(case, arith)
         } else {
@@ -517,8 +522,12 @@ impl<'a> EndEvidence<'a> {
 
         let (there, reaching) = self.own_power(c, case.beside, arith);
         let (now, _) = self.own_power(case.present, case.beside_now, arith);
-        let more = there - now;
-        if more > 0.0 {
+        // More is a level that is higher in whole hundredths, as levels are
+        // compared everywhere: what stands as far on one side of the link as
+        // on the other adds the same on paper, and the last digit of a sum
+        // must not say otherwise.
+        if hundredths(db(there)) > hundredths(db(now)) {
+            let more = there - now;
             // A level can be held against a noise only through the signal.
             let signal = self
                 .input
@@ -566,9 +575,12 @@ impl<'a> EndEvidence<'a> {
         c: &Channel,
         arith: &Arith,
     ) -> Result<f64, String> {
-        let no_table = || format!("the radio's band has no rate table for {} MHz", c.width_mhz);
-        let quiet = arith.rate(quiet_snr, c.width_mhz).ok_or_else(no_table)?;
-        let busy_rate = arith.rate(busy_snr, c.width_mhz).ok_or_else(no_table)?;
+        let quiet = arith
+            .rate(quiet_snr, c.width_mhz)
+            .ok_or_else(|| no_table(c))?;
+        let busy_rate = arith
+            .rate(busy_snr, c.width_mhz)
+            .ok_or_else(|| no_table(c))?;
         let rate = (1.0 - busy) * quiet + busy * busy_rate;
         if !rate.is_finite() {
             return Err(format!(
@@ -578,6 +590,10 @@ impl<'a> EndEvidence<'a> {
         }
         Ok(rate)
     }
+}
+
+fn no_table(c: &Channel) -> String {
+    format!("the radio's band has no rate table for {} MHz", c.width_mhz)
 }
 
 /// The radios whose level nobody measured, as the evaluation names them.

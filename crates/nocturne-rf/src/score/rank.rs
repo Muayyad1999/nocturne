@@ -1,5 +1,7 @@
 //! The ranking of the possible targets and the current channel
-//! (`docs/dev/spec-radio.md`, "The operator's other links").
+//! (`docs/dev/spec-radio.md`, "The operator's other links"); on a link whose
+//! master cannot be asked, of the channels only that keeps from being
+//! possible targets.
 //!
 //! By `A`, highest first. Among channels within 0.001 of each other the
 //! current channel comes first; then the lower `harm`; then a channel on
@@ -49,9 +51,9 @@ fn tie_key(ctx: &Ctx, draft: &Draft) -> TieKey {
     )
 }
 
-/// Ranks the possible targets and the current channel among `drafts`,
-/// filling each one's `rank` and `scan_cannot_tell`, and returns their
-/// indices in rank order.
+/// Ranks the drafts that may be moved to and the current channel, filling
+/// each one's `rank` and `scan_cannot_tell`, and returns their indices in rank
+/// order.
 pub(super) fn rank(ctx: &Ctx, drafts: &mut [Draft]) -> Vec<usize> {
     let keys: Vec<TieKey> = drafts.iter().map(|draft| tie_key(ctx, draft)).collect();
     // In whole millionths, as every share is held: two channels equal on
