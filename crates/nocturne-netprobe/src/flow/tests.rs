@@ -1851,6 +1851,38 @@ async fn a_datagram_bigger_than_the_queue_is_let_through_when_nothing_waits() {
     assert_eq!(collector.dropped(), Dropped::default());
 }
 
+#[tokio::test]
+async fn a_datagram_nobody_can_read_is_counted_though_nothing_follows_it() {
+    let (collector, _queue) = FlowCollector::start(
+        "127.0.0.1:0".parse().unwrap(),
+        records(5),
+        SharedDecoder::new(),
+    )
+    .await
+    .unwrap();
+    let exporter = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    exporter
+        .send_to(b"no flow export at all", collector.local_addr())
+        .await
+        .unwrap();
+    // An exporter that sends only what cannot be read has to show in the counters: they are
+    // all a person has to go by when nothing arrives.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while collector.stats().errors == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the collector says {:?}",
+            collector.stats()
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        (collector.stats().errors, collector.stats().records),
+        (1, 0)
+    );
+    assert_eq!(collector.waiting(), 0);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn a_record_said_to_be_decoded_is_already_waiting_or_dropped() {
     // Records of one byte, so many of them that there is time to look between two steps.
