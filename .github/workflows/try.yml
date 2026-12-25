@@ -1,20 +1,20 @@
 name: Try
 
-# Part of the tests, by hand, on any branch: the crates and the browser tests
-# somebody is working on, a few minutes instead of all of CI. It never stands
-# in for CI: what goes onto main has been through every job of ci.yml.
+# Part of the tests, by hand, on the branch it is started on: the crates and
+# the browser tests somebody is working on, a few minutes instead of all of
+# CI. It never stands in for CI: what goes onto main has been through every
+# job of ci.yml.
 #
-#   gh workflow run try.yml -f branch=my-branch \
+#   gh workflow run try.yml --ref my-branch \
 #     -f rust="nocturne-monitor nocturne-suite; nocturne-app" -f specs="monitoring"
-run-name: try ${{ inputs.label || inputs.branch }}
+#
+# Start it on the branch it is about, never on main: GitHub files a run, and
+# its red marks, under the branch it was started on.
+run-name: try ${{ inputs.label || github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
-      branch:
-        description: The branch to test
-        type: string
-        required: true
       rust:
         description: Crates to lint and test; a semicolon starts another job
         type: string
@@ -46,6 +46,10 @@ env:
 # The job names of ci.yml are kept (rust, rust-portability, e2e) because the
 # build cache is found by them, and nothing here writes a cache: a branch's
 # own would push main's out of the space there is.
+#
+# Every job that tests may fail without failing the run (`continue-on-error`).
+# A test that fails here is the answer to a question somebody asked about work
+# in progress: the job is red, and nobody is mailed about a broken build.
 jobs:
   plan:
     name: What to run
@@ -77,6 +81,7 @@ jobs:
 
   rust:
     name: ${{ matrix.crates }} (Linux)
+    continue-on-error: true
     needs: plan
     if: needs.plan.outputs.linux != '[]'
     strategy:
@@ -86,8 +91,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.branch }}
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
@@ -119,6 +122,7 @@ jobs:
 
   rust-portability:
     name: ${{ matrix.crates }} (${{ matrix.os }})
+    continue-on-error: true
     needs: plan
     if: needs.plan.outputs.elsewhere != '[]'
     strategy:
@@ -128,8 +132,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.branch }}
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
@@ -145,12 +147,11 @@ jobs:
 
   ui:
     name: Interface
+    continue-on-error: true
     if: inputs.ui
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.branch }}
       - run: ./scripts/check-case-collisions.sh
       - uses: pnpm/action-setup@v4
         with:
@@ -167,6 +168,7 @@ jobs:
 
   e2e:
     name: Browser tests ${{ matrix.shard }}
+    continue-on-error: true
     needs: plan
     if: needs.plan.outputs.shards != '[]'
     strategy:
@@ -176,8 +178,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.branch }}
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
