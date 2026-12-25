@@ -257,7 +257,8 @@ never cite a probe that was not sent; crawl over three fake devices whose
 collected neighbours point at each other (depth limits, no loops, path
 recording, `add: false` vs `true`) — give the fakes canned `show cdp
 neighbors detail` / `show lldp neighbors detail` outputs and a test profile
-that parses them; a crawl from devices on the real network (fakes served over
+that parses them; a device that shows one of its tables or none; what is
+ignored, and tables longer than a crawl follows; a crawl from devices on the real network (fakes served over
 SSH on loopback) and from lab devices (fakes behind the simulator), the
 latter sending no packet at all, also when a lab console is reached over SSH
 like any device; the leash on crawl candidates; cancellation mid-scan, of a
