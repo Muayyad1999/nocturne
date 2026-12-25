@@ -17,8 +17,8 @@ picture, and one place to set up one of them or two hundred. The menu calls it
   on the switch. A camera behind an unmanaged switch has its building all the
   same; what is not known is counted, and each number is one click from being
   repaired.
-* The picture beside the port, live after a second or two, and never a frozen
-  picture that looks alive.
+* The picture beside the port: a still at once, live with the next whole
+  picture, and never a frozen one that looks alive.
 * One sentence when something is wrong: state and since when, where, why, what
   next.
 * A wall with tours and further monitors, steering, sound, speaking, and "ten
@@ -58,8 +58,8 @@ machine. *Copy*: film handed out. *Case*: a folder of what belongs together.
 1. The network is asked first, the camera second. A switch answers without the
    camera's login, cannot be locked by us, and knows about a camera that is
    dead.
-2. One refused login ends everything automatic for that device, on every
-   protocol, until a person acts.
+2. One refused login ends everything automatic that signs in from the same list
+   of accounts, on every protocol, until a person acts.
 3. A place is never copied. It is asked for, so one corrected building corrects
    two hundred cameras.
 4. *Not known*, *not asked*, *cannot be asked* and *could not ask* are four
@@ -102,7 +102,7 @@ first part is one of these words, and no screen has others:
 | `off` Off | its port gives no power or is shut, or a person marked it off | a guess |
 | `cannot_say` Cannot say | what would tell us does not answer itself: the recorder, the way to that network | fine |
 | `not_asked` Not asked | nothing watches it, and why | a fault |
-| `refused` Login refused · `locked` Locked until 14:22 · `new` No password yet | three things with three ways out | "offline" |
+| `refused` Login refused · `locked` Locked until 14:22 · `new` No password yet | three things with three ways out; a make that does not tell the first two apart is "Refused or locked: it does not say which" | "offline" |
 | `stopped` Picture stopped at 14:03 | connected, and no new picture since | live |
 | `not_recorded` Not recorded · `not_told` Could not ask | the recorder says there is nothing · the recorder did not answer | each other |
 
@@ -125,10 +125,10 @@ second list. Of the inventory's record:
 | Field | For a camera |
 |---|---|
 | `name` | the one name. What the camera, its picture and the recorder say are *seen* names, compared with this one |
-| `address` | its address; empty for a camera that only its recorder can reach |
+| `address` | its address; empty for a camera that only its recorder can reach. The inventory takes an empty address with `transport: none`, and an empty text finds no device ("Asked of others") |
 | `profile` | `dahua_camera`, `uniview_recorder` …; `onvif_camera` where only the standard is known |
 | `role` | `camera`, `recorder`, `encoder` or `intercom` |
-| `transport` | `none`: it has no command line; `sim` in a lab |
+| `transport` | `none`: it has no command line. In a lab too: there its field `lab` leads every connection into the lab |
 | `port` | the port the monitor knocks at where echoes are not answered: 554 |
 | `credential_id` | the everyday login |
 | `site` | free text as today, **never written by this feature**: the building comes from the switch |
@@ -143,21 +143,26 @@ Camera {                     // table `camera`, one row per device_id
   state: 'in_use'|'spare'|'not_mounted'|'retired', state_at,
   looks_at?: string,         // where it looks, in words; a gate or a door as a thing is `sees` of Places. Where it hangs is a place, asked for, not kept
   lenses?: [{ channel, name?, looks_at?, turn?: 0|90|180|270, fisheye?: bool }],  // only where there is more to say than for channel 1
-  beside?: { left?: Lens, right?: Lens }, order?: number,   // its neighbours; the order somebody walks past
+  beside?: { left?: Lens, right?: Lens, opposite?: Lens }, order?: number,   // its neighbours; the order somebody walks past
   shows?: ['street'|'neighbour'|'workplace'|'private'], why?: string, keep_days?: int,     // for the register, and for what is kept
   hands_off?: { why, by, at, only?: [property] },          // in no batch, restarted from no list; `only`: just these settings are left alone
   powered_by?: 'port'|'own_supply',        // own supply: no watts at the port are then no fault
   ports?: { http?, https?, rtsp?, onvif? },         // where they differ from the profile's
-  logins?: { changes?: credential_id, onvif?: credential_id },  // the second is used inside an approved change only
+  streams?: { main?: Address, light?: Address },    // typed for a make without a file, kept without a login: one that stood in it is taken out and offered to the vault
+  logins?: { changes?: credential_id,               // used inside an approved change only
+    onvif?: credential_id },                        // where the make keeps a second list of accounts for the open standard; without it the standard is not asked there
   through?: { recorder: device_id, channel },       // it has no address of its own
   on_box?: { box: device_id, port?, how: 'typed'|'test'|'photo'|'import', by, at },  // until Places is there, "Where it is"
+  direct?: { by, at },                              // a person said "plugged in directly": the port is its own
   mount?: { height_m?, lens_mm?, note? }, before?: [{ serial?, mac?, model?, until, change_id? }] }
 Lens { device_id, channel }
 ```
 
 `before` holds the boxes that hung here earlier: number, name, place, views,
 rules and film stay with the camera when the box is replaced. Every write is
-audited and can be taken back from the camera's history.
+audited and can be taken back from the camera's history. Which key opens its
+cabinet and whom to call are the inventory's note and the contact of the place;
+the sheet for whoever goes there shows both.
 
 ### Seen
 
@@ -167,17 +172,26 @@ reading replaces it, the one before is kept, nobody edits it.
 | What | From | Kept in |
 |---|---|---|
 | what it is | finders, first look, switches, leases, recorders | `identity.*`, by discovery |
-| readings by topic: `facts, clock, network, video_limits, lens, storage, accounts` (names and rights), `sessions, recording` and, of a recorder, `channels` | the device, through its profile | the core's collected documents, kind `cam.<topic>` |
-| its settings, all that are read | the device | configuration store, kind `settings`: a version when something changed |
+| readings by topic: `facts, clock, network, video_limits, lens, storage, accounts` (names and rights), `sessions, recording, log` and, of a recorder, `channels` | the device, through its profile | the core's named readings, topic `cam.<topic>` (below) |
+| its settings, all that are read | the device | configuration store, kind `settings`: a version when something changed (`store.config_insert(device_id, "settings", …)`) |
 | its port: link, speed, watts, errors, network, addresses | the switch | as today |
 | proof of a picture: when the last whole one came, size, codec, how | any viewer, the test, the night check | `camera_proof`, a row for each lens and stream |
 | events | its event stream | `camera_event` |
 | what was written down when it fell silent | its switch, at the first missed answer | `camera_witness`, the last 20 |
 
 A reading carries one of the nine words of `spec-identify.md` (`value, empty,
-refused, needs_login, closed, timeout, not_asked, broken, not_supported`). A
-collected document knows `ok`, `failed`, `unsupported` today; it gains `why`
-with that word, and the three stay for whoever reads them now.
+refused, needs_login, closed, timeout, not_asked, broken, not_supported`).
+
+**Named readings** stand in the core beside the twelve kinds of network
+document, whose list stays closed: `collect::note(app, device_id, topic, word,
+why?, value)` and `collect::noted(app, device_id?, topic)`, a table
+`readings {device_id, topic, at, word, why?, value, before}`, announced by the
+`collect.updated` that exists, with the topic in it. A failed reading keeps the
+last value and says since when it is the last. Discovery takes `cam.facts` and
+`cam.channels` from there, through the core and not from this feature. What
+`cam.facts` says is written as `Kind::Facts` as well, so that the device's page,
+search and Insights know model, serial number and firmware of a camera as of
+everything else.
 
 ### Follows, and is never stored
 
@@ -199,34 +213,59 @@ number** is another camera: "A different device answers at 192.0.2.14 since
 today 09:10", with *It replaces Camera 14* and *It is a new one*. A recorder's
 channel whose camera is not in the inventory is shown under the recorder, with
 what the recorder says of it, and becomes a device when a person takes it in.
+What a recorder says joins nothing while it calls that channel disconnected: its
+list may be from before the last swap.
+
+**A claim changes nothing.** An answer to a search is a claim anybody in that
+network can make. One that would give a camera of the inventory another MAC or
+another address is shown ("somebody at 192.0.2.60 says he is Camera 14"), with
+*Yes, it moved*, and joined by a person, or by a switch or router that shows
+this MAC there.
 
 ### Tables, files, ages
 
-Tables `camera`, `camera_proof`, `camera_witness`, `camera_usual`,
-`camera_event`, `camera_watched`, `camera_step` (what *Undo* takes back),
-`camera_view`, `camera_tour`, `camera_rule`, `camera_arming`, `camera_inbox`,
-`camera_clip`, `camera_case`, `camera_mark`, `camera_reference`,
-`camera_setup`, `camera_house`, `camera_firmware`, `camera_night`,
-`camera_bridge`. Each is one
-string appended to `SCHEMA` by the delivery that needs it.
+Each module of the crate makes its own tables in its `init`, with `CREATE TABLE
+IF NOT EXISTS`, so that no two deliveries meet in the core's list of steps:
+`camera`, `camera_step` (what *Undo* takes back) (S8a); `camera_clock_day` (one
+difference a device and day) (S8b); `camera_proof`, `camera_watched` (S10);
+`camera_usual`, `camera_witness` (S13); `camera_view` (S16a), `camera_tour`
+(S16b); `camera_span` (S17); `camera_clip`, `camera_copy`, `camera_case`,
+`camera_mark` (S18); `camera_template` (S19); `camera_setup` (S20);
+`camera_night`, `camera_bridge` (S21); `camera_event`, `camera_rule`,
+`camera_arming`, `camera_inbox` (S22); `camera_firmware`, `camera_house`,
+`camera_reference` (S24); `camera_round` (S25). In changes: `change_consent`,
+`change_worked` (S14), `change_port_login` (S29), `change_standing` (S31). Only
+the core's `logins` and `certificates` (S6a) and `readings` (S8b) are steps of
+`SCHEMA`.
 
 Files under `cameras/` in the data folder: `last/<device_id>-<channel>.jpg`
 (the newest only), `reference/`, `clips/` (a `.json` beside each),
-`pieces/` (fetched film, 48 h), `copies/`, `firmware/` (by SHA-256). Each
-folder has a limit in GB and in days, shown with what it uses. The oldest clip
-nobody marked goes first; one that a person kept, or that belongs to a case,
-never goes by itself.
+`pieces/` (fetched film, 48 h), `copies/`, `standin/`, `firmware/` (by SHA-256).
+**Every folder has a limit in GB and in days** (a setting each, "Settings"), and
+all of them obey one floor of free space (`disk_floor_gb`, 5): what stands in
+for a recorder stops first, then what is kept by itself, and a person is told
+before. The page names what each folder uses, the largest thing and the oldest.
+
+**Film has an end.** A clip and a case are kept for `keep_clips_days` (90), a
+week before that somebody is told; *Keep without an end* is an act of its own
+with a reason, and the page lists what is kept so. The oldest that nobody marked
+goes first when a folder is full.
 
 **Pictures of rooms are personal.** Keeping last pictures is asked once, in the
 first steps, and is off until answered. Lenses marked `private` or `neighbour`
-are left out whatever the answer.
+are left out whatever the answer. Switching the keeping off, marking a lens as
+one of the two, taking a camera out, replacing it, or giving a lens another
+direction deletes what is kept of that lens at once, the last picture and the
+reference, with one line in the audit.
 
-**The watch log** is a table of its own, `camera_watched {at, until, who,
+**The watch log** is a table of its own, `camera_watched {at, until, who, from,
 device_id, channel, what: live|back|still|clip|copy|listen|talk|steer|use,
 reason?, case?}`, kept 365 days, because a wall would flood the audit trail and
-the trail is thrown away sooner. The trail gets one line per person, camera and
-hour for watching, and one line for every still taken out, clip, copy, talk,
-siren, lamp and relay. Nobody deletes lines; shortening the age is audited.
+the trail is thrown away sooner. `from` is the address the viewer came from, or
+"this computer"; what Nocturne looks at by itself stands there too, as
+"Nocturne, nightly proof". The trail gets one line per person, camera and hour
+for watching, and one line for every still taken out, clip, copy, talk, siren,
+lamp and relay. Nobody deletes lines; shortening the age is audited.
 
 **Sizes**, by arithmetic for 200 cameras: readings 20 MB; settings 40 MB a
 year; last pictures 12 MB; watch log 5 MB a year; events at 200 a camera and
@@ -248,51 +287,124 @@ nocturne-cameras ── nocturne-onvif · nocturne-video · nocturne-drivers::we
 | Crate | Is | Never |
 |---|---|---|
 | `nocturne-onvif` (engine) | writes the standard's questions and reads the answers, over any pair of pipes | opens a socket, keeps a login |
-| `nocturne-video` (engine) | RTSP, RTP, H.264, H.265, JPEG, sound, MP4 and `.dav` files, and a test camera behind the feature `testing` | decodes or encodes a picture; names a device |
+| `nocturne-video` (engine) | RTSP, RTP, H.264, H.265, JPEG, sound, MP4 and `.dav` files; behind the feature `camera` a test camera that speaks RTSP, sends JPEG and misbehaves on command, which ships with the lab; behind the feature `testing` its own H.264 and H.265 pictures as well, which nothing that ships switches on | decodes a camera's picture; names a maker or a device |
 | `nocturne-drivers::web` (module) | the camera part of a profile: checks a file, writes its requests, reads its answers into our words | sends anything |
 | `nocturne-cameras` (feature) | everything `cameras.*` | links to another feature; sends a setting |
 
 ```rust
 // nocturne-onvif
-pub fn question(op: &Op, args: &Args, login: Option<&Token>) -> Request;       pub fn answer(op: &Op, body: &[u8]) -> Result<Value, Fault>;
-impl Op { pub fn class(&self) -> Class /* Read | Use | Change | Disruptive | Dangerous */; pub fn reads_back(&self) -> Option<Op>; }
-pub async fn first_contact(call: &dyn Call) -> Contact;                         // time, services, what it lets in without a login
+pub fn question(op: Op, args: &Args, purpose: Purpose, login: Option<&Token>) -> Result<Request, Unasked>;  // refuses an operation that is of another class than `purpose`
+pub fn answer(op: Op, body: &[u8]) -> Result<Value, Fault>;
+impl Op { pub fn class(self) -> Class /* Read | Use | Change | Disruptive | Dangerous */; pub fn reads_back(self) -> Option<Op>; }
+pub struct Args(BTreeMap<String, Value>);                                       // the fields of the table in "Operations of the standard"; what no row names is refused
+#[async_trait] pub trait Call { async fn call(&self, to: &Address, ask: Request) -> Result<Reply, Error>; }   // the pipe, handed in by whoever has one
+pub async fn first_contact(call: &dyn Call) -> Contact;
+pub struct Contact { clock_off_ms: Option<i64>, services: Vec<(Namespace, Version, Address)>, open: Vec<Op> /* answered without a login */, wants: Option<digest|token> }
 // nocturne-video
 pub async fn open<S: AsyncRead + AsyncWrite>(io: S, ask: Ask) -> Result<Session, Error>;
 pub struct Ask { url: Address /* cannot hold a login */, login: Option<Login>, tracks: Tracks, talk: bool, manners: Manners }
+pub struct Tracks { video: bool, sound: bool }                                  // what is not asked for is not set up, so nothing behind it can hold it
+pub struct Play { from: Now|Npt(f64)|Clock{start, end}, scale: Option<f32>, rate_control: Option<bool>, frames: All|Whole|WholeEvery(ms), at_once: bool }
+pub struct Manners { agent: String, keep_alive: GetParameter|Options, every_s: u16, onvif_replay: bool }        // what a make needs, from its file
 impl Session { tracks(); play(Play); pause(); next() -> Option<Result<Unit, Error>>; say(&[i16]); close() }
-pub enum Error { Refused { realm }, Full, NotFound, NotOffered(String), Silent, Closed, Garbled { lost: usize } }
+pub struct Unit { track: u8, kind: Key|Picture|Sound|Metadata, stream_us: i64, filmed: Option<Utc>, gap_before: Option<u32>,
+    behind: Option<Duration> /* how far arriving has fallen behind the stream's own clock */, description: Option<Arc<Description>>, body: Bytes }
+pub enum Error { Refused { realm }, OnlyBasic { realm }, Full, NotFound, NotOffered(String), Elsewhere { ours, named }, TooLarge { width, height }, Silent, Closed, Garbled { lost: usize } }
 // core
-connect::stream(app, &device, port, tls) -> ByteStream                         // direct, through a jump host, or into the lab
-connect::api(app, &device, Purpose::{Read, Use, Change}) -> Api                // `Change` can be made by the change engine only
+connect::stream(app, &device, port, tls, Lane::{Question, Stream, Events, Now}) -> ByteStream   // direct, through a jump host, or into the lab
+connect::api(app, &device, Purpose::{Read, Use, Change(&ChangeKey)}) -> Api
+impl Api { async fn ask(&self, name: &str /* a request of the profile, or an operation of the standard */, values: &Values) -> Said; }
+pub struct Said { word: Word /* one of the nine */, why: Option<String>, value: Value, at: i64, way: maker|standard, raw: Option<Bytes> /* stills only */ }
+builder.change_key() -> ChangeKey                                              // once, in `init`: a second caller stops the start
 logins::{may_try, worked, refused, locked, state, forget}                      // the ledger; every sign-in of every protocol asks it
 media::{source, open_view, set, take, close}                                   // tickets, one source for many viewers
 app.media().register("cameras", Box<dyn SourceMaker>)                          // the server and the shell know no cameras
+#[async_trait] pub trait SourceMaker { async fn make(&self, app: &App, what: &Value /* {device_id, channel, stream} */) -> AppResult<Source>; }
+pub struct Source { key: String /* two viewers of one key share it */, units: BoxStream<Unit>, manners: {idle_s, ring_bytes} }
+// what the lab answers for connections into it; both with a body here that says "not in this build"
+trait SimConnector { open(..); async fn stream(&self, app, lab_id, to: IpAddr, port, tls) -> AppResult<ByteStream>;
+    async fn ask(&self, app, lab_id, to: Everybody|IpAddr, udp_port, bytes, for_s) -> AppResult<Vec<(IpAddr, Vec<u8>)>>; }
 ```
 
 * **One door for every byte.** `connect::stream` goes direct, through the
-  device's jump host, or to `SimConnector::stream`; it remembers a certificate
-  the first time and says when it changed; it holds two connections to one
-  device at most and 100 ms between two questions to it. HTTP, ONVIF, RTSP and
-  a maker's search answer over TCP all use it. No client here follows the
-  proxy settings of the computer (`no_proxy`).
-* **`connect::api`** renders through the profile, asks the ledger, signs in by
-  digest, reads one answer by its length and closes the connection where the
-  make needs that. A request is refused unless the profile's policy allows it
-  for this purpose, tested on the finished request line. The log holds the
-  *name* of a request ("dahua_camera/network"), never its line.
+  device's jump host, or to `SimConnector::stream` for a device with `lab` set;
+  it remembers a certificate the first time and says when it changed. HTTP,
+  ONVIF, RTSP and a maker's search answer over TCP all use it. A search or a
+  first look with a `lab_id` asks `SimConnector::ask` instead of opening a
+  socket. No client here follows the proxy settings of the computer
+  (`no_proxy`).
+* **Four lanes to one device**, so that a slow answer holds up no picture, and
+  nothing holds up a *stop*:
+
+  | Lane | For | At once |
+  |---|---|---|
+  | `Question` | every reading and every setting | as many as `api.pace.at_once` says, one where it says nothing; 100 ms between two; closed after 5 s without use |
+  | `Stream` | live, film, a copy, speaking | `limits.streams`, one of them always left for its recorder; film `limits.films` |
+  | `Events` | its event stream | one; it counts as one of `limits.users` |
+  | `Now` | *stop* of a movement, *off* of a lamp | never waits for the others |
+
+* **What may go out.** `connect::api` renders through the profile, asks the
+  ledger, signs in by digest, reads one answer by its length and closes the
+  connection where the make needs that. A request is refused unless the
+  profile's policy allows it for this purpose, tested on the finished request.
+  **The standard goes through the same door**: all its questions are the same
+  `POST` to the same address, so there the class of the operation decides, where
+  the question is made. `connect::stream` with the lane `Stream` serves video
+  only: its verbs are a closed list (`OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE,
+  GET_PARAMETER, TEARDOWN`), its addresses those of the profile's `streams` or
+  of `Camera.streams`. `Purpose::Change` needs the key that the core hands out
+  once, to the change engine, when the program starts; port power over SNMP
+  (`Session::set`) needs the same key. The log holds the *name* of a request
+  ("dahua_camera/network"), never its line.
 * **No request is repeated by itself.** The one exception is a digest answered
-  with a fresh nonce (`stale=true`), which is no refusal.
-* **The login ledger**: `LoginState {device_id, credential_id, way:
-  web|rtsp|onvif, word: worked|refused|locked|not_tried, at, tries_left?,
-  locked_until?, lock_from: device|profile}`. One refusal and everything
-  automatic stops for that device. A person may try once more; a third try
-  within 30 minutes, counted over all protocols together, needs a typed reason,
-  and the one that would be the last before the device locks is not sent at
-  all. A device that says how many tries are left is believed.
-* **Vault**: a login in use is shown with what uses it before it can be
-  removed; a password is put into a request when it is sent, not when it is
-  planned.
+  with a fresh nonce, which is no refusal.
+* **Who is asked before anything is signed.** At a new address, or one that
+  changed, nothing signs in by itself until a switch or a router shows this MAC
+  there, and the realm of its challenge and its certificate are the remembered
+  ones where there are any. Else a person is asked: "Something else may be at
+  192.0.2.14 now."
+* **How it is signed.** The scheme that worked is remembered for each device,
+  HTTPS tried before HTTP; there is no falling back by itself, least of all
+  after another certificate. The first certificate of a device is shown with its
+  fingerprint in the dialog or plan that signs in there first. Basic sign-in
+  gives the password itself away: it needs a person's yes for this one device,
+  with TLS or without.
+* **What a device answers may hold our own secret** (an error page that repeats
+  the request, an address with a login in its path or its query). Before
+  anything it said is stored, logged or shown, the secrets of that request, as
+  they are, percent-encoded and in base64, are replaced in it.
+
+**The login ledger**: `LoginState {device_id, credential_id, list: device|onvif,
+word: worked|refused|locked|refused_or_locked|not_tried, at, tries, tries_left?,
+locked_until?, lock_from: device|assumed}`. Four rules:
+
+1. **What a refusal is.** A 401 to a request signed with a nonce never used
+   before, or the maker's own word for it: some answer 200 with the refusal
+   inside. A 401 to a nonce used before is signed once anew. A 403, or "no
+   permission", for a login that has worked here means *not allowed for this
+   account*: that reading ends, nothing else.
+2. **What it ends**: everything automatic that signs in from the same list of
+   accounts, whatever the protocol. Where a make keeps a second list for the
+   open standard (`onvif_accounts: own`), a refusal there ends the standard's
+   way only. A refusal of another login than the everyday one is counted and
+   leaves the everyday one alone.
+3. **How many.** Every wrong try of ours counts, whatever the way, for as long
+   as the device says it remembers (`login.lock.forgets_s`; 0 is for ever).
+   Until its lock was read from this very device three tries are assumed,
+   whatever a manual says, and the third is never sent; once it was read, never
+   the last one before the lock. So a person may try once more by hand, and the
+   page says what is known: "our 2nd try; the manual says it locks at 5; what
+   other programs tried we cannot see". `logins.forget` lifts the stop, never
+   the count. A device that says how many tries are left is believed.
+4. **Locked.** Where a make does not say so, the word is *Refused or locked: it
+   does not say which*, and a login that has worked here before is tried once
+   more when the lock time is over.
+
+**Vault**: a login in use is shown with what uses it before it can be removed.
+An entry that an unfinished change names, a device whose state is *Login
+unknown*, or an open step of a recorder or of a stand-in cannot be removed at
+all: the refusal names it. A password is put into a request when it is sent, not
+when it is planned.
 
 New in the lock file: nothing. `hyper`, `hyper-util`, `quick-xml`, `md-5`,
 `sha2` and `rsa` are there already through others.
