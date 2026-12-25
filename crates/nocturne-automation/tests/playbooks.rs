@@ -5,6 +5,7 @@ mod common;
 
 use common::{Backups, Changes, lab, lab_at, results, state_of, until};
 use nocturne_automation::state::AutomationState;
+use nocturne_drivers::policy::DISRUPTIVE_REFUSAL;
 use serde_json::{Value, json};
 
 fn steps_of(result: &Value) -> Vec<(String, String, String)> {
@@ -102,6 +103,123 @@ async fn validation_says_what_is_wrong_and_in_which_step() {
             .expect_err("not run")
             .code,
         "invalid"
+    );
+}
+
+/// A radio whose scan takes it off the air. `radio scan` reads on no device
+/// type of this build; `show radio scan` does on every IOS-like one, and here
+/// it is a survey as well.
+const RADIO: &str = r#"
+id: test_radio
+name: Test radio
+extends: test_ios
+policy:
+  read_only_extra: ['^radio ']
+  disruptive: ['^radio scan\b', '^show radio scan\b']
+"#;
+
+async fn radio(name: &str) -> nocturne_app::testing::Lab {
+    let lab = lab(&[name]).await;
+    nocturne_app::profiles::save(&lab.app, RADIO).expect("the radio's type loads");
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id(name), "profile": "test_radio"}),
+        )
+        .await
+        .expect("the device is a radio");
+    // It would answer every one of them: only its type's policy tells them apart.
+    lab.fake(name).with(|state| {
+        for command in ["radio print", "radio scan wlan1", "show radio scan wlan1"] {
+            state.outputs.insert(command.into(), "wlan1 5180".into());
+        }
+    });
+    lab
+}
+
+#[tokio::test]
+async fn a_playbook_that_runs_a_survey_is_told_it_is_a_survey() {
+    let lab = radio("AP1").await;
+    let yaml = "name: Look around\nsteps:\n  - name: The radio\n    commands: [radio print]\n  \
+                - name: The neighbourhood\n    commands: [radio scan wlan1]\n";
+    let checked = lab
+        .app
+        .rpc("playbooks.validate", json!({"yaml": yaml}))
+        .await
+        .expect("playbooks.validate");
+    assert_eq!(checked["ok"], json!(false));
+    let problems = checked["problems"].as_array().expect("problems");
+    assert_eq!(problems.len(), 1, "the read is fine: {problems:?}");
+    assert_eq!(problems[0]["step"], json!(2));
+    let words = format!("`radio scan wlan1` {DISRUPTIVE_REFUSAL}");
+    let said = problems[0]["message"].as_str().expect("a message");
+    assert!(
+        said.contains(&words) && said.contains("Test radio") && said.contains("playbook"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("template") && !said.contains("change"),
+        "a change with this line in it is refused too, so none is suggested: {said}"
+    );
+
+    // Saving and running it are refused with the same words.
+    for (method, params) in [
+        (
+            "playbooks.save",
+            json!({"name": "Look around", "yaml": yaml}),
+        ),
+        (
+            "playbooks.run",
+            json!({"yaml": yaml, "device_ids": [lab.id("AP1")]}),
+        ),
+    ] {
+        let refused = lab.app.rpc(method, params).await.expect_err(method);
+        assert_eq!(refused.code, "invalid", "{method}");
+        assert!(
+            refused.message.contains(&words) && !refused.message.contains("template"),
+            "{method}: {}",
+            refused.message
+        );
+    }
+    assert_eq!(
+        lab.fake("AP1").with(|state| state.sessions),
+        0,
+        "the radio was not even connected to: {:?}",
+        lab.fake("AP1").seen()
+    );
+}
+
+#[tokio::test]
+async fn a_command_that_reads_on_some_device_type_is_left_to_the_device_it_runs_on() {
+    let lab = radio("AP1").await;
+    let yaml = "name: Look around\nsteps:\n  - commands: [show radio scan wlan1]\n";
+    let checked = lab
+        .app
+        .rpc("playbooks.validate", json!({"yaml": yaml}))
+        .await
+        .expect("playbooks.validate");
+    assert_eq!(
+        checked["ok"],
+        json!(true),
+        "an IOS switch reads with it, and nobody has said which devices this is for: {checked}"
+    );
+
+    let started = lab
+        .app
+        .rpc(
+            "playbooks.run",
+            json!({"yaml": yaml, "device_ids": [lab.id("AP1")]}),
+        )
+        .await
+        .expect("playbooks.run");
+    let run_id = started["run_id"].as_str().expect("run id").to_string();
+    common::finished(&lab.app, &started).await;
+    let results = results(&lab.app, &run_id).await;
+    assert_eq!(state_of(&results, "AP1"), "failed", "{results:?}");
+    let seen = lab.fake("AP1").seen();
+    assert!(
+        !seen.iter().any(|line| line.contains("scan")),
+        "the radio it would take off the air was sent it: {seen:?}"
     );
 }
 

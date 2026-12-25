@@ -158,6 +158,23 @@ async fn fetch(cli: &mut Cli, kind: Kind, command: &str) -> AppResult<String> {
     // The command comes from a profile, which is data someone wrote: hold it
     // to the same standard as any other command sent outside a change.
     let verdict = cli.classify(command);
+    // These two lists are tested before the read-only one, so adding the
+    // command there would let neither kind through: do not suggest it.
+    let list = match verdict.class {
+        CommandClass::Disruptive => Some("disruptive"),
+        CommandClass::Dangerous => Some("dangerous"),
+        CommandClass::ReadOnly | CommandClass::Change => None,
+    };
+    if let Some(list) = list {
+        return Err(AppError::forbidden(format!(
+            "the `{}` device type reads the {} with a command on its own `policy.{list}` list: {}. \
+             It was not sent; `config.{}` needs another command.",
+            cli.platform.profile.name,
+            kind.label(),
+            verdict.reason,
+            kind.as_str(),
+        )));
+    }
     if verdict.class != CommandClass::ReadOnly {
         return Err(AppError::forbidden(format!(
             "the `{}` device type reads the {} with `{command}`, which its own command policy does not class as read-only ({}). \
