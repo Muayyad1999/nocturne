@@ -362,7 +362,7 @@ async fn billing_the_same_period_twice_is_refused() {
 }
 
 #[tokio::test]
-async fn a_part_period_states_the_arithmetic_and_an_odd_window_is_not_guessed_at() {
+async fn a_part_period_states_the_arithmetic_and_a_part_of_a_year_is_not_guessed_at() {
     let isp = Isp::start(false, &[]).await;
     let customer = isp.customer("Mid Month", "USD", json!({})).await;
     let tariff = isp
@@ -398,10 +398,9 @@ async fn a_part_period_states_the_arithmetic_and_an_odd_window_is_not_guessed_at
             .contains("part period")
     );
 
-    // A week is not a month, and nothing works out what a seventh of a
-    // monthly plan costs on its own: the subscription is skipped, with its
-    // reason, and the draft refuses to be an invoice for nothing — saying
-    // why, not how many reasons there were.
+    // A week of a monthly plan is seven of its month's days, which is a sum
+    // anybody can do. The last week of the period above is on that bill
+    // already, and is not charged a second time under another name.
     let err = isp
         .err(
             "isp.invoice.draft",
@@ -409,8 +408,28 @@ async fn a_part_period_states_the_arithmetic_and_an_odd_window_is_not_guessed_at
                    "period_end": now()}),
         )
         .await;
+    assert_eq!(err.code, "conflict");
+    assert!(err.message.contains("already has"), "{}", err.message);
+
+    // A week of a plan that was sold by the year is not a sum anybody agreed
+    // to: the subscription is skipped, with its reason, and the draft refuses
+    // to be an invoice for nothing — saying why, not how many reasons there
+    // were.
+    let customer = isp.customer("By The Year", "USD", json!({})).await;
+    let tariff = isp
+        .tariff("Yearly 10", 10, "flat", 36_500, "USD", "yearly")
+        .await;
+    isp.subscribe(&customer, &tariff, None).await;
+    let err = isp
+        .err(
+            "isp.invoice.draft",
+            json!({"customer_id": customer, "period_start": now() - 7 * DAY_MS,
+                   "period_end": now()}),
+        )
+        .await;
+    assert_eq!(err.code, "invalid");
     assert!(
-        err.message.contains("agreed monthly") && err.message.contains("7 days"),
+        err.message.contains("agreed yearly") && err.message.contains("no year of it"),
         "{}",
         err.message
     );
@@ -423,11 +442,12 @@ async fn a_part_period_states_the_arithmetic_and_an_odd_window_is_not_guessed_at
         .await;
     let skipped = list(&drafted["skipped"]);
     assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0]["code"], json!("own_period"));
     assert!(
         skipped[0]["reason"]
             .as_str()
             .unwrap_or_default()
-            .contains("add the figure by hand"),
+            .contains("draft an invoice for that year"),
         "{}",
         skipped[0]["reason"]
     );

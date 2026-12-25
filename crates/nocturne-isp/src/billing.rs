@@ -669,12 +669,17 @@ fn period_billed_already(
         "void that invoice first if it is wrong".to_string()
     } else {
         format!(
-            "void that invoice first if it is wrong. On no bill yet: {}. Draft those days on \
-             their own",
+            "void that invoice first if it is wrong. On no bill yet: {}. Draft an invoice for {} \
+             alone",
             left.iter()
                 .map(|(_, tariff, days)| format!("{tariff}, {}", days.text()))
                 .collect::<Vec<_>>()
-                .join("; ")
+                .join("; "),
+            if left.len() == 1 {
+                "that plan"
+            } else {
+                "each of those plans"
+            }
         )
     };
     AppError::conflict(format!(

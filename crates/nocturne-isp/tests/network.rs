@@ -542,15 +542,31 @@ async fn a_cost_or_a_capacity_written_down_in_error_can_be_taken_off_a_link_agai
         )
         .await;
     assert_eq!(err.code, "invalid");
-    assert!(err.message.contains("clear_cost"), "{}", err.message);
+    assert!(
+        err.message.contains("taken off") && err.message.contains("set on"),
+        "{}",
+        err.message
+    );
 
     // The audit trail says the cost went, rather than repeating the old one.
+    let saves: Vec<String> = isp
+        .audit()
+        .into_iter()
+        .filter(|(action, _)| action == "isp.link.save")
+        .map(|(_, summary)| summary)
+        .collect();
+    assert!(
+        saves
+            .iter()
+            .any(|summary| summary.contains("for each Mbit/s")),
+        "the cost was in the trail while there was one: {saves:?}"
+    );
     let (_, summary) = isp
         .audit()
         .into_iter()
         .find(|(action, _)| action == "isp.link.save")
         .expect("the save is audited");
-    assert!(!summary.contains("per Mbit per"), "{summary}");
+    assert!(!summary.contains("for each Mbit/s"), "{summary}");
 }
 
 #[tokio::test]

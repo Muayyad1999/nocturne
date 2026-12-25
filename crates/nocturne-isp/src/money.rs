@@ -499,7 +499,7 @@ impl MoneyInput {
             && digits != currency.digits()
         {
             return Err(AppError::invalid(format!(
-                "{currency} is written with {} decimal place(s), not {digits}, and an amount \
+                "{currency} is written with {} decimal places, not {digits}, and an amount \
                  cannot carry its own idea of that",
                 currency.digits()
             )));
@@ -939,7 +939,11 @@ mod tests {
         assert_eq!(Money::parse("1000", iqd()).unwrap().minor, 1_000);
         // Not representable, so it is a mistake rather than a rounding.
         let err = Money::parse("25.005", usd()).unwrap_err();
-        assert!(err.message.contains("2 minor digit"), "{}", err.message);
+        assert!(
+            err.message.contains("at most 2 decimal places"),
+            "{}",
+            err.message
+        );
         assert!(Money::parse("1000.5", iqd()).is_err(), "dinars are whole");
         assert!(Money::parse("1,000.00", usd()).is_err(), "no separators");
         assert!(Money::parse("$25", usd()).is_err());

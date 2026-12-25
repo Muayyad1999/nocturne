@@ -652,9 +652,19 @@ async fn a_customer_named_twice_is_billed_once_and_an_unknown_one_stops_the_run_
     )
     .await;
 
-    // Nobody named: the active accounts, and only those.
+    // Nobody named: the active account is billed. The suspended one had the
+    // plan too, so it is looked at, and left out by name rather than dropped.
     let run = isp.ok("isp.invoice.run", over(november(), json!({}))).await;
-    assert_eq!(run["considered"], json!(1));
+    assert_eq!(run["considered"], json!(2));
+    assert_eq!(run["invoices"][0]["customer_id"], json!(active));
+    assert_eq!(list(&run["invoices"]).len(), 1);
+    assert_eq!(
+        (
+            &run["skipped"][0]["customer_id"],
+            &run["skipped"][0]["code"]
+        ),
+        (&json!(suspended), &json!("suspended"))
+    );
     // Named, a suspended account is billed; named twice, once — in the
     // preview's total as well as in what a real run writes.
     let named = json!({"customer_ids": [active, suspended, active]});

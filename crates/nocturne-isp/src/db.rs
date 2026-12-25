@@ -1788,7 +1788,11 @@ mod tests {
                 err.code, "invalid",
                 "{what}: a sum that does not fit is not a database error: {err}"
             );
-            assert!(err.message.contains("64-bit"), "{what}: {}", err.message);
+            assert!(
+                err.message.contains("more than this ledger can hold"),
+                "{what}: {}",
+                err.message
+            );
         }
     }
 

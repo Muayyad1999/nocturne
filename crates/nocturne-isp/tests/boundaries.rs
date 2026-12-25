@@ -39,7 +39,7 @@ fn sources() -> Vec<(String, String)> {
         })
         .collect();
     found.sort();
-    assert!(found.len() >= 8, "every module is scanned: {found:?}");
+    assert!(found.len() >= 12, "every module is scanned: {found:?}");
     found
 }
 
@@ -54,7 +54,10 @@ fn no_floating_point_type_appears_anywhere_on_a_money_path() {
         "money.rs",
         "model.rs",
         "db.rs",
+        "calendar.rs",
+        "plans.rs",
         "billing.rs",
+        "runs.rs",
         "reports.rs",
         "records.rs",
         "api.rs",
