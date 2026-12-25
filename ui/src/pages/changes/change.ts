@@ -74,6 +74,7 @@ export const ORIGIN_LABEL: Record<ChangeOrigin, string> = {
   restore: 'Restore',
   drift: 'Drift',
   playbook: 'Playbook',
+  radio: 'Radio links',
 };
 
 /** The protected-resource rules, in words an approver can act on. */
@@ -101,6 +102,18 @@ const HIT_KIND_LABEL: Record<string, string> = {
   spanning_tree: 'Spanning tree',
   routing_removal: 'Routing',
   hostname: 'Hostname',
+  radio_management_path: 'Reached through its own link',
+  radio_unverified_write: 'Never checked on a real device',
+  radio_link_down_return: 'The link may be down when this is sent',
+  radio_only_path: 'Devices behind this link',
+  radio_slave_unseen: 'The other end cannot be read',
+  radio_master_serves_many: 'May serve other stations',
+  radio_return_through_radar: 'The way back waits for radar',
+  radio_survey_outage: 'Takes the link down',
+  radio_drill_may_blink: 'May restart the radio',
+  radio_guard_remove: 'Removes an armed revert',
+  radio_config: 'Configuration of a radio',
+  radio_regulatory: 'Regulatory setting of a radio',
 };
 
 /** A rule this build has no word for is shown as the backend named it. */

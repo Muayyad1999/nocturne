@@ -46,7 +46,9 @@ export type ChangeOrigin =
   | 'compliance'
   | 'restore'
   | 'drift'
-  | 'playbook';
+  | 'playbook'
+  /** Proposed by the radio links feature; only a person may apply it. */
+  | 'radio';
 
 /** Where a change is in its life. */
 export type ChangeState =
@@ -92,8 +94,70 @@ export interface IntendedIntent {
   exact?: boolean;
 }
 
+/**
+ * A radio channel, written `5795/40`: its centre and its width. The centre is
+ * the control frequency plus the offset.
+ */
+export interface Channel {
+  /** The 20 MHz primary channel the platform configures. */
+  control_mhz: number;
+  width_mhz: number;
+  offset_mhz: number;
+}
+
+/** A link's slave: make sure it will look on these control frequencies. Adds; never removes. */
+export interface RadioPrepareIntent {
+  type: 'radio_prepare';
+  interface: string;
+  peer_mac: string;
+  add: number[];
+}
+
+/** A link's master: move to this channel. */
+export interface RadioRetuneIntent {
+  type: 'radio_retune';
+  interface: string;
+  peer_mac: string;
+  to: Channel;
+}
+
+/** Either end: run the profile's survey `survey` on this radio. */
+export interface RadioSurveyIntent {
+  type: 'radio_survey';
+  interface: string;
+  survey: string;
+}
+
+/**
+ * Either end: arm the dead-man with a revert that changes nothing, let it
+ * fire, and check what it did and when.
+ */
+export interface RadioGuardDrillIntent {
+  type: 'radio_guard_drill';
+  interface: string;
+}
+
+/** Either end: remove a revert of Nocturne's that was left behind and did not fire. */
+export interface RadioGuardRemoveIntent {
+  type: 'radio_guard_remove';
+  /** `nocturne-guard-<change id>`, with `-1` or `-2` for a drill's stages. */
+  name: string;
+}
+
+/**
+ * The typed radio changes. A change with one of them has exactly that one
+ * target and the engine's fixed options: a second target, and any `options`
+ * that differ, are refused.
+ */
+export type RadioIntent =
+  | RadioPrepareIntent
+  | RadioRetuneIntent
+  | RadioSurveyIntent
+  | RadioGuardDrillIntent
+  | RadioGuardRemoveIntent;
+
 /** What a change is, before it is turned into commands. */
-export type Intent = LinesIntent | IntendedIntent;
+export type Intent = LinesIntent | IntendedIntent | RadioIntent;
 
 /** One line of a unified diff (`nocturne_drivers::hier::DiffLine`). */
 export interface DiffLine {
@@ -125,6 +189,13 @@ export interface ProtectedHit {
    * `access_crypto`, `access_http`, `access_acl`, `access_service`,
    * `access_firewall`, `trunk_allowed_replace`, `trunk_allowed`, `uplink`,
    * `vlan_removal`, `spanning_tree`, `routing_removal`, `hostname`.
+   *
+   * On a radio change: `radio_management_path`, `radio_unverified_write`,
+   * `radio_link_down_return`, `radio_only_path`, `radio_slave_unseen`,
+   * `radio_master_serves_many`, `radio_return_through_radar`,
+   * `radio_survey_outage`, `radio_drill_may_blink`, `radio_guard_remove`. On
+   * typed lines or a configuration that touch a radio: `radio_config`,
+   * `radio_regulatory`.
    */
   kind: string;
   /** What is protected: an interface, a VLAN, an address, the device. */
@@ -146,6 +217,237 @@ export interface GuardPlan {
   disarm: string[];
   /** What happens if it fires. */
   effect: string;
+}
+
+// ----------------------------------------------------------- radio changes
+//
+// The change engine's half of `docs/dev/spec-radio.md` ("Typed targets",
+// "`plan.rs`", "`verify.rs`", "Proofs", "RPC, events and settings"), field by
+// field as that specification has them.
+
+/** What a survey will be able to claim: which control frequencies it walks. */
+export interface Coverage {
+  /** `false`: what it walks cannot be told, and it rules no channel in. */
+  known: boolean;
+  /** Each a 20 MHz channel of its own. */
+  control_mhz: number[];
+}
+
+/** Which radio links the way between Nocturne and a device crosses. */
+export type RadioReachValue =
+  /** None. Only then is a master moved, or an end surveyed. */
+  | 'direct'
+  /** The device's own link. */
+  | 'through_link'
+  /** Another link, named in `via`. */
+  | 'behind_link'
+  /** A fact is missing; the evidence says which. */
+  | 'unknown';
+
+/** What the latest retune of a master showed about the way to it, while its link was down. */
+export interface RadioReachTest {
+  change_id: string;
+  at: number;
+  /** Two reads in a row were answered showing the peer gone. */
+  passed: boolean;
+  seen: string;
+}
+
+/** How the written device is reached, and what that rests on. */
+export interface RadioPlanReach {
+  value: RadioReachValue;
+  /** The link the way crosses. */
+  via?: string;
+  /** The walk from the device toward Nocturne, hop by hop, with the rule that decided each. */
+  evidence: string[];
+  /** Links whose radios could not be asked: if one is on the way, Nocturne cannot tell. */
+  not_seen: string[];
+  last_test?: RadioReachTest;
+}
+
+/** One radio change, as it was planned from both devices' own reads. */
+export interface RadioPlan {
+  step: 'prepare' | 'retune' | 'survey' | 'drill' | 'guard_remove';
+  interface: string;
+  /** Which of the platform's radio stacks the radio runs on. */
+  stack: string;
+  /** `master` or `slave`. */
+  role: string;
+  reach: RadioPlanReach;
+  /** The other end, read and never written. Absent on a move home, and where it is not known. */
+  witness?: { device_id: string; interface: string; mac: string; manageable: boolean };
+  /** The prediction: these properties take these values, and nothing else changes. */
+  changes: { property: string; from: string; to: string }[];
+  from?: Channel;
+  to?: Channel;
+  /** A return to the channel the last forward move of this link left. */
+  home: boolean;
+  /**
+   * True on every move home and only there: what the person confirms by
+   * typing the names, never a read.
+   */
+  link_down: boolean;
+  /** The survey command; empty otherwise. */
+  operate: string[];
+  /** A survey: what it will be able to claim. */
+  coverage?: Coverage;
+  /** Sentences a person must read before approving. */
+  notes: string[];
+  /** Can be applied only because `changes.allow_unverified_writes` is on. */
+  setting_opened: boolean;
+  link_effect: 'none' | 'down' | 'unknown';
+  /** The revert the device runs by itself unless it is removed in time. */
+  guard?: { name: string; delay_s: number; arm: string[]; check: string; disarm: string[] };
+  /** From setting the frequency to "the peer is registered". */
+  follow_deadline_s: number;
+  /** From "registered" to "the far end answers". */
+  management_return_s: number;
+  /** On the way home, before "did not come back" may be said. */
+  return_deadline_s: number;
+  /** Forward, failed, reverted, home. */
+  outage_worst_s: number;
+  /** A follow time this link has shown set the follow deadline, and not an estimate. */
+  measured: boolean;
+  /** What set the follow deadline, in words. */
+  follow_set_by: string;
+  /** The engine's own recomputation, beside the figures the proposer claimed. */
+  engine?: { input_hash: string; claimed: unknown; recomputed: unknown; agrees: boolean };
+  /** The operations and reads this plan stands on that have not met a real device. */
+  unverified: string[];
+}
+
+/** What must hold before a radio change is confirmed; filled in by the planner. */
+export interface RadioVerify {
+  /** The control frequency the master must report, and the slave where it can be read. */
+  on?: Channel;
+  peer_mac: string;
+  /** Seconds the peer's uptime must keep growing. Default 60. */
+  stable_s: number;
+  /**
+   * The weakest signal accepted, per end, the master first. `null`: not
+   * worked out yet, or that end reported no signal before the change.
+   */
+  signal_floor_dbm: [number | null, number | null];
+  /** What the checks rest on that was not read. */
+  assumed: string[];
+}
+
+/** What the radio links feature says about a change it proposes. Shown, never trusted. */
+export interface RadioContext {
+  /** The link's two ends as the proposer believes them. */
+  ends?: unknown;
+  /** What the evaluation was computed from, and its hash. */
+  input?: unknown;
+  input_hash?: string;
+  claimed?: unknown;
+}
+
+/** One frequency of a survey that measures airtime or power. */
+export interface SurveyRow {
+  control_mhz: number;
+  width_mhz?: number;
+  busy_pct?: number;
+  noise_floor_dbm?: number;
+  networks?: number;
+  max_signal_dbm?: number;
+  avg_dbm?: number;
+  peak_dbm?: number;
+}
+
+/** A transmitter a survey decoded. Its names were chosen by strangers: text, and nothing else. */
+export interface SurveyNetwork {
+  address: string;
+  ssid?: string;
+  name?: string;
+  control_mhz: number;
+  width_mhz?: number;
+  offset_mhz?: number;
+  signal_dbm?: number;
+  noise_floor_dbm?: number;
+  /** One of the operator's own radios. */
+  own: boolean;
+}
+
+/** One survey of one end, kept in the result of the change that ran it. */
+export interface Survey {
+  id: string;
+  link_id?: string;
+  device_id: string;
+  interface: string;
+  end: 'master' | 'slave';
+  change_id: string;
+  /** The profile's survey id. */
+  survey: string;
+  /**
+   * `networks`: transmitters the radio could decode, and nothing about
+   * anything else. `usage`: how busy each frequency was. `spectrum`: power
+   * per frequency.
+   */
+  measures: 'networks' | 'usage' | 'spectrum';
+  started_at: number;
+  finished_at: number;
+  /** `null`: could not be measured. */
+  outage_s?: number;
+  covered: Coverage;
+  rows: SurveyRow[];
+  networks: SurveyNetwork[];
+  /** Addresses left out because they are this link's own peer. */
+  removed: string[];
+  ok: boolean;
+  error?: string;
+  /** Its reader has not met output recorded from a real device. */
+  unverified: boolean;
+  noise_floor_dbm?: number;
+  working?: Channel;
+}
+
+/** The engine's own record that something was seen to work here. */
+export interface Proof {
+  id: string;
+  kind: 'guard' | 'prepare' | 'retune' | 'survey';
+  device_id: string;
+  interface: string;
+  role: string;
+  /** Of the written device, at the time. */
+  software: string;
+  peer?: { device_id?: string; mac: string; software?: string };
+  reach: RadioReachValue;
+  /** The login Nocturne used, never its secret. */
+  account: string;
+  lines_hash: string;
+  /** A drill: which of its two stages passed on this device. */
+  stages: { frame: boolean; real_line: boolean };
+  /** A drill whose second stage was not run here: the proof it was taken from. */
+  real_line_from?: string;
+  measured: {
+    fired_after_s?: number;
+    /** Whether setting the radio to the value it has restarted it. */
+    blinked?: boolean;
+    follow_s?: number;
+    management_return_s?: number;
+    outage_s?: number;
+  };
+  change_id: string;
+  at: number;
+  valid: boolean;
+  invalid_because?: string;
+}
+
+/** A revert Nocturne armed on a device: one line of the engine's own ledger. */
+export interface GuardEntry {
+  /** The inventory device it was written for. */
+  device_id: string;
+  /** The MAC of that device's radio: the entry follows the radio. */
+  mac: string;
+  name: string;
+  /** The change that armed it. */
+  change_id: string;
+  /** What it puts back when it runs; empty for a drill's first stage. */
+  restores: { property: string; value: string }[];
+  armed_at: number;
+  due_at: number;
+  /** No read has shown it gone. */
+  open: boolean;
 }
 
 /** Exactly what will be sent to one device, and what it is predicted to do. */
@@ -175,6 +477,8 @@ export interface Plan {
   profile: string;
   /** `verified`, `community` or `experimental`. */
   maturity: string;
+  /** A radio change's plan; `diff` is then empty, because its prediction is `radio.changes`. */
+  radio?: RadioPlan;
 }
 
 /** What must still be true after the change. */
@@ -191,6 +495,8 @@ export interface Verify {
   pings?: string[];
   /** Seconds to wait before verifying (0 on lab devices). Default 5. */
   settle_s?: number;
+  /** A radio change's own checks, filled in by the planner. */
+  radio?: RadioVerify;
 }
 
 /** How a change is applied. */
@@ -225,6 +531,11 @@ export interface Step {
   /**
    * `connect`, `drift check`, `snapshot`, `backup`, `arm guard`, `apply`,
    * `verify`, `rollback`, `reconnect`, `guard`, `disarm guard`, `save`.
+   *
+   * A radio change also has `lock`, `hold`, `ledger`, `reach`, `arm`,
+   * `armed`, `set`, `follow`, `reach_test`, `management`, `confirm`,
+   * `disarmed`, `revert`, `home`, `witness`, `survey`, `drill` and
+   * `guard_remove`.
    */
   name: string;
   ok: boolean;
@@ -238,6 +549,12 @@ export interface Check {
   name: string;
   ok: boolean;
   detail: string;
+  /**
+   * The check could not be made: the device type does not read what it needs,
+   * or the read failed. `ok` then only says that this did not stop the
+   * change; nothing counts it as passed.
+   */
+  not_run?: boolean;
 }
 
 /** What happened on one device. */
@@ -256,6 +573,8 @@ export interface TargetResult {
   verification: Check[];
   /** Redacted session transcript. */
   transcript: string;
+  /** What a radio survey heard. */
+  survey?: Survey;
 }
 
 /** One device and what it should get. */
@@ -293,6 +612,8 @@ export interface Change {
   undoes?: string;
   /** The latest change `changes.rollback` created to undo this one. */
   undone_by?: string;
+  /** What the radio links feature said when it proposed this. */
+  radio?: RadioContext;
 }
 
 /**
@@ -379,6 +700,7 @@ export interface ChangesCreateParams {
   plan?: boolean;
   /** Who is creating it; defaults from `origin`. */
   created_by?: string;
+  radio?: RadioContext;
 }
 
 /**
@@ -401,6 +723,7 @@ export interface ChangesUpdateParams {
   targets?: TargetInput[];
   /** Changing the options does the same. */
   options?: Options;
+  radio?: RadioContext;
 }
 
 /** `changes.update` {@link ChangesUpdateParams} → {@link Change} (only while `draft` or `planned`) */
@@ -450,6 +773,10 @@ export interface ChangesRollbackParams {
  * Sends nothing: `change` is the undo (state `draft`, `undoes` set), `job_id`
  * the job planning it. `conflict` (with `details.change_id`) while another
  * undo of the same change is not finished.
+ *
+ * Of the radio changes only a retune has a way back, a retune to the channel
+ * it left (refused when that is a radar channel, or its status is unknown);
+ * every other is refused with the reason.
  */
 
 /** What `changes.cancel` answers. */
@@ -466,7 +793,11 @@ export interface ChangeDeleted {
   deleted: boolean;
 }
 
-/** `changes.delete` {@link ChangeIdParams} → {@link ChangeDeleted} (not while applying) */
+/**
+ * `changes.delete` {@link ChangeIdParams} → {@link ChangeDeleted} (not while
+ * applying, and not while a valid {@link Proof} or an open {@link GuardEntry}
+ * refers to it)
+ */
 
 export interface ChangesPreviewParams {
   /** Device id, name or address. */
@@ -476,6 +807,47 @@ export interface ChangesPreviewParams {
 }
 
 /** `changes.preview` {@link ChangesPreviewParams} → {@link Plan}, creating nothing */
+
+export interface ChangesReachParams {
+  device_id: string;
+  interface: string;
+}
+
+/** How a device's radio is reached, worked out from the stored reads. */
+export interface ChangesReach {
+  reach: RadioReachValue;
+  via?: string;
+  evidence: string[];
+  not_seen: string[];
+  last_test?: RadioReachTest;
+  /** When the reads it rests on were made; a plan reads again. */
+  as_of: number;
+}
+
+/** `changes.reach` {@link ChangesReachParams} → {@link ChangesReach}; opens no session */
+
+export interface ChangesGuardsParams {
+  /** The entries written for this device, and those whose MAC is its radio's. */
+  device_id?: string;
+}
+
+/** `changes.guards` {@link ChangesGuardsParams} → {@link GuardEntry}[]: the ledger of armed reverts */
+
+export interface ChangesGuardsCheckParams {
+  device_id: string;
+}
+
+/**
+ * `changes.guards.check` {@link ChangesGuardsCheckParams} → {@link JobStarted}:
+ * reads what is left on the device and closes the entries the read shows gone
+ */
+
+export interface ChangesProofsParams {
+  device_id?: string;
+  interface?: string;
+}
+
+/** `changes.proofs` {@link ChangesProofsParams} → {@link Proof}[] */
 
 // ---------------------------------------------------------------- events
 
@@ -510,6 +882,34 @@ export interface ChangesSettings {
   keep_transcripts: boolean;
   /** Refuse to approve a change that names no ticket. Default false. */
   require_ticket: boolean;
+  /** Allow changes to devices whose device type has never met real hardware. Default false. */
+  allow_unverified_writes?: boolean;
+  /** Radio changes. */
+  radio?: ChangesRadioSettings;
+}
+
+/** The waits and limits of a radio change (`changes.radio`). */
+export interface ChangesRadioSettings {
+  /** Seconds the peer's uptime must keep growing before a change is confirmed. Default 60. */
+  stable_s: number;
+  /** Seconds allowed for verifying. Default 120. */
+  verify_budget_s: number;
+  /** Seconds the dead-man must still have when the change is confirmed. Default 30. */
+  confirm_margin_s: number;
+  /** Seconds between two reads while the link is waited for. Default 2. */
+  follow_poll_s: number;
+  /** How much weaker the signal may be than just before the move. Default 6. */
+  max_signal_drop_db: number;
+  /** No deadline may exceed this. Default 1800. */
+  max_deadline_s: number;
+  /** The wait allowed for on a radar channel nobody has measured. Default 600. */
+  unknown_wait_s: number;
+  /** Seconds the test of the revert is armed for. Default 60. */
+  drill_delay_s: number;
+  /** Hours after which a plan has lapsed. Default 12. */
+  plan_valid_h: number;
+  /** Real seconds a lab's clock may stand still before the change ends. Default 120. */
+  lab_stall_s: number;
 }
 
 /** How much the assistant may do by itself; part of the `assistant` section. */
