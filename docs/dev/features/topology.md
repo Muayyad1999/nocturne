@@ -10,6 +10,70 @@ arp, routes, vlans, facts), `inventory`; `nocturne-tools` (subnet maths, MAC
 vendor); `nocturne-drivers::ifname`. Pure computation: no device access here
 (a "Refresh" in the UI calls `collect.run`).
 
+## A lab is another world
+
+A lab, and above all a twin of the real network, has the names, the
+addresses, the MAC addresses and the VLANs of the real devices **on
+purpose**. So what a device reports is only ever matched with devices of its
+own **network**: the real one, or its own lab. The core says which that is
+(`Device::network()`: `None` for a real device, else the lab's id; a simulated
+device of no lab is a network of its own), and everything here follows from
+one decision: what was collected is loaded **one network at a time**, each
+with an index of its own (`data::Networks`), and nothing is looked up,
+compared or counted in more than one of them. Building, running and deleting
+a lab changes nothing in the real part of the graph, in any path, in any
+answer of `locate.host` but `also_in`, or in what `topology.changes` says of
+the real network — and what is built beside a lab changes nothing in the lab.
+
+* **The graph** is one part per network, put side by side: the real one first,
+  then the labs by name. No link leads from one into another. A neighbour
+  nobody manages, a host, a site and a subnet belong to the network whose
+  devices reported them, and in a lab their ids end in `@<lab_id>`
+  (`u:ap-lobby` is the real access point, `u:ap-lobby@<lab_id>` the lab's), so
+  the same name in two networks is two nodes. A `lab` group (`lab:<id>`,
+  labelled `Lab <name>`) holds the devices of each lab.
+* **`warnings`** say which lab they are about (`in the lab Campus: …`), and a
+  lab's subnets carry its name in their label (`10.0.0.0/24 · lab Campus`), as
+  soon as more than one network is drawn. A warning about the real network
+  says nothing extra, and with one lab and nothing else there is nothing to
+  tell apart. `stats` and `data_age` count everything that is drawn.
+* `labs.links` is authoritative inside its own lab only, and is asked for only
+  when a device of a lab is in the view. The labs' names come from
+  `labs.list`; in a build without the lab feature a lab goes by its id.
+* **A filter with `lab_id`** draws that lab and nothing real, not even a drawn
+  link between two things that are no devices.
+* **Drawn links** join devices of one network: `topology.manual.save` refuses
+  (`invalid`) two that are not in the same one. One between two things that
+  are no devices belongs to the real network. A stored link that leads from
+  one network into another (from before this rule, or because a device moved)
+  is left out with a warning that names both ends.
+* **Questions** (`topology.path`, `locate.host`) are asked in one network, and
+  the answer says which: `network` is `null` for the real one, else
+  `{lab_id, name}`; `also_in` names the others that have all of what was asked
+  for (`null` in that list is the real one), so that a page can offer "The lab
+  Campus has this address too. [Look there]". `lab_id` asks in that lab and is
+  followed. Without it a device decides, given by id or by a name: only a
+  network that has every device named can be meant. Among those the real
+  network answers, and also when it does not know an address only a lab has:
+  "no collected ARP table of this network has it" stays the answer to a
+  question about the real network, with `network` and `also_in` in the error's
+  `details`. When only labs exist they are asked directly, the one that knows
+  the most first: somebody trying the demo notices none of this. With more
+  than one network in the inventory the first step of `how` says which was
+  looked in. A path whose ends are in different networks stops with that
+  reason and has no hops.
+* **`topology.changes`** keeps the snapshots of each network by itself
+  (`max_snapshots` of each), answers for the real one or for `lab_id`, and
+  names in `also_in` the other networks in which something changed since. A
+  deleted lab's snapshots go with it. Snapshots stored before this have every
+  network in one drawing; they are taken apart when they are first read.
+* **Alerts, utilisation and `topology.rates`** go by device id, which no two
+  networks share.
+
+A device reached over a console that `labs.expose` serves is a real device by
+its record (an address, a port, SSH or Telnet) although a lab answers: only
+its record says what it is, here.
+
 ## Graph (contract)
 
 `topology.get {view?: "default", layer?: physical|l3, filter?: {site, tag,
@@ -20,7 +84,9 @@ struct Graph { nodes: Vec<Node>, links: Vec<Link>, groups: Vec<Group>, warnings:
                stats: {devices, links, unmanaged, stale_devices}, generated_at, data_age: {oldest_at, newest_at} }
 struct Node { id, kind: router|switch|l3_switch|firewall|access_point|server|host|cloud|unknown,
     device_id?,                // absent for unmanaged neighbours and inferred endpoints
-    name, address?, site?, role?, profile?, model?, lab: bool,
+    name, address?, site?, role?, profile?, model?,
+    lab: bool,                 // a simulated device, or something only one has seen
+    network?: {lab_id, name},  // which lab; absent in the real network (see "A lab is another world")
     status: up|down|unknown,   // from DeviceState
     unmanaged: bool,           // seen by a neighbour protocol but not in the inventory
     x, y, pinned: bool,        // position in this view
@@ -42,7 +108,8 @@ Building rules:
 * **Physical**: one link per pair of interfaces. LLDP and CDP reports of the
   same link from both ends merge (`confirmed`); match remote devices to
   inventory by collected hostname/sysName, management address, or chassis
-  MAC — never by name similarity. Member links of a port-channel are folded
+  MAC — never by name similarity, and only within the network of the device
+  that reported it. Member links of a port-channel are folded
   into one link with `aggregate` (and a count) when both ends agree. The
   folded link's `speed_bps` is what its members can carry together: the sum
   over the members of the slower of each member's two ports. It is never the
@@ -52,8 +119,9 @@ Building rules:
   the link takes the smaller of what the two aggregate interfaces report, or
   no speed at all.
   Neighbours not in the inventory become `unmanaged` nodes (one per distinct
-  chassis/name), which the UI offers to add. Lab links come from the lab
-  feature (`labs.links` RPC if present) and are authoritative for lab nodes.
+  chassis/name in a network), which the UI offers to add, except those only a
+  lab has seen. Lab links come from the lab feature (`labs.links` RPC if
+  present) and are authoritative for the devices of that lab.
 * **L3**: interfaces sharing a subnet (from collected interface IPs) are
   joined through a `subnet` group; point-to-point /30 and /31 become direct
   links. HSRP/VRRP virtual addresses and loopbacks are not links.
@@ -101,6 +169,15 @@ highest-degree node when roles are missing. `force` for meshes; `radial`
 around a chosen root. New nodes appearing later are placed near their
 neighbours without moving pinned ones.
 
+Each network is arranged by itself, with ranks, columns and a centre of its
+own, and the drawings stand clear of each other: the real one exactly as it
+is without any lab, and each lab as a block to the right of it or underneath,
+whichever leaves the whole nearer the shape of a screen. The same holds where
+places are stored and a lab is built afterwards: nothing placed moves, and the
+lab goes beside. When only things of a lab have a stored place, the real
+network stays where it was drawn, unless that is where they were put: what a
+person placed is not moved, so the real drawing then goes beside.
+
 ## Other RPC (contract)
 
 | Method | Params → Result |
@@ -108,10 +185,10 @@ neighbours without moving pinned ones.
 | `topology.views` / `.view_save` / `.view_delete` | named views `{id, name, layer, filter, include_endpoints}` |
 | `topology.neighbors` | `{device_id}` → `{device_id, device, rows: [{link_id, local_interface?, local_ip?, peer: Node, peer_interface?, peer_ip?, kind, confidence, status, speed_bps?, util_pct?, util_at?, vlans?, aggregate?, label?, protocols, members}], warnings, generated_at}` — the device's links with both ends resolved (the device page's "connected to" table); `warnings` are the graph's that name the device, and those about every device (a feature that could not answer); `generated_at` is the server's clock when the graph was built, which a row's `util_at` is aged against |
 | `topology.rates` | `{ports: [{device_id, interface}]}` → `{at, monitoring: bool, ports: [{device_id, interface, name, in_bps?, out_bps?, speed_bps?, at?}]}` — what monitoring last measured on the ports asked about (the map asks about the ports its links end on, and draws the link load from the answer). One entry per port monitoring has a row for, under the `interface` spelling it was **asked with**; `name` is monitoring's own. The join is made here, with `ifname` on both names: a link end is always canonical (`TenGigabitEthernet0/0/0/1`) while monitoring keeps the device's spelling for profiles with `interface_names: verbatim` (`TenGigE0/0/0/1`), so a caller comparing the two as text loses the port. The canonical form finds a port spelled differently; it does not merge two: a port is looked up by the name monitoring keeps first, and by canonical form only when exactly one of the device's ports has it, so `Ethernet0` on a device that also has `eth0` is answered with its own row, and a spelling that could mean either is not answered. A rate that could not be measured is absent, never `0`. Top-level `at` is the server's clock when it answered: a reading's age is its own `at` taken from that, never from the caller's clock. `monitoring: false` means the monitor feature is not in the build (no rates to be had), which is not the same as nothing having been measured (`monitoring: true`, `ports: []`); any other refusal by the monitor is this method's error |
-| `topology.path` | `{from, to}` (device ids, names or IP addresses) → `{hops: [{node, device_id?, in_interface?, out_interface?, via: route|arp|mac|connected, detail}], complete: bool, stopped_because?}` — walks collected routing tables (longest prefix match), then ARP and MAC tables for the last hop; stops honestly ("no route data collected for R3") instead of guessing |
-| `locate.host` | `{query}` (IP, MAC, or hostname) → `{mac?, ip?, vendor?, locations: [{device_id, device, interface, vlan?, kind: access|trunk|uplink, seen_at}], best?: index, how: [..]}` — "which switch port is this plugged into": resolve IP→MAC through collected ARP tables, find the MAC in MAC tables, prefer the port with no network neighbour (the edge), report the trunk sightings as the path |
-| `topology.changes` | `{since}` → links and nodes that appeared/disappeared between stored snapshots (a snapshot of the physical graph is stored whenever it changes after a collect) |
-| `topology.export` | `{view?, format: svg|drawio|mermaid|dot|json}` → `{text}` — SVG is a clean standalone drawing (icons as simple shapes, labels, a legend, lab/unmanaged styling); draw.io XML opens in diagrams.net with editable shapes |
+| `topology.path` | `{from, to, lab_id?}` (device ids, names or IP addresses) → `{network, also_in, from, to, destination?, hops: [{node, device_id?, in_interface?, out_interface?, via: route|arp|mac|connected, detail}], complete: bool, stopped_because?, notes}` — walks the collected routing tables of one network (longest prefix match), then ARP and MAC tables for the last hop; stops honestly ("no route data collected for R3") instead of guessing. An end or a next hop that several devices of the network have is said to be theirs, by name, and none of them is chosen |
+| `locate.host` | `{query, lab_id?}` (IP, MAC, or the name of a device) → `{network, also_in, mac?, ip?, vendor?, locations: [{device_id, device, interface, vlan?, kind: access|trunk|uplink, seen_at, macs_on_port, entry_kind, why}], best?: index, how: [..]}` — "which switch port is this plugged into": resolve IP→MAC through the collected ARP tables of one network, find the MAC in its MAC tables, prefer the port with no network neighbour (the edge), report the trunk sightings as the path. `locations` is in the order of the device names, then of the ports, so the same tables always give the same answer. Nothing to look for is `not_found` with `details {query, step: arp|name|interfaces, network, also_in}` |
+| `topology.changes` | `{since, lab_id?}` → `{since, network, also_in, …}`: links and nodes that appeared/disappeared between stored snapshots of one network (a snapshot of the physical graph is stored whenever it changes after a collect) |
+| `topology.export` | `{view?, format: svg|drawio|mermaid|dot|json}` → `{text}` — SVG is a clean standalone drawing (icons as simple shapes, labels, a legend, lab/unmanaged styling); draw.io XML opens in diagrams.net with editable shapes. Each lab in the drawing has a box or an outline of its own with its name on it, in every format but `json` (where every node says its `network`) |
 
 Event (contract): `topology.changed {reason}` (after `collect.updated`,
 inventory or manual-link changes; debounced 1 s).
@@ -138,5 +215,10 @@ determinism, no overlapping nodes, pinned nodes do not move, a 500-node graph
 lays out in under a second. Path: connected, static, default route, ECMP
 (report the first with a note), missing data stops. `locate.host` across a
 core + two access switches with the MAC seen on trunks and one access port.
+Networks: a real network and its twin side by side, with the same names,
+addresses and MACs, in every answer above — and a property test: for random
+real networks, adding any lab changes nothing in the real part of the graph,
+in any path and in any answer of `locate.host` but `also_in`, and the other
+way round nothing in the lab.
 Exports parse (SVG as XML, draw.io as XML, DOT syntax, Mermaid by a simple
 grammar check) and contain every node; hostile names are escaped.

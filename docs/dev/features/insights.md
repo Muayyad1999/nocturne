@@ -15,6 +15,37 @@ Engines: core `collect` (`latest`, `latest_all`, `typed`), `store`
 Reads other features through RPC when present (`topology.get` for links,
 `config.latest`, `alerts.raise`). No device access.
 
+## A lab is another world
+
+A lab, and above all a twin of the real network, has the names, the
+addresses, the MAC addresses and the VLANs of the real devices on purpose.
+None of that is a finding about the original. Whatever is compared is
+therefore compared among the devices of one **network** — the real one, or
+one lab (`Device::network()` in the core, as in
+[topology](topology.md#a-lab-is-another-world); a simulated device of no lab
+is a network of its own):
+
+* `duplicate_ip` — the holders of a configured address, the ARP tables that
+  disagree, and the MAC addresses that belong to a managed device. Which
+  devices cannot be judged follows from the holders in their own network.
+* `vlan_name_inconsistent` — the names a VLAN has, and whether any device
+  names a VLAN at all.
+* `software_inconsistent` — the devices of one model, how many there are and
+  what most of them run.
+* Every check on a link's two ends (`duplex_mismatch`, `speed_mismatch`,
+  `mtu_mismatch`, `native_vlan_mismatch`, `trunk_vlan_mismatch`,
+  `subnet_mask_mismatch`, …) gets links inside one network only: from
+  `topology.get`, asked with an empty filter so that a default view somebody
+  narrowed does not narrow a scan, and from the crate's own matcher without
+  it. A link that leads from one network into another is not taken, whoever
+  reports it.
+
+All other checks judge one device by itself. Adding, running or deleting a lab
+changes no finding about a real device: none appears, none goes, none reads
+differently. A finding that only a twin caused is closed like any other, after
+two scans that judged the device. `lab` on an insight is true for every
+simulated device, and `include_lab: false` leaves the same ones out.
+
 ## Model and RPC (contract)
 
 ```rust
@@ -285,7 +316,9 @@ of them a measurement; a value of the wrong kind refused on write, and one
 already stored stopping only the checks that read it;
 `insights.fix` → `changes.create` payload; alert raising threshold;
 a scan over 500 devices × 48 interfaces finishes in well under a second
-(these run after every collection).
+(these run after every collection). A twin beside its original, and a
+property test: for random real networks, any lab added beside them leaves
+every finding about a real device as it was.
 
 QoS: the real interface-only capture
 (`nocturne-drivers/tests/profiles/cisco_ios/config/asr-subinterfaces.txt`)

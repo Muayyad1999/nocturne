@@ -42,6 +42,14 @@ Clippy clean with `-D warnings`; no `unsafe`. Run the suite for the count.
 
 ## Decisions (they are in the final report too)
 
+- A lab is another world (`world::by_network`). Everything that compares devices goes through
+  `World::networks()`: `duplicate_ip` (holders, ARP tables, the MACs of managed devices),
+  `vlan_name_inconsistent`, `software_inconsistent`, and the links (`links::from_neighbors` builds
+  one index per network; `links::from_topology` drops a link between two). A new check that reads
+  `world.devices` to compare one device with another is wrong: ask for the networks.
+- `topology.get` is asked with `filter: {}` said out loud. Left out, the *default view's* filter
+  applies, and a map somebody had narrowed to one lab took the links of the real network away from
+  every link check.
 - Insights live in an own SQLite table (`insights`) through `store.with`: lists must filter, count
   and page in SQL. Coverage is one kv document.
 - One insight per problem. Cross-device problems are owned by one end — the lower device id, except

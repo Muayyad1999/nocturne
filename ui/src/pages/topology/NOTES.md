@@ -13,6 +13,8 @@ Canvas.tsx        the SVG scene on `design/Viewport`: groups, links, path, nodes
 graph.ts          geometry and, more importantly, `evidence()`       (unit tested)
 trace.ts          a `topology.path` answer laid over the drawing      (unit tested)
 search.ts         what the one search box does with what is typed     (unit tested)
+network.ts        which network something is in, and the words for it (unit tested)
+Elsewhere.tsx     "The lab Campus has this address too. [Look there]"
 Legend.tsx        the key: the three confidences, the four sources, the node kinds
 Warnings.tsx      the band above the canvas: the backend's own caveats, and the age
 Inspector.tsx     one node (with `topology.neighbors`) or one link (leading with how it is known)
@@ -104,6 +106,24 @@ that was not a second, quieter history screen; it is the obvious next piece.
 * **Adding an unmanaged neighbour** uses `devices.create` behind a confirm that
   names what will be created and says that nothing is connected to until it has
   credentials.
+* **A lab is another world, and an answer says which one it is about.** The
+  engine keeps the networks apart (`docs/dev/features/topology.md`); this
+  screen takes care not to put them back into one heap. Hops of a path are
+  looked up among the nodes of the path's own network (`trace.ts`), a name
+  that a real device and a lab's both have finds the real one (`search.ts`),
+  and "Trace from here" on a node with no name of its own sends the lab along,
+  because its address is as a rule a real one too. The two answers say where
+  they are from only where the drawing does not (`hasToSay`): somebody who is
+  only trying a lab reads nothing about networks, and somebody with a twin
+  beside the real network is never sent to a cupboard by a simulated port. The
+  offer is there under "Nothing found" as well, read from the refusal's
+  `details`: the address of a lab's host typed by somebody who has a real
+  network is exactly that case. "Look there" asks the same question with
+  `lab_id`; the lab stays chosen for the path until another start is typed.
+* **What only a lab has seen cannot be added as a device.** It carries the LAB
+  pill and the panel says who reported it. A lab puts the devices it has into
+  the inventory by itself, and an access point of a lab made into a real
+  device is a device nobody can ever reach.
 * **The side panel is a column, not a drawer**: a modal over the canvas would
   hide the thing being asked about. It has three tabs — Selection, Path, Find
   host — and the canvas is fitted again when the layer or the view changes.
@@ -430,11 +450,9 @@ rounds of it. In order:
   canvas cannot be deleted from there without matching both ends by hand and
   risking the wrong one. The link panel therefore sends the user to the list,
   and says so. A `manual_id` on a `kind: manual` link would close that.
-* **`locate.host` of a device name is refused**, with "`SRV1` is not an IP
-  address or a MAC address, and no device of that name is in the inventory.
-  Nocturne does not resolve names, so give an address was not found" — the
-  sentence has a seam in it ("so give an address" meets "was not found"). The
-  screen quotes it as it arrives; it would read better fixed in `locate.rs`.
+* ~~**The refusals of `locate.host` and `topology.path` had a seam in them**
+  ("… so give an address was not found").~~ Closed in `locate.rs` and
+  `path.rs`: a whole sentence is sent as it is.
 * **`topology.get` has no per-link "which end reported it"**, so one-sided
   links cannot say more than that one end did. That is the honest answer and
   the screen gives it, but a `reported_by: node id` would let the drawing put

@@ -238,3 +238,14 @@ pub fn between_networks(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_become_stable_node_ids() {
+        assert_eq!(node_id("Riser switch 3"), "m:riser-switch-3");
+        assert_eq!(node_id("WAN / MPLS"), "m:wan---mpls");
+    }
+}
