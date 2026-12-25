@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo build -p nocturne-server", "pnpm --dir ui exec playwright test tests/device-login.shots.ts --project=shots"], "tests": [], "keep": ["ui/tests/shots"]}
