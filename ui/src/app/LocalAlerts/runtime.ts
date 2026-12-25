@@ -130,7 +130,7 @@ export interface RuntimeApis {
   subscribe: (topic: string, handler: (event: AppEvent) => void) => () => void;
   /** Calls back each time the event stream opens: the first time, and after every break. */
   onOnline: (callback: () => void) => () => void;
-  /** Asks for `notify.channels.list` again: an alert or a test named a channel this screen has not read. */
+  /** Asks for `notify.channels.list` again: it may have changed unheard, or an alert or a test named a channel this screen has not read. */
   refreshChannels: () => void;
   localNow: () => number;
   desktop: boolean;
@@ -437,6 +437,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       if (slot === null || burst.has(slotKey(alert.id, slot))) return;
       if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) {
         passed.push({ id: alert.id, slot });
+        // Nor is one owed any more that waited for a click before the quiet began.
+        heldBack.delete(alert.id);
         return;
       }
       if (apis.gate.snapshot().state !== 'running') {
@@ -808,7 +810,12 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       stops.push(judged<AlertsChangedEvent>('alerts.changed', onAlertsChanged));
       stops.push(judged<NotifyScreenTestedEvent>('notify.screen_tested', onTested));
       stops.push(apis.subscribe('events.lagged', () => void rebuild()));
-      stops.push(apis.onOnline(() => void rebuild()));
+      stops.push(
+        apis.onOnline(() => {
+          apis.refreshChannels();
+          void rebuild();
+        }),
+      );
       stops.push(apis.gate.subscribe(onGate));
       stops.push(apis.election.subscribe(onElection));
       if (apis.window) {

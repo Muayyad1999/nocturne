@@ -912,8 +912,10 @@ describe('what goes wrong around it', () => {
     // One found in the list of what is firing, and not announced here, names a channel as new.
     screen.setList([firing({ screens: ['late'] })]);
     screen.reconnect();
-    await pass(0);
+    // The channels may have changed unheard, and are read again whatever the list says.
     expect(screen.refreshes).toBe(4);
+    await pass(0);
+    expect(screen.refreshes).toBe(5);
   });
 
   it('without Web Audio the strip still names the alert, and says that this browser has no sound', async () => {

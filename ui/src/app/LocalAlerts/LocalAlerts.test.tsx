@@ -407,19 +407,20 @@ describe('local alerts in the shell', () => {
     expect(engine.calls.filter((method) => method === 'app.methods')).toHaveLength(asked);
   });
 
-  it('the alerts are read again after a break in the connection, and when it opens after the page had read them', async () => {
+  it('the alerts and the channels are read again after a break in the connection, and when it opens after the page had read them', async () => {
     const { useConnection } = await openPage('http', 'connecting');
-    const reads = () => engine.calls.filter((method) => method === 'alerts.list').length;
+    const reads = (list = 'alerts.list') => engine.calls.filter((method) => method === list).length;
     const goes = async (...states: ConnectionState[]) => {
       for (const state of states) act(() => useConnection.setState({ state }));
       await pass(0);
     };
-    expect(reads()).toBe(1);
-    // Raised before there was a stream of events to tell of it.
+    expect([reads(), reads('notify.channels.list')]).toEqual([1, 1]);
+    // Raised, and the channel edited, before there was a stream of events to tell of either.
     engine.answers['alerts.list'] = [firing({ title: 'Announced in between' })];
+    engine.answers['notify.channels.list'] = [screenChannel('builtin.screens', { name: 'Night shift' }, { quiet: quietAroundT0('none') })];
     await goes('online');
-    expect(reads()).toBe(2);
-    expect(strip()?.textContent).toContain('Announced in between');
+    expect([reads(), reads('notify.channels.list')]).toEqual([2, 2]);
+    expect(strip()?.textContent).toMatch(/Announced in between.*Quiet hours/);
 
     engine.answers['alerts.list'] = [firing({ title: 'Announced meanwhile' })];
     await goes('offline', 'connecting', 'online');
