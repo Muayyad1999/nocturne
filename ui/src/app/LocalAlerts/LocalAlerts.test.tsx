@@ -162,13 +162,23 @@ describe('local alerts in the shell', () => {
     }
   });
 
-  it('the click that turns sound on does not open the settings as well; the next one does', async () => {
-    /** Something on the page keeps presses to itself, as menus and editors do: they are heard on their way down. */
-    const kept = () => {
-      for (const type of ['pointerdown', 'keydown']) soundItem()!.addEventListener(type, (event) => event.stopPropagation());
-    };
+  /** Keeps presses to itself, as menus and editors on a page do. */
+  const keeps = (element: Element, ...types: string[]) => {
+    for (const type of types) element.addEventListener(type, (event) => event.stopPropagation());
+  };
+
+  it('a click anywhere on the page turns sound on, also on something that keeps clicks to itself', async () => {
     await openPage();
-    kept();
+    const editor = document.createElement('div');
+    document.body.append(editor);
+    keeps(editor, 'pointerdown', 'pointerup', 'keydown', 'click');
+    await click(editor);
+    expect(soundItem()?.textContent).toBe('Sound on');
+  });
+
+  it('the click that turns sound on does not open the settings as well; the next one does', async () => {
+    await openPage();
+    keeps(soundItem()!, 'pointerdown');
     expect(soundItem()?.textContent).toBe('Sound waits for a click');
     expect(audio.made).toHaveLength(0);
     await click(soundItem()!);
@@ -185,7 +195,7 @@ describe('local alerts in the shell', () => {
       act(() => root?.unmount());
       Object.assign(activation, { hasBeenActive: false, isActive: false });
       await openPage();
-      kept();
+      keeps(soundItem()!, 'keydown');
       expect(soundItem()?.textContent).toBe('Sound waits for a click');
       activation.use();
       if (key) soundItem()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
