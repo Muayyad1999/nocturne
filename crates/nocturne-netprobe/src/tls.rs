@@ -1210,6 +1210,9 @@ mod tests {
             (&[0x80][..], "-80"),
             (&[0xFF, 0x7F][..], "-81"),
             (&[0x80, 0x01][..], "-7F:FF"),
+            // Zeros at the end: the one that is added goes on into the byte before.
+            (&[0x80, 0x00][..], "-80:00"),
+            (&[0xFF, 0x00, 0x00][..], "-01:00:00"),
             // Twenty bytes whose top bit is set: 21 octets with the sign byte, and the 20
             // octets an authority that leaves it out writes, which are a negative number.
             (

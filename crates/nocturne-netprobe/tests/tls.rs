@@ -239,7 +239,8 @@ async fn zero_and_negative_serials_read_as_openssl_reads_them() {
         return;
     }
     // RFC 5280 forbids both, and asks for certificates that carry them to be handled anyway.
-    serials_read_as_openssl_reads_them(&["0", "-0x81", "-0x7FFF"]).await;
+    // The last ends in a zero byte, where negating it carries from one byte to the next.
+    serials_read_as_openssl_reads_them(&["0", "-0x81", "-0x7FFF", "-0x100"]).await;
 }
 
 #[tokio::test]
