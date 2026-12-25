@@ -106,11 +106,14 @@ fn is_address(query: &str) -> bool {
 }
 
 /// Whether a network has seen an address: in an ARP table, or for a MAC
-/// address in a MAC table.
+/// address in a MAC table. An ARP entry nobody has answered yet has no MAC
+/// address in it, and leads nowhere.
 fn has_seen(collected: &Collected, address: &str) -> bool {
     let mut arp = collected.arp.values().flat_map(|aged| &aged.rows);
     if address.parse::<IpAddr>().is_ok() {
-        return arp.any(|entry| entry.ip.trim().eq_ignore_ascii_case(address));
+        return arp.any(|entry| {
+            entry.ip.trim().eq_ignore_ascii_case(address) && bare_mac(&entry.mac).is_some()
+        });
     }
     let wanted = bare_mac(address);
     let mut learnt = collected.mac_table.values().flat_map(|aged| &aged.rows);

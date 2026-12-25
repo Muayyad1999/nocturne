@@ -496,7 +496,7 @@ async fn a_twin_is_in_no_subnet_of_the_original() {
 #[tokio::test]
 async fn what_is_said_of_a_lab_names_the_lab_and_what_is_said_of_the_real_network_stays() {
     let app = with_labs(CAMPUS).build();
-    let silent = device(&app, "SW7", "10.0.0.7", "access", "HQ");
+    device(&app, "SW7", "10.0.0.7", "access", "HQ");
     let alone = call(&app, "topology.get", Value::Null).await;
     let said = "no neighbour data has been collected from 1 device(s), so anything connected only \
                 to them is missing: SW7";
@@ -512,7 +512,6 @@ async fn what_is_said_of_a_lab_names_the_lab_and_what_is_said_of_the_real_networ
              anything connected only to them is missing: Campus/SW7"
         ])
     );
-    let _ = silent;
 }
 
 #[tokio::test]
@@ -801,8 +800,7 @@ async fn a_next_hop_two_devices_have_is_said_to_be_two_devices() {
     let app = app();
     small_campus(&app, REAL);
     // Not a lab: another router of the same network, with the same address.
-    let double = device(&app, "R2", "10.10.0.2", "router", "HQ");
-    let _ = double;
+    device(&app, "R2", "10.10.0.2", "router", "HQ");
     let trace = call(
         &app,
         "topology.path",
@@ -911,7 +909,16 @@ async fn an_address_only_a_lab_knows_is_not_found_in_the_real_network_and_the_la
     );
     assert_eq!(before["details"]["also_in"], json!([]));
 
-    small_campus(&app, TWIN);
+    // A lab that has asked for the address and had no reply cannot say where
+    // it is either.
+    let twin = small_campus(&app, TWIN);
+    let known = arp_entry(HOST_IP, HOST_MAC, "Vlan10");
+    let unanswered = arp_entry(HOST_IP, "Incomplete", "Vlan10");
+    store(&app, &twin.core1, vec![(Kind::Arp, vec![unanswered])]);
+    let after = asked(&app, "locate.host", question.clone()).await;
+    assert_eq!(after["details"]["also_in"], json!([]));
+
+    store(&app, &twin.core1, vec![(Kind::Arp, vec![known])]);
     let after = asked(&app, "locate.host", question).await;
     assert_eq!(
         after["details"]["also_in"],
@@ -1604,12 +1611,11 @@ async fn the_middle_of_a_radial_drawing_is_the_real_device_of_that_name() {
 #[tokio::test]
 async fn a_lab_takes_no_outline_off_the_real_sites_in_an_export() {
     let app = with_labs(CAMPUS).build();
-    let real = small_campus(&app, REAL);
+    small_campus(&app, REAL);
     for (index, name) in ["EAST1", "EAST2"].into_iter().enumerate() {
         let id = device(&app, name, &format!("10.0.9.{index}"), "access", "East");
         store(&app, &id, vec![(Kind::Neighbors, vec![])]);
     }
-    let _ = real;
     let outlines = async |format: &str, close: &str| -> BTreeSet<String> {
         let export = call(&app, "topology.export", json!({"format": format})).await;
         let text = export["text"].as_str().expect("a drawing").to_string();

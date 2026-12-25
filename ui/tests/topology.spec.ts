@@ -1361,16 +1361,29 @@ test.describe('a lab beside the real network', () => {
 
     const drawn = await ends();
     expect(drawn.filter(([a, b]) => inTheLab(a) !== inTheLab(b))).toEqual([]);
-    // The wiring between the switches is the same in both, end for end.
-    const between = (lab: boolean) =>
-      drawn
+    // The same switches are joined in both. Once for each pair: two cables
+    // between two real switches are drawn as the port-channel they are, and
+    // the lab says what its own wiring is.
+    const between = (lab: boolean) => {
+      const pairs = drawn
         .filter((pair) => pair.every((name) => inTheLab(name) === lab))
         .map((pair) => pair.map((name) => name.replace('Campus/', '')).sort())
         .filter((pair) => pair.every((name) => REAL.includes(name)))
-        .map((pair) => pair.join(' - '))
-        .sort();
-    expect(between(false).length).toBeGreaterThanOrEqual(8);
-    expect(between(false)).toEqual(between(true));
+        .map((pair) => pair.join(' - '));
+      return [...new Set(pairs)].sort();
+    };
+    expect(between(false)).toEqual([
+      'AS1 - DS1',
+      'AS1 - DS2',
+      'AS2 - DS1',
+      'AS2 - DS2',
+      'AS3 - DS1',
+      'AS3 - DS2',
+      'DS1 - DS2',
+      'DS1 - EDGE',
+      'DS2 - EDGE',
+    ]);
+    expect(between(true)).toEqual(between(false));
 
     // Nobody has to count which of them a person could walk to.
     await expect(
@@ -1391,23 +1404,29 @@ test.describe('a lab beside the real network', () => {
     await page.getByLabel('To', { exact: true }).fill('8.8.8.8');
     await page.getByRole('button', { name: 'Trace', exact: true }).click();
 
+    // It gets as far as the real router, and that has the lab's address for
+    // the way out as little as anybody else.
     const panel = page.getByRole('region', { name: 'Trace a path' });
-    const hops = panel.getByRole('listitem');
-    await expect(hops.first()).toContainText('DS1', { timeout: 20_000 });
-    await expect(panel.getByText('Campus/')).toHaveCount(0);
+    await expect(panel.getByText('DS1', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(panel.getByText('EDGE', { exact: true })).toBeVisible();
+    await expect(panel.getByText(/Campus\//)).toHaveCount(0);
 
-    await page.getByLabel('To', { exact: true }).fill('10.10.20.10');
+    // DS2 has the host in its ARP table, and so has the DS2 of the lab.
+    await page.getByLabel('From', { exact: true }).fill('DS2');
+    await page.getByLabel('To', { exact: true }).fill(HOST);
     await page.getByRole('button', { name: 'Trace', exact: true }).click();
     await expect(panel.getByText('This is about the real network.')).toBeVisible();
     await expect(panel.getByText('The lab Campus has both ends too.')).toBeVisible();
+    await expect(panel.getByText('DS2', { exact: true })).toBeVisible();
+    await expect(panel.getByText(/Campus\//)).toHaveCount(0);
 
     await panel.getByRole('button', { name: 'Look there, in the lab Campus' }).click();
     await expect(panel.getByText('This is about the lab Campus.')).toBeVisible();
-    await expect(panel.getByText('Campus/DS1', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Campus/DS2', { exact: true })).toBeVisible();
 
     await panel.getByRole('button', { name: 'Look there, in the real network' }).click();
     await expect(panel.getByText('This is about the real network.')).toBeVisible();
-    await expect(panel.getByText('Campus/DS1', { exact: true })).toHaveCount(0);
+    await expect(panel.getByText('Campus/DS2', { exact: true })).toHaveCount(0);
 
     expect(console_.messages).toEqual([]);
   });

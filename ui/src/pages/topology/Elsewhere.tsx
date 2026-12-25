@@ -13,8 +13,10 @@ import styles from './Elsewhere.module.css';
 import { hasToSay, networkName, type AnswerFrom } from './network';
 
 export interface ElsewhereProps extends AnswerFrom {
-  /** What the other network has as well: "this address", "both ends". */
+  /** What the other network has: "this address", "both ends". */
   what: string;
+  /** Whether the network that was asked has it: only then has another it *too*. */
+  found: boolean;
   /** What is drawn beside the answer; see `hasToSay`. */
   nodes: readonly Node[];
   /** Ask the same question in another network. */
@@ -26,7 +28,7 @@ function sentenceStart(text: string): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
-export function Elsewhere({ network, alsoIn, what, nodes, onLook }: ElsewhereProps) {
+export function Elsewhere({ network, alsoIn, what, found, nodes, onLook }: ElsewhereProps) {
   if (alsoIn.length === 0 && !hasToSay(network, nodes)) return null;
   return (
     <section className={styles.elsewhere} aria-label="Which network this is about">
@@ -39,7 +41,8 @@ export function Elsewhere({ network, alsoIn, what, nodes, onLook }: ElsewherePro
           {alsoIn.map((other) => (
             <li key={other?.lab_id ?? 'real'}>
               <span>
-                {sentenceStart(networkName(other))} has {what} too.
+                {sentenceStart(networkName(other))} has {what}
+                {found && ' too'}.
               </span>
               <Button
                 size="sm"

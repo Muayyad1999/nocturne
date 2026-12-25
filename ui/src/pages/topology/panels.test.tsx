@@ -164,6 +164,8 @@ describe('find a host', () => {
     render(panel({ error }));
     expect(words()).toContain('Nothing found for “10.1.10.55”');
     expect(words()).toContain('no collected ARP table of this network has it');
+    // Not "too": the real network is the one that does not have it.
+    expect(words()).toContain('The lab Campus has this address.');
     press('Look there, in the lab Campus');
     expect(asked).toEqual([campus]);
   });
@@ -233,6 +235,12 @@ describe('trace a path', () => {
     expect(words()).toContain('The lab Campus has both ends too.');
     press('Look there, in the lab Campus');
     expect(asked).toEqual([campus]);
+  });
+
+  it('does not say that a lab has both ends too when the path did not arrive', () => {
+    const stopped = { ...trace(null, [campus]), complete: false, stopped_because: 'no route' };
+    render(panel({ trace: stopped }));
+    expect(words()).toContain('The lab Campus has both ends.');
   });
 
   it('says that a path is in a lab, and says nothing where there is only the lab', () => {

@@ -143,6 +143,7 @@ export function PathPanel({
             network={trace.network}
             alsoIn={trace.also_in}
             what="both ends"
+            found={trace.complete}
             nodes={graph.nodes}
             onLook={onLook}
           />

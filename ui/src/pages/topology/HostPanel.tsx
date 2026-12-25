@@ -94,6 +94,7 @@ export function HostPanel({
         <Elsewhere
           {...from}
           what={classify(query).kind === 'name' ? 'a device of this name' : 'this address'}
+          found={!error}
           nodes={nodes}
           onLook={onLook}
         />

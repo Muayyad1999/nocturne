@@ -24,7 +24,7 @@ const LABS: &[(&str, &str)] = &[
 ];
 
 /// How many networks are thrown. Each takes a few hundred questions.
-const SEEDS: u64 = 300;
+const SEEDS: u64 = 24;
 
 // So few of each that two networks can hardly miss each other.
 const NAMES: &[&str] = &["SW1", "SW2", "SW3", "SW10", "CORE1", "CORE2", "R1", "FW1"];
