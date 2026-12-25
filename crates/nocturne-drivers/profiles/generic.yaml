@@ -64,3 +64,19 @@ policy:
     - '^request system (reboot|halt|power-off|zeroize)\b'
     - '^/?system (reboot|shutdown|reset-configuration)\b'
     - '^(factory-reset|reset saved-configuration|execute factoryreset)\b'
+
+# A device nobody has a profile for may still have an SNMP agent, and the
+# standard tables are read from it whatever it is. What stands here is asked
+# of every such device, so it has to be a question that an agent of another
+# make answers with nothing.
+snmp:
+  # Switches that keep one MAC address table per VLAN and show each to
+  # `community@vlan` or the SNMPv3 context `vlan-<n>`: Cisco's, and makes that
+  # do as Cisco does. They are known by the VLAN list of CISCO-VTP-MIB; an
+  # agent without it is asked for the one table it has.
+  mac_per_vlan:
+    where:
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.2, is: 1}   # vtpVlanState: operational
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.3, is: 1}   # vtpVlanType: ethernet
+    community: '@{vlan}'
+    context: 'vlan-{vlan}'

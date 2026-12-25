@@ -1381,7 +1381,6 @@ pub(super) static OBJECTS: &[(&str, &str, &str)] = &[
     ("LLDP-MIB", "lldpNotificationInterval", "1.0.8802.1.1.2.1.1.5"),
     ("LLDP-MIB", "lldpPortConfigTable", "1.0.8802.1.1.2.1.1.6"),
     ("LLDP-MIB", "lldpPortConfigEntry", "1.0.8802.1.1.2.1.1.6.1"),
-    ("LLDP-MIB", "lldpPortConfigAdminStatus", "1.0.8802.1.1.2.1.1.6.1.2"),
     ("LLDP-MIB", "lldpPortConfigNotificationEnable", "1.0.8802.1.1.2.1.1.6.1.3"),
     ("LLDP-MIB", "lldpPortConfigTLVsTxEnable", "1.0.8802.1.1.2.1.1.6.1.4"),
     ("LLDP-MIB", "lldpConfigManAddrTable", "1.0.8802.1.1.2.1.1.7"),

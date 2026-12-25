@@ -1,0 +1,279 @@
+//! Which way a kind is read when there is more than one, and what is left
+//! when a way does not work. The command line is the core's fake switch, on a
+//! Telnet port; the agent is a hand-written one on a loopback socket.
+
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::testing::snmp::{COMMUNITY, Host, Mib, Network, collect};
+use crate::testing::{FakeDevice, LAB_IOS, builder, lab};
+
+const CAMERA: &str = "3c:ef:8c:10:20:30";
+const PHONE: &str = "00:1b:21:aa:bb:cc";
+
+/// The fake switch's type, with a command for the MAC address table and none
+/// for ARP.
+const WITH_MACS: &str = r#"
+id: test_ios_macs
+name: Test IOS that prints its MAC table
+extends: test_ios
+collect:
+  mac_table:
+    - command: show mac address-table
+      parser: {regex: '(?m)^\s*(?P<vlan>\d+)\s+(?P<mac>\S+)\s+(?P<kind>\S+)\s+(?P<port>\S+)\s*$'}
+      map: {vlan: vlan, mac: 'mac | mac', kind: 'kind | lower', interface: port}
+"#;
+
+/// A switch with a command line and an agent, which say different things
+/// about its one host, so that it shows which of them was asked.
+struct Both {
+    app: App,
+    id: String,
+    fake: FakeDevice,
+    _host: Host,
+}
+
+impl Both {
+    /// `login` is what the device's own credential is created with.
+    async fn with(login: Value) -> Both {
+        let app = builder().build();
+        profiles::save(&app, LAB_IOS).unwrap();
+        profiles::save(&app, WITH_MACS).unwrap();
+        let fake = FakeDevice::new("SW1");
+        fake.with(|state| {
+            state.outputs.insert(
+                "show mac address-table".into(),
+                " 30  3cef.8c10.2030  DYNAMIC  Gi0/2".into(),
+            );
+        });
+        let mut mib = Mib::named("SW1", "Synthetic switch");
+        mib.port(1, "Gi0/1", "GigabitEthernet0/1")
+            .port(2, "Gi0/2", "GigabitEthernet0/2")
+            .bridge(&[(1, 1), (2, 2)])
+            .learned(30, CAMERA, 1)
+            .arp(1, "10.0.0.9", PHONE);
+        let network = Network::of(&app);
+        let host = network.host("127.0.0.1", &mib).await;
+        let mut credentials = Vec::new();
+        for input in [
+            login,
+            json!({"name": "agent", "snmp_version": "v2c", "snmp_community": COMMUNITY}),
+        ] {
+            let credential = app.rpc("credentials.create", input).await.unwrap();
+            credentials.push(credential["id"].clone());
+        }
+        let device = app
+            .rpc(
+                "devices.create",
+                json!({
+                    "name": "SW1", "address": "127.0.0.1", "transport": "telnet",
+                    "port": fake.on_telnet().await, "profile": "test_ios_macs",
+                    "credential_id": credentials[0],
+                    "monitor": {"icmp": false, "snmp": true, "snmp_credential_id": credentials[1]},
+                }),
+            )
+            .await
+            .unwrap();
+        Both {
+            app,
+            id: device["id"].as_str().unwrap().to_string(),
+            fake,
+            _host: host,
+        }
+    }
+
+    async fn new() -> Both {
+        Both::with(
+            json!({"name": "login", "username": "admin", "password": "pw", "enable_secret": "ena"}),
+        )
+        .await
+    }
+
+    /// Whether the switch lets anybody in.
+    fn admits(&self, admits: bool) {
+        self.fake.with(|state| {
+            state.enable_secret = Some(if admits { "ena" } else { "changed" }.into());
+        });
+    }
+
+    fn stored(&self, kind: Kind) -> Option<Stored> {
+        latest(&self.app, &self.id, kind).unwrap()
+    }
+
+    fn source(&self, kind: Kind) -> Option<String> {
+        self.stored(kind).map(|stored| stored.source)
+    }
+
+    async fn collect(&self, kinds: Value) -> Value {
+        collect(&self.app, &self.id, kinds).await
+    }
+}
+
+#[tokio::test]
+async fn each_kind_keeps_one_source_and_a_failed_login_does_not_change_it() {
+    let both = Both::new().await;
+    let outcome = both.collect(json!([])).await;
+    assert_eq!(outcome["error"], Value::Null);
+    // The command line says all it is asked for, the agent the rest.
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+    assert_eq!(both.source(Kind::Facts).as_deref(), Some("cli"));
+    assert_eq!(both.source(Kind::Arp).as_deref(), Some("snmp"));
+    let macs = both.stored(Kind::MacTable).unwrap();
+    assert_eq!(macs.rows[0]["interface"], "GigabitEthernet0/2");
+
+    // Asked again with the way in closed: the table that was read stays, as
+    // old as it is, and is not swapped for the agent's picture of it.
+    both.admits(false);
+    let outcome = both.collect(json!(["mac_table", "arp"])).await;
+    assert_eq!(outcome["collected"], json!(["arp"]), "{outcome}");
+    assert_eq!(outcome["error"], Value::Null, "the agent answered");
+    assert_eq!(both.stored(Kind::MacTable).unwrap(), macs);
+    let failed = failures(&both.app, Some(&both.id), None).unwrap();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(
+        (
+            failed[0].kind,
+            failed[0].source.as_str(),
+            failed[0].last_good_at
+        ),
+        (Kind::MacTable, "cli", Some(macs.collected_at))
+    );
+    assert!(
+        failed[0].message.contains("enable"),
+        "{}",
+        failed[0].message
+    );
+
+    both.admits(true);
+    both.collect(json!(["mac_table"])).await;
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+    assert_eq!(failures(&both.app, None, None).unwrap(), []);
+}
+
+#[tokio::test]
+async fn the_agent_stands_in_until_the_command_line_has_brought_a_kind_once() {
+    let both = Both::new().await;
+    both.admits(false);
+    let outcome = both.collect(json!(["mac_table"])).await;
+    assert_eq!(outcome["collected"], json!(["mac_table"]), "{outcome}");
+    // It is said why the command line did not.
+    assert_eq!(outcome["problems"][0]["code"], "failed", "{outcome}");
+    let stored = both.stored(Kind::MacTable).unwrap();
+    assert_eq!(stored.source, "snmp");
+    assert_eq!(stored.rows[0]["interface"], "GigabitEthernet0/1");
+    assert_eq!(
+        failures(&both.app, None, None).unwrap(),
+        [],
+        "the kind has been read"
+    );
+
+    both.admits(true);
+    both.collect(json!(["mac_table"])).await;
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+    both.admits(false);
+    both.collect(json!(["mac_table"])).await;
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+}
+
+#[tokio::test]
+async fn a_read_that_may_not_log_in_leaves_what_the_command_line_has_read() {
+    let both = Both::new().await;
+    let agent_only = Reach { cli: None };
+    let kinds = [Kind::MacTable, Kind::Arp];
+    let read = run_within(&both.app, &both.id, &kinds, agent_only)
+        .await
+        .unwrap();
+    assert!(read.mac_table.is_some() && read.arp.is_some());
+    assert_eq!(
+        both.fake.with(|state| state.sessions),
+        0,
+        "nobody logged in"
+    );
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("snmp"));
+
+    both.collect(json!(["mac_table"])).await;
+    let from_the_line = both.stored(Kind::MacTable).unwrap();
+    assert_eq!(from_the_line.source, "cli");
+    let read = run_within(&both.app, &both.id, &kinds, agent_only)
+        .await
+        .unwrap();
+    assert!(read.mac_table.is_none() && read.arp.is_some());
+    assert_eq!(both.stored(Kind::MacTable).unwrap(), from_the_line);
+}
+
+#[tokio::test]
+async fn a_credential_that_holds_a_community_and_nothing_else_is_not_a_login() {
+    let both = Both::with(
+        json!({"name": "community", "snmp_version": "v2c", "snmp_community": COMMUNITY}),
+    )
+    .await;
+    let outcome = both.collect(json!([])).await;
+    assert_eq!(outcome["error"], Value::Null, "{outcome}");
+    assert_eq!(both.fake.with(|state| state.sessions), 0);
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("snmp"));
+    assert_eq!(both.source(Kind::Arp).as_deref(), Some("snmp"));
+
+    // Once there is a login, the command line is the richer of the two.
+    let login = both
+        .app
+        .rpc(
+            "credentials.create",
+            json!({"name": "login", "username": "admin", "password": "pw", "enable_secret": "ena"}),
+        )
+        .await
+        .unwrap();
+    both.app
+        .rpc(
+            "devices.update",
+            json!({"id": both.id, "credential_id": login["id"]}),
+        )
+        .await
+        .unwrap();
+    both.collect(json!(["mac_table"])).await;
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+}
+
+#[tokio::test]
+async fn a_failed_read_over_a_command_line_is_recorded_and_announced_once() {
+    let lab = lab(builder(), &["SW1"]).await;
+    let (app, id) = (&lab.app, lab.id("SW1"));
+    run(app, &id, &[Kind::Neighbors, Kind::Vlans])
+        .await
+        .unwrap();
+    let mut events = app.subscribe();
+    // Both commands print something nothing can be made of.
+    lab.fake("SW1").with(|state| {
+        for command in ["show cdp neighbors detail", "show vlan brief"] {
+            state
+                .outputs
+                .insert(command.into(), "% Invalid input detected".into());
+        }
+    });
+    run(app, &id, &[Kind::Neighbors, Kind::Vlans])
+        .await
+        .unwrap();
+    let announced: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| event.topic.starts_with("collect."))
+        .collect();
+    assert_eq!(announced.len(), 1, "{announced:?}");
+    assert_eq!(announced[0].topic, "collect.failed");
+    assert_eq!(announced[0].payload["kinds"], json!(["neighbors", "vlans"]));
+    assert_eq!(announced[0].payload["source"], "lab");
+    let of_vlans = app
+        .rpc("collect.failures", json!({"kind": "vlans"}))
+        .await
+        .unwrap();
+    assert_eq!(of_vlans.as_array().unwrap().len(), 1);
+    assert_eq!(of_vlans[0]["device_id"], json!(id));
+    assert_eq!(
+        latest(app, &id, Kind::Vlans).unwrap().unwrap().rows.len(),
+        2
+    );
+
+    // With the device goes what failed on it.
+    app.rpc("devices.delete", json!({"ids": [id]}))
+        .await
+        .unwrap();
+    assert_eq!(failures(app, None, None).unwrap(), []);
+}

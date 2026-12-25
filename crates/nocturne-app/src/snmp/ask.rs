@@ -1,0 +1,333 @@
+//! Asking one agent, one request at a time, and knowing what the answer is
+//! worth.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use nocturne_drivers::collect::StepReport;
+use nocturne_drivers::model::Kind;
+use nocturne_snmp::{Oid, Scope, SnmpError, TableWalk, Value, WalkEnd, WalkedRow, names};
+use tokio::time::Instant;
+
+use super::session::{self, SnmpState, Target};
+use crate::app::App;
+use crate::error::AppResult;
+use crate::model::Device;
+
+/// How long the tables of one kind may take together. An agent that needs a
+/// second for every page of a table of thirty thousand rows would be asked
+/// for half an hour, and by the end the first rows would describe another
+/// network.
+pub const PATIENCE: Duration = Duration::from_secs(300);
+/// The most one table may weigh. What bounds a table is its number of rows,
+/// but a row may be sixty kilobytes long if an agent wants it so.
+const MOST_OCTETS: usize = 32 * 1024 * 1024;
+
+/// Why something could not be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// The agent did not answer, however little it was asked for.
+    Silent(String),
+    /// The agent answered and what it said is not the whole of it, or is no
+    /// answer to the question.
+    Bad(String),
+}
+
+impl fmt::Display for Trouble {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Trouble::Silent(message) | Trouble::Bad(message) => f.write_str(message),
+        }
+    }
+}
+
+impl Trouble {
+    /// The same, saying what was asked for.
+    pub fn about(self, what: &str) -> Trouble {
+        match self {
+            Trouble::Silent(message) => Trouble::Silent(format!("{what}: {message}")),
+            Trouble::Bad(message) => Trouble::Bad(format!("{what}: {message}")),
+        }
+    }
+}
+
+pub type Asked<T> = Result<T, Trouble>;
+
+/// One row of a table that was read to its end.
+pub struct Row<const N: usize> {
+    pub index: Vec<u32>,
+    pub cells: [Option<Value>; N],
+}
+
+impl<const N: usize> Row<N> {
+    /// A cell as a number that counts or enumerates something.
+    pub fn number(&self, column: usize) -> Option<u32> {
+        self.cells[column]
+            .as_ref()?
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+    }
+
+    pub fn text(&self, column: usize) -> Option<String> {
+        super::text::line(self.cells[column].as_ref()?)
+    }
+
+    /// The index as one number, for a table that is indexed by one.
+    pub fn one(&self) -> Option<u32> {
+        match self.index.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        }
+    }
+}
+
+/// One device's agent.
+pub struct Agent {
+    device_id: String,
+    sessions: Arc<SnmpState>,
+    target: Target,
+    patience: Duration,
+    /// What is being read now, for the reports, and until when.
+    kind: Kind,
+    until: Instant,
+    /// What was walked, in the form a CLI collection reports its commands.
+    pub steps: Vec<StepReport>,
+}
+
+impl Agent {
+    pub fn of(app: &App, device: &Device) -> AppResult<Agent> {
+        Ok(Agent {
+            device_id: device.id.clone(),
+            sessions: app.state::<SnmpState>(),
+            target: session::target(app, device)?,
+            patience: PATIENCE,
+            kind: Kind::Facts,
+            until: Instant::now() + PATIENCE,
+            steps: Vec::new(),
+        })
+    }
+
+    /// Give up on a kind after this long.
+    pub fn patience(mut self, patience: Duration) -> Agent {
+        self.patience = patience;
+        self
+    }
+
+    /// What is asked from here on is asked for this kind, and its time starts.
+    pub fn begin(&mut self, kind: Kind) {
+        self.kind = kind;
+        self.until = Instant::now() + self.patience;
+    }
+
+    /// The device's one session, for as long as the lease is held: long
+    /// enough for one request, so that a poll that is due in the middle of a
+    /// long table waits for a page and not for the table.
+    async fn lease(&self) -> Asked<session::Lease> {
+        self.sessions
+            .acquire(&self.device_id, &self.target, self.sessions.timeout())
+            .await
+            .map_err(trouble)
+    }
+
+    /// Single objects, each `None` where the agent does not have it.
+    pub async fn get<const N: usize>(&mut self, wanted: [&str; N]) -> Asked<[Option<Value>; N]> {
+        let oids = wanted.map(session::oid);
+        let mut lease = self.lease().await?;
+        let answers = match lease.session().get_each(&oids).await {
+            Ok(answers) => answers,
+            Err(message) => {
+                lease.discard();
+                return Err(trouble(message));
+            }
+        };
+        answers
+            .try_into()
+            .map_err(|_| Trouble::Bad("the agent did not answer every object asked for".into()))
+    }
+
+    /// Whether the agent has any of these objects.
+    pub async fn has_any<const N: usize>(&mut self, objects: [&str; N]) -> Asked<bool> {
+        Ok(self.get(objects).await?.iter().any(Option::is_some))
+    }
+
+    /// A table, read to its end. One that was cut short — by the agent, by
+    /// the limit or by the clock — is an error, never a short table.
+    pub async fn table<const N: usize>(
+        &mut self,
+        columns: [&str; N],
+        limit: usize,
+    ) -> Asked<Vec<Row<N>>> {
+        self.table_in(None, columns, limit).await
+    }
+
+    /// The same, from another of the agent's instances of the MIB.
+    pub async fn table_in<const N: usize>(
+        &mut self,
+        scope: Option<&Scope>,
+        columns: [&str; N],
+        limit: usize,
+    ) -> Asked<Vec<Row<N>>> {
+        let oids = columns.map(session::oid);
+        self.walked(scope, &oids, limit).await.map(rows)
+    }
+
+    /// The same, for columns that a profile names.
+    pub async fn columns(&mut self, columns: &[Oid], limit: usize) -> Asked<Vec<WalkedRow>> {
+        self.walked(None, columns, limit).await
+    }
+
+    /// A walk, reported.
+    async fn walked(
+        &mut self,
+        scope: Option<&Scope>,
+        columns: &[Oid],
+        limit: usize,
+    ) -> Asked<Vec<WalkedRow>> {
+        let started = Instant::now();
+        let name = columns.first().map(object_name).unwrap_or_default();
+        let read = self.walk(scope, columns, limit).await;
+        self.steps.push(StepReport {
+            kind: self.kind,
+            command: match scope {
+                None => format!("snmpwalk {name}"),
+                Some(scope) => format!("snmpwalk {name} ({})", scope.context_name),
+            },
+            ok: read.is_ok(),
+            rows: read.as_ref().map(Vec::len).unwrap_or_default(),
+            error: read.as_ref().err().map(Trouble::to_string),
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            skipped: false,
+        });
+        read.map_err(|trouble| trouble.about(&name))
+    }
+
+    /// The first rows of a table, one request's worth: enough to see whether
+    /// there is anything in it, and no claim that this is all.
+    pub async fn glance<const N: usize>(&mut self, columns: [&str; N]) -> Asked<Vec<Row<N>>> {
+        let oids = columns.map(session::oid);
+        let name = oids.first().map(object_name).unwrap_or_default();
+        let mut walk = new_walk(&oids, usize::MAX)?;
+        self.step(None, &mut walk)
+            .await
+            .map_err(|trouble| trouble.about(&name))?;
+        Ok(rows(walk.into_rows()))
+    }
+
+    async fn walk(
+        &mut self,
+        scope: Option<&Scope>,
+        columns: &[Oid],
+        limit: usize,
+    ) -> Asked<Vec<WalkedRow>> {
+        let mut walk = new_walk(columns, limit)?;
+        while self.step(scope, &mut walk).await? {
+            if walk.octets() > MOST_OCTETS {
+                return Err(Trouble::Bad(format!(
+                    "the agent has sent more than {} MB for one table, so it was not kept",
+                    MOST_OCTETS / (1024 * 1024)
+                )));
+            }
+        }
+        match walk.cut_short() {
+            None => Ok(walk.into_rows()),
+            Some(end) => {
+                let read = walk.read();
+                Err(Trouble::Bad(match end {
+                    WalkEnd::Limit => format!(
+                        "there are more than the {limit} rows one read takes, so the table was not kept"
+                    ),
+                    WalkEnd::Repeated(oid) => format!(
+                        "after {read} rows the agent gave {} a second time and would have gone round in circles",
+                        names::describe(&oid).unwrap_or_else(|| oid.to_string())
+                    ),
+                    WalkEnd::Silent | WalkEnd::Complete => {
+                        format!("the agent stopped in the middle of the table, after {read} rows")
+                    }
+                }))
+            }
+        }
+    }
+
+    /// One request of a walk, with the device's session for just as long.
+    /// `true` while there is more to ask for.
+    async fn step(&mut self, scope: Option<&Scope>, walk: &mut TableWalk) -> Asked<bool> {
+        loop {
+            if Instant::now() >= self.until {
+                return Err(Trouble::Bad(format!(
+                    "the agent was not finished after {} s, having given {} rows of this table, which is longer than it is waited for",
+                    self.patience.as_secs(),
+                    walk.read()
+                )));
+            }
+            let mut lease = self.lease().await?;
+            lease.session().set_scope(scope);
+            let error = match lease.session().step(walk).await {
+                Ok(more) => return Ok(more),
+                // A page that takes the agent too long to put together: a
+                // smaller one, from where the walk stands.
+                Err(SnmpError::Timeout) if walk.ask_for_less() => continue,
+                Err(error) => error,
+            };
+            lease.discard();
+            return Err(match error {
+                SnmpError::Timeout | SnmpError::Io(_) if walk.read() == 0 => {
+                    Trouble::Silent(format!("the agent did not answer ({error})"))
+                }
+                SnmpError::Timeout | SnmpError::Io(_) => Trouble::Silent(format!(
+                    "the agent stopped answering after {} rows ({error})",
+                    walk.read()
+                )),
+                other => Trouble::Bad(other.to_string()),
+            });
+        }
+    }
+}
+
+fn new_walk(columns: &[Oid], limit: usize) -> Asked<TableWalk> {
+    TableWalk::new(columns, limit).map_err(|error| Trouble::Bad(error.to_string()))
+}
+
+/// Walked rows, with as many cells as columns were asked for.
+fn rows<const N: usize>(walked: Vec<WalkedRow>) -> Vec<Row<N>> {
+    walked
+        .into_iter()
+        .filter_map(|row| {
+            Some(Row {
+                index: row.index,
+                cells: row.cells.try_into().ok()?,
+            })
+        })
+        .collect()
+}
+
+fn object_name(oid: &Oid) -> String {
+    names::describe(oid).unwrap_or_else(|| oid.to_string())
+}
+
+/// An error of a session, which gives its errors as text: whether the agent
+/// said something or nothing is told by how the engine words the two ways of
+/// getting no answer.
+fn trouble(message: String) -> Trouble {
+    let nothing = message == SnmpError::Timeout.to_string() || message.starts_with("I/O error");
+    if nothing {
+        Trouble::Silent(format!("the agent did not answer ({message})"))
+    } else {
+        Trouble::Bad(message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_answer_is_told_from_an_answer_that_is_an_error() {
+        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+        for silent in [SnmpError::Timeout, SnmpError::Io(refused)] {
+            assert!(matches!(trouble(silent.to_string()), Trouble::Silent(_)));
+        }
+        let agent = SnmpError::Auth("wrong digest".into());
+        assert!(matches!(trouble(agent.to_string()), Trouble::Bad(_)));
+    }
+}

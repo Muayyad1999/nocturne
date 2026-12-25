@@ -505,7 +505,6 @@ fn judge_certificate(
 }
 
 async fn snmp(app: &App, device: &Device, oid: Option<&str>, timeout: Duration) -> Outcome {
-    let state = app.state::<MonitorState>();
     let wanted: Oid = match oid.map(str::trim).filter(|text| !text.is_empty()) {
         Some(text) => match text.parse() {
             Ok(oid) => oid,
@@ -522,15 +521,8 @@ async fn snmp(app: &App, device: &Device, oid: Option<&str>, timeout: Duration) 
         Err(error) => return Outcome::cannot_run("no_credential", error.message),
     };
     let started = Instant::now();
-    let mut lease = match crate::snmp::acquire(
-        &state.sessions,
-        &state.snmp,
-        &device.id,
-        &target,
-        timeout,
-    )
-    .await
-    {
+    let agents = app.state::<crate::snmp::SnmpState>();
+    let mut lease = match agents.acquire(&device.id, &target, timeout).await {
         Ok(lease) => lease,
         Err(error) => {
             return Outcome::down("snmp_unreachable", error);

@@ -6,10 +6,24 @@
 //! and everything that reasons about the network (topology, IPAM, insights,
 //! the assistant) reads it back from here. The previous generation is kept so
 //! that "what changed since last time" can be answered.
+//!
+//! **Which way a kind is read.** A device may have a command line and an SNMP
+//! agent, and the two describe the same table a little differently: one says
+//! how old an entry is, the other does not. Each kind has one owner, so that
+//! what is stored does not change its shape from one read to the next
+//! ([`run`]): the command line where the device's profile reads the kind and
+//! there is a login for it, the agent for everything else.
+//!
+//! **A read that failed** leaves what was stored before, with its age, and is
+//! recorded beside it until one works ([`failures`]).
+
+use std::sync::Arc;
+use std::time::Duration;
 
 use nocturne_drivers::collect::Collector;
 pub use nocturne_drivers::collect::{Problem, ProblemCode, Snapshot, StepReport};
 use nocturne_drivers::model::{Facts, Kind};
+use nocturne_drivers::profile::Platform;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,8 +32,10 @@ use crate::app::{App, AppBuilder};
 use crate::connect::{self, Cli, CliOptions};
 use crate::error::{AppError, AppResult};
 use crate::jobs::{self, JobSpec};
+use crate::model::collections::CREDENTIALS;
+use crate::model::{Credential, Device, Transport};
 use crate::util::now_ms;
-use crate::{inventory, profiles};
+use crate::{inventory, profiles, snmp};
 
 fn collection(kind: Kind) -> String {
     format!("collected.{}", kind.as_str())
@@ -47,17 +63,49 @@ pub struct Stored {
     /// the read that produced the rows, when it was made; absent when false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unverified: bool,
+    /// What is known to be missing from the rows, one sentence each, in the
+    /// words of the read that made them: addresses on a port the device ties
+    /// to no interface, a step of the profile that failed. Absent when
+    /// nothing is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 fn is_false(flag: &bool) -> bool {
     !*flag
 }
 
+/// The most sentences a document keeps of what it is missing.
+const MOST_MISSING: usize = 5;
+
 /// One kind as it was just read, on its way into the store.
 struct Reading {
     kind: Kind,
     rows: Vec<Value>,
     unverified: bool,
+    missing: Vec<String>,
+}
+
+impl Reading {
+    /// Every kind a snapshot holds rows of.
+    fn of(snapshot: &Snapshot, unverified: impl Fn(Kind) -> bool) -> Vec<Reading> {
+        Kind::ALL
+            .into_iter()
+            .filter_map(|kind| {
+                snapshot.rows(kind).map(|rows| Reading {
+                    kind,
+                    rows,
+                    unverified: unverified(kind),
+                    missing: snapshot
+                        .problems_for(kind)
+                        .filter(|problem| problem.code == ProblemCode::Partial)
+                        .map(|problem| problem.message.clone())
+                        .take(MOST_MISSING)
+                        .collect(),
+                })
+            })
+            .collect()
+    }
 }
 
 impl Stored {
@@ -84,12 +132,14 @@ fn put(app: &App, device_id: &str, reading: Reading, source: &str, at: i64) -> A
         source: source.to_string(),
         rows: reading.rows,
         unverified: reading.unverified,
+        missing: reading.missing,
     };
     if let Some(current) = app.store().get::<Stored>(&collection(kind), device_id)? {
         app.store()
             .put(&previous_collection(kind), device_id, &current)?;
     }
     app.store().put(&collection(kind), device_id, &stored)?;
+    app.store().delete(&failed_collection(kind), device_id)?;
     if kind == Kind::Facts
         && let Some(facts) = stored.typed::<Facts>().into_iter().next()
     {
@@ -117,6 +167,7 @@ pub fn store_many(
             kind,
             rows,
             unverified: false,
+            missing: Vec::new(),
         })
         .collect();
     store_readings(app, device_id, readings, source)
@@ -177,8 +228,110 @@ pub fn forget(app: &App, device_id: &str) -> AppResult<()> {
     for kind in Kind::ALL {
         app.store().delete(&collection(kind), device_id)?;
         app.store().delete(&previous_collection(kind), device_id)?;
+        app.store().delete(&failed_collection(kind), device_id)?;
     }
     Ok(())
+}
+
+// --------------------------------------------------------------- failures
+
+fn failed_collection(kind: Kind) -> String {
+    format!("collected_failed.{}", kind.as_str())
+}
+
+/// A kind that could not be read, kept until it can be.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Failure {
+    pub device_id: String,
+    pub kind: Kind,
+    /// How it was asked for: `cli`, `snmp` or `lab`.
+    pub source: String,
+    /// The latest attempt, and the first of the ones that have failed since
+    /// the last that worked.
+    pub at: i64,
+    pub since: i64,
+    pub attempts: u32,
+    /// Why, in the words of the latest attempt.
+    pub message: String,
+    /// When what is stored for the kind was read. `None` when nothing is: it
+    /// has never worked.
+    #[serde(default, skip_deserializing)]
+    pub last_good_at: Option<i64>,
+}
+
+/// Record that `failed` could not be read, and say so once.
+fn record_failures(
+    app: &App,
+    device_id: &str,
+    failed: &[(Kind, String)],
+    source: &str,
+) -> AppResult<()> {
+    if failed.is_empty() {
+        return Ok(());
+    }
+    // As for what was read: nothing is recorded about a device that is gone.
+    inventory::get(app, device_id)?;
+    let at = now_ms();
+    for (kind, message) in failed {
+        let before: Option<Failure> = app.store().get(&failed_collection(*kind), device_id)?;
+        let failure = Failure {
+            device_id: device_id.to_string(),
+            kind: *kind,
+            source: source.to_string(),
+            at,
+            since: before.as_ref().map_or(at, |before| before.since),
+            attempts: before.map_or(0, |before| before.attempts).saturating_add(1),
+            message: message.clone(),
+            last_good_at: None,
+        };
+        app.store()
+            .put(&failed_collection(*kind), device_id, &failure)?;
+    }
+    let kinds: Vec<Kind> = failed.iter().map(|(kind, _)| *kind).collect();
+    app.publish(
+        "collect.failed",
+        &json!({"device_id": device_id, "kinds": kinds, "at": at, "source": source}),
+    );
+    Ok(())
+}
+
+/// The kinds a snapshot could not read although the device should have them.
+fn failed_in(snapshot: &Snapshot) -> Vec<(Kind, String)> {
+    let mut failed: Vec<(Kind, String)> = Vec::new();
+    for problem in &snapshot.problems {
+        if problem.code == ProblemCode::Failed
+            && !snapshot.has(problem.kind)
+            && failed.iter().all(|(kind, _)| *kind != problem.kind)
+        {
+            failed.push((problem.kind, problem.message.clone()));
+        }
+    }
+    failed
+}
+
+/// What could not be read the last time it was tried, of one device or of
+/// all, of one kind or of every.
+pub fn failures(app: &App, device_id: Option<&str>, kind: Option<Kind>) -> AppResult<Vec<Failure>> {
+    let mut found = Vec::new();
+    for each in Kind::ALL {
+        if kind.is_some_and(|kind| kind != each) {
+            continue;
+        }
+        let of_kind: Vec<Failure> = match device_id {
+            Some(id) => app
+                .store()
+                .get(&failed_collection(each), id)?
+                .into_iter()
+                .collect(),
+            None => app.store().list(&failed_collection(each))?,
+        };
+        for mut failure in of_kind {
+            failure.last_good_at =
+                latest(app, &failure.device_id, each)?.map(|stored| stored.collected_at);
+            found.push(failure);
+        }
+    }
+    Ok(found)
 }
 
 /// Whether what the device's profile reads for `kind` has yet to be checked
@@ -193,7 +346,7 @@ pub fn unverified(app: &App, device_id: &str, kind: Kind) -> AppResult<bool> {
 }
 
 /// The kinds a platform's profile knows how to collect.
-pub fn supported_kinds(platform: &nocturne_drivers::profile::Platform) -> Vec<Kind> {
+pub fn supported_kinds(platform: &Platform) -> Vec<Kind> {
     Kind::ALL
         .into_iter()
         .filter(|kind| {
@@ -206,8 +359,8 @@ pub fn supported_kinds(platform: &nocturne_drivers::profile::Platform) -> Vec<Ki
         .collect()
 }
 
-/// Collect over a session the caller already holds, store what was read and
-/// announce it. `kinds` empty = everything the platform's profile defines.
+/// Collect over a CLI session the caller already holds, store what was read
+/// and announce it. `kinds` empty = everything the platform's profile defines.
 ///
 /// The snapshot says per kind whether it was read (`Some`), and why not when
 /// it was not (`problems`): a kind that could not be read is never stored as
@@ -221,31 +374,263 @@ pub async fn run_on(app: &App, cli: &mut Cli, kinds: &[Kind]) -> AppResult<Snaps
     };
     let collector = Collector::new(profiles::expressions(app));
     let snapshot = collector.collect(cli.session(), &platform, &kinds).await;
-    let readings: Vec<Reading> = Kind::ALL
-        .into_iter()
-        .filter_map(|kind| {
-            snapshot.rows(kind).map(|rows| Reading {
-                kind,
-                rows,
-                unverified: platform.profile.is_unverified(kind),
-            })
-        })
-        .collect();
-    let source = if cli.device.lab.is_some() {
-        "lab"
-    } else {
-        "cli"
-    };
+    let readings = Reading::of(&snapshot, |kind| platform.profile.is_unverified(kind));
+    let source = over_a_command_line(&cli.device);
     store_readings(app, &cli.device.id, readings, source)?;
+    record_failures(app, &cli.device.id, &failed_in(&snapshot), source)?;
     Ok(snapshot)
 }
 
-/// Open a CLI session to the device, collect, and close it.
+/// What a document read over the device's command line says it came from.
+fn over_a_command_line(device: &Device) -> &'static str {
+    if device.lab.is_some() { "lab" } else { "cli" }
+}
+
+/// Whether a stored document came off a command line.
+fn from_a_command_line(stored: &Stored) -> bool {
+    matches!(stored.source.as_str(), "cli" | "lab")
+}
+
+/// How far a read may go for what it wants.
+#[derive(Clone, Copy, Debug)]
+pub struct Reach {
+    /// Whether to open a command-line session, and how long to wait for
+    /// another one on the device to finish. Without it, only the agent is
+    /// asked, and what the command line has read is left alone.
+    pub cli: Option<Duration>,
+}
+
+impl Default for Reach {
+    fn default() -> Reach {
+        Reach {
+            cli: Some(CliOptions::default().wait),
+        }
+    }
+}
+
+/// Read `kinds` from the device and store them; none given = everything that
+/// can be read of it.
+///
+/// The command line is asked for what the device's profile reads, where there
+/// is a login for it, and the device's SNMP agent for the rest, where SNMP is
+/// switched on. The agent stands in for a kind of the command line's only as
+/// long as the command line has never brought it: from the first time it has,
+/// a failed login leaves the last good document and its age rather than
+/// replacing it with another picture of the same thing.
+///
+/// An error means that nothing could be asked at all; what one of the two
+/// could not bring is in the snapshot's problems.
 pub async fn run(app: &App, device_id: &str, kinds: &[Kind]) -> AppResult<Snapshot> {
-    let mut cli = connect::cli(app, device_id, CliOptions::default()).await?;
+    run_within(app, device_id, kinds, Reach::default()).await
+}
+
+/// [`run`], going no further than `reach`.
+pub async fn run_within(
+    app: &App,
+    device_id: &str,
+    kinds: &[Kind],
+    reach: Reach,
+) -> AppResult<Snapshot> {
+    let device = inventory::get(app, device_id)?;
+    let agent = has_agent(&device);
+    let login = !agent || has_login(app, &device)?;
+    let mut platform = connect::which_platform(app, &device)?;
+    if platform.is_none() && agent {
+        // The agent says what the device is for one request, which spares the
+        // command line the probing.
+        platform = snmp::identify(app, &device).await?;
+    }
+
+    // What is asked of the command line; `None` as long as only the session
+    // itself can say what it reads.
+    let of_the_line = |platform: &Platform| -> Vec<Kind> {
+        supported_kinds(platform)
+            .into_iter()
+            .filter(|kind| kinds.is_empty() || kinds.contains(kind))
+            .collect()
+    };
+    let mut snapshot = Snapshot::default();
+    let mut refused: Option<AppError> = None;
+    if login && let Some(wait) = reach.cli {
+        // A device with a command line and nothing else is asked for
+        // everything on it, and answers for what it does not have.
+        let wanted = match &platform {
+            Some(platform) if agent => Some(of_the_line(platform)),
+            _ => None,
+        };
+        if wanted.as_ref().is_none_or(|wanted| !wanted.is_empty()) {
+            let asked = wanted.as_deref().unwrap_or(kinds);
+            match over_cli(app, &device, asked, wait).await {
+                Ok((read, found)) => {
+                    snapshot = read;
+                    platform = Some(found);
+                }
+                Err(err) => {
+                    let failed: Vec<(Kind, String)> = match (&platform, asked) {
+                        (Some(platform), []) => supported_kinds(platform),
+                        (_, asked) => asked.to_vec(),
+                    }
+                    .into_iter()
+                    .map(|kind| (kind, err.message.clone()))
+                    .collect();
+                    record_failures(app, &device.id, &failed, over_a_command_line(&device))?;
+                    snapshot.problems = failed
+                        .into_iter()
+                        .map(|(kind, message)| Problem {
+                            kind,
+                            code: ProblemCode::Failed,
+                            message,
+                        })
+                        .collect();
+                    refused = Some(err);
+                }
+            }
+        }
+    }
+    if !agent {
+        return match refused {
+            Some(err) => Err(err),
+            None => Ok(snapshot),
+        };
+    }
+
+    // What is left for the agent.
+    let line: Vec<Kind> = match &platform {
+        Some(platform) if login => supported_kinds(platform),
+        _ => Vec::new(),
+    };
+    let mut wanted = Vec::new();
+    for kind in snmp::KINDS {
+        if snapshot.has(kind) || !(kinds.is_empty() || kinds.contains(&kind)) {
+            continue;
+        }
+        let owned = line.contains(&kind) || (login && platform.is_none());
+        if !owned
+            || latest(app, &device.id, kind)?.is_none_or(|stored| !from_a_command_line(&stored))
+        {
+            wanted.push(kind);
+        }
+    }
+    for kind in kinds {
+        // Asked for by name, and there is nobody to ask.
+        if !line.contains(kind)
+            && !snmp::KINDS.contains(kind)
+            && snapshot.problems_for(*kind).next().is_none()
+        {
+            snapshot.problems.push(Problem {
+                kind: *kind,
+                code: ProblemCode::Unsupported,
+                message: "this is not read over SNMP, and the device's type has no commands for it"
+                    .into(),
+            });
+        }
+    }
+    if wanted.is_empty() {
+        return match refused {
+            Some(err) => Err(err),
+            None => Ok(snapshot),
+        };
+    }
+    match over_snmp(app, &device, platform.as_deref(), &wanted).await {
+        Ok(mut read) => {
+            // Why the command line did not bring a kind matters more than that
+            // the agent has none of it either.
+            read.problems.retain(|problem| {
+                problem.code != ProblemCode::Unsupported
+                    || snapshot.problems_for(problem.kind).next().is_none()
+            });
+            snapshot.absorb(read);
+            Ok(snapshot)
+        }
+        Err(err) => match refused {
+            Some(refused) => Err(AppError::new(
+                refused.code,
+                format!("{}; over SNMP: {}", refused.message, err.message),
+            )),
+            // The command line was not asked for anything, or not to be asked.
+            None if snapshot.steps.is_empty() => Err(err),
+            None => {
+                snapshot
+                    .problems
+                    .extend(wanted.into_iter().map(|kind| Problem {
+                        kind,
+                        code: ProblemCode::Failed,
+                        message: err.message.clone(),
+                    }));
+                Ok(snapshot)
+            }
+        },
+    }
+}
+
+/// Whether the device has an SNMP agent to ask. A lab's devices have none:
+/// their address belongs to nobody, or to somebody else.
+fn has_agent(device: &Device) -> bool {
+    device.monitor.snmp && device.lab.is_none()
+}
+
+/// Whether there is a way to log in to the device. A credential that only
+/// holds a community is not one.
+fn has_login(app: &App, device: &Device) -> AppResult<bool> {
+    if device.transport == Transport::None {
+        return Ok(false);
+    }
+    if device.lab.is_some() {
+        return Ok(true);
+    }
+    let Some(id) = &device.credential_id else {
+        return Ok(false);
+    };
+    let credential: Option<Credential> = app.store().get(CREDENTIALS, id)?;
+    Ok(credential.is_some_and(|credential| {
+        !credential.username.is_empty() || credential.has_password || credential.has_private_key
+    }))
+}
+
+/// Open a CLI session to the device, collect, and close it. Gives the
+/// platform the device turned out to be as well.
+async fn over_cli(
+    app: &App,
+    device: &Device,
+    kinds: &[Kind],
+    wait: Duration,
+) -> AppResult<(Snapshot, Arc<Platform>)> {
+    let options = CliOptions {
+        wait,
+        ..CliOptions::default()
+    };
+    let mut cli = connect::cli(app, &device.id, options).await?;
+    let platform = cli.platform.clone();
     let snapshot = run_on(app, &mut cli, kinds).await;
     cli.close().await;
-    snapshot
+    Ok((snapshot?, platform))
+}
+
+/// Ask the device's agent, store what it said and announce it.
+async fn over_snmp(
+    app: &App,
+    device: &Device,
+    platform: Option<&Platform>,
+    kinds: &[Kind],
+) -> AppResult<Snapshot> {
+    const SOURCE: &str = "snmp";
+    match snmp::read(app, device, platform, kinds).await {
+        Ok(snapshot) => {
+            // The reader asks the standard MIBs, which no profile has a say in.
+            let readings = Reading::of(&snapshot, |_| false);
+            store_readings(app, &device.id, readings, SOURCE)?;
+            record_failures(app, &device.id, &failed_in(&snapshot), SOURCE)?;
+            Ok(snapshot)
+        }
+        Err(err) => {
+            let failed: Vec<(Kind, String)> = kinds
+                .iter()
+                .map(|kind| (*kind, err.message.clone()))
+                .collect();
+            record_failures(app, &device.id, &failed, SOURCE)?;
+            Err(err)
+        }
+    }
 }
 
 /// The outcome of collecting from one device, for job results.
@@ -269,6 +654,9 @@ pub struct KindStatus {
     /// See [`Stored::unverified`]; absent when false.
     #[serde(skip_serializing_if = "is_false")]
     pub unverified: bool,
+    /// See [`Stored::missing`]; absent when nothing is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
 }
 
 pub fn status(app: &App, device_id: &str) -> AppResult<Vec<KindStatus>> {
@@ -281,6 +669,7 @@ pub fn status(app: &App, device_id: &str) -> AppResult<Vec<KindStatus>> {
                 source: stored.source,
                 rows: stored.rows.len(),
                 unverified: stored.unverified,
+                missing: stored.missing,
             });
         }
     }
@@ -303,11 +692,19 @@ struct IdParams {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
+struct FailuresParams {
+    /// One device; all when absent.
+    id: Option<String>,
+    kind: Option<Kind>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct RunParams {
     device_ids: Vec<String>,
     /// Convenience for a single device.
     id: Option<String>,
-    /// Empty = everything each device's profile defines.
+    /// Empty = everything that can be read of each device.
     kinds: Vec<Kind>,
     /// Who asked: `user` (default), `schedule`, `assistant`.
     origin: Option<String>,
@@ -404,6 +801,16 @@ pub fn init(builder: &mut AppBuilder) {
         let device = inventory::find(&app, &params.id)?;
         status(&app, &device.id)
     });
+    router.add(
+        "collect.failures",
+        |app: App, params: FailuresParams| async move {
+            let id = match &params.id {
+                Some(reference) => Some(inventory::find(&app, reference)?.id),
+                None => None,
+            };
+            failures(&app, id.as_deref(), params.kind)
+        },
+    );
 }
 
 /// A kind name as the RPC spells it, for error messages.
@@ -422,6 +829,10 @@ pub fn kind_from_str(name: &str) -> AppResult<Kind> {
             ))
         })
 }
+
+#[cfg(test)]
+#[path = "collect_tests.rs"]
+mod source_tests;
 
 #[cfg(test)]
 mod tests {

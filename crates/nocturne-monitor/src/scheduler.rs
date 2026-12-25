@@ -370,6 +370,7 @@ fn forget_devices(app: &App, payload: &Value) {
     for id in payload["ids"].as_array().into_iter().flatten() {
         let Some(id) = id.as_str() else { continue };
         state.forget(id);
+        app.state::<crate::snmp::SnmpState>().forget(id);
         let _ = interfaces::forget(app, id);
         let _ = crate::qos::forget(app, id);
         let _ = alerts::forget_device(app, id);

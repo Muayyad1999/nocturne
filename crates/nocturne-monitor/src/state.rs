@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 use crate::clock::{Clock, SharedClock, SystemClock};
 use crate::probe::{NetProbe, Reachability, SharedProbe};
 use crate::rates::{Counter, TimeBase};
-use crate::snmp::{RealSnmp, Sessions, SharedSnmp};
+use crate::snmp::SharedSnmp;
 
 /// The counters of one interface as last read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,8 +150,9 @@ pub struct Runtime {
 pub struct MonitorState {
     pub clock: SharedClock,
     pub probe: SharedProbe,
-    pub snmp: SharedSnmp,
-    pub sessions: Sessions,
+    /// Agents a test stands in for. The core is told about them when the
+    /// application starts; the sessions themselves are the core's.
+    pub snmp: Option<SharedSnmp>,
     pub runtime: Mutex<Runtime>,
     /// Whether the scheduler starts with the app. Tests drive polls
     /// themselves, and start the scheduler only where it is what is under
@@ -169,8 +170,7 @@ impl Default for MonitorState {
             started_at: SystemClock.now_ms(),
             clock: Arc::new(SystemClock),
             probe: Arc::new(NetProbe::new()),
-            snmp: Arc::new(RealSnmp),
-            sessions: Sessions::default(),
+            snmp: None,
             runtime: Mutex::new(Runtime::default()),
             autostart: true,
         }
@@ -188,8 +188,7 @@ impl MonitorState {
             started_at: clock.now_ms(),
             clock,
             probe,
-            snmp,
-            sessions: Sessions::default(),
+            snmp: Some(snmp),
             runtime: Mutex::new(Runtime::default()),
             autostart: false,
         }
@@ -230,7 +229,6 @@ impl MonitorState {
     /// Drop everything remembered about a device (it left the inventory).
     pub fn forget(&self, device_id: &str) {
         self.runtime.lock().devices.remove(device_id);
-        self.sessions.forget(device_id);
     }
 }
 

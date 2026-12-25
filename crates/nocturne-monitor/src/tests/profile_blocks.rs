@@ -875,6 +875,17 @@ fn every_oid_in_a_built_in_snmp_block_is_the_object_its_comment_names() {
         };
         blocks += 1;
         let comments = comments_by_oid(&block);
+        // What `extends` brings in stands in another profile's block.
+        if let Some(per_vlan) = &platform.profile.snmp.mac_per_vlan
+            && block.iter().any(|line| line.trim() == "mac_per_vlan:")
+        {
+            for test in &per_vlan.tests {
+                checked += 1;
+                if let Some(problem) = judge(&test.oid, Shape::Column, &comments) {
+                    failures.push(format!("{}: snmp.mac_per_vlan: {problem}", platform.id()));
+                }
+            }
+        }
         for (list, entries) in platform.profile.snmp.lists() {
             for (index, entry) in entries.iter().enumerate() {
                 let mut asked: Vec<(&str, Shape)> = Vec::new();

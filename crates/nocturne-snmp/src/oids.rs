@@ -383,6 +383,7 @@ objects! {
         DOT1Q_CONSTRAINT_TYPE_DEFAULT = "dot1qConstraintTypeDefault" "1.3.6.1.2.1.17.7.1.4.10" scalar;
     }
     "LLDP-MIB" {
+        LLDP_PORT_CONFIG_ADMIN_STATUS = "lldpPortConfigAdminStatus" "1.0.8802.1.1.2.1.1.6.1.2";
         LLDP_STATS_REM_TABLES_LAST_CHANGE_TIME = "lldpStatsRemTablesLastChangeTime" "1.0.8802.1.1.2.1.2.1" scalar;
         LLDP_STATS_REM_TABLES_INSERTS = "lldpStatsRemTablesInserts" "1.0.8802.1.1.2.1.2.2" scalar;
         LLDP_STATS_REM_TABLES_DELETES = "lldpStatsRemTablesDeletes" "1.0.8802.1.1.2.1.2.3" scalar;

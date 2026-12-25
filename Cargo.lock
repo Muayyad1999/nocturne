@@ -3677,6 +3677,7 @@ dependencies = [
  "indexmap 2.14.2",
  "nocturne-ai",
  "nocturne-drivers",
+ "nocturne-snmp",
  "nocturne-transport",
  "parking_lot",
  "pretty_assertions",

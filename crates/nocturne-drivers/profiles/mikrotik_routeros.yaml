@@ -467,6 +467,12 @@ snmp:
     - instance: 1.3.6.1.2.1.25.2.3.1.6.65536    # hrStorageUsed.65536
   memory_total:
     - instance: 1.3.6.1.2.1.25.2.3.1.5.65536    # hrStorageSize.65536 (not hrMemorySize.0: one published recording has the two disagree)
+  # In dot1dTpFdbPort RouterOS has the ifIndex of the port, not its bridge
+  # port number: in published recordings the rows of the bridge itself stand
+  # under the bridge's own ifIndex, and addresses that are in dot1qTpFdbTable
+  # too, which does have the bridge port, are on the same interface only if
+  # this one is read as an ifIndex.
+  mac_port: if_index
   # The health gauge table (added around RouterOS 6.47), rows whose unit is
   # celsius(1), in whole degrees. The same column carries rpm, dV, dA, dW and
   # status rows: never list it without the test. The MIB of 6.49.17 and of

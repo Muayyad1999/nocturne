@@ -14,17 +14,16 @@
 
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
-use std::time::Duration;
 
 use nocturne_app::model::Device;
-use nocturne_app::{App, AppResult, Router, inventory, profiles};
-use nocturne_drivers::profile::InterfaceNames;
+use nocturne_app::snmp::interfaces::{Listed, called, long_names};
+use nocturne_app::{App, AppResult, Router, inventory};
 use nocturne_snmp::oids;
 use serde::{Deserialize, Serialize};
 
 use crate::db::collections::IFINDEX;
 use crate::read::Reading;
-use crate::settings::{SNMP_TABLE_LIMIT, SNMP_TIMEOUT_S};
+use crate::settings::SNMP_TABLE_LIMIT;
 use crate::snmp;
 use crate::state::MonitorState;
 
@@ -106,7 +105,7 @@ pub async fn refresh(
     if !due {
         return;
     }
-    match read(app, state, device, reading).await {
+    match read(app, device, reading).await {
         Ok(interfaces) => {
             let map = IfIndexMap {
                 at: Some(at),
@@ -128,24 +127,15 @@ pub async fn refresh(
 /// index in its hands and returns interfaces by name only, so this asks for
 /// the two name columns once more, on the session the poll has just used.
 /// The names are spelled by the rule the poll spells them by, and one is
-/// kept only if the reading has an interface of that name: should the two
-/// rules ever drift apart, the map loses entries instead of gaining names
-/// that nothing else in the application uses.
-async fn read(
-    app: &App,
-    state: &MonitorState,
-    device: &Device,
-    reading: &Reading,
-) -> Result<Vec<IfIndexEntry>, String> {
+/// kept only if the reading has an interface of that name: should the table
+/// have changed since the poll, the map loses entries instead of gaining
+/// names that nothing else in the application uses.
+async fn read(app: &App, device: &Device, reading: &Reading) -> Result<Vec<IfIndexEntry>, String> {
     let target = snmp::target(app, device).map_err(|err| err.message)?;
-    let mut lease = snmp::acquire(
-        &state.sessions,
-        &state.snmp,
-        &device.id,
-        &target,
-        Duration::from_secs(SNMP_TIMEOUT_S),
-    )
-    .await?;
+    let mut lease = app
+        .state::<snmp::SnmpState>()
+        .acquire(&device.id, &target, snmp::TIMEOUT)
+        .await?;
     let (name, descr) = (snmp::oid(oids::IF_NAME), snmp::oid(oids::IF_DESCR));
     let rows = match lease
         .session()
@@ -160,17 +150,19 @@ async fn read(
     };
     drop(lease);
 
-    let canonical = profiles::registry(app)
-        .get(&device.profile)
-        .is_none_or(|platform| platform.profile.interface_names == InterfaceNames::Cisco);
+    let listed: Vec<Listed> = rows
+        .iter()
+        .map(|row| Listed::new(&row.index, row.get(&name), row.get(&descr)))
+        .collect();
     let known: HashSet<&str> = reading
         .interfaces
         .iter()
         .map(|raw| raw.name.as_str())
         .collect();
-    let mut interfaces: Vec<IfIndexEntry> = rows
+    let mut interfaces: Vec<IfIndexEntry> = listed
         .iter()
-        .filter_map(|row| {
+        .zip(called(&listed, long_names(app, device)))
+        .filter_map(|(row, called)| {
             // ifIndex is one number; a row indexed by anything else is not
             // a row of this table.
             let [index] = row.index.as_slice() else {
@@ -178,19 +170,9 @@ async fn read(
             };
             // A row the agent gave no name is left out: the poll calls it
             // `ifIndex 7`, which is a label for a screen, not a name.
-            let reported = row
-                .text(&name)
-                .filter(|text| !text.trim().is_empty())
-                .or_else(|| row.text(&descr))
-                .filter(|text| !text.trim().is_empty())?;
-            let spelled = if canonical {
-                nocturne_drivers::ifname::long(reported.trim())
-            } else {
-                reported.trim().to_string()
-            };
-            known.contains(spelled.as_str()).then_some(IfIndexEntry {
+            (called.given && known.contains(called.name.as_str())).then_some(IfIndexEntry {
                 index: *index,
-                name: spelled,
+                name: called.name,
             })
         })
         .collect();

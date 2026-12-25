@@ -16,8 +16,6 @@ pub const LAB_QOS_INTERVAL_S: u32 = 30;
 /// seconds. The poll it sits in has usually read the device over SNMP
 /// already, and waits with it.
 pub const QOS_SESSION_WAIT_S: u64 = 5;
-/// Per-attempt SNMP timeout, in seconds.
-pub const SNMP_TIMEOUT_S: u64 = 2;
 /// Interface rows one SNMP poll will read.
 pub const SNMP_TABLE_LIMIT: usize = 20_000;
 

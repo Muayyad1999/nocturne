@@ -46,7 +46,6 @@ pub mod scheduler;
 pub mod scope;
 pub mod settings;
 pub mod smtp;
-pub mod snmp;
 pub mod state;
 pub mod status;
 #[cfg(test)]
@@ -55,6 +54,10 @@ mod testing;
 mod tests;
 
 use std::sync::{Arc, OnceLock};
+
+/// Sessions on SNMP agents. The core keeps them, because its collection of
+/// tables talks to the same agents over the same one session per device.
+pub use nocturne_app::snmp::session as snmp;
 
 /// The process-wide rustls provider, installed on first use.
 ///
@@ -97,7 +100,11 @@ pub fn init(builder: &mut nocturne_app::AppBuilder) {
         if let Err(err) = rules::ensure_builtins(app) {
             tracing::error!(%err, "the built-in alert rules could not be written");
         }
-        if app.state::<state::MonitorState>().autostart {
+        let state = app.state::<state::MonitorState>();
+        if let Some(agents) = &state.snmp {
+            app.state::<snmp::SnmpState>().set_transport(agents.clone());
+        }
+        if state.autostart {
             scheduler::spawn(app);
         }
     });

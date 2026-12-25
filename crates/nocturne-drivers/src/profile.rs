@@ -416,11 +416,16 @@ impl<'de> Deserialize<'de> for Parser {
     }
 }
 
-/// Where to find health data over SNMP.
+/// Where to find health data over SNMP, and where a platform's agent keeps
+/// a table its own way.
 ///
 /// Nothing is scaled, turned round or filtered unless the entry says so: an
 /// object that is idle rather than busy, free rather than used, in tenths, or
 /// one kind of row among several must say so or be left out.
+///
+/// The tables every platform serves the same way (interfaces, addresses,
+/// neighbours, VLANs) need nothing here: they are read from the standard
+/// MIBs, whatever the profile.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SnmpSpec {
@@ -441,6 +446,64 @@ pub struct SnmpSpec {
     /// sensor, so two entries are two sensors; an entry marked `fallback` is
     /// read only where the entries above it gave none.
     pub temperature: Vec<SnmpEntry>,
+    /// What the agent has in `dot1dTpFdbPort`.
+    #[serde(skip_serializing_if = "SnmpMacPort::is_bridge_port")]
+    pub mac_port: SnmpMacPort,
+    /// For an agent that keeps one MAC address table per VLAN.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mac_per_vlan: Option<SnmpMacPerVlan>,
+}
+
+/// What an agent has in `dot1dTpFdbPort`, the port an address was learned on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnmpMacPort {
+    /// The number of a bridge port, as BRIDGE-MIB has it.
+    #[default]
+    BridgePort,
+    /// An ifIndex.
+    IfIndex,
+}
+
+impl SnmpMacPort {
+    fn is_bridge_port(&self) -> bool {
+        *self == SnmpMacPort::BridgePort
+    }
+}
+
+/// An agent that keeps its MAC address table (`dot1dTpFdbTable`) once per
+/// VLAN, and shows each to who asks in that VLAN's name.
+///
+/// Used where the agent has nothing in `dot1qTpFdbTable`, which holds every
+/// VLAN's addresses at once. An agent without the VLAN list named here is
+/// asked for the plain table instead, so a profile may say this for a whole
+/// family of devices of which some switch and some do not.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SnmpMacPerVlan {
+    /// `where`: tests on columns of a table whose rows are VLANs, a row's
+    /// last index number being the VLAN's. A row that passes them all is a
+    /// VLAN to ask about.
+    #[serde(rename = "where")]
+    pub tests: Vec<SnmpTest>,
+    /// What SNMPv1 and v2c put behind the community; `{vlan}` stands for the
+    /// VLAN's number.
+    pub community: String,
+    /// The SNMPv3 context, written the same way.
+    pub context: String,
+}
+
+/// What stands for the VLAN's number in [`SnmpMacPerVlan`].
+const VLAN_PLACE: &str = "{vlan}";
+
+impl SnmpMacPerVlan {
+    pub fn community_suffix(&self, vlan: u32) -> String {
+        self.community.replace(VLAN_PLACE, &vlan.to_string())
+    }
+
+    pub fn context_name(&self, vlan: u32) -> String {
+        self.context.replace(VLAN_PLACE, &vlan.to_string())
+    }
 }
 
 impl SnmpSpec {
@@ -581,6 +644,13 @@ impl PartialEq for SnmpTest {
 }
 
 impl SnmpTest {
+    fn compile(&mut self) {
+        self.pattern = self
+            .matches
+            .as_deref()
+            .and_then(|pattern| Regex::new(pattern).ok());
+    }
+
     /// Whether a cell, in its plain rendering, passes the test.
     pub fn holds(&self, text: &str) -> bool {
         if let Some(expected) = &self.is {
@@ -837,16 +907,17 @@ fn compile_snmp_patterns(snmp: &mut SnmpSpec) {
         &mut snmp.temperature,
     ] {
         for test in list.iter_mut().flat_map(|entry| entry.tests.iter_mut()) {
-            test.pattern = test
-                .matches
-                .as_deref()
-                .and_then(|pattern| Regex::new(pattern).ok());
+            test.compile();
         }
+    }
+    if let Some(per_vlan) = &mut snmp.mac_per_vlan {
+        per_vlan.tests.iter_mut().for_each(SnmpTest::compile);
     }
 }
 
-/// Everything about the `snmp` lists that can be wrong without an agent to
-/// ask, each named `snmp.<list>[<n>]`. Bare strings are left alone.
+/// Everything about the `snmp` block that can be wrong without an agent to
+/// ask, each named `snmp.<list>[<n>]` or `snmp.<key>`. Bare strings are left
+/// alone.
 fn check_snmp(problems: &mut Vec<String>, snmp: &SnmpSpec) {
     for (list, entries) in snmp.lists() {
         let mut labels: Vec<(&str, usize)> = Vec::new();
@@ -941,36 +1012,58 @@ fn check_snmp(problems: &mut Vec<String>, snmp: &SnmpSpec) {
             if entry.absent.iter().any(|value| !value.is_finite()) {
                 problem("`absent` must list numbers".into());
             }
-            for (number, test) in entry.tests.iter().enumerate() {
-                let at = format!("where[{number}]");
-                if let Some(reason) = oid_problem(&test.oid) {
-                    problem(format!("{at}.oid: {reason}"));
-                }
-                let given = [
-                    test.is.is_some(),
-                    test.any_of.is_some(),
-                    test.matches.is_some(),
-                ]
-                .into_iter()
-                .filter(|set| *set)
-                .count();
-                if given != 1 {
-                    problem(format!(
-                        "{at}: give exactly one of `is`, `in` and `matches`"
-                    ));
-                }
-                if test.any_of.as_ref().is_some_and(Vec::is_empty) {
-                    problem(format!("{at}.in: an empty list matches no row"));
-                }
-                if let Some(pattern) = &test.matches
-                    && let Err(err) = Regex::new(pattern)
-                {
-                    problem(format!(
-                        "{at}.matches: invalid regular expression `{pattern}` ({})",
-                        first_line(&err.to_string())
-                    ));
-                }
+            check_tests(&mut problem, &entry.tests);
+        }
+    }
+    if let Some(per_vlan) = &snmp.mac_per_vlan {
+        let mut problem = |text: String| problems.push(format!("snmp.mac_per_vlan: {text}"));
+        if per_vlan.tests.is_empty() {
+            problem("needs `where`, the tests that say which rows of the agent's VLAN list to ask about".into());
+        }
+        check_tests(&mut problem, &per_vlan.tests);
+        for (key, text) in [
+            ("community", &per_vlan.community),
+            ("context", &per_vlan.context),
+        ] {
+            if !text.contains(VLAN_PLACE) {
+                problem(format!(
+                    "`{key}` must say where the VLAN's number goes, as `{VLAN_PLACE}`"
+                ));
             }
+        }
+    }
+}
+
+/// What can be wrong with a list of `where` tests.
+fn check_tests(problem: &mut impl FnMut(String), tests: &[SnmpTest]) {
+    for (number, test) in tests.iter().enumerate() {
+        let at = format!("where[{number}]");
+        if let Some(reason) = oid_problem(&test.oid) {
+            problem(format!("{at}.oid: {reason}"));
+        }
+        let given = [
+            test.is.is_some(),
+            test.any_of.is_some(),
+            test.matches.is_some(),
+        ]
+        .into_iter()
+        .filter(|set| *set)
+        .count();
+        if given != 1 {
+            problem(format!(
+                "{at}: give exactly one of `is`, `in` and `matches`"
+            ));
+        }
+        if test.any_of.as_ref().is_some_and(Vec::is_empty) {
+            problem(format!("{at}.in: an empty list matches no row"));
+        }
+        if let Some(pattern) = &test.matches
+            && let Err(err) = Regex::new(pattern)
+        {
+            problem(format!(
+                "{at}.matches: invalid regular expression `{pattern}` ({})",
+                first_line(&err.to_string())
+            ));
         }
     }
 }

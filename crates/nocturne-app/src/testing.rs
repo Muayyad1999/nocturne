@@ -9,6 +9,8 @@
 //! simulator — just enough device to test code that reads, plans and applies
 //! configuration without hardware.
 
+pub mod snmp;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -590,6 +592,22 @@ impl FakeDevice {
         connection
     }
 
+    /// Serve the device on a loopback Telnet port until the test ends, for
+    /// what is different about a device that is no lab's. Gives the port.
+    pub async fn on_telnet(&self) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a loopback port");
+        let port = listener.local_addr().expect("a bound socket").port();
+        let device = self.clone();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                tokio::spawn(carry_telnet(socket, device.connection()));
+            }
+        });
+        port
+    }
+
     async fn serve(self, mut backend: Backend) {
         let mut privileged = false;
         let mut config = false;
@@ -793,6 +811,42 @@ impl FakeDevice {
                 }
                 send(prompt(&self, privileged, config, section)).await;
             }
+        }
+    }
+}
+
+/// Join a TCP connection to a console session, leaving out what the client
+/// says about itself (Telnet option negotiation), which no fake answers.
+async fn carry_telnet(mut socket: tokio::net::TcpStream, mut console: Connection) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    const IAC: u8 = 255;
+    let mut buffer = [0u8; 4096];
+    loop {
+        tokio::select! {
+            read = socket.read(&mut buffer) => {
+                let Ok(length @ 1..) = read else { return };
+                let mut typed = Vec::with_capacity(length);
+                let mut bytes = buffer[..length].iter().copied();
+                while let Some(byte) = bytes.next() {
+                    match byte {
+                        // WILL, WONT, DO or DONT, and the option.
+                        IAC => { bytes.nth(1); }
+                        0 => {}
+                        byte => typed.push(byte),
+                    }
+                }
+                if console.send(typed).await.is_err() {
+                    return;
+                }
+            }
+            output = console.recv() => match output {
+                Some(Output::Data(data)) => {
+                    if socket.write_all(&data).await.is_err() {
+                        return;
+                    }
+                }
+                Some(Output::Closed { .. }) | None => return,
+            },
         }
     }
 }

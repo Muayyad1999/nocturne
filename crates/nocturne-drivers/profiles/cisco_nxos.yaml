@@ -282,6 +282,17 @@ snmp:
   cpu:
     - oid: 1.3.6.1.4.1.9.9.109.1.1.1.1.7        # cpmCPUTotal1minRev: one row per processor the agent reports; the busiest is the figure
       combine: max
+  # One MAC address table per VLAN, asked for as on IOS. That a Nexus answers
+  # `community@vlan` is not established by any recording here; that its plain
+  # table is not the whole one follows from its listing its VLANs this way.
+  # Where it does not answer, the read fails and says so, and VLAN 1's
+  # addresses do not pass for everybody's.
+  mac_per_vlan:
+    where:
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.2, is: 1}   # vtpVlanState: operational
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.3, is: 1}   # vtpVlanType: ethernet
+    community: '@{vlan}'
+    context: 'vlan-{vlan}'
   # No memory, on purpose. NX-OS serves cpmCPUMemoryUsed / cpmCPUMemoryFree
   # (1.3.6.1.4.1.9.9.109.1.1.1.1.12 / .13, kilobytes) and the ready-made
   # percentage cseSysMemoryUtilization (1.3.6.1.4.1.9.9.305.1.1.2.0), but

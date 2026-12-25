@@ -237,7 +237,7 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
     poll.sources.snmp.enabled = plan.snmp;
     if plan.snmp {
         poll.sources.snmp.at = Some(at);
-        match read::over_snmp(app, &device, &state.snmp, &state.sessions).await {
+        match read::over_snmp(app, &device).await {
             Ok(read) => {
                 poll.sources.snmp.ok = Some(true);
                 // The agent answered, so the source is fine; what it said

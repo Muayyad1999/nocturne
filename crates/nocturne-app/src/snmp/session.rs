@@ -1,8 +1,13 @@
-//! The SNMP side of a poll, behind a trait so the tests can answer for it.
+//! Sessions on SNMP agents, behind a trait so that tests can answer for one.
 //!
 //! One long-lived session per device (SNMPv3 discovers the agent's engine and
 //! localises its keys once, and a v2c session keeps its socket), kept in
-//! [`Sessions`] and reopened when the device's credentials change.
+//! [`Sessions`] and reopened when the device's credentials change. It is the
+//! core that keeps them because two parts of the application talk to the same
+//! agents: the monitor, every minute, and the collection of tables
+//! ([`crate::snmp`]), now and then and for much longer. Both take the device's
+//! session with [`SnmpState::acquire`], one request sequence at a time, so an
+//! agent never has two questions of ours to answer at once.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -10,11 +15,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nocturne_app::model::{Credential, Device, SnmpAccess};
-use nocturne_app::{App, AppError, AppResult, credentials};
 use nocturne_snmp::{
-    Auth, AuthParts, AuthProblem, Client, ClientConfig, Oid, SnmpError, Value, VarBind,
+    Auth, AuthParts, AuthProblem, Client, ClientConfig, Oid, Scope, SnmpError, TableWalk, Value,
+    VarBind,
 };
+use parking_lot::RwLock;
+
+use crate::app::App;
+use crate::credentials;
+use crate::error::{AppError, AppResult};
+use crate::model::{Credential, Device, SnmpAccess};
+
+/// How long one attempt at a request waits for its answer.
+pub const TIMEOUT: Duration = Duration::from_secs(2);
 
 /// One row of a walked table: the index below the column OIDs, and the value
 /// of each column that had one.
@@ -63,6 +76,24 @@ pub trait SnmpSession: Send + Sync {
     }
     /// Walk several columns of one table and pivot by row index.
     async fn table(&mut self, columns: &[Oid], limit: usize) -> Result<Vec<TableRow>, String>;
+    /// One request of a walk; `true` while there is more to ask for. For a
+    /// table that may take minutes, whose reader gives the session back
+    /// between two requests, and that must be told from one cut short.
+    ///
+    /// A stand-in that only answers [`table`](Self::table) answers this with
+    /// the whole table at once.
+    async fn step(&mut self, walk: &mut TableWalk) -> Result<bool, SnmpError> {
+        let columns = walk.columns().to_vec();
+        let rows = self
+            .table(&columns, walk.limit())
+            .await
+            .map_err(|message| SnmpError::Io(std::io::Error::other(message)))?;
+        walk.answer(rows.into_iter().map(|row| (row.index, row.values)));
+        Ok(false)
+    }
+    /// Ask about another of the agent's instances of a MIB from here on, or
+    /// about its ordinary one again.
+    fn set_scope(&mut self, _scope: Option<&Scope>) {}
     /// Whether this session can ask for 64-bit counters (v2c and v3 can, v1 cannot).
     fn supports_counter64(&self) -> bool;
 }
@@ -166,6 +197,14 @@ impl SnmpSession for ClientSession {
             .collect())
     }
 
+    async fn step(&mut self, walk: &mut TableWalk) -> Result<bool, SnmpError> {
+        walk.step(&mut self.client).await
+    }
+
+    fn set_scope(&mut self, scope: Option<&Scope>) {
+        self.client.set_scope(scope);
+    }
+
     fn supports_counter64(&self) -> bool {
         self.counter64
     }
@@ -191,15 +230,87 @@ impl SnmpTransport for RealSnmp {
     }
 }
 
+// ------------------------------------------------------------------ state
+
+/// How sessions are opened, and the open ones. Registered by the core.
+pub struct SnmpState {
+    transport: RwLock<SharedSnmp>,
+    /// [`TIMEOUT`], unless a test has less time than that.
+    timeout: RwLock<Duration>,
+    sessions: Sessions,
+    /// Held by whoever is reading a device's tables, so that two reads of one
+    /// device follow each other instead of asking it everything twice at once.
+    turns: parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl Default for SnmpState {
+    fn default() -> SnmpState {
+        SnmpState {
+            transport: RwLock::new(Arc::new(RealSnmp)),
+            timeout: RwLock::new(TIMEOUT),
+            sessions: Sessions::default(),
+            turns: parking_lot::Mutex::default(),
+        }
+    }
+}
+
+impl SnmpState {
+    /// Open sessions some other way from here on: how a test plays the agents.
+    pub fn set_transport(&self, transport: SharedSnmp) {
+        *self.transport.write() = transport;
+    }
+
+    /// How long an attempt at a request for the application's own reads waits.
+    pub fn timeout(&self) -> Duration {
+        *self.timeout.read()
+    }
+
+    pub fn set_timeout(&self, timeout: Duration) {
+        *self.timeout.write() = timeout;
+    }
+
+    /// Take a device's session, opening one if it has none or if the
+    /// credentials it was opened with have changed. Others wait until the
+    /// lease is dropped.
+    pub async fn acquire(
+        &self,
+        device_id: &str,
+        target: &Target,
+        timeout: Duration,
+    ) -> Result<Lease, String> {
+        let transport = self.transport.read().clone();
+        self.sessions
+            .acquire(&transport, device_id, target, timeout)
+            .await
+    }
+
+    /// Wait for one's turn to read a device's tables, and keep it.
+    pub async fn turn(&self, device_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = self
+            .turns
+            .lock()
+            .entry(device_id.to_string())
+            .or_default()
+            .clone();
+        turn.lock_owned().await
+    }
+
+    /// Drop what is held for a device that is no longer in the inventory.
+    pub fn forget(&self, device_id: &str) {
+        self.sessions.forget(device_id);
+        self.turns.lock().remove(device_id);
+    }
+}
+
 // --------------------------------------------------------------- sessions
 
 /// The open sessions, one per device.
 #[derive(Default)]
-pub struct Sessions {
+struct Sessions {
     open: parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Entry>>>>,
 }
 
-pub struct Entry {
+struct Entry {
     /// What the session was opened for; a change reopens it.
     fingerprint: String,
     session: Option<Box<dyn SnmpSession>>,
@@ -219,9 +330,31 @@ impl Sessions {
             .clone()
     }
 
-    /// Drop a device's session (it is reopened on the next poll).
-    pub fn forget(&self, device_id: &str) {
+    /// Drop a device's session (it is reopened when it is next wanted).
+    fn forget(&self, device_id: &str) {
         self.open.lock().remove(device_id);
+    }
+
+    async fn acquire(
+        &self,
+        transport: &SharedSnmp,
+        device_id: &str,
+        target: &Target,
+        timeout: Duration,
+    ) -> Result<Lease, String> {
+        let mut guard = self.slot(device_id).lock_owned().await;
+        if guard.fingerprint != target.fingerprint {
+            guard.session = None;
+            guard.fingerprint = target.fingerprint.clone();
+        }
+        if guard.session.is_none() {
+            guard.session = Some(
+                transport
+                    .open(target.address, target.auth.clone(), timeout)
+                    .await?,
+            );
+        }
+        Ok(Lease { guard })
     }
 }
 
@@ -253,7 +386,7 @@ pub fn target(app: &App, device: &Device) -> AppResult<Target> {
             ))
         })?;
     let stored: Credential = app.store().require(
-        nocturne_app::model::collections::CREDENTIALS,
+        crate::model::collections::CREDENTIALS,
         &credential_id,
         "credential",
     )?;
@@ -331,6 +464,16 @@ pub struct Lease {
     guard: tokio::sync::OwnedMutexGuard<Entry>,
 }
 
+impl Drop for Lease {
+    /// Whoever takes the session next asks the agent's ordinary view, also when
+    /// this lease was dropped in the middle of a request (a cancelled job).
+    fn drop(&mut self) {
+        if let Some(session) = &mut self.guard.session {
+            session.set_scope(None);
+        }
+    }
+}
+
 impl Lease {
     pub fn session(&mut self) -> &mut dyn SnmpSession {
         self.guard
@@ -347,30 +490,6 @@ impl Lease {
     }
 }
 
-/// Take a device's session, opening one if it has none or if the credentials
-/// it was opened with have changed.
-pub async fn acquire(
-    sessions: &Sessions,
-    transport: &SharedSnmp,
-    device_id: &str,
-    target: &Target,
-    timeout: Duration,
-) -> Result<Lease, String> {
-    let mut guard = sessions.slot(device_id).lock_owned().await;
-    if guard.fingerprint != target.fingerprint {
-        guard.session = None;
-        guard.fingerprint = target.fingerprint.clone();
-    }
-    if guard.session.is_none() {
-        guard.session = Some(
-            transport
-                .open(target.address, target.auth.clone(), timeout)
-                .await?,
-        );
-    }
-    Ok(Lease { guard })
-}
-
 /// Resolve a name from `nocturne_snmp::oids` once, loudly if it is wrong.
 pub fn oid(constant: &str) -> Oid {
     constant
@@ -381,7 +500,7 @@ pub fn oid(constant: &str) -> Oid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nocturne_app::model::MonitorSpec;
+    use crate::model::MonitorSpec;
     use serde_json::json;
 
     fn access(version: &str) -> SnmpAccess {
@@ -459,7 +578,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_device_without_a_credential_says_so() {
-        let builder = nocturne_app::testing::builder();
+        let builder = crate::testing::builder();
         let app = builder.build();
         let device = Device {
             name: "SW9".into(),
@@ -477,7 +596,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_fingerprint_changes_with_the_credential_but_holds_no_secret() {
-        let lab = nocturne_app::testing::lab(nocturne_app::testing::builder(), &["SW1"]).await;
+        let lab = crate::testing::lab(crate::testing::builder(), &["SW1"]).await;
         lab.app
             .rpc(
                 "credentials.update",
@@ -485,7 +604,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let mut device = nocturne_app::inventory::get(&lab.app, &lab.id("SW1")).unwrap();
+        let mut device = crate::inventory::get(&lab.app, &lab.id("SW1")).unwrap();
         device.address = "10.0.0.5".into();
         device.monitor.snmp = true;
         let target = target(&lab.app, &device).unwrap();

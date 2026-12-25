@@ -671,7 +671,7 @@ fn gate(app: &App, device_id: &str, limit: u32) -> Arc<Semaphore> {
 
 /// The profile to drive a device with, or `None` when nothing says what the
 /// device is and it has to be found out by probing.
-fn which_platform(app: &App, device: &Device) -> AppResult<Option<Arc<Platform>>> {
+pub(crate) fn which_platform(app: &App, device: &Device) -> AppResult<Option<Arc<Platform>>> {
     if !device.profile.is_empty() {
         return Ok(Some(profiles::platform(app, &device.profile)?));
     }

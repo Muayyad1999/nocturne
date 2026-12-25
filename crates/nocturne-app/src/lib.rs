@@ -14,6 +14,7 @@ pub mod jobs;
 pub mod model;
 pub mod profiles;
 pub mod settings;
+pub mod snmp;
 pub mod store;
 pub mod system;
 #[cfg(any(test, feature = "testing"))]
@@ -32,6 +33,7 @@ pub fn init(builder: &mut AppBuilder) {
     jobs::init(builder);
     profiles::init(builder);
     connect::init(builder);
+    builder.state(snmp::SnmpState::default());
     collect::init(builder);
     system::init(builder);
 }

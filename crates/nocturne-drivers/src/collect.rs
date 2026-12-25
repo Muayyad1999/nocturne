@@ -284,6 +284,47 @@ impl Snapshot {
         }
     }
 
+    /// Add what another read of the same device brought. A kind both have is
+    /// taken from the other.
+    pub fn absorb(&mut self, other: Snapshot) {
+        fn take<T>(mine: &mut Option<T>, theirs: Option<T>) {
+            if theirs.is_some() {
+                *mine = theirs;
+            }
+        }
+        // By field and not by `..`, so that a new kind cannot be left behind.
+        let Snapshot {
+            facts,
+            interfaces,
+            neighbors,
+            vlans,
+            mac_table,
+            arp,
+            routes,
+            health,
+            inventory,
+            qos,
+            radio,
+            radio_peers,
+            problems,
+            steps,
+        } = other;
+        take(&mut self.facts, facts);
+        take(&mut self.interfaces, interfaces);
+        take(&mut self.neighbors, neighbors);
+        take(&mut self.vlans, vlans);
+        take(&mut self.mac_table, mac_table);
+        take(&mut self.arp, arp);
+        take(&mut self.routes, routes);
+        take(&mut self.health, health);
+        take(&mut self.inventory, inventory);
+        take(&mut self.qos, qos);
+        take(&mut self.radio, radio);
+        take(&mut self.radio_peers, radio_peers);
+        self.problems.extend(problems);
+        self.steps.extend(steps);
+    }
+
     /// The problems recorded for one kind.
     pub fn problems_for(&self, kind: Kind) -> impl Iterator<Item = &Problem> {
         self.problems

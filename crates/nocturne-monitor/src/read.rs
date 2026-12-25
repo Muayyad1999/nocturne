@@ -8,14 +8,15 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use nocturne_app::model::Device;
+use nocturne_app::snmp::interfaces::{Listed, called};
 use nocturne_app::{App, AppResult, collect, connect, profiles};
 use nocturne_drivers::model::{Health, Interface, Kind, QosClass};
 use nocturne_drivers::profile::{Combine, InterfaceNames, Platform, SnmpEntry, SnmpSpec, SnmpTest};
 use nocturne_snmp::{Oid, Value, oids};
 
 use crate::rates::{Counter, TimeBase};
-use crate::settings::{QOS_SESSION_WAIT_S, SNMP_TABLE_LIMIT, SNMP_TIMEOUT_S};
-use crate::snmp::{self, SharedSnmp, SnmpSession, TableRow};
+use crate::settings::{QOS_SESSION_WAIT_S, SNMP_TABLE_LIMIT};
+use crate::snmp::{self, SnmpSession, TableRow};
 use crate::state::IfCounters;
 
 /// One interface exactly as the device reported it.
@@ -121,21 +122,12 @@ impl IfColumns {
 }
 
 /// Read a device over SNMP.
-pub async fn over_snmp(
-    app: &App,
-    device: &Device,
-    transport: &SharedSnmp,
-    sessions: &snmp::Sessions,
-) -> Result<Reading, String> {
+pub async fn over_snmp(app: &App, device: &Device) -> Result<Reading, String> {
     let target = snmp::target(app, device).map_err(|err| err.message)?;
-    let mut lease = snmp::acquire(
-        sessions,
-        transport,
-        &device.id,
-        &target,
-        Duration::from_secs(SNMP_TIMEOUT_S),
-    )
-    .await?;
+    let mut lease = app
+        .state::<snmp::SnmpState>()
+        .acquire(&device.id, &target, snmp::TIMEOUT)
+        .await?;
     let platform = profiles::registry(app).get(&device.profile);
     let outcome = read_snmp(lease.session(), platform.as_deref()).await;
     if outcome.is_err() {
@@ -166,12 +158,9 @@ async fn read_snmp(
             SNMP_TABLE_LIMIT,
         )
         .await?;
-    let canonical =
+    let long =
         platform.is_none_or(|platform| platform.profile.interface_names == InterfaceNames::Cisco);
-    let interfaces = rows
-        .iter()
-        .map(|row| interface_of(row, &columns, canonical))
-        .collect();
+    let interfaces = interfaces_of(&rows, &columns, long);
 
     let mut reading = Reading {
         time_base: ticks.map(TimeBase::Ticks),
@@ -186,25 +175,20 @@ async fn read_snmp(
     Ok(reading)
 }
 
-fn interface_of(row: &TableRow, columns: &IfColumns, canonical: bool) -> RawIf {
-    let index = row
-        .index
+/// The rows of the interface table, named by the rule every part of the
+/// application names them by.
+fn interfaces_of(rows: &[TableRow], columns: &IfColumns, long: bool) -> Vec<RawIf> {
+    let listed: Vec<Listed> = rows
         .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(".");
-    let reported = row
-        .text(&columns.name)
-        .filter(|name| !name.trim().is_empty())
-        .or_else(|| row.text(&columns.descr))
-        .filter(|name| !name.trim().is_empty());
-    // Only a name the agent actually gave is canonicalised; a stand-in built
-    // from the row index is left exactly as written.
-    let name = match reported {
-        Some(reported) if canonical => nocturne_drivers::ifname::long(reported.trim()),
-        Some(reported) => reported.trim().to_string(),
-        None => format!("ifIndex {index}"),
-    };
+        .map(|row| Listed::new(&row.index, row.get(&columns.name), row.get(&columns.descr)))
+        .collect();
+    rows.iter()
+        .zip(called(&listed, long))
+        .map(|(row, called)| interface_of(row, columns, called.name))
+        .collect()
+}
+
+fn interface_of(row: &TableRow, columns: &IfColumns, name: String) -> RawIf {
     // ifHighSpeed is in megabits; ifSpeed saturates at 4.29 Gbit/s, which is
     // why anything modern reports the former.
     let speed_bps = row
@@ -984,24 +968,21 @@ mod tests {
     #[test]
     fn an_interface_row_prefers_ifname_ifalias_and_the_high_speed_column() {
         let columns = IfColumns::new();
-        let raw = interface_of(
-            &row(
-                3,
-                vec![
-                    (columns.name.clone(), Value::from("Gi0/3")),
-                    (columns.descr.clone(), Value::from("GigabitEthernet0/3")),
-                    (columns.alias.clone(), Value::from("desk 14")),
-                    (columns.admin.clone(), Value::Integer(1)),
-                    (columns.oper.clone(), Value::Integer(2)),
-                    (columns.high_speed.clone(), Value::Gauge32(1_000)),
-                    (columns.speed.clone(), Value::Gauge32(4_294_967_295)),
-                    (columns.hc_in.clone(), Value::Counter64(12)),
-                    (columns.in_octets.clone(), Value::Counter32(9)),
-                ],
-            ),
-            &columns,
-            true,
-        );
+        let rows = [row(
+            3,
+            vec![
+                (columns.name.clone(), Value::from("Gi0/3")),
+                (columns.descr.clone(), Value::from("GigabitEthernet0/3")),
+                (columns.alias.clone(), Value::from("desk 14")),
+                (columns.admin.clone(), Value::Integer(1)),
+                (columns.oper.clone(), Value::Integer(2)),
+                (columns.high_speed.clone(), Value::Gauge32(1_000)),
+                (columns.speed.clone(), Value::Gauge32(4_294_967_295)),
+                (columns.hc_in.clone(), Value::Counter64(12)),
+                (columns.in_octets.clone(), Value::Counter32(9)),
+            ],
+        )];
+        let raw = interfaces_of(&rows, &columns, true).remove(0);
         assert_eq!(raw.name, "GigabitEthernet0/3");
         assert_eq!(raw.description, "desk 14");
         assert_eq!((raw.admin_up, raw.oper_up), (Some(true), Some(false)));
@@ -1012,18 +993,15 @@ mod tests {
     #[test]
     fn an_agent_without_the_64_bit_columns_falls_back_to_the_32_bit_ones() {
         let columns = IfColumns::new();
-        let raw = interface_of(
-            &row(
-                1,
-                vec![
-                    (columns.descr.clone(), Value::from("eth0")),
-                    (columns.in_octets.clone(), Value::Counter32(4_000)),
-                    (columns.out_octets.clone(), Value::Counter32(5_000)),
-                ],
-            ),
-            &columns,
-            false,
-        );
+        let rows = [row(
+            1,
+            vec![
+                (columns.descr.clone(), Value::from("eth0")),
+                (columns.in_octets.clone(), Value::Counter32(4_000)),
+                (columns.out_octets.clone(), Value::Counter32(5_000)),
+            ],
+        )];
+        let raw = interfaces_of(&rows, &columns, false).remove(0);
         assert_eq!(raw.name, "eth0");
         assert_eq!(raw.counters.in_octets, Some(Counter::bits32(4_000)));
         assert_eq!(raw.counters.out_octets, Some(Counter::bits32(5_000)));
@@ -1036,8 +1014,29 @@ mod tests {
     #[test]
     fn a_row_with_nothing_but_an_index_still_gets_a_name() {
         let columns = IfColumns::new();
-        let raw = interface_of(&row(7, vec![]), &columns, true);
+        let raw = interfaces_of(&[row(7, vec![])], &columns, true).remove(0);
         assert_eq!(raw.name, "ifIndex 7");
+    }
+
+    #[test]
+    fn two_ports_somebody_gave_one_name_keep_their_own_counters() {
+        // Under one name they would share a series, and each poll would take
+        // the one's counter from the other's.
+        let columns = IfColumns::new();
+        let port = |index: u32, octets: u32| {
+            row(
+                index,
+                vec![
+                    (columns.name.clone(), Value::from("uplink")),
+                    (columns.descr.clone(), Value::from("Port")),
+                    (columns.in_octets.clone(), Value::Counter32(octets)),
+                ],
+            )
+        };
+        let read = interfaces_of(&[port(1, 10), port(9, 90)], &columns, false);
+        let names: Vec<&str> = read.iter().map(|raw| raw.name.as_str()).collect();
+        assert_eq!(names, ["uplink (ifIndex 1)", "uplink (ifIndex 9)"]);
+        assert_eq!(read[1].counters.in_octets, Some(Counter::bits32(90)));
     }
 
     #[test]

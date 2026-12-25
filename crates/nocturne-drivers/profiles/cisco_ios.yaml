@@ -613,3 +613,17 @@ snmp:
     - oid: 1.3.6.1.4.1.9.9.13.1.3.1.3           # ciscoEnvMonTemperatureStatusValue: degrees Celsius, one row per test point
       where:
         - {oid: 1.3.6.1.4.1.9.9.13.1.3.1.6, in: [1, 2, 3, 4]}   # ciscoEnvMonTemperatureState: normal, warning, critical or shutdown
+
+  # The standard tables (interfaces, ARP, neighbours) need nothing here. The
+  # MAC address table does: IOS keeps one per VLAN in BRIDGE-MIB and shows it
+  # to `community@vlan`, or to the SNMPv3 context `vlan-<n>`, which the
+  # user's group must be allowed (`snmp-server group … context vlan- match
+  # prefix`). CISCO-VTP-MIB lists the VLANs. In the layout of published
+  # recordings of a Catalyst 3560-X and a 3850; nobody has pointed it at a
+  # device.
+  mac_per_vlan:
+    where:
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.2, is: 1}   # vtpVlanState: operational
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.3, is: 1}   # vtpVlanType: ethernet, which leaves out the FDDI and Token Ring VLANs 1002 to 1005
+    community: '@{vlan}'
+    context: 'vlan-{vlan}'
