@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use nocturne_snmp::{
@@ -523,8 +524,9 @@ async fn timeouts_and_wrong_credentials() {
     let error = stranger.get(&sys_name).await.unwrap_err();
     let elapsed = started.elapsed();
     assert!(matches!(error, SnmpError::Timeout), "{error:?}");
+    // How much longer it took says how busy the machine is, and nothing about the client: that
+    // it goes on as soon as a timeout is over is for the tests behind the relay, below.
     assert!(elapsed >= Duration::from_millis(300), "{elapsed:?}");
-    assert!(elapsed < Duration::from_millis(1500), "{elapsed:?}");
     assert!(matches!(
         stranger.walk(&oid("1.3"), 10).await,
         Err(SnmpError::Timeout)
@@ -614,13 +616,23 @@ const TIMEOUT: Duration = Duration::from_millis(200);
 /// a datagram between two sockets is nothing to do. It stands while a blocking task runs, so
 /// one runs for as long as this lives.
 struct StoppedClock {
-    _runs: std::sync::mpsc::Sender<()>,
+    _runs: mpsc::Sender<()>,
 }
 
 impl StoppedClock {
     fn stop() -> StoppedClock {
-        let (runs, over) = std::sync::mpsc::channel::<()>();
-        drop(tokio::task::spawn_blocking(move || over.recv()));
+        let (runs, over) = mpsc::channel::<()>();
+        drop(tokio::task::spawn_blocking(move || {
+            // About a minute, and no longer: a client that takes no notice of its answer would
+            // wait for ever. Let go, the clock runs on to that client's timeout, and its test
+            // fails instead of hanging. Counted in waits, so that a machine that stood still
+            // for a minute has used up one of them and not the minute.
+            for _ in 0..6_000 {
+                if over.recv_timeout(Duration::from_millis(10)) != Err(RecvTimeoutError::Timeout) {
+                    return;
+                }
+            }
+        }));
         tokio::time::pause();
         StoppedClock { _runs: runs }
     }
@@ -928,13 +940,17 @@ async fn the_agent_serves_only_while_run_is_polled() {
         .unwrap();
     agent.set_view(switch_view(2));
     let sys_name = [oid(oids::SYS_NAME)];
-    let mut client = client(agent.local_addr(), v2c(), 100, 0).await;
+    // Long enough for the slowest machine to answer in. Nobody waits that long for silence:
+    // where nobody is there to answer the clock is paused, and runs on to the timeout at once.
+    let mut client = client(agent.local_addr(), v2c(), 30_000, 0).await;
 
     // Bound but not running: requests wait in the socket, unanswered.
+    tokio::time::pause();
     assert!(matches!(
         client.get(&sys_name).await,
         Err(SnmpError::Timeout)
     ));
+    tokio::time::resume();
 
     // Running: served — including nothing stale from the request that timed out.
     let server = tokio::spawn(agent.clone().run());
@@ -946,10 +962,12 @@ async fn the_agent_serves_only_while_run_is_polled() {
     // Aborted: silence again. The handle is still good for another run.
     server.abort();
     let _ = server.await;
+    tokio::time::pause();
     assert!(matches!(
         client.get(&sys_name).await,
         Err(SnmpError::Timeout)
     ));
+    tokio::time::resume();
     let server = tokio::spawn(agent.clone().run());
     assert_eq!(
         client.get(&sys_name).await.unwrap()[0].value,
