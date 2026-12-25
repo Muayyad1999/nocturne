@@ -1,0 +1,130 @@
+[
+ {
+  "name": "secret patterns are asked about the whole output as one line",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": ".multi_line(true)",
+  "new": ".multi_line(false)",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::tests::a_"
+ },
+ {
+  "name": "two patterns that find the same secret find two",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "let same = next.1 <= last.2;",
+  "new": "let same = false && next.1 <= last.2;",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "a secret in the line a command was refused with is not looked for",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "Err(failure) => failure.refusal.as_deref(),",
+  "new": "Err(_) => None,",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: collect::tests::a_"
+ },
+ {
+  "name": "kinds are collected in the order they were asked for",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "(*kind != Kind::Facts, asks_each(kind))",
+  "new": "(*kind != Kind::Facts, false && asks_each(kind))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "every radio a device lists is asked",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if count > RADIO_LIMIT {",
+  "new": "if false && count > RADIO_LIMIT {",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a secret across the cut is looked for in the part that is shown",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "beginning(message, 2 * MESSAGE_LIMIT)",
+  "new": "beginning(message, MESSAGE_LIMIT)",
+  "test": "cargo test -p nocturne-drivers --lib -- secret"
+ },
+ {
+  "name": "a radio that gave nothing is not named",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "if count == 0\n",
+  "new": "if false && count == 0\n",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a long name is cut and nothing tells two apart",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "format!(\"{}~{sum:08x}\", &slug[..SLUG_LIMIT - 9])",
+  "new": "{ let _ = sum; slug[..SLUG_LIMIT].to_string() }",
+  "test": "cargo test -p nocturne-drivers --lib -- a_listing_that_names"
+ },
+ {
+  "name": "what is asked of each radio comes after every other step",
+  "edits": [
+   [
+    "crates/nocturne-drivers/src/collect.rs",
+    "for run in asked.into_iter().rev() {",
+    "for run in asked {"
+   ],
+   [
+    "crates/nocturne-drivers/src/collect.rs",
+    "runs.push_front(run);",
+    "runs.push_back(run);"
+   ]
+  ],
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a word joined to others counts as the menu",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "matches!(ch, '-' | '_');\n    // ASCII only",
+  "new": "false && matches!(ch, '-' | '_');\n    // ASCII only",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a per-radio command is refused when one common name makes it no read",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": ".min_by_key(|verdict| verdict.class)",
+  "new": ".max_by_key(|verdict| verdict.class)",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "an escape in a pattern is read as its letter",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "                .filter(|escaped| !escaped.is_alphanumeric())\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a long answer that holds the refusal somewhere is an absent menu",
+  "file": "crates/nocturne-drivers/src/radio.rs",
+  "old": "filter(|_| !answer.contains('\\n'))",
+  "new": "filter(|_| true || !answer.contains('\\n'))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio::"
+ },
+ {
+  "name": "a function of the language is taken for a field",
+  "file": "crates/nocturne-drivers/src/expr.rs",
+  "old": "names.remove(function);",
+  "new": "let _ = function;",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: expr::"
+ },
+ {
+  "name": "an echoed log line is taken for an answer nobody knows",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": " && !is_log_echo(line))",
+  "new": ")",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: parse::"
+ },
+ {
+  "name": "the legend of an empty listing is taken for an answer nobody knows",
+  "file": "crates/nocturne-drivers/src/parse.rs",
+  "old": " && !is_legend(line) && !is_log_echo(line))",
+  "new": " && !is_log_echo(line))",
+  "test": "cargo test -p nocturne-drivers --lib -- radio:: parse::"
+ },
+ {
+  "name": "a capture nobody asks for passes",
+  "file": "crates/nocturne-drivers/tests/harness/captures.rs",
+  "old": "if !device.commands_run().iter().any(|run| run == command) {",
+  "new": "if false && !device.commands_run().iter().any(|run| run == command) {",
+  "test": "cargo test -p nocturne-drivers --test harness_rules"
+ }
+]
