@@ -869,8 +869,4 @@ async fn a_period_that_cannot_be_one_is_refused_in_words() {
         .await;
     assert_eq!(err.code, "invalid");
     assert!(list(&isp.ok("isp.invoices", json!({})).await).is_empty());
-    assert!(
-        today().year() >= 2025,
-        "the clock these tests run by is set"
-    );
 }

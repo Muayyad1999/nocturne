@@ -10,7 +10,7 @@
  * null. Backend source: `crates/nocturne-isp`. Specification:
  * `docs/dev/features/isp.md`.
  *
- * Six things about this surface decide how the screens have to be built.
+ * Seven things about this surface decide how the screens have to be built.
  * They are not stylistic.
  *
  * 1. **Money is {@link Money}: whole minor units with a currency.** `minor`
@@ -55,9 +55,16 @@
  *    shown by adding `utc_offset_minutes * 60000` and reading the UTC fields
  *    — with the setting for anything new, and with the invoice's **own**
  *    {@link Invoice.utc_offset_minutes} for the dates on an existing invoice.
- *    A month is named (`month: "2025-10"`) rather than computed, and whether
- *    an invoice is overdue is read from `status` and `days_overdue`, never
+ *    A month is named (`month: "2025-10"`) and a day is written
+ *    ({@link Day}, `"2025-12-25"`) rather than computed, and whether an
+ *    invoice is overdue is read from `status` and `days_overdue`, never
  *    worked out again from `due_at` and the browser's clock.
+ * 7. **A plan is counted in whole days.** Its first day counts and its last
+ *    day counts, whatever the hour; on the day of an amendment the new terms
+ *    count. A part of a month is the price times the days over the days of
+ *    that month, so a screen can write the sum out and the customer can do
+ *    it again. {@link Proration.whole_days} is false on a bill from before
+ *    this, which charged the milliseconds beside its days.
  */
 
 // ---------------------------------------------------------------- vocabulary
@@ -94,6 +101,25 @@ export type CurrencyCode =
 /** The state of a customer's *account*. None of these does anything to a device. */
 export type CustomerState = 'active' | 'suspended' | 'cancelled';
 
+/**
+ * A day of the business's calendar, written `YYYY-MM-DD`. The engine reads and
+ * writes days this way wherever a plan or a bill is meant to begin or end on
+ * one, so that no caller has to know where the business's midnight is.
+ */
+export type Day = string;
+
+/** Days from one to another, both of them counted. */
+export interface Stretch {
+  first_day: Day;
+  last_day: Day;
+  /**
+   * How many days there are of whatever the stretch is of. Fewer than from
+   * the one to the other where there is a gap in between: three months of
+   * which the middle one is billed already are two months of days.
+   */
+  days: number;
+}
+
 /** How a tariff's price is quoted. */
 export type Unit = 'per_mbit' | 'flat';
 
@@ -128,7 +154,12 @@ export type InvoiceStatus =
   | 'overdue'
   | 'void';
 
-export type LineKind = 'subscription' | 'adjustment';
+/**
+ * `rounding` is the difference that brings a bill's total to an amount there
+ * is money for ({@link IspSettings.bill_rounding}). It follows the other
+ * lines by itself; taking it off a draft leaves that draft unrounded.
+ */
+export type LineKind = 'subscription' | 'adjustment' | 'rounding';
 
 export type PaymentState = 'recorded' | 'void';
 
@@ -194,6 +225,16 @@ export interface IspSettings {
    * `invalid` with a message naming this setting.
    */
   utc_offset_minutes: number;
+  /**
+   * What a new bill's total is rounded to, per currency code, in minor units:
+   * `{IQD: 250}`, because there is no smaller note. A currency that is not in
+   * it, or is at `0`, is not rounded, which is how it starts. `settings.set`
+   * merges objects key by key, so a currency is switched off with `0` and not
+   * by leaving it out. An unknown code and anything but a whole number from 0
+   * to 10,000 are refused (`invalid`). It changes no bill that exists, drafts
+   * included.
+   */
+  bill_rounding: Record<string, number>;
 }
 
 // --------------------------------------------------------------------- money
@@ -319,6 +360,12 @@ export interface Customer {
   /** Every subscription and invoice of theirs is in this currency. */
   currency: CurrencyCode;
   state: CustomerState;
+  /**
+   * When the account came into that state. Null when nobody can say: it never
+   * changed since the account was added, or it did before this was written
+   * down.
+   */
+  state_since: number | null;
   service: Service;
   tags: string[];
   notes: string;
@@ -393,13 +440,28 @@ export interface CustomerStateParams {
   id: string;
   state: CustomerState;
   reason?: string;
+  /**
+   * Only with `cancelled`: the last day they had the service, today unless
+   * another is named, and not a day still to come. Their running plans end on
+   * it; one that has not begun by then is taken back.
+   */
+  last_day?: Day;
 }
 
 export interface StateChange {
   customer: Customer;
   was: CustomerState;
+  /**
+   * The plans that ended with a cancelled account, each with what of it is
+   * still to be billed. Empty for any other change.
+   */
+  ended: Closing[];
   /** Always false: this feature has no write path to the network. */
   device_changed: boolean;
+  /**
+   * What the change did not do, for this state: what the port may still be
+   * doing, and who changes that.
+   */
   note: string;
 }
 
@@ -416,7 +478,44 @@ export interface CustomerDetail {
   /** Newest first, as many as `invoices` asked for (default 20). */
   invoices: InvoiceView[];
   balance: Balance;
+  /** What there is to bill, plan by plan. */
+  billing: Standing;
   usage: UsedAgainstSold;
+}
+
+/** How far a customer's plans are billed, for whoever bills them. */
+export interface Standing {
+  /** What day it is in the business's calendar. */
+  today: Day;
+  /** The plans that had a day, oldest first. An amendment is the same plan. */
+  plans: PlanStanding[];
+  /**
+   * From the earliest day of any plan that is on no bill to the last there is
+   * to bill by now — yesterday for a plan by the month that goes on, the end
+   * of its quarter or year for one that is sold that way, the last day of one
+   * that ended. Null when everything is billed.
+   */
+  unbilled: Stretch | null;
+}
+
+export interface PlanStanding {
+  /** The terms it is on now, or was on last. */
+  subscription_id: string;
+  tariff_name: string;
+  period: Period;
+  first_day: Day;
+  /** Null while no end was named. */
+  last_day: Day | null;
+  /** The latest day of it that is on a bill. */
+  billed_to: Day | null;
+  /**
+   * The next period of its own that is on no bill: a month of the calendar,
+   * or a quarter or year counted from its first day. It may begin in the
+   * future. `whole` says that it is charged at the price and not by the days.
+   */
+  next: (Stretch & { whole: boolean }) | null;
+  /** What there is to bill of it by now. */
+  unbilled: Stretch | null;
 }
 
 /** `isp.customer.get` params. */
@@ -528,8 +627,20 @@ export interface Subscription {
   price: Money;
   period: Period;
   started_at: number;
+  /**
+   * Where it stops. It may be in the future: the plan is `active`, and is
+   * billed, until then. {@link SubscriptionRow.last_day} says which day it is.
+   */
   ended_at: number | null;
+  /** Why it ended, in the words of whoever ended it. */
+  end_reason: string;
   state: SubscriptionState;
+  /**
+   * The calendar its first and last day are days of: the business's offset
+   * from UTC, in minutes, when it was agreed. Null on a plan from before this
+   * was written down.
+   */
+  utc_offset_minutes: number | null;
   /** The subscription this one replaced, when terms were amended. */
   amends: string | null;
   note: string;
@@ -539,6 +650,13 @@ export interface Subscription {
 
 /** A row of `isp.subscriptions`. */
 export interface SubscriptionRow extends Subscription {
+  /** Its first day, in the calendar it was agreed in. */
+  first_day: Day;
+  /**
+   * The last day it is charged for. Null while no end was named — and for
+   * terms that never had a day, which read `ended` with no last day.
+   */
+  last_day: Day | null;
   /** The agreed figure as a monthly one, for comparing plans. Derived. */
   monthly_price: Money;
   /** False when that division rounded. */
@@ -555,7 +673,9 @@ export interface SubscriptionInput {
   price?: MoneyInput;
   unit?: Unit;
   period?: Period;
-  /** When it starts; now by default. */
+  /** Its first day, charged whole; today by default. */
+  first_day?: Day;
+  /** The same as a moment, for a caller that has one. One or the other. */
   started_at?: number;
   note?: string;
 }
@@ -565,18 +685,35 @@ export interface SavedSubscription {
   /** The subscription this one replaced, when terms were amended. */
   ended: Subscription | null;
   note: string;
+  /**
+   * Worth showing, not errors: the first day is also the last day of another
+   * plan and is charged on both, or days that are already on a bill were
+   * charged at the old terms.
+   */
+  warnings: string[];
 }
 
 /**
- * `isp.subscription.amend` params: change what a customer pays from a date.
- * The old subscription ends and a new one starts, so invoices already issued
- * on the old terms stay as they were. At least one of `mbit`/`price`.
+ * `isp.subscription.amend` params: change what a customer has and pays from a
+ * day. The old terms end the day before and new ones start, so invoices
+ * already issued on the old terms stay as they were.
+ *
+ * `tariff_id` moves them to another tariff: its name, megabits, price, unit
+ * and period become theirs, except for what is given here as well. Without
+ * it, at least one of `mbit` and `price`. Changing how a price is quoted
+ * (`unit`, `period`) needs the price said again, and terms equal to the ones
+ * they are on are refused (`invalid`).
  */
 export interface AmendParams {
   id: string;
+  tariff_id?: string;
   mbit?: number;
   price?: MoneyInput;
-  /** When the new terms start; now by default. */
+  unit?: Unit;
+  period?: Period;
+  /** The first day of the new terms; today by default. */
+  first_day?: Day;
+  /** The same as a moment, for a caller that has one. */
   from_at?: number;
   note?: string;
 }
@@ -584,8 +721,52 @@ export interface AmendParams {
 /** `isp.subscription.end` params. */
 export interface EndSubscriptionParams {
   id: string;
+  /**
+   * The last day it is charged for; today by default. It may be a day still
+   * to come, and the plan goes on until then.
+   */
+  last_day?: Day;
+  /**
+   * The same as a moment, for a caller that has one. The moment the plan
+   * began (`started_at`) takes back a plan that never ran.
+   */
   ended_at?: number;
+  /** Kept on the plan and in the audit entry's detail, never in its line. */
   reason?: string;
+  /** Take its end back: the plan goes on as if none had been recorded. */
+  undo?: boolean;
+}
+
+/** What is left to settle of a plan that has ended, or will on a day named. */
+export interface Closing {
+  /** The terms it was on last. */
+  subscription_id: string;
+  tariff_name: string;
+  /** Null, both of them, for a plan that never had a day. */
+  first_day: Day | null;
+  last_day: Day | null;
+  /** The days of it that are on no bill yet: what a final bill is for. */
+  unbilled: Stretch | null;
+  /** The bills that charge for days after its last one. */
+  beyond: Beyond[];
+}
+
+/**
+ * Days after a plan's last one that a bill charged for. Worked out, and not
+ * written anywhere: a refund is a credit note somebody decides on.
+ */
+export interface Beyond extends Stretch {
+  invoice: InvoiceRef;
+  /** What the bill charged for them. */
+  amount: Money;
+}
+
+/** Result of `isp.subscription.end`: the plan, flattened, and what is left. */
+export interface EndedSubscription extends Subscription {
+  closing: Closing;
+  /** Terms that were to follow these and now never will. */
+  taken_back: Subscription[];
+  warnings: string[];
 }
 
 // ----------------------------------------------------------------------- links
@@ -645,6 +826,14 @@ export interface Proration {
   /** False when minor units were rounded away. */
   exact: boolean;
   basis: string;
+  /**
+   * The line charges `covered_days` of `period_days` and nothing else, so the
+   * price times the one over the other is the amount. False on a line from
+   * before plans were counted in whole days: that one charges `covered_ms` of
+   * `period_ms`, and to show its days alone would be a sum that does not come
+   * out.
+   */
+  whole_days: boolean;
 }
 
 export interface InvoiceLine {
@@ -665,6 +854,21 @@ export interface InvoiceLine {
   amount: Money;
 }
 
+/**
+ * What stretch of time an invoice is for. Written down, because its length
+ * does not say: 1 to 28 December is as long as a February and is no month.
+ * `charge` is no stretch at all: one thing, dated the day it was written.
+ */
+export type Span = Period | 'days' | 'charge';
+
+/** Another invoice, as much of it as a link needs. */
+export interface InvoiceRef {
+  id: string;
+  /** Null while it is a draft. */
+  number: string | null;
+  state: InvoiceState;
+}
+
 export interface Invoice {
   id: string;
   /** Allocated when it is issued, never before, never reused. */
@@ -676,6 +880,15 @@ export interface Invoice {
   state: InvoiceState;
   period_start: number;
   period_end: number;
+  /** Null on an invoice from before this was written down. */
+  span: Span | null;
+  /**
+   * The one plan this invoice was made for, when it was: the days of the
+   * customer's other plans in the same period are still to be billed.
+   */
+  for_subscription: string | null;
+  /** What its total is rounded to, in minor units. Null when it is not. */
+  rounding: number | null;
   /**
    * The calendar this invoice was written in: the business's offset from UTC
    * when it was drafted. Its period, its lines' periods, its issue date and
@@ -726,6 +939,13 @@ export interface InvoiceView extends Invoice {
   payments: Payment[];
   /** Newest first. Void credit notes are here too, with `state: "void"`. */
   credits: CreditNote[];
+  /**
+   * The invoice it replaces and the one that replaced it, to link to by their
+   * numbers: the ids in `replaces` and `replaced_by` are nothing a person can
+   * read, and are never shown.
+   */
+  replaces_invoice: InvoiceRef | null;
+  replaced_by_invoice: InvoiceRef | null;
 }
 
 /** `isp.invoices` params. */
@@ -752,53 +972,138 @@ export interface InvoicesParams {
 }
 
 /**
- * How a billing period is named: a month of the business's calendar, or two
- * instants. Exactly one way — both, neither or half of the second is
- * `invalid`. Naming the month is the way that cannot go wrong: the engine
- * knows where the business's midnight is, and a browser does not.
+ * How a billing period is named, in exactly one of three ways — several of
+ * them, none or half of one is `invalid`. A month or two days are the ways
+ * that cannot go wrong: the engine knows where the business's midnight is, and
+ * a browser does not.
  */
 export type PeriodParams =
   | {
-      /** `"2025-10"`: from the first moment of the 1st to the first of the next month. */
+      /** `"2025-10"`: the days of October. */
       month: string;
+      first_day?: undefined;
+      last_day?: undefined;
       period_start?: undefined;
       period_end?: undefined;
     }
   | {
       month?: undefined;
-      /** Taken at their word: they have to be instants of the business's calendar. */
+      /** Both are part of the period. */
+      first_day: Day;
+      last_day: Day;
+      period_start?: undefined;
+      period_end?: undefined;
+    }
+  | {
+      month?: undefined;
+      first_day?: undefined;
+      last_day?: undefined;
+      /**
+       * Read as days: the day the first falls on, up to and not including the
+       * day the second falls on.
+       */
       period_start: number;
       period_end: number;
     };
 
-/** `isp.invoice.draft` params. */
-export type DraftParams = PeriodParams & {
+/** No period named at all: what a plan's own next one, or a single charge, is. */
+export interface NoPeriod {
+  month?: undefined;
+  first_day?: undefined;
+  last_day?: undefined;
+  period_start?: undefined;
+  period_end?: undefined;
+}
+
+/** One thing to charge for on a bill that is for no period. */
+export interface ChargeInput {
+  description: string;
+  /** More than nothing, and in the customer's own currency. */
+  amount: MoneyInput;
+}
+
+/**
+ * `isp.invoice.draft` params: one bill for one customer.
+ *
+ * With a period, whatever of their plans in it is on no bill yet. With a
+ * `subscription_id` as well, that plan alone; and with that and no period, the
+ * next period of its own (its quarter, its year). With no period and no plan,
+ * `charge` or `allow_empty` makes a bill that is for no stretch of time and
+ * stands in the way of none.
+ */
+export type DraftParams = (PeriodParams | NoPeriod) & {
   customer_id: string;
+  subscription_id?: string;
+  charge?: ChargeInput;
   /** Make a draft with no lines, to add them by hand. */
   allow_empty?: boolean;
+  /** Say what the draft would be and write nothing. */
+  dry_run?: boolean;
 };
+
+/**
+ * Why a plan that was in force in a period is not on the bill for it:
+ * its days are on a bill already, it is sold by the quarter or the year and
+ * this is no such period of it, or it is in another currency.
+ */
+export type SkipCode = 'billed' | 'own_period' | 'currency';
 
 /** A subscription this invoice deliberately does not charge for. */
 export interface Skipped {
   subscription_id: string;
   tariff_name: string;
-  /**
-   * Why. Most often: the window is not one whole period of that
-   * subscription's kind, and nothing here guesses what a part of one costs.
-   */
+  code: SkipCode;
+  /** The same in a sentence, to be shown. */
   reason: string;
+  /**
+   * The quarter or year of its own that is on no bill yet and would charge
+   * it, when that is what is missing.
+   */
+  own_period: Stretch | null;
+  /** The bill its days are on, when they are on one. */
+  on: InvoiceRef | null;
 }
 
 export interface DraftedInvoice {
+  /** In a dry run, what it would say: its `id` is empty. */
   invoice: Invoice;
   /** Not zeroes: nothing was billed for these, and each says why. */
   skipped: Skipped[];
   warnings: string[];
+  /**
+   * Days before this period that are on no bill either: what this bill would
+   * leave behind it.
+   */
+  earlier: Stretch | null;
+  dry_run: boolean;
 }
 
-/** `isp.invoice.issue` params. */
+/**
+ * The `details` of a refused `isp.invoice.draft`, so that a screen can lead on
+ * from the refusal instead of only repeating it.
+ */
+export interface DraftRefusal {
+  reason: 'billed' | 'nothing' | 'own_period' | 'currency';
+  /** The bill that stands in the way, when one does. */
+  invoice_id?: string;
+  number?: string | null;
+  skipped?: Skipped[];
+  /** Plans of theirs with days in the period that are on no bill. */
+  unbilled?: {
+    subscription_id: string;
+    tariff_name: string;
+    first_day: Day;
+    last_day: Day;
+  }[];
+}
+
+/**
+ * `isp.invoice.issue` params, for one invoice. With `dry_run` it answers what
+ * the invoice would be and writes nothing.
+ */
 export interface IssueParams {
   id: string;
+  dry_run?: boolean;
   /**
    * Default: issued + `payment_terms_days` whole days. Read as a **day** of
    * the invoice's own calendar: any instant of the day meant, which may be
@@ -811,6 +1116,62 @@ export interface IssueParams {
    * may not be in the future.
    */
   issued_at?: number;
+}
+
+/**
+ * `isp.invoice.issue` params, for several drafts in one go: a preview unless
+ * `dry_run` is explicitly `false`. An id that is no invoice stops it before
+ * anything is written; a draft that cannot be issued does not stop the others
+ * and is in {@link IssueResult.not_issued} with its reason.
+ */
+export interface IssueManyParams {
+  ids: string[];
+  dry_run?: boolean;
+  due_at?: number;
+  issued_at?: number;
+}
+
+export interface IssueRow {
+  invoice_id: string;
+  /** Null in a preview: a number is given when the invoice is issued. */
+  number: string | null;
+  customer_id: string;
+  customer_name: string;
+  period_start: number;
+  period_end: number;
+  /** The calendar those moments, and `due_at`, are days of. */
+  utc_offset_minutes: number;
+  total: Money;
+  issued_at: number | null;
+  due_at: number | null;
+}
+
+export interface IssueRefusal {
+  invoice_id: string;
+  /** Its number, when it is one that was issued already. */
+  number: string | null;
+  customer_id: string;
+  customer_name: string;
+  total: Money;
+  reason: string;
+}
+
+export interface IssueResult {
+  dry_run: boolean;
+  /**
+   * How many were looked at. Every one is in `invoices` or in `not_issued`.
+   */
+  considered: number;
+  /** Not looked at, because the engine began shutting down: drafts still. */
+  not_reached: number;
+  issued: number;
+  /** The invoices that were issued, or in a preview would be. */
+  invoices: IssueRow[];
+  not_issued: IssueRefusal[];
+  /** What the issued ones come to, per currency. Never one number. */
+  totals: Totals;
+  warnings: string[];
+  note: string;
 }
 
 /**
@@ -848,22 +1209,49 @@ export interface LineRemoveParams {
 
 /** `isp.invoice.run` params: bill a period. Previews unless `dry_run: false`. */
 export type RunParams = PeriodParams & {
-  /** Only these customers; every active one by default, however many. */
+  /**
+   * Only these customers. By default every active account, and whoever else
+   * had a plan in the period.
+   */
   customer_ids?: string[];
+  /**
+   * The suspended accounts somebody ticked to be billed. The others are left
+   * out, by name (`skipped`, code `suspended`).
+   */
+  suspended_ids?: string[];
   /** Nothing is written unless this is explicitly `false`. Default true. */
   dry_run?: boolean;
   /** Issue each draft as it is made instead of leaving it to be checked. */
   issue?: boolean;
 };
 
+/** One plan's days on an invoice of a run, and what they come to. */
+export interface RunCharge extends Stretch {
+  tariff_name: string;
+  /** How many days the price is for. Null when it was charged whole. */
+  period_days: number | null;
+  amount: Money;
+}
+
 export interface RunRow {
   customer_id: string;
+  customer_name: string;
+  /**
+   * Not always `active`: somebody who left in the period is billed to their
+   * last day, and a suspended account that was ticked is billed as it is.
+   */
+  state: CustomerState;
   /** Null in a dry run. */
   invoice_id: string | null;
   number: string | null;
   total: Money;
   lines: number;
+  charges: RunCharge[];
   skipped_subscriptions: Skipped[];
+  /** Days before this period that are on no bill either. */
+  earlier: Stretch | null;
+  /** What the draft says about itself. */
+  warnings: string[];
   /**
    * Why a draft the run was asked to issue is still a draft, when it is.
    * The invoice exists; it was not issued, and this is the reason.
@@ -871,10 +1259,37 @@ export interface RunRow {
   not_issued: string | null;
 }
 
+/**
+ * Why a run billed nobody for a customer: they are suspended and not ticked;
+ * their account is cancelled and a plan of theirs was never given a last day;
+ * the period is on a bill already; their plans are sold by the quarter or the
+ * year; a plan is in another currency; nothing was in force; or what `reason`
+ * says.
+ */
+export type RunSkipCode =
+  | 'suspended'
+  | 'open_plan'
+  | 'billed'
+  | 'own_period'
+  | 'currency'
+  | 'nothing'
+  | 'refused';
+
 export interface RunSkip {
   customer_id: string;
-  /** e.g. nothing to bill, or that period is already invoiced. */
+  customer_name: string;
+  state: CustomerState;
+  code: RunSkipCode;
+  /** The same in a sentence, to be shown. */
   reason: string;
+  /** When the account came into the state it is left out for. */
+  since: number | null;
+  /** What a suspended customer's invoice would be, were they ticked. */
+  would_be: Money | null;
+  /** The bill the period is on already. */
+  invoice_id: string | null;
+  /** Null while that bill is a draft. */
+  number: string | null;
   /**
    * The subscriptions that were in force and could not be charged, each with
    * its own reason. Empty when nothing of theirs was in force, or when they
@@ -886,12 +1301,16 @@ export interface RunSkip {
 export interface RunResult {
   period_start: number;
   period_end: number;
+  /** The same as days, both of them part of it. */
+  first_day: Day;
+  last_day: Day;
   /** The calendar the period was read in. */
   utc_offset_minutes: number;
   dry_run: boolean;
   /**
-   * How many customers the run looked at. Every one of them is in `invoices`
-   * or in `skipped`: the two always add up to this.
+   * How many customers the run looked at: every active account, and whoever
+   * else had a plan in the period. Every one of them is in `invoices` or in
+   * `skipped`: the two always add up to this.
    */
   considered: number;
   /**
@@ -904,7 +1323,7 @@ export interface RunResult {
   drafted: number;
   issued: number;
   invoices: RunRow[];
-  /** Customers deliberately not billed, each with a reason. */
+  /** Customers deliberately not billed, each by name and with a reason. */
   skipped: RunSkip[];
   /** What the run comes to, per currency. Never one number. */
   totals: Totals;
@@ -1489,7 +1908,7 @@ export interface IspCreditsChanged {
  * | `isp.subscriptions` | `{customer_id?, tariff_id?, state?}` | {@link SubscriptionRow}[] |
  * | `isp.subscription.create` | {@link SubscriptionInput} | {@link SavedSubscription} |
  * | `isp.subscription.amend` | {@link AmendParams} | {@link SavedSubscription} |
- * | `isp.subscription.end` | {@link EndSubscriptionParams} | {@link Subscription} |
+ * | `isp.subscription.end` | {@link EndSubscriptionParams} | {@link EndedSubscription} |
  * | `isp.links` | — | {@link Link}[] |
  * | `isp.link.save` | {@link LinkInput} | {@link SavedLink} |
  * | `isp.link.delete` | `{id: string}` | {@link Deleted} |
@@ -1500,6 +1919,7 @@ export interface IspCreditsChanged {
  * | `isp.invoice.line.add` | {@link LineInput} | {@link Invoice} |
  * | `isp.invoice.line.remove` | {@link LineRemoveParams} | {@link Invoice} |
  * | `isp.invoice.issue` | {@link IssueParams} | {@link Invoice} |
+ * | `isp.invoice.issue` | {@link IssueManyParams} | {@link IssueResult} |
  * | `isp.invoice.void` | {@link VoidParams} | {@link Invoice} |
  * | `isp.invoice.reissue` | {@link VoidParams} | {@link Reissued} |
  * | `isp.payments` | {@link PaymentsParams} | {@link Payment}[] |
@@ -1525,7 +1945,9 @@ export interface IspCreditsChanged {
  * Error codes worth handling by name: `invalid` (the request is wrong — a
  * float amount, an unknown currency, a missing rate), `conflict` (it clashes
  * with what exists — an issued invoice, a period already billed, a customer
- * with a ledger) and `not_found`. Every message is written to be shown.
+ * with a ledger) and `not_found`. Every message is written to be shown, and
+ * names a bill by its number; what a screen needs to link to it is in the
+ * error's `details` ({@link DraftRefusal}).
  */
 export type IspMethod =
   | 'isp.currencies'

@@ -149,7 +149,7 @@ async fn a_plan_ended_with_its_last_day_says_what_is_left_to_bill() {
         .expect("the end is audited");
     assert!(entry.message.contains("2025-12-20"), "{}", entry.message);
     assert!(!entry.message.contains("Duhok"), "{}", entry.message);
-    let detail = serde_json::to_string(&entry.detail).expect("the detail");
+    let detail = serde_json::to_string(&entry.body).expect("the detail");
     assert!(detail.contains("moved to Duhok"), "{detail}");
 }
 

@@ -391,7 +391,7 @@ async fn drafts_are_issued_together_after_a_preview_that_names_each() {
     };
     let (start, end) = (of("isp.invoice.issue.start"), of("isp.invoice.issue"));
     let said = |entry: &nocturne_app::store::LogEntry| {
-        serde_json::to_value(&entry.detail).expect("the detail")["run"].clone()
+        entry.body.as_ref().expect("the detail")["run"].clone()
     };
     assert!(said(start).is_string());
     assert_eq!(said(start), said(end));
