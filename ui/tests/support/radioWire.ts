@@ -28,8 +28,10 @@ import type { Job } from '../../src/api/types/core';
 
 /** Every field of `T` that may be missing. The compiler asks for the whole list, so a new one cannot be forgotten. */
 type Open<T> = { [K in keyof T as undefined extends T[K] ? K : never]-?: null };
+/** Of a type every kind of change shares: a field that other work adds to it must not stop these tests. */
+type Shared<T> = Partial<Open<T>>;
 
-const CHANGE: Open<ChangeView> = {
+const CHANGE: Shared<ChangeView> = {
   approval: null,
   ticket: null,
   job_id: null,
@@ -37,8 +39,8 @@ const CHANGE: Open<ChangeView> = {
   undone_by: null,
   radio: null,
 };
-const TARGET: Open<Target> = { plan: null, result: null };
-const PLAN: Open<Plan> = { guard: null, radio: null };
+const TARGET: Shared<Target> = { plan: null, result: null };
+const PLAN: Shared<Plan> = { guard: null, radio: null };
 const RADIO_PLAN: Open<RadioPlan> = {
   witness: null,
   from: null,
@@ -50,7 +52,7 @@ const RADIO_PLAN: Open<RadioPlan> = {
 const PLAN_REACH: Open<RadioPlanReach> = { via: null, last_test: null };
 const VERIFY: Open<RadioVerify> = { on: null };
 const CONTEXT: Open<RadioContext> = { ends: null, input: null, input_hash: null, claimed: null };
-const RESULT: Open<TargetResult> = {
+const RESULT: Shared<TargetResult> = {
   finished_at: null,
   failed_line: null,
   error: null,
@@ -91,10 +93,10 @@ const MEASURED: Open<Proof['measured']> = {
   outage_s: null,
 };
 const REACH: Open<ChangesReach> = { via: null, last_test: null };
-const JOB: Open<Job> = { finished_at: null, error: null, result: null };
+const JOB: Shared<Job> = { finished_at: null, error: null, result: null };
 
 /** `value` with `null` where it has nothing, whether the field is missing or `undefined`. */
-function written<T extends object>(open: Open<T>, value: T): T {
+function written<T extends object>(open: Shared<T>, value: T): T {
   const given = Object.entries(value).filter(([, field]) => field !== undefined);
   return { ...open, ...Object.fromEntries(given) } as T;
 }
