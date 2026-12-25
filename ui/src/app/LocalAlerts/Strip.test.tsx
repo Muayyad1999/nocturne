@@ -241,6 +241,32 @@ describe('the strip', () => {
     expect(button('Dismiss here', strip()!)).toBeTruthy();
   });
 
+  it('nor does one on buttons that something beside the line has just pushed aside', async () => {
+    const started = await startScreen();
+    const core = firing({ severity: 'critical', title: 'Core switch is not answering' });
+    await announce(core, 1_000);
+    // The line stays what it was, and a button comes after it.
+    await announce(firing({ severity: 'high' }));
+    expect(strip()?.textContent).toContain('1 more needs attention');
+    act(() => button('Silence here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({});
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    act(() => button('Silence here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({ [core.id]: 'silenced' });
+
+    // Twelve sounds in a minute are the most, and those two were one: the next is counted there instead.
+    for (let index = 0; index < 11; index += 1) await announce(firing({ severity: 'high' }), 3_000);
+    await announce(firing({ severity: 'high' }), 1_900);
+    expect(strip()?.textContent).not.toContain('made no sound');
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(strip()?.textContent).toContain('1 alert made no sound: too many at once');
+    act(() => button('Dismiss here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({ [core.id]: 'silenced' });
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    act(() => button('Dismiss here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({ [core.id]: 'dismissed' });
+  });
+
   it("critical lines are announced assertively with the strip's words and never the detail", async () => {
     await startScreen();
     const assertive = () => document.querySelector('[aria-live="assertive"]');
@@ -595,5 +621,8 @@ describe('the strip', () => {
     act(() => button('Show 30 more of 30', list()!).click());
     expect(rows()).toBe(230);
     expect(list()!.textContent).not.toContain('Show');
+    // Or all of them where alerts live, which closes the list.
+    act(() => [...list()!.querySelectorAll('a')].find((link) => link.textContent === 'Open Monitoring → Alerts')!.click());
+    expect([list(), address]).toEqual([null, '/monitoring/alerts']);
   });
 });

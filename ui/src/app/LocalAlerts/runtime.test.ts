@@ -230,6 +230,19 @@ describe('quiet hours, mute and silence here', () => {
     expect(JSON.parse(storage.getItem(SILENCED_KEY) ?? '{}')).toEqual({ [other.id]: 'silenced' });
   });
 
+  it('silence here cuts the siren and the line in the middle, unless another alert of the same burst still rings', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
+    const [one, two] = [firing(), firing()];
+    for (const alert of [one, two]) screen.announce(alert);
+    await pass(2_500);
+    expect(screen.sirens()).toBe(1);
+    screen.runtime.silence(one.id);
+    expect([cut(screen).length, screen.speech.cancelled]).toEqual([0, 0]);
+    screen.runtime.silence(two.id);
+    expect(cut(screen).length).toBeGreaterThan(0);
+    expect(screen.speech.cancelled).toBe(1);
+  });
+
   it('the end of an alert silenced here is shown, and not heard', async () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
     const alert = firing();

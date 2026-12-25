@@ -865,7 +865,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     },
     dismiss(alertId) {
       markSilenced(memory, alertId, 'dismissed', forgotten);
-      hush(alertId);
       evaluate();
     },
     dismissTest() {
@@ -873,12 +872,10 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       evaluate();
     },
     dispose() {
-      if (disposed) return;
       disposed = true;
       for (const stop of stops.splice(0)) stop();
       burst.dispose();
       clearInterval(ticker);
-      ticker = undefined;
       clearTimeout(retry);
       player.hush();
       apis.attention?.dispose();
