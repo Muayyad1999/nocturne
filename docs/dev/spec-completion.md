@@ -2950,6 +2950,23 @@ it refused with its words (`labs.node.config_set`). **Counters**
 written, moved, sized and coloured (`labs.update {notes}`); a note's text
 wraps inside its box (seen: it runs out of it, under the cables).
 
+**A host** — a PC, a server, a printer — takes its address from DHCP or has a
+fixed one, with a gateway, name servers, more addresses and services it
+answers on. `labs.node.update {host}` sets all of it and no screen sends it,
+while the reachability test says "Configure an address on a device, or add a
+host" (read, `Reachability.tsx`). The inspector of a host gets the form:
+*Address* — from the network, or fixed: address and mask, gateway, name
+servers, further addresses — and *Answers on*, the services the engine knows,
+to tick. A new node gets its name when it is placed (`labs.node.add {name}`),
+with the next free one filled in.
+
+**Three small lies of the editor** (seen): the clock shows the time of the
+last full read while the engine's runs on (`labs.tick` carries it); a stopped
+lab has green lights; the box for the cable's port lists VLAN interfaces and
+loopbacks. The clock follows the event, the lights go out, and the list holds
+what a cable can be put into. Before a reset or a power-off what was never
+saved is asked for (10b).
+
 **Files**: *Export…* (JSON or YAML; with secrets hidden unless asked, which is
 audited), *Import…* (paste or drop; what is wrong is named by node and link),
 *Duplicate…*. **Open to other programs…** in a device's menu: SSH or Telnet on
@@ -2966,6 +2983,8 @@ Tests: `an_event_lights_its_hop`, `the_list_goes_on_across_the_wrap`,
 `a_dropped_packet_says_where_and_why`, `a_fault_is_seen_and_repaired`,
 `refused_lines_are_shown_with_the_devices_words`,
 `an_exported_lab_comes_back_the_same`,
+`a_host_gets_a_fixed_address_from_its_form_and_answers_there`,
+`the_clock_of_a_running_lab_moves`,
 `a_console_opens_from_outside_until_it_is_closed`,
 `one_switch_hides_the_lab_everywhere`.
 
@@ -3020,11 +3039,28 @@ Tests: `every_problem_is_shown_at_once`,
   as one types (`compliance.test`), with the lines that decided marked. A
   shipped policy is opened to read, with *Make my own copy*.
 * **The score over time** (`compliance.runs`): a line above the findings, each
-  run a point, a run that covered fewer devices marked.
+  run a point, a run that covered fewer devices marked. The findings are
+  filtered by rule and by device and sort by their columns, so that "telnet is
+  off on these 20, 17 could not be judged" is one filter and one *Download*.
 * **Two devices side by side** (`config.compare`): *Compare with another
   device…* in History and in a device's menu: "Why does SW2 behave differently
   from SW1?" Names and addresses that must differ can be folded away: *Hide
   what is only the other's name or address*.
+* **A hit leads to its line.** Config → Search finds lines, and opening a hit
+  opens the newest text at its beginning (read, `NetworkSearch.tsx`). It opens
+  at the line, marked, with *next* and *previous*, by key too. The hits have
+  tick boxes: *New change…* and *Run commands…* for these devices,
+  *Download* with what could not be searched.
+* **A version opens on what it changed**, against the one before it, with
+  *Whole text* beside it. Its numbers are lines added and lines removed; today
+  they are the difference of the two lengths, so an edit in place reads "+0"
+  (seen).
+* **What should be there, for all devices.** *Intended* opens on one device
+  and says of no other whether it has an intended configuration (read,
+  `Intended.tsx`). Its first view is a list, judged by `config.drift {}`
+  without a device (new) → `{rows: [{device_id, state: "same" | "differs" |
+  "not_judged", added, removed, reason?}], without: n}`: worst first, each with
+  *Draft a change* and *Open*, and under it "11 devices have none".
 * **Taking configurations along**: *Download…* on a selection: one text, or a
   `.tar` with one file a device, made in the browser from `config.get`, hidden
   values unless asked for, which is audited per device. This works from a
@@ -3040,6 +3076,10 @@ Tests: `a_rule_is_tried_before_it_is_saved`,
 `a_pattern_that_does_not_compile_is_named_at_its_field`,
 `a_shipped_policy_is_copied_not_changed`,
 `a_run_over_fewer_devices_is_marked`,
+`one_rule_over_all_devices_is_one_filter`, `a_search_hit_opens_at_its_line`,
+`a_version_opens_on_what_changed`,
+`an_edit_in_place_counts_as_added_and_removed`,
+`every_device_with_an_intent_is_judged_or_named`,
 `two_devices_are_compared_without_their_own_names`,
 `a_tar_opens_in_any_program` (read back with a tar the tests have),
 `one_switch_makes_the_nightly_backup`.
@@ -3061,6 +3101,7 @@ every login.
 | `app.backup.read` | `{name, offset}` → `{data, next_offset?, bytes}` in pieces of 1 MiB, for a browser |
 | `app.backup.check` | `{name, passphrase?}` → `{job_id}`; reads all of it and says what is inside |
 | `app.backup.delete` | `{name}` |
+| `app.backup.add` | `{name, offset, data, last}` → `{bytes, backup?}`: a copy brought from another computer, in pieces of 1 MiB. The header is judged with the first piece, so a file that is no copy is refused at once and not after a gigabyte; one that stops halfway is removed. On the desktop `{path}` from the file dialog instead, for a local caller only |
 | `app.restore.prepare` | `{name, passphrase}` → `{job_id}`; ready, and nothing changed yet |
 | `app.restore.cancel` | `{}` |
 
@@ -3076,6 +3117,16 @@ every login.
   Without `history` the samples are left out of the copy: a tenth of the size.
   Never in it: the server's token, its certificate and the log of the
   application.
+* **Made while everything runs.** The store has one connection behind a lock
+  (`store.rs`), and `VACUUM INTO` on it would stop every poll and every screen
+  for as long as it takes. The copy has a second connection of its own, which
+  only reads: WAL lets it stand beside the writer. Without `history` the whole
+  copy is made first, the samples are deleted in the copy, and it is made
+  small. How much room that needs is looked at before: "a copy needs about 1.2
+  GB on this disk, and 600 MB are free".
+* **With a locked vault** a copy can be made with a typed passphrase, and the
+  nightly one, whose passphrase is in the vault, cannot: it waits for the
+  unlocking and raises its alert after a day.
 * **The passphrase** is at least 12 characters. "Nobody can open this file
   without it, us included." It is required: a backup is every login of the
   network in one file.
@@ -3088,27 +3139,44 @@ every login.
 * **Restoring** never happens under a running application. `prepare` checks
   the whole file, unpacks it beside the data and writes a mark; at the next
   start the data that is there moves to `before-restore-<date>` and the
-  restored one takes its place, before anything opens. A backup of a later
-  schema is refused with the version it needs. `nocturne-server restore
-  <file>` and `nocturne restore <file>` do the same from a terminal, where
-  nothing of the application starts at all.
+  restored one takes its place, before anything opens: in `AppBuilder::new`,
+  between the lock on the folder and `Store::open` (`app.rs`). What moves is a
+  list, not the folder: `nocturne.db` with its `-wal` and `-shm`, `vault.key`,
+  the pictures, the terminal logs when they are in the copy. What is not on it
+  stays where it is: the token, the certificate, the copies themselves. A
+  backup of a later schema is refused with the version it needs.
+  `nocturne-server restore <file>` and `nocturne restore <file>` do the same
+  from a terminal, where nothing of the application starts at all.
 
 Settings → **Your data** (new, before About): where it is and how large, by
 kind; *Make a copy now…*; the copies there are, with *Download*, *Check* and
-*Delete*; the nightly copy; *Restore from a copy…*, which says in words what
-is replaced and that Nocturne restarts; what happens when the passphrase or
-the master password is forgotten: nothing can be done, say so here and not
-later.
+*Delete*; the nightly copy; *Restore from a copy…*, which asks where it is —
+one of these, or **a file on this computer** — and says in words what is
+replaced and that Nocturne restarts; what happens when the passphrase or the
+master password is forgotten: nothing can be done, say so here and not later.
 
-And so that a download arrives at all on the desktop: the shell builds its
-window without a download handler, and by reading, macOS then saves nothing
-for any *Download* or *Export* button.
-`apps/desktop/src-tauri/src/download.rs`: `on_download` lets it through to the
-Downloads folder and tells the page the path: "Saved to Downloads/… " [Show
-it].
+**A new computer** is when most people restore anything. The first screen of
+an empty installation has two doors (`FirstRun.tsx`: the demo network, add a
+device) and gets a third: *Bring over a Nocturne you already had*: the file,
+its passphrase, what is in it ("41 devices, 9,300 versions, from 24 December"),
+[Bring it over].
+
+And so that a person knows where a download went on the desktop: the shell
+builds its window without a download handler, and nothing in Nocturne says
+that a *Download* or an *Export* button did anything (read; what WebView2
+shows by itself is to be looked at on Windows first).
+`apps/desktop/src-tauri/src/download.rs`: `on_download` saves to the Downloads
+folder under the name the page gave and tells the page the path: "Saved to
+Downloads\\backup-2026-12-25.nocturne-backup" [Show it]. (By reading, macOS
+saves nothing at all without such a handler: for later, with that system.)
 
 Tests: `a_backup_restored_elsewhere_has_every_login`,
 `a_backup_made_while_polling_is_sound`,
+`polls_and_a_change_go_on_while_a_backup_is_made`,
+`a_new_installation_takes_in_a_copy_from_another`,
+`a_file_that_is_no_copy_is_refused_with_its_first_piece`,
+`too_little_room_is_said_before_the_copy_begins`,
+`the_token_stays_where_it_is_when_a_copy_is_restored`,
 `a_wrong_passphrase_opens_nothing_and_says_so`,
 `a_file_cut_short_is_found_out`,
 `restoring_moves_the_old_data_aside`,
@@ -3117,7 +3185,7 @@ Tests: `a_backup_restored_elsewhere_has_every_login`,
 `a_night_that_failed_raises_an_alert`,
 `a_caller_from_the_network_cannot_choose_the_folder`.
 
-### 11.12 Files on devices
+### 11.12 The terminal, and files on devices
 
 The file panel of the terminal lists a device's files, opens folders and moves
 files to and from *the machine Nocturne runs on*. From a browser that is no
@@ -3134,21 +3202,45 @@ engine and are not in the panel (read).
 * The panel: *Upload*, *Download*, *New folder*, *Rename* (`F2`), *Delete…*
   (names what goes; a folder only when empty), *Open as text* (up to 1 MiB:
   read, and *Edit* and *Save*, which first checks that nobody changed the file
-  since). The size and SHA-256 of an uploaded file beside it, to compare with
-  the maker's.
+  since). The size and SHA-256 of an uploaded file beside it, worked out by
+  the engine from what it wrote, to compare with the maker's.
 * **Send break** in the terminal's menu for serial sessions
   (`terminal.send_break`), which password recovery needs.
 
+**Many sessions at once** (read, `pages/terminal`):
+
+* A tab's menu: *A second session to it*, *Rename…*, *Close*, *Close the
+  others*, *Close all*. Closing twenty sessions asks twenty times today; it is
+  one question with their number, and the names of those in which something is
+  running.
+* Keys: `Ctrl+Shift+←/→` the tab before and after, `Alt+←/→/↑/↓` the pane
+  beside, `Ctrl` with `+`, `-` and `0` the size of the letters, remembered in
+  this browser (it is 13 today, for everybody). All of them are in the list
+  under `?`; whatever is not a key of Nocturne goes to the device.
+* A tab keeps the end of a name that does not fit ("…BldB-SW07"), because the
+  beginning is what twenty tabs have in common.
+* **Serial**: the speed is asked for, 9,600 filled in, with 19,200, 38,400,
+  57,600 and 115,200 to choose from, and remembered for the port. Today
+  *Quick connect* sends none, so a device that speaks 115,200 shows signs
+  nobody can read. Data bits, parity, stop bits and flow control are under
+  *More*.
+* The *Paste* button gives the keyboard back to the terminal: today it keeps
+  it, and the next command and `Enter` paste the whole configuration a second
+  time (seen).
+
 Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 `an_upload_that_stops_leaves_nothing_behind`,
-`a_text_file_changed_meanwhile_is_not_overwritten`.
+`a_text_file_changed_meanwhile_is_not_overwritten`,
+`twenty_sessions_are_closed_with_one_question`,
+`a_console_at_115200_can_be_read`,
+`enter_after_a_paste_goes_to_the_device`.
 
 ### 11.13 Small things, each with its place
 
 | | Where | What, and why | Built in |
 |---|---|---|---|
 | 1 | Alerts | Operations' empty page says "Open one … from an alert, on the Monitoring screen"; an alert has no such button (seen). *Open an incident…* and *Add to an incident…* in its drawer (`incidents.create`, `.link`) | `parents` |
-| 2 | Alerts | An alert raised by an insight, a detection or a log rule says who raised it and leads nowhere (seen). `alerts.raise` and `Alert` gain `about: {kind, id}` — `finding`, `detection`, `log_rule`, and from here on `change` and `backup` —; the drawer shows *Open the finding* and so on | `parents`; each raiser passes it |
+| 2 | Alerts | An alert raised by an insight, a detection or a log rule says who raised it and leads nowhere (seen). `alerts.raise` and `Alert` gain `about: {kind, id}` — `finding`, `detection`, `log_rule`, and from here on `change` and `backup` —; the drawer shows *Open the finding* and so on. `?alert=<id>` in every place that names one: a finding, an incident (which prints its id today) | `parents`; each raiser passes it |
 | 3 | IPAM | A /30 between two routers and a loopback /32 are "100 %" in red (seen). A block of four addresses or fewer is meant to be full: neutral | `words` |
 | 4 | IPAM | `next_address` writes a time as thirteen digits, a disagreement about a device carries ids, two syncs at once make one block twice (read, `addresses.rs`, `sync.rs`): the time in words, names beside ids, one sync at a time | `words` |
 | 5 | Overview | "Needs attention" lists the five *newest* alerts and calls the rest "11 further"; it lists the worst, then the newest | `follow-ups-2` |
@@ -3156,26 +3248,65 @@ Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 | 7 | Automation | A run over fifty devices shows nothing until the last one is done. `runner.device {run_id, result}` as each finishes, and `runner.get` holds what there is | `follow-ups-2` |
 | 8 | Logs | An hour without lines and an hour in which the receiver was off look the same. The engine keeps when each receiver listened; `logs.histogram` says so for each bucket | `follow-ups-1` |
 | 9 | Logs | *Around this line* (`logs.around`), *Who says most* (`logs.top`), *Bursts* (`logs.bursts`): three methods no screen calls | `follow-ups-1` |
-| 10 | Incidents | *Give it to…* (`incidents.assign`): the list has the column "Who" and no way to fill it | `words` |
+| 10 | Incidents | *I'll take it*, in the list and on the page. The page can give an incident to somebody (`incidents.update {assignee}`); the list has the column "Who" and no way to fill it | `words` |
 | 11 | Header | The search box never gets narrower: its rule names a container nothing declares (`Header.module.css`) | `finding` |
 | 12 | Everywhere | *Ask the assistant* beside a device, an alert, a finding, a failed change and a piece of a configuration, specified and only in the terminal: `app/askAssistant.ts`, moved from there | `finding` |
 | 13 | Maps, Lab | `design/Viewport` fits before there is anything to fit; both pages repair it by hand: `fitKey` | `maps` |
-| 14 | Discovery | Another *Look for new devices every night* is one tick away from a scan (`schedules.save`, `discovery.scan`) | `last`, with that screen's builder |
-| 15 | Accessibility | A test that goes over every screen with axe-core's rules in both themes, and one with the keyboard only | `last` |
+| 14 | Links | *Open the change* beside what led to one: a finding (`FindingDrawer`, `FindingCard`) and a run (`Tasks`) end in the words "a change was drafted", as Templates already does it; and the titles of things where an id stands | `follow-ups-2`, `routines` |
+| 15 | Insights | *Save it…* beside a finding about unsaved lines (part 9) | `follow-ups-2` |
+| 16 | Changes | *Cancel* and *Delete* for several at once, in the list | `changes` |
+| 17 | Jobs | A job that did 34 of 40 says so everywhere: "34 of 40, 6 failed", with the six by name, in its toast, the drawer (11.2) and the list. Today it reads "succeeded" with a green tick (seen: a backup in which nothing was backed up) | `shell` |
+| 18 | Discovery | Another *Look for new devices every night* is one tick away from a scan (`schedules.save`, `discovery.scan`) | `last`, with that screen's builder |
+| 19 | Accessibility | A test that goes over every screen with axe-core's rules in both themes, and one with the keyboard only | `last` |
 
 **The 81 methods no screen calls.** Discovery's ten have a screen on its way.
-Fifty-nine get one here: `checks.*` (1); `monitor.qos` (10e); `vault.unlock`,
+Fifty-eight get one here: `checks.*` (1); `monitor.qos` (10e); `vault.unlock`,
 `hostkeys.trust`, `jobs.clear` (11.1, 11.2); `search.query` (11.4);
 `settings.all`, `keys.generate`, `logs.clear` (11.5); `changes.update` (9);
 `topology.changes` (3); nineteen of `labs.*` (11.8); `design.*` (11.9);
 `config.compare`, `.delete`, `compliance.policies.*` (11.10); `sftp.*` and
-`terminal.send_break` (11.12); `incidents.assign`, `logs.around`, `.bursts`,
-`.top` (11.13). The rest needs none: `alerts.clear`,
-`changes.assistant_apply`, `labs.links`, `monitor.ifindex`, `config.latest`
-and `devices.exec` are called by other features, the assistant or scripts, and
-`alerts.get`, `ipam.address.get`, `playbooks.get`, `tasks.get`,
-`templates.get` and `triggers.get` answer for one row of a list that a screen
-already has.
+`terminal.send_break` (11.12); `logs.around`, `.bursts`, `.top` (above). The
+rest needs none: `alerts.clear`, `changes.assistant_apply`, `labs.links`,
+`monitor.ifindex`, `config.latest` and `devices.exec` are called by other
+features, the assistant or scripts; `incidents.assign` does what
+`incidents.update` does for the page; and `alerts.get`, `ipam.address.get`,
+`playbooks.get`, `tasks.get`, `templates.get` and `triggers.get` answer for
+one row of a list that a screen already has.
+
+**What no screen sends.** The same comparison the other way round, by a script
+over the calls of the screens and the parameters the engine reads: a method
+can have a screen and still keep something from the person. The SNMP login of
+a device (11.3) was the worst of them. The others that matter:
+
+| Method | Never sent | What it would be for | Built in |
+|---|---|---|---|
+| `reports.generate`, `.save` | `filter`, `utc_offset_minutes` | a report about one building, one role, some devices; its times on the reader's clock | `routines` |
+| `handover.export`, `incidents.export` | `utc_offset_minutes` | the engine's comment says that the page sends the browser's; it does not, and a document from a server in another zone carries that zone's times | `words` |
+| `changes.rollback` | `device_ids` | one of ten devices taken back (part 9) | `changes` |
+| `changes.list` | `cursor`, `device_id`, `origin` | older ones; one device's; what the assistant drafted | `changes` |
+| `runner.runs` | `kind`, `task_id` | the history of one task, found today among the newest runs only | `routines` |
+| `runner.compare` | `ignore` | lines that always differ, such as an uptime | `follow-ups-2` |
+| `ansible.run` | `extra_args` | tags, a start at a task | `routines` |
+| a playbook | `vars` | its variables, asked for before it starts | `routines` |
+| `labs.node.update`, `.add`, `labs.connectivity` | `host`; `name`; `nodes` | 11.8; the test between some nodes of a large lab | `lab` |
+| `ipam.next_address` | `skip_first` | "not among the first ten" | `leases` |
+| `ai.providers.save` | `max_output_tokens` | a model that breaks off in the middle of an answer | `settings` |
+| `probe.history.delete`, `terminal.snippets.delete` | `ids` | several at once | `snmp-tool`, `transfers` |
+| `isp.invoice.run`, `.draft` | `customer_ids`; `allow_empty` | the bill of one customer | the ISP edition's own plan |
+| lists of eight screens | `cursor`, `before_id` | 11.7, *A list that was cut* | each screen's |
+
+The rest is for the assistant, for scripts and for features calling each other
+(`created_by`, `origin`, `author`, `task_id`, `dedup_key`, `dry_run` and their
+like). A script beside the one of 10d compares the parameters in `api/types`
+with what the calls send; what needs no screen stands in its list with the
+reason, and a new one that is in neither fails the test. Where a call hands on
+an object the script cannot look into, it says so and counts it as not judged.
+
+Tests: `a_job_that_did_half_says_so`,
+`an_incident_is_taken_from_the_list`,
+`a_report_for_one_building_names_only_its_devices`,
+`a_document_carries_the_readers_times` (server and browser two hours apart),
+`every_parameter_is_sent_or_has_a_reason`.
 
 ### 11.14 The rest of a year's work
 
