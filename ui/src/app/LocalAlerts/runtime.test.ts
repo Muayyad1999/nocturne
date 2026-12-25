@@ -417,15 +417,15 @@ describe('what goes wrong around it', () => {
     });
   }
 
-  it('in such a tab, a repeat found late joins a notice that has just arrived: one sound for both', async () => {
+  it('in such a tab, a repeat that falls due while a notice gathers its burst joins it: one sound for both', async () => {
     const screen = await started(screenHarness({ desktop: true }));
     timersOnceAMinute();
-    await pass(30_000);
+    await pass(59_800);
     screen.announce(firing());
-    await pass(89_500);
+    await pass(59_700);
     expect(screen.sirens()).toBe(1);
     screen.announce(firing());
-    // Half a second on, the minute's one tick finds the first alert's slot 1; the notice's burst is due a moment after it.
+    // The first one's slot 1 begins 0.3 s after that notice, and the minute's one tick comes 0.2 s later still.
     await pass(4_000);
     expect(screen.sirens()).toBe(2);
     expect(screen.lines().map((line) => line.status)).toEqual(['Rang here 1 of 10 times · just now', 'Rang here 2 of 10 times · just now']);
