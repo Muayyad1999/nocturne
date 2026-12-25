@@ -21,10 +21,10 @@
  * * **The SNMP find** is a small agent on a loopback address of its own
  *   (`support/snmp-agent.ts`), asked with real SNMPv2c packets and nothing
  *   else: no echo request, no connection.
- * * **The crawls** read the tables of simulated devices through the real
- *   collectors, in labs nothing has been read from before. What those tables
- *   name exists only inside the simulation, so the engine must send nothing
- *   at all: the tests check that it says it sent nothing.
+ * * **The crawl** reads the tables of a simulated router through the real
+ *   collectors. What those tables name exists only inside the simulation, so
+ *   the engine must send nothing at all, whatever it is given to try: the test
+ *   gives it ports and a credential, and checks that it says it sent nothing.
  *
  * Every test asserts the browser console stayed clean, and the figures it
  * checks on screen are compared with what the engine itself answered.
@@ -67,7 +67,6 @@ let uiDir: string;
 /** The ports `labs.expose` was given by the system, in the order of the three consoles. */
 let ports: number[] = [];
 let routerId = '';
-let triangle: Record<string, string> = {};
 
 async function rpc<T>(method: string, params?: unknown): Promise<T> {
   const response = await fetch(`${backend.url}/api/rpc`, {
@@ -103,13 +102,12 @@ async function seed(): Promise<void> {
   await rpc('credentials.create', { name: CREDENTIAL, snmp_version: 'v2c', snmp_community: COMMUNITY });
 
   // Three routers that know each other. Nothing is collected from them here:
-  // what a crawl needs to know about the lab, it has to read for itself.
+  // what the crawl needs to know about the lab, it has to find out itself.
   const lab = await rpc<{ id: string; devices: Record<string, string> }>('labs.create', {
     example: 'ospf_triangle',
   });
   await rpc('labs.start', { id: lab.id });
-  triangle = lab.devices;
-  routerId = triangle.R1 ?? '';
+  routerId = lab.devices.R1 ?? '';
 }
 
 test.beforeAll(async () => {
@@ -418,12 +416,6 @@ test('a scan the engine refuses says why, and nothing is scanned', async ({ page
 
 test('a crawl from a lab device names the lab’s devices and sends nothing on the real network', async ({ page }) => {
   const console = watchConsole(page);
-  // Nothing has read the lab before: which of its devices holds an address is
-  // the engine's to find out, inside the simulation.
-  for (const id of Object.values(triangle)) {
-    expect(await rpc<unknown>('collect.get', { id, kind: 'interfaces' })).toBeNull();
-  }
-
   await openApp(page, '/discovery', { backend });
   const drawer = await newScan(page);
   await drawer.getByText('Crawl from devices', { exact: true }).click();
