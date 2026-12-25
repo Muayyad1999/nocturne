@@ -119,7 +119,10 @@ this work.
   where the method pages (`cursor`, `before_id`), "The first 500 are shown.
   Narrow the filters" where it does not. A number in a heading, a chip or a
   badge comes from the engine; one that was counted in the browser says of
-  what ("4 of the 200 shown"). **Today** (read) Compliance asks for 500 rows,
+  what ("4 of the 200 shown"). A click on the head of a column asks the engine
+  where its method can sort; where it cannot, the line under the list says
+  what was sorted: "sorted among the 200 shown". **Today** (read) Compliance
+  asks for 500 rows,
   Changes for 200 and its badge for the same 200, a change's history for the
   newest 300 entries of the whole audit trail, of which it keeps its own, and
   none of them says so.
@@ -1478,7 +1481,10 @@ Microsoft's page),
 `a_restart_does_not_repeat_early`,
 `who_would_be_told_agrees_with_who_is_told` (the same function answers both).
 
-Built in: `notices`; the new fields `base`.
+Built in: `notices`; the new fields `base`; the settings `flap_*` and
+`messages_not_wanted`, the titles of an alert (`titles.rs`) and saving
+`what_to_do` with a rule `parents`, which has those files open one wave
+before.
 
 ---
 
@@ -2319,7 +2325,8 @@ The engine reads, records and judges QoS, and no screen shows it;
 `spec-qos.md`, "The interface", says what should be there and stands as
 written. Precisely:
 
-* **An interface's drawer** (Monitoring) gains *Quality of service*:
+* **The drawer of a port** (the one there is, 11.3) gains *Quality of
+  service*:
   `monitor.qos {device_id, interface}`, a table with direction, policy, class
   (indented under its parent), configured rate, traffic now, drops a second,
   drops in per cent, queue; under it a chart of `qos.queue_drop_ps` — or
@@ -2748,6 +2755,14 @@ programs for Windows: nothing does today, and a keyboard user is caught in it.
 names it, and the tab's menu has *Send F6* for the program on the device that
 wants it.
 
+**Where it belongs.** Site, role and tags are typed into empty boxes, in the
+form of a device, in the bulk edit and in the filters, so one building ends as
+"North", "north" and "Nord". All three offer the values in use as one types,
+with how many devices each has, as `app/ScopeForm` does (11.14); a value nobody
+has used says "new: `Nord`" before it is saved, and one that differs from an
+existing one only in capitals or spaces asks "Do you mean `North` (14
+devices)?".
+
 **Importing** (Devices, and IPAM): a table copied from a spreadsheet arrives
 with tabs, and in many countries a CSV with semicolons; both importers read
 commas only (`inventory.rs`, `portability.rs`) and see one column. They take
@@ -2775,6 +2790,8 @@ Tests: `a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
 `a_devices_page_opens_its_terminal`,
 `a_link_to_a_device_in_the_terminal_reuses_its_session`,
 `f6_leaves_the_terminal_and_comes_back`,
+`the_values_in_use_are_offered_as_one_types`,
+`a_site_that_differs_in_capitals_only_is_asked_about`,
 `cells_copied_from_a_spreadsheet_are_imported`,
 `a_semicolon_file_is_read`, `a_community_in_a_table_is_not_taken`. End to end:
 from an alert to the device, its terminal, its last change and its log lines,
@@ -2786,8 +2803,9 @@ and on today's page the uptime, the notes and the search box of its tables
 (`dev-page`).
 
 Built in: the names, the menu and the doors for tabs and the port's drawer
-`pieces`; the one page with its tabs, the list, the terminal's address and
-`F6` `devices`; that Monitoring's old address leads to the page `services`;
+`pieces`; the one page with its tabs, the list, where a device belongs, the
+terminal's address and `F6` `devices`; that Monitoring's old address leads to
+the page `services`;
 the one drawer of a port `qos`; the strip `parents`; IPAM's importer `leases`.
 
 ### 11.4 Finding anything
@@ -3236,7 +3254,9 @@ Being built: `lab-design`.
   browser too; `config.export` writes into a folder of the machine Nocturne
   runs on and stays for scripts there.
 * **Old versions** can be deleted (`config.delete`), never pinned ones, with
-  what goes named first.
+  what goes named first. *Pin…* asks for one line, why ("before the core
+  swap"); today every pinned version carries the same sentence (read,
+  `History.tsx`), and a list of five says nothing about any of them.
 * **Back up every night**: one switch in Backups, "02:30 each night, 24
   devices" [Change…], which makes the schedule (`schedules.save`,
   `config.backup`) and says how the last night went.
@@ -3250,6 +3270,7 @@ Tests: `a_rule_is_tried_before_it_is_saved`,
 `an_edit_in_place_counts_as_added_and_removed`,
 `every_device_with_an_intent_is_judged_or_named`,
 `two_devices_are_compared_without_their_own_names`,
+`a_pinned_version_says_why`,
 `a_tar_opens_in_any_program` (read back with a tar the tests have),
 `one_switch_makes_the_nightly_backup`.
 
@@ -4308,7 +4329,7 @@ delivery of part 13, or a piece that is being built already (its first table).
 | `changes.copy` | `propose`, `thing` | `changes` | as a change that is made | never |
 | `labs.node.save` | `lab`, `whole` | `lab-files` | yes | never |
 | `profiles.try` | `manage`, `whole` | `settings` | when it asks a device | never |
-| `compliance.policies.scope` | `read`, `narrow` | `cfg-rules` | reads | never |
+| `compliance.policies.scope` | `read`, `narrow` | `twins` | reads | never |
 | `app.backup.list` | `manage`, `whole` | `backup` | reads | never |
 | `app.backup.create`, `.add`, `.read`, `.check`, `.delete`, `app.restore.prepare`, `.cancel` | `manage`, `whole`, *proof* | `backup` | yes | never |
 | `app.log` | `manage`, `whole` | `backup` | reads | never |
