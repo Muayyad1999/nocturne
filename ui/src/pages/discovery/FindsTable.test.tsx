@@ -121,17 +121,6 @@ describe('which device a crawl met', () => {
     show('crawl', [CRAWL_LAB_ONLY]);
     expect(cell(lines()[0], 'Device').textContent).toBe('— (Campus/DS2 has no name for it)');
   });
-
-  it('is not the network a route leads to', () => {
-    // A next hop: the engine puts the route's prefix where a neighbour's name would be.
-    const told = CRAWL_SILENT.told_by;
-    const hop: Found = {
-      ...CRAWL_SILENT,
-      told_by: told && { ...told, protocol: 'route', reported_name: '10.20.0.0/16' },
-    };
-    show('crawl', [hop]);
-    expect(cell(lines()[0], 'Device').textContent).toBe('— (SW1 has no name for it)');
-  });
 });
 
 describe('what a row offers', () => {

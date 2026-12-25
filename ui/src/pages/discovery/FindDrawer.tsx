@@ -101,6 +101,37 @@ export function FindDrawer({ found, onClose, onAdd, onIgnore }: FindDrawerProps)
   const snmp = found.snmp;
   const suggested = found.suggested;
 
+  const told = found.told_by;
+  const toldUs: KeyValueItem[] = [];
+  if (told) {
+    toldUs.push(
+      {
+        label: 'Device',
+        value: (
+          <Link className={styles.link} to={`/devices/${told.device_id}`}>
+            {told.device_name}
+          </Link>
+        ),
+      },
+      { label: 'From its table', value: told.protocol },
+    );
+    if (told.prefix) toldUs.push({ label: 'Next hop to', value: told.prefix, mono: true });
+    toldUs.push({ label: 'On its interface', value: text(told.local_interface, 'not named'), mono: true });
+    // An ARP cache and a routing table have no such columns: "not named" would
+    // read as something the neighbour was asked and did not say.
+    if (told.protocol !== 'arp' && told.protocol !== 'route') {
+      toldUs.push(
+        { label: 'Its interface', value: text(told.remote_interface, 'not named'), mono: true },
+        { label: 'Reported as', value: text(told.reported_name, 'not named') },
+        { label: 'Capabilities', value: text(told.capabilities, 'none reported') },
+      );
+    }
+    toldUs.push({
+      label: 'Path from the seed',
+      value: found.path.length > 0 ? found.path.join(' → ') : text(null),
+    });
+  }
+
   return (
     <Drawer
       open
@@ -240,29 +271,12 @@ export function FindDrawer({ found, onClose, onAdd, onIgnore }: FindDrawerProps)
           )}
         </section>
 
-        {found.told_by && (
+        {toldUs.length > 0 && (
           <section className={styles.section} aria-labelledby="find-told">
             <h3 id="find-told" className={styles.title}>
               Who told us
             </h3>
-            <KeyValue
-              items={[
-                {
-                  label: 'Device',
-                  value: (
-                    <Link className={styles.link} to={`/devices/${found.told_by.device_id}`}>
-                      {found.told_by.device_name}
-                    </Link>
-                  ),
-                },
-                { label: 'From its table', value: found.told_by.protocol },
-                { label: 'On its interface', value: text(found.told_by.local_interface, 'not named'), mono: true },
-                { label: 'Its interface', value: text(found.told_by.remote_interface, 'not named'), mono: true },
-                { label: 'Reported as', value: text(found.told_by.reported_name, 'not named') },
-                { label: 'Capabilities', value: text(found.told_by.capabilities, 'none reported') },
-                { label: 'Path from the seed', value: found.path.length > 0 ? found.path.join(' → ') : text(null) },
-              ]}
-            />
+            <KeyValue items={toldUs} />
           </section>
         )}
 

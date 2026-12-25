@@ -19,7 +19,7 @@ Scanning is intrusive on someone else's network. Nothing scans unless a user
 | `discovery.suggest` | → `{networks: [{cidr, interface, hosts, address, too_large, needs_allow_public}], gateways: [..], local, max_hosts}` — the workstation's own connected subnets, as starting points (local access only; server mode returns the server's) |
 | `discovery.scan` | `ScanRequest` → `{job_id, scan_id}` |
 | `discovery.scans` | `{limit?: 50 (≤ 500)}` → `[{id, kind: sweep\|crawl, targets, note, job_id, started_at, finished_at?, state: running\|finished\|cancelled\|failed, error?, planned, probed, found, identified, new, probes_sent, allow_public, devices_read?, devices_failed?}]`, newest first |
-| `discovery.scan_get` | `{scan_id, only_new?, query?, limit?: 1000 (≤ 5000), cursor?}` → `{scan, hosts: [Found], total}` (also while running — hosts appear as they answer; event `discovery.found`). `cursor` is the number of finds already received, as a decimal string; `total` counts what matched the filters before paging, and a page shorter than `limit` is the last. `only_new` keeps the finds that are *new* (see below) |
+| `discovery.scan_get` | `{scan_id, only_new?, query?, limit?: 1000 (≤ 5000), cursor?}` → `{scan, hosts: [Found], total}` (also while running — hosts appear as they answer; event `discovery.found`). `cursor` is the number of finds already received, as a decimal string; `total` counts what matched the filters before paging, and a page shorter than `limit` is the last. `only_new` keeps the finds that are *new* (see below). `query` is words that must all appear in a find: in its address, any of its names (its own, reverse DNS, the inventory's, its neighbour's), who told us about it, its hardware, device type, ports or banners |
 | `discovery.preview` | the params of `discovery.add` → `{scan_id, rows: [{address, name, profile, transport, site, role, tags, monitor, monitor_snmp, snmp_credential_id?, snmp_port?, credential_id?, status: new\|skip, reason?, evidence}], new, skipped}` — exactly what `discovery.add` would do, creating nothing |
 | `discovery.add` | `{scan_id, addresses: [..] \| all: true, defaults: {site?, role?, tags?, credential_id?, transport?: ssh\|telnet\|none, monitor?: bool}}` → `{created: [device_id], skipped: [{address, reason}]}` |
 | `discovery.ignore` | `{addresses, note?}` → `{ignored: [address]}` — addresses the user never wants offered again. All of them or none: one entry that is not an IP address refuses the call |
@@ -55,7 +55,7 @@ struct Found {
     device_id?, device_name?,                         // already in the inventory (matched by address or by a collected interface IP)
     ignored: bool,
     path: [device name],                              // crawl: the managed devices that led here, seed first
-    told_by?: {device_id, device_name, protocol, local_interface, remote_interface, reported_name, capabilities},
+    told_by?: {device_id, device_name, protocol, local_interface, remote_interface, reported_name, capabilities, prefix},
     lab_id?,                                          // crawl from a lab device: the address exists only inside that lab
     found_at,                                         // ms since the epoch
     evidence: [{field, source, detail}],              // why each field says what it says
@@ -111,8 +111,9 @@ a device that could not be read knows is missing from the finds.
   A role is suggested only from the capabilities a managed device's
   neighbour table reported (a crawl); never from open ports or `sysDescr`.
 * `discovery.add`: creates devices through `inventory::create` (name =
-  sysName, else reverse-DNS short name, else the address; duplicates by
-  name get the address appended), sets `profile`, `monitor.snmp` + the SNMP
+  sysName, else reverse-DNS short name, else the address; a name that a
+  device or an earlier row of the same import has gets the address appended,
+  with that reason as evidence), sets `profile`, `monitor.snmp` + the SNMP
   credential that answered, transport `ssh` when 22 is open else `telnet`
   when 23 is open else `none`. It does not log in anywhere. It acts on the
   `addresses` named, or on every new find with `all: true`; an empty list
@@ -137,7 +138,9 @@ a device that could not be read knows is missing from the finds.
   in turn until `depth`. Never crawls into a device it could not identify,
   never tries credentials the user did not list, records the path (`path:
   [seed, …]`, and `told_by`: the device, the table and the interfaces) for
-  every found device. An address is reported once per crawl (per lab, see
+  every found device. Only a neighbour table names the device at the other
+  end (`reported_name`); a route says which network lies behind its next hop
+  (`prefix`). An address is reported once per crawl (per lab, see
   below). A device that cannot be read is said in the log and counted
   (`devices_failed`); the crawl carries on.
 * **A stopped scan keeps what it found.** Cancelling the job of a sweep or a

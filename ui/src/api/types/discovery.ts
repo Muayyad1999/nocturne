@@ -138,10 +138,12 @@ export interface ToldBy {
   protocol: string;
   local_interface: string;
   remote_interface: string;
-  /** The name that device gave it in the table. */
+  /** The name the neighbour gave itself there; empty when the table names nobody (`arp`, `route`). */
   reported_name: string;
   /** The capabilities it reported (`Router Switch IGMP`) — the only source of a role. */
   capabilities: string;
+  /** `route` only: the network it is the next hop to. Empty for every other table. */
+  prefix: string;
 }
 
 /** One address that answered something, or that a managed device knows of. */
@@ -331,7 +333,11 @@ export interface ScanGetParams {
   scan_id: string;
   /** Leave out finds that are in the inventory, ignored, or inside a lab. */
   only_new?: boolean;
-  /** Free text over address, names, vendor, profile, banners and ports. */
+  /**
+   * Words that must all appear in a find: in its address, any of its names
+   * (its own, reverse DNS, the inventory's, its neighbour's), who told us
+   * about it, its hardware, device type, ports or banners.
+   */
   query?: string;
   /** Finds per page. Default 1000, at most 5000. */
   limit?: number;

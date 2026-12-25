@@ -1613,7 +1613,12 @@ async fn the_finds_of_a_crawl_are_searched_by_every_name_their_rows_show() {
     neighbours(
         lab.fake("SW1"),
         &[
-            ("GigabitEthernet0/1", "stairs.lan", "10.0.0.2", "Switch IGMP"),
+            (
+                "GigabitEthernet0/1",
+                "stairs.lan",
+                "10.0.0.2",
+                "Switch IGMP",
+            ),
             ("GigabitEthernet0/2", "PRN1", "10.0.0.50", "Host"),
         ],
     );

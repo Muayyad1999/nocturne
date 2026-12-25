@@ -130,7 +130,7 @@ function DeviceCell({ found }: { found: Found }) {
     );
   }
   const reported = found.told_by?.reported_name;
-  if (reported && found.told_by?.protocol !== 'route') {
+  if (reported) {
     return (
       <span className={styles.quiet} title={`${found.told_by?.device_name} reports it as ${reported}`}>
         {reported}
