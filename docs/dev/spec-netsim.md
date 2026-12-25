@@ -977,8 +977,9 @@ other than what predicted it.
   `%RADIO-4-LOST: Interface Dot11Radio0, link to TOWER-A lost: nothing got
   through for 10 seconds` and searches from there.
 * `Fault::Interferer {source}` adds a source while it stands. One with the
-  node and the `address` of a source that is there takes its place, so a
-  fault with `busy` 0 takes a source away.
+  node and the `address` of a source that is there takes its place: with
+  `busy` 0 that source falls silent (a scan still finds it, idle), and with
+  `decodable` false as well it is gone.
 * A source is refused, with the reason, when its node has no radio or one of
   its figures is out of the ranges above; `Lab::from_spec` and
   `Lab::set_rf_sources` then take none of them. A source goes with its node

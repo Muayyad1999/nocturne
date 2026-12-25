@@ -1043,7 +1043,7 @@ fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
     // A louder one beside it.
     let louder = interferer(&mut lab, source("TOWER-B", 5745, 20, -65.0, 1.0));
     assert_eq!(noise(&mut lab), -65);
-    // The known one falls silent, which is how a fault takes a source away.
+    // The known one falls silent.
     let silent = interferer(
         &mut lab,
         RfSource {
@@ -1054,8 +1054,21 @@ fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
     lab.clear_fault(louder);
     assert_eq!(noise(&mut lab), -95);
     // Still a source to be decoded, and only once.
-    let printed = exec(&mut lab, station, "radio Dot11Radio0 scan rounds 1");
+    let scan = "radio Dot11Radio0 scan rounds 1";
+    let printed = exec(&mut lab, station, scan);
     assert_eq!(printed.matches("02:00:5e:20:00:2a").count(), 1, "{printed}");
+    // With nothing to decode either, it is gone altogether.
+    let gone = interferer(
+        &mut lab,
+        RfSource {
+            busy: RfBusy::Constant(0.0),
+            decodable: false,
+            ..known.clone()
+        },
+    );
+    let printed = exec(&mut lab, station, scan);
+    assert!(!printed.contains("02:00:5e:20:00:2a"), "{printed}");
+    lab.clear_fault(gone);
     lab.advance(10 * SECOND);
     lab.clear_fault(silent);
     assert_eq!(noise(&mut lab), -80);
