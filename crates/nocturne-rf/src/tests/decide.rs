@@ -948,6 +948,57 @@ fn the_answer_does_not_depend_on_the_order_of_surveys_radios_links_or_samples() 
 }
 
 #[test]
+fn a_figure_that_rounds_to_nothing_is_never_written_as_minus_nothing() {
+    // The best other channel gives 0.925 of the need, and the link achieves
+    // 0.925 in its busy hours: the same on paper, and in binary the baseline
+    // is a digit in the last place above the channel. "Would gain -0.000" is
+    // what no one can read.
+    let mut input = link(
+        ch(5745, 20),
+        vec![usage(
+            "m",
+            End::Master,
+            &[(5745, 20, -73.0, 70.0), (5805, 20, -80.0, 30.0)],
+        )],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5805, 20)]);
+    let before = evaluate(&input);
+    let there = scored(&before, ch(5805, 20)).q;
+    share(there, 0.925, 0.925);
+    let need = before.need.as_ref().unwrap().ref_bps.unwrap();
+    let mut up_bps = there * need;
+    while up_bps / need <= there {
+        up_bps = up_bps.next_up();
+    }
+    input.achieved = vec![vec![crate::Sample {
+        down_bps: Some(need),
+        up_bps: Some(up_bps),
+    }]];
+    let after = evaluate(&input);
+    let gain = after.gain.unwrap();
+    assert!(gain < 0.0 && gain > -1e-12, "{gain}");
+    assert_eq!(
+        after.why,
+        "5805/20 would gain 0.000 over 0.925, where a move needs 0.10 and 1.20 times the baseline"
+    );
+
+    // The same of a signal-to-noise a hair under nothing.
+    let slave = &mut input.link.slave;
+    slave.signal_dbm = Some(-95.0 + 0.02);
+    let faint = evaluate(&input);
+    let snr = scored(&faint, ch(5805, 20)).ends.slave.quiet_snr_db;
+    assert!(snr < 0.0 && snr > -0.05, "{snr}");
+    assert!(
+        scored(&faint, ch(5805, 20))
+            .not_a_target
+            .contains(&"quiet SNR 0.0 dB at the slave".to_string()),
+        "{:?}",
+        scored(&faint, ch(5805, 20)).not_a_target
+    );
+}
+
+#[test]
 fn a_master_nocturne_cannot_ask_still_gets_its_best_channel_for_whoever_controls_it() {
     // Slave only: T9b turned round. The slave hears a neighbour 70 % of the
     // time on the link's channel. The master is not in the inventory: nothing

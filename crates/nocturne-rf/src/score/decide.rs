@@ -21,7 +21,7 @@ use crate::survey::End;
 
 use super::end::{DAY_MS, EndEvidence, word};
 use super::output::{Class, Decision, Finding, FindingKind, NotScored, Outcome};
-use super::{Ctx, Draft, at_least, key, millionths, of_need, rank, rules};
+use super::{Ctx, Draft, at_least, key, millionths, of_need, rank, rules, shown};
 
 const HOUR_MS: i64 = 3_600_000;
 
@@ -152,9 +152,9 @@ pub(super) fn decide(
             (
                 Decision::Stay,
                 format!(
-                    "{} would gain {:.3} over {base:.3}, where a move needs {:.2} and {:.2} times the baseline",
+                    "{} would gain {} over {base:.3}, where a move needs {:.2} and {:.2} times the baseline",
                     best.channel,
-                    best.a - base,
+                    shown(best.a - base, 3),
                     best.required,
                     policy.min_ratio
                 ),
@@ -162,9 +162,9 @@ pub(super) fn decide(
         }
         (None, None, Some(b)) => {
             let mut why = format!(
-                "{} would gain {:.3} over {base:.3}",
+                "{} would gain {} over {base:.3}",
                 drafts[b].scored.channel,
-                drafts[b].scored.a - base
+                shown(drafts[b].scored.a - base, 3)
             );
             if drafts[b].for_the_master {
                 why.push_str("; set it on the master: Nocturne cannot write it");
@@ -263,7 +263,7 @@ fn top_not_offered(
     if top.rankable || !qualifies(top) {
         return None;
     }
-    let gain = scored.a - base;
+    let gain = shown(scored.a - base, 3);
     let width_now = drafts[current].scored.channel.width_mhz;
     let radar = rules::radar_status_read(ctx.input, &scored.channel);
     if radar != Radar::NotRadar {
@@ -276,7 +276,7 @@ fn top_not_offered(
         Some(Finding {
             kind: FindingKind::BestIsRadar,
             text: format!(
-                "{} scores {:.3} and would gain {gain:.3}, over the {:.2} a radar channel would have \
+                "{} scores {:.3} and would gain {gain}, over the {:.2} a radar channel would have \
                  to clear: {what}, shown with what it would cost and never offered",
                 scored.channel, scored.a, scored.required
             ),
@@ -285,7 +285,7 @@ fn top_not_offered(
         Some(Finding {
             kind: FindingKind::NarrowerWouldServe,
             text: format!(
-                "{} scores {:.3} and would gain {gain:.3}{}: it is {} MHz wide where the link is \
+                "{} scores {:.3} and would gain {gain}{}: it is {} MHz wide where the link is \
                  {width_now}, and no width is changed, so it is shown and not offered",
                 scored.channel,
                 scored.a,
@@ -302,7 +302,7 @@ fn top_not_offered(
         Some(Finding {
             kind: FindingKind::SlaveCannotFollow,
             text: format!(
-                "{} would gain {gain:.3}, and the slave does not look on {}: prepare the slave first",
+                "{} would gain {gain}, and the slave does not look on {}: prepare the slave first",
                 scored.channel, scored.channel.control_mhz
             ),
         })

@@ -25,6 +25,7 @@ use crate::survey::End;
 use super::end::{Figured, word};
 use super::input::{EndInput, EngineInput, RadioFacts};
 use super::output::Class;
+use super::shown;
 
 /// The rows of a radio's list that may be read: a list that has not met a
 /// real device is treated exactly as one that could not be read.
@@ -315,7 +316,11 @@ fn judged(
         ] {
             let lives_with_it = now.is_some_and(|now| meets(snr, now));
             if !meets(snr, floor) && !lives_with_it {
-                why.push(format!("{which} SNR {snr:.1} dB at the {}", word(end)));
+                why.push(format!(
+                    "{which} SNR {} dB at the {}",
+                    shown(snr, 1),
+                    word(end)
+                ));
             }
         }
     }

@@ -540,6 +540,17 @@ fn at_least(x: f64, t: f64) -> bool {
     matches!((millionths(x), millionths(t)), (Some(x), Some(t)) if x >= t)
 }
 
+/// A signed figure as a sentence shows it. One that rounds to nothing is
+/// nothing: "would gain -0.000" says neither that a channel is worse nor that
+/// it is the same.
+fn shown(x: f64, places: usize) -> String {
+    let text = format!("{x:.places$}");
+    match text.strip_prefix('-') {
+        Some(rest) if rest.bytes().all(|b| matches!(b, b'0' | b'.')) => rest.to_string(),
+        _ => text,
+    }
+}
+
 /// The distance between two spans, kHz: 0 where they overlap.
 fn distance(a: &Span, b: &Span) -> i64 {
     if a.overlaps(b) {
