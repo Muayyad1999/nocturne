@@ -398,6 +398,29 @@ describe('what is said aloud', () => {
   });
 });
 
+describe('an alert that is seen again', () => {
+  it('goes on as it was: what sounds is not cut, and what waits for a click is still owed', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(2_100);
+    expect(screen.sirens()).toBe(1);
+    screen.change({ ...alert, count: 2 });
+    expect(cut(screen)).toEqual([]);
+    expect(screen.speech.cancelled).toBe(0);
+
+    const waiting = await started(screenHarness());
+    const early = firing({ severity: 'high' });
+    waiting.announce(early);
+    await pass(5 * MINUTE);
+    waiting.change({ ...early, count: 2 });
+    expect(waiting.lines()).toMatchObject([{ heldBack: true }]);
+    waiting.click();
+    await pass(0);
+    expect(waiting.frequencies()).toEqual([880, 880, 880]);
+  });
+});
+
 describe('an alert that grows worse', () => {
   it('while its burst gathers is heard and said as what it has become', async () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
@@ -451,6 +474,8 @@ describe("the strip's lines", () => {
     const slow = firing({ severity: 'high', notified_at: T0 - 5 * MINUTE });
     screen.announce(slow);
     await pass(20_000);
+    // Seen again, which is not announced again.
+    screen.change({ ...yesterday, count: 40 });
     const date = new Date(T0 - 26 * 60 * MINUTE);
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     expect(screen.status(yesterday.id)).toBe(`Announced at ${localTime(T0 - 26 * 60 * MINUTE)} on ${day} while this screen was closed`);
@@ -610,6 +635,16 @@ describe('a test of a channel', () => {
     screen.click();
     await pass(0);
     expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
+  });
+
+  it('is heard once when the click that turns sound on comes while its burst gathers', async () => {
+    const screen = await started(screenHarness());
+    screen.emit('notify.screen_tested', tested);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', heldBack: true }]);
+    await pass(1_000);
+    screen.click();
+    await pass(4_000);
+    expect(screen.sirens()).toBe(1);
   });
 
   it('asked for twice in a row is one sound, and is said once', async () => {
@@ -794,6 +829,58 @@ describe('what goes wrong around it', () => {
     expect(screen.calls).toHaveLength(3);
   });
 
+  it('a list that cannot be read for long is asked for less and less often, once a minute at last', async () => {
+    const screen = screenHarness({ desktop: true });
+    screen.setList(null);
+    await started(screen);
+    const asked: number[] = [];
+    for (let second = 1; second <= 300; second += 1) {
+      const before = screen.calls.length;
+      await pass(1_000);
+      if (screen.calls.length > before) asked.push(second);
+    }
+    expect(asked).toEqual([2, 6, 14, 30, 62, 122, 182, 242]);
+    // It answers, and the next time it does not it is asked again as soon as at first.
+    screen.setList([]);
+    await pass(MINUTE);
+    screen.setList(null);
+    screen.reconnect();
+    await pass(0);
+    const before = screen.calls.length;
+    await pass(RETRY_MIN_MS);
+    expect(screen.calls.length).toBe(before + 1);
+  });
+
+  it('of two answers on their way the one to the newer question counts, whichever comes first', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const [before, since] = [firing(), firing()];
+    screen.setList([before], 5_000);
+    screen.reconnect();
+    screen.setList([since]);
+    screen.reconnect();
+    await pass(0);
+    expect(screen.lines().map((line) => line.key)).toEqual([since.id]);
+    await pass(10_000);
+    expect(screen.lines().map((line) => line.key)).toEqual([since.id]);
+  });
+
+  it('a list that could not be read, and has been read since, is not asked for again', async () => {
+    const screen = screenHarness({ desktop: true });
+    screen.setList(null);
+    await started(screen);
+    screen.setList([]);
+    screen.reconnect();
+    await pass(MINUTE);
+    expect(screen.calls).toHaveLength(2);
+    // Refused only after the next question has gone out: that one's answer counts.
+    screen.setList(null);
+    screen.reconnect();
+    screen.setList([]);
+    screen.reconnect();
+    await pass(MINUTE);
+    expect(screen.calls).toHaveLength(4);
+  });
+
   it('after a break in the connection, what was answered meanwhile is gone and what was announced meanwhile is there', async () => {
     const screen = await started(screenHarness({ desktop: true }));
     const answered = firing();
@@ -816,11 +903,57 @@ describe('what goes wrong around it', () => {
     expect(screen.sirens()).toBe(1);
     expect(screen.frequencies().filter((frequency) => frequency === 880)).toHaveLength(3);
 
+    // One that sounds just then and still rings is not cut for it.
+    const loud = firing();
+    screen.announce(loud);
+    await pass(2_100);
+    expect(screen.sirens()).toBe(2);
+    const ends = screen.audio.notes.map((note) => note.until);
+    screen.setList([loud]);
+    screen.reconnect();
+    await pass(0);
+    expect(screen.audio.notes.map((note) => note.until)).toEqual(ends);
+
     // The server says it dropped events: the same.
     screen.setList([]);
     screen.emit('events.lagged', { missed: 3 });
     await pass(0);
     expect(screen.lines()).toEqual([]);
+  });
+
+  it('what is remembered of alerts that ended while no screen was open goes when one opens', async () => {
+    const storage = fakeStorage();
+    const alert = firing();
+    const heard = { slot: 0, rang: 1, at: T0 };
+    storage.setItem(HEARD_KEY, JSON.stringify({ [alert.id]: heard, ended: heard }));
+    storage.setItem(SILENCED_KEY, JSON.stringify({ [alert.id]: 'silenced', ended: 'dismissed' }));
+    await started(screenHarness({ desktop: true, storage, firing: [alert] }));
+    expect(JSON.parse(storage.getItem(HEARD_KEY) ?? '{}')).toEqual({ [alert.id]: heard });
+    expect(JSON.parse(storage.getItem(SILENCED_KEY) ?? '{}')).toEqual({ [alert.id]: 'silenced' });
+  });
+
+  it("a person's own sound is read as soon as sound runs, and again when another is chosen: before an alert needs it", async () => {
+    const own_sound = { name: 'gong.ogg', bytes: 48_000, duration_ms: 900, severities: ['critical' as const] };
+    const ownSound = vi.fn(async () => null as AudioBuffer | null);
+    const screen = await started(screenHarness({ ownSound }));
+    screen.click();
+    await pass(0);
+    screen.setPrefs({ volume: 40 });
+    expect(ownSound).not.toHaveBeenCalled();
+    screen.setPrefs({ own_sound });
+    expect(ownSound).toHaveBeenCalledTimes(1);
+    screen.setPrefs({ volume: 50 });
+    expect(ownSound).toHaveBeenCalledTimes(1);
+
+    // Chosen the day before: nothing to read it with until somebody has clicked.
+    const next = await started(screenHarness({ ownSound, prefs: { own_sound } }));
+    next.setPrefs({ own_sound: { ...own_sound, name: 'bell.ogg' } });
+    expect(ownSound).toHaveBeenCalledTimes(1);
+    // One that cannot be read is no reason for anything else to stop.
+    ownSound.mockRejectedValueOnce(new Error('blocked'));
+    next.click();
+    await pass(0);
+    expect(ownSound).toHaveBeenCalledTimes(2);
   });
 
   it("a clock minutes ahead until the first event does not use up an alert's slots", async () => {
@@ -988,9 +1121,12 @@ describe('what goes wrong around it', () => {
     const untouched = await started(tab('untouched'));
     clicked.click();
     await pass(0);
-    for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
-    await pass(3_000);
-    expect(clicked.sirens()).toBe(1);
+    // The second time this one knows from the start that the other plays.
+    for (const times of [1, 2]) {
+      for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+      await pass(3_000);
+      expect(clicked.sirens()).toBe(times);
+    }
     untouched.click();
     await pass(3_000);
     expect(untouched.lines()).toMatchObject([{ kind: 'test' }]);
@@ -1128,6 +1264,22 @@ describe('when it is closed', () => {
     await pass(SETTLE_MS);
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     waiting.runtime.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // The list was on its way: neither its answer nor its failure starts anything.
+    const asking = await started(screenHarness({ desktop: true }));
+    asking.setList([firing({ screens: ['night'] })], 1_000);
+    asking.reconnect();
+    const asked = asking.refreshes;
+    asking.runtime.dispose();
+    await pass(2_000);
+    expect(asking.refreshes).toBe(asked);
+    const failing = await started(screenHarness({ desktop: true }));
+    await pass(SETTLE_MS);
+    failing.setList(null);
+    failing.reconnect();
+    failing.runtime.dispose();
+    await pass(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 

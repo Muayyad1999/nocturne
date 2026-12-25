@@ -730,8 +730,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       test = { channel, until: apis.localNow() + TEST_LINE_MS, owed: apis.gate.snapshot().state === 'waiting' && !elsewhere };
       fromSpeaker(() => apis.notifier?.test(channel, prefs, screenSilent() !== null));
       // A test is a person's deliberate act, so a channel's quiet hours do
-      // not hold it back; this screen's mute does.
-      if (screenSilent() === null) burst.add(testItem(channel));
+      // not hold it back; this screen's mute does, when its burst has come.
+      burst.add(testItem(channel));
       return true;
     });
     evaluate();
@@ -756,12 +756,12 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     if (disposed || mine !== generation) return;
     retryMs = RETRY_MIN_MS;
     const next = new Map<string, Alert>();
-    for (const alert of list) if (alert.state === 'firing' && !answered.has(alert.id)) next.set(alert.id, alert);
-    // An event that arrived while the list was on its way is newer than the list.
+    for (const alert of list) if (!answered.has(alert.id)) next.set(alert.id, alert);
+    // An event that arrived while the list was on its way is newer than the
+    // list. One that answered its alert is in `answered` already.
     for (const id of touched) {
       const fromEvent = alerts.get(id);
       if (fromEvent) next.set(id, fromEvent);
-      else next.delete(id);
     }
     for (const id of alerts.keys()) if (!next.has(id)) hush(id);
     alerts = next;

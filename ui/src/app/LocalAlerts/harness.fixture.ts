@@ -146,6 +146,7 @@ export function screenHarness(options: HarnessOptions = {}) {
   const calls: { method: string; params: unknown }[] = [];
   let list = options.firing ?? [];
   let listFails = false;
+  let listTakes = 0;
   let refreshes = 0;
   let online: () => void = () => {};
   let skew = options.skewMs ?? 0;
@@ -161,7 +162,9 @@ export function screenHarness(options: HarnessOptions = {}) {
         calls.push({ method, params });
         if (method === 'alerts.list') {
           if (listFails) throw new Error('the engine is busy');
-          return list as T;
+          const answer = list as T;
+          if (listTakes > 0) await new Promise((resolve) => setTimeout(resolve, listTakes));
+          return answer;
         }
         throw new Error(`the harness has no answer for ${method}`);
       },
@@ -219,10 +222,11 @@ export function screenHarness(options: HarnessOptions = {}) {
     startWithoutChannels(): void {
       runtime.start({ ...prefs });
     },
-    /** What `alerts.list` answers from now on; null: it fails. */
-    setList(alerts: Alert[] | null) {
+    /** What `alerts.list` answers from now on, and how long that takes; null: it fails. */
+    setList(alerts: Alert[] | null, takes = 0) {
       listFails = alerts === null;
       list = alerts ?? [];
+      listTakes = takes;
     },
     /** What `notify.channels.list` answers from now on. */
     setChannels(rows: ChannelRow[]) {
