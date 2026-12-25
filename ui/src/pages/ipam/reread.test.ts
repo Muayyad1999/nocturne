@@ -50,7 +50,7 @@ describe('who answered', () => {
       result({
         answered: 2,
         not_answered: [outcome('AS9', 'the connection timed out')],
-        not_asked: [outcome('UPS', 'it has no way to log in: it is only watched')],
+        not_asked: [outcome('UPS', 'only watched, there is no way to log in')],
       }),
     );
     expect(words.sections.map((section) => [section.id, section.groups[0]?.devices[0]?.name])).toEqual([
@@ -61,9 +61,9 @@ describe('who answered', () => {
 
   it('a reason that forty devices share is one line and not forty', () => {
     const groups = groupByReason([
-      outcome('SW1', 'its device type has no command for addresses'),
+      outcome('SW1', 'the device type Generic CLI has no command for addresses'),
       outcome('AS9', 'the connection timed out'),
-      outcome('SW2', 'its device type has no command for addresses'),
+      outcome('SW2', 'the device type Generic CLI has no command for addresses'),
     ]);
     expect(groups.map((group) => group.devices.map((device) => device.name))).toEqual([
       ['SW1', 'SW2'],

@@ -70,7 +70,6 @@ import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { Tooltip } from '@/design/Tooltip';
 import { cx } from '@/lib/cx';
 import { formatCount, plural } from '@/lib/format';
-import { useNow } from '@/lib/useNow';
 import { AddressDetail } from './AddressDetail';
 import { AddressDialog, type AddressDialogMode } from './AddressDialog';
 import { rangeText } from './addresses';
@@ -131,6 +130,7 @@ import {
   type Group,
   type LabNames,
 } from './tree';
+import { useNowFor } from './useNowFor';
 import { VlanDialog } from './VlanDialog';
 import { Vlans } from './Vlans';
 
@@ -189,6 +189,12 @@ interface AddressForm {
   prefixId: string | null;
   cidr: string | null;
   scope: string;
+}
+
+/** How old what this screen shows is. By itself, because its clock ticks every second at first. */
+function TablesRead({ oldest, newest }: { oldest: number | null; newest: number | null }) {
+  const now = useNowFor(newest);
+  return tablesText(oldest, newest, now);
 }
 
 const NO_ROWS: readonly PrefixRow[] = [];
@@ -596,10 +602,9 @@ function Ipam() {
   });
 
   // The one honest summary of this screen's own completeness.
-  const now = useNow(60_000);
-  const tables = summary.data
-    ? tablesText(summary.data.oldest_table, summary.data.newest_table, now)
-    : null;
+  const tables = summary.data && (
+    <TablesRead oldest={summary.data.oldest_table} newest={summary.data.newest_table} />
+  );
   useStatusItem(
     summary.data
       ? {
@@ -711,7 +716,7 @@ function Ipam() {
         }}
       />
       <ToolbarSpacer />
-      {tables !== null && <span className={styles.tables}>{tables}</span>}
+      {tables && <span className={styles.tables}>{tables}</span>}
       <Button
         size="sm"
         variant="ghost"
@@ -729,7 +734,7 @@ function Ipam() {
       >
         Import / export
       </Button>
-      <Tooltip content={`Asks every device that can answer for its addresses.${tables ? ` ${tables}.` : ''}`}>
+      <Tooltip content={<>Asks every device that can answer for its addresses. {tables}</>}>
         <Button
           size="sm"
           variant="secondary"

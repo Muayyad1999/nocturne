@@ -660,7 +660,7 @@ pub fn next_free(
             .collect(),
         skipped,
         taken: claims.list(),
-        not_read: taken::missing(store, &devices_in(app, entry)?)?,
+        not_read: taken::missing(app, &devices_in(app, entry)?)?,
         basis: basis_text(&observations, floor),
         seen_until: observations
             .iter()

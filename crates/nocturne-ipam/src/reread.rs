@@ -22,11 +22,14 @@ use serde_json::{Value, json};
 
 use crate::model::Settings;
 use crate::sync::{self, SyncResult, Totals};
+use crate::{collected, identity};
 
 pub const JOB: &str = "ipam.reread";
 
-/// The tables the address plan is made of.
-const KINDS: [Kind; 3] = [Kind::Interfaces, Kind::Arp, Kind::Vlans];
+/// The tables the address plan is made of, and the one that says which port a
+/// holder is plugged into: where two devices have one address, that is where
+/// somebody walks to next, and a port of last week is the wrong one.
+const KINDS: [Kind; 4] = [Kind::Interfaces, Kind::Arp, Kind::Vlans, Kind::MacTable];
 
 /// Devices read at a time, as many as any other collection reads.
 const AT_A_TIME: usize = 4;
@@ -114,31 +117,27 @@ fn question(
     running: &HashMap<String, bool>,
 ) -> Result<Vec<Kind>, String> {
     if row.device.transport == Transport::None {
-        return Err("it has no way to log in: it is only watched".to_string());
+        return Err("only watched, there is no way to log in".to_string());
     }
     if let Some(lab) = &row.device.lab
         && running.get(&lab.lab_id) == Some(&false)
     {
-        return Err("its lab is stopped".to_string());
+        return Err("the lab is stopped".to_string());
     }
-    let profile = if row.device.profile.is_empty() {
-        row.state.detected_profile.clone().unwrap_or_default()
-    } else {
-        row.device.profile.clone()
-    };
-    if profile.is_empty() {
+    let device_type = collected::device_type(row);
+    if device_type.is_empty() {
         // Logging in is what finds out what it is.
         return Ok(KINDS.to_vec());
     }
-    let platform = profiles::platform(app, &profile).map_err(|err| err.message)?;
+    let platform = profiles::platform(app, device_type).map_err(|err| err.message)?;
     let known = collect::supported_kinds(&platform);
     let kinds: Vec<Kind> = KINDS
         .into_iter()
         .filter(|kind| known.contains(kind))
         .collect();
-    if kinds.is_empty() {
+    if !kinds.contains(&Kind::Interfaces) && !kinds.contains(&Kind::Arp) {
         return Err(format!(
-            "its device type ({}) has no command for addresses",
+            "the device type {} has no command for addresses",
             platform.profile.name
         ));
     }
@@ -266,6 +265,7 @@ async fn read(
 
     ctx.status("Working through what they said");
     let app = ctx.app().clone();
+    identity::forget_ports(&app);
     let synced = sync::sync(&app, &settings, &[])?;
     crate::api::tell_sync(&app, &synced);
     result.sync = Changed::of(sync::totals(&app).since(before), &synced);
@@ -309,10 +309,11 @@ async fn ask(ctx: &JobCtx, question: &Question) -> Answer {
         }
     };
     // A table the device type turns out to have no command for is not a table
-    // that is missing. Nor are the VLANs of a router, which refuses the
-    // question every time: only a table that was there before can be missing.
+    // that is missing. Nor are the VLANs and the MAC table of a router, which
+    // refuses the question every time: only a table that was there before can
+    // be missing.
     let has_none = |kind: Kind| {
-        kind == Kind::Vlans
+        matches!(kind, Kind::Vlans | Kind::MacTable)
             && matches!(
                 collect::latest(ctx.app(), &question.device_id, kind),
                 Ok(None)
@@ -342,7 +343,7 @@ async fn ask(ctx: &JobCtx, question: &Question) -> Answer {
     );
     match (missing.is_empty(), read_any) {
         (true, true) => Answer::Whole,
-        (true, false) => Answer::Nothing("it answered, and had none of the tables".to_string()),
+        (true, false) => Answer::Nothing("answered, and had none of the tables".to_string()),
         (false, true) => Answer::Partly(reason),
         (false, false) => Answer::Nothing(reason),
     }
@@ -354,6 +355,7 @@ fn table_name(kind: Kind) -> &'static str {
         Kind::Interfaces => "its interfaces",
         Kind::Arp => "its ARP table",
         Kind::Vlans => "its VLANs",
+        Kind::MacTable => "its MAC table",
         _ => kind.as_str(),
     }
 }

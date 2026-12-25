@@ -46,8 +46,9 @@ pub const CAMPUS: [(&str, &str); 6] = [
 ];
 
 /// What a collection reads from each device.
-const COMMANDS: [&str; 6] = [
+const COMMANDS: [&str; 7] = [
     "show version",
+    "show mac address-table",
     "show interfaces",
     "show ip arp",
     "show vlan",

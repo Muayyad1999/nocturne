@@ -86,7 +86,18 @@
 
 .coverage {
   flex-wrap: wrap;
+  align-items: center;
   gap: 0;
+}
+
+/* Where it falls onto a line of its own it stands under the text above it,
+   and not one padding further in. */
+.again {
+  margin-left: calc(-1 * var(--sp-8));
+}
+
+.nowrap + .again {
+  margin-right: var(--sp-8);
 }
 
 /* ------------------------------------------------------------------ the grid */

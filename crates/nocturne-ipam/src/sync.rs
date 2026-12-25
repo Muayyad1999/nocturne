@@ -643,7 +643,7 @@ pub fn reconcile(app: &App, settings: &Settings, site: Option<&str>) -> AppResul
             "An address configured on a device but absent from the plan may be a device to reconfigure or a plan to update: which one is a decision, so it is only reported.".to_string(),
             "A record the network has never shown is not deleted; it may be a host that is switched off, or a plan for next week.".to_string(),
             "Where a record and a device disagree, the record is left exactly as it was written.".to_string(),
-            "A `discovered` prefix is never promoted to a documented one by itself.".to_string(),
+            "A discovered block is never promoted to a documented one by itself.".to_string(),
         ],
     };
 

@@ -558,12 +558,12 @@ pub fn init(builder: &mut AppBuilder) {
                 free_child_prefixes: prefixes::free_child_space(entry, &entries)?,
                 grid,
                 note: if grid {
-                    "every address of the block is listed; `free` means nothing documented it and nothing has answered on it, and no stored configuration speaks for it".to_string()
+                    "every address of the block is listed; free means that nobody wrote it down, nothing has answered on it and no stored configuration speaks for it".to_string()
                 } else {
                     "the block is too large to list address by address: only addresses with a record, a sighting or a reason to be taken are here".to_string()
                 },
                 taken: claims.list(),
-                not_read: taken::missing(app.store(), &addresses::devices_in(&app, entry)?)?,
+                not_read: taken::missing(&app, &addresses::devices_in(&app, entry)?)?,
                 coverage,
             })
         },
@@ -1149,8 +1149,10 @@ pub fn init(builder: &mut AppBuilder) {
 /// What has happened since the watcher last worked, and what it asks for.
 #[derive(Debug, Default)]
 struct Pending {
-    /// Tables were collected.
+    /// Tables with addresses in them were collected.
     sync: bool,
+    /// MAC tables were: whoever is plugged in somewhere may have moved.
+    ports: bool,
     /// Devices whose stored configuration is another one.
     configurations: BTreeSet<String>,
     /// Devices that left the inventory.
@@ -1168,7 +1170,22 @@ impl Pending {
     fn note(&mut self, event: &Event) -> bool {
         let text = |field: &str| event.payload[field].as_str().map(str::to_string);
         match event.topic.as_str() {
-            "collect.updated" => self.sync = true,
+            "collect.updated" => {
+                // Most of what is collected is health, once a minute from
+                // every device, and says nothing about addresses.
+                let kinds = event.payload["kinds"].as_array();
+                let any = |wanted: &[&str]| {
+                    kinds.is_none_or(|kinds| {
+                        kinds
+                            .iter()
+                            .any(|kind| wanted.iter().any(|name| kind == name))
+                    })
+                };
+                let (sync, ports) = (any(&["interfaces", "arp", "vlans"]), any(&["mac_table"]));
+                self.sync |= sync;
+                self.ports |= ports;
+                return sync || ports;
+            }
             "config.first_backup" | "config.changed" => {
                 self.configurations.extend(text("device_id"));
             }
@@ -1194,6 +1211,9 @@ impl Pending {
     async fn work(self, app: &App) -> Vec<&'static str> {
         let mut kinds: Vec<&'static str> = Vec::new();
         let store = app.store();
+        if self.ports {
+            identity::forget_ports(app);
+        }
         for id in &self.gone {
             let forgotten = db::forget_device(store, id).and_then(|removed| {
                 // Who had an address on it stays known; nobody reads it on.
@@ -1341,6 +1361,23 @@ async fn watcher(app: App, mut events: tokio::sync::broadcast::Receiver<Event>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_reading_with_addresses_in_it_works_the_tables_through_again() {
+        let read = |kinds: serde_json::Value| {
+            let mut pending = Pending::default();
+            let concerns = pending.note(&Event {
+                topic: "collect.updated".to_string(),
+                payload: json!({"device_id": "d1", "kinds": kinds}),
+                at: 1,
+            });
+            (concerns, pending.sync, pending.ports)
+        };
+        assert_eq!(read(json!(["health", "facts"])), (false, false, false));
+        assert_eq!(read(json!(["health", "arp"])), (true, true, false));
+        assert_eq!(read(json!(["interfaces"])), (true, true, false));
+        assert_eq!(read(json!(["mac_table"])), (true, false, true));
+    }
 
     #[test]
     fn a_size_list_takes_numbers_or_names() {

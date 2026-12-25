@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo clippy -p nocturne-ipam --all-targets -- -D warnings", "cargo test -p nocturne-ipam"], "tests": [], "keep": []}
