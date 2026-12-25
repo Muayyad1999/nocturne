@@ -195,7 +195,55 @@ pub mod serve {
 All params structs implement `Default` with the defaults noted and
 `#[serde(default)]`, so the UI can send partial JSON.
 
+```rust
+// ------------------------------------------- signing in over HTTP and RTSP
+pub mod digest {
+    pub struct Login { /* a name and a password; Debug prints "Login" */ }
+    impl Login { pub fn new(name, password) -> Self; pub fn name(&self) -> &str; }
+    pub enum Basic { Never /* default */, Allowed }
+    pub struct Authorization { /* the value of the header; Debug prints "Authorization" */ }
+    impl Authorization { pub fn as_bytes(&self) -> &[u8]; }
+    pub struct SignIn { /* one client with one device */ }
+    impl SignIn {
+        pub fn new(login: Option<Login>, basic: Basic) -> Self;
+        /// The line for this request, None while the device has not asked for one.
+        pub fn sign(&mut self, method: &str, uri: &str) -> Result<Option<Authorization>, Refusal>;
+        /// The answer was 401 with these WWW-Authenticate lines. Ok: send that request once more, signed.
+        pub fn refused(&mut self, lines) -> Result<(), Refusal>;
+        /// The device took the login.
+        pub fn accepted(&mut self);
+    }
+    pub enum Refusal { NoLogin { realm }, Refused { realm }, OnlyBasic { realm }, Unknown { offered }, Unsendable }
+    // The two halves by themselves, for a server that asks (the test camera):
+    pub struct Challenge; pub fn challenges(lines) -> Vec<Challenge>;
+    pub enum Algorithm { Md5, Sha256 }
+}
+```
+
 ## Behaviour requirements
+
+**Signing in over HTTP and RTSP (`digest`).** RFC 7616, RFC 2617 before it,
+RFC 7617 for `Basic`. It opens no connection and keeps nothing: it is given
+what a device asked and gives back the line to send, so that RTSP, ONVIF and
+every maker's web interface are signed in to by the same code.
+* **An account is never locked by it.** A refused login is not sent again,
+  whatever is asked afterwards: the object signs nothing any more, and trying
+  again takes a new one. The only request sent twice by itself is one whose
+  nonce was used up: the device says `stale=true`, or had taken this login
+  before in the same realm and now names another nonce. Twice in a row at
+  most.
+* Of several challenges the strongest that can be answered is taken: SHA-256
+  before MD5, without `-sess` before with it, the first of equals. `qop=auth`
+  and none; `auth-int` alone, SHA-512-256 and unknown schemes are not
+  answered. `-sess` keeps the first client nonce, `userhash=true` is done.
+* `Basic` only where the caller allows it: over TLS, or after a person said so
+  for this device.
+* Names, passwords and realms are bytes: what a device sent in Latin-1 goes
+  back as it came. A name with a control character is refused, because it could
+  write a line of its own. No password stands in an error, and `Debug` prints
+  neither half of a login.
+* Limits, because the text is a stranger's: 8 KiB a line, 16 challenges, 32
+  parameters each.
 
 **SSH (`russh` 0.65, `ring` backend — read its source under
 `~/.cargo/registry/src/` for the current API; it has changed a lot across
