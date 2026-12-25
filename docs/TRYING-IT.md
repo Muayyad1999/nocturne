@@ -7,8 +7,12 @@ is"), and does nothing to a device you have not given it.
 
 ## Which file
 
-The files are on the release page. There are two editions and three
-platforms; take one row. `<version>` is the release's version, the same in
+**For now Nocturne is built for Windows only.** The macOS and Linux files
+below are those of the releases up to `v0.1.0-alpha.4`; newer ones will have
+them again when the turn of those systems comes.
+
+The files are on the release page. There are two editions; take one row.
+`<version>` is the release's version, the same in
 every file name — for the release tagged `v0.1.0` it is `0.1.0`, and
 `Nocturne_0.1.0_x64-setup.exe` is the Windows file.
 
