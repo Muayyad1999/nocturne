@@ -186,10 +186,6 @@ function draw(turn: Turn, joined: boolean, waiting: Waiting | null): LiveTurn | 
       whole = false;
     }
     expected = to + 1;
-    // The backend's list was made after this was said. A question that is not
-    // on it has been answered; one that is on it is waiting, whatever ended
-    // before.
-    const listed = waiting !== null && to <= waiting.seq;
 
     // What draws nothing, a count of tokens say, does not break off a text.
     const above = blocks.at(-1);
@@ -215,10 +211,9 @@ function draw(turn: Turn, joined: boolean, waiting: Waiting | null): LiveTurn | 
         break;
       case 'tool_end': {
         // The start can be what was lost: then there is no step to complete,
-        // and the mark where it would have been stands for both. A step that
-        // has ended is another one, though a server gave both the same id.
+        // and the mark where it would have been stands for both.
         const index = blocks.findLastIndex(
-          (block) => block.type === 'tool' && block.call_id === event.call_id && block.status === 'running',
+          (block) => block.type === 'tool' && block.call_id === event.call_id,
         );
         const step = blocks[index];
         if (step?.type === 'tool') {
@@ -229,11 +224,13 @@ function draw(turn: Turn, joined: boolean, waiting: Waiting | null): LiveTurn | 
             ...(event.link ? { link: event.link } : {}),
           };
         }
-        if (!listed) approvals = approvals.filter((approval) => approval.call_id !== event.call_id);
+        approvals = approvals.filter((approval) => approval.call_id !== event.call_id);
         break;
       }
       case 'approval_needed':
-        if (listed) break;
+        // The backend's list goes further than this. A question that is not
+        // on it has been answered, and what was lost is the end of its call.
+        if (waiting && to <= waiting.seq) break;
         approvals = [
           ...approvals.filter((approval) => approval.call_id !== event.call_id),
           { call_id: event.call_id, name: event.name, title: event.title, detail: event.detail },

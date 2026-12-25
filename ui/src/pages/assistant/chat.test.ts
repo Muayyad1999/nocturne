@@ -367,7 +367,11 @@ class World {
       };
       read.answer.seq = Math.max(read.answer.seq ?? 0, engine.storedAt);
     } else if (read.stage === 2) read.answer.messages = structuredClone(engine.messages);
-    else read.answer.approvals = structuredClone(engine.waiting);
+    else {
+      // Of the turn the chat was running when it was read, and of no other.
+      const same = engine.pending !== null && engine.pending === read.answer.chat?.pending_turn;
+      read.answer.approvals = same ? structuredClone(engine.waiting) : [];
+    }
     read.stage += 1;
   }
 
@@ -433,14 +437,13 @@ class World {
     expect(words.length, 'a word is on screen twice').toBe(new Set(words).size);
     expect(JSON.stringify(state), 'something of another chat is shown').not.toContain('OTHER');
 
-    // Nor does a question leave the screen while it waits, not for a moment:
-    // that is where a person is about to click. Whatever put it there, an
-    // event or a read. (Its words tell it from every other: a server can give
-    // each call of a turn the same id.)
-    const waits = (question: PendingApproval) => engine.waiting.some((waiting) => waiting.detail === question.detail);
+    // Nor does a question leave the screen while it waits, not for a moment
+    // and whatever put it there, an event or a read: a person is about to
+    // click on it.
     const asking = live?.approvals ?? [];
     for (const question of this.asking) {
-      if (waits(question)) expect(asking, 'a question left the screen while it waited').toContainEqual(question);
+      const waits = engine.waiting.some((waiting) => waiting.call_id === question.call_id);
+      if (waits) expect(asking, 'a question left the screen while it waited').toContainEqual(question);
     }
     this.asking = asking;
     if (!live) return;
@@ -460,7 +463,7 @@ class World {
     // whatever else is going on.
     for (const { turn_id, event } of this.arrived) {
       if (event.type !== 'approval_needed' || turn_id !== live.turn_id) continue;
-      const question = engine.waiting.find((waiting) => waiting.detail === event.detail);
+      const question = engine.waiting.find((waiting) => waiting.call_id === event.call_id);
       if (question) expect(live.approvals).toContainEqual(question);
     }
   }
