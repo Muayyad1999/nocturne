@@ -8,6 +8,7 @@ import {
   isFinished,
   linkedFrom,
   openUndo,
+  planRefusal,
   predictedLines,
   rollbackCandidates,
   stateTone,
@@ -217,6 +218,30 @@ describe('the link between a change and its undo', () => {
     expect(openUndo({ status: 'missing' })).toBe(false);
     // Until the undo has been read, the button waits too.
     expect(openUndo({ status: 'loading' })).toBe(true);
+  });
+});
+
+describe('why a planning came to nothing', () => {
+  const PLAN = { plan_hash: 'a1' } as Plan;
+  const target = (plan?: Plan) => ({ device_id: 'a', intent: { type: 'lines', lines: [] }, plan }) as Change['targets'][number];
+  const failed = (error: string) => ({ kind: 'changes.plan', state: 'failed', error }) as const;
+
+  it('is the job’s own reason, without a count that says nothing for one device', () => {
+    const job = failed('1 of 1 devices could not be planned: an armed revert was left behind');
+    expect(planRefusal({ targets: [target()] }, job)).toBe('an armed revert was left behind');
+  });
+
+  it('keeps the count where there are more devices than the one it names', () => {
+    const job = failed('1 of 2 devices could not be planned: CORE-1 did not answer');
+    expect(planRefusal({ targets: [target(PLAN), target()] }, job)).toBe(job.error);
+  });
+
+  it('is not told of a change that has its plans, nor by a job that did not fail or did not plan', () => {
+    const job = failed('1 of 1 devices could not be planned: no answer');
+    expect(planRefusal({ targets: [target(PLAN)] }, job)).toBeUndefined();
+    expect(planRefusal({ targets: [target()] }, undefined)).toBeUndefined();
+    expect(planRefusal({ targets: [target()] }, { ...job, state: 'running' })).toBeUndefined();
+    expect(planRefusal({ targets: [target()] }, { ...job, kind: 'changes.apply' })).toBeUndefined();
   });
 });
 

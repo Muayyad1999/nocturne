@@ -48,6 +48,11 @@ describe('whose reverts a change shows', () => {
     expect(row?.removeOn).toBeUndefined();
   });
 
+  it('goes by the entry’s own device while the inventory has not been read, instead of calling it gone', () => {
+    const [row] = ledgerOf(TOWER_A, PEER, [], [guardEntry()], undefined).open;
+    expect(row?.removeOn).toBe(TOWER_B);
+  });
+
   it('counts the ones a read has shown gone, and does not list them as armed', () => {
     const ledger = ledgerOf(
       TOWER_A,
