@@ -778,8 +778,9 @@ async fn retries_recover_lost_datagrams() {
     config.retries = 2;
     config.max_repetitions = 3;
     let mut walker = Client::connect(config).await.unwrap();
+    let column = oid(oids::IF_DESCR);
     let (walked, ()) = tokio::join!(
-        walker.walk(&oid(oids::IF_DESCR), usize::MAX),
+        walker.walk(&column, usize::MAX),
         relay.time_out_after(&[1, 3, 4])
     );
     let walked = walked.unwrap();
