@@ -41,7 +41,7 @@ pub(crate) const DICTIONARY: &[(&str, &str)] = &[
     ("radio set key", "Key of the network"),
     ("radio set channel", "Control frequency in MHz, or auto"),
     ("radio set width", "Width of the channel in MHz"),
-    ("radio set offset", "Centre less control frequency in MHz"),
+    ("radio set offset", "Centre minus control frequency in MHz"),
     (
         "radio set scan-list",
         "Frequencies to walk, comma-separated, or default",

@@ -246,7 +246,8 @@ pub struct RfSource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control_mhz: Option<u32>,
     /// What a scan prints of it. Left out, they follow its place in the list:
-    /// the seventh is `02:00:5e:20:00:07`, `NEIGHBOR`, `nb-7`.
+    /// the seventh is `02:00:5e:20:00:07`, `NEIGHBOR`, `nb-7` (or a number
+    /// nobody has, where another source of the node goes by that address).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -796,7 +797,7 @@ pub enum Fault {
         control_mhz: u32,
     },
     /// Addition to the contract: a scan of this lab radio goes on after its
-    /// last round, until the console that runs it stops it or closes.
+    /// last round, until the fault is cleared or its console stops it.
     ScanNeverEnds {
         node: NodeId,
     },

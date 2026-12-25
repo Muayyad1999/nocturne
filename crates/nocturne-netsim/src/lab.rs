@@ -389,8 +389,10 @@ impl Lab {
     }
 
     /// What transmits in the lab's air besides its own radios
-    /// ([`LabSpec::rf`]), as it was given. An interferer that a fault brought
-    /// is not among them: it is in [`Lab::faults`].
+    /// ([`LabSpec::rf`]), as it was given; with its address and name written
+    /// out where its place in the list does not say them any more. An
+    /// interferer that a fault brought is not among them: it is in
+    /// [`Lab::faults`].
     pub fn rf_sources(&self) -> Vec<RfSource> {
         self.world.rf_sources()
     }
