@@ -136,18 +136,19 @@ describe('deleting a scan', () => {
   const asked = () => document.querySelector('[role="dialog"]') !== null;
 
   it('waits for the answer, and a no keeps it', async () => {
-    await openPage([SWEEP_SCAN]);
+    await openPage([SWEEP_SCAN, SNMP_ONLY_SCAN]);
     press(`Delete the sweep of ${SWEEP_SCAN.targets}`);
     await until(asked);
     expect(engine.deleted).toEqual([]);
     press('Cancel');
     await until(() => !asked());
-    expect(engine.deleted).toEqual([]);
 
-    press(`Delete the sweep of ${SWEEP_SCAN.targets}`);
+    // The one that is meant next is deleted, and by then a deletion the "no"
+    // had not stopped would have been sent as well.
+    press(`Delete the sweep of ${SNMP_ONLY_SCAN.targets}`);
     await until(asked);
     press('Delete the scan');
-    await until(() => engine.deleted.length > 0);
-    expect(engine.deleted).toEqual([SWEEP_SCAN.id]);
+    await until(() => engine.deleted.includes(SNMP_ONLY_SCAN.id));
+    expect(engine.deleted).toEqual([SNMP_ONLY_SCAN.id]);
   });
 });

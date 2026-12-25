@@ -145,10 +145,6 @@ pub async fn plan(
             plan.excluded
         ));
     }
-    if plan.public {
-        plan.notes
-            .push("this scan covers public address space (allow_public)".into());
-    }
     Ok(plan)
 }
 

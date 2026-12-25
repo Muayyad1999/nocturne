@@ -103,7 +103,7 @@ async fn a_range_larger_than_the_cap_is_refused_as_a_block_is_not_looked_up_as_a
 }
 
 #[tokio::test]
-async fn public_address_space_needs_asking_for_and_is_announced() {
+async fn public_address_space_needs_asking_for() {
     let error = plan("198.51.100.0/30", 4096, false, NO_REFUSALS)
         .await
         .unwrap_err();
@@ -124,15 +124,7 @@ async fn public_address_space_needs_asking_for_and_is_announced() {
     let planned = plan("198.51.100.0/30", 4096, true, NO_REFUSALS)
         .await
         .unwrap();
-    assert!(planned.public);
-    assert!(
-        planned
-            .notes
-            .iter()
-            .any(|note| note.contains("public address space")),
-        "the job log must say it swept public space: {:?}",
-        planned.notes
-    );
+    assert!(planned.public, "the scan's record and its job log say so");
 }
 
 #[tokio::test]
@@ -317,11 +309,16 @@ async fn the_scan_method_refuses_the_same_things_the_planner_does() {
         .await
         .unwrap();
     assert_eq!(scan["scan"]["allow_public"], true);
-    assert!(
-        job.log
-            .iter()
-            .any(|line| line.message.contains("public address space")),
-        "the job log must record it: {:?}",
+    let said: Vec<&str> = job
+        .log
+        .iter()
+        .filter(|line| line.message.contains("public address space"))
+        .map(|line| line.level.as_str())
+        .collect();
+    assert_eq!(
+        said,
+        ["warn"],
+        "the job log warns of it, once: {:?}",
         job.log
     );
 }

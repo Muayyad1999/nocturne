@@ -297,6 +297,67 @@ async fn hosts_only_the_neighbour_table_knows_share_the_limit_on_announcements()
 }
 
 #[tokio::test]
+async fn a_screen_is_told_to_read_the_finds_a_running_sweep_no_longer_announces() {
+    let (lab, probes) = support::lab(&[]).await;
+    for last in 1..=230u8 {
+        probes.host(&format!("10.0.0.{last}"), FakeHost::alive());
+    }
+    // This one keeps the sweep running for as long as the test needs it to.
+    probes.host(
+        "10.0.0.240",
+        FakeHost::alive().slow(Duration::from_secs(3_600)),
+    );
+    let mut events = support::Events::new(&lab.app);
+    let started = lab
+        .app
+        .rpc(
+            "discovery.scan",
+            json!({"targets": "10.0.0.0/24", "ports": "", "rate": 20_000}),
+        )
+        .await
+        .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let told = loop {
+        let progress = events.of("discovery.progress");
+        if let Some(told) = progress.into_iter().find(|told| told["streaming"] == false) {
+            break told;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "nothing says that there is more to read than was announced"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(told["scan_id"], started["scan_id"]);
+    let found = told["found"].as_u64().unwrap();
+    assert!(found >= crate::scan::FOUND_EVENTS, "{told}");
+    // And they can be read, while the scan is still running.
+    let scan = lab
+        .app
+        .rpc(
+            "discovery.scan_get",
+            json!({"scan_id": started["scan_id"], "limit": 1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan["scan"]["state"], "running");
+    assert!(
+        scan["total"].as_u64().unwrap() >= found,
+        "{}",
+        scan["total"]
+    );
+
+    lab.app
+        .rpc("jobs.cancel", json!({"id": started["job_id"]}))
+        .await
+        .unwrap();
+    nocturne_app::jobs::wait(&lab.app, started["job_id"].as_str().unwrap())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_sweep_can_be_stopped_while_it_asks_what_silent_hosts_are_called() {
     let (lab, probes) = support::lab(&[]).await;
     // Every host here is known from the neighbour table alone. The resolver
@@ -527,6 +588,35 @@ async fn once_an_agent_has_answered_it_is_offered_no_further_credential() {
     let switch = support::host_at(&hosts, "10.0.0.7");
     assert_eq!(switch["snmp"]["credential_name"], "campus-ro");
     assert_eq!(support::evidence_for(switch, "snmp").len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_that_tells_a_credential_nothing_is_asked_with_the_next_one() {
+    let (lab, probes) = support::lab(&[]).await;
+    let barred = support::snmp_credential(&lab.app, "billing-ro", "bil").await;
+    let reader = support::snmp_credential(&lab.app, "campus-ro", "cam").await;
+    // The agent lets the first one in, and its view holds nothing of what
+    // describes a system: every one of the four objects is "no such object".
+    probes.host(
+        "10.0.0.7",
+        FakeHost::alive()
+            .snmp("bil", SysInfo::default())
+            .snmp("cam", support::ios_sysinfo("SW-7")),
+    );
+
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.7", "ports": "", "snmp_credential_ids": [barred, reader]}),
+    )
+    .await
+    .unwrap();
+
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let switch = support::host_at(&hosts, "10.0.0.7");
+    assert_eq!(switch["snmp"]["sys_name"], "SW-7");
+    // The credential it is added with is the one that can read it.
+    assert_eq!(switch["snmp"]["credential_name"], "campus-ro");
+    assert_eq!(switch["suggested"]["snmp_credential_id"], reader.as_str());
 }
 
 #[tokio::test]
@@ -1037,8 +1127,11 @@ async fn scans_are_listed_searchable_deletable_and_pruned() {
         .iter()
         .map(|scan| scan["id"].as_str().unwrap())
         .collect();
-    assert_eq!(kept.len(), 2, "keep_scans = 2 keeps the newest two");
-    assert!(kept.contains(&ids[2].as_str()) && !kept.contains(&ids[0].as_str()));
+    assert_eq!(
+        kept,
+        [&ids[2], &ids[1]],
+        "keep_scans = 2 keeps the newest two, and the newest is listed first"
+    );
 
     // The oldest scan's finds went with it.
     assert_eq!(
