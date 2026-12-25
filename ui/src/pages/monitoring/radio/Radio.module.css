@@ -176,8 +176,11 @@
   color: var(--text-3);
 }
 
-/* A radio and how it is reached: the name is cut before the way is. */
+/* A radio and how it is reached: the name is cut before the way is. It holds
+   the words that are only read aloud, too: placed against the page instead,
+   they would make it as wide as the table is. */
 .radio {
+  position: relative;
   display: flex;
   min-width: 0;
 }
