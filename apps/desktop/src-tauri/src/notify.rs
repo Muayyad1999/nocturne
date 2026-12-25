@@ -841,20 +841,25 @@ mod tests {
     async fn what_was_dealt_with_inside_the_gap_is_not_in_its_summary() {
         let desktop = Desktop::start().await;
         desktop.raise("critical", json!({})).await;
-        let mut held = Vec::new();
-        for _ in 0..5 {
-            held.push(desktop.raise("critical", json!({})).await["id"].clone());
-        }
         assert_eq!(desktop.shown().len(), 1);
+        let mut held = Vec::new();
+        for link in 0..5 {
+            let key = json!({"dedup_key": format!("link.{link}")});
+            held.push(desktop.raise("critical", key).await["id"].clone());
+        }
 
-        // One link came back, somebody took a second alert, and put a third
-        // off. A fourth is only seen again.
-        let id = json!({"id": held[0]});
-        desktop.rpc("alerts.resolve", id).await;
-        let id = json!({"id": held[1], "note": "on it"});
-        desktop.rpc("alerts.ack", id).await;
-        let id = json!({"id": held[2], "minutes": 30});
-        desktop.rpc("alerts.snooze", id).await;
+        // One link came back, somebody took the second and put the third
+        // off. The fourth is seen again, which makes it no more than one.
+        for (method, params) in [
+            ("alerts.resolve", json!({"id": held[0]})),
+            ("alerts.ack", json!({"id": held[1], "note": "on it"})),
+            ("alerts.snooze", json!({"id": held[2], "minutes": 30})),
+        ] {
+            desktop.rpc(method, params).await;
+        }
+        desktop
+            .raise("critical", json!({"dedup_key": "link.3"}))
+            .await;
         tokio::time::sleep(MIN_GAP).await;
         assert_eq!(
             desktop.shown(),
