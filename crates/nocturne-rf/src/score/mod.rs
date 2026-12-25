@@ -405,6 +405,17 @@ impl<'a> Other<'a> {
 
     /// That link's `Q` on its own channel with this link on `at`.
     fn share_with(&self, at: &Channel) -> Result<f64, String> {
+        // That link's channel comes from a device's read: one wider than any
+        // radio's would be laid over 5 MHz bins one by one, gigabytes of them
+        // near u32::MAX. Judged first, because it is also why its table has
+        // no rate for it.
+        let current = &self.link.current;
+        if current.width_mhz == 0 || current.width_mhz > MAX_WIDTH_MHZ {
+            return Err(format!(
+                "its channel is {} MHz wide, which is no channel",
+                current.width_mhz
+            ));
+        }
         let arith = self
             .arith
             .as_ref()
@@ -420,16 +431,6 @@ impl<'a> Other<'a> {
                 })
                 .collect()
         };
-        let current = &self.link.current;
-        // That link's channel comes from a device's read: one wider than any
-        // radio's would be laid over 5 MHz bins one by one, gigabytes of them
-        // near u32::MAX, before anything could refuse it.
-        if current.width_mhz == 0 || current.width_mhz > MAX_WIDTH_MHZ {
-            return Err(format!(
-                "its channel is {} MHz wide, which is no channel",
-                current.width_mhz
-            ));
-        }
         let master = self
             .master
             .figures(current, &extra(End::Master), 0.0, arith)?;
