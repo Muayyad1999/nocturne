@@ -59,6 +59,12 @@ const COVERAGE = [
   row('d2', 'SW2'),
   row('d3', 'SW3', { running: undefined, versions: 0, last_error: 'authentication failed' }),
   row('d4', 'SW4'),
+  row('d5', 'SW5', {
+    running: undefined,
+    versions: 0,
+    last_attempt_at: AT,
+    absent: { running: { deleted: true, last_number: 2 } },
+  }),
 ];
 
 const DIFF: DiffResult = {
@@ -222,6 +228,13 @@ describe('two devices side by side', () => {
     expect(words()).toContain('authentication failed');
     press(/^Back up SW3 now$/);
     expect(onBackUp).toHaveBeenCalledWith('d3');
+  });
+
+  it('says so when what was stored of the other one has been deleted', () => {
+    compare({ other: 'd5' });
+    expect(words()).toContain('No running configuration of SW5 is stored');
+    expect(words()).toContain('All its versions have been deleted; the last one was version 2.');
+    expect(words()).not.toContain('Nobody has looked');
   });
 
   it('keeps the last answer in sight, dimmed, while the next one is on its way', () => {

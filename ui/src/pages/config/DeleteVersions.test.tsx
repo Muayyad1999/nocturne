@@ -169,6 +169,18 @@ describe('deleting old versions', () => {
     expect(deleted).toHaveBeenCalledExactlyOnceWith({ device_id: 'd1', kind: 'running' });
   });
 
+  it('does not say of which of the two histories the newest stays when it cannot tell', () => {
+    engine = () => ({ ...NOTHING, kept_newest: [105] });
+    show();
+    expect(plan()).toContain('Stays: the newest running configuration.');
+    act(() => (document.querySelector('input[type="checkbox"]') as HTMLInputElement).click());
+    expect(asked.at(-1)).not.toHaveProperty('kind');
+    expect(plan()).toContain('Stays: the newest of one of the two.');
+    engine = () => ({ ...NOTHING, kept_newest: [105, 205] });
+    show();
+    expect(plan()).toContain('Stays: the newest running and startup configuration.');
+  });
+
   it('of one version asks about that one only', () => {
     engine = () => ({ ...NOTHING, deleted: 1, versions: [gone(2)] });
     const { lines, first_seen, ...rest } = gone(2);

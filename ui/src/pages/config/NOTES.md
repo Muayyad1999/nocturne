@@ -99,15 +99,16 @@ below.
   without a placeholder in it says that there are none *in the lines shown
   here*: the configuration they are from may well have some, and saying "this
   configuration has none" there contradicted the text beside it.
-* **Four states, not one.** "Never captured", "captured and empty", "could
-  not be read" and "not backed up on purpose" are four different answers and
-  `captureState` keeps them apart everywhere: the coverage table says
-  *never* rather than a zero, the history tab of a never-captured device is
-  an empty state that says in words that this is **not** an empty
-  configuration, and a stored version with no lines is a third screen that
-  shows its checksum and its timestamp, because it *was* read. The backend
-  agrees: `config.latest` answers `not_found` with "has no running-config
-  backup yet", and that sentence is quoted rather than paraphrased.
+* **Five states, not one.** "Never captured", "captured and empty", "captured
+  and deleted since", "could not be read" and "not backed up on purpose" are
+  five different answers and `captureState` keeps them apart everywhere: the
+  coverage table says *never* or *deleted* rather than a zero, the history tab
+  of a never-captured device is an empty state that says in words that this is
+  **not** an empty configuration, and a stored version with no lines is a third
+  screen that shows its checksum and its timestamp, because it *was* read. Why
+  nothing is stored is the engine's to say (`Coverage.absent`), and
+  `whyNothing` repeats it: "nobody has looked yet" used to be said of a
+  startup configuration that the last backup had asked for and not got.
 * **The diff is the engine's, and so is the side-by-side.** `VersionDiff`
   renders `config.diff`'s lines, numbers, `…` gaps and counts as they
   arrived — the Changes screen's reason applies here too. Side by side is

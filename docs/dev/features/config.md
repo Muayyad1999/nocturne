@@ -76,17 +76,18 @@ count: a change that saves is one new version in each.
   record has been deleted is `gone`.
 * **Deleting.** `config.delete` never takes a pinned version, not even one that
   was pinned while the deletion was under way, and takes the newest one only
-  when a whole history is deleted: the next backup is compared with it. With `dry_run: true` it answers the same and deletes nothing, so that
-  what goes is named before it goes. A deletion is audited by numbers ("Deleted
-  versions 1, 3, 4 of the running-config of `SW1`") and publishes
-  `config.deleted {device_ids, version_ids}`. A later backup counts on from the
-  last number, also after everything was deleted.
+  when a whole history is deleted: the next backup is compared with it. With
+  `dry_run: true` it answers the same and deletes nothing, so that what goes is
+  named before it goes. A deletion is audited by numbers ("Deleted versions 1,
+  3, 4 of the running-config of `SW1`") and publishes `config.deleted
+  {device_ids, version_ids}`. A later backup counts on from the last number,
+  also after everything was deleted.
 
 ## Reading (contract)
 
 | Method | Params → Result |
 |---|---|
-| `config.devices` | `{device_ids?, filter?}` → `[{device_id, name, profile, lab, running: {version_id, number, versions, fetched_at, lines, sha256}?, startup: {..}?, versions, last_change_at?, last_error?, last_attempt_at?, skipped?}]` — the backup coverage table. `running.versions` and `startup.versions` count one history each; the outer `versions` is their sum. |
+| `config.devices` | `{device_ids?, filter?}` → `[{device_id, name, profile, lab, running: {version_id, number, versions, fetched_at, lines, sha256}?, startup: {..}?, versions, absent?: {running?: {deleted, last_number?, note?}, startup?: {..}}, last_change_at?, last_error?, last_attempt_at?, skipped?}]` — the backup coverage table. `running.versions` and `startup.versions` count one history each; the outer `versions` is their sum. `absent` says what is known about a kind of which nothing is stored: that its versions have been deleted (`last_number` is the last one's number), or why the last backup that worked did not bring one (`note`). A kind that is neither stored nor in `absent` has never been looked for: "deleted", "could not be read" and "never captured" are three answers. |
 | `config.versions` | `{device_id, kind?: "running", limit?: 50, before_id?}` → `[ConfigVersion{id, number, device_id, kind, sha256, lines, bytes, first_seen, last_seen, replaced_at?, origin, pinned, pin_reasons?, note?, previous_id?, previous_number?, added?, removed?, changes?}]`, newest first, at most 500. Or `{version_ids: [..]}` (at most 500): those versions, in the order asked, without the ones that are no longer kept — for whoever holds ids and shows numbers, as a change does. |
 | `config.get` | `{version_id, redact?: true}` → `{version, text, redacted: bool}` |
 | `config.latest` | `{device_id, kind?, redact?}` → same, or `not_found` with "no backup yet" |

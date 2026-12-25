@@ -157,7 +157,11 @@ export function DeleteVersions({ deviceId, deviceName, kind, only, onClose, onDe
                 {goneWords(plan.data.versions)}, {goneSpan(plan.data.versions)}.
               </p>
             )}
-            <Stays pinned={plan.data.kept_pinned.length} newest={plan.data.kept_newest.length} kind={kind} />
+            <Stays
+              pinned={plan.data.kept_pinned.length}
+              newest={plan.data.kept_newest.length}
+              kind={only || !both ? kind : null}
+            />
           </div>
         )}
       </div>
@@ -165,15 +169,14 @@ export function DeleteVersions({ deviceId, deviceName, kind, only, onClose, onDe
   );
 }
 
-/** What was meant and stays all the same. */
-function Stays({ pinned, newest, kind }: { pinned: number; newest: number; kind: ConfigKind }) {
+/** What was meant and stays all the same. `kind` is null where both histories were meant. */
+function Stays({ pinned, newest, kind }: { pinned: number; newest: number; kind: ConfigKind | null }) {
   if (pinned === 0 && newest === 0) return null;
   const parts = [
     pinned > 0 && `${formatCount(pinned)} pinned`,
-    newest > 0 &&
-      (newest === 1
-        ? `the newest ${KIND_LABEL[kind].toLowerCase()}`
-        : 'the newest running and startup configuration'),
+    newest > 1
+      ? 'the newest running and startup configuration'
+      : newest === 1 && (kind ? `the newest ${KIND_LABEL[kind].toLowerCase()}` : 'the newest of one of the two'),
   ].filter(Boolean);
   return <p>Stays: {parts.join(' and ')}.</p>;
 }

@@ -14,10 +14,10 @@
  *
  * The one thing this view must never do is make a device that has never been
  * captured look like a device with an empty configuration. The first has no
- * version, no timestamp and no checksum, and the backend says so in words
- * (`not_found`: "has no running-config backup yet"); the second is a stored
- * version with a time, a checksum and nothing in it. They get different
- * screens, and the words come from the engine.
+ * version, no timestamp and no checksum; the second is a stored version with
+ * a time, a checksum and nothing in it. A device whose versions have all been
+ * deleted is a third thing. They get different screens, and why nothing is
+ * stored is the engine's to say.
  */
 
 import { Camera, FileClock, FileX, GitCompare, SaveOff, Trash } from 'lucide-react';
@@ -39,7 +39,7 @@ import type { HistoryPlace } from './place';
 import styles from './History.module.css';
 import { VersionList } from './VersionList';
 import { VersionPane, type Go } from './VersionPane';
-import { KIND_LABEL } from './vocab';
+import { KIND_LABEL, whyNothing } from './vocab';
 
 export interface HistoryTabProps {
   coverage: Coverage[] | undefined;
@@ -148,7 +148,7 @@ export function HistoryTab({
           onRetry={() => void history.refetch()}
         />
       ) : versions.length === 0 ? (
-        <NeverCaptured
+        <NothingStored
           row={row}
           kind={kind}
           deviceId={deviceId}
@@ -177,11 +177,12 @@ export function HistoryTab({
 }
 
 /**
- * Nothing has ever been captured. This is not an empty configuration and it
- * does not pretend to be one: there is no version, no time and no checksum,
- * and the way out is one button.
+ * Nothing is stored. This is not an empty configuration and it does not
+ * pretend to be one: there is no version, no time and no checksum. Whether
+ * nobody has looked, the device would not say, or somebody deleted what there
+ * was is said with it, and the way out is one button.
  */
-function NeverCaptured({
+function NothingStored({
   row,
   kind,
   deviceId,
@@ -194,30 +195,29 @@ function NeverCaptured({
   onBackUp: (deviceId: string) => void;
   backingUp: boolean;
 }) {
-  const skipped = row?.skipped;
-  const error = row?.last_error;
+  const deleted = row?.absent?.[kind]?.deleted === true;
+  const from = row ? ` from ${row.name}` : '';
   return (
     <EmptyState
       icon={Camera}
-      title={`No ${kind === 'running' ? 'running' : 'startup'} configuration has ever been captured${
-        row ? ` from ${row.name}` : ''
-      }`}
+      title={
+        deleted
+          ? `No ${kind} configuration${from} is stored any more`
+          : `No ${kind} configuration has ever been captured${from}`
+      }
       description={
         <>
-          <span className={styles.emptyLine}>
-            This device has no stored {kind} configuration at all — which is different from having an
-            empty one. Nobody has looked yet, so Nocturne has nothing to show, diff or check.
-          </span>
-          {skipped && (
-            <span className={styles.emptyLine} data-testid="skip-reason">
-              Nocturne does not back this device up: {skipped}
+          {!deleted && (
+            <span className={styles.emptyLine}>
+              This device has no stored {kind} configuration at all — which is different from having an
+              empty one.
             </span>
           )}
-          {error && (
-            <span className={styles.emptyLine} data-testid="last-error">
-              The last attempt failed: {error}
+          {whyNothing(row, kind).map((reason) => (
+            <span key={reason} className={styles.emptyLine}>
+              {reason}
             </span>
-          )}
+          ))}
         </>
       }
       action={
@@ -303,6 +303,7 @@ function Loaded({
   };
 
   const beside = versions.findIndex((entry) => entry.id === version.version?.id);
+  const failed = version.failed ?? asked.failed;
 
   return (
     <>
@@ -401,6 +402,15 @@ function Loaded({
               <Skeleton shape="block" height={28} />
               <Skeleton shape="block" height={320} />
             </div>
+          ) : failed ? (
+            <div className={styles.pane}>
+              <ErrorState
+                title="That version could not be looked up"
+                error={failed.error}
+                onRetry={() => void failed.refetch()}
+                size="compact"
+              />
+            </div>
           ) : (
             <div className={styles.pane}>
               <EmptyState
@@ -444,5 +454,7 @@ function useListed(versions: readonly ConfigVersion[], id: number | null) {
   return {
     version: listed ?? asked.data?.[0],
     loading: id !== null && listed === undefined && asked.isPending,
+    /** Nobody could be asked, which is not the same as the version being gone. */
+    failed: listed === undefined && asked.isError ? asked : undefined,
   };
 }

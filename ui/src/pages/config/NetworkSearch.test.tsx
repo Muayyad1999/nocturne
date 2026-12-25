@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SearchMatch, SearchResult } from '@/api/types/config';
+import type { MissingResult, SearchMatch, SearchResult } from '@/api/types/config';
 import { readPlace } from './place';
 import { NetworkSearchTab } from './NetworkSearch';
 
@@ -30,11 +30,16 @@ const RESULT: SearchResult = {
   truncated: false,
 };
 
+/** What the engine answers: which devices have the line, and which have not. */
+const answers = vi.hoisted(() => ({
+  search: null as SearchResult | null,
+  missing: null as MissingResult | null,
+}));
 vi.mock('./data', () => {
   const idle = { isPending: false, isError: false, isFetching: false, refetch: () => undefined };
   return {
-    useSearch: () => ({ ...idle, data: RESULT }),
-    useMissing: () => ({ ...idle, data: undefined }),
+    useSearch: () => ({ ...idle, data: answers.search ?? RESULT }),
+    useMissing: () => ({ ...idle, data: answers.missing ?? undefined }),
   };
 });
 
@@ -50,9 +55,15 @@ function Where() {
 
 beforeEach(() => {
   address = '';
+  answers.search = null;
+  answers.missing = null;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  show();
+});
+
+function show(): void {
   act(() =>
     root.render(
       <MemoryRouter initialEntries={['/config/search']}>
@@ -72,7 +83,7 @@ beforeEach(() => {
       </MemoryRouter>,
     ),
   );
-});
+}
 
 afterEach(() => {
   document.getSelection()?.removeAllRanges();
@@ -112,5 +123,49 @@ describe('a hit of the search', () => {
   it('is of a version a person can call by its number', () => {
     expect(host.textContent).toContain('version 3');
     expect(host.textContent).not.toContain('4711');
+  });
+});
+
+describe('a search that found nothing', () => {
+  const words = () => host.textContent ?? '';
+  const whoHasNot = () => {
+    const buttons = [...host.querySelectorAll('button')];
+    act(() => buttons.find((entry) => /Who hasn’t got it/.test(entry.textContent ?? ''))!.click());
+  };
+
+  it('says about how many devices that is an answer', () => {
+    answers.search = { ...RESULT, matches: [], devices_matched: 0, devices_searched: 4, devices_without_backup: 2 };
+    show();
+    expect(words()).toContain('No device has a line matching “helper-address”');
+    expect(words()).toContain('Of 6 devices, 2 had no stored configuration to look in');
+  });
+
+  it('is no answer about anything when no configuration is stored', () => {
+    answers.search = { ...RESULT, matches: [], devices_matched: 0, devices_searched: 0, devices_without_backup: 3 };
+    answers.missing = {
+      devices: [],
+      devices_searched: 0,
+      without_backup: ['SW1', 'SW2', 'SW3'].map((name) => ({ device_id: name, name, lab: false })),
+    };
+    show();
+    expect(words()).toContain('No running configuration is stored to search in');
+    expect(words()).not.toContain('No device has');
+    whoHasNot();
+    expect(words()).toContain('No running configuration is stored to search in');
+    expect(words()).not.toContain('Every device searched has it');
+  });
+
+  it('names the devices that could not be judged, without claiming that nobody ever looked', () => {
+    answers.missing = {
+      devices: [],
+      devices_searched: 2,
+      without_backup: [{ device_id: 'd9', name: 'SW9', lab: false }],
+    };
+    show();
+    whoHasNot();
+    expect(words()).toContain('All 2 devices with a stored configuration contain a matching line.');
+    expect(words()).toContain(
+      '1 device could not be judged at all, because no running configuration of it is stored: SW9.',
+    );
   });
 });

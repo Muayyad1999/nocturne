@@ -371,5 +371,35 @@ test('old versions go once they have been named, and a pinned one stays', async 
     page.getByText('Version 3 is no longer kept, so this is what both of them changed together.'),
   ).toBeVisible();
 
+  // Everything can go as well, once nothing is pinned. That there was a history is still known.
+  await page.getByRole('button', { name: /^Version 2/ }).click();
+  await page.getByRole('button', { name: 'Unpin' }).click();
+  await expect(page.getByRole('button', { name: 'Pin', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Actions for these versions' }).click();
+  await page.getByRole('menuitem', { name: 'Delete old versions…' }).click();
+  await dialog.getByRole('radio', { name: /^Every version, the newest included/ }).check();
+  await dialog.getByRole('checkbox', { name: 'The startup configuration’s too' }).check();
+  await expect(dialog.getByTestId('deletion-plan')).toContainText(
+    'versions 2 and 4 of the running configuration',
+  );
+  await dialog.getByRole('button', { name: /^Delete \d+ versions$/ }).click();
+  await expect(page.getByText('No running configuration from Tidy/SW1 is stored any more')).toBeVisible();
+  await expect(
+    page.getByText('All its versions have been deleted; the last one was version 4.'),
+  ).toBeVisible();
+  await openApp(page, '/config', { backend });
+  const row = page
+    .getByRole('table', { name: 'Backup coverage' })
+    .getByRole('row')
+    .filter({ hasText: 'Tidy/SW1' });
+  await expect(row.getByText('Deleted', { exact: true })).toBeVisible();
+  await expect(row.getByText('Never captured')).toHaveCount(0);
+
+  // What is read next is version 5: the number 1 was given to another text.
+  await backUp(rpc, [device]);
+  await openApp(page, `/config/history?device=${device}`, { backend });
+  await expect(page.getByRole('heading', { name: /^Version 5/ })).toBeVisible();
+  await expect(rows(page)).toHaveCount(1);
+
   expect(console.messages).toEqual([]);
 });

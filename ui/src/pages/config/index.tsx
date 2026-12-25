@@ -16,8 +16,9 @@
  *   taken out, and asks once per session before showing one — which the
  *   backend records in the audit trail.
  * - A configuration that was never captured is not an empty configuration.
- *   "Never captured", "captured and empty", "could not be read" and "not
- *   backed up on purpose" are four states with four different screens.
+ *   "Never captured", "captured and empty", "captured and deleted since",
+ *   "could not be read" and "not backed up on purpose" are five states with
+ *   five different screens.
  */
 
 import { Camera, FileClock, HardDriveDownload, Search, ShieldCheck, Target } from 'lucide-react';

@@ -72,27 +72,29 @@ export function originTone(origin: string): StatusTone | 'ai' | 'neutral' {
 // ------------------------------------------------------------ coverage state
 
 /**
- * What a device's backup coverage amounts to. These are four different
+ * What a device's backup coverage amounts to. These are five different
  * things and the screen must never blur them:
  *
  * - `never`    nothing has ever been captured. Not an empty configuration.
  * - `captured` there is a stored configuration.
+ * - `deleted`  there was one, and everything that was stored has been deleted.
  * - `failed`   nothing is stored and the last attempt failed, with a reason.
  * - `skipped`  the device is deliberately not backed up (monitor-only, or its
  *              device type defines no configuration command).
  */
-export type CaptureState = 'never' | 'captured' | 'failed' | 'skipped';
+export type CaptureState = 'never' | 'captured' | 'deleted' | 'failed' | 'skipped';
 
 export function captureState(row: Coverage): CaptureState {
   if (row.running || row.startup) return 'captured';
   if (row.skipped) return 'skipped';
   if (row.last_error) return 'failed';
-  return 'never';
+  return row.absent?.running?.deleted || row.absent?.startup?.deleted ? 'deleted' : 'never';
 }
 
 export const CAPTURE_WORD: Record<CaptureState, string> = {
   never: 'Never captured',
   captured: 'Captured',
+  deleted: 'Deleted',
   failed: 'Could not be read',
   skipped: 'Not backed up',
 };
@@ -100,6 +102,7 @@ export const CAPTURE_WORD: Record<CaptureState, string> = {
 export const CAPTURE_TONE: Record<CaptureState, StatusTone> = {
   never: 'idle',
   captured: 'ok',
+  deleted: 'idle',
   failed: 'crit',
   skipped: 'idle',
 };
@@ -109,6 +112,8 @@ export function captureSentence(row: Coverage): string {
   switch (captureState(row)) {
     case 'never':
       return 'Nothing has ever been captured from this device. That is not the same as an empty configuration — nobody has looked yet.';
+    case 'deleted':
+      return 'Everything that was captured from this device has been deleted. The next backup starts its history over.';
     case 'failed':
       return row.last_error ?? 'The last attempt to read this device failed.';
     case 'skipped':
@@ -118,6 +123,27 @@ export function captureSentence(row: Coverage): string {
         ? `There is a stored configuration, but the most recent attempt failed: ${row.last_error}`
         : 'A configuration is stored for this device.';
   }
+}
+
+/**
+ * Why no configuration of a kind is stored: a sentence for each thing that is
+ * known about it. "Nobody has looked yet" is one of the answers, and given
+ * only where it is the right one.
+ */
+export function whyNothing(row: Coverage | undefined, kind: ConfigKind): string[] {
+  if (!row) return [];
+  const absent = row.absent?.[kind];
+  const known: string[] = [];
+  if (absent?.deleted) {
+    const last = absent.last_number === undefined ? '' : `; the last one was version ${absent.last_number}`;
+    known.push(`All its versions have been deleted${last}. The next backup starts its history over.`);
+  }
+  if (row.skipped) known.push(`Nocturne does not back this device up: ${row.skipped}`);
+  if (row.last_error) known.push(`The last attempt failed: ${row.last_error}`);
+  // The engine's own words, which are a clause of a longer sentence elsewhere.
+  if (absent?.note) known.push(absent.note.charAt(0).toUpperCase() + absent.note.slice(1));
+  if (known.length === 0 && row.last_attempt_at === undefined) known.push('Nobody has looked yet.');
+  return known;
 }
 
 /** A capture that really is empty: the device answered, with nothing in it. */

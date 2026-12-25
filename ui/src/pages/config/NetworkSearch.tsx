@@ -161,7 +161,7 @@ export function NetworkSearchTab({
           description="Type a line and Nocturne looks through the latest stored configuration of every device — with the lines around each hit and the section they are in. Secrets are always hidden in these results."
         />
       ) : invert ? (
-        <MissingResults state={missing} query={sent} onOpen={onOpen} />
+        <MissingResults state={missing} query={sent} kind={kind} onOpen={onOpen} />
       ) : search.isError ? (
         <ErrorState
           title="That search could not be run"
@@ -174,6 +174,8 @@ export function NetworkSearchTab({
           <Skeleton shape="block" height={72} />
           <Skeleton shape="block" height={72} />
         </div>
+      ) : search.data?.devices_searched === 0 ? (
+        <NothingToSearch kind={kind} without={search.data.devices_without_backup} />
       ) : search.data ? (
         <>
           <Coverage
@@ -192,7 +194,9 @@ export function NetworkSearchTab({
               description={
                 search.data.devices_without_backup > 0
                   ? `Of ${plural(search.data.devices_searched + search.data.devices_without_backup, 'device')}, ${formatCount(search.data.devices_without_backup)} had no stored configuration to look in — so this is an answer about ${plural(search.data.devices_searched, 'device')}, not about the network.`
-                  : `All ${plural(search.data.devices_searched, 'device')} with a stored configuration were looked at.`
+                  : search.data.devices_searched === 1
+                    ? 'The one device there is was looked at.'
+                    : `All ${plural(search.data.devices_searched, 'device')} were looked at.`
               }
               size="compact"
             />
@@ -340,13 +344,36 @@ function Coverage({
   );
 }
 
+/**
+ * No configuration was looked through, so nothing was found out: neither that
+ * no device has the line, nor that every one of them has it.
+ */
+function NothingToSearch({ kind, without }: { kind: ConfigKind; without: number }) {
+  return (
+    <EmptyState
+      icon={SearchX}
+      title={`No ${kind} configuration is stored to search in`}
+      description={
+        without === 0
+          ? 'There is no device whose configuration could be stored.'
+          : without === 1
+            ? 'There is one device. Once it has been backed up, it can be searched here.'
+            : `There are ${plural(without, 'device')}. Once they have been backed up, they can be searched here.`
+      }
+      size="compact"
+    />
+  );
+}
+
 function MissingResults({
   state,
   query,
+  kind,
   onOpen,
 }: {
   state: ReturnType<typeof useMissing>;
   query: string;
+  kind: ConfigKind;
   onOpen: (deviceId: string) => void;
 }) {
   if (state.isError) {
@@ -362,12 +389,13 @@ function MissingResults({
     return <Skeleton shape="block" height={160} />;
   }
   const { devices, devices_searched, without_backup } = state.data;
+  if (devices_searched === 0) return <NothingToSearch kind={kind} without={without_backup.length} />;
   return (
     <>
       <div className={styles.coverage}>
         <strong>{plural(devices.length, 'device')}</strong>
         <span>
-          have no line matching <code>{query}</code>
+          {devices.length === 1 ? 'has' : 'have'} no line matching <code>{query}</code>
         </span>
         <span className={styles.quiet}>of {formatCount(devices_searched)} searched</span>
       </div>
@@ -375,7 +403,11 @@ function MissingResults({
         <EmptyState
           icon={Search}
           title="Every device searched has it"
-          description={`All ${plural(devices_searched, 'device')} with a stored configuration contain a matching line.`}
+          description={
+            devices_searched === 1
+              ? 'The one device with a stored configuration contains a matching line.'
+              : `All ${plural(devices_searched, 'device')} with a stored configuration contain a matching line.`
+          }
           size="compact"
         />
       ) : (
@@ -395,8 +427,9 @@ function MissingResults({
       )}
       {without_backup.length > 0 && (
         <p className={styles.unknown} data-testid="without-backup">
-          {plural(without_backup.length, 'device')} could not be judged at all, because nothing has ever
-          been captured from them: {without_backup.map((device) => device.name).join(', ')}.
+          {plural(without_backup.length, 'device')} could not be judged at all, because no {kind}{' '}
+          configuration of {without_backup.length === 1 ? 'it' : 'them'} is stored:{' '}
+          {without_backup.map((device) => device.name).join(', ')}.
         </p>
       )}
     </>

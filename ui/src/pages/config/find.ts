@@ -14,6 +14,8 @@ export interface Range {
 
 export interface FindResult {
   ranges: Range[];
+  /** There are more: these are only the first {@link MAX_MATCHES}. */
+  cut?: boolean;
   /** The regular expression could not be read; the engine's words would be nicer but this is local. */
   error?: string;
 }
@@ -23,7 +25,8 @@ export interface FindOptions {
   caseSensitive?: boolean;
 }
 
-const MAX_MATCHES = 5_000;
+/** Enough to walk through by hand, and few enough to mark without a pause. */
+export const MAX_MATCHES = 5_000;
 
 /**
  * Every place `query` occurs in `text`. An empty query matches nothing (not
@@ -49,13 +52,16 @@ export function findInText(text: string, query: string, options: FindOptions = {
   let start = 0;
   for (const line of text.split('\n')) {
     let at = 0;
-    while (at <= line.length && ranges.length < MAX_MATCHES) {
+    while (at <= line.length) {
       pattern.lastIndex = at;
       const match = pattern.exec(line);
       if (!match) break;
       const from = match.index;
       const to = from + match[0].length;
-      if (to > from) ranges.push({ from: start + from, to: start + to });
+      if (to > from) {
+        if (ranges.length === MAX_MATCHES) return { ranges, cut: true };
+        ranges.push({ from: start + from, to: start + to });
+      }
       at = to > from ? to : from + 1;
     }
     start += line.length + 1;

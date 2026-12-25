@@ -169,6 +169,16 @@ export interface CoverageSnapshot {
   sha256: string;
 }
 
+/** What is known about a history of which no version is stored. */
+export interface AbsentConfig {
+  /** It had versions, and all of them have been deleted: not the same as never having been captured. */
+  deleted: boolean;
+  /** The number the last of them had. */
+  last_number?: number;
+  /** Why the last backup that worked did not bring one. */
+  note?: string;
+}
+
 /** One row of the backup coverage table. */
 export interface Coverage {
   device_id: string;
@@ -180,6 +190,11 @@ export interface Coverage {
   startup?: CoverageSnapshot;
   /** Stored versions of both kinds together; each kind's own count is in its snapshot. */
   versions: number;
+  /**
+   * For each kind of which nothing is stored: what is known about why. A kind
+   * that is neither stored nor in here has never been looked for.
+   */
+  absent?: Partial<Record<ConfigKind, AbsentConfig>>;
   /** When the running configuration was last seen to differ from the version before it. */
   last_change_at?: number;
   /** Why the most recent backup attempt failed. */

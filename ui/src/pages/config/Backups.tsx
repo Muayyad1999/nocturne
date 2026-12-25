@@ -2,9 +2,10 @@
  * Who is backed up, who is not, and what the last backup did.
  *
  * The table is the coverage report (`config.devices`): one row per device,
- * with four states that are never blurred into one another — captured, never
- * captured, could not be read, and deliberately not backed up. A device with
- * no stored configuration says so in words; it does not show a zero.
+ * with five states that are never blurred into one another — captured, never
+ * captured, captured and deleted since, could not be read, and deliberately
+ * not backed up. A device with no stored configuration says so in words; it
+ * does not show a zero.
  */
 
 import { AlertTriangle, Camera, FileClock, GitCompare, HardDriveDownload, SaveOff, X } from 'lucide-react';
@@ -31,6 +32,7 @@ import {
   CAPTURE_WORD,
   captureSentence,
   captureState,
+  whyNothing,
 } from './vocab';
 
 export interface BackupsTabProps {
@@ -122,7 +124,7 @@ export function BackupsTab({
         row.running ? (
           <TimeAgo at={row.running.fetched_at} />
         ) : (
-          <span className={styles.never}>never</span>
+          <span className={styles.never}>{row.absent?.running?.deleted ? 'deleted' : 'never'}</span>
         ),
       sortValue: (row) => row.running?.fetched_at ?? 0,
     },
@@ -164,8 +166,13 @@ export function BackupsTab({
         row.startup ? (
           <TimeAgo at={row.startup.fetched_at} />
         ) : (
-          <Tooltip content="No startup configuration has been stored, so unsaved changes cannot be told from here.">
-            <span className={styles.never}>not read</span>
+          <Tooltip
+            content={[
+              'No startup configuration is stored, so unsaved changes cannot be told from here.',
+              ...whyNothing(row, 'startup'),
+            ].join(' ')}
+          >
+            <span className={styles.never}>{row.absent?.startup?.deleted ? 'deleted' : 'not read'}</span>
           </Tooltip>
         ),
       sortValue: (row) => row.startup?.fetched_at ?? 0,

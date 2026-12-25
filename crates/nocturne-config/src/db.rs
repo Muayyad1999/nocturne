@@ -355,6 +355,17 @@ pub(crate) fn counts(store: &Store) -> AppResult<Vec<(String, String, u64)>> {
     })
 }
 
+/// The number of the last version every history has had, stored or not:
+/// `(device_id, kind, number)`.
+pub(crate) fn counters(store: &Store) -> AppResult<Vec<(String, String, u32)>> {
+    store.with(|conn| {
+        let mut statement =
+            conn.prepare_cached("SELECT device_id, kind, last FROM config_counters")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect()
+    })
+}
+
 /// Note that a version was seen (again) at `seen`, and how large its text is.
 pub(crate) fn record(store: &Store, version_id: i64, seen: i64, bytes: u64) -> AppResult<()> {
     store.with(|conn| {

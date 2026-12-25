@@ -29,7 +29,7 @@ import { RedactedLine, RedactedNote } from './Redacted';
 import { askToReveal } from './reveal';
 import { VersionDiff } from './VersionDiff';
 import type { Go } from './VersionPane';
-import { KIND_LABEL, textOf } from './vocab';
+import { KIND_LABEL, textOf, whyNothing } from './vocab';
 
 /** Whether the secrets of `what` are shown. Choosing another device hides them again. */
 function useSecrets(what: string): [boolean, () => void] {
@@ -141,7 +141,7 @@ export function DevicePane({
         <EmptyState
           icon={Camera}
           title={`No ${kind} configuration of ${otherName} is stored`}
-          description={otherRow?.skipped ?? otherRow?.last_error ?? 'It has not been backed up yet.'}
+          description={whyNothing(otherRow, kind).join(' ')}
           action={
             <Button variant="primary" icon={Camera} loading={backingUp} onClick={() => onBackUp(other)}>
               Back up {otherName} now
