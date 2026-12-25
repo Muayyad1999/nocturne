@@ -370,6 +370,11 @@ fn a_radio_of_the_same_site_heard_by_a_survey_is_counted_once() {
     let mut fainter = heard_twice.link.master.surveys[1].clone();
     fainter.survey.networks[0].signal_dbm = Some(-60);
     heard_twice.link.master.surveys.push(fainter);
+    // But not what one heard that failed: such a survey measured nothing.
+    let mut louder = heard_twice.link.master.surveys[1].clone();
+    louder.survey.networks[0].signal_dbm = Some(-30);
+    louder.survey.ok = false;
+    heard_twice.link.master.surveys.push(louder);
     let heard_twice = evaluate(&heard_twice);
     let beside = scored(&heard_twice, ch(5765, 20));
     assert_eq!(beside.ends.master.quiet_snr_db, heard_alone);
@@ -994,20 +999,9 @@ fn a_channel_with_no_power_figure_is_not_a_target() {
         vec![usage("s", End::Slave, &[])],
     );
     input.candidates = candidates(&[ch(5795, 40)]);
-    let rows = &mut input
-        .link
-        .slave
-        .radio
-        .as_mut()
-        .unwrap()
-        .allowed
-        .as_mut()
-        .unwrap()
-        .rows;
-    rows.iter_mut()
-        .find(|row| row.control_mhz == 5785)
-        .unwrap()
-        .max_power_dbm = None;
+    for row in rows(&mut input.link.slave, &[5785]) {
+        row.max_power_dbm = None;
+    }
     let outcome = evaluate(&input);
     let unknown = scored(&outcome, ch(5795, 40));
     share(unknown.q, 1.0, 1.000);
@@ -1023,6 +1017,18 @@ fn a_channel_with_no_power_figure_is_not_a_target() {
     );
     assert_eq!(outcome.best, None);
     assert_eq!(outcome.decision, Decision::Stay);
+
+    // The figure missing under the channel in use: what the slave would give
+    // up elsewhere is not known, and there it has the power it has.
+    for row in rows(&mut input.link.slave, &[5745, 5785]) {
+        row.max_power_dbm = (row.control_mhz == 5785).then_some(30);
+    }
+    let outcome = evaluate(&input);
+    assert!(outcome.current.as_ref().unwrap().assumed.is_empty());
+    assert_eq!(
+        scored(&outcome, ch(5795, 40)).assumed,
+        vec!["the slave's permitted power on 5795/40"]
+    );
 }
 
 #[test]
@@ -1901,15 +1907,17 @@ fn an_operators_radio_at_an_end_nobody_surveyed_still_counts() {
     // Without the signal the level can be held against nothing: the channels
     // L2 is beside cannot be scored, and the others still can.
     let mut no_signal = input.clone();
-    no_signal.link.master.signal_dbm = None;
-    let unscored = evaluate(&no_signal);
-    let named: Vec<Channel> = unscored.not_scored.iter().map(|not| not.channel).collect();
-    assert_eq!(named, vec![ch(5765, 20), ch(5785, 20), ch(5805, 20)]);
-    assert_eq!(
-        unscored.not_scored[0].reason,
-        "no signal figure at the master to hold the noise of MAST/L2 on 5765/20 against"
-    );
-    assert_eq!(unscored.best, Some(ch(5825, 20)));
+    for signal in [None, Some(f64::NAN), Some(f64::INFINITY)] {
+        no_signal.link.master.signal_dbm = signal;
+        let unscored = evaluate(&no_signal);
+        let named: Vec<Channel> = unscored.not_scored.iter().map(|not| not.channel).collect();
+        assert_eq!(named, vec![ch(5765, 20), ch(5785, 20), ch(5805, 20)]);
+        assert_eq!(
+            unscored.not_scored[0].reason,
+            "no signal figure at the master to hold the noise of MAST/L2 on 5765/20 against"
+        );
+        assert_eq!(unscored.best, Some(ch(5825, 20)));
+    }
 
     // Declared synchronised, L2 is no noise to L1.
     input.link.master.own[0].synchronised = true;

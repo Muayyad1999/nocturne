@@ -85,7 +85,7 @@ pub struct Need {
     pub up_bps: Option<f64>,
     pub source: NeedSource,
     /// The top rate of the table at the present width. `None`: the table
-    /// holds no such width.
+    /// gives none there.
     pub ref_bps: Option<f64>,
     pub airtime: Airtime,
 }
@@ -234,7 +234,9 @@ pub fn need(
         down_bps,
         up_bps,
         source,
-        ref_bps,
+        // A table can overflow into an infinite rate, which no stored answer
+        // could hold.
+        ref_bps: ref_bps.filter(|top| top.is_finite()),
         airtime,
     })
 }

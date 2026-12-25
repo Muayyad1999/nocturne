@@ -220,6 +220,8 @@ fn a_neighbours_survey_that_heard_this_link_counts_it_once_and_where_it_goes() {
     for end in [End::Master, End::Slave] {
         let mut heard = beside("link-2", None);
         heard.couplings[0].end = end;
+        // An address of its own: neither end of L2 has it for a peer.
+        heard.couplings[0].addresses = vec!["00:0C:42:CC:00:01".to_string()];
         let receiver = match end {
             End::Master => &mut heard.link.master,
             End::Slave => &mut heard.link.slave,
@@ -230,7 +232,7 @@ fn a_neighbours_survey_that_heard_this_link_counts_it_once_and_where_it_goes() {
             &[5745, 5765, 5785, 5805, 5825],
             -95,
             ch(5785, 20),
-            vec![network("00-0c-42-aa-00-01", 5745, 20, -40)],
+            vec![network("00-0c-42-cc-00-01", 5745, 20, -40)],
         ))];
         let outcome = evaluate(&on_the_mast(5745, vec![heard]));
         let next_to_it = scored(&outcome, ch(5765, 20));

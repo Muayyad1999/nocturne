@@ -672,6 +672,11 @@ fn a_frequency_no_radio_has_is_in_no_bin() {
     assert!(heard(&wide).is_empty());
     wide.offset_mhz = None;
     assert!(heard(&wide).is_empty());
+    // Nor is one just past the last of them, some of whose places would reach
+    // below it.
+    wide.control_mhz = 200_010;
+    wide.width_mhz = Some(80);
+    assert!(heard(&wide).is_empty());
     assert!(bins(&usage("far", nowhere, 30.0, -95.0, Some(-70.0)), true).is_empty());
     let spectrum = |control_mhz| {
         let mut spectrum = survey("far", End::Master, Measures::Spectrum);

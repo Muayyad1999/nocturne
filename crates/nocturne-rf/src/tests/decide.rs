@@ -909,6 +909,42 @@ fn four_evaluations_of_one_survey_are_not_persistence() {
     // Nor does one that qualified with another channel.
     input.link.slave.surveys[0].verdict = qualified(ch(5815, 40));
     assert!(held_by_row(&evaluate(&input).held_by, 5));
+    // Nor one that never looked at the whole of it, whatever was decided when
+    // it was stored: the days that count are days on which it was seen.
+    for verdict in [None, qualified(best)] {
+        let elsewhere = &mut input.link.slave.surveys[0];
+        elsewhere.verdict = verdict;
+        elsewhere.survey.rows.retain(|row| row.control_mhz < 5800);
+        assert!(held_by_row(&evaluate(&input).held_by, 5));
+    }
+}
+
+#[test]
+fn what_is_not_offered_is_listed_with_the_best_first() {
+    // Channels of 20 MHz beside a link of 40: shown and never offered, so that
+    // a person sees what each would give. T6's strangers at the master are on
+    // three of the five, and the lowest of them has the worst.
+    let strangers = [
+        (5745, 20, -73.0, 70.0),
+        (5805, 20, -80.0, 30.0),
+        (5825, 20, -80.0, 10.0),
+    ];
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &strangers)],
+        vec![usage("s", End::Slave, &[])],
+    );
+    let narrow = [5745, 5765, 5785, 5805, 5825].map(|control| ch(control, 20));
+    input.candidates = candidates(&narrow);
+    let outcome = evaluate(&input);
+    assert_eq!(outcome.best, None);
+    let shown: Vec<u32> = outcome
+        .candidates
+        .iter()
+        .map(|scored| scored.channel.control_mhz)
+        .collect();
+    // Of the two that are as good as each other the lower comes first.
+    assert_eq!(shown, vec![5765, 5785, 5825, 5805, 5745]);
 }
 
 #[test]

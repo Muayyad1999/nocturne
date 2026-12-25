@@ -2,8 +2,8 @@
 
 use super::fixtures::{achieving, candidates, ch, figure, link, mbps, scored, share, usage};
 use crate::{
-    AirtimeFrom, Decision, End, EngineInput, NeedInput, NeedSource, Sample, achieved, evaluate,
-    need,
+    AirtimeFrom, Decision, End, EngineInput, NeedInput, NeedSource, Outcome, Sample, achieved,
+    evaluate, need,
 };
 
 /// T1's link: a neighbour busy 60 % of the time on the master's channel.
@@ -359,6 +359,20 @@ fn a_need_beyond_every_number_is_refused_and_an_ht_band_stands_in_with_its_own_t
         "the need cannot be formed: the downlink traffic figure is not a finite number of zero or \
          more"
     );
+
+    // A symbol that takes next to no time: every rate of the table is beyond
+    // every number. No channel is scored, and no figure of the answer is one
+    // that a stored document would lose.
+    for wanted in [NeedInput::default(), traffic(10.0, 10.0)] {
+        let mut input = t1();
+        input.link.need = wanted;
+        input.link.rates.tsym_us = 1e-300;
+        let overflown = evaluate(&input);
+        assert_eq!((&overflown.current, &overflown.best), (&None, &None));
+        assert_eq!(overflown.need.as_ref().unwrap().ref_bps, None);
+        let stored = serde_json::to_string(&overflown).unwrap();
+        assert_eq!(serde_json::from_str::<Outcome>(&stored).unwrap(), overflown);
+    }
 
     // A split a device cannot have reported.
     for downlink_share in [0.0, 1.0, 1.5, -0.2] {
