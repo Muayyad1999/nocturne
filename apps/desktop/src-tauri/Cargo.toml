@@ -64,7 +64,6 @@ icu_normalizer = { version = "2", default-features = false, features = ["compile
 # is compiled.
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.17", default-features = false }
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }
 
 [dev-dependencies]
 tempfile.workspace = true
