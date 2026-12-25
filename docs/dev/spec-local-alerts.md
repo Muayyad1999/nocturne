@@ -986,15 +986,15 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   choices are kept by this browser on this computer — in the desktop, by this
   installation — and change nothing for anybody else; where the browser keeps
   nothing for the page, that they last until it is closed. Then:
-  * a card with what sound does here now and why: which channels ring here,
-    or that theirs have None for an alert, muted and until when, whose quiet
-    hours, what is switched off and where; and, while the engine is away,
-    that no new alert reaches this screen.
-    It has **Mute here**, **Unmute** and, while sound waits for a click, the
-    click notice with **Turn on sound here**, which says what to do where the
-    browser still refuses. The first press anywhere on the page turns sound
-    on at its very start, so the card keeps still until the press has become
-    a click: nothing moves away from under it;
+  * a card with what sound does here now and why: which channels make their
+    sound here, or that all of them have None for an alert; muted and until
+    when; whose quiet hours; what is switched off and where; and, while the
+    engine is away, that no new alert reaches this screen. It has **Mute
+    here**, **Unmute** and, while sound waits for a click, the click notice
+    with **Turn on sound here**, which says what to do where the browser still
+    refuses. The first press anywhere on the page turns sound on at its very
+    start, so the card keeps still until the press has become a click: nothing
+    moves away from under it;
   * in a browser only: which channels this screen listens to — every one,
     also those added later, or those ticked, each with its floor, whether it
     speaks, that it makes no sound or only for resolved alerts, its quiet
