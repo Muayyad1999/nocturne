@@ -12,8 +12,8 @@
  * it was held: a click aimed at what was there acknowledges nothing.
  */
 
-import { BellRing, ChevronDown, CircleCheck, ExternalLink, Volume2, VolumeX } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, type MouseEvent } from 'react';
+import { BellOff, BellRing, ChevronDown, CircleCheck, ExternalLink, Volume2, VolumeX, X } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, type ComponentProps, type MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Button } from '@/design/Button';
 import { DropdownMenu } from '@/design/DropdownMenu';
@@ -42,6 +42,15 @@ function toneOf(line: StripLine) {
   return line.alert ? severityTone(line.alert.severity) : 'info';
 }
 
+/** A quiet button of the strip: where the window is narrow it keeps its icon and its name, and gives its words' room to the alert. */
+function QuietButton({ children, ...rest }: Omit<ComponentProps<typeof Button>, 'size' | 'variant' | 'title' | 'children'> & { children: string }) {
+  return (
+    <Button size="sm" variant="ghost" title={children} {...rest}>
+      <span className={styles.label}>{children}</span>
+    </Button>
+  );
+}
+
 function MuteMenu() {
   const [prefs] = useThisScreen();
   const muted = mutedNow(prefs, Date.now());
@@ -56,9 +65,9 @@ function MuteMenu() {
       placement="bottom-end"
       items={items}
       trigger={
-        <Button size="sm" variant="ghost" icon={VolumeX} trailingIcon={ChevronDown}>
+        <QuietButton icon={VolumeX} trailingIcon={ChevronDown}>
           Mute here
-        </Button>
+        </QuietButton>
       }
     />
   );
@@ -76,6 +85,8 @@ interface LineProps {
 function Line({ line, runtime, describedBy, onLeave }: LineProps) {
   const navigate = useNavigate();
   const { alert } = line;
+  /** A resolved line's pill says it all; a test's title does, but for why this screen is silent. */
+  const words = line.kind === 'ringing' ? line.status : line.silence;
 
   return (
     <div className={styles.line}>
@@ -91,31 +102,22 @@ function Line({ line, runtime, describedBy, onLeave }: LineProps) {
         ) : (
           alert && <SeverityMark severity={alert.severity} />
         )}
-        {alert && (
-          <span className={styles.title} title={alert.title}>
-            {alert.title}
-          </span>
-        )}
-        {alert?.device && (
-          <span className={styles.device} title={alert.device}>
-            {alert.device}
-          </span>
-        )}
-        {alert?.lab && <LabPill />}
-        {line.kind === 'test' ? (
-          <span className={styles.title}>{line.status}</span>
-        ) : (
-          line.kind === 'ringing' && (
-            <span className={styles.status} title={line.status}>
-              {line.status}
+        <span className={styles.title} title={alert?.title}>
+          {alert ? alert.title : line.status}
+        </span>
+        <span className={styles.about}>
+          {alert?.device && (
+            <span className={styles.device} title={alert.device}>
+              {alert.device}
             </span>
-          )
-        )}
-        {line.silence && (
-          <span className={styles.status} title={line.silence}>
-            {line.silence}
-          </span>
-        )}
+          )}
+          {alert?.lab && <LabPill />}
+          {words && (
+            <span className={styles.status} title={words}>
+              {words}
+            </span>
+          )}
+        </span>
       </span>
       <span className={styles.actions}>
         {/* Once, on the strip: one click turns sound on for every alert in the list. */}
@@ -130,25 +132,23 @@ function Line({ line, runtime, describedBy, onLeave }: LineProps) {
               Acknowledge…
             </Button>
             {line.silenced ? (
-              <Button size="sm" variant="ghost" aria-describedby={describedBy} onClick={() => runtime.dismiss(alert.id)}>
+              <QuietButton icon={X} aria-describedby={describedBy} onClick={() => runtime.dismiss(alert.id)}>
                 Dismiss here
-              </Button>
+              </QuietButton>
             ) : (
-              <Button size="sm" variant="ghost" aria-describedby={describedBy} onClick={() => runtime.silence(alert.id)}>
+              <QuietButton icon={BellOff} aria-describedby={describedBy} onClick={() => runtime.silence(alert.id)}>
                 Silence here
-              </Button>
+              </QuietButton>
             )}
           </>
         )}
         {line.kind === 'test' ? (
-          <Button size="sm" variant="ghost" onClick={() => runtime.dismissTest()}>
+          <QuietButton icon={X} onClick={() => runtime.dismissTest()}>
             Dismiss
-          </Button>
+          </QuietButton>
         ) : (
           alert && (
-            <Button
-              size="sm"
-              variant="ghost"
+            <QuietButton
               icon={ExternalLink}
               aria-describedby={describedBy}
               onClick={() => {
@@ -157,7 +157,7 @@ function Line({ line, runtime, describedBy, onLeave }: LineProps) {
               }}
             >
               Open
-            </Button>
+            </QuietButton>
           )
         )}
       </span>

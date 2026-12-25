@@ -2,8 +2,14 @@
  * One line across the top of the window, in the shell's grid (`strip`): it
  * pushes the page down while something rings and covers nothing. The tone is
  * the alert's; the severity is also its icon and word.
+ *
+ * Where the window is narrow, what matters least gives way first: the words
+ * of this screen's status, then the words of the quiet buttons (their icons
+ * and names stay), then the device's name. The severity never does, and the
+ * title last.
  */
 .strip {
+  container: alertstrip / inline-size;
   grid-area: strip;
   display: flex;
   align-items: center;
@@ -60,19 +66,33 @@
 }
 
 .title {
+  min-width: 0;
   overflow: hidden;
   font-weight: var(--fw-semibold);
   text-overflow: ellipsis;
 }
 
+/* On the strip its parts stand in the line itself; in the list they are the second row. */
+.about {
+  display: contents;
+}
+
 .device {
-  flex-shrink: 0;
+  /* Gives way entirely before the title loses a letter. */
+  flex-shrink: 9999;
+  min-width: 0;
+  max-width: 40ch;
+  overflow: hidden;
   color: var(--text-2);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
+  text-overflow: ellipsis;
 }
 
+/* Takes the room that is left, and none that is not. */
 .status {
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   color: var(--text-2);
   font-size: var(--fs-12);
@@ -90,6 +110,17 @@
   flex-shrink: 0;
   color: var(--text-2);
   font-size: var(--fs-12);
+}
+
+/* As `.visually-hidden`: the button keeps its name. */
+@container alertstrip (max-width: 1240px) {
+  .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 /* The list of every alert ringing here. */
@@ -125,6 +156,31 @@
   border-radius: var(--radius-control);
   background: var(--tone-soft);
   white-space: nowrap;
+}
+
+/* Two rows, and nothing cut: this is where what the strip had no room for is read. */
+.item .what {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-4);
+}
+
+.item .about {
+  display: flex;
+  grid-column: 2;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-8);
+}
+
+.item .title,
+.item .device,
+.item .status {
+  flex: 0 1 auto;
+  max-width: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .allAlerts {
