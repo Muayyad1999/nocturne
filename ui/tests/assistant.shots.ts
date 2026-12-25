@@ -142,21 +142,6 @@ async function provider(rpc: Rpc, { wide = false } = {}): Promise<void> {
   });
 }
 
-/** The ISP edition, as `assistant.spec.ts` starts it (NOCTURNE_ISP_SERVER_BIN, or `--features isp`). */
-async function startIspBackend(uiDir: string): Promise<Backend> {
-  const free = process.env.NOCTURNE_SERVER_BIN;
-  const isp = process.env.NOCTURNE_ISP_SERVER_BIN;
-  if (isp) process.env.NOCTURNE_SERVER_BIN = isp;
-  try {
-    return await startBackend({ uiDir, features: ['isp'] });
-  } finally {
-    if (isp) {
-      if (free === undefined) delete process.env.NOCTURNE_SERVER_BIN;
-      else process.env.NOCTURNE_SERVER_BIN = free;
-    }
-  }
-}
-
 /** Waits until a chat's turn has stopped at its question, so the picture is settled. */
 async function waitForQuestion(page: Page, scope: Page | Locator): Promise<void> {
   await expect(scope.getByRole('group', { name: 'Approval needed' })).toBeVisible();
@@ -408,7 +393,7 @@ test('questions that write a record, and the newest tools’ steps', async ({ pa
 
 test('the customer ledger switch, in the ISP edition', async ({ page, request }) => {
   test.setTimeout(900_000);
-  const isp = await startIspBackend(prebuilt ?? uiDir);
+  const isp = await startBackend({ uiDir: prebuilt ?? uiDir, features: ['isp'] });
   try {
     const rpc = rpcFor(request, isp);
     await provider(rpc, { wide: true });

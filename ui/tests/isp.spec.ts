@@ -115,17 +115,17 @@ test.beforeAll(async () => {
   });
   backend = await startBackend({ uiDir, features: ['isp'] });
 
-  // A `NOCTURNE_SERVER_BIN` was built by somebody else, so the feature has to
-  // be checked rather than assumed: without it every assertion below would
+  // A `NOCTURNE_ISP_SERVER_BIN` was built by somebody else, so the feature has
+  // to be checked rather than assumed: without it every assertion below would
   // fail on "the ISP edition is not in this build", which is not the defect
   // the reader would go looking for.
   const methods = await rpc<string[]>('app.methods');
   if (!methods.includes('isp.customers')) {
     throw new Error(
       'this engine has no `isp.*` methods: build it with `cargo build -p nocturne-server ' +
-        '--features isp` and point NOCTURNE_SERVER_BIN at that binary. It answered ' +
-        `${methods.length} methods at ${backend.url}; NOCTURNE_SERVER_BIN is ` +
-        `${process.env.NOCTURNE_SERVER_BIN ?? 'unset'}.\n${backend.log().slice(-2000)}`,
+        '--features isp` and point NOCTURNE_ISP_SERVER_BIN at that binary. It answered ' +
+        `${methods.length} methods at ${backend.url}; NOCTURNE_ISP_SERVER_BIN is ` +
+        `${process.env.NOCTURNE_ISP_SERVER_BIN ?? 'unset'}.\n${backend.log().slice(-2000)}`,
     );
   }
   seeded = await seedIsp(rpc);

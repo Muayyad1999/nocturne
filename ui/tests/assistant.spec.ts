@@ -200,24 +200,11 @@ async function configure(
 const WIDE = 128_000;
 
 /**
- * The ISP edition, started the way `isp.spec.ts` starts it. A binary in
- * NOCTURNE_ISP_SERVER_BIN stands in for `cargo run --features isp`, as
- * NOCTURNE_SERVER_BIN does for the free one; either way the methods are
+ * The ISP edition, started the way `isp.spec.ts` starts it. The methods are
  * checked, because a binary built by somebody else has whatever it has.
  */
 async function startIspBackend(uiDir: string): Promise<Backend> {
-  const free = process.env.NOCTURNE_SERVER_BIN;
-  const isp = process.env.NOCTURNE_ISP_SERVER_BIN;
-  if (isp) process.env.NOCTURNE_SERVER_BIN = isp;
-  let started: Backend;
-  try {
-    started = await startBackend({ uiDir, features: ['isp'] });
-  } finally {
-    if (isp) {
-      if (free === undefined) delete process.env.NOCTURNE_SERVER_BIN;
-      else process.env.NOCTURNE_SERVER_BIN = free;
-    }
-  }
+  const started = await startBackend({ uiDir, features: ['isp'] });
   const response = await fetch(`${started.url}/api/rpc`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${started.token}` },

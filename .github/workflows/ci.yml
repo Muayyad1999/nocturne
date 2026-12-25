@@ -26,6 +26,7 @@ jobs:
   lint:
     name: Rust — format, lint, ISP edition (Linux)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       # The toolchain and its components are pinned in rust-toolchain.toml.
@@ -66,6 +67,7 @@ jobs:
         # What is in a part, and why there are parts: scripts/test-part.sh.
         part: [monitor, logs, toolbox, rest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -115,6 +117,7 @@ jobs:
         # build it on Linux.
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: No two files differ only in case
@@ -140,6 +143,7 @@ jobs:
       matrix:
         shard: [1, 2]
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
@@ -168,8 +172,19 @@ jobs:
           echo "the browser could not be installed"
           exit 1
       - run: pnpm --dir ui build
-      - run: cargo build -p nocturne-server
+      # Both editions, each under a name of its own, before any test's clock
+      # runs. Left to themselves the tests start the server with `cargo run`,
+      # and two that want different editions side by side would swap the
+      # program under each other's feet.
+      - name: Build the server, both editions
+        run: |
+          cargo build -p nocturne-server --features isp
+          cp target/debug/nocturne-server target/debug/nocturne-server-isp
+          cargo build -p nocturne-server
       - run: pnpm --dir ui e2e --shard=${{ matrix.shard }}/2
+        env:
+          NOCTURNE_SERVER_BIN: ${{ github.workspace }}/target/debug/nocturne-server
+          NOCTURNE_ISP_SERVER_BIN: ${{ github.workspace }}/target/debug/nocturne-server-isp
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -187,6 +202,7 @@ jobs:
       matrix:
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
