@@ -25,7 +25,7 @@ const NETWORK_COLUMNS: TableColumn<KeyedNetwork>[] = [
   {
     id: 'frequency',
     header: 'Frequency',
-    width: 110,
+    width: 124,
     align: 'right',
     sortValue: (row) => row.control_mhz,
     cell: (row) => mhz(row.control_mhz),

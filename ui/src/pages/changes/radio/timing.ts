@@ -40,7 +40,9 @@ export function keyFigures(facts: RadioFacts): KeyFigure[] {
       seconds: plan.outage_worst_s,
       note:
         step === 'retune'
-          ? 'forward, not confirmed, put back, home'
+          ? `to ${plan.to ? channelText(plan.to) : 'the new channel'}, not confirmed, and back${
+              plan.from ? ` to ${channelText(plan.from)}` : ''
+            }`
           : step === 'survey'
             ? `until ${peer.name} is registered again`
             : 'if the radio restarts and does not come straight back',
@@ -118,11 +120,17 @@ export function timingOf(facts: RadioFacts): Timing | undefined {
         detail: `Counted by ${device} itself, from the moment it was armed.`,
       });
     }
+    // A link that was down when a move home was sent is not waited for on the
+    // way back: the master is left where it was found, and that is the end.
     moments.push({
       id: 'worst',
       at_s: plan.outage_worst_s,
-      title: 'The link is home again, or Nocturne says that it did not come back',
-      detail: `The worst case: ${peer.name} has up to ${inSeconds(plan.return_deadline_s)} to find its way back to ${from}.`,
+      title: plan.home
+        ? `The link is back on ${from}, or Nocturne says that it did not come back`
+        : 'The link is home again, or Nocturne says that it did not come back',
+      detail: `The worst case: ${peer.name} has up to ${inSeconds(plan.return_deadline_s)} to find its way back to ${from}.${
+        plan.home ? ` If the link was down before, ${device} is left on ${from} and nothing more is waited for.` : ''
+      }`,
     });
   } else {
     moments.push(

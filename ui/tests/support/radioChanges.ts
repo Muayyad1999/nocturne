@@ -106,11 +106,17 @@ export function hit(kind: string, subject: string, why: string, command = ''): P
   return { kind, subject, why, command };
 }
 
-export const UNVERIFIED_HIT = hit(
-  'radio_unverified_write',
-  'set_channel, allowed, config_check, guard',
-  'These have met no real device, and the setting that allows them is installation-wide.',
-);
+const unverifiedHit = (operations: readonly string[]) =>
+  hit(
+    'radio_unverified_write',
+    operations.join(', '),
+    'These have met no real device, and the setting that allows them is installation-wide.',
+  );
+
+const SETTING_A_CHANNEL = ['set_channel', 'allowed', 'config_check', 'guard'];
+const SETTING_A_LIST = ['set_scan', 'allowed', 'config_check', 'guard'];
+
+export const UNVERIFIED_HIT = unverifiedHit(SETTING_A_CHANNEL);
 
 export const SLAVE_UNSEEN_HIT = hit(
   'radio_slave_unseen',
@@ -138,6 +144,17 @@ const WALK = [
   'TOWER-B was asked for both addresses of this stretch: neither is in its table.',
   'CORE-1 holds 192.0.2.1 and reaches Nocturne by sfp1: a cable, by its kind.',
 ];
+
+/** The way to TOWER-B, which stands at the far end of the link. */
+const THROUGH_ITS_LINK: RadioPlan['reach'] = {
+  value: 'through_link',
+  via: 'TOWER-A wlan1',
+  evidence: [
+    'TOWER-B sees Nocturne at 192.0.2.200: taken from Nocturne’s socket, not from the device.',
+    'TOWER-B sends to 192.0.2.10 by wlan1: a radio.',
+  ],
+  not_seen: ['RIDGE-1 to RIDGE-2'],
+};
 
 /** The plan of a move of TOWER-A from 5745/40 to 5795/40, both ends read, with the real link's estimates. */
 export function retunePlan(over: Partial<RadioPlan> = {}): RadioPlan {
@@ -177,7 +194,7 @@ export function retunePlan(over: Partial<RadioPlan> = {}): RadioPlan {
       recomputed: { channel: CH_5795, q: 1, gain: 0.42 },
       agrees: true,
     },
-    unverified: ['set_channel', 'allowed', 'config_check', 'guard'],
+    unverified: SETTING_A_CHANNEL,
     ...over,
   };
 }
@@ -234,6 +251,7 @@ export interface ChangeParts {
 }
 
 export function changeOf(parts: ChangeParts): ChangeView {
+  const deviceId = parts.deviceId ?? TOWER_A;
   const state = parts.state ?? (parts.plan ? 'planned' : 'draft');
   const signed = !['draft', 'planned'].includes(state);
   const options: Options = { verify: { radio: parts.verify } };
@@ -245,7 +263,7 @@ export function changeOf(parts: ChangeParts): ChangeView {
     state,
     targets: [
       {
-        device_id: parts.deviceId ?? TOWER_A,
+        device_id: deviceId,
         intent: parts.intent,
         plan: parts.plan,
         result: parts.result,
@@ -258,7 +276,7 @@ export function changeOf(parts: ChangeParts): ChangeView {
             by: 'user',
             at: NOW - 10 * MINUTE,
             plan_hashes: [parts.plan.plan_hash],
-            confirmed_devices: ['TOWER-A'],
+            confirmed_devices: parts.plan.protected_hits.length > 0 ? [NAMES.get(deviceId) ?? deviceId] : [],
             note: '',
           }
         : undefined,
@@ -296,10 +314,14 @@ export function retune(over: Partial<ChangeParts> = {}, radio: Partial<RadioPlan
 
 /** A master Nocturne reads whose slave it does not manage. */
 export function masterOnly(): ChangeView {
-  const radio = retunePlan({ witness: undefined });
+  const radio = retunePlan({
+    witness: undefined,
+    reach: { value: 'direct', evidence: WALK.filter((hop) => !hop.startsWith('TOWER-B')), not_seen: [] },
+    notes: ['Where else the slave looks cannot be read, so whether it could join another master is not known.'],
+  });
   return retune({
     plan: planOf(radio, { protected_hits: [UNVERIFIED_HIT, SLAVE_UNSEEN_HIT] }),
-    verify: verifyOf({ assumed: ['the slave’s permitted power on 5795/40'] }),
+    verify: verifyOf({ assumed: ['the slave’s permitted power on 5805/40'] }),
     radio: undefined,
   });
 }
@@ -346,27 +368,19 @@ export function prepare(over: Partial<ChangeParts> = {}): ChangeView {
   const radio = retunePlan({
     step: 'prepare',
     role: 'slave',
-    reach: {
-      value: 'through_link',
-      via: 'TOWER-A wlan1',
-      evidence: [
-        'TOWER-B sees Nocturne at 192.0.2.200: taken from Nocturne’s socket, not from the device.',
-        'TOWER-B sends to 192.0.2.10 by wlan1: a radio.',
-      ],
-      not_seen: ['RIDGE-1 to RIDGE-2'],
-    },
+    reach: THROUGH_ITS_LINK,
     witness: { device_id: TOWER_A, interface: 'wlan1', mac: MAC_A, manageable: true },
-    changes: [{ property: 'scan-list', from: 'default', to: 'default,5745,5795' }],
+    changes: [{ property: 'scan-list', from: 'default,5745', to: 'default,5745,5795' }],
     to: undefined,
     from: CH_5745,
     link_effect: 'unknown',
     engine: undefined,
     notes: ['Nocturne adds and does not remove: once applied, these entries are taken out by hand or not at all.'],
-    unverified: ['set_scan', 'allowed', 'config_check', 'guard'],
+    unverified: SETTING_A_LIST,
     guard: {
       name,
       delay_s: 510,
-      arm: [armLine(name, 510, setList('default'))],
+      arm: [armLine(name, 510, setList('default,5745'))],
       check: checkLine(name),
       disarm: [disarmLine(name)],
     },
@@ -378,9 +392,9 @@ export function prepare(over: Partial<ChangeParts> = {}): ChangeView {
     intent: { type: 'radio_prepare', interface: 'wlan1', peer_mac: MAC_A, add: [5795] },
     plan: planOf(radio, {
       commands: [setList('default,5745,5795')],
-      rollback: [setList('default')],
+      rollback: [setList('default,5745')],
       protected_hits: [
-        UNVERIFIED_HIT,
+        unverifiedHit(SETTING_A_LIST),
         hit('radio_management_path', 'TOWER-B', 'It is reached through the link its own list is for.'),
       ],
     }),
@@ -465,6 +479,7 @@ export function guardRemove(over: Partial<ChangeParts> = {}): ChangeView {
   const radio = retunePlan({
     step: 'guard_remove',
     role: 'slave',
+    reach: THROUGH_ITS_LINK,
     witness: undefined,
     changes: [],
     to: undefined,
@@ -472,8 +487,8 @@ export function guardRemove(over: Partial<ChangeParts> = {}): ChangeView {
     link_effect: 'none',
     engine: undefined,
     notes: [
-      'It would put scan-list back to default. “Let Hill link’s far end look on 5795” armed it at 2026-11-14 20:10.',
-      'The device gives its own next run as 2026-11-14 20:24, and its mark is not in the log.',
+      'It would put scan-list back to default,5745. “Let Hill link’s far end look on 5795” armed it at 2026-11-14 20:10.',
+      'The device gives its own next run as 2026-11-14 21:33, and its mark is not in the log.',
     ],
     guard: undefined,
     follow_deadline_s: 0,
@@ -490,7 +505,7 @@ export function guardRemove(over: Partial<ChangeParts> = {}): ChangeView {
     plan: planOf(radio, {
       commands: [disarmLine(name)],
       rollback: [],
-      protected_hits: [hit('radio_guard_remove', name, 'It would have put scan-list back to default. Cannot be undone.')],
+      protected_hits: [hit('radio_guard_remove', name, 'It would have put scan-list back to default,5745. Cannot be undone.')],
     }),
     over: { origin: 'user' },
     ...over,
@@ -499,10 +514,15 @@ export function guardRemove(over: Partial<ChangeParts> = {}): ChangeView {
 
 // ------------------------------------------------------------------- results
 
-export function steps(...entries: (string | [name: string, detail: string] | [name: string, detail: string, ok: boolean])[]): Step[] {
-  return entries.map((entry, index) => {
-    const [name, detail, ok] = typeof entry === 'string' ? [entry, '', true] : [entry[0], entry[1], entry[2] ?? true];
-    return { name, detail, ok, at: NOW - 8 * MINUTE + index * 4_000 };
+/** A step by its name, with what it said, whether it went well, and the seconds it took. */
+export type StepEntry = string | [name: string, detail: string, ok?: boolean, took_s?: number];
+
+export function steps(...entries: StepEntry[]): Step[] {
+  let at = NOW - 20 * MINUTE;
+  return entries.map((entry) => {
+    const [name, detail = '', ok = true, took_s = 2] = typeof entry === 'string' ? [entry] : entry;
+    at += took_s * 1000;
+    return { name, detail, ok, at };
   });
 }
 
@@ -560,7 +580,7 @@ export function guardEntry(over: Partial<GuardEntry> = {}): GuardEntry {
     change_id: PREPARE,
     restores: [{ property: 'scan-list', value: 'default,5745' }],
     armed_at: NOW - 80 * MINUTE,
-    due_at: NOW - 71 * MINUTE,
+    due_at: NOW - 80 * MINUTE + 510_000,
     open: true,
     ...over,
   };

@@ -159,9 +159,11 @@ describe('what happens when it is not confirmed', () => {
     expect(fallbackOf(home.facts, home.plan)?.text).toMatch(/set back to 5805\/40, the frequency it was found on. If the link was up there/);
   });
 
-  it('says that the device does it by itself when it cannot be reached', () => {
+  it('says that the device may do it by itself once more, and that the wait then starts again', () => {
     const { facts, plan } = read(retune());
-    expect(fallbackOf(facts, plan)?.text).toMatch(/if Nocturne cannot reach TOWER-A, it sets 5755\/40 by itself/);
+    expect(fallbackOf(facts, plan)?.text).toMatch(
+      /if it runs, TOWER-A sets 5755\/40 by itself once more, and that wait may start again/,
+    );
   });
 });
 
@@ -232,6 +234,31 @@ describe('the live steps', () => {
     expect(once.slice(-4)).toEqual(['arm:running', 'armed:waiting', 'drill:waiting', 'final backup:waiting']);
     const twice = names(drill(2), 'backup', 'arm', 'armed', 'drill', 'arm', 'armed', 'drill');
     expect(twice.slice(-1)).toEqual(['final backup:running']);
+  });
+
+  it('says how long the step that runs may take, by the plan', () => {
+    const running = (change: ChangeView, ...reported: Parameters<typeof steps>) =>
+      radioStepper(resultOf({ steps: steps(...reported) }), read(change).facts).find(
+        (row) => row.status === 'running',
+      )?.detail;
+    expect(running(retune(), 'set', 'reach_test')).toBe('in progress, up to 180\u00a0s (3m)');
+    expect(running(retune(), 'set', 'reach_test', 'follow')).toBe('in progress, up to 120\u00a0s (2m)');
+    expect(running(retune(), 'set', 'reach_test', 'revert')).toBe(
+      'in progress, up to 360\u00a0s (6m) from the last time it was set back',
+    );
+    // A list is waited for as long as its device may be out of reach.
+    expect(running(prepare(), 'set')).toBe('in progress, up to 300\u00a0s (5m)');
+    expect(running(survey(), 'survey')).toBe('in progress, up to 360\u00a0s (6m)');
+    // The second stage of a test may restart the radio, and has the wait for that on top.
+    expect(running(drill(2), 'arm', 'armed')).toBe('in progress, up to 60\u00a0s');
+    expect(running(drill(2), 'arm', 'armed', 'drill', 'arm', 'armed')).toBe('in progress, up to 420\u00a0s (7m)');
+  });
+
+  it('gives no limit to a step the plan sets none for', () => {
+    const rows = radioStepper(resultOf({ steps: steps('lock', 'hold') }), read(retune()).facts);
+    const running = rows.find((row) => row.status === 'running');
+    expect(running?.name).toBe('connect');
+    expect(running?.detail).toBeUndefined();
   });
 
   it('adds nothing once the change has ended', () => {

@@ -6,10 +6,25 @@
  */
 
 import type { ReactNode } from 'react';
-import { CommandList } from '../CommandList';
 import type { Fallback, OrderStep } from './order';
 import { inSeconds } from './words';
 import styles from './radio.module.css';
+
+/**
+ * The lines of one step, exactly as they are sent. They are numbered only
+ * where there is an order to show: the steps around them have numbers too.
+ */
+function Lines({ lines, label }: { lines: readonly string[]; label: string }) {
+  return (
+    <ol className={styles.lines} data-many={lines.length > 1 || undefined} aria-label={label}>
+      {lines.map((line, index) => (
+        <li key={`${index}-${line}`} data-testid="radio-line">
+          <code>{line}</code>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 export interface OrderViewProps {
   steps: readonly OrderStep[];
@@ -44,7 +59,7 @@ export function OrderView({ steps, label, proof }: OrderViewProps) {
             </p>
             <p className={styles.text}>{step.text}</p>
             {step.lines && step.lines.length > 0 && (
-              <CommandList commands={step.lines} label={`${step.title}: lines sent to ${step.on}`} />
+              <Lines lines={step.lines} label={`${step.title}: lines sent to ${step.on}`} />
             )}
             {step.read && (
               <p className={styles.text}>
@@ -64,7 +79,7 @@ export function FallbackView({ fallback, device }: { fallback: Fallback; device:
     <>
       <p className={styles.text}>{fallback.text}</p>
       {fallback.lines.length > 0 && (
-        <CommandList commands={fallback.lines} label={`${fallback.title}: lines sent to ${device}`} />
+        <Lines lines={fallback.lines} label={`${fallback.title}: lines sent to ${device}`} />
       )}
     </>
   );

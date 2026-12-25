@@ -91,7 +91,7 @@ import {
   undoNotices,
 } from './change';
 import { DeviceCard } from './DeviceCard';
-import { stoppedAt } from './radio/order';
+import { radioStepper, stoppedAt } from './radio/order';
 import { RadioCard } from './radio/RadioCard';
 import { statementOf, type ArmedThere } from './radio/statement';
 import { lapseOf, lapseSentence } from './radio/timing';
@@ -100,6 +100,8 @@ import {
   applySentence,
   approveSentence,
   canUndo,
+  hitsText,
+  nowSentence,
   planningSentence,
   radioFacts,
   radioNotices,
@@ -328,6 +330,7 @@ export default function ChangePage({ id }: ChangePageProps) {
       target.result?.steps.some((step) => step.name === 'drift check' && !step.ok),
     );
   const running = data.state === 'applying';
+  const radioRows = running && radio ? radioStepper(only?.result ?? undefined, radio) : undefined;
   const applyError = (applying.error ?? null) as RpcError | null;
   const approveError = (approve.error ?? null) as RpcError | null;
 
@@ -468,8 +471,8 @@ export default function ChangePage({ id }: ChangePageProps) {
                     : 'Management or access resources: every one of these devices has to be named to approve the change.'
                 }
               >
-                <Badge tone="crit">
-                  {radio ? `${hits} to confirm by name` : plural(hits, 'protected resource')}
+                <Badge tone={radio && data.approval ? 'neutral' : 'crit'}>
+                  {radio ? hitsText(hits, data) : plural(hits, 'protected resource')}
                 </Badge>
               </Tooltip>
             )}
@@ -557,18 +560,22 @@ export default function ChangePage({ id }: ChangePageProps) {
             <div className={styles.bannerText}>
               <strong>Applying</strong>
               <span>
-                {applyJob.data?.message ||
-                  (radio
-                    ? `The steps on ${radio.device} fill in below as they happen.`
-                    : `Backup, drift check, send, settle, verify — on ${plural(data.targets.length, 'device')}.`)}
+                {radio && radioRows
+                  ? nowSentence(radioRows, radio.device)
+                  : applyJob.data?.message ||
+                    `Backup, drift check, send, settle, verify — on ${plural(data.targets.length, 'device')}.`}
               </span>
             </div>
-            {/* One device, and minutes of waiting on it: a bar that stands at
-                "0 of 1" would read as nothing happening. */}
+            {/* The job counts devices. A radio change has one, with minutes of
+                waiting on it, so its bar counts the steps instead. */}
             <ProgressBar
               className={styles.bannerBar}
-              value={radio ? undefined : applyJob.data?.done}
-              max={applyJob.data?.total || data.targets.length}
+              value={radioRows ? radioRows.filter((row) => row.at !== undefined).length : applyJob.data?.done}
+              max={radioRows ? radioRows.length : applyJob.data?.total || data.targets.length}
+              valueText={
+                radioRows &&
+                `${radioRows.filter((row) => row.at !== undefined).length} of ${plural(radioRows.length, 'step')}`
+              }
             />
             <Button
               size="sm"
@@ -651,10 +658,13 @@ export default function ChangePage({ id }: ChangePageProps) {
             data-testid="plans-replaced"
           >
             <div className={styles.bannerText}>
-              <strong>These plans were worked out again while this page was open</strong>
+              <strong>
+                {radio ? 'This plan was' : 'These plans were'} worked out again while this page was open
+              </strong>
               <span>
-                The commands below are not the ones that were here a moment ago, so whatever was
-                read or approved before no longer counts. Read them again.
+                {radio
+                  ? 'The plan below is not the one that was here a moment ago, so whatever was read or approved before no longer counts. Read it again.'
+                  : 'The commands below are not the ones that were here a moment ago, so whatever was read or approved before no longer counts. Read them again.'}
               </span>
             </div>
             <Button size="sm" onClick={() => setReplaced(false)}>

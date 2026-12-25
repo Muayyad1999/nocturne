@@ -61,6 +61,29 @@ function both(facts: RadioFacts): string {
   return facts.peer.read ? `${facts.device} and ${facts.peer.name}` : facts.device;
 }
 
+/**
+ * The longest the plan gives a step, in seconds; nothing for one it sets no
+ * limit for. `again`: the second run of a test, which may interrupt the link.
+ */
+function limitOf(name: string, { step, plan }: RadioFacts, again = false): number | undefined {
+  if (!plan) return undefined;
+  switch (name) {
+    case 'follow':
+      return step === 'prepare' ? plan.follow_deadline_s + plan.management_return_s : plan.follow_deadline_s;
+    case 'management':
+    case 'witness':
+      return plan.management_return_s;
+    case 'verify':
+      return step === 'survey' ? plan.return_deadline_s : undefined;
+    case 'home':
+      return plan.return_deadline_s;
+    case 'drill':
+      return plan.guard ? plan.guard.delay_s + (again ? plan.return_deadline_s : 0) : undefined;
+    default:
+      return undefined;
+  }
+}
+
 /** The steps of a planned radio change, in the order they run. */
 export function orderOf(facts: RadioFacts, plan: Plan): OrderStep[] {
   const radio = facts.plan;
@@ -144,7 +167,7 @@ function body(facts: RadioFacts, plan: Plan, radio: RadioPlan): OrderStep[] {
           on: device,
           title: `Wait for ${peer.name}`,
           text: `${startPeer(peer)} has to be registered with ${device} again, on ${to}.`,
-          within_s: radio.follow_deadline_s,
+          within_s: limitOf('follow', facts),
         },
         ...(peer.read
           ? [
@@ -153,7 +176,7 @@ function body(facts: RadioFacts, plan: Plan, radio: RadioPlan): OrderStep[] {
                 on: peer.name,
                 title: `Wait for ${peer.name} to answer`,
                 text: `It has to answer Nocturne, and report that it is registered with ${device} and no other master.`,
-                within_s: radio.management_return_s,
+                within_s: limitOf('management', facts),
               },
             ]
           : []),
@@ -179,7 +202,7 @@ function body(facts: RadioFacts, plan: Plan, radio: RadioPlan): OrderStep[] {
                 on: peer.name,
                 title: `Read how long ${peer.name} has been up`,
                 text: 'Once, before the change is marked, to tell a restart from a slow search. If it does not answer in time, the record says so.',
-                within_s: radio.management_return_s,
+                within_s: limitOf('witness', facts),
               },
             ]
           : []),
@@ -200,7 +223,7 @@ function body(facts: RadioFacts, plan: Plan, radio: RadioPlan): OrderStep[] {
           on: device,
           title: `Wait for ${device}, and read it back`,
           text: `It has to answer, be registered with ${peer.name}, and its list has to read exactly as planned. A session lost while the list changes is expected.`,
-          within_s: radio.follow_deadline_s + radio.management_return_s,
+          within_s: limitOf('follow', facts),
         },
         ...(guard
           ? [
@@ -229,7 +252,7 @@ function body(facts: RadioFacts, plan: Plan, radio: RadioPlan): OrderStep[] {
           on: device,
           title: 'Wait for the link',
           text: `The radio has to be back on its channel with ${peer.name} registered, and the configuration has to be what it was.`,
-          within_s: radio.return_deadline_s,
+          within_s: limitOf('verify', facts),
         },
       ];
 
@@ -294,7 +317,7 @@ function drill(facts: RadioFacts, guard: Guard | undefined, other: readonly stri
       on: device,
       title: 'Wait until it has run',
       text: 'It passes only if the revert is gone when it should be, its mark is in the log and the clock was not moved.',
-      within_s: delay,
+      within_s: limitOf('drill', facts),
     },
   ];
   if (second) {
@@ -312,7 +335,7 @@ function drill(facts: RadioFacts, guard: Guard | undefined, other: readonly stri
         on: device,
         title: 'Wait until it has run, and for the link',
         text: `The same checks, and the radio’s values have to read as they were. If ${peer.name} was registered just before, it has to be registered again; how long it has been up tells whether the radio restarted.`,
-        within_s: delay === undefined ? undefined : delay + radio.return_deadline_s,
+        within_s: limitOf('drill', facts, true),
       },
     );
   } else {
@@ -342,7 +365,7 @@ export function fallbackOf(facts: RadioFacts, plan: Plan): Fallback | undefined 
       return {
         title: 'If it is not confirmed',
         text: radio.guard
-          ? `${back} The dead-man stays armed through all of it: if Nocturne cannot reach ${device}, it sets ${from} by itself.`
+          ? `${back} The dead-man stays armed through all of it: if it runs, ${device} sets ${from} by itself once more, and that wait may start again.`
           : back,
         lines: plan.rollback,
       };
@@ -487,13 +510,22 @@ export function radioStepper(result: TargetResult | undefined, facts: RadioFacts
   }
   return [
     ...rows,
-    ...plan.slice(reached + 1).map(
-      (name, index): StepperRow => ({
+    ...plan.slice(reached + 1).map((name, index): StepperRow => {
+      const label = radioStepLabel(name);
+      if (index > 0) return { name, label, status: 'waiting' };
+      const limit = limitOf(name, facts, names.includes(name));
+      return {
         name,
-        label: radioStepLabel(name),
-        status: index === 0 ? 'running' : 'waiting',
-      }),
-    ),
+        label,
+        status: 'running',
+        // The wait for the way home is counted from the last time the old
+        // frequency was set, and the dead-man may set it once more.
+        detail:
+          limit === undefined
+            ? undefined
+            : `in progress, up to ${inSeconds(limit)}${name === 'home' ? ' from the last time it was set back' : ''}`,
+      };
+    }),
   ];
 }
 

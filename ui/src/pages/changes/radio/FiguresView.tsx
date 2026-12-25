@@ -20,13 +20,15 @@ export interface FiguresViewProps {
 }
 
 const COLUMNS: TableColumn<FigureRow>[] = [
-  { id: 'label', header: 'Figure', required: true, cell: (row) => row.label },
-  { id: 'claimed', header: 'Proposed with', align: 'right', width: 150, cell: (row) => row.claimed },
+  // With a width of its own, so that a narrow card scrolls the table and does
+  // not cut the name of a figure short.
+  { id: 'label', header: 'Figure', required: true, width: 220, cell: (row) => row.label },
+  { id: 'claimed', header: 'Proposed with', align: 'right', width: 130, cell: (row) => row.claimed },
   {
     id: 'recomputed',
     header: 'The engine’s own',
     align: 'right',
-    width: 150,
+    width: 130,
     cell: (row) => row.recomputed,
   },
   {

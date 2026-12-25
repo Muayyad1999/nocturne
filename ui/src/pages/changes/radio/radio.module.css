@@ -111,6 +111,11 @@
   min-width: 0;
 }
 
+.body .hitHead {
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
 /* The figures a person approves by. */
 .figures {
   display: grid;
@@ -223,6 +228,42 @@
 .inline {
   color: var(--text-1);
   font-family: var(--font-mono);
+}
+
+/* Lines as they are sent. What a line wraps into is set in, so that one long
+   line is not taken for several. */
+.lines {
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-0);
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  line-height: 20px;
+  list-style: none;
+}
+
+.lines li {
+  padding-left: 2ch;
+  overflow-wrap: anywhere;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+}
+
+.lines[data-many] {
+  padding-left: calc(var(--sp-12) + 3ch);
+  list-style: decimal;
+}
+
+.lines[data-many] li {
+  padding-left: 0;
+  text-indent: 0;
+}
+
+.lines li::marker {
+  color: var(--text-3);
 }
 
 .step[data-left-out] .stepNumber span {

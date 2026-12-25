@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChangeView } from '@/api/types/changes';
+import { undoNotices, type Linked } from '../change';
 import {
   drill,
   guardRemove,
@@ -18,13 +19,17 @@ import {
   anythingSent,
   applySentence,
   approveSentence,
+  canUndo,
   channelInFull,
+  hitsText,
   inSeconds,
   kindLabel,
   linkEffect,
   noUndo,
+  nowSentence,
   operationWords,
   radioFacts,
+  radioNotices,
   radioStep,
   reachSentence,
   sameMac,
@@ -228,6 +233,89 @@ describe('stopping and undoing', () => {
       expect(undoSentence('undo', state, undo)).toContain('5755/40');
     }
     expect(undoSentence('undo', 'failed', undo)).toMatch(/still stands/);
+  });
+});
+
+describe('the way back of a move', () => {
+  const RADAR_HOME = {
+    kind: 'radio_return_through_radar',
+    subject: 'TOWER-A',
+    why: 'The way back listens for radar for 60 s before the radio transmits.',
+    command: '',
+  };
+  const through = (change: ChangeView) => {
+    change.targets[0]!.plan!.protected_hits.push(RADAR_HOME);
+    return change;
+  };
+
+  it('is offered for a move that was applied, and for nothing else', () => {
+    const applied = retune({ state: 'applied' });
+    expect(canUndo(facts(applied), applied)).toBe(true);
+    const running = retune({ state: 'applying' });
+    expect(canUndo(facts(running), running)).toBe(false);
+    for (const other of [prepare, survey, guardRemove]) {
+      const change = other({ state: 'applied' });
+      expect(canUndo(facts(change), change)).toBe(false);
+    }
+  });
+
+  it('is not offered for an undo: that is proposed again', () => {
+    const undo = moveHome({ state: 'applied', over: { undoes: 'other' } });
+    expect(canUndo(facts(undo), undo)).toBe(false);
+  });
+
+  it('is not offered to a radar channel, and the page says why', () => {
+    const change = through(retune({ state: 'applied' }));
+    expect(canUndo(facts(change), change)).toBe(false);
+    expect(noUndo(facts(change), change)).toMatch(/the channel it left is a radar channel/);
+    expect(noUndo(facts(retune()), retune())).toBeUndefined();
+  });
+
+  const notices = (change: ChangeView, undoes: Linked, undoneBy: Linked) =>
+    radioNotices(undoNotices(change, undoes, undoneBy), facts(change), change.state, { undoes, undoneBy });
+  const none: Linked = { status: 'loading' };
+  const found = (change: ChangeView): Linked => ({ status: 'found', change });
+
+  it('is told on both pages in the words of a move, never in those of a configuration', () => {
+    const original = retune({ state: 'applied', over: { undone_by: 'undo' } });
+    const undo = moveHome({ id: 'undo', state: 'planned', over: { undoes: original.id } });
+    const [onOriginal] = notices(original, none, found(undo));
+    expect(onOriginal?.sentence).toMatch(/^It moves TOWER-A back to 5755\/40\. .*nothing has been sent from it/);
+    const [onUndo] = notices(undo, found(original), none);
+    expect(onUndo?.sentence).toMatch(/^It moves TOWER-A back to 5755\/40, and that is not replaced by hand/);
+    for (const notice of [onOriginal, onUndo]) expect(notice?.sentence).not.toMatch(/configuration|commands/);
+  });
+
+  it('still says that the other change could not be read', () => {
+    const undo = moveHome({ id: 'undo', state: 'planned', over: { undoes: 'gone' } });
+    const [notice] = notices(undo, { status: 'unreadable', message: 'the database is locked' }, none);
+    expect(notice?.sentence).toMatch(/could not be read: the database is locked/);
+    const original = retune({ state: 'applied', over: { undone_by: 'undo' } });
+    const [other] = notices(original, none, { status: 'unreadable', message: 'the database is locked' });
+    expect(other?.sentence).toBe('It could not be read: the database is locked');
+  });
+});
+
+describe('what the names are typed for', () => {
+  it('is something to do until it is approved, and a fact of the record afterwards', () => {
+    const { approval } = retune({ state: 'approved' });
+    expect(hitsText(2, { approval: undefined })).toBe('2 to confirm by name');
+    expect(hitsText(2, { approval })).toBe('2 confirmed by name');
+  });
+});
+
+describe('while it runs', () => {
+  it('names the step it is at and how long that may take', () => {
+    const rows = [
+      { name: 'set', label: 'Set the frequency', status: 'done' as const },
+      { name: 'follow', label: 'Peer registers', status: 'running' as const, detail: 'in progress, up to 180\u00a0s (3m)' },
+      { name: 'verify', label: 'Verify', status: 'waiting' as const },
+    ];
+    expect(nowSentence(rows, 'TOWER-A')).toBe('Now at “Peer registers”: in progress, up to 180\u00a0s (3m).');
+  });
+
+  it('claims no step while none is known to run', () => {
+    expect(nowSentence([], 'TOWER-A')).toBe('The steps on TOWER-A fill in below as they happen.');
   });
 });
 

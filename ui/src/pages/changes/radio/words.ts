@@ -28,7 +28,7 @@ import type {
 } from '@/api/types/changes';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, formatDuration } from '@/lib/format';
-import { RISK_LABEL, TARGET_STATE_LABEL, type Linked, type UndoNotice } from '../change';
+import { RISK_LABEL, TARGET_STATE_LABEL, type Linked, type StepperRow, type UndoNotice } from '../change';
 
 export type RadioStep = RadioPlan['step'];
 
@@ -183,6 +183,14 @@ export function inSeconds(value: number): string {
 }
 
 // --------------------------------------------------------------------- kinds
+
+/**
+ * How many things in the plan the device's name is typed for. Once it has
+ * been typed, that is a fact about the approval and nothing left to do.
+ */
+export function hitsText(count: number, change: Pick<Change, 'approval'>): string {
+  return change.approval ? `${count} confirmed by name` : `${count} to confirm by name`;
+}
 
 /** The kind of change, for a badge. */
 export function kindLabel({ step, plan }: Pick<RadioFacts, 'step' | 'plan'>): string {
@@ -366,6 +374,14 @@ export function targetStateLabel(state: TargetState): string {
   if (state === 'guard_fired') return 'Put back by the device';
   if (state === 'rolled_back') return 'Put back';
   return TARGET_STATE_LABEL[state];
+}
+
+/** Where a change stands while it runs, for the banner above it. */
+export function nowSentence(rows: readonly StepperRow[], device: string): string {
+  const at = rows.find((row) => row.status === 'running');
+  return at
+    ? `Now at “${at.label}”${at.detail ? `: ${at.detail}` : ''}.`
+    : `The steps on ${device} fill in below as they happen.`;
 }
 
 /** What planning reads, for the banner while it runs. */
@@ -580,7 +596,9 @@ export const SETTING_OPENED =
 /**
  * Text that came over the air or from a device's own configuration, made safe
  * to stand in a line: a network's name can hold characters that turn the
- * direction of the text after it, or that cannot be seen at all.
+ * direction of the text after it, or that cannot be seen at all. (The
+ * Operations page's `visibleText` is for recorded screens and keeps the
+ * characters of no width; in the name of a network they are there to deceive.)
  */
 export function airText(text: string): string {
   return text.replace(

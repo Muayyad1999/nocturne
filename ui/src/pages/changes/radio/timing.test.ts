@@ -21,7 +21,7 @@ describe('the figures a radio change is approved by', () => {
   it('gives the follow deadline with what set it, the worst outage and the dead-man', () => {
     expect(keyFigures(facts(retune())).map((figure) => [figure.id, figure.seconds, figure.note])).toEqual([
       ['follow', 180, 'estimated, never measured on this link'],
-      ['outage', 870, 'forward, not confirmed, put back, home'],
+      ['outage', 870, 'to 5805/40, not confirmed, and back to 5755/40'],
       ['guard', 510, 'on TOWER-A, unless it is removed first'],
     ]);
   });
@@ -80,6 +80,16 @@ describe('the deadlines of a move', () => {
     for (const change of [masterOnly(), moveHome()]) {
       expect(timingOf(facts(change))?.moments.map((moment) => moment.id)).not.toContain('management');
     }
+  });
+
+  it('promise a link to come back to only where there may have been one', () => {
+    const worst = (change: ChangeView) => timingOf(facts(change))?.moments.find((moment) => moment.id === 'worst');
+    expect(worst(retune())?.title).toMatch(/^The link is home again/);
+    expect(worst(retune())?.detail).not.toMatch(/was down before/);
+    // A move home may start with the link down already: then it ends where it
+    // was found, and nobody waits for a slave that was not there.
+    expect(worst(moveHome())?.title).toMatch(/^The link is back on 5805\/40/);
+    expect(worst(moveHome())?.detail).toMatch(/If the link was down before, TOWER-A is left on 5805\/40/);
   });
 
   it('are counted from the frequency, and the dead-man’s from its arming on the device', () => {

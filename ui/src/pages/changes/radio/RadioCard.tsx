@@ -31,7 +31,7 @@ import { plural } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
 import { ApplyStepper, Checks } from '../ApplyStepper';
 import { CommandList } from '../CommandList';
-import { hitKindLabel, RISK_LABEL, riskTone, targetStateTone } from '../change';
+import { canApprove, hitKindLabel, RISK_LABEL, riskTone, targetStateTone } from '../change';
 import card from '../DeviceCard.module.css';
 import { figureRows } from './figures';
 import { FiguresView } from './FiguresView';
@@ -50,6 +50,7 @@ import type { LedgerRead } from './useLedger';
 import {
   airText,
   anythingSent,
+  hitsText,
   inSeconds,
   kindLabel,
   linkEffect,
@@ -124,8 +125,8 @@ export function RadioCard({
           <span className={card.spacer} />
           <span className={card.count}>{plan ? kindLabel(facts) : `${kindLabel(facts)} · not planned yet`}</span>
           {plan && hits.length > 0 && (
-            <Badge tone="crit" data-testid="hit-count">
-              {hits.length} to confirm by name
+            <Badge tone={change.approval ? 'neutral' : 'crit'} data-testid="hit-count">
+              {hitsText(hits.length, change)}
             </Badge>
           )}
           {plan && <Badge tone={riskTone(plan.risk.level)}>{RISK_LABEL[plan.risk.level]}</Badge>}
@@ -248,9 +249,20 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
   const figures = figureRows(claimed, engine?.recomputed);
   const read = [...radio.notes, ...plan.warnings];
   const effect = linkEffect(facts);
+  const waiting = canApprove(change.state);
+  const started = result !== undefined || change.state === 'applying';
 
   return (
     <>
+      {/* Once it runs, what a person comes here for is how far it is or how it
+          ended. The plan follows as the record of what was approved. */}
+      {started && (
+        <Outcome change={change} facts={facts} result={result} realDevice={realDevice}>
+          <h5 className={card.subTitle}>Armed reverts</h5>
+          <LedgerPanel read={ledger} facts={facts} change={change} />
+        </Outcome>
+      )}
+
       {(radio.unverified.length > 0 || radio.setting_opened) && (
         <Notice tone="warn" testId="radio-unverified">
           {radio.unverified.length > 0 && (
@@ -279,20 +291,13 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
       </Block>
 
       {read.length > 0 && (
-        <Block title="Read before you approve">
+        <Block title={waiting ? 'Read before you approve' : 'What the plan warned of'}>
           <ul className={styles.bullets} data-testid="plan-warnings">
             {read.map((sentence, index) => (
               <li key={`${index}-${sentence}`}>{sentence}</li>
             ))}
           </ul>
         </Block>
-      )}
-
-      {(result || change.state === 'applying') && (
-        <Outcome change={change} facts={facts} result={result} realDevice={realDevice}>
-          <h5 className={card.subTitle}>Armed reverts</h5>
-          <LedgerPanel read={ledger} facts={facts} change={change} />
-        </Outcome>
       )}
 
       <div className={styles.columns}>
@@ -359,11 +364,19 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
       </Block>
 
       {plan.protected_hits.length > 0 && (
-        <Block title={`Found in this plan — ${device} must be named to approve it`}>
+        <Block
+          title={
+            change.approval
+              ? `Found in this plan — ${device} was named to approve it`
+              : waiting
+                ? `Found in this plan — ${device} must be named to approve it`
+                : 'Found in this plan'
+          }
+        >
           <ul className={card.hits}>
             {plan.protected_hits.map((hit, index) => (
               <li key={`${hit.kind}-${index}`} className={card.hit} data-testid="protected-hit">
-                <span className={card.hitHead}>
+                <span className={cx(card.hitHead, styles.hitHead)}>
                   <ShieldAlert size={14} aria-hidden />
                   <strong>{hitKindLabel(hit.kind)}</strong>
                   <span className={card.hitSubject}>{hit.subject}</span>
@@ -376,7 +389,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
         </Block>
       )}
 
-      {!result && change.state !== 'applying' && (
+      {!started && (
         <Block title="Armed reverts">
           <LedgerPanel read={ledger} facts={facts} change={change} />
         </Block>
@@ -445,6 +458,11 @@ function Fact({
   );
 }
 
+/** A property's value as the configuration has it. One the device leaves out has none. */
+function propertyText(value: string | null | undefined): string {
+  return airText(String(value ?? '')) || 'not set';
+}
+
 /** The prediction of a radio change: a list of properties, and nothing besides them. */
 function ConfigurationChanges({ radio, facts: { device, peer } }: { radio: RadioPlan; facts: RadioFacts }) {
   if (radio.changes.length === 0) {
@@ -457,9 +475,9 @@ function ConfigurationChanges({ radio, facts: { device, peer } }: { radio: Radio
           <div key={change.property} className={styles.property}>
             <dt>{change.property}</dt>
             <dd>
-              <span className={styles.was}>{airText(change.from) || 'not set'}</span>
+              <span className={styles.was}>{propertyText(change.from)}</span>
               <ArrowRight size={12} role="img" aria-label="becomes" />
-              <span>{airText(change.to) || 'not set'}</span>
+              <span>{propertyText(change.to)}</span>
             </dd>
           </div>
         ))}
