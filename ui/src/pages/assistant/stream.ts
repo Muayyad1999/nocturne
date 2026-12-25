@@ -3,37 +3,41 @@
  * tested.
  *
  * A turn's output reaches the UI twice: live, as `ai.event` increments, and
- * afterwards as the message the backend stored. `seq` rises by one per chat
- * and is persisted, so a window that comes back can tell whether it missed
- * anything. The rules this implements:
+ * afterwards as the message the backend stored. The backend keeps the turn
+ * that is running in memory until it ends, so the two never hold the same
+ * thing at the same time, and neither can stand in for the other:
  *
- *   * events that arrive before the `ai.chats.get` answer are held, not
- *     dropped;
- *   * an event this window has already applied is ignored, and so is one of a
- *     turn whose stored message the snapshot holds, so a reload can never show
- *     a sentence twice. The snapshot's `seq` alone covers nothing of the turn
- *     that is running: that turn is not stored until it ends, so its events
- *     are applied when they come, however the read that overtook them on the
- *     way was numbered — a question the turn is waiting on included, which no
- *     read could bring back;
- *   * a jump in `seq` means the window was not listening: `gap` is raised and
- *     the caller reads the chat again rather than rendering a hole. What
- *     arrives from the jump on is held, as before the first read, and applied
- *     on top of that read: the read cannot bring back anything of the turn
- *     that is running, so an event of it that did arrive is all there will
- *     be of it — the question the turn is waiting on included;
- *   * the live turn is thrown away the moment the stored history contains the
- *     message for it — which the backend appends *before* it sends `done`, so
- *     the full answer always lands, exactly once.
+ *   * `ai.chats.get` brings the stored history, and nothing of the running
+ *     turn, whatever number it was answered at;
+ *   * the events are all there is of the running turn. One that arrived is
+ *     kept, and shown, whatever a read says and whether or not a read is
+ *     answered at all — the question the turn is waiting on included, which
+ *     no read of the messages could bring back.
  *
- * What cannot be recovered is the part of a running turn that streamed before
- * this window attached: the backend keeps it in memory until the turn ends.
- * That turn is marked `partial`, said so on screen, and replaced in full when
- * `done` arrives.
+ * So a read never decides what becomes of an event, and an event never waits
+ * for a read. What ties the two together is the turn: the moment the history
+ * holds the message of a turn, everything heard of that turn is thrown away
+ * and nothing more of it is kept, so the full answer lands exactly once.
+ *
+ * `seq` rises by one per chat. Three things are read from it:
+ *
+ *   * within a turn, which events were heard already and in what order they
+ *     go, however they arrived;
+ *   * what is missing. A turn with a hole in it is drawn with the hole marked
+ *     (`missed`), never as though the words on either side of it belonged
+ *     together, and one whose beginning was before this window attached says
+ *     so (`partial`). Both are replaced in full when the turn ends;
+ *   * that something happened while nobody was listening: `gap` asks the
+ *     caller to read the chat again, because a turn may have ended in there.
+ *
+ * The numbers belong to one run of the backend. It stores them only when a
+ * turn ends in order, so one that is started again counts on from an earlier
+ * number: a number seen before says nothing about a turn not seen before.
  */
 
 import type {
   AiChatView,
+  AiEvent,
   AiEventEnvelope,
   AiStop,
   TokenUsage,
@@ -60,12 +64,18 @@ export interface ErrorBlock {
   message: string;
 }
 
-export type LiveBlock = UiBlock | ErrorBlock;
+/** Events were lost here: what comes next does not follow on from what is above. */
+export interface MissedBlock {
+  type: 'missed';
+}
+
+export type LiveBlock = UiBlock | ErrorBlock | MissedBlock;
 
 /** The turn that is being answered right now. */
 export interface LiveTurn {
   turn_id: string;
   blocks: LiveBlock[];
+  /** Null too when some of the turn is missing: a sum over the rest would be a wrong number. */
   usage: TokenUsage | null;
   running: boolean;
   stop: AiStop | null;
@@ -92,175 +102,86 @@ export interface ChatSnapshot {
   live: LiveTurn | null;
   /** Events were missed: read the chat again. */
   gap: boolean;
-  /** The highest `seq` applied to this snapshot. */
-  seq: number;
 }
 
-function lastBlock(blocks: LiveBlock[]): LiveBlock | undefined {
-  return blocks[blocks.length - 1];
+/**
+ * A stretch of a turn with nothing missing inside it. Text that follows on
+ * from text is one stretch, so what is kept of a turn is as long as what is
+ * shown of it, however many events it came in.
+ */
+interface Heard {
+  from: number;
+  to: number;
+  event: AiEvent;
 }
 
-/** Keeps one chat's transcript in step with the backend's numbering. */
-export class ChatStream {
-  private messages: UiMessage[] = [];
-  private turnsInHistory = new Set<string>();
-  private pendingUser: PendingUserMessage | null = null;
-  private live: LiveTurn | null = null;
-  /** The last event number this window applied, or passed over as stored. */
-  private applied = 0;
-  /** The highest event number the last read was answered at. */
-  private covered = 0;
-  private held: AiEventEnvelope[] = [];
-  private attached = false;
-  private gap = false;
+/** What has been heard of one turn, in the order of its numbers. */
+interface Turn {
+  id: string;
+  heard: Heard[];
   /**
-   * A turn that was already running when this window last read the chat: its
-   * beginning was published before anyone here was listening.
+   * A number this turn began after, as close to it as is known. Null while
+   * nothing is known: then nothing is said about whether its beginning is
+   * here.
    */
-  private joinedTurn: string | null = null;
+  after: number | null;
+}
 
-  snapshot(): ChatSnapshot {
-    return {
-      messages: this.messages,
-      pendingUser: this.pendingUser,
-      live: this.live,
-      gap: this.gap,
-      seq: Math.max(this.applied, this.covered),
-    };
+/** The later of two numbers, either of which may not be known. */
+function later(a: number | null, b: number | null): number | null {
+  if (a === null || b === null) return a ?? b;
+  return Math.max(a, b);
+}
+
+/** `next` told on from `event`, or null when the two are separate things. */
+function continued(event: AiEvent, next: AiEvent): AiEvent | null {
+  if (event.type === 'text' && next.type === 'text') return { type: 'text', delta: event.delta + next.delta };
+  if (event.type === 'thinking' && next.type === 'thinking') {
+    return { type: 'thinking', delta: event.delta + next.delta };
   }
+  return null;
+}
 
-  get isAttached(): boolean {
-    return this.attached;
-  }
+/** Puts an event where its number says it goes, once. */
+function hear(heard: Heard[], seq: number, event: AiEvent): void {
+  // From the end: events arrive in order, so this is hardly ever a search.
+  let at = heard.length;
+  while (at > 0 && (heard[at - 1]?.from ?? 0) > seq) at -= 1;
+  const before = heard[at - 1];
+  if (before && seq <= before.to) return;
+  const joined = before && before.to === seq - 1 ? continued(before.event, event) : null;
+  if (before && joined) heard[at - 1] = { from: before.from, to: seq, event: joined };
+  else heard.splice(at, 0, { from: seq, to: seq, event });
+}
 
-  /**
-   * Record that `ai.send` was accepted. The user's message is stored by the
-   * backend but never announced on the event stream, so it is shown from here
-   * until the next read brings it back.
-   */
-  sent(turn_id: string, text: string, at: number = Date.now()): void {
-    this.pendingUser = { turn_id, text, at };
-  }
+/** What was heard of a turn, as it goes on screen. */
+function draw(turn: Turn, joined: boolean): LiveTurn | null {
+  const first = turn.heard[0];
+  if (!first) return null;
 
-  /**
-   * The answer to `ai.chats.get`. Safe to call again at any time — that is
-   * what `done`, a raised `gap` and a reconnect each do.
-   */
-  attach(view: AiChatView): void {
-    this.messages = view.messages;
-    this.turnsInHistory = new Set(
-      view.messages.filter((message) => message.role === 'assistant').map((message) => message.turn_id),
-    );
-    if (this.pendingUser) {
-      const read = view.messages.some(
-        (message) => message.role === 'user' && message.turn_id === this.pendingUser?.turn_id,
-      );
-      if (read) this.pendingUser = null;
+  const begun = turn.after !== null && first.from > turn.after + 1;
+  const blocks: LiveBlock[] = begun && !joined ? [{ type: 'missed' }] : [];
+  let whole = !begun;
+  let counted = false;
+  const usage: TokenUsage = { input_tokens: 0, output_tokens: 0 };
+  let stop: AiStop | null = null;
+  let approvals: PendingApproval[] = [];
+
+  let expected = first.from;
+  for (const { from, to, event } of turn.heard) {
+    if (from > expected) {
+      blocks.push({ type: 'missed' });
+      whole = false;
     }
-    // A live turn whose stored message has arrived is finished with; one that
-    // is still running keeps streaming on top of this snapshot.
-    if (this.live && this.turnsInHistory.has(this.live.turn_id)) this.live = null;
-
-    // A turn is only missing its beginning if events could have been missed:
-    // the first read of this chat, or a read answering a gap. A read that
-    // lands while the stream is healthy teaches nothing new about what was
-    // published, so a turn that starts around it is still whole here.
-    const couldHaveMissed = !this.attached || this.gap;
-    const pending = view.chat.pending_turn ?? null;
-    this.joinedTurn =
-      couldHaveMissed &&
-      pending !== null &&
-      this.live?.turn_id !== pending &&
-      this.pendingUser?.turn_id !== pending
-        ? pending
-        : this.joinedTurn;
-
-    // Only ever forward: a read that answers late must not re-open what an
-    // earlier one covered. What this window applied is kept apart from it.
-    if (view.seq > this.covered) this.covered = view.seq;
-    this.gap = false;
-    this.attached = true;
-
-    const held = [...this.held].sort((a, b) => a.seq - b.seq);
-    this.held = [];
-    for (const event of held) this.receive(event);
-  }
-
-  /**
-   * Back to "nothing on screen is known", for the next attach. What is held
-   * stays: it arrived, and the next read cannot bring back what it holds of a
-   * running turn. The events of a socket that came back can be here before
-   * the window has noticed that it went.
-   */
-  detach(): void {
-    this.attached = false;
-  }
-
-  /** One `ai.event` for this chat. */
-  receive(event: AiEventEnvelope): void {
-    if (!this.attached || this.gap) {
-      this.held.push(event);
-      return;
-    }
-    // Already on screen.
-    if (event.seq <= this.applied) return;
-    // The read vouches for everything up to its own number, so only a jump
-    // past that is a hole.
-    if (event.seq > Math.max(this.applied, this.covered) + 1) {
-      // Something happened while nobody was listening. Only a fresh read can
-      // say what, so nothing is rendered from here until it lands.
-      this.gap = true;
-      this.held.push(event);
-      return;
-    }
-    this.applied = event.seq;
-    // In the stored history already, which says it whole.
-    if (event.seq <= this.covered && this.turnsInHistory.has(event.turn_id)) return;
-    this.apply(event);
-  }
-
-  /** Forget a `gap` that the caller has answered with a read. */
-  clearGap(): void {
-    this.gap = false;
-  }
-
-  private turn(envelope: AiEventEnvelope): LiveTurn {
-    if (this.live?.turn_id === envelope.turn_id) return this.live;
-    this.live = {
-      turn_id: envelope.turn_id,
-      blocks: [],
-      usage: null,
-      running: true,
-      stop: null,
-      approvals: [],
-      // Whole unless the last read found this very turn already running.
-      partial: this.joinedTurn === envelope.turn_id,
-    };
-    return this.live;
-  }
-
-  private apply(envelope: AiEventEnvelope): void {
-    const event = envelope.event;
-    const turn = this.turn(envelope);
-    // A new object every time, so React sees the change.
-    const blocks = [...turn.blocks];
+    expected = to + 1;
 
     switch (event.type) {
-      case 'text': {
-        const last = lastBlock(blocks);
-        if (last?.type === 'text') blocks[blocks.length - 1] = { type: 'text', text: last.text + event.delta };
-        else blocks.push({ type: 'text', text: event.delta });
+      case 'text':
+        blocks.push({ type: 'text', text: event.delta });
         break;
-      }
-      case 'thinking': {
-        const last = lastBlock(blocks);
-        if (last?.type === 'thinking') {
-          blocks[blocks.length - 1] = { type: 'thinking', summary: last.summary + event.delta };
-        } else {
-          blocks.push({ type: 'thinking', summary: event.delta });
-        }
+      case 'thinking':
+        blocks.push({ type: 'thinking', summary: event.delta });
         break;
-      }
       case 'tool_start':
         blocks.push({
           type: 'tool',
@@ -273,73 +194,185 @@ export class ChatStream {
         });
         break;
       case 'tool_end': {
+        // The start can be what was lost: then there is no step to complete,
+        // and the mark where it would have been stands for both.
         const index = blocks.findLastIndex(
           (block) => block.type === 'tool' && block.call_id === event.call_id,
         );
-        const existing = blocks[index];
-        if (existing?.type === 'tool') {
+        const step = blocks[index];
+        if (step?.type === 'tool') {
           blocks[index] = {
-            ...existing,
+            ...step,
             status: event.status,
             result_summary: event.result_summary,
             ...(event.link ? { link: event.link } : {}),
           };
         }
-        this.live = {
-          ...turn,
-          blocks,
-          approvals: turn.approvals.filter((approval) => approval.call_id !== event.call_id),
-        };
-        return;
+        approvals = approvals.filter((approval) => approval.call_id !== event.call_id);
+        break;
       }
       case 'approval_needed':
-        this.live = {
-          ...turn,
-          approvals: [
-            ...turn.approvals.filter((approval) => approval.call_id !== event.call_id),
-            {
-              call_id: event.call_id,
-              name: event.name,
-              title: event.title,
-              detail: event.detail,
-            },
-          ],
-        };
-        return;
+        approvals = [
+          ...approvals.filter((approval) => approval.call_id !== event.call_id),
+          { call_id: event.call_id, name: event.name, title: event.title, detail: event.detail },
+        ];
+        break;
       case 'notice':
         blocks.push({ type: 'notice', text: event.text });
         break;
       case 'usage':
-        this.live = {
-          ...turn,
-          usage: {
-            input_tokens: (turn.usage?.input_tokens ?? 0) + event.input_tokens,
-            output_tokens: (turn.usage?.output_tokens ?? 0) + event.output_tokens,
-          },
-        };
-        return;
+        counted = true;
+        usage.input_tokens += event.input_tokens;
+        usage.output_tokens += event.output_tokens;
+        break;
       case 'error':
         blocks.push({ type: 'error', code: event.code, message: event.message });
         break;
       case 'done':
-        this.live = { ...turn, running: false, stop: event.stop, approvals: [] };
-        return;
+        stop = event.stop;
+        approvals = [];
+        break;
     }
-
-    this.live = { ...turn, blocks };
   }
+
+  return {
+    turn_id: turn.id,
+    blocks,
+    usage: whole && counted ? usage : null,
+    running: stop === null,
+    stop,
+    approvals,
+    partial: begun && joined,
+  };
 }
 
-/** Every answer the window is still waiting for, across the whole snapshot. */
-export function approvalsOf(snapshot: ChatSnapshot): PendingApproval[] {
-  return snapshot.live?.approvals ?? [];
+/** Keeps one chat's transcript in step with the backend. */
+export class ChatStream {
+  private messages: UiMessage[] = [];
+  /** The turns whose answer is in the history. */
+  private stored = new Set<string>();
+  private pendingUser: PendingUserMessage | null = null;
+
+  /**
+   * The turn that is being answered. One is enough: a chat answers one turn
+   * at a time, and stores it before it lets the next one start.
+   */
+  private turn: Turn | null = null;
+  private live: LiveTurn | null = null;
+  /** The turn that was already running when this window attached. */
+  private joined: string | null = null;
+
+  /** The chat has been read since this window last knew it was not listening. */
+  private attached = false;
+  /** … or at all. Until then nothing is known about what it holds. */
+  private read = false;
+
+  /** The highest number heard since then, of any turn. */
+  private last: number | null = null;
+  /** The number the last read was answered at. */
+  private covered = 0;
+  /** The highest number that never arrived, as far as the numbers tell. */
+  private missing = 0;
+  /** A number the next turn begins after (see {@link Turn.after}). */
+  private after: number | null = null;
+
+  snapshot(): ChatSnapshot {
+    return {
+      messages: this.messages,
+      pendingUser: this.pendingUser,
+      live: this.read ? this.live : null,
+      gap: this.missing > this.covered,
+    };
+  }
+
+  /**
+   * Record that `ai.send` was accepted. The user's message is stored by the
+   * backend but never announced on the event stream, so it is shown from here
+   * until the next read brings it back.
+   */
+  sent(turn_id: string, text: string, at: number = Date.now()): void {
+    // A read can be answered before the call that sent the message is.
+    if (this.messages.some((message) => message.role === 'user' && message.turn_id === turn_id)) return;
+    this.pendingUser = { turn_id, text, at };
+  }
+
+  /**
+   * The answer to `ai.chats.get`. Safe to call again at any time — that is
+   * what `done`, a raised `gap` and a reconnect each do — with answers in the
+   * order they were asked for.
+   */
+  attach(view: AiChatView): void {
+    const running = view.chat.pending_turn ?? null;
+    this.messages = view.messages;
+    this.stored = new Set(
+      view.messages.filter((message) => message.role === 'assistant').map((message) => message.turn_id),
+    );
+    if (this.pendingUser) {
+      const sent = this.pendingUser.turn_id;
+      const readBack = view.messages.some((message) => message.role === 'user' && message.turn_id === sent);
+      if (readBack) this.pendingUser = null;
+    }
+    if (this.turn && this.stored.has(this.turn.id)) this.turn = null;
+
+    // Where the running turn began: after the number the chat was stored
+    // with, which is the last one of a turn that ended. With no turn running,
+    // everything up to now is behind the next one.
+    this.after = later(this.after, running ? view.chat.seq : view.seq);
+    if (this.turn && this.turn.id === running) this.turn.after = later(this.turn.after, view.chat.seq);
+    // Only a read that follows a time of not listening can find a turn whose
+    // beginning nobody here was told of.
+    if (!this.attached) this.joined = running;
+
+    this.covered = view.seq;
+    this.attached = true;
+    this.read = true;
+    this.redraw();
+  }
+
+  /**
+   * This window was not listening for a while: the stream dropped, or the
+   * backend says it left events out. What was heard stays, since no read can
+   * bring it back. The numbers do not: the backend may have been started
+   * again, and then it counts on from an earlier one.
+   */
+  detach(): void {
+    this.attached = false;
+    this.last = null;
+    this.covered = 0;
+    this.missing = 0;
+    this.after = null;
+  }
+
+  /** One `ai.event` for this chat. */
+  receive({ turn_id, seq, event }: AiEventEnvelope): void {
+    // A read vouches for everything up to its own number: it holds what ended
+    // by then, and what is still running it could not hold anyway. Only a
+    // jump past that number is a reason to read again.
+    if (this.attached && seq > Math.max(this.last ?? 0, this.covered) + 1) this.missing = seq - 1;
+    const before = this.last;
+    this.last = later(this.last, seq);
+
+    // The history says the whole of this turn already.
+    if (this.stored.has(turn_id)) return;
+    if (this.turn?.id !== turn_id) {
+      this.turn = { id: turn_id, heard: [], after: later(this.after, before) };
+    }
+    hear(this.turn.heard, seq, event);
+    this.redraw();
+  }
+
+  private redraw(): void {
+    this.live = this.turn ? draw(this.turn, this.joined === this.turn.id) : null;
+  }
 }
 
 /** True while a turn of this chat is being answered. */
 export function isAnswering(snapshot: ChatSnapshot, chatPendingTurn?: string | null): boolean {
-  if (snapshot.live) return snapshot.live.running;
+  const { live, pendingUser } = snapshot;
+  if (live?.running) return true;
   // Between `ai.send` answering and the first event, and after a reload while
   // a turn of someone else's window is still running.
-  if (snapshot.pendingUser) return true;
+  if (pendingUser && pendingUser.turn_id !== live?.turn_id) return true;
+  if (live) return false;
   return Boolean(chatPendingTurn);
 }

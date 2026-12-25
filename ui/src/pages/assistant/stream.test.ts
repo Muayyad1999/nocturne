@@ -13,7 +13,16 @@ function stored(turn: string, role: 'user' | 'assistant', text: string, id = `m$
   return { id, chat_id: CHAT, turn_id: turn, role, at: 1, blocks: [{ type: 'text', text }] };
 }
 
-function view(messages: UiMessage[], seq: number, pendingTurn?: string): AiChatView {
+/**
+ * An answer of `ai.chats.get`. The chat's own number is the one the engine
+ * stored when a turn last ended in order: it stays behind while one runs.
+ */
+function view(
+  messages: UiMessage[],
+  seq: number,
+  pendingTurn?: string,
+  storedAt = pendingTurn ? 0 : seq,
+): AiChatView {
   return {
     chat: {
       id: CHAT,
@@ -24,7 +33,7 @@ function view(messages: UiMessage[], seq: number, pendingTurn?: string): AiChatV
       provider_kind: 'openai',
       model: 'm',
       messages: messages.length,
-      seq,
+      seq: storedAt,
       generation: 1,
       pending_turn: pendingTurn ?? null,
       prefix: 'x',
@@ -76,19 +85,46 @@ describe('ChatStream', () => {
     ]);
   });
 
-  it('raises a gap rather than rendering a hole when a sequence number jumps', () => {
+  it('a jump in the numbers asks for a read, and what is missing is drawn as missing', () => {
     const stream = new ChatStream();
     stream.attach(view([], 0));
-    stream.receive(event(1, { type: 'text', delta: 'first ' }));
-    stream.receive(event(4, { type: 'text', delta: 'fourth' }));
+    stream.receive(event(1, { type: 'usage', input_tokens: 900, output_tokens: 20 }));
+    stream.receive(event(2, { type: 'text', delta: 'The port is ' }));
+    // Event 3 said "not ".
+    stream.receive(event(4, { type: 'text', delta: 'down' }));
+    stream.receive(event(5, { type: 'text', delta: '.' }));
 
     expect(stream.snapshot().gap).toBe(true);
-    expect(liveText(stream)).toBe('first ');
+    // Never "The port is down.".
+    expect(stream.snapshot().live?.blocks).toEqual([
+      { type: 'text', text: 'The port is ' },
+      { type: 'missed' },
+      { type: 'text', text: 'down.' },
+    ]);
+    // A sum over the events that did arrive would be a wrong number.
+    expect(stream.snapshot().live?.usage).toBeNull();
 
-    // The read that answers the gap settles it.
-    stream.attach(view([stored(TURN, 'assistant', 'first second third fourth')], 4));
+    // A read while the turn is running holds none of it, so it settles the
+    // question of what else happened and leaves the hole where it is.
+    stream.attach(view([], 5, TURN));
     expect(stream.snapshot().gap).toBe(false);
+    expect(stream.snapshot().live?.blocks[1]).toEqual({ type: 'missed' });
+
+    // The stored message is the whole of it.
+    stream.attach(view([stored(TURN, 'assistant', 'The port is not down.')], 6));
     expect(stream.snapshot().live).toBeNull();
+    expect(stream.snapshot().messages.at(-1)?.blocks).toEqual([{ type: 'text', text: 'The port is not down.' }]);
+  });
+
+  it('a read that was answered before the gap does not settle it', () => {
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.receive(event(1, { type: 'text', delta: 'one' }));
+    stream.receive(event(9, { type: 'text', delta: 'nine' }));
+    stream.attach(view([], 4, TURN));
+    expect(stream.snapshot().gap).toBe(true);
+    stream.attach(view([], 9, TURN));
+    expect(stream.snapshot().gap).toBe(false);
   });
 
   it('keeps streaming a turn that was already under way, and marks it partial', () => {
@@ -304,11 +340,10 @@ describe('ChatStream', () => {
     expect(stream.snapshot().messages).toHaveLength(2);
   });
 
-  it('asks a question that came right after a hole, because the read that fills the hole cannot bring it back', () => {
+  it('asks a question that came right after a hole at once, whether or not a read is ever answered', () => {
     // The server drops events for a window that falls behind (`events.lagged`)
-    // and carries on with what it still has. The first event after the hole
-    // raises the gap; the read it asks for holds nothing of the running turn,
-    // so what came after the hole is all this window will ever have of it.
+    // and carries on with what it still has. The read this asks for holds
+    // nothing of the running turn, so there is nothing in it to wait for.
     const asked = {
       type: 'approval_needed',
       call_id: 'c1',
@@ -316,6 +351,7 @@ describe('ChatStream', () => {
       title: 'Run commands',
       detail: 'devices: core-rtr1 · commands: show version',
     } as const;
+    const question = { call_id: 'c1', name: 'run_commands', title: 'Run commands', detail: asked.detail };
     const stream = new ChatStream();
     stream.attach(view([], 0));
     stream.sent(TURN, 'read the version off core-rtr1');
@@ -324,13 +360,11 @@ describe('ChatStream', () => {
     // Event 2, the call starting, never arrives.
     stream.receive(event(3, asked));
     expect(stream.snapshot().gap).toBe(true);
-    expect(stream.snapshot().live?.approvals).toEqual([]);
+    expect(stream.snapshot().live?.approvals).toEqual([question]);
 
+    // Nor does the read take it back.
     stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
-    expect(stream.snapshot().gap).toBe(false);
-    expect(stream.snapshot().live?.approvals).toEqual([
-      { call_id: 'c1', name: 'run_commands', title: 'Run commands', detail: asked.detail },
-    ]);
+    expect(stream.snapshot().live?.approvals).toEqual([question]);
 
     // The same when the hole is a dropped socket, and the first events on the
     // new one arrive before the window has noticed it was ever gone.
@@ -339,8 +373,132 @@ describe('ChatStream', () => {
     again.receive(event(1, { type: 'usage', input_tokens: 900, output_tokens: 20 }));
     again.receive(event(3, asked));
     again.detach();
+    expect(again.snapshot().live?.approvals).toEqual([question]);
     again.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
-    expect(again.snapshot().live?.approvals.map((approval) => approval.call_id)).toEqual(['c1']);
+    expect(again.snapshot().live?.approvals).toEqual([question]);
+  });
+
+  it('hears a turn whose numbers begin again, because the engine was started again', () => {
+    // The engine stores its number when a turn ends in order. Stopped in the
+    // middle of one it counts on from the number before that turn, and the
+    // next turn is told in numbers this window has seen before.
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    for (let seq = 1; seq <= 15; seq += 1) stream.receive(event(seq, { type: 'text', delta: `${seq} ` }));
+
+    const interrupted = [
+      stored(TURN, 'user', 'first question'),
+      stored(TURN, 'assistant', 'Nocturne was closed while this answer was being written.'),
+    ];
+    const asked = {
+      type: 'approval_needed',
+      call_id: 'c2',
+      name: 'run_commands',
+      title: 'Run commands',
+      detail: 'show clock',
+    } as const;
+    const start = { type: 'tool_start', call_id: 'c2', name: 'run_commands', title: 'Run commands', input_summary: '' } as const;
+    stream.detach();
+    stream.attach(view(interrupted, 0));
+    expect(stream.snapshot().live).toBeNull();
+    stream.receive(event(1, start, 'turn2'));
+    stream.receive(event(2, asked, 'turn2'));
+    expect(stream.snapshot().live?.approvals.map((approval) => approval.call_id)).toEqual(['c2']);
+    expect(stream.snapshot().live?.blocks).toHaveLength(1);
+    expect(stream.snapshot().live?.partial).toBe(false);
+    expect(stream.snapshot().gap).toBe(false);
+
+    // And when the window hears of it before it has noticed anything.
+    const unaware = new ChatStream();
+    unaware.attach(view([], 0));
+    for (let seq = 1; seq <= 15; seq += 1) unaware.receive(event(seq, { type: 'text', delta: `${seq} ` }));
+    unaware.receive(event(1, start, 'turn2'));
+    unaware.receive(event(2, asked, 'turn2'));
+    expect(unaware.snapshot().live?.turn_id).toBe('turn2');
+    expect(unaware.snapshot().live?.approvals.map((approval) => approval.call_id)).toEqual(['c2']);
+  });
+
+  it('a turn of which nothing had been published when this window attached is whole', () => {
+    // A page reloaded while the model is still thinking about its first word.
+    const stream = new ChatStream();
+    stream.attach(view([stored(TURN, 'user', 'why is Gi0/3 down?')], 40, TURN, 40));
+    stream.receive(event(41, { type: 'text', delta: 'It is err-disabled.' }));
+    expect(stream.snapshot().live?.partial).toBe(false);
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'It is err-disabled.' }]);
+  });
+
+  it('never tells the window that sent the message that it came late', () => {
+    // The first message of a chat that has just been opened: the read that
+    // opened it is answered after the message was stored and the turn begun.
+    // With the notice above it, the third card of a turn ended a line below
+    // the fold.
+    for (const order of ['send first', 'read first'] as const) {
+      const stream = new ChatStream();
+      const answered = () => stream.attach(view([stored(TURN, 'user', 'read it')], 2, TURN));
+      if (order === 'read first') answered();
+      stream.sent(TURN, 'read it');
+      stream.receive(event(1, { type: 'usage', input_tokens: 1, output_tokens: 1 }));
+      if (order === 'send first') answered();
+      stream.receive(event(2, { type: 'text', delta: 'Reading.' }));
+      expect(stream.snapshot().live?.partial, order).toBe(false);
+      expect(stream.snapshot().live?.blocks, order).toEqual([{ type: 'text', text: 'Reading.' }]);
+      // Nor is the message shown twice, once as sent and once as read.
+      expect(stream.snapshot().pendingUser, order).toBeNull();
+      expect(stream.snapshot().messages, order).toHaveLength(1);
+    }
+  });
+
+  it('says so when the beginning of a turn was lost, rather than begin in the middle', () => {
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.sent(TURN, 'is it up?');
+    // A read overtakes the first events of the turn, and then they are lost:
+    // no number is out of order as far as the read is concerned.
+    stream.attach(view([stored(TURN, 'user', 'is it up?')], 3, TURN));
+    stream.receive(event(3, { type: 'text', delta: 'down.' }));
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'missed' }, { type: 'text', text: 'down.' }]);
+    // It did not attach late: it was told less than there was.
+    expect(stream.snapshot().live?.partial).toBe(false);
+  });
+
+  it('ends a step whose start was lost without inventing one, and an answered question goes with it', () => {
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.receive(event(1, { type: 'text', delta: 'Looking.' }));
+    stream.receive(event(3, { type: 'approval_needed', call_id: 'c1', name: 'n', title: 't', detail: 'd' }));
+    stream.receive(event(4, { type: 'tool_end', call_id: 'c1', status: 'ok', result_summary: '3 lines' }));
+    expect(stream.snapshot().live?.approvals).toEqual([]);
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'Looking.' }, { type: 'missed' }]);
+  });
+
+  it('draws nothing for the end of a turn whose message was already read', () => {
+    // The engine stores the message and then says `done`. A read in between
+    // holds the message at the number before, and the end comes after it: an
+    // empty turn stood under the finished one until the next read.
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.receive(event(1, { type: 'text', delta: 'Yes.' }));
+    stream.attach(view([stored(TURN, 'user', 'up?'), stored(TURN, 'assistant', 'Yes.')], 1));
+    stream.receive(event(2, { type: 'done', stop: 'end' }));
+    expect(stream.snapshot().live).toBeNull();
+    expect(stream.snapshot().gap).toBe(false);
+  });
+
+  it('keeps what a turn says and little more, and one turn however many go unread', () => {
+    // Everything this stream holds on to. It is never read, so nothing is
+    // ever thrown away because of a read.
+    const kept = (stream: ChatStream) => JSON.stringify(stream).length;
+    const stream = new ChatStream();
+    for (let seq = 1; seq <= 10_000; seq += 1) stream.receive(event(seq, { type: 'text', delta: 'x' }));
+    expect(kept(stream)).toBeGreaterThan(10_000);
+    expect(kept(stream)).toBeLessThan(22_000);
+
+    const many = new ChatStream();
+    const sizes = Array.from({ length: 50 }, (_unused, turn) => {
+      for (let n = 1; n <= 20; n += 1) many.receive(event(turn * 20 + n, { type: 'notice', text: 'x' }, `turn${turn}`));
+      return kept(many);
+    });
+    expect(sizes.at(-1)).toBeLessThan((sizes[0] ?? 0) * 1.2);
   });
 
   it('adds up the usage of every model call in the turn', () => {
