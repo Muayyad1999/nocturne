@@ -584,7 +584,11 @@ device is judged down, before anybody is told:
   notices (`announce_owed`, every 15 s today) also comes at the earliest
   `waits_until`. That pass leaves out alerts with `behind`: they owe nobody
   anything, and a thousand of them would fill the page it reads (200) and keep
-  others waiting.
+  others waiting;
+* the two lines the event log keeps of it, `device_down` and `device_up`, take
+  `first_failed_at` and `last_ok_at` into their `body`. Their own time is two
+  polls late, and whoever asks afterwards, a camera's page for one, wants the
+  first answer that was missed.
 
 **Somebody is always told.** `Behind` names an open alert, never just a
 device. If the cause has none:
@@ -720,12 +724,15 @@ struct Quiet { window_id: String, window: String, until: i64 }
 
 **There, and not readable, is not down.** A refusal is an answer. Today a
 device that is only logged in to is called down for one (read: `poll.rs`
-counts it as a failed poll). Such a poll now counts as answered. *Not
-readable* is amber wherever a state is drawn, and people hear of it from a
-rule of its own: the condition `not_readable`, built in as "A device answers
-and cannot be read", medium, after 30 minutes. The strip of Monitoring has one
-problem for a reason, not one for a device: "3 devices refuse the login
-*Switch login*" [Show them] [Correct it…].
+counts it as a failed poll). Such a poll now counts as answered. Of a device
+nobody logs in to, a printer or a camera, a refusal is as good as an echo: it
+is *Up*. It is asked on the port in its form, which reads *Also ask on port*
+there, and on 22 when none is named. *Not readable* is amber wherever a state
+is drawn, and people hear of it from a rule of its own: the condition
+`not_readable`, built in as "A device answers and cannot be read", medium,
+after 30 minutes. The strip of Monitoring has one problem for a reason, not
+one for a device: "3 devices refuse the login *Switch login*" [Show them]
+[Correct it…].
 
 The kinds come from the typed errors the connection test tells apart (11.3,
 `dev-try`), never from words in a message. `since` is the first poll that
@@ -752,6 +759,14 @@ measured once: a device whose ping was switched off goes on saying "Loss 0 %"
 (seen). A value older than 2.5 times its `every_s` (part 6) is grey and has
 its age beside it; today the load of a switch that died half an hour ago
 stands there as if it were now, and only its tooltip knows better.
+
+**No loss where nobody lets echoes through.** Three echoes lost, and the
+device answers on its port: echoes are dropped on the way, packets are not.
+Today 100 % is written at every such poll (read: `poll.rs` notes the loss
+before it asks on the port), so a firewall, and every Windows computer that
+drops echoes, has the alert *Packet loss above 20 %* for as long as it is
+watched. No loss is written then, and *Monitoring* on its page says "answers
+on port 443; echoes are dropped".
 
 ### Alerts (contract)
 
@@ -928,6 +943,8 @@ Why: `a_refused_login_is_not_down`, `a_changed_host_key_is_not_down`,
 `a_reason_that_changes_rewrites_the_alert`,
 `a_device_in_a_window_is_down_and_says_so_beside_it`,
 `the_overview_has_one_row_for_a_window`, `a_loss_nobody_measured_is_not_zero`,
+`a_device_that_drops_echoes_and_answers_on_its_port_has_no_loss`,
+`a_printer_that_refuses_a_connection_is_up`,
 `the_load_of_a_dead_switch_has_an_age`,
 `no_alert_holds_the_name_of_a_customer`.
 
@@ -1435,6 +1452,7 @@ hears the first notice, a rise and the end.
 struct Channel { /* … */
     again: Option<Again>,          // every kind but `screen`; None = once, as today
     quiet: Option<QuietHours>,     // the same struct a screen channel has
+    after_min: Option<u32>,        // 5 to 1,440: told only of what nobody has by then; None = at once
 }
 struct Again { every_min: u32,     // 5 to 1,440
     min_severity: Severity,        // repeats are for this and worse
@@ -1453,6 +1471,17 @@ snoozed, muted by a window, or behind an outage, a channel with `again` is told
 again every `every_min` minutes after its last successful message, up to
 `at_most`. Acknowledging, snoozing or resolving stops it. The message says so:
 "Still down after 1 h 15 min, and nobody has taken it (reminder 5)".
+
+**The next one.** The colleague at home, the head of the department: somebody
+who is to hear of it only when nobody else has taken it. A channel with
+`after_min` is told of an alert that many minutes after people were first
+told, if it is still `firing` then and nobody has it; what is snoozed, covered
+by a window or behind an outage waits as reminders do. "Nobody has taken this
+for 15 min: SW-CORE is down." The form asks *When*: at once, or only when
+nobody has it after 15 min, 30 min, 1 h, or as typed. It hears of the end only
+when it heard of the beginning, and a rise does not shorten its wait. An alert
+is told by the channels of its rule, as always, so this is one more channel
+there and no second list of who is on duty.
 
 **Quiet hours** (`from`, `to`, `days`, `keep: none | critical`), on the clock
 of the machine Nocturne runs on, which the editor names ("on this server's
@@ -1518,7 +1547,7 @@ still open.
 **Somebody has it already.** Today a second *Acknowledge* writes over the time
 and the note of a colleague without a word (seen). `alerts.ack` on an alert
 that is acknowledged is a `conflict` that says since when and with which note,
-unless `take_over: true` comes with it: "Hasan has it since 14:02, “on my
+unless `take_over: true` comes with it: "Sara has it since 14:02, “on my
 way”. [Take it over]". `alerts.note {id, note}` adds a note without changing
 who has it. The drawer lists all that was done to an alert, notes and times,
 from the audit trail, which keeps them (`audit.search {reference: {type:
@@ -1530,7 +1559,7 @@ the same words.
 *Who* is a name the browser already has: the one Operations remembers for
 incidents and notes (`ops/author.ts`, moved to `lib/author.ts`). It goes with
 `alerts.ack`, `.note`, `.snooze` and `.resolve` as `by`, 64 characters at most,
-is asked for once where there is none, and stands under the title: "Hasan,
+is asked for once where there is none, and stands under the title: "Sara,
 04:42: the cable is being changed". Where people sign in (`spec-people.md`)
 their own name takes its place.
 
@@ -1664,20 +1693,23 @@ read in both makers' documents on 25 December.)
 * **`notify.audience {rule_id?, severity, device_id?, at?}`** → `{channels:
   [{id, name, kind, hears: bool, why, repeats: Option<String>}]}`: who would
   be told, and why not. "`E-mail` — not now: quiet until 07:00, then in one
-  message." "`Slack` — only from high upwards." "Nobody: AS3 belongs to a lab,
-  and messages about labs are off" [Switch them on] (seen: the alert came, the
-  mail did not, and nothing said why). Used by the rule editor ("Who hears it"
-  under *Notify*) and by the alert drawer ("Who was told": from
-  `monitor_notices`, with times and failures).
+  message." "`Slack` — only from high upwards." "`Ops lead` — in 15 min, if
+  nobody has it by then." "Nobody: AS3 belongs to a lab, and messages about
+  labs are off" [Switch them on] (seen: the alert came, the mail did not, and
+  nothing said why). Used by the rule editor ("Who hears it" under *Notify*)
+  and by the alert drawer ("Who was told": from `monitor_notices`, with times
+  and failures).
 * A channel's row in Rules → Channels shows *Say it again* and *Quiet* in
   words, and a crescent while it is quiet.
 
 Refusals: `every_min` "say it again every 5 minutes to a day"; `at_most` "1 to
-100 times"; `quiet` as for screens; `again` on a screen channel "a screen's
-repeats are set with its sounds".
+100 times"; `after_min` "5 minutes to a day, or at once", and on a screen
+channel "a screen is told at once"; `quiet` as for screens; `again` on a
+screen channel "a screen's repeats are set with its sounds".
 
-*Interface*: `ChannelDrawer` gains the two groups, and a new channel is saved
-and tried in one step: [Save and send a test], with what the receiver said.
+*Interface*: `ChannelDrawer` gains *When* and the two groups, and a new
+channel is saved and tried in one step: [Save and send a test], with what the
+receiver said.
 
 **One button for an alert.** Today there are three that sound alike —
 *Acknowledge*, *Snooze*, *Resolve*, the last one the most prominent (read,
@@ -1979,9 +2011,11 @@ struct SnmpRow { oid: String, name: Option<String>,   // "ifDescr.3"
 (`names::search`, new in `nocturne-snmp`).
 
 **Looking never writes**: this method sends no SNMP SET. The change engine may
-send one, for the power of a single port and nothing else, where a switch has
-no command for it: `power_cycle` of `spec-physical.md` (its D15), planned and
-approved like every change, `unverified` until it was seen on a device.
+send one, to switch the power of one port or the port itself off and on, and
+nothing else, where a switch has no command for it: `Intent::Port` of
+`spec-physical.md`, whose two objects stand in `spec-cameras.md` ("A port's
+power, on any switch"). It is planned and approved like every change, and
+`unverified` until it was seen on a device.
 
 **Secrets.** An agent can hand out communities and key material, and not only
 as values: in several tables the community is part of the *number* of a row,
@@ -2142,9 +2176,15 @@ a board when there is none.
 screen* opens a second window with `#/wall/<id>?sound=off` in full screen on a
 monitor the person picks (`available_monitors`), one wall at a time,
 remembered by the monitor's name; Escape twice closes it. The main window
-makes the sound. The window gets the same command and event channel as the
-main one and no further permission: `capabilities/default.json` names both
-windows, and the test that pins it is changed on purpose.
+makes the sound. A wall that was open when the program ended, by an update of
+Windows in the night for one, is opened again when it starts, on the same
+monitor; when that monitor is not there it stays closed, and the page of its
+board says so. The page of a window can die while the window stays: it reports
+every 15 s, and after a minute without a word the shell loads it again and
+notes it (*What Nocturne itself says*, 11.14). The window gets the same
+command and event channel as the main one and no further permission:
+`capabilities/default.json` names both windows, and the test that pins it is
+changed on purpose.
 
 *Signing in*: a wall in a browser signs in like any browser. A key that opens
 one board and can only read is asked of the specification for people; until it
@@ -2159,7 +2199,9 @@ Engine: `a_board_with_overlapping_tiles_is_refused`,
 `pages_turn_and_a_new_alert_brings_its_page`,
 `two_alerts_do_not_make_it_flicker`,
 `a_wall_without_its_engine_says_when_it_stopped`,
-`a_new_version_reloads_only_while_nothing_rings`. End to end
+`a_new_version_reloads_only_while_nothing_rings`; in the shell
+`a_wall_that_was_open_comes_back_on_its_monitor`,
+`a_page_that_says_nothing_is_loaded_again`. End to end
 (`ui/tests/wall.spec.ts`): the *Outages* board of the demo campus shows a
 powered-off switch within ten seconds, full screen at 1920 × 1080 and 3840 ×
 2160, with a screenshot of each.
@@ -2382,6 +2424,11 @@ was for ten — and it means writing the change once more.
 * The page of a change that did not reach every device: **A change for the 6
   that did not get it**, with those devices, and under each why it was left.
   On every finished change: *Copy…*, which asks for devices.
+* **Who feels it.** A plan that writes to a port names what hangs on it, asked
+  by name and left out where nobody answers: the devices behind it
+  (`monitor.parents.below`), cameras (`cameras.list {on}`), customers (the ISP
+  edition's `isp.customers`). "Gi1/0/5: 8 cameras hang on it". It is a
+  sentence for whoever approves, and no part of the hash.
 * *Roll back* gets a tick before each device, all set. `changes.rollback`
   takes `device_ids` today, and the screen never sends them (read): so one
   switch that went wrong takes nine good ones back with it.
@@ -4002,7 +4049,10 @@ every login.
   needed); pictures; the person's own device types; terminal logs when asked.
   Without `history` the samples are left out of the copy: a tenth of the size.
   Never in it: the server's token, its certificate and the log of the
-  application.
+  application. A feature that keeps files of its own under the data says so
+  when it starts (`builder.keeps_files(folder, label, ticked)`): it is a part
+  with its size, ticked or not, so that a copy never leaves out in silence
+  what it could not hold. Films of cameras are not ticked, photographs are.
 * **Made while everything runs.** The store has one connection behind a lock
   (`store.rs`), and `VACUUM INTO` on it would stop every poll and every screen
   for as long as it takes. The copy has a second connection of its own, which
@@ -4058,6 +4108,7 @@ saves nothing at all without such a handler: for later, with that system.)
 
 Tests: `a_backup_restored_elsewhere_has_every_login`,
 `a_backup_made_while_polling_is_sound`,
+`a_folder_that_is_left_out_is_named_in_the_copy`,
 `polls_and_a_change_go_on_while_a_backup_is_made`,
 `a_new_installation_takes_in_a_copy_from_another`,
 `a_file_that_is_no_copy_is_refused_with_its_first_piece`,
@@ -4178,6 +4229,8 @@ Built in: `terminal` *Repaired first*; `transfers` the rest.
 | 23 | Accessibility | A test that goes over every screen with axe-core's rules in both themes, and one with the keyboard only | `last` |
 | 24 | Tools | *Trace the way* from a device lists bare addresses, although each belongs to a known one (seen): the name beside each, all in one call (`locate.hosts`, `ipam.names`, where the build has them) | `tools` |
 | 25 | Logs | The lines of a device that was deleted stand under its id, `ncyyupblz5xr…` (seen: `LinesPane.tsx`, `DetectionsPane.tsx`, `ReceiversPane.tsx`): "a deleted device", and the address they came from | `follow-ups-1` |
+| 26 | Map | Two things that say the same name are one (read: `data.rs`, `unmanaged_identity`): sixty new cameras that all call themselves `IPC`, or two small switches called `Switch`, are one box with sixty cables. The number each of them says as well (its chassis, by LLDP) is thrown away where there is a name. `Neighbor` gains `chassis`, filled from the command line and over SNMP; a thing nobody knows is told apart by it first and by its name after; where a name comes twice its last digits stand beside it. A place somebody gave it on the map under the old key goes to the one that answers to that name, if it is one | the field and its readers `base`; the map `maps` |
+| 27 | Monitoring, Discovery | On Windows every echo is a program (`ping.exe`): no socket for echoes is open to a program without an administrator's rights (read: `ping/system.rs`). Three a minute for every device: 240 devices start twelve programs a second, all day, and a search looks at 32 addresses at a time, however many it was told. Windows has a call for it that asks for no rights (`IcmpSendEcho2Ex`), and `ping-async` wraps it (MIT, on the `windows` crate that is in the tree already; read, not tried). It comes between the sockets and the program, which stays as the last way; size, waiting time and "not reachable, says 10.0.0.1" mean the same in all three | `echo` |
 
 **The 81 methods no screen calls.** Discovery's ten have a screen on its way.
 Fifty-eight get one here: `checks.*` (1); `monitor.qos` (10e); `vault.unlock`,
@@ -4231,7 +4284,12 @@ Tests: `the_five_worst_alerts_are_on_the_overview`,
 `ten_addresses_are_watched_in_one_window`,
 `a_report_for_one_building_names_only_its_devices`,
 `a_document_carries_the_readers_times` (server and browser two hours apart),
-`every_parameter_is_sent_or_has_a_reason`.
+`every_parameter_is_sent_or_has_a_reason`,
+`sixty_things_with_one_name_are_sixty_things`,
+`a_place_on_the_map_is_kept_when_its_key_changes`; on Windows
+`an_echo_starts_no_program`, `an_address_nobody_has_is_silent_after_its_time`,
+`two_hundred_echoes_are_out_at_once`, and in the report the processor time of
+a minute with 240 addresses, before and after.
 
 ### 11.14 The rest of a year's work
 
@@ -4383,6 +4441,13 @@ report of every Monday exists nowhere (`schedules.rs`).
   result; the others still get it.
 * `notify.send` is for other features: audited with title and channels, not
   with the text.
+* **A report of another feature**, the cameras' page for Monday or the book of
+  a building, needs no page of its own. Whatever feature answers
+  `<feature>.reports` → `{kinds: [{id, title, description, period}]}` has its
+  kinds in `reports.kinds`; one of them is made by `<feature>.report {id,
+  since, until, filter?, utc_offset_minutes?}` → the document as data (title,
+  facts, sections with their tables, what is missing), and drawn, kept and
+  sent here like the seven there are.
 
 Operations → Reports gains *Send this regularly…*: every day, a day of the
 week or the first of the month, and at what time; to whom; as what; how many
@@ -4395,7 +4460,8 @@ Tests: `yesterday_is_yesterday_and_nothing_else`,
 `a_report_neither_kept_nor_sent_is_refused`,
 `a_report_arrives_as_a_file_in_the_mail`,
 `a_channel_that_fails_is_named_and_the_others_get_it`,
-`the_thirteenth_report_takes_the_first_away`.
+`the_thirteenth_report_takes_the_first_away`,
+`a_report_of_another_feature_is_listed_kept_and_sent`.
 
 Built in: `routines`.
 
@@ -5554,7 +5620,7 @@ delivery of part 13, or a piece that is being built already (its first table).
 | `metrics.query`, `.query_many` | `highs`, and with `stats: true` the numbers beside a chart | `readings` |
 | `monitor.status`, `monitor.device` | the reasons of devices that cannot be read; what is down inside a window and outside one; outages, `cut_off`, `nobody_told` and problems of channels; `behind` and `parents` | `monitor-says`; `planned-work`; `parents`; `nobody_told` and the channels `notices` |
 | `monitor.interfaces` | `since`, `last_up_at`, `in_use` | `ports-say` |
-| `notify.channels.save`, `.list` | `again`, `quiet`; the kinds `telegram` and `ntfy`; TLS from the first byte for mail | `notices`; the last `routines` |
+| `notify.channels.save`, `.list` | `again`, `quiet`, `after_min`; the kinds `telegram` and `ntfy`; TLS from the first byte for mail | `notices`; the last `routines` |
 | `changes.create`, `.preview`, `.update` | the intents `save` and `restart`, and `back_at` as a proposal; `login`; `send_file` | `changes`; `logins`; `send-file` |
 | `changes.approve` | one typed count for a group of equal plans; `confirm_login`, for a change that brings a new login | `eng-defects`; `logins` |
 | `changes.apply` | `at`, `until`, `remind_at`, `back_at` | `changes` |
@@ -5574,9 +5640,10 @@ delivery of part 13, or a piece that is being built already (its first table).
 | `templates.render`, `.apply` | `per_device`; the names that exist when one does not; `until`, for a template with an end; variables of the kind `secret` | `templates`; `routines`; `logins` |
 | `triggers.save`, `.list` | a list in `match_payload` is "one of these"; `seen`, `matched`, `last_seen_at` | `routines` |
 | `collect.run` | `filter`, as `config.backup` has it, judged when it runs | `monitor-says` |
+| `topology.get`, `locate.host` | a thing nobody knows by its chassis number; `Neighbor.chassis` in the collected `neighbors` | `maps`; the field `base` |
 | `collect.run`, `collect.get` | the kinds `leases`, `stp`, `stp_ports`, `wireless_clients`, `storage` | their types `base`; read by `leases`, `wireless` and `readings` |
 | `overview.get` | the worst five alerts; one row for a window; `upcoming`, `ready` | `desk-figures`; `planned-work`; `wall` |
-| `reports.kinds`, `reports.generate` | the kind `growth` | `growth` |
+| `reports.kinds`, `reports.generate` | the kinds other features make (`<feature>.reports`, `<feature>.report`); the kind `growth` | `routines`; `growth` |
 | `topology.export` | `title`, `ports`, `list` | `maps` |
 | `ipam.address.get`, `ipam.prefix.get`, `ipam.search` | the source `lease`, and until when | `leases` |
 | `probe.wol` | `host`, a name or an address, in place of the MAC; `via`, a router that sends it | `tools` |
@@ -5907,9 +5974,10 @@ boundary; and a report that says what was not checked.
   no LDAP bind; `tcp` watches their ports.
 * **SNMP SET as a tool.** Nocturne changes devices through the change
   pipeline, and SNMP has no way to show, approve and undo what a SET does.
-  Where a switch can be told a thing in no other way — the power of one port,
+  Where a switch can be told a thing in no other way — one port off and on,
   for a camera that hangs — it is an operation of the change engine, with its
-  own question and its own proof; the plan for cameras specifies it there.
+  own question and its own proof; the plan for cameras specifies it there,
+  down to the two objects it may write.
 * **A compiler for MIB files.** About 3,800 names are built in and any number
   can be typed. A compiler would be a program for one file format, written for
   the few objects a person needs once.
@@ -6076,7 +6144,7 @@ boundary; and a report that says what was not checked.
 42. **No alert carries a customer's name or a line of a configuration.** It
     leaves the building through channels, and an assistant reads it.
 43. **Who has an alert is a name typed once in this browser**, until people
-    sign in. An honest "Hasan" today is worth more than an account next year.
+    sign in. An honest "Sara" today is worth more than an account next year.
 44. **A change that goes back by itself sends its own few lines**, not the
     configuration from before: others have worked on the switch since. When a
     section it wrote looks different, it sends nothing and calls a person.
@@ -6093,6 +6161,15 @@ boundary; and a report that says what was not checked.
     and take away, and it judges its filter on the night it runs.
 51. **An end of its own is asked for where it is usually forgotten**: a port
     for a guest, a mirror. Elsewhere it is offered.
+52. **An approval is used once.** The plan for cameras asks for one that holds
+    for thirty days: "if it hangs, switch its port once". What it needs is
+    here, in *Take it back at…* (part 9): lines somebody approved, sent later
+    only if what they stand on is as it was. How often and until when is that
+    plan's to add, with a review of its own, because it touches the rule the
+    engine stands on.
+53. **Somebody who is told later is a channel that waits**, not a timetable of
+    who is on duty. Who has the week changes a channel's address, or an ntfy
+    topic is shared; a timetable is for places with twenty people.
 
 ---
 
@@ -6118,11 +6195,13 @@ run as a test or measured by whoever wrote it.
   are named here; what he could not bring about is not here.
 * What is being built already was compared by its orders, not by its result.
   The delivery that goes on there compares its part with what was merged.
-* The plan for cameras (`spec-cameras.md`) had no build plan yet on 25
-  December. It takes from here `Login {credential_id}`,
-  `monitor.parents.save`, `monitor.outages` and the way a port is switched off
-  and on, as a change to the switch; these names are to be compared once more
-  when it is finished.
+* The plan for cameras (`spec-cameras.md`) was finished on 25 December and is
+  not reviewed yet. What it asks of this one was compared by its text ("What
+  the others ask of this", part 13), not by building anything.
+* That a device which drops echoes keeps the alert about packet loss, that a
+  neighbour is known by its name alone, and what an echo costs on Windows were
+  found by reading. The first two get a failing test before they are repaired,
+  the third is measured.
 * The way into Teams, Telegram's and ntfy's messages, and what Microsoft 365
   and Gmail ask of a program that sends mail, are from their own documentation
   and announcements, read on 25 December. Each is tried once against the real
