@@ -256,6 +256,15 @@ impl<'a> Plan<'a> {
         self.billed.iter().map(|billed| billed.days).collect()
     }
 
+    /// The latest day of it that is on a bill, `None` when no bill names it.
+    pub fn billed_to(&self) -> Option<String> {
+        self.billed
+            .iter()
+            .map(|billed| billed.days.last())
+            .max()
+            .map(day_text)
+    }
+
     /// The first day of it this ledger answers for.
     ///
     /// A plan that is entered with a first day two years back was billed on
@@ -387,6 +396,7 @@ impl<'a> Plan<'a> {
             tariff_name: last.tariff_name.clone(),
             first_day: days.map(|days| day_text(days.first)),
             last_day: self.end().map(|end| day_text(end - 1)),
+            billed_to: self.billed_to(),
             unbilled: stretch_over(&self.unbilled(business, today)),
             beyond: self.beyond()?,
         })
@@ -429,6 +439,13 @@ pub struct Closing {
     /// `None`, both of them, for a plan that never had a day.
     pub first_day: Option<String>,
     pub last_day: Option<String>,
+    /// The latest day of it that is on a bill.
+    ///
+    /// `None` with nothing in `unbilled` is a plan that is on no bill at all
+    /// and that nothing proposes one for: the whole of it lies before the
+    /// month it was entered in ([`Plan::answers_from`]). It may have been
+    /// billed on paper; it must not be called billed.
+    pub billed_to: Option<String>,
     /// The days of it that are on no bill yet: what a final bill is for.
     pub unbilled: Option<Stretch>,
     /// The bills that charge for days after its last one.
@@ -556,12 +573,7 @@ pub fn standing(plans: &[Plan<'_>], business: &Calendar, now: i64) -> Standing {
             period: last.period,
             first_day: day_text(days.first),
             last_day: plan.end().map(|end| day_text(end - 1)),
-            billed_to: plan
-                .billed
-                .iter()
-                .map(|billed| billed.days.last())
-                .max()
-                .map(day_text),
+            billed_to: plan.billed_to(),
             next: plan.next(business).map(|(next, whole)| NextPeriod {
                 stretch: next.into(),
                 whole,
@@ -781,6 +793,27 @@ mod tests {
             next(entered(Period::Quarterly)),
             Some(("2025-10-10 to 2026-01-09".to_string(), true))
         );
+    }
+
+    #[test]
+    fn a_plan_entered_after_it_was_over_is_proposed_nothing_and_not_called_billed() {
+        // The technician told the office in December about a line that ran
+        // in November only.
+        let mut late = terms("a", None, "2025-11-01", Some("2025-12-01"));
+        late.created_at = moment("2025-12-20");
+        let late = [late];
+        let found = plans(&late, &[], &utc());
+        let closing = found[0].closing(&utc(), day("2025-12-25")).unwrap();
+        assert_eq!(closing.first_day.as_deref(), Some("2025-11-01"));
+        assert_eq!(closing.last_day.as_deref(), Some("2025-11-30"));
+        assert_eq!(closing.unbilled, None);
+        assert_eq!(closing.billed_to, None);
+        // Once somebody has made the bill it is billed, and says to when.
+        let november = bill("n", "a", "2025-11-01", "2025-12-01", 1);
+        let found = plans(&late, std::slice::from_ref(&november), &utc());
+        let closing = found[0].closing(&utc(), day("2025-12-25")).unwrap();
+        assert_eq!(closing.unbilled, None);
+        assert_eq!(closing.billed_to.as_deref(), Some("2025-11-30"));
     }
 
     #[test]

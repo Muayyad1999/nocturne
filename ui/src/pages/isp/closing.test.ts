@@ -5,6 +5,7 @@ import {
   endingNote,
   finalBill,
   leftToSettle,
+  neverBilled,
   othersGoOn,
   runningWords,
   sentence,
@@ -25,6 +26,7 @@ const closing = (over: Partial<Closing> = {}): Closing => ({
   tariff_name: 'Home 50',
   first_day: '2026-03-01',
   last_day: '2026-12-25',
+  billed_to: '2026-12-25',
   unbilled: null,
   beyond: [],
   ...over,
@@ -116,6 +118,20 @@ describe('what a last day leaves to settle', () => {
     );
   });
 
+  it('is the days between, when a last day is moved to a later one', () => {
+    // Billed to the last day it had, so there was nothing next to bill.
+    const moved = standing({
+      last_day: '2026-12-20',
+      billed_to: '2026-12-20',
+      next: null,
+      unbilled: null,
+    });
+    expect(endingNote(moved, '2026-12-31')).toBe(
+      '2026-12-21 → 2026-12-31 is on no bill yet: the final bill is offered next.',
+    );
+    expect(endingNote(moved, '2026-12-20')).toContain('nothing is left to settle');
+  });
+
   it('names both sides when an earlier month was forgotten and a later one billed', () => {
     const hole = standing({
       billed_to: '2026-12-31',
@@ -124,6 +140,41 @@ describe('what a last day leaves to settle', () => {
     const note = endingNote(hole, '2026-12-25');
     expect(note).toContain('on no bill yet');
     expect(note).toContain('can be credited');
+  });
+});
+
+describe('a plan that was entered after it was over', () => {
+  // Entered in December, for a line that ran in November only.
+  const late = standing({
+    first_day: '2026-11-01',
+    billed_to: null,
+    next: { ...stretch('2026-12-01', '2026-12-31'), whole: true },
+  });
+
+  it('is never said to be billed when no bill has a day of it', () => {
+    const note = endingNote(late, '2026-11-30');
+    expect(note).not.toContain('It is billed');
+    expect(note).toBe(
+      '2026-11-01 → 2026-11-30 is on no bill here. The plan was entered after that, so those days are taken to have been billed already. A bill for them can be made next, if they were not.',
+    );
+    // Its end named already, and named again: there is no next period then.
+    expect(endingNote({ ...late, next: null }, '2026-11-30')).toBe(note);
+  });
+
+  it('is asked about once it has ended, though nothing proposes a bill for it', () => {
+    const over = closing({
+      first_day: '2026-11-01',
+      last_day: '2026-11-30',
+      billed_to: null,
+    });
+    expect(neverBilled(over)).toEqual({ first_day: '2026-11-01', last_day: '2026-11-30' });
+    expect(leftToSettle([over])).toBe(true);
+    // The bill nobody proposes is not the one the big button is for.
+    expect(finalBill([over], false)).toBeNull();
+    // With a bill, or a bill on offer, or no day at all, there is no question.
+    expect(neverBilled({ ...over, billed_to: '2026-11-30' })).toBeNull();
+    expect(neverBilled({ ...over, unbilled: stretch('2026-11-01', '2026-11-30') })).toBeNull();
+    expect(neverBilled({ ...over, first_day: null, last_day: null })).toBeNull();
   });
 });
 

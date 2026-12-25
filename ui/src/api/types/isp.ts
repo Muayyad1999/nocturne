@@ -745,6 +745,13 @@ export interface Closing {
   /** Null, both of them, for a plan that never had a day. */
   first_day: Day | null;
   last_day: Day | null;
+  /**
+   * The latest day of it that is on a bill. Null with nothing in `unbilled`
+   * is a plan that is on no bill at all and that nothing proposes one for:
+   * all of it lies before the month it was entered in, so it may have been
+   * billed on paper — and must not be called billed.
+   */
+  billed_to: Day | null;
   /** The days of it that are on no bill yet: what a final bill is for. */
   unbilled: Stretch | null;
   /** The bills that charge for days after its last one. */

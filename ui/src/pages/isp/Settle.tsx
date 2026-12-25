@@ -16,7 +16,7 @@ import type { Beyond, Closing, CreditNote, Customer } from '@/api/types/isp';
 import { Button } from '@/design/Button';
 import { plural } from '@/lib/format';
 import { invoiceName, stretchText } from './billing-rows';
-import { finalBill } from './closing';
+import { finalBill, neverBilled, notBilledHere } from './closing';
 import { CreditDialog, type CreditSuggestion } from './CreditDialogs';
 import { DraftDialog } from './DraftDialog';
 import type { DraftStart } from './drafting';
@@ -48,61 +48,84 @@ export function Settle({ customer, closings, othersGoOn, onOpenInvoice }: Settle
 
   return (
     <div className={styles.form}>
-      {closings.map((closing) => (
-        <section key={closing.subscription_id} className={styles.card}>
-          <h3 className={styles.cardTitle}>
-            <span>{closing.tariff_name}</span>
-            <span className={styles.quiet}>
-              {closing.last_day === null
-                ? 'never had a day'
-                : `last day ${closing.last_day}`}
-            </span>
-          </h3>
-          {closing.unbilled && (
-            <p className={styles.note}>
-              {stretchText(closing.unbilled)} is on no bill yet, {plural(closing.unbilled.days, 'day')}.
-            </p>
-          )}
-          {closing.beyond.map((beyond) => {
-            const note = credited[beyond.invoice.id];
-            const draft = beyond.invoice.state === 'draft';
-            return (
-              <div key={`${beyond.invoice.id} ${beyond.first_day}`} className={styles.form}>
-                <p className={styles.note}>
-                  {draft ? 'A draft' : `Invoice ${invoiceName(beyond.invoice)}`} charges{' '}
-                  {stretchText(beyond)} as well, {plural(beyond.days, 'day')} after the last one:{' '}
-                  <span className={styles.amount}>{formatMoney(beyond.amount)}</span>.
-                  {draft && ' It is not issued, so it can be voided and drafted again.'}
-                </p>
-                <div className={styles.inlineGroup}>
-                  <Button size="sm" onClick={() => onOpenInvoice(beyond.invoice.id)}>
-                    Open {draft ? 'the draft' : invoiceName(beyond.invoice)}
-                  </Button>
-                  {!draft &&
-                    (note ? (
-                      <span className={styles.quiet}>credited with {note.number}</span>
-                    ) : (
-                      <Button
-                        size="sm"
-                        icon={ReceiptText}
-                        onClick={() => suggest(closing, beyond)}
-                      >
-                        Credit {formatMoney(beyond.amount)}…
-                      </Button>
-                    ))}
+      {closings.map((closing) => {
+        const unseen = neverBilled(closing);
+        return (
+          <section key={closing.subscription_id} className={styles.card}>
+            <h3 className={styles.cardTitle}>
+              <span>{closing.tariff_name}</span>
+              <span className={styles.quiet}>
+                {closing.last_day === null
+                  ? 'never had a day'
+                  : `last day ${closing.last_day}`}
+              </span>
+            </h3>
+            {closing.unbilled && (
+              <p className={styles.note}>
+                {stretchText(closing.unbilled)} is on no bill yet, {plural(closing.unbilled.days, 'day')}.
+              </p>
+            )}
+            {closing.beyond.map((beyond) => {
+              const note = credited[beyond.invoice.id];
+              const draft = beyond.invoice.state === 'draft';
+              return (
+                <div key={`${beyond.invoice.id} ${beyond.first_day}`} className={styles.form}>
+                  <p className={styles.note}>
+                    {draft ? 'A draft' : `Invoice ${invoiceName(beyond.invoice)}`} charges{' '}
+                    {stretchText(beyond)} as well, {plural(beyond.days, 'day')} after the last one:{' '}
+                    <span className={styles.amount}>{formatMoney(beyond.amount)}</span>.
+                    {draft && ' It is not issued, so it can be voided and drafted again.'}
+                  </p>
+                  <div className={styles.inlineGroup}>
+                    <Button size="sm" onClick={() => onOpenInvoice(beyond.invoice.id)}>
+                      Open {draft ? 'the draft' : invoiceName(beyond.invoice)}
+                    </Button>
+                    {!draft &&
+                      (note ? (
+                        <span className={styles.quiet}>credited with {note.number}</span>
+                      ) : (
+                        <Button
+                          size="sm"
+                          icon={ReceiptText}
+                          onClick={() => suggest(closing, beyond)}
+                        >
+                          Credit {formatMoney(beyond.amount)}…
+                        </Button>
+                      ))}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
-          {!closing.unbilled && closing.beyond.length === 0 && (
-            <p className={styles.note}>
-              {closing.last_day === null
-                ? 'It was taken back before it began, so there is nothing to bill.'
-                : 'It is billed to its last day, so nothing is left to settle.'}
-            </p>
-          )}
-        </section>
-      ))}
+              );
+            })}
+            {unseen && (
+              <>
+                <p className={styles.note}>{notBilledHere(unseen)}</p>
+                <div className={styles.inlineGroup}>
+                  <Button
+                    size="sm"
+                    icon={FileText}
+                    onClick={() =>
+                      setDrafting({
+                        firstDay: unseen.first_day,
+                        lastDay: unseen.last_day,
+                        ...(othersGoOn ? { plan: closing.subscription_id } : {}),
+                      })
+                    }
+                  >
+                    They were not: draft a bill…
+                  </Button>
+                </div>
+              </>
+            )}
+            {!closing.unbilled && closing.beyond.length === 0 && !unseen && (
+              <p className={styles.note}>
+                {closing.last_day === null
+                  ? 'It was taken back before it began, so there is nothing to bill.'
+                  : 'It is billed to its last day, so nothing is left to settle.'}
+              </p>
+            )}
+          </section>
+        );
+      })}
 
       {bill && (
         <div className={styles.inlineGroup}>
