@@ -215,10 +215,7 @@ fn can_change_the_count(event: &Event) -> bool {
 async fn firing_on_screens(app: &App) -> Result<u64, AppError> {
     let summary = app.rpc("alerts.summary", json!({})).await?;
     summary["on_screens"]["firing"].as_u64().ok_or_else(|| {
-        AppError::new(
-            "internal",
-            "alerts.summary does not say how many alerts the screens have",
-        )
+        AppError::internal("alerts.summary does not say how many alerts the screens have")
     })
 }
 
@@ -568,7 +565,7 @@ fn take_down(handle: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{raise, rpc, save_builtin};
+    use crate::testing::{raise, rpc, save_builtin, without_monitoring};
     use nocturne_suite::AppConfig;
     use tokio::sync::mpsc;
 
@@ -737,6 +734,21 @@ mod tests {
         app.store().delete("monitor_screens", "broken").unwrap();
         tokio::time::sleep(ASK_AGAIN).await;
         assert_eq!(*counts.lock(), [1, 1]);
+    }
+
+    #[tokio::test]
+    async fn a_build_without_monitoring_has_no_alerts_to_count() {
+        let (said, mut heard) = mpsc::unbounded_channel();
+        let app = without_monitoring();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            count_alerts(&app, move |firing| {
+                let _ = said.send(firing);
+            }),
+        )
+        .await
+        .expect("it ends by itself, rather than asking for ever");
+        assert_eq!(heard.recv().await, None, "and makes no number up");
     }
 
     #[test]

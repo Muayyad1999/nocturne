@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use nocturne_suite::{App, AppConfig};
+use nocturne_suite::{App, AppBuilder, AppConfig};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tauri::UserAttentionType;
@@ -113,6 +113,13 @@ impl Desktop {
     pub fn shown(&self) -> Vec<(String, String)> {
         self.window.shown()
     }
+}
+
+/// The core with no feature in it: a build that has no alerts to speak of.
+pub fn without_monitoring() -> App {
+    let mut builder = AppBuilder::new(AppConfig::in_memory()).expect("an engine to build");
+    nocturne_app::init(&mut builder);
+    builder.build()
 }
 
 /// On paused time, a sleep ends once nothing else can run: when this returns,

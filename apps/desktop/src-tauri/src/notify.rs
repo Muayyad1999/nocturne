@@ -520,9 +520,10 @@ pub fn watch(
 mod tests {
     use super::*;
     use crate::testing::{
-        Desktop, FakeWindow, add_channel, raise, rpc, save_builtin, settle, words,
+        Desktop, FakeWindow, add_channel, raise, rpc, save_builtin, settle, without_monitoring,
+        words,
     };
-    use nocturne_suite::{AppBuilder, AppConfig};
+    use nocturne_suite::AppConfig;
     use std::sync::Arc;
 
     // ------------------------------------------------------------- the words
@@ -1046,9 +1047,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_build_without_monitoring_has_nothing_to_announce() {
-        let mut builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
-        nocturne_app::init(&mut builder);
-        let app = builder.build();
+        let app = without_monitoring();
         let window = Arc::new(FakeWindow::default());
         // It ends by itself, rather than waiting for what cannot come.
         tokio::time::timeout(
@@ -1057,7 +1056,6 @@ mod tests {
         )
         .await
         .expect("the shell stops listening when there is nothing to listen for");
-        app.shutdown();
     }
 
     // --------------------------------------- which change is the firing notice
