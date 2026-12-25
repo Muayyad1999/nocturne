@@ -383,7 +383,6 @@ function Ipam() {
 
   const findMac = (mac: string) => {
     setQuery(mac);
-    setNarrow('block');
     go({ tab: 'prefixes', address: null });
   };
 
@@ -705,7 +704,11 @@ function Ipam() {
         aria-label="Search blocks, addresses and VLANs"
         placeholder="Address, MAC, host, tag…"
         value={query}
-        onChange={setQuery}
+        onChange={(next) => {
+          setQuery(next);
+          // What it finds is shown where the blocks are.
+          if (next.trim() !== '' && tab !== 'prefixes') go({ tab: 'prefixes' });
+        }}
       />
       <ToolbarSpacer />
       {tables !== null && <span className={styles.tables}>{tables}</span>}
@@ -813,6 +816,7 @@ function Ipam() {
                   selected={selectedId}
                   onSelect={(id) => {
                     setSelectedId(id);
+                    setReveal(null);
                     setNarrow('block');
                   }}
                   rowsOf={rowsOf}

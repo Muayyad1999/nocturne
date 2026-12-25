@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::model::Settings;
-use crate::sync::{self, SyncResult};
+use crate::sync::{self, SyncResult, Totals};
 
 pub const JOB: &str = "ipam.reread";
 
@@ -65,14 +65,16 @@ pub struct Changed {
 }
 
 impl Changed {
-    fn of(result: &SyncResult) -> Changed {
+    /// What `changed` since the devices were asked, whoever worked the tables
+    /// through, and what the `last` sync has found there now.
+    fn of(changed: Totals, last: &SyncResult) -> Changed {
         Changed {
-            prefixes_added: result.prefixes_added,
-            addresses_updated: result.addresses_updated,
-            addresses_changed_hands: result.addresses_changed_hands,
-            addresses_withdrawn: result.addresses_withdrawn,
-            addresses_aged_out: result.addresses_aged_out,
-            conflicts: u32::try_from(result.conflicts.len()).unwrap_or(u32::MAX),
+            prefixes_added: changed.prefixes_added,
+            addresses_updated: last.addresses_updated,
+            addresses_changed_hands: changed.addresses_changed_hands,
+            addresses_withdrawn: changed.addresses_withdrawn,
+            addresses_aged_out: changed.addresses_aged_out,
+            conflicts: u32::try_from(last.conflicts.len()).unwrap_or(u32::MAX),
         }
     }
 }
@@ -210,8 +212,9 @@ pub async fn start(app: &App, settings: Settings, wanted: &[String]) -> AppResul
         all => format!("Read the addresses of {} devices", all.len()),
     };
     let spec = JobSpec::new(JOB, title).devices(&asked);
+    let before = sync::totals(app);
     let job = jobs::start(app, spec, move |ctx| {
-        read(ctx, settings, questions, not_asked)
+        read(ctx, settings, questions, not_asked, before)
     });
     Ok(jobs::started(&job))
 }
@@ -221,6 +224,7 @@ async fn read(
     settings: Settings,
     questions: Vec<Question>,
     not_asked: Vec<Outcome>,
+    before: Totals,
 ) -> AppResult<Value> {
     for silent in &not_asked {
         ctx.device(
@@ -264,7 +268,7 @@ async fn read(
     let app = ctx.app().clone();
     let synced = sync::sync(&app, &settings, &[])?;
     crate::api::tell_sync(&app, &synced);
-    result.sync = Changed::of(&synced);
+    result.sync = Changed::of(sync::totals(&app).since(before), &synced);
     ctx.info(format!(
         "{} of {} devices answered{}",
         result.answered,

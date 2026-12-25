@@ -20,6 +20,7 @@ import {
   planMarks,
   rangeText,
   seenText,
+  sightingNote,
   skippedLines,
   STATE_WORDS,
   stateMeaning,
@@ -458,6 +459,20 @@ describe('a next-free answer', () => {
 });
 
 describe('sightings', () => {
+  it('says what makes a sighting count for less, the strongest reason first', () => {
+    expect(sightingNote(observation())).toBeNull();
+    expect(sightingNote(observation({ current: false }))).toBe('no longer in that table');
+    expect(sightingNote(observation({ fixed: true }))).toBe('an entry that never ages');
+    // A neighbour still holds the entry of an interface that was shut down:
+    // the table is right about the past and wrong about now.
+    expect(sightingNote(observation({ left_over: true }))).toBe(
+      'from before the interface was shut down',
+    );
+    expect(sightingNote(observation({ kind: 'interface', admin_up: false, current: false }))).toBe(
+      'the interface is shut down',
+    );
+  });
+
   it('keeps the kind of each sighting, because an interface outweighs an ARP entry', () => {
     const row = address({
       observed: true,

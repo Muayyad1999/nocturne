@@ -3,7 +3,7 @@
 mod common;
 
 use common::Campus;
-use common::network::{LAB, Network, says_an_epoch};
+use common::network::{LAB, Network, minutes_ago, says_an_epoch};
 use nocturne_app::App;
 use serde_json::{Value, json};
 
@@ -206,6 +206,35 @@ async fn a_second_press_while_it_is_reading_gets_the_same_job() {
     network
         .ok("jobs.cancel", json!({"id": third["job_id"]}))
         .await;
+}
+
+#[tokio::test]
+async fn what_was_worked_through_while_it_was_reading_is_in_the_answer() {
+    let mut network = Network::with(&[]).await;
+    let listener = a_silent_device(&network).await;
+    network.add("R1", None).await;
+    let started = network
+        .ok("ipam.reread", json!({"device_ids": ["Slow one"]}))
+        .await;
+    // A table comes in, and the watcher does not wait for the slow device.
+    let read_at = minutes_ago(1);
+    network
+        .configured("R1", read_at, &[("Vlan10", "10.44.0.1/24")])
+        .await;
+    assert!(has_block(&network.app, "10.44.0.0/24").await);
+    // The slow one hangs up. The last sync finds nothing left to do.
+    drop(listener);
+    let job = finished(&network.app, &started).await;
+    let result = &job["result"];
+    assert_eq!(names(&result["not_answered"]), ["Slow one"], "{job:#}");
+    assert_eq!(
+        result["sync"]["prefixes_added"], 1,
+        "it was discovered since the button was pressed: {result:#}"
+    );
+    assert_eq!(
+        network.ok("ipam.sync", json!({})).await["prefixes_added"],
+        0
+    );
 }
 
 #[tokio::test]

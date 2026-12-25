@@ -89,6 +89,60 @@ pub struct SyncResult {
 #[derive(Default)]
 pub struct SyncState {
     running: std::sync::Mutex<()>,
+    so_far: std::sync::Mutex<Totals>,
+}
+
+/// What all syncs together have changed since the application started.
+///
+/// Reading the devices takes minutes, and the watcher works through their
+/// tables while they come in. By the end there is nothing left to do, and an
+/// answer made from the last sync alone would say that nothing changed. The
+/// difference between two of these says what did.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Totals {
+    pub prefixes_added: u32,
+    pub addresses_changed_hands: u32,
+    pub addresses_withdrawn: u32,
+    pub addresses_aged_out: u32,
+}
+
+impl Totals {
+    fn and(self, result: &SyncResult) -> Totals {
+        Totals {
+            prefixes_added: self.prefixes_added.wrapping_add(result.prefixes_added),
+            addresses_changed_hands: self
+                .addresses_changed_hands
+                .wrapping_add(result.addresses_changed_hands),
+            addresses_withdrawn: self
+                .addresses_withdrawn
+                .wrapping_add(result.addresses_withdrawn),
+            addresses_aged_out: self
+                .addresses_aged_out
+                .wrapping_add(result.addresses_aged_out),
+        }
+    }
+
+    pub fn since(self, then: Totals) -> Totals {
+        Totals {
+            prefixes_added: self.prefixes_added.wrapping_sub(then.prefixes_added),
+            addresses_changed_hands: self
+                .addresses_changed_hands
+                .wrapping_sub(then.addresses_changed_hands),
+            addresses_withdrawn: self
+                .addresses_withdrawn
+                .wrapping_sub(then.addresses_withdrawn),
+            addresses_aged_out: self
+                .addresses_aged_out
+                .wrapping_sub(then.addresses_aged_out),
+        }
+    }
+}
+
+pub fn totals(app: &App) -> Totals {
+    *app.state::<SyncState>()
+        .so_far
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Do `work` while no sync is running, and no other work of this kind.
@@ -105,7 +159,17 @@ pub fn alone<T>(app: &App, work: impl FnOnce() -> T) -> T {
 
 /// Pull everything the devices said into observations.
 pub fn sync(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<SyncResult> {
-    alone(app, || sync_alone(app, settings, device_ids))
+    alone(app, || {
+        let result = sync_alone(app, settings, device_ids)?;
+        let state = app.state::<SyncState>();
+        let mut so_far = state
+            .so_far
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *so_far = so_far.and(&result);
+        drop(so_far);
+        Ok(result)
+    })
 }
 
 fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResult<SyncResult> {
