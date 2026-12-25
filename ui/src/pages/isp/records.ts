@@ -40,15 +40,15 @@ export const STATE_WORDS: Record<CustomerState, StateWords> = {
     tone: 'ok',
     meaning: 'Billed as normal. Their plans are counted as sold on the links they are behind.',
     consequence:
-      'The account is marked active and will be billed by a run again. Nothing is sent to a device.',
+      'The account is marked active, and a billing run bills it again. Nothing is sent to a device: if their port was shut on the router it is still shut, and opening it is a change somebody makes there.',
   },
   suspended: {
     label: 'Suspended',
     tone: 'warn',
     meaning:
-      'A decision about the account: it is left out of a billing run, and what it was sold is still counted against the link, apart.',
+      'A decision about the account: a billing run leaves it out by name until somebody ticks it, and what it was sold is still counted against the link, apart.',
     consequence:
-      'This records a decision about the account and nothing else: Nocturne does not configure anything, so the service keeps running until somebody changes the router.',
+      'This records a decision about the account and nothing else: Nocturne does not configure anything here, so the service keeps running until somebody changes the router. Their plans go on as well, until each is ended.',
   },
   cancelled: {
     label: 'Cancelled',
@@ -56,7 +56,7 @@ export const STATE_WORDS: Record<CustomerState, StateWords> = {
     meaning:
       'Closed. Their invoices and payments stay, because somebody will ask about them, and no new plan can be sold on the account.',
     consequence:
-      'The account is closed for new plans. Its invoices and payments are kept, and nothing is sent to a device.',
+      'The account is closed, and the plans still running on it end on the last day given here. Its invoices and payments are kept. Nothing is sent to a device: their port may still be open, and shutting it is a change somebody makes on the router.',
   },
 };
 
@@ -71,11 +71,17 @@ export const PERIOD_WORDS: Record<Period, string> = {
   yearly: 'a year',
 };
 
-/** How long one period of this kind must be, as the engine requires. */
-export const PERIOD_WINDOW: Record<Period, string> = {
-  monthly: 'a window of 28 to 31 days',
-  quarterly: 'a window of 89 to 92 days',
-  yearly: 'a window of 365 or 366 days',
+/** One period of each kind, for a sentence: "its next quarter". */
+export const PERIOD_NOUNS: Record<Period, string> = {
+  monthly: 'month',
+  quarterly: 'quarter',
+  yearly: 'year',
+};
+
+/** How the price is quoted, for the field it is typed in. */
+export const UNIT_PRICE_WORDS: Record<Unit, string> = {
+  per_mbit: 'Price per megabit',
+  flat: 'Price of the plan',
 };
 
 /**
@@ -94,8 +100,9 @@ export const AGREED_NOTE =
 
 /** What amending does, which is not editing: the old terms end, the new ones start. */
 export const AMEND_NOTE =
-  'Amending ends these terms and starts new ones from the date you give. ' +
-  'Invoices already issued on the old terms are untouched and still say what they said.';
+  'Amending ends these terms and starts new ones: the old ones count up to the day before, and ' +
+  'the new ones from their first day. Invoices already issued on the old terms are untouched and ' +
+  'still say what they said.';
 
 /** What the link dialog holds when it is saved. */
 export interface LinkForm {

@@ -199,6 +199,7 @@ describe('the dates the ISP seed writes', () => {
           period_days: billed.days,
           exact: true,
           basis: '',
+          whole_days: true,
         };
         return (
           partPlanStart > billed.start &&

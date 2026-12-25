@@ -12,8 +12,8 @@ import {
   moneyLike,
   moneySortKey,
   parseAmount,
+  parseRate,
   plainAmount,
-  quotedRate,
   rateText,
   totalsLine,
 } from './money';
@@ -168,41 +168,59 @@ describe('what a screen says about a currency and a rate', () => {
     expect(digitsOf(CURRENCIES, 'IQD')).toBe(0);
     expect(digitsOf(CURRENCIES, 'XXX')).toBeUndefined();
     expect(currencyHint(CURRENCIES[1])).toBe('Iraqi dinar: whole units, no decimals.');
-    expect(currencyHint(CURRENCIES[0])).toBe(
-      'US dollar: 2 decimal places, so 1000 minor units is 10.00.',
-    );
+    expect(currencyHint(CURRENCIES[0])).toBe('US dollar: up to 2 decimal places, like 10.00.');
     expect(currencyHint(undefined)).toBe('');
   });
 
   it('writes a rate in the direction it was quoted in', () => {
     const rate = { from: 'USD', to: 'IQD', rate: 1320, at: 1 } as const;
     expect(rateText(rate, CURRENCIES)).toBe('1 USD = 1 320 IQD');
-    // Without the minor digits of the target it is stated as minor units
-    // rather than written as if it were whole dinars.
-    expect(rateText(rate)).toBe('1 USD = 1320 minor units of IQD');
+    // Until the decimals of the target are known there is no figure to give:
+    // 108 beside "USD" would be a rate of 1.08, stated a hundredfold.
+    expect(rateText(rate)).toBe('1 USD = …\u00a0IQD');
+    expect(rateText({ from: 'EUR', to: 'USD', rate: 108 })).not.toMatch(/\d{2}/);
   });
 
-  it('reads a typed rate back with the point where the second currency puts it', () => {
+  describe('a rate that is typed', () => {
     const currencies: CurrencyRow[] = [
       ...CURRENCIES,
       { code: 'EUR', digits: 2, scale: 100, name: 'Euro', thousand_minor_units: '10.00' },
     ];
-    // The field takes minor units of the second currency: 108 is 1.08
-    // dollars to the euro. Echoing "1 EUR = 108 USD" states it a hundredfold.
-    expect(quotedRate('EUR', 'USD', '108', currencies)).toBe('1 EUR = 1.08\u00a0USD');
-    expect(quotedRate('EUR', 'USD', '108', currencies)).not.toMatch(/108\s*USD/);
-    // A thousandfold for a three-digit currency; right as typed for one with none.
-    expect(quotedRate('USD', 'JOD', '709', currencies)).toBe('1 USD = 0.709\u00a0JOD');
-    expect(quotedRate('USD', 'IQD', ' 1320 ', currencies)).toBe('1 USD = 1\u2009320\u00a0IQD');
-    // Until the table of currencies has answered the point cannot be placed,
-    // so the unit is said instead of guessed at.
-    expect(quotedRate('EUR', 'USD', '108')).toBe('1 EUR = 108 minor units of USD');
-  });
 
-  it('has nothing to read back while what is typed is not a rate', () => {
-    for (const bad of ['', '0', '1.08', '-5', 'abc', '1,320', '99999999999999999999']) {
-      expect(quotedRate('EUR', 'USD', bad, CURRENCIES), bad).toBeNull();
-    }
+    it('is typed as it was quoted, and sent in what the engine counts in', () => {
+      // 1.08 dollars to the euro: a person types that, and 108 goes out. The
+      // field used to ask for the 108.
+      expect(parseRate('EUR', 'USD', '1.08', currencies)).toEqual({
+        ok: true,
+        rate: { rate: 108, text: '1 EUR = 1.08\u00a0USD' },
+      });
+      expect(parseRate('USD', 'JOD', '0.709', currencies)).toMatchObject({ rate: { rate: 709 } });
+      expect(parseRate('USD', 'IQD', ' 1320 ', currencies)).toEqual({
+        ok: true,
+        rate: { rate: 1320, text: '1 USD = 1\u2009320\u00a0IQD' },
+      });
+    });
+
+    it('is read back in full, so that a hundredfold is seen', () => {
+      expect(parseRate('EUR', 'USD', '108', currencies)).toMatchObject({
+        rate: { rate: 10_800, text: '1 EUR = 108.00\u00a0USD' },
+      });
+    });
+
+    it('is refused with a reason when it is not a rate', () => {
+      for (const bad of ['0', '0.00', '-5', 'abc', '1,320', '1.085', '99999999999999999999']) {
+        const parsed = parseRate('EUR', 'USD', bad, currencies);
+        expect(parsed?.ok, bad).toBe(false);
+        expect(parsed?.ok === false && parsed.error.length, bad).toBeGreaterThan(20);
+      }
+      // A dinar is worth no whole cent: the other direction is the one to use.
+      expect(parseRate('IQD', 'USD', '0.00076', currencies)?.ok).toBe(false);
+    });
+
+    it('says nothing while nothing is typed, or while the decimals are not known', () => {
+      expect(parseRate('EUR', 'USD', '  ', currencies)).toBeNull();
+      expect(parseRate('EUR', 'USD', '1.08', [])).toBeNull();
+    });
   });
 
   it('labels a converted figure as a conversion and names its rates', () => {

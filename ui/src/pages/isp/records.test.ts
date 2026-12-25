@@ -6,10 +6,11 @@ import {
   linkInput,
   parseBands,
   parseWholeNumber,
-  PERIOD_WINDOW,
+  PERIOD_NOUNS,
   PERIOD_WORDS,
   STATE_WORDS,
   termsText,
+  UNIT_PRICE_WORDS,
   UNIT_WORDS,
   type LinkForm,
 } from './records';
@@ -44,6 +45,20 @@ describe('what an account state is called', () => {
     expect(STATE_WORDS.active.consequence).toContain('Nothing is sent to a device');
     expect(STATE_WORDS.cancelled.meaning).toContain('invoices and payments stay');
   });
+
+  it('says of each state what the port may still be doing, and not the same of all three', () => {
+    // "Mark active" used to end with the sentence for suspending: the
+    // service keeps running until somebody changes the router. For somebody
+    // whose port was shut it is the other way round.
+    expect(STATE_WORDS.active.consequence).toContain('still shut');
+    expect(STATE_WORDS.active.consequence).not.toContain('keeps running');
+    expect(STATE_WORDS.cancelled.consequence).toContain('may still be open');
+    expect(STATE_WORDS.cancelled.consequence).toContain('on the router');
+    // And what becomes of what they were sold.
+    expect(STATE_WORDS.cancelled.consequence).toContain('plans still running on it end');
+    expect(STATE_WORDS.suspended.consequence).toContain('Their plans go on');
+    expect(STATE_WORDS.suspended.meaning).toContain('by name');
+  });
 });
 
 describe('what a plan says', () => {
@@ -54,17 +69,21 @@ describe('what a plan says', () => {
     expect(termsText({ mbit: 50, unit: 'flat', period: 'yearly' })).toBe('50 Mbit/s, flat, a year');
   });
 
-  it('knows what a whole period of each kind is, as the engine requires', () => {
-    expect(PERIOD_WINDOW.monthly).toContain('28 to 31');
-    expect(PERIOD_WINDOW.quarterly).toContain('89 to 92');
-    expect(PERIOD_WINDOW.yearly).toContain('365 or 366');
-    expect(Object.keys(PERIOD_WORDS)).toEqual(['monthly', 'quarterly', 'yearly']);
+  it('has a word for every period and every way a price is quoted', () => {
+    const periods = ['monthly', 'quarterly', 'yearly'];
+    expect(Object.keys(PERIOD_WORDS)).toEqual(periods);
+    expect(Object.keys(PERIOD_NOUNS)).toEqual(periods);
     expect(Object.keys(UNIT_WORDS)).toEqual(['per_mbit', 'flat']);
+    // "Agreed unit price" over a flat 35 000 asked for a price per megabit.
+    expect(UNIT_PRICE_WORDS.per_mbit).toContain('per megabit');
+    expect(UNIT_PRICE_WORDS.flat).not.toContain('megabit');
   });
 
   it('says why a tariff change does not move what somebody pays', () => {
     expect(AGREED_NOTE).toContain('own copy');
     expect(AMEND_NOTE).toContain('already issued');
+    // A day belongs to one agreement, and which one is said.
+    expect(AMEND_NOTE).toContain('up to the day before');
   });
 });
 

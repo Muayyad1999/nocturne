@@ -34,17 +34,22 @@
  */
 
 import type {
+  Invoice,
   InvoiceLine,
+  InvoiceRef,
   Money,
   InvoiceStatus,
   InvoiceView,
+  IssueResult,
   Proration,
+  RunCharge,
   RunResult,
+  Stretch,
   Totals,
 } from '@/api/types/isp';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
-import { dayNumber, periodText, type Offset } from './calendar';
+import { DAY_MS, dayNumber, dayText, periodText, type Offset } from './calendar';
 import { moneyLike } from './money';
 
 export interface StatusWords {
@@ -142,11 +147,31 @@ export function dueText(
     : 'Not due yet';
 }
 
-/** An invoice's period as the days it covers, in the calendar it was written in. */
+/**
+ * An invoice's period as the days it covers, in the calendar it was written
+ * in. A bill for a single charge is for no stretch of time, and says so
+ * beside its date: "2026-12-07 → 2026-12-07" would claim a day of service.
+ */
 export function invoicePeriod(
-  invoice: Pick<InvoiceView, 'period_start' | 'period_end' | 'utc_offset_minutes'>,
+  invoice: Pick<Invoice, 'period_start' | 'period_end' | 'utc_offset_minutes'> &
+    Partial<Pick<Invoice, 'span'>>,
 ): string {
+  if (invoice.span === 'charge') {
+    return `${dayText(invoice.period_start, invoice.utc_offset_minutes)}, no period`;
+  }
   return periodText(invoice.period_start, invoice.period_end, invoice.utc_offset_minutes);
+}
+
+/** Days the engine named, first to last: `2026-12-01 → 2026-12-07`, or the one day it is. */
+export function stretchText(stretch: Pick<Stretch, 'first_day' | 'last_day'>): string {
+  return stretch.first_day === stretch.last_day
+    ? stretch.first_day
+    : `${stretch.first_day} → ${stretch.last_day}`;
+}
+
+/** What a link to another invoice says: its number, or that it has none yet. */
+export function invoiceName(invoice: Pick<InvoiceRef, 'number'>): string {
+  return invoice.number ?? 'a draft';
 }
 
 export interface SettlementFigure {
@@ -313,24 +338,59 @@ export function pageText(offset: number, onPage: number, shown: number): string 
   } another month in the calendar ${hidden === 1 ? 'it was' : 'they were'} written in`;
 }
 
-/** An invoice line that is part of a period: the arithmetic, in words. */
+/**
+ * A stretch of a line from before plans were counted in whole days, as
+ * exactly as it was charged: `24 days 9 h 12 min`.
+ */
+function clockText(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  const days = Math.floor(minutes / 1_440);
+  const hours = Math.floor((minutes % 1_440) / 60);
+  const rest = minutes % 60;
+  return [
+    ...(days > 0 ? [plural(days, 'day')] : []),
+    ...(hours > 0 ? [`${hours} h`] : []),
+    ...(rest > 0 || minutes === 0 ? [`${rest} min`] : []),
+  ].join(' ');
+}
+
+/**
+ * An invoice line that is part of a period: the arithmetic, in words.
+ *
+ * Whoever holds the bill can do the sum again: so many of so many days, of
+ * the price that stands beside it. A line from before that was the rule
+ * charged a stretch of time to the millisecond, and one that printed "24 of
+ * 31 days" and charged for 24 days and nine hours could not be checked by
+ * anybody; so where a line does not charge whole days, the hours are said.
+ */
 export function prorationText(prorated: Proration): string {
-  return `${formatCount(prorated.covered_days)} of the period’s ${formatCount(
-    prorated.period_days,
-  )} days${prorated.exact ? '' : ', rounded to the minor unit'}`;
+  const rounded = prorated.exact ? '' : ', rounded';
+  const whole = prorated.whole_days || prorated.covered_ms === prorated.covered_days * DAY_MS;
+  return whole
+    ? `${formatCount(prorated.covered_days)} of the period’s ${formatCount(
+        prorated.period_days,
+      )} days${rounded}`
+    : `${clockText(prorated.covered_ms)} of the period’s ${formatCount(
+        prorated.period_days,
+      )} days${rounded}`;
 }
 
 /**
  * What is under a line's figure — the arithmetic, not the plan's name, which
  * the description already carries. A per-megabit line shows the sum somebody
- * can check (`20 Mbit/s × 4.00 USD`), and a part period shows what part.
+ * can check (`20 Mbit/s × 4.00 USD`), and a part period shows what part of
+ * which price: 24 of 31 days, a whole period being 35 000, is 27 097 on
+ * anybody's calculator.
  */
 export function lineSubtitle(line: InvoiceLine, amount: (money: Money) => string): string {
   const parts: string[] = [];
   if (line.unit === 'per_mbit' && line.unit_price && line.mbit !== null) {
     parts.push(`${formatCount(line.mbit)} Mbit/s × ${amount(line.unit_price)} per megabit`);
   }
-  if (line.prorated) parts.push(prorationText(line.prorated));
+  if (line.prorated) {
+    parts.push(prorationText(line.prorated));
+    if (line.full_period_price) parts.push(`a whole period is ${amount(line.full_period_price)}`);
+  }
   return parts.join(' · ');
 }
 
@@ -349,6 +409,8 @@ export interface RunOutcome {
   totals: Totals;
   /** How many customers the run looked at: `invoices + skipped`, always. */
   considered: number;
+  /** Suspended accounts nobody ticked: left out by name, and offered a tick. */
+  suspended: number;
   invoices: number;
   issued: number;
   /** Drafts the run was asked to issue and could not; each row says why. */
@@ -381,6 +443,7 @@ export function runOutcome(result: RunResult): RunOutcome {
     period: periodText(result.period_start, result.period_end, result.utc_offset_minutes),
     totals: result.totals,
     considered: result.considered,
+    suspended: result.skipped.filter((skip) => skip.code === 'suspended').length,
     invoices: result.invoices.length,
     issued: result.issued,
     leftAsDrafts,
@@ -410,3 +473,38 @@ export function runCountsText(outcome: RunOutcome): string {
 export function runHasWork(result: RunResult | null): boolean {
   return result !== null && result.invoices.length > 0;
 }
+
+/** One plan on a run's row: which days, and how many of how many. */
+export function chargeText(charge: RunCharge): string {
+  const days = `${charge.tariff_name}, ${stretchText(charge)}`;
+  return charge.period_days === null
+    ? days
+    : `${days}: ${formatCount(charge.days)} of ${formatCount(charge.period_days)} days`;
+}
+
+// ------------------------------------------------------------ issuing many
+
+/**
+ * The drafts a run left behind, to be issued in one go: the ones it made and
+ * did not issue. A preview made none.
+ */
+export function draftsOfRun(result: RunResult): string[] {
+  if (result.dry_run) return [];
+  return result.invoices.flatMap((row) =>
+    row.invoice_id !== null && row.number === null ? [row.invoice_id] : [],
+  );
+}
+
+/** What issuing several drafts did, in one phrase, or would do. */
+export function issueHeadline(result: IssueResult): string {
+  const left = result.not_issued.length + result.not_reached;
+  if (result.dry_run) {
+    return left === 0
+      ? `${plural(result.invoices.length, 'draft')} can be issued`
+      : `${formatCount(result.invoices.length)} of ${plural(result.considered + result.not_reached, 'draft')} can be issued`;
+  }
+  return `${plural(result.issued, 'invoice')} issued${
+    left > 0 ? `, ${plural(left, 'draft')} left a draft` : ''
+  }`;
+}
+

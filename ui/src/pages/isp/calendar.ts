@@ -192,6 +192,31 @@ export function previousMonth(value: string): string | null {
     : monthName(parsed.year, parsed.month - 1);
 }
 
+/** The month after `2026-12` is `2027-01`. Text that is not a month has none. */
+export function nextMonth(value: string): string | null {
+  const parsed = parseMonth(value);
+  if (!parsed) return null;
+  return parsed.month === 12
+    ? monthName(parsed.year + 1, 1)
+    : monthName(parsed.year, parsed.month + 1);
+}
+
+/** `2026-10` as a person says it: `October 2026`. */
+export function monthLabel(value: string): string {
+  const parsed = parseMonth(value);
+  return parsed ? `${MONTH_NAMES[parsed.month - 1] ?? ''} ${parsed.year}` : value;
+}
+
+/**
+ * The first and the last day of `2026-10`, as dates. A month's days are the
+ * same in every calendar, so this one needs no offset: only the instants
+ * they begin at do.
+ */
+export function monthDays(value: string): { first_day: string; last_day: string } | null {
+  const window = monthWindow(value, 0);
+  return window && { first_day: dayText(window.start, 0), last_day: dayText(window.end - 1, 0) };
+}
+
 /**
  * `2026-10` as `[start, end)` in the calendar: from the first moment of its
  * first day to the first moment of the next month's (`Calendar::month`).
@@ -241,9 +266,8 @@ export function recentMonths(
   const months: { value: string; label: string }[] = [];
   let value: string | null = monthOf(now, offset);
   for (let index = 0; index < count && value; index += 1) {
-    const parsed = parseMonth(value);
-    if (!parsed) break;
-    months.push({ value, label: `${MONTH_NAMES[parsed.month - 1] ?? ''} ${parsed.year}` });
+    if (!parseMonth(value)) break;
+    months.push({ value, label: monthLabel(value) });
     value = previousMonth(value);
   }
   return months;

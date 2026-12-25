@@ -10,13 +10,11 @@
  * One number across currencies only exists if the person asks for it and
  * supplies the rates: `isp.revenue {convert}` answers with a `Converted`,
  * which carries the rates it used, the moment they are from, and whether
- * minor units were rounded away. It is shown underneath the ledger, labelled
- * a conversion, never instead of it.
+ * it was rounded. It is shown underneath the ledger, labelled a conversion,
+ * never instead of it.
  *
- * A rate is typed in minor units of the second currency, because that is
- * what fits in an integer, and read back with the point where that currency
- * puts it (`money.ts: quotedRate`): 108 is "1 EUR = 1.08 USD", not 108
- * dollars to the euro.
+ * A rate is typed as it was quoted — 1.08 dollars to the euro, 1320 dinars to
+ * the dollar — and read back in full under the field (`money.ts: parseRate`).
  *
  * A month in the window control is a month of the business's calendar.
  */
@@ -35,13 +33,13 @@ import { plural } from '@/lib/format';
 import { dayTimeText, periodText, recentMonths, revenueWindow } from './calendar';
 import { useCalendar, useCurrencies, useRevenue } from './data';
 import { Figures, Words } from './Figures';
-import { conversionCaption, formatMoney, quotedRate } from './money';
+import { conversionCaption, formatMoney, parseRate } from './money';
 import styles from './isp.module.css';
 
-interface Rate {
+interface TypedRate {
   /** The other currency, which the rate must relate to the target. */
   currency: string;
-  /** Minor units of the second currency for one unit of the first. */
+  /** As typed: how much of the second currency for one of the first. */
   rate: string;
   /** False: `1 target = rate × other`. True: the other way round. */
   swapped: boolean;
@@ -52,7 +50,7 @@ export function Revenue() {
   const months = useMemo(() => recentMonths(Date.now(), calendar, 12), [calendar]);
   const [window, setWindow] = useState('30d');
   const [target, setTarget] = useState('');
-  const [rates, setRates] = useState<Rate[]>([]);
+  const [rates, setRates] = useState<TypedRate[]>([]);
   const [convert, setConvert] = useState<RevenueParams['convert']>(undefined);
 
   // A rolling window's start is fixed when it is chosen and its end is the
@@ -72,27 +70,28 @@ export function Revenue() {
 
   const others = present.filter((code) => code !== target);
   const rateOf = (code: string) => rates.find((entry) => entry.currency === code);
-  const setRate = (code: string, patch: Partial<Rate>) =>
+  const setRate = (code: string, patch: Partial<TypedRate>) =>
     setRates((current) => {
       const found = current.find((entry) => entry.currency === code);
       if (!found) return [...current, { currency: code, rate: '', swapped: false, ...patch }];
       return current.map((entry) => (entry.currency === code ? { ...entry, ...patch } : entry));
     });
 
-  const ready =
-    target !== '' &&
-    others.every((code) => /^[1-9]\d*$/.test((rateOf(code)?.rate ?? '').trim()));
+  /** The rate between the target and one other currency, in the direction chosen. */
+  const pairOf = (code: string) => {
+    const entry = rateOf(code);
+    const [from, to] = entry?.swapped ? [code, target] : [target, code];
+    return { from, to, parsed: parseRate(from, to, entry?.rate ?? '', currencies.data ?? []) };
+  };
+
+  const supplied: ConversionInput[] = others.flatMap((code) => {
+    const { from, to, parsed } = pairOf(code);
+    return parsed?.ok ? [{ from, to, rate: parsed.rate.rate }] : [];
+  });
+  const ready = target !== '' && supplied.length === others.length;
 
   const ask = () => {
-    if (!ready) return;
-    const supplied: ConversionInput[] = others.map((code) => {
-      const entry = rateOf(code);
-      const rate = Number((entry?.rate ?? '').trim());
-      return entry?.swapped
-        ? { from: code, to: target, rate }
-        : { from: target, to: code, rate };
-    });
-    setConvert({ to: target, rates: supplied, at: Date.now() });
+    if (ready) setConvert({ to: target, rates: supplied, at: Date.now() });
   };
 
   return (
@@ -173,23 +172,22 @@ export function Revenue() {
                   {target !== '' &&
                     others.map((code) => {
                       const entry = rateOf(code);
-                      const first = entry?.swapped ? code : target;
-                      const second = entry?.swapped ? target : code;
+                      const { from, to, parsed } = pairOf(code);
                       return (
                         <Field
                           key={code}
-                          label={`1 ${first} = ? minor units of ${second}`}
+                          label={`1 ${from} = ? ${to}`}
+                          error={parsed?.ok === false ? parsed.error : undefined}
                           hint={
-                            quotedRate(first, second, entry?.rate ?? '', currencies.data ?? []) ===
-                            null
-                              ? 'a whole number, as it was quoted to you'
-                              : `as quoted: ${quotedRate(first, second, entry?.rate ?? '', currencies.data ?? [])}`
+                            parsed?.ok
+                              ? `as quoted: ${parsed.rate.text}`
+                              : `how many ${to}, as it was quoted to you`
                           }
                         >
                           <div className={styles.rateRow}>
                             <Input
                               mono
-                              inputMode="numeric"
+                              inputMode="decimal"
                               size="sm"
                               value={entry?.rate ?? ''}
                               placeholder="1320"
@@ -265,7 +263,7 @@ function ConvertedFigure({
         {conversionCaption(converted, currencies)} Of{' '}
         {converted.of.map((money) => formatMoney(money)).join(' and ')}, at{' '}
         {dayTimeText(converted.at, calendar)}.
-        {converted.exact ? '' : ' Minor units were rounded away in the conversion.'}
+        {converted.exact ? '' : ' The conversion was rounded.'}
       </p>
     </div>
   );

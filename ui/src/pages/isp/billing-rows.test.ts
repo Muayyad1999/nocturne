@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import type { CreditNote, InvoiceView, Payment, RunResult } from '@/api/types/isp';
+import type {
+  CreditNote,
+  InvoiceLine,
+  InvoiceView,
+  IssueResult,
+  Payment,
+  Proration,
+  RunResult,
+} from '@/api/types/isp';
 import {
+  chargeText,
+  draftsOfRun,
   dueText,
   invoiceActions,
+  invoiceName,
   invoicePeriod,
+  issueHeadline,
   lineSubtitle,
   pageText,
   prorationText,
@@ -12,6 +24,7 @@ import {
   runOutcome,
   settlement,
   statusWords,
+  stretchText,
   voidBlockedReason,
 } from './billing-rows';
 import { dayStart, monthWindow } from './calendar';
@@ -69,6 +82,9 @@ function invoice(over: Partial<InvoiceView> = {}): InvoiceView {
     state: 'draft',
     period_start: 1,
     period_end: 2,
+    span: 'monthly',
+    for_subscription: null,
+    rounding: null,
     utc_offset_minutes: 0,
     lines: [],
     total,
@@ -88,6 +104,8 @@ function invoice(over: Partial<InvoiceView> = {}): InvoiceView {
     days_overdue: null,
     payments: [],
     credits: [],
+    replaces_invoice: null,
+    replaced_by_invoice: null,
     ...over,
   };
 }
@@ -111,6 +129,8 @@ function run(over: Partial<RunResult> = {}): RunResult {
   return {
     period_start: Date.UTC(2026, 9, 1),
     period_end: Date.UTC(2026, 10, 1),
+    first_day: '2026-10-01',
+    last_day: '2026-10-31',
     utc_offset_minutes: 0,
     dry_run: true,
     considered: 3,
@@ -120,27 +140,55 @@ function run(over: Partial<RunResult> = {}): RunResult {
     invoices: [
       {
         customer_id: 'c1',
+        customer_name: 'Tigris Trading',
+        state: 'active',
         invoice_id: null,
         number: null,
         total: { currency: 'USD', minor: 25000, digits: 2, text: '250.00' },
         lines: 1,
+        charges: [],
         skipped_subscriptions: [],
+        earlier: null,
+        warnings: [],
         not_issued: null,
       },
       {
         customer_id: 'c2',
+        customer_name: 'Zagros Net',
+        state: 'active',
         invoice_id: null,
         number: null,
         total: { currency: 'IQD', minor: 150000, digits: 0, text: '150000' },
         lines: 1,
+        charges: [],
         skipped_subscriptions: [
-          { subscription_id: 's9', tariff_name: 'Home 5', reason: 'agreed monthly, 7 days asked' },
+          {
+            subscription_id: 's9',
+            tariff_name: 'Home 5',
+            code: 'own_period',
+            reason: 'agreed yearly, and this bill is for October',
+            own_period: null,
+            on: null,
+          },
         ],
+        earlier: null,
+        warnings: [],
         not_issued: null,
       },
     ],
     skipped: [
-      { customer_id: 'c3', reason: 'nothing to bill for that period', skipped_subscriptions: [] },
+      {
+        customer_id: 'c3',
+        customer_name: 'Dohuk Dates',
+        state: 'suspended',
+        code: 'suspended',
+        reason: 'suspended since 2026-09-12; tick to bill',
+        since: Date.UTC(2026, 8, 12),
+        would_be: { currency: 'IQD', minor: 35000, digits: 0, text: '35000' },
+        invoice_id: null,
+        number: null,
+        skipped_subscriptions: [],
+      },
     ],
     totals: [
       { currency: 'IQD', minor: 150000, digits: 0, text: '150000' },
@@ -467,17 +515,95 @@ describe('where a page of the list is', () => {
   });
 });
 
+describe('the days a bill is for', () => {
+  it('are written once when there is only one of them', () => {
+    expect(stretchText({ first_day: '2026-12-01', last_day: '2026-12-07' })).toBe(
+      '2026-12-01 → 2026-12-07',
+    );
+    expect(stretchText({ first_day: '2026-12-25', last_day: '2026-12-25' })).toBe('2026-12-25');
+  });
+
+  it('are none for a bill that is one charge, which is only dated', () => {
+    const day = monthWindow('2026-12', 180)?.start ?? 0;
+    const charge = invoice({
+      span: 'charge',
+      utc_offset_minutes: 180,
+      period_start: day,
+      period_end: day + 86_400_000,
+    });
+    expect(invoicePeriod(charge)).toBe('2026-12-01, no period');
+    // An invoice from before the span was written down is read as it was.
+    expect(invoicePeriod({ ...charge, span: null })).toBe('2026-12-01 → 2026-12-01');
+  });
+
+  it('never name an invoice by its id', () => {
+    expect(invoiceName({ number: '2026-0012' })).toBe('2026-0012');
+    expect(invoiceName({ number: null })).toBe('a draft');
+  });
+});
+
 describe('a line that covers part of a period', () => {
-  it('carries the arithmetic, so the figure can be rechecked', () => {
-    const prorated = {
-      covered_ms: 1_382_400_000,
-      period_ms: 2_592_000_000,
-      covered_days: 16,
-      period_days: 30,
-      exact: false,
-      basis: '1382400000 of the period’s 2592000000 milliseconds',
+  const DAY = 86_400_000;
+  /** What the engine writes for a line that charges whole days. */
+  const days = (covered: number, period: number): Proration => ({
+    covered_ms: covered * DAY,
+    period_ms: period * DAY,
+    covered_days: covered,
+    period_days: period,
+    exact: false,
+    basis: `${covered} of the period's ${period} days`,
+    whole_days: true,
+  });
+
+  it('states a sum that comes out on paper', () => {
+    // 35 000 × 24 ÷ 31 = 27 096.77: the two figures and the price are all on
+    // the line, and whoever does the sum gets the amount beside it.
+    const line: InvoiceLine = {
+      id: 'l1',
+      kind: 'subscription',
+      description: 'Home 50 — 50 Mbit/s (part period)',
+      subscription_id: 's1',
+      tariff_name: 'Home 50',
+      mbit: 50,
+      unit: 'flat',
+      unit_price: { currency: 'IQD', minor: 35_000, digits: 0, text: '35000' },
+      full_period_price: { currency: 'IQD', minor: 35_000, digits: 0, text: '35000' },
+      period_start: 1,
+      period_end: 2,
+      prorated: days(24, 31),
+      amount: { currency: 'IQD', minor: 27_097, digits: 0, text: '27097' },
     };
-    expect(prorationText(prorated)).toBe('16 of the period’s 30 days, rounded to the minor unit');
+    const words = lineSubtitle(line, (money) => `${money.text} ${money.currency}`);
+    expect(words).toBe('24 of the period’s 31 days, rounded · a whole period is 35000 IQD');
+    const [covered, period] = (words.match(/\d+/g) ?? []).map(Number);
+    expect(Math.round((35_000 * (covered ?? 0)) / (period ?? 1))).toBe(line.amount.minor);
+  });
+
+  it('says the hours of a line from before days were counted whole', () => {
+    // The finding: "24 of the period's 31 days", and 27 520 charged. It was
+    // 24 days and nine hours, to the millisecond; the bill stays as it is and
+    // no longer claims a sum that does not come out.
+    const old: Proration = {
+      ...days(24, 31),
+      covered_ms: 24 * DAY + 9 * 3_600_000 + 12 * 60_000 + 7_000,
+      whole_days: false,
+    };
+    expect(prorationText(old)).toBe('24 days 9 h 12 min of the period’s 31 days, rounded');
+    // One that began at a midnight did charge whole days.
+    expect(prorationText({ ...days(16, 30), whole_days: false, exact: true })).toBe(
+      '16 of the period’s 30 days',
+    );
+    expect(prorationText({ ...old, covered_ms: DAY + 30_000 })).toBe(
+      '1 day 1 min of the period’s 31 days, rounded',
+    );
+    expect(prorationText({ ...old, covered_ms: 5 * 3_600_000 })).toBe(
+      '5 h of the period’s 31 days, rounded',
+    );
+  });
+
+  it('carries the arithmetic, so the figure can be rechecked', () => {
+    const prorated = days(16, 30);
+    expect(prorationText(prorated)).toBe('16 of the period’s 30 days, rounded');
     expect(prorationText({ ...prorated, exact: true })).toBe('16 of the period’s 30 days');
     // The description already says the plan and the megabits, so the line
     // under it is the arithmetic: the sum, and what part of the period.
@@ -500,7 +626,9 @@ describe('a line that covers part of a period', () => {
         },
         (money) => `${money.text} ${money.currency}`,
       ),
-    ).toBe('20 Mbit/s × 4.00 USD per megabit · 16 of the period’s 30 days, rounded to the minor unit');
+    ).toBe(
+      '20 Mbit/s × 4.00 USD per megabit · 16 of the period’s 30 days, rounded · a whole period is 80.00 USD',
+    );
 
     // A flat line with no proration has nothing to add to its description.
     expect(
@@ -592,5 +720,92 @@ describe('a billing run', () => {
     expect(runHasWork(null)).toBe(false);
     expect(runHasWork(run({ invoices: [] }))).toBe(false);
     expect(runHasWork(run())).toBe(true);
+  });
+
+  it('counts the suspended accounts it left out apart, because they have a tick', () => {
+    expect(runOutcome(run()).suspended).toBe(1);
+    expect(runOutcome(run({ skipped: [] })).suspended).toBe(0);
+  });
+
+  it('names each plan it charges with its days, and how many of how many', () => {
+    const charge = {
+      tariff_name: 'Home 50',
+      first_day: '2026-12-01',
+      last_day: '2026-12-24',
+      days: 24,
+      period_days: 31,
+      amount: { currency: 'IQD' as const, minor: 27_097, digits: 0, text: '27097' },
+    };
+    expect(chargeText(charge)).toBe('Home 50, 2026-12-01 → 2026-12-24: 24 of 31 days');
+    expect(chargeText({ ...charge, last_day: '2026-12-31', days: 31, period_days: null })).toBe(
+      'Home 50, 2026-12-01 → 2026-12-31',
+    );
+  });
+});
+
+describe('issuing several drafts in one go', () => {
+  const result = (over: Partial<IssueResult> = {}): IssueResult => {
+    const row = {
+      number: null,
+      customer_id: 'c1',
+      customer_name: 'Tigris Trading',
+      total: usd(8000, '80.00'),
+    };
+    const invoices = ['i1', 'i2', 'i3'].map((invoice_id) => ({
+      ...row,
+      invoice_id,
+      period_start: 1,
+      period_end: 2,
+      utc_offset_minutes: 0,
+      issued_at: null,
+      due_at: null,
+    }));
+    return {
+      dry_run: true,
+      considered: 3,
+      not_reached: 0,
+      issued: 0,
+      invoices,
+      not_issued: [],
+      totals: [usd(24000, '240.00')],
+      warnings: [],
+      note: '',
+      ...over,
+    };
+  };
+
+  it('says how many of the drafts can be issued, and afterwards how many were', () => {
+    expect(issueHeadline(result())).toBe('3 drafts can be issued');
+    const short = result({
+      invoices: result().invoices.slice(0, 2),
+      not_issued: [
+        {
+          invoice_id: 'i3',
+          number: null,
+          customer_id: 'c3',
+          customer_name: 'Dohuk Dates',
+          total: usd(-500, '-5.00'),
+          reason: 'comes to less than nothing',
+        },
+      ],
+    });
+    expect(issueHeadline(short)).toBe('2 of 3 drafts can be issued');
+    expect(issueHeadline({ ...short, dry_run: false, issued: 2 })).toBe(
+      '2 invoices issued, 1 draft left a draft',
+    );
+    expect(issueHeadline(result({ dry_run: false, issued: 3 }))).toBe('3 invoices issued');
+    // One the engine did not get to before it was shut down is a draft still.
+    expect(
+      issueHeadline(result({ dry_run: false, considered: 2, issued: 2, not_reached: 1 })),
+    ).toBe('2 invoices issued, 1 draft left a draft');
+  });
+
+  it('offers the drafts a run made and did not issue, and none of a preview', () => {
+    expect(draftsOfRun(run())).toEqual([]);
+    const made = run({ dry_run: false });
+    const [first, second] = made.invoices;
+    if (first) Object.assign(first, { invoice_id: 'i1', number: '2026-0001' });
+    if (second) Object.assign(second, { invoice_id: 'i2' });
+    expect(draftsOfRun(made)).toEqual(['i2']);
   });
 });

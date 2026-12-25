@@ -121,7 +121,7 @@ export function Payments() {
           <span className={styles.amount}>
             <Amount money={row.settled} muted={row.state === 'void'} />
             {!row.settled_exact && (
-              <span className={styles.rowSub}>the conversion rounded minor units away</span>
+              <span className={styles.rowSub}>rounded by the conversion</span>
             )}
           </span>
         ) : (

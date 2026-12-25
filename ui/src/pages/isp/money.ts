@@ -27,6 +27,11 @@
  * * **A division is reported as one.** {@link divide} does integer division
  *   in `BigInt` and says whether it was exact, so "margin per megabit" can
  *   be shown without quietly losing minor units.
+ * * **"Minor units" is a word for this file and not for a sentence.** Whoever
+ *   takes the money thinks in dinars and dollars, so an amount is echoed as an
+ *   amount, and a rate is typed the way it was quoted — `1.08` dollars to the
+ *   euro, `1320` dinars to the dollar — and only {@link parseRate} knows that
+ *   the first of those goes on the wire as 108 (`words.test.ts`).
  * * **A column of money is ordered within a currency, never across them.**
  *   `3000` minor units of `IQD` is about two dollars and `2500` of `USD` is
  *   twenty-five, so comparing the bare numbers ranks every dinar invoice
@@ -190,7 +195,7 @@ export function parseAmount(raw: string, currency: string, digits: number): Amou
       ok: false,
       error:
         places === 0
-          ? `${currency} has no minor unit, so it is written in whole units: 1500, not 1.5.`
+          ? `${currency} is written in whole units, without decimals: 1500, not 1.5.`
           : `${currency} has ${places} decimal place${places === 1 ? '' : 's'}, so ${
               fraction.length
             } of them cannot be represented without inventing a rounding.`,
@@ -217,25 +222,23 @@ export function digitsOf(currencies: readonly CurrencyRow[], code: string): numb
 
 /**
  * What to tell somebody about the currency they are typing in, in its own
- * terms rather than in hundredths: the backend sends what 1,000 minor units
- * of it actually is.
+ * terms rather than in hundredths: how many decimals it takes, and what a
+ * figure of it looks like.
  */
 export function currencyHint(row: CurrencyRow | undefined): string {
   if (!row) return '';
-  // For a currency with no minor unit the two figures are the same, and
-  // "1000 minor units is 1000" reads as a riddle rather than a hint.
   return row.digits === 0
     ? `${row.name}: whole units, no decimals.`
-    : `${row.name}: ${row.digits} decimal place${row.digits === 1 ? '' : 's'}, so 1000 minor units is ${
+    : `${row.name}: up to ${row.digits} decimal place${row.digits === 1 ? '' : 's'}, like ${
         row.thousand_minor_units
       }.`;
 }
 
 /**
  * A rate as a person quotes it. `rate` is minor units of `to` for one major
- * unit of `from`, so it is only readable as an amount once the minor digits
- * of `to` are known; without them it is stated as what it is, in minor units,
- * rather than written as if it were whole dinars.
+ * unit of `from`, so it is only an amount once the decimals of `to` are
+ * known. Until the table of currencies has answered, the figure is left out:
+ * 108 written beside "USD" would state a rate of 1.08 a hundredfold.
  */
 export function rateText(
   rate: Pick<Conversion, 'from' | 'to' | 'rate'>,
@@ -243,7 +246,7 @@ export function rateText(
 ): string {
   const digits = digitsOf(currencies, rate.to);
   return digits === undefined
-    ? `1 ${rate.from} = ${plainAmount(rate.rate, 0)} minor units of ${rate.to}`
+    ? `1 ${rate.from} = …${NBSP}${rate.to}`
     : `1 ${rate.from} = ${amountText({
         currency: rate.to,
         minor: rate.rate,
@@ -252,28 +255,46 @@ export function rateText(
       })}${NBSP}${rate.to}`;
 }
 
+export interface Rate {
+  /** What goes on the wire: minor units of the second currency for one of the first. */
+  rate: number;
+  /** The rate written back out, for the line under the field. */
+  text: string;
+}
+
+export type RateResult = { ok: true; rate: Rate } | { ok: false; error: string };
+
 /**
- * A rate being typed, read back the way {@link rateText} writes a stored
- * one — or `null` while what is in the field is not a rate.
+ * A rate somebody typed, as an amount of the second currency for one of the
+ * first — or why it is not a rate. `null` while the field is empty or the
+ * table of currencies has not answered, when there is nothing to say yet.
  *
- * The field takes minor units of the second currency, because that is what
- * fits in an integer; echoing the bare number beside the currency code
- * ("1 EUR = 108 USD" for a rate of 1.08) states the rate a hundredfold. So
- * the echo puts the point where the second currency puts it, and says
- * "minor units of" only when the table of currencies has not answered and
- * the point cannot be placed.
+ * It is typed the way it was quoted, `1320` or `1.08`, and by the rules of
+ * any other amount. The field used to take minor units, so that a rate of
+ * 1.08 had to be typed as 108 under a label that said so in a programmer's
+ * words.
  */
-export function quotedRate(
+export function parseRate(
   from: string,
   to: string,
   typed: string,
-  currencies: readonly CurrencyRow[] = [],
-): string | null {
-  const text = typed.trim();
-  if (!/^[1-9]\d*$/.test(text)) return null;
-  const rate = Number(text);
-  if (!Number.isSafeInteger(rate)) return null;
-  return rateText({ from: from as Conversion['from'], to: to as Conversion['to'], rate }, currencies);
+  currencies: readonly CurrencyRow[],
+): RateResult | null {
+  const digits = digitsOf(currencies, to);
+  if (typed.trim() === '' || digits === undefined) return null;
+  const parsed = parseAmount(typed, to, digits);
+  if (!parsed.ok) return parsed;
+  const rate = parsed.amount.minor;
+  if (rate <= 0) {
+    return { ok: false, error: `A rate is more than nothing: how many ${to} one ${from} is worth.` };
+  }
+  return {
+    ok: true,
+    rate: {
+      rate,
+      text: rateText({ from: from as Conversion['from'], to: to as Conversion['to'], rate }, currencies),
+    },
+  };
 }
 
 /** Wide enough for any amount a JavaScript number can hold exactly. */

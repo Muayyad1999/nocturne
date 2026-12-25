@@ -25,17 +25,27 @@
  * controls that fail. The navigation does the same thing, in
  * `app/destinations.ts`.
  *
- * Two deliberate shapes:
+ * Three deliberate shapes:
  *
  * * **A billing run has two hooks, not one.** `isp.invoice.run` previews
  *   unless it is told `dry_run: false`, and the preview writes nothing, so it
  *   invalidates nothing either — {@link usePreviewRun} leaves the caches
  *   alone and {@link useRunBilling} refetches everything. One hook with a
  *   flag would quietly refetch the whole screen to show a preview.
+ * * **What one bill would say is a reading** ({@link useDraftPreview},
+ *   {@link useIssuePreview}). It is shown while the choice is being made, it
+ *   is worked out by the engine and by nobody else, and it is out of date
+ *   the moment the ledger changes: a query, then, and not a mutation.
  * * **Reports are read on demand.** Revenue, usage, capacity and margin are
  *   readings of a moment and take a window; they are keyed by the window they
  *   were asked for, which is also why changing the window is a new query
  *   rather than a refetch.
+ *
+ * `errorToast: false` is a promise that the screen shows the refusal itself,
+ * beside the button that got it. "Draft last month's invoice" once had the
+ * one without the other, and every refusal of the engine — already billed,
+ * nothing to bill, no calendar — looked like a button that does nothing. So
+ * a mutation here has either a dialog that renders its `error`, or the toast.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -66,13 +76,16 @@ import type {
   DeletedCustomer,
   DraftedInvoice,
   DraftParams,
+  EndedSubscription,
   EndSubscriptionParams,
   Invoice,
   InvoicesParams,
   InvoiceView,
   IspSettings,
   IssuedCredit,
+  IssueManyParams,
   IssueParams,
+  IssueResult,
   Link,
   LinkCapacity,
   LinkInput,
@@ -94,7 +107,6 @@ import type {
   SavedSubscription,
   SavedTariff,
   StateChange,
-  Subscription,
   SubscriptionInput,
   SubscriptionRow,
   Summary,
@@ -225,6 +237,7 @@ export function useSaveCustomer() {
 export function useSetCustomerState() {
   return useRpcMutation<StateChange, CustomerStateParams>('isp.customer.state', {
     invalidates: INVALIDATES,
+    errorToast: false,
   });
 }
 
@@ -274,8 +287,9 @@ export function useAmendSubscription() {
 }
 
 export function useEndSubscription() {
-  return useRpcMutation<Subscription, EndSubscriptionParams>('isp.subscription.end', {
+  return useRpcMutation<EndedSubscription, EndSubscriptionParams>('isp.subscription.end', {
     invalidates: INVALIDATES,
+    errorToast: false,
   });
 }
 
@@ -317,6 +331,20 @@ export function useDraftInvoice() {
 }
 
 /**
+ * What a draft would say, before there is one. `null` asks nothing: the
+ * choice is not complete yet, or the draft is just being written — a preview
+ * read again at that moment would be refused as already billed, by the very
+ * draft that was asked for.
+ */
+export function useDraftPreview(params: DraftParams | null) {
+  return useRpc<DraftedInvoice>(
+    'isp.invoice.draft',
+    params ? { ...params, dry_run: true } : undefined,
+    { ...live, enabled: params !== null },
+  );
+}
+
+/**
  * A preview. `dry_run` defaults to true in the backend and is passed
  * explicitly here so that the request itself says what it is; nothing is
  * written, so nothing is invalidated.
@@ -348,6 +376,23 @@ export function useRemoveLine() {
 
 export function useIssueInvoice() {
   return useRpcMutation<Invoice, IssueParams>('isp.invoice.issue', {
+    invalidates: INVALIDATES,
+    errorToast: false,
+  });
+}
+
+/** What issuing these drafts would come to. Writes nothing; `null` asks nothing. */
+export function useIssuePreview(params: Omit<IssueManyParams, 'dry_run'> | null) {
+  return useRpc<IssueResult>(
+    'isp.invoice.issue',
+    params ? { ...params, dry_run: true } : undefined,
+    { ...live, enabled: params !== null },
+  );
+}
+
+/** Issues several drafts in one go. The caller passes `dry_run: false` and means it. */
+export function useIssueInvoices() {
+  return useRpcMutation<IssueResult, IssueManyParams>('isp.invoice.issue', {
     invalidates: INVALIDATES,
     errorToast: false,
   });

@@ -245,11 +245,6 @@ function Body({
                 {lineSubtitle(line, formatMoney) !== '' && (
                   <span className={styles.lineSubtitle}>{lineSubtitle(line, formatMoney)}</span>
                 )}
-                {line.full_period_price && line.prorated && (
-                  <span className={styles.lineSubtitle}>
-                    a whole period at these terms is {formatMoney(line.full_period_price)}
-                  </span>
-                )}
               </td>
               <td>
                 <Amount money={line.amount} />
@@ -411,7 +406,7 @@ function Payments({ invoice }: { invoice: InvoiceView }) {
               {payment.conversion && (
                 <span className={styles.lineSubtitle}>
                   taken at {rateText(payment.conversion, currencies.data ?? [])}, as it was quoted
-                  {payment.settled_exact ? '' : ' (the conversion rounded minor units away)'}
+                  {payment.settled_exact ? '' : ' (what it settles was rounded)'}
                 </span>
               )}
             </td>

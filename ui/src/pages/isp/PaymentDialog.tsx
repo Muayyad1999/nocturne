@@ -9,12 +9,11 @@
  * There is no rate feed and there never will be, so whoever takes the payment
  * enters the rate they were given, and it is stored **on that payment** and
  * never looked up again: a receipt from March still reconciles in November
- * because the figure is not recomputed. A rate is a whole number of minor
- * units of the second currency for one unit of the first, in the direction it
- * was quoted (`1 USD = 1320 IQD`), because the other direction does not fit
- * in an integer — 0.00076 dollars per dinar is zero, and the payment would
- * settle nothing. The field says so, and the direction can be swapped for the
- * cases where the quote goes the other way.
+ * because the figure is not recomputed. A rate is typed as it was quoted, so
+ * much of the second currency for one of the first (`1 USD = 1320 IQD`), and
+ * the direction can be swapped: the other way round is 0.00076 dollars to the
+ * dinar, which is no amount of dollars at all, and the payment would settle
+ * nothing.
  *
  * A payment with no invoice is money on account, kept in the currency it
  * arrived in; a rate on one of those is refused, because there is nothing to
@@ -35,7 +34,7 @@ import { formatCount } from '@/lib/format';
 import { AmountField } from './AmountField';
 import { dayStart, dayText, offsetName } from './calendar';
 import { useCalendar, useCurrencies, useCustomers, useInvoices, useRecordPayment } from './data';
-import { digitsOf, formatMoney, parseAmount, quotedRate } from './money';
+import { digitsOf, formatMoney, parseAmount, parseRate } from './money';
 import { useOnOpen } from './opening';
 import styles from './isp.module.css';
 
@@ -119,7 +118,10 @@ export function PaymentDialog({
   const digits = digitsOf(currencies.data ?? [], currency);
   const parsed = digits === undefined ? null : parseAmount(amount, currency, digits);
   const needsRate = chosenInvoice !== null && currency !== '' && currency !== chosenInvoice.currency;
-  const rateValid = /^[1-9]\d*$/.test(rate.trim());
+  // One of the first currency is worth so much of the second.
+  const first = swapped ? currency : (chosenInvoice?.currency ?? '');
+  const second = swapped ? (chosenInvoice?.currency ?? '') : currency;
+  const parsedRate = needsRate ? parseRate(first, second, rate, currencies.data ?? []) : null;
   // The day the money changed hands, in the business's calendar. A date that
   // was typed and cannot be read is not "now".
   const paidAt = dayStart(at, calendar);
@@ -130,12 +132,10 @@ export function PaymentDialog({
     parsed.amount.minor > 0 &&
     method.trim() !== '' &&
     !dateUnread &&
-    (!needsRate || rateValid);
+    (!needsRate || parsedRate?.ok === true);
 
   const submit = () => {
     if (!parsed?.ok || customer === null) return;
-    const from = needsRate && chosenInvoice ? (swapped ? currency : chosenInvoice.currency) : '';
-    const to = needsRate && chosenInvoice ? (swapped ? chosenInvoice.currency : currency) : '';
     const input: PaymentInput = {
       customer_id: customer,
       ...(chosenInvoice ? { invoice_id: chosenInvoice.id } : {}),
@@ -144,7 +144,9 @@ export function PaymentDialog({
       ...(reference.trim() === '' ? {} : { reference: reference.trim() }),
       ...(note.trim() === '' ? {} : { note: note.trim() }),
       ...(paidAt === null ? {} : { at: paidAt }),
-      ...(needsRate ? { conversion: { from, to, rate: Number(rate.trim()) } } : {}),
+      ...(parsedRate?.ok
+        ? { conversion: { from: first, to: second, rate: parsedRate.rate.rate } }
+        : {}),
     };
     record.mutate(input, {
       onSuccess: (recorded) => {
@@ -260,39 +262,28 @@ export function PaymentDialog({
           <Field
             label="Rate it was taken at"
             required
-            error={rate.trim() !== '' && !rateValid ? 'A rate is a whole number, greater than zero.' : undefined}
+            error={parsedRate?.ok === false ? parsedRate.error : undefined}
             hint={
               <>
                 The invoice is in {chosenInvoice.currency} and this payment is in {currency}, so the
                 rate you were given is recorded on the payment and never looked up again.{' '}
-                {rateValid
-                  ? `As quoted: ${
-                      quotedRate(
-                        swapped ? currency : chosenInvoice.currency,
-                        swapped ? chosenInvoice.currency : currency,
-                        rate,
-                        currencies.data ?? [],
-                      ) ?? ''
-                    }, entered in minor units of ${swapped ? chosenInvoice.currency : currency}.`
-                  : `Enter it the way it was quoted to you, in minor units of ${
-                      swapped ? chosenInvoice.currency : currency
-                    }.`}
+                {parsedRate?.ok
+                  ? `As quoted: ${parsedRate.rate.text}.`
+                  : `Enter it the way it was quoted to you: how many ${second} for 1 ${first}.`}
               </>
             }
           >
             <div className={styles.rateRow}>
               <Input
                 mono
-                inputMode="numeric"
+                inputMode="decimal"
                 value={rate}
                 placeholder="1320"
-                invalid={rate.trim() !== '' && !rateValid}
+                invalid={parsedRate?.ok === false}
                 onChange={(event) => setRate(event.target.value)}
               />
               <Button size="sm" onClick={() => setSwapped(!swapped)}>
-                {`1 ${swapped ? currency : chosenInvoice.currency} → ${
-                  swapped ? chosenInvoice.currency : currency
-                }`}
+                {`1 ${first} → ${second}`}
               </Button>
             </div>
           </Field>
