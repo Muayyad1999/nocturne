@@ -13,7 +13,7 @@
  */
 
 import { BellOff, Check, ChevronDown, FileUp, Moon, Play, Trash, Volume2, VolumeOff, VolumeX } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useRpc } from '@/api/hooks';
 import type { ChannelRow, ScreenSettings, ScreenSound, Severity, Weekday } from '@/api/types/monitor';
@@ -60,6 +60,7 @@ import { Switch } from '@/design/Switch';
 import type { StatusTone } from '@/design/tone';
 import { cx } from '@/lib/cx';
 import { formatBytes, formatDuration, formatPercent, plural } from '@/lib/format';
+import { compareNatural } from '@/lib/net';
 import { storageKey } from '@/lib/storage';
 import { formatTime } from '@/lib/time';
 import { SEVERITIES, severityLabel } from '@/pages/monitoring/vocab';
@@ -85,7 +86,7 @@ export function Screen() {
   const [prefs, setPrefs] = useThisScreen();
   // The query Monitoring and the shell read: one list, so all of them agree.
   const query = useRpc<ChannelRow[]>('notify.channels.list', undefined, { invalidateOn: ['monitor.status_changed'] });
-  const channels = query.data && screenChannels(query.data);
+  const channels = useMemo(() => query.data && screenChannels(query.data), [query.data]);
   const state = useSoundState();
   const gate = useGate();
   const now = useSteadyWhilePressed({ state, gate, prefs, channels });
@@ -135,12 +136,14 @@ export function Screen() {
 function screenChannels(rows: readonly ChannelRow[]): ScreenChannel[] {
   return rows
     .filter((row): row is ScreenChannel => row.kind === 'screen' && Boolean(row.screen))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    .sort((a, b) => compareNatural(a.name, b.name));
 }
 
 /** Those this screen listens to: in the desktop every one, in a browser what was chosen. */
-function listened(channels: readonly ScreenChannel[], { listen }: ThisScreenPrefs, desktop: boolean): ScreenChannel[] {
-  return channels.filter(({ id }) => desktop || listen === 'all' || listen.includes(id));
+function listened(channels: readonly ScreenChannel[], { listen }: ThisScreenPrefs, desktop: boolean): readonly ScreenChannel[] {
+  if (desktop || listen === 'all') return channels;
+  const chosen = new Set(listen);
+  return channels.filter(({ id }) => chosen.has(id));
 }
 
 /** Names in a sentence — "Night shift or Workshop" — or their number, where nobody would read them. */
@@ -477,7 +480,8 @@ function Listening({ prefs, change, saved, channels }: Part & { channels: readon
   const [ticksBefore, setTicksBefore] = useState<string[]>([]);
   const { listen } = prefs;
   const every = listen === 'all';
-  const ticked = (id: string) => every || listen.includes(id);
+  const chosen = new Set(every ? [] : listen);
+  const ticked = (id: string) => every || chosen.has(id);
   // Written from the channels there are: the id of a deleted one goes with the next change.
   const idsWhere = (keep: (id: string) => boolean) => (channels ?? []).map(({ id }) => id).filter(keep);
 
