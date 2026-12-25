@@ -178,7 +178,8 @@ export const LOCAL_VOICE = { voiceURI: 'Test English', lang: 'en-GB', localServi
 /**
  * Web Locks for several tabs of one browser: requests queue per name, a
  * `steal` takes the lock from its holder (whose request then rejects with an
- * `AbortError`), and an aborted signal withdraws a waiting request.
+ * `AbortError`), and an aborted signal withdraws a waiting request — not one
+ * whose lock has been given to it a moment before its callback runs.
  */
 export function fakeLocks() {
   interface Request {
@@ -194,22 +195,19 @@ export function fakeLocks() {
     const next = queues.get(name)?.shift();
     if (!next) return;
     holders.set(name, next);
-    next.callback({ name }).then(
-      (value) => {
-        if (holders.get(name) === next) {
-          holders.delete(name);
-          next.resolve(value);
-          grant(name);
-        }
-      },
-      (error: unknown) => {
-        if (holders.get(name) === next) {
-          holders.delete(name);
-          next.reject(error);
-          grant(name);
-        }
-      },
-    );
+    /** Its lock may have been stolen meanwhile; it was told so then. */
+    const end = (settle: () => void) => {
+      if (holders.get(name) !== next) return;
+      holders.delete(name);
+      settle();
+      grant(name);
+    };
+    void Promise.resolve()
+      .then(() => next.callback({ name }))
+      .then(
+        (value) => end(() => next.resolve(value)),
+        (error: unknown) => end(() => next.reject(error)),
+      );
   };
 
   const manager = {
@@ -251,7 +249,7 @@ export function fakeLocks() {
       return { held: [...holders.keys()].map((name) => ({ name })), pending: [] };
     },
   };
-  return { manager: manager as unknown as LockManager, holders };
+  return { manager: manager as unknown as LockManager, holders, waiting: (name: string) => queues.get(name)?.length ?? 0 };
 }
 
 /** `BroadcastChannel` between the tabs of one test: a message reaches every other channel of the same name. */
