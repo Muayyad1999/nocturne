@@ -1,0 +1,338 @@
+[
+ {
+  "name": "a walk that goes round in circles is taken for a finished one",
+  "file": "crates/nocturne-snmp/src/client/walk.rs",
+  "old": "            && !seen.insert(bind.oid.clone())\n        {\n            return Took::End(WalkEnd::Repeated(bind.oid));",
+  "new": "            && !seen.insert(bind.oid.clone())\n        {\n            return Took::End(WalkEnd::Complete);",
+  "test": "cargo test -p nocturne-snmp"
+ },
+ {
+  "name": "an answer with nothing in it is taken for the end of the table",
+  "file": "crates/nocturne-snmp/src/client/walk.rs",
+  "old": "self.end_all(&WalkEnd::Silent);",
+  "new": "self.end_all(&WalkEnd::Complete);",
+  "test": "cargo test -p nocturne-snmp"
+ },
+ {
+  "name": "a table cut off by the limit looks whole",
+  "file": "crates/nocturne-snmp/src/client/walk.rs",
+  "old": "        if collected.len() >= self.limit {\n            Took::End(WalkEnd::Limit)",
+  "new": "        if collected.len() >= self.limit {\n            Took::End(WalkEnd::Complete)",
+  "test": "cargo test -p nocturne-snmp"
+ },
+ {
+  "name": "a binding an agent skipped ends the column",
+  "file": "crates/nocturne-snmp/src/client/walk.rs",
+  "old": "let misplaced = width > 1",
+  "new": "let misplaced = width > 100",
+  "test": "cargo test -p nocturne-snmp"
+ },
+ {
+  "name": "a table cut short is kept as if it were the whole",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "match walk.cut_short() {",
+  "new": "match walk.cut_short().filter(|_| false) {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "an agent is waited for without an end",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "if Instant::now() >= self.until {",
+  "new": "if Instant::now() >= self.until + PATIENCE * 100 {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "an answer that was lost is not asked for again in smaller pages",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "Err(SnmpError::Timeout) if walk.ask_for_less() => continue,",
+  "new": "Err(SnmpError::Timeout) if false && walk.ask_for_less() => continue,",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "a restart in the middle of a read goes unnoticed",
+  "file": "crates/nocturne-app/src/snmp/mod.rs",
+  "old": "&& restarted(before, after, started.elapsed())",
+  "new": "&& restarted(before, after, started.elapsed()) && false",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "no such table is taken for an empty one",
+  "file": "crates/nocturne-app/src/snmp/mod.rs",
+  "old": "                ProblemCode::Unsupported,\n                vec![unsupported(self.kind).to_string()],",
+  "new": "                ProblemCode::Failed,\n                vec![unsupported(self.kind).to_string()],",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "the number of a filtering database is taken for the VLAN",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "sharing.entry(database).or_default().insert(*vlan);",
+  "new": "sharing.entry(database).or_default().insert(database);",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "several VLANs that share a database: the first is named",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "                    1 => vlans.into_iter().next().map(|vlan| (database, vlan)),\n                    _ => None,",
+  "new": "                    0 => None,\n                    _ => vlans.into_iter().next().map(|vlan| (database, vlan)),",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "a port table that counts from nought is believed",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "if in_a_row * 2 > self.base.len() {",
+  "new": "if in_a_row * 2 > self.base.len() * 100 {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "the switch's own addresses are shown as plugged in",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "Some(2 | 4) => return,",
+  "new": "Some(2) => return,",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "an address on no port is on port nought",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "None | Some(0) => self.portless += 1,",
+  "new": "None => self.portless += 1,",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "numbers that are interfaces are looked up as ports",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "            if numbers_are_indexes(used, &base, interfaces) {",
+  "new": "            if false && numbers_are_indexes(used, &base, interfaces) {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "where two readings of a port number differ one is taken",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "if differs && interfaces_too {",
+  "new": "if false && differs && interfaces_too {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "what is missing from the table is not said",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "        if !placed.lost.is_empty() {\n            self.missing(format!(",
+  "new": "        if placed.lost.len() > 1_000_000 {\n            self.missing(format!(",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "every VLAN is asked for the same table",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "                .table_in(\n                    Some(&scope),",
+  "new": "                .table_in(\n                    None,",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "entries that are no longer valid are kept",
+  "file": "crates/nocturne-app/src/snmp/arp.rs",
+  "old": "if row.number(1) == Some(2) || matches!(row.number(2), Some(5 | 7)) {",
+  "new": "if row.number(1) == Some(200) {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "an agent with only IPv6 in the new table has no IPv4 neighbours",
+  "file": "crates/nocturne-app/src/snmp/arp.rs",
+  "old": "if !any_v4 {",
+  "new": "if listed == 0 {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "two interfaces of one name are one",
+  "file": "crates/nocturne-app/src/snmp/interfaces.rs",
+  "old": "if sharing.len() == 1 {",
+  "new": "if !sharing.is_empty() {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::"
+ },
+ {
+  "name": "a switch that does not listen has no neighbours",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "_ => (Vec::new(), true),",
+  "new": "_ => (Vec::new(), false),",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::neighbors"
+ },
+ {
+  "name": "of two ports a number may mean the first is taken",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "(Some(one), Some(other)) => (one == other).then_some(one),",
+  "new": "(Some(one), Some(_)) => Some(one),",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::neighbors"
+ },
+ {
+  "name": "an address nothing can be reached at is offered",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "(!nobody).then_some(match",
+  "new": "Some(match",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::neighbors"
+ },
+ {
+  "name": "a neighbour with no name and no address is shown as nobody",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "if neighbour.device.is_empty() && neighbour.address.is_empty() {",
+  "new": "if false && neighbour.device.is_empty() && neighbour.address.is_empty() {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::neighbors"
+ },
+ {
+  "name": "the chassis id of a neighbour is left out",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "chassis: chassis.unwrap_or_default(),",
+  "new": "chassis: chassis.filter(|_| false).unwrap_or_default(),",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::neighbors"
+ },
+ {
+  "name": "watts nobody measured are nought",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "drawn_w: self.drawn_w.filter(|watts| !given || *watts > 0.0),",
+  "new": "drawn_w: self.drawn_w.or(Some(0.0)),",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::poe"
+ },
+ {
+  "name": "a port that gives power and draws nothing is believed",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "drawn_w: self.drawn_w.filter(|watts| !given || *watts > 0.0),",
+  "new": "drawn_w: self.drawn_w,",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::poe"
+ },
+ {
+  "name": "a refused port is told like an idle one",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "            fault: if given {\n                String::new()\n            } else {\n                self.fault.to_string()\n            },",
+  "new": "            fault: String::new(),",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::poe"
+ },
+ {
+  "name": "of two ports a number may mean one gets the power",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "(Some(named), Some(bridged)) => (named == bridged).then_some(named),",
+  "new": "(Some(named), Some(_)) => Some(named),",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::poe"
+ },
+ {
+  "name": "a supply that gives twenty times what it has is believed",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "&& drawn > capacity * 2.0",
+  "new": "&& drawn > capacity * 2_000.0",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::poe"
+ },
+ {
+  "name": "an idle port has the class of a camera",
+  "file": "crates/nocturne-app/src/snmp/poe.rs",
+  "old": "class: self.class.filter(|_| given),",
+  "new": "class: self.class,",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::poe"
+ },
+ {
+  "name": "the agent replaces what the command line has read when a login fails",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "        if !owned\n            || latest(app, &device.id, kind)?.is_none_or(|stored| !from_a_command_line(&stored))",
+  "new": "        if !owned\n            || latest(app, &device.id, kind)?.is_none_or(|_| true)",
+  "test": "cargo test -p nocturne-app --lib -- collect::source"
+ },
+ {
+  "name": "a held session replaces what the agent measured",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "    readings.retain(|reading| !its_own.contains(&reading.kind));",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- collect::source"
+ },
+ {
+  "name": "a failed read is not recorded",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "        app.store()\n            .put(&failed_collection(*kind), device_id, &failure)?;",
+  "new": "        let _ = &failure;",
+  "test": "cargo test -p nocturne-app --lib -- collect::source"
+ },
+ {
+  "name": "a failure stays after the read that worked",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "    app.store().delete(&failed_collection(kind), device_id)?;\n    if kind == Kind::Facts",
+  "new": "    if kind == Kind::Facts",
+  "test": "cargo test -p nocturne-app --lib -- collect::source snmp::tests::a_table_cut_short"
+ },
+ {
+  "name": "the read that nobody asked for walks the routing table",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": ".filter(|kind| !reach.unattended || *kind != Kind::Routes)",
+  "new": ".filter(|kind| !reach.unattended || *kind != Kind::Facts)",
+  "test": "cargo test -p nocturne-app --lib -- collect::source"
+ },
+ {
+  "name": "a credential that holds only a community is a login",
+  "file": "crates/nocturne-app/src/collect.rs",
+  "old": "        !credential.username.is_empty() || credential.has_password || credential.has_private_key",
+  "new": "        !credential.id.is_empty()",
+  "test": "cargo test -p nocturne-app --lib -- collect::source"
+ },
+ {
+  "name": "a device that is down is read all the same",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "            if entry.down {\n                continue;\n            }\n            let Some(turn)",
+  "new": "            let Some(turn)",
+  "test": "cargo test -p nocturne-monitor --lib -- tables"
+ },
+ {
+  "name": "all tables are read at once",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "let _permit = gate.acquire_owned().await;",
+  "new": "let _permit = &gate;",
+  "test": "cargo test -p nocturne-monitor --lib -- tables"
+ },
+ {
+  "name": "what keeps failing is asked for in every round",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "failure.attempts >= FAILING",
+  "new": "failure.attempts == u32::MAX",
+  "test": "cargo test -p nocturne-monitor --lib -- tables"
+ },
+ {
+  "name": "a password that is turned away is tried on every switch",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "refusals.in_a_row >= TURNED_AWAY",
+  "new": "refusals.in_a_row == u32::MAX",
+  "test": "cargo test -p nocturne-monitor --lib -- tables"
+ },
+ {
+  "name": "a switch that lets nobody in is logged in to at every round",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "                && self.refused.is_none_or(|at| now - at >= slow),",
+  "new": "                && self.refused.is_none_or(|at| now - at >= 0),",
+  "test": "cargo test -p nocturne-monitor --lib -- tables"
+ },
+ {
+  "name": "the power of the ports is not read round after round",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "const OFTEN: [Kind; 4] = [Kind::MacTable, Kind::Arp, Kind::Poe, Kind::PoeBudget];",
+  "new": "const OFTEN: [Kind; 2] = [Kind::MacTable, Kind::Arp];",
+  "test": "cargo test -p nocturne-monitor --lib -- tables"
+ },
+ {
+  "name": "the setting that switches the tables off does nothing",
+  "file": "crates/nocturne-monitor/src/tables.rs",
+  "old": "if !settings.tables_enabled {",
+  "new": "if !settings.tables_enabled && now < 0 {",
+  "test": "cargo test -p nocturne-monitor --lib -- tables"
+ },
+ {
+  "name": "a port refused for want of power is only a fault",
+  "file": "crates/nocturne-drivers/profiles/cisco_ios.yaml",
+  "old": "'budget'",
+  "new": "'fault'",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ },
+ {
+  "name": "a camera that announces itself makes its port an uplink",
+  "file": "crates/nocturne-topology/src/physical.rs",
+  "old": "&& !is_station(&other.node)",
+  "new": "&& (true || !is_station(&other.node))",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ },
+ {
+  "name": "a device whose neighbours are not known is an uplink nowhere",
+  "file": "crates/nocturne-topology/src/physical.rs",
+  "old": "                network_ports\n                    .entry(end.node.clone())\n                    .or_default()\n                    .insert(interface.clone());",
+  "new": "                network_ports.entry(end.node.clone()).or_default();\n                let _ = interface;",
+  "test": "cargo test -p nocturne-topology --lib -- over_snmp"
+ }
+]
