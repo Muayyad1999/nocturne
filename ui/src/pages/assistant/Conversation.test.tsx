@@ -16,7 +16,7 @@ import { useConnection } from '@/api/connection';
 import { RpcError } from '@/api/errors';
 import type { AppEvent } from '@/api/events';
 import { createQueryClient } from '@/api/queryClient';
-import type { AiChatView, AiEvent, UiMessage } from '@/api/types/ai';
+import type { AiChatView, AiQuestion, UiMessage } from '@/api/types/ai';
 import type { ChatBootstrap } from './useChats';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,7 +49,13 @@ vi.mock('@/api/client', async () => ({
 
 const { Conversation } = await import('./Conversation');
 
-function chat(id: string, messages: UiMessage[], seq: number, running: string | null = null): AiChatView {
+function chat(
+  id: string,
+  messages: UiMessage[],
+  seq: number,
+  running: string | null = null,
+  approvals: AiQuestion[] = [],
+): AiChatView {
   return {
     chat: {
       id,
@@ -67,6 +73,7 @@ function chat(id: string, messages: UiMessage[], seq: number, running: string | 
     },
     messages,
     seq,
+    approvals,
   };
 }
 
@@ -74,13 +81,13 @@ function said(id: string, turn: string, text: string): UiMessage {
   return { id: `${id}-${turn}`, chat_id: id, turn_id: turn, role: 'user', at: 0, blocks: [{ type: 'text', text }] };
 }
 
-const question: AiEvent = {
-  type: 'approval_needed',
+const asked: AiQuestion = {
   call_id: 'c1',
   name: 'run_commands',
   title: 'Run commands',
   detail: 'devices: core-rtr1 · commands: show version',
 };
+const question = { type: 'approval_needed', ...asked } as const;
 
 let root: Root;
 let host: HTMLElement;
@@ -176,11 +183,23 @@ describe('the conversation', () => {
     });
 
     // Read again, it stops saying so.
-    engine.chats.set('a', async () => chat('a', [said('a', 't1', 'read the version')], 1, 't1'));
+    engine.chats.set('a', async () => chat('a', [said('a', 't1', 'read the version')], 1, 't1', [asked]));
     act(() => button('Try again')?.click());
     await settle();
     expect(host.textContent).not.toContain('could not be read');
     expect(card()).not.toBeNull();
+  });
+
+  it('asks what the turn was waiting for before the page was opened, and takes the answer', async () => {
+    engine.chats.set('a', async () => chat('a', [said('a', 't1', 'read the version')], 5, 't1', [asked]));
+    await show('a');
+    expect(card()?.textContent).toContain('show version');
+    expect(transcript()).toContain('already being written');
+    act(() => button('Deny')?.click());
+    expect(engine.calls.at(-1)).toEqual({
+      method: 'ai.approve',
+      params: { chat_id: 'a', call_id: 'c1', allow: false },
+    });
   });
 
   it('says that a chat could not be read when there is nothing of it to show', async () => {

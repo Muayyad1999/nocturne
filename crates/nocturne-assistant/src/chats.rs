@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::redact::ChatRedactor;
 use crate::shape;
+use crate::turn::TurnState;
 use crate::view::{UiBlock, UiMessage, UiRole};
 
 pub const CHATS: &str = "ai_chats";
@@ -416,10 +417,17 @@ pub fn register(builder: &mut AppBuilder) {
     );
 
     router.add("ai.chats.get", |app: App, params: IdParams| async move {
+        // The number first, and the questions last. A screen takes the
+        // answer as what stood at that number and adds the events after it.
+        // A question asked while this runs is then in the answer, or in an
+        // event above the number, or in both; read the other way round it
+        // could be in neither.
+        let seq = peek_seq(&app, &params.id);
         let chat = get(&app, &params.id)?;
         let messages = ui_messages(&app, &params.id)?;
-        let seq = peek_seq(&app, &params.id).max(chat.seq);
-        Ok(json!({"chat": chat, "messages": messages, "seq": seq}))
+        let questions = app.state::<TurnState>().questions(&params.id);
+        let seq = seq.max(chat.seq);
+        Ok(json!({"chat": chat, "messages": messages, "seq": seq, "approvals": questions}))
     });
 
     router.add(

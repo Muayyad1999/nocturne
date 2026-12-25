@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AiChatView, AiEvent, AiEventEnvelope, UiMessage } from '@/api/types/ai';
+import type { AiChatView, AiEvent, AiEventEnvelope, AiQuestion, UiMessage } from '@/api/types/ai';
 import { ChatStream, isAnswering } from './stream';
 
 const CHAT = 'chat1';
@@ -21,7 +21,7 @@ function view(
   messages: UiMessage[],
   seq: number,
   pendingTurn?: string,
-  storedAt = pendingTurn ? 0 : seq,
+  { storedAt = pendingTurn ? 0 : seq, approvals = [] }: { storedAt?: number; approvals?: AiQuestion[] } = {},
 ): AiChatView {
   return {
     chat: {
@@ -40,7 +40,14 @@ function view(
     },
     messages,
     seq,
+    approvals,
   };
+}
+
+/** A question about one call, as the list of a read has it and as an event asks it. */
+function ask(call_id: string, detail = 'devices: core-rtr1 · commands: show version') {
+  const question: AiQuestion = { call_id, name: 'run_commands', title: 'Run commands', detail };
+  return { question, event: { type: 'approval_needed', ...question } as const };
 }
 
 /** The text of the live turn, as it would read on screen. */
@@ -264,16 +271,21 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.blocks[0]).toMatchObject({ status: 'denied' });
   });
 
-  it('asks a question that a read overtook on its way, because the read cannot bring it back', () => {
+  it('asks a question that a read overtook on its way, once, and keeps the step it is about', () => {
     // `ai.send` stores the message, which says the chat changed, and the
     // window reads the chat again. That read can be answered after the turn
     // has started a call and asked about it, and before either event has
-    // come down the socket: its `seq` then covers them, and it holds neither,
-    // since a running turn is not stored until it ends.
+    // come down the socket: its `seq` then covers them, and it holds the
+    // question but not the step, since a running turn is not stored until it
+    // ends.
+    const { question, event: asked } = ask('c1');
     const stream = new ChatStream();
     stream.attach(view([], 0));
     stream.sent(TURN, 'read the version off core-rtr1');
-    stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 2, TURN));
+    stream.attach(
+      view([stored(TURN, 'user', 'read the version off core-rtr1')], 2, TURN, { approvals: [question] }),
+    );
+    expect(stream.snapshot().live?.approvals).toEqual([question]);
     stream.receive(
       event(1, {
         type: 'tool_start',
@@ -283,41 +295,63 @@ describe('ChatStream', () => {
         input_summary: 'devices: core-rtr1',
       }),
     );
-    stream.receive(
-      event(2, {
-        type: 'approval_needed',
-        call_id: 'c1',
-        name: 'run_commands',
-        title: 'Run commands',
-        detail: 'devices: core-rtr1 · commands: show version',
-      }),
-    );
+    stream.receive(event(2, asked));
 
-    expect(stream.snapshot().live?.approvals).toEqual([
-      {
-        call_id: 'c1',
-        name: 'run_commands',
-        title: 'Run commands',
-        detail: 'devices: core-rtr1 · commands: show version',
-      },
-    ]);
+    expect(stream.snapshot().live?.approvals).toEqual([question]);
+    expect(stream.snapshot().live?.blocks).toHaveLength(1);
     expect(stream.snapshot().live?.blocks[0]).toMatchObject({ type: 'tool', status: 'running' });
     expect(stream.snapshot().live?.partial).toBe(false);
     expect(stream.snapshot().gap).toBe(false);
 
-    // Answered in another window, the same: the end of the call is not in
-    // the next read either, and the question goes with it.
+    // Answered in another window: the question goes with the read that no
+    // longer has it, and the end of the call comes after.
     stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
+    expect(stream.snapshot().live?.approvals).toEqual([]);
     stream.receive(
       event(3, { type: 'tool_end', call_id: 'c1', status: 'denied', result_summary: 'denied by the user' }),
     );
-    expect(stream.snapshot().live?.approvals).toEqual([]);
     expect(stream.snapshot().live?.blocks[0]).toMatchObject({ status: 'denied' });
 
     // What this window has applied is still applied once only.
     stream.receive(event(3, { type: 'tool_end', call_id: 'c1', status: 'denied', result_summary: 'again' }));
     expect(stream.snapshot().live?.blocks).toHaveLength(1);
     expect(stream.snapshot().live?.blocks[0]).toMatchObject({ result_summary: 'denied by the user' });
+  });
+
+  it('asks a question that was put before this window was opened', () => {
+    // A page reloaded, or a dock opened again, while the turn waits: no event
+    // about it will ever come, and the turn waits for minutes.
+    const { question } = ask('c1');
+    const stream = new ChatStream();
+    stream.attach(view([stored(TURN, 'user', 'read it')], 7, TURN, { approvals: [question] }));
+    const live = stream.snapshot().live;
+    expect(live?.approvals).toEqual([question]);
+    expect(live?.running).toBe(true);
+    // What came before it is not here, and that is said.
+    expect(live?.partial).toBe(true);
+    expect(live?.blocks).toEqual([]);
+
+    // The turn goes on with the next question, which is an event again.
+    const next = ask('c2', 'show clock');
+    stream.receive(event(8, { type: 'tool_end', call_id: 'c1', status: 'ok', result_summary: '3 lines' }));
+    expect(stream.snapshot().live?.approvals).toEqual([]);
+    stream.receive(event(10, next.event));
+    expect(stream.snapshot().live?.approvals).toEqual([next.question]);
+  });
+
+  it('stops asking what has been answered, though the end of the call never arrived', () => {
+    // The laptop slept: the question timed out, the turn went on, and none of
+    // that reached this window. A card left standing would offer an answer
+    // that the engine no longer takes.
+    const first = ask('c1');
+    const second = ask('c2', 'show clock');
+    const stream = new ChatStream();
+    stream.attach(view([], 0));
+    stream.receive(event(1, first.event));
+    stream.detach();
+    expect(stream.snapshot().live?.approvals).toEqual([first.question]);
+    stream.attach(view([stored(TURN, 'user', 'read it')], 6, TURN, { approvals: [second.question] }));
+    expect(stream.snapshot().live?.approvals).toEqual([second.question]);
   });
 
   it('shows a turn that a read numbered but did not hold, and ends it, until the read that holds it', () => {
@@ -342,16 +376,9 @@ describe('ChatStream', () => {
 
   it('asks a question that came right after a hole at once, whether or not a read is ever answered', () => {
     // The server drops events for a window that falls behind (`events.lagged`)
-    // and carries on with what it still has. The read this asks for holds
-    // nothing of the running turn, so there is nothing in it to wait for.
-    const asked = {
-      type: 'approval_needed',
-      call_id: 'c1',
-      name: 'run_commands',
-      title: 'Run commands',
-      detail: 'devices: core-rtr1 · commands: show version',
-    } as const;
-    const question = { call_id: 'c1', name: 'run_commands', title: 'Run commands', detail: asked.detail };
+    // and carries on with what it still has. The turn is waiting for this
+    // person while the read that the hole asks for is on its way.
+    const { question, event: asked } = ask('c1');
     const stream = new ChatStream();
     stream.attach(view([], 0));
     stream.sent(TURN, 'read the version off core-rtr1');
@@ -362,20 +389,14 @@ describe('ChatStream', () => {
     expect(stream.snapshot().gap).toBe(true);
     expect(stream.snapshot().live?.approvals).toEqual([question]);
 
-    // Nor does the read take it back.
-    stream.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
-    expect(stream.snapshot().live?.approvals).toEqual([question]);
-
     // The same when the hole is a dropped socket, and the first events on the
     // new one arrive before the window has noticed it was ever gone.
-    const again = new ChatStream();
-    again.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 0, TURN));
-    again.receive(event(1, { type: 'usage', input_tokens: 900, output_tokens: 20 }));
-    again.receive(event(3, asked));
-    again.detach();
-    expect(again.snapshot().live?.approvals).toEqual([question]);
-    again.attach(view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN));
-    expect(again.snapshot().live?.approvals).toEqual([question]);
+    stream.detach();
+    expect(stream.snapshot().live?.approvals).toEqual([question]);
+    stream.attach(
+      view([stored(TURN, 'user', 'read the version off core-rtr1')], 3, TURN, { approvals: [question] }),
+    );
+    expect(stream.snapshot().live?.approvals).toEqual([question]);
   });
 
   it('hears a turn whose numbers begin again, because the engine was started again', () => {
@@ -390,13 +411,7 @@ describe('ChatStream', () => {
       stored(TURN, 'user', 'first question'),
       stored(TURN, 'assistant', 'Nocturne was closed while this answer was being written.'),
     ];
-    const asked = {
-      type: 'approval_needed',
-      call_id: 'c2',
-      name: 'run_commands',
-      title: 'Run commands',
-      detail: 'show clock',
-    } as const;
+    const { event: asked } = ask('c2', 'show clock');
     const start = { type: 'tool_start', call_id: 'c2', name: 'run_commands', title: 'Run commands', input_summary: '' } as const;
     stream.detach();
     stream.attach(view(interrupted, 0));
@@ -421,7 +436,7 @@ describe('ChatStream', () => {
   it('a turn of which nothing had been published when this window attached is whole', () => {
     // A page reloaded while the model is still thinking about its first word.
     const stream = new ChatStream();
-    stream.attach(view([stored(TURN, 'user', 'why is Gi0/3 down?')], 40, TURN, 40));
+    stream.attach(view([stored(TURN, 'user', 'why is Gi0/3 down?')], 40, TURN, { storedAt: 40 }));
     stream.receive(event(41, { type: 'text', delta: 'It is err-disabled.' }));
     expect(stream.snapshot().live?.partial).toBe(false);
     expect(stream.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'It is err-disabled.' }]);

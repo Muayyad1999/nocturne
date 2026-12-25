@@ -18,7 +18,7 @@ use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::{new_id, now_ms};
 use nocturne_app::{App, AppBuilder};
 use parking_lot::Mutex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, oneshot};
 
@@ -40,15 +40,60 @@ struct Running {
     cancel: CancellationToken,
 }
 
+/// What a tool call has asked the person, in the words of its
+/// `approval_needed` event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Question {
+    pub call_id: String,
+    pub name: String,
+    pub title: String,
+    pub detail: String,
+}
+
+/// A question, and the way back for its answer.
+struct Asked {
+    question: Question,
+    answer: oneshot::Sender<bool>,
+}
+
 #[derive(Default)]
 pub struct TurnState {
     running: Mutex<HashMap<String, Running>>,
-    /// Answers to `approval_needed`, keyed by chat and call.
-    approvals: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    /// The questions waiting for `ai.approve`, by chat, in the order they
+    /// were asked. The event that asks one reaches the screens listening at
+    /// that moment and no other, so the words are kept for as long as the
+    /// turn waits: `ai.chats.get` has them for a page that was reloaded, or
+    /// opened since.
+    questions: Mutex<HashMap<String, Vec<Asked>>>,
     slots: Mutex<Option<Arc<Semaphore>>>,
 }
 
 impl TurnState {
+    /// What a chat is waiting to be told.
+    pub fn questions(&self, chat_id: &str) -> Vec<Question> {
+        let questions = self.questions.lock();
+        questions
+            .get(chat_id)
+            .into_iter()
+            .flatten()
+            .map(|asked| asked.question.clone())
+            .collect()
+    }
+
+    /// Takes a question off the list, answered or not.
+    fn take_question(&self, chat_id: &str, call_id: &str) -> Option<oneshot::Sender<bool>> {
+        let mut questions = self.questions.lock();
+        let asked = questions.get_mut(chat_id)?;
+        let at = asked
+            .iter()
+            .position(|one| one.question.call_id == call_id)?;
+        let taken = asked.remove(at);
+        if asked.is_empty() {
+            questions.remove(chat_id);
+        }
+        Some(taken.answer)
+    }
+
     /// Turns that may run at once, fixed on first use from the settings.
     fn slots(&self, settings: &Settings) -> Arc<Semaphore> {
         let mut slots = self.slots.lock();
@@ -60,10 +105,6 @@ impl TurnState {
             })
             .clone()
     }
-}
-
-fn approval_key(chat_id: &str, call_id: &str) -> String {
-    format!("{chat_id}/{call_id}")
 }
 
 // ------------------------------------------------------------- the host
@@ -98,18 +139,35 @@ impl Approvals {
     /// end of the turn. `None` is the turn having been stopped.
     async fn wait(&self, call_id: &str, tool: &Tool, detail: String) -> Option<Answer> {
         let (tx, rx) = oneshot::channel();
-        let key = approval_key(&self.chat_id, call_id);
         let state = self.app.state::<TurnState>();
-        state.approvals.lock().insert(key.clone(), tx);
-        let question = AiEvent::ApprovalNeeded {
+        let question = Question {
             call_id: call_id.to_string(),
             name: tool.name.to_string(),
             title: tool.title.to_string(),
             detail: self.redactor.scrub_values(&detail),
         };
+        let event = AiEvent::ApprovalNeeded {
+            call_id: question.call_id.clone(),
+            name: question.name.clone(),
+            title: question.title.clone(),
+            detail: question.detail.clone(),
+        };
+        // Two questions under one id would leave no way to say which is
+        // answered. The earlier one ends here, and that is a no.
+        state.take_question(&self.chat_id, call_id);
+        // On the list before it is published: whoever has heard it finds it.
+        state
+            .questions
+            .lock()
+            .entry(self.chat_id.clone())
+            .or_default()
+            .push(Asked {
+                question,
+                answer: tx,
+            });
         // If the collector has gone, say it directly: a question that is
         // waited for must never go unpublished.
-        if let Err(unsent) = self.questions.send(question) {
+        if let Err(unsent) = self.questions.send(event) {
             self.sink.send(unsent.0);
         }
         let answer = tokio::select! {
@@ -118,7 +176,7 @@ impl Approvals {
             () = tokio::time::sleep(self.timeout) => Some(Answer::Nobody),
             () = self.cancel.cancelled() => None,
         };
-        state.approvals.lock().remove(&key);
+        state.take_question(&self.chat_id, call_id);
         answer
     }
 }
@@ -829,8 +887,9 @@ pub fn register(builder: &mut AppBuilder) {
     });
 
     router.add("ai.approve", |app: App, params: ApproveParams| async move {
-        let key = approval_key(&params.chat_id, &params.call_id);
-        let answer = app.state::<TurnState>().approvals.lock().remove(&key);
+        let answer = app
+            .state::<TurnState>()
+            .take_question(&params.chat_id, &params.call_id);
         match answer {
             Some(tx) => {
                 let _ = tx.send(params.allow);

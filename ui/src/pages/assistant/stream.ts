@@ -7,17 +7,20 @@
  * that is running in memory until it ends, so the two never hold the same
  * thing at the same time, and neither can stand in for the other:
  *
- *   * `ai.chats.get` brings the stored history, and nothing of the running
- *     turn, whatever number it was answered at;
- *   * the events are all there is of the running turn. One that arrived is
- *     kept, and shown, whatever a read says and whether or not a read is
- *     answered at all — the question the turn is waiting on included, which
- *     no read of the messages could bring back.
+ *   * `ai.chats.get` brings the stored history, and of the running turn only
+ *     the questions it is waiting on, whatever number it was answered at;
+ *   * the events are all there is of the rest of the running turn. One that
+ *     arrived is kept, and shown, whatever a read says and whether or not a
+ *     read is answered at all.
  *
  * So a read never decides what becomes of an event, and an event never waits
  * for a read. What ties the two together is the turn: the moment the history
  * holds the message of a turn, everything heard of that turn is thrown away
  * and nothing more of it is kept, so the full answer lands exactly once.
+ *
+ * A question is the one thing a person has to see while it is asked, so it is
+ * the one thing both bring: up to the number a read was answered at, the
+ * backend's list says which are waiting, and after it the events do.
  *
  * `seq` rises by one per chat. Three things are read from it:
  *
@@ -39,6 +42,7 @@ import type {
   AiChatView,
   AiEvent,
   AiEventEnvelope,
+  AiQuestion,
   AiStop,
   TokenUsage,
   UiBlock,
@@ -46,13 +50,7 @@ import type {
 } from '@/api/types/ai';
 
 /** A tool call waiting for `ai.approve`. */
-export interface PendingApproval {
-  call_id: string;
-  name: string;
-  title: string;
-  /** The arguments, as the backend summarised them for a human to read. */
-  detail: string;
-}
+export type PendingApproval = AiQuestion;
 
 /**
  * A model endpoint failure. The backend stores it as a notice, but while the
@@ -127,6 +125,13 @@ interface Turn {
   after: number | null;
 }
 
+/** What the backend said was waiting for an answer, and the number it said so at. */
+interface Waiting {
+  turn_id: string;
+  seq: number;
+  questions: PendingApproval[];
+}
+
 /** The later of two numbers, either of which may not be known. */
 function later(a: number | null, b: number | null): number | null {
   if (a === null || b === null) return a ?? b;
@@ -154,12 +159,13 @@ function hear(heard: Heard[], seq: number, event: AiEvent): void {
   else heard.splice(at, 0, { from: seq, to: seq, event });
 }
 
-/** What was heard of a turn, as it goes on screen. */
-function draw(turn: Turn, joined: boolean): LiveTurn | null {
+/** What is known of a running turn, as it goes on screen. */
+function draw(turn: Turn, joined: boolean, waiting: Waiting | null): LiveTurn | null {
   const first = turn.heard[0];
-  if (!first) return null;
+  let approvals = waiting?.questions ?? [];
+  if (!first && approvals.length === 0) return null;
 
-  const begun = turn.after !== null && first.from > turn.after + 1;
+  const begun = first ? turn.after !== null && first.from > turn.after + 1 : joined;
   const partial = begun && joined;
   const blocks: LiveBlock[] = [];
   // One mark says it, however many pieces are missing in a row, and none is
@@ -172,9 +178,8 @@ function draw(turn: Turn, joined: boolean): LiveTurn | null {
   let counted = false;
   const usage: TokenUsage = { input_tokens: 0, output_tokens: 0 };
   let stop: AiStop | null = null;
-  let approvals: PendingApproval[] = [];
 
-  let expected = first.from;
+  let expected = first?.from ?? 0;
   for (const { from, to, event } of turn.heard) {
     if (from > expected) {
       missed();
@@ -223,6 +228,9 @@ function draw(turn: Turn, joined: boolean): LiveTurn | null {
         break;
       }
       case 'approval_needed':
+        // The backend's list goes further than this. A question that is not
+        // on it has been answered, and what was lost is the end of its call.
+        if (waiting && to <= waiting.seq) break;
         approvals = [
           ...approvals.filter((approval) => approval.call_id !== event.call_id),
           { call_id: event.call_id, name: event.name, title: event.title, detail: event.detail },
@@ -274,6 +282,7 @@ export class ChatStream {
    */
   private turn: Turn | null = null;
   private live: LiveTurn | null = null;
+  private waiting: Waiting | null = null;
   /** The turn that was already running when this window attached. */
   private joined: string | null = null;
 
@@ -338,6 +347,12 @@ export class ChatStream {
     // beginning nobody here was told of.
     if (!this.attached) this.joined = running;
 
+    // A question is shown though nothing else of its turn was heard here.
+    this.waiting = running ? { turn_id: running, seq: view.seq, questions: view.approvals } : null;
+    if (running && !this.turn && !this.isOver(running)) {
+      this.turn = { id: running, heard: [], after: later(this.after, this.last) };
+    }
+
     this.covered = view.seq;
     this.attached = true;
     this.read = true;
@@ -389,7 +404,8 @@ export class ChatStream {
   }
 
   private redraw(): void {
-    this.live = this.turn ? draw(this.turn, this.joined === this.turn.id) : null;
+    const { turn, waiting } = this;
+    this.live = turn && draw(turn, this.joined === turn.id, waiting?.turn_id === turn.id ? waiting : null);
   }
 }
 
