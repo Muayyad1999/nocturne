@@ -6286,7 +6286,8 @@ boundary; and a report that says what was not checked.
 
 **What this rests on.** The code was read at `a5ee94e`, and for the monitor,
 the change engine and SNMP in the branches being finished at the time; whoever
-builds looks again at the names. The application was used twice, on Linux, as
+builds looks again at the names. What was repaired since, up to the morning of
+25 December, is taken out. The application was used twice, on Linux, as
 a server, in Chromium: gone through screen by screen with the demo campus, and
 on 25 December by five automated testers, each with the working day of one
 person to get through (a night shift, an engineer, a help desk, a small
@@ -6305,7 +6306,7 @@ run as a test or measured by whoever wrote it.
 * What is being built already was compared by its orders, not by its result.
   The delivery that goes on there compares its part with what was merged.
 * The plan for cameras (`spec-cameras.md`) was finished on 25 December and is
-  not reviewed yet. What it asks of this one was compared by its text ("What
+  being reviewed. What it asks of this one was compared by its text ("What
   the others ask of this", part 13), not by building anything.
 * That a device which drops echoes keeps the alert about packet loss, that a
   neighbour is known by its name alone, and what an echo costs on Windows were
@@ -6315,9 +6316,9 @@ run as a test or measured by whoever wrote it.
   and Gmail ask of a program that sends mail, are from their own documentation
   and announcements, read on 25 December. Each is tried once against the real
   service before it counts as done.
-* The lines with which IOS says that a port has recovered, the line ends of
-  Telnet (RFC 854), the levels a printer answers (RFC 3805) and the letters of
-  CDP and LLDP are from documentation; recordings from devices decide.
+* The lines with which IOS says that a port has recovered, the levels a printer
+  answers (RFC 3805) and the letters of CDP and LLDP are from documentation;
+  recordings from devices decide.
 * What an access point of UniFi prints is not known here. Its device type is
   written from a recording of a real one, or not at all.
 * How each platform asks before it restarts is from what is written about it;
