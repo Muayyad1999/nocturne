@@ -40,7 +40,7 @@ vi.mock('@/api/client', async () => ({
   useConnection: (await import('@/api/connection')).useConnection,
 }));
 
-const { followChat } = await import('./chat');
+const { followChat, QUIET_MS } = await import('./chat');
 type ChatState = Parameters<Parameters<typeof followChat>[1]>[0];
 
 const CHAT = 'chat1';
@@ -687,5 +687,143 @@ describe('following a chat', () => {
     expect(holes).toBeGreaterThan(20);
     expect(begun).toBeGreaterThan(20);
     expect(asking).toBeGreaterThan(100);
+  });
+});
+
+// ------------------------------------------------------------------ at once
+
+/** The chat as a read has it. */
+function asRead(what: { answers?: string[]; seq?: number; running?: string; asking?: PendingApproval[] }): AiChatView {
+  const messages = (what.answers ?? []).map((text, index): UiMessage => ({
+    id: `${index}`,
+    chat_id: CHAT,
+    turn_id: `t${index + 1}`,
+    role: 'assistant',
+    at: 0,
+    blocks: [{ type: 'text', text }],
+  }));
+  return {
+    chat: {
+      id: CHAT,
+      title: 'a chat',
+      created_at: 0,
+      updated_at: 0,
+      provider_id: 'p',
+      provider_kind: 'openai',
+      model: 'm',
+      messages: messages.length,
+      seq: what.seq ?? 0,
+      generation: 1,
+      pending_turn: what.running ?? null,
+      prefix: '',
+    },
+    messages,
+    seq: what.seq ?? 0,
+    approvals: what.asking ?? [],
+  };
+}
+
+/** A window on the chat, with the test in the engine's place: each read waits until it is answered here. */
+function open() {
+  const reads: { answer: (view: AiChatView) => Promise<void>; fail: () => Promise<void> }[] = [];
+  client.rpc = () =>
+    new Promise<unknown>((resolve, reject) => {
+      reads.push({
+        answer: (view) => (resolve(view), settle()),
+        fail: () => (reject(new RpcError('unavailable', 'the engine did not answer')), settle()),
+      });
+    });
+  const seen: { state: ChatState | null } = { state: null };
+  const following = followChat(CHAT, (state) => (seen.state = state));
+  const hear = (turn_id: string, seq: number, event: AiEvent) => deliver('ai.event', { chat_id: CHAT, turn_id, seq, event });
+  return { reads, seen, following, hear };
+}
+
+/*
+ * The scenarios above say where the window ends up, and the watch it keeps on
+ * a turn that has gone quiet gets it there in two seconds at the latest. These
+ * say what it does not wait for, and what nothing but the watch can find.
+ */
+describe('a window that has missed something', () => {
+  const question: PendingApproval = { call_id: 'c1', name: 'run_commands', title: 'Run commands', detail: 'show version' };
+  let window: ReturnType<typeof open>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    client.handlers.clear();
+    useConnection.setState({ state: 'online' });
+    window = open();
+  });
+  afterEach(() => {
+    window.following.stop();
+    vi.useRealTimers();
+  });
+
+  it('reads the chat as soon as the server says that it left events out, with nothing more to come', async () => {
+    await window.reads[0]?.answer(asRead({}));
+    // A turn somebody asked for elsewhere, from its first word to its last.
+    // Nothing was running when this window last looked, so nothing else tells it.
+    deliver('events.lagged', { missed: 40 });
+    expect(window.reads).toHaveLength(2);
+    await window.reads[1]?.answer(asRead({ answers: ['Gi0/3 is down.'], seq: 40 }));
+    expect(window.seen.state?.snapshot.messages).toHaveLength(1);
+  });
+
+  it('does not wait for a read that the connection took with it, nor believe its answer afterwards', async () => {
+    useConnection.setState({ state: 'offline' });
+    useConnection.setState({ state: 'online' });
+    expect(window.reads).toHaveLength(2);
+    await window.reads[1]?.answer(asRead({ running: 't1', seq: 7, asking: [question] }));
+    expect(window.seen.state?.snapshot.live?.approvals).toEqual([question]);
+    await window.reads[0]?.answer(asRead({}));
+    expect(window.seen.state?.snapshot.live?.approvals).toEqual([question]);
+  });
+
+  it('reads the chat as soon as the numbers show a hole', async () => {
+    await window.reads[0]?.answer(asRead({ running: 't1', seq: 3 }));
+    window.hear('t1', 4, { type: 'text', delta: 'The port is ' });
+    expect(window.reads).toHaveLength(1);
+    window.hear('t1', 6, { type: 'text', delta: 'down.' });
+    expect(window.reads).toHaveLength(2);
+  });
+
+  it('reads the chat as soon as a turn ends, and shows its answer until it has', async () => {
+    await window.reads[0]?.answer(asRead({}));
+    window.hear('t1', 1, { type: 'text', delta: 'Gi0/3 is down.' });
+    expect(window.reads).toHaveLength(1);
+    window.hear('t1', 2, { type: 'done', stop: 'end' });
+    expect(window.reads).toHaveLength(2);
+    expect(window.seen.state?.snapshot.live?.blocks).toEqual([{ type: 'text', text: 'Gi0/3 is down.' }]);
+    await window.reads[1]?.answer(asRead({ answers: ['Gi0/3 is down.'], seq: 2 }));
+    expect(window.seen.state?.snapshot.live).toBeNull();
+    expect(window.seen.state?.snapshot.messages).toHaveLength(1);
+  });
+
+  it('asks about a turn that nothing is heard of, and leaves a chat alone in which nothing runs', async () => {
+    await window.reads[0]?.answer(asRead({ running: 't1', seq: 3 }));
+    // Its question went by, and nobody said that anything had.
+    vi.advanceTimersByTime(QUIET_MS + 1_000);
+    expect(window.reads).toHaveLength(2);
+    await window.reads[1]?.answer(asRead({ running: 't1', seq: 5, asking: [question] }));
+    expect(window.seen.state?.snapshot.live?.approvals).toEqual([question]);
+    vi.advanceTimersByTime(QUIET_MS + 1_000);
+    expect(window.reads).toHaveLength(3);
+    await window.reads[2]?.answer(asRead({ answers: ['Then I leave it at that.'], seq: 9 }));
+    vi.advanceTimersByTime(600_000);
+    expect(window.reads).toHaveLength(3);
+  });
+
+  it('asks again about a hole when the read that was to close it fails, though nothing runs any more', async () => {
+    await window.reads[0]?.answer(asRead({ seq: 3 }));
+    // Of a turn somebody asked for elsewhere, only the last word arrives.
+    window.hear('t1', 9, { type: 'done', stop: 'end' });
+    expect(window.reads).toHaveLength(2);
+    await window.reads[1]?.fail();
+    vi.advanceTimersByTime(QUIET_MS + 1_000);
+    expect(window.reads).toHaveLength(3);
+    await window.reads[2]?.answer(asRead({ answers: ['Gi0/3 is down.'], seq: 9 }));
+    expect(window.seen.state).toMatchObject({ error: null, snapshot: { gap: false, live: null } });
+    vi.advanceTimersByTime(600_000);
+    expect(window.reads).toHaveLength(3);
   });
 });

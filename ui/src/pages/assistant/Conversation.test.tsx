@@ -232,6 +232,19 @@ describe('the conversation', () => {
     expect(card()).toBeNull();
   });
 
+  it('keeps the chat on the screen when an answer about the one before it comes late', async () => {
+    let late: (view: AiChatView) => void = () => undefined;
+    engine.chats.set('a', () => new Promise((done) => (late = done)));
+    engine.chats.set('b', async () => chat('b', [said('b', 't9', 'in the second chat')], 0));
+    await show('a');
+    await show('b');
+    expect(transcript()).toContain('in the second chat');
+    act(() => late(chat('a', [said('a', 't1', 'in the first chat')], 0)));
+    await settle();
+    expect(transcript()).toContain('in the second chat');
+    expect(transcript()).not.toContain('in the first chat');
+  });
+
   it('shows a message in the chat it was sent to, and in no other', async () => {
     engine.chats.set('a', async () => chat('a', [], 0));
     engine.chats.set('b', async () => chat('b', [said('b', 't9', 'in the second chat')], 0));
