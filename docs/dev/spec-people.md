@@ -377,6 +377,51 @@ What this document adds is placed with it: `people.me*`, `people.phone_*` and
 `access.*` under `manage` (`whole`). `public.get` and `.say` are for anybody,
 `visit.*` for visitors alone.
 
+What is specified and not yet built, so that its builder does not have to
+guess; a row goes into `table.rs` together with its method
+(`spec-completion.md`, `spec-radio.md`; places and cameras: "For a feature
+that uses this"):
+
+```
+see           narrow  monitor.{outages, parents.list, parents.suggest, readings.list, readings.get,
+                      radio} metrics.latest collect.failures topology.{scene.get, gates,
+                      things.list} insights.{vlan, vlans} radio.{status, links}
+              thing   files.get radio.{link.get, evaluations, surveys, history}
+              dev     monitor.parents.below
+              any     boards.{list, get} tools.oid.search
+              whole   reports.availability radio.site
+read          dev     probe.snmp
+              own     probe.snmp.result
+shift         thing   alerts.unack
+              whole   reports.send notify.send
+field         own     files.{begin, piece, finish, abort}
+ask           dev     monitor.readings.try radio.links.refresh
+              thing   radio.evaluate
+              any     checks.try probe.throughput
+              whole   probe.dhcp
+arrange       dev     monitor.parents.save devices.{retire(id), unretire(id)}
+              thing   checks.accept radio.link.{save, delete}
+              whole   topology.{scene.save, things.save, things.delete} monitor.readings.{save,
+                      delete} boards.{save, delete} notify.audience
+logins        narrow  hostkeys.refused
+propose       dev     radio.guard.remove.propose
+              thing   radio.{survey.request, retune.propose, prepare.propose, drill.propose}
+apply         thing   changes.unschedule
+terminal      dev     tunnels.open
+              own     tunnels.{list, close} terminal.send_lines sftp.{read, write}
+automate      whole   throughput.{start, stop, status}
+manage        whole   app.{log, backup.list, backup.create, backup.read, backup.check,
+                      backup.delete, restore.prepare, restore.cancel}
+```
+
+`app.backup.*` but `.list`, and `app.restore.*`, are *proof*; `probe.snmp`
+needs `ask` too; `files.get` also the right of whatever the picture belongs
+to. Of their events `monitor.outages.changed`, `monitor.radio.updated` and
+`alerts.raised` go with `see` (`dev`), `boards.changed` with `see` (`any`),
+`radio.*` with `see` (`whole`), `probe.snmp.rows` and `runner.device` with
+their job. The settings `backup.*` and `files.max_total_mb` are `manage`;
+`general.pinned` is kept per person.
+
 ### What the door does
 
 `App::rpc`, with every call, in this order. At the desk a call goes straight
@@ -729,7 +774,8 @@ Events: `people.changed {}` (`manage`), `people.me_changed {}` and
   sign-in.
 * Verifiers, sealed secrets and the SHA-256 of sessions, keys, links and
   numbers live in one table, `verifiers`, that no method, event, export or log
-  line answers from.
+  line answers from; the sealed copy of everything (`spec-completion.md`)
+  takes it along.
 * At most two runs at a time, of which strangers never hold more than one: the
   other is for browsers that have signed in before and for good links. Twenty
   may wait; then `503 unavailable`. An unknown login costs the same run as a
@@ -1147,7 +1193,7 @@ struct VisitMethod {
   named fields: neither a parameter nor a field added to the method next year
   reaches a visitor until somebody adds it there.
 * A kind may only name methods whose right in the table is `see`, `field` or
-  `cameras.watch`, whose reach is not `narrow` or `whole`, and which are not
+  `cameras.watch`, whose reach is `dev`, `thing` or `own`, and which are not
   marked *proof*; anything else stops the application from being assembled. So
   no visit can change a device, read a configuration or a log, reach a
   recording or a login, or make anybody else a visitor, whatever a feature's
@@ -1414,7 +1460,8 @@ before, from `people.me` (read at the start and on `people.me_changed`), the
 * **Keys**: the server key first, with "anybody who can read `server.token` on
   the machine is an owner" and *Renew*, *Lower its role*, *Switch off*; then
   the others: name, role, where from, last used, ends. Lowering or switching
-  one off names what runs in its name, as for a person.
+  one off names what runs in its name, as for a person. *A key for a wall
+  screen* makes one (viewer, that screen's address) and shows its link, once.
 * **Visits**: open, waiting, ended; who came in and who asks to; *Withdraw*,
   *Put this phone out*, *Until later*, *New link*; and the public views with
   their counts and *Turn off*. Making a visit starts at the thing itself (a
@@ -1518,8 +1565,8 @@ What the author of a feature does, and the whole of it:
    out, before anybody searches it.
 9. Offer a visit kind or a public kind if somebody without an account should
    ever see it. Say in the specification what no tick can turn on.
-10. A picture kept in the core's file store is opened with the right its
-    feature names when it claims the file, not by knowing its id.
+10. A picture in the core's file store (`files.*`) is opened with the right
+    its feature names when it claims the file, not by knowing its id.
 11. Each control asks `useMay`; nothing is asked of the engine that the person
     may not ask.
 
@@ -1765,7 +1812,7 @@ the server's door.
   method), `a_call_a_visitors_handler_makes_sees_only_what_the_visit_covers`,
   `a_field_added_to_an_answer_does_not_reach_a_visitor`,
   `a_kind_that_names_a_method_beyond_see_field_or_watch_stops_the_start` (and
-  one that is `narrow` or `whole`)
+  one that is `any`, `narrow` or `whole`)
 * `a_visit_opened_in_a_colleagues_browser_leaves_their_session_alone`,
   `the_third_phone_waits_for_the_one_who_made_the_visit`,
   `the_maker_hears_of_every_phone`,
