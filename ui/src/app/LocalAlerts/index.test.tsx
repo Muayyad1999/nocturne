@@ -161,10 +161,10 @@ describe('what the settings read of this screen', () => {
     Object.defineProperty(navigator, 'locks', { value: { request: refused }, configurable: true });
     const mode = live(useElectionMode);
     expect(mode()).toBe('locks');
-    const election = browserElection(false);
+    const election = await act(async () => browserElection(false));
     await act(async () => election.setCanPlay(true));
     expect(mode()).toBe('every_tab');
-    election.dispose();
+    act(() => election.dispose());
     Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
   });
 });

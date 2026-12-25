@@ -197,8 +197,10 @@ describe('local alerts in the shell', () => {
       await openPage();
       keeps(soundItem()!, 'keydown');
       expect(soundItem()?.textContent).toBe('Sound waits for a click');
-      activation.use();
-      if (key) soundItem()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      act(() => {
+        activation.use();
+        if (key) soundItem()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      });
       await pass(80);
       await act(async () => clickAlone());
       await pass(0);
