@@ -622,8 +622,10 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     heldBack.clear();
     if (test?.owed) {
       test.owed = false;
-      items.push(testItem(test.channel));
-      atOnce &&= named(`test:${test.channel.id}`, local);
+      const item = testItem(test.channel);
+      // Not when it was announced so short a time ago that its burst is still to come.
+      if (!burst.has(item.key)) items.push(item);
+      atOnce &&= named(item.key, local);
     }
     if (atOnce) flush(items);
     else for (const item of items) burst.add(item);
@@ -675,7 +677,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     }
     if (mark === 'dismissed') return true;
     resolved.set(alert.id, { alert, until: apis.localNow() + RESOLVED_LINE_MS });
-    if (!mark && canPlay() && silentBecause(alert.severity, decision.channel, decision.sound) === null) {
+    // Nothing remembers for the other tabs that an end or a test was heard, as
+    // it does for an alert's slots. So each tab gathers it, and the one that
+    // has the role once its burst has come is heard: also when another tab
+    // was clicked in between.
+    if (!mark && silentBecause(alert.severity, decision.channel, decision.sound) === null) {
       burst.add({
         key: `resolved:${alert.id}`,
         alertId: alert.id,
@@ -725,7 +731,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       fromSpeaker(() => apis.notifier?.test(channel, prefs, screenSilent() !== null));
       // A test is a person's deliberate act, so a channel's quiet hours do
       // not hold it back; this screen's mute does.
-      if (canPlay() && screenSilent() === null) burst.add(testItem(channel));
+      if (screenSilent() === null) burst.add(testItem(channel));
       return true;
     });
     evaluate();

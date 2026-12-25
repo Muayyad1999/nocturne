@@ -200,7 +200,7 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
 
   return {
     isSpeaker: () => holding,
-    speakerExists: async () => holding || held(),
+    speakerExists: held,
     playsElsewhere: async () => !holding && held(),
     setCanPlay(next) {
       if (next === canPlay) return;

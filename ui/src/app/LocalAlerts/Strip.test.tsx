@@ -470,6 +470,12 @@ describe('the strip', () => {
     await announce(alert, 1_000);
     act(() => button('Acknowledge…', strip()!).click());
     type(dialog()!.querySelector('textarea')!, 'half a no');
+    // Another alert, and its end, change nothing for the one that is being answered.
+    const other = firing();
+    await announce(other, 1_000);
+    act(() => started.change({ ...other, state: 'resolved', resolved_at: Date.now() }));
+    expect(button('Acknowledge', dialog()!).disabled).toBe(false);
+    expect(dialog()?.textContent).not.toContain('Already answered');
     const answered = { ...alert, state: 'acknowledged' as const, acked_at: Date.now(), ack_note: 'replacing the PSU' };
     engine.answers['alerts.get'] = answered;
     await act(async () => {

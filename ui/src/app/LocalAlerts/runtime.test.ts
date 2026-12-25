@@ -88,6 +88,20 @@ describe('quiet hours, mute and silence here', () => {
     expect(await ended('critical', { resolved: 'none' })).toEqual(nothing);
   });
 
+  it('the end of an alert that somebody acknowledged is told like any other', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+    expect(screen.lines()).toEqual([]);
+    await pass(MINUTE);
+    screen.change({ ...alert, state: 'resolved', acked_at: Date.now(), resolved_at: Date.now() }, 'resolved');
+    expect(screen.lines()).toMatchObject([{ key: `resolved:${alert.id}`, status: 'Resolved' }]);
+    await pass(3_000);
+    expect(screen.frequencies().slice(-2)).toEqual([1318.51, 1046.5]);
+  });
+
   it('a muted screen goes on showing, and sounds again from the first slot after the mute', async () => {
     const screen = await started(screenHarness({ desktop: true, prefs: { muted_until: T0 + 90_000 } }));
     const alert = firing();

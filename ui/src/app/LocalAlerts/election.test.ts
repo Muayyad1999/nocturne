@@ -121,6 +121,60 @@ describe('one tab plays', () => {
     }
   });
 
+  it('a click before the sound runs takes the lock over once it does, and counts once', async () => {
+    const locks = fakeLocks();
+    const elect = (id: string) => createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() });
+    const [one, two] = [elect('one'), elect('two')];
+    two.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(0);
+    one.clicked();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([one.isSpeaker(), two.isSpeaker()]).toEqual([false, true]);
+    // Both say who has the role: nothing waits for a click on the one that has it.
+    expect([await one.speakerExists(), await two.speakerExists()]).toEqual([true, true]);
+    expect([await one.playsElsewhere(), await two.playsElsewhere()]).toEqual([true, false]);
+    one.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([one.isSpeaker(), two.isSpeaker()]).toEqual([true, false]);
+
+    // The other is clicked, and this one's sound goes and comes back by itself: it waits its turn.
+    two.clicked();
+    await vi.advanceTimersByTimeAsync(0);
+    one.setCanPlay(false);
+    one.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([one.isSpeaker(), two.isSpeaker()]).toEqual([false, true]);
+  });
+
+  it('what is told only once is heard from the tab clicked last, also when that was a moment after it was told', async () => {
+    const { tab } = tabsWithLocks();
+    const [one, two, untouched] = [tab('one'), tab('two'), tab('untouched')];
+    const tabs = [one, two, untouched];
+    for (const screen of tabs) screen.start();
+    for (const screen of [two, one]) {
+      screen.click();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    /** Which tabs are heard when one is clicked a second after all of them were told. */
+    const heardFrom = async (clicked: typeof one, tell: (screen: typeof one) => void) => {
+      const before = tabs.map((screen) => screen.frequencies().length);
+      for (const screen of tabs) tell(screen);
+      await vi.advanceTimersByTimeAsync(1_000);
+      clicked.click();
+      await vi.advanceTimersByTimeAsync(4_000);
+      return tabs.map((screen, index) => screen.frequencies().length - (before[index] ?? 0));
+    };
+    const over = firing({ state: 'resolved', resolved_at: Date.now() });
+    const end = (screen: typeof one) => screen.change(over, 'resolved');
+    const test = (screen: typeof one) => screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    expect(await heardFrom(two, end)).toEqual([0, 2, 0]);
+    const tested = await heardFrom(one, test);
+    expect(tested).toEqual([tested[0], 0, 0]);
+    expect(tested[0]).toBeGreaterThan(0);
+    // One nobody had clicked before, too: its own click turns its sound on.
+    expect(await heardFrom(untouched, test)).toEqual([0, 0, tested[0]]);
+  });
+
   it('a tab leaves nothing behind: not a request for each click, and not the lock when it can no longer play', async () => {
     const locks = fakeLocks();
     const elect = (id: string) => createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() });
@@ -304,7 +358,7 @@ describe('one tab plays', () => {
   it('two hidden tabs whose timers run once a minute know each other, and only one is the speaker throughout', async () => {
     const set = globalThis.setInterval;
     vi.stubGlobal('setInterval', (callback: () => void) => set(callback, 60_000));
-    const Channel = fakeBroadcast();
+    const Channel = fakeBroadcast({ later: true });
     const speakers = (): string[] => tabs.filter((tab) => tab.election.isSpeaker()).map((tab) => tab.id);
     const seen: string[][] = [];
     const tabs: { id: string; election: Election }[] = ['a', 'b', 'c'].map((id) => {
@@ -315,7 +369,13 @@ describe('one tab plays', () => {
     for (const { election } of tabs) election.setCanPlay(true);
     await vi.advanceTimersByTimeAsync(10);
     tabs[2]?.election.clicked();
+    await vi.advanceTimersByTimeAsync(0);
     expect(speakers()).toEqual(['c']);
+    // One just opened knows at once that another tab plays, and asks for no click.
+    const opened = createElection({ desktop: false, locks: undefined, BroadcastChannel: Channel, id: 'opened', now: () => Date.now() });
+    await vi.advanceTimersByTimeAsync(10);
+    expect([opened.isSpeaker(), await opened.playsElsewhere()]).toEqual([false, true]);
+    opened.dispose();
     seen.length = 0;
     for (let minute = 0; minute < 5; minute += 1) await vi.advanceTimersByTimeAsync(60_000);
     expect(speakers()).toEqual(['c']);
