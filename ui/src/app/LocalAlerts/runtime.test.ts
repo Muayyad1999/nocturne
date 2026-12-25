@@ -1191,6 +1191,12 @@ describe('what goes wrong around it', () => {
     window.dispatchEvent(Object.assign(new Event('storage'), { key: HEARD_KEY }));
     expect(other.status(alert.id)).toBe('Rang here 1 of 10 times · just now');
     expect(other.frequencies()).toEqual([]);
+    // And so does everything having been cleared, silences too.
+    other.runtime.silence(alert.id);
+    expect(other.lines()).toMatchObject([{ silenced: true }]);
+    storage.clear();
+    window.dispatchEvent(Object.assign(new Event('storage'), { key: null }));
+    expect(other.lines()).toMatchObject([{ silenced: false }]);
 
     // Two that hold themselves for the one to play, as tabs may for a moment without locks: one sound.
     const both = await started(screenHarness({ desktop: true, storage }));
