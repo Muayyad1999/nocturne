@@ -399,7 +399,9 @@ other code calls `terminal.input` with pasted text.
    is not blocked; the question says so.
 3. Asks the person when the text has more than one line, when any line is
    not read-only, or when typing is being broadcast to several sessions.
-   One read-only line goes straight through. The Terminal screen shows the
+   One read-only line goes straight through; a line that hides a key press,
+   such as the Ctrl+U that takes back what stands before it, is none
+   (`docs/profiles.md`, `policy`). The Terminal screen shows the
    sheet with every line and its class; other screens a plain confirm dialog.
    Both count the lines that are dangerous, disruptive (a radio survey) or
    change the configuration, and give the worst line's reason in the policy's
@@ -488,7 +490,8 @@ Interface (`ui/src/pages/terminal/*.test.ts`, `ui/tests/terminal.spec.ts`
 against a real `nocturne-server` and a console that records what it ran and
 the bytes it was sent): a browser paste is held until answered and sent once;
 "Cancel" sends nothing; a survey is told apart from a change and a reload by
-its class and in the policy's words, and is asked about when it is one line;
+its class and in the policy's words, and is asked about when it is one line,
+also when it hides behind a read and a Ctrl+U;
 a paste while typing is broadcast is judged by every device it reaches; the
 question fits the window however long a command is;
 CRLF arrives as one CR per line; a program that asked

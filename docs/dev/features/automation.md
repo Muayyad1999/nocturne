@@ -525,9 +525,11 @@ node — so this is interop, not a dependency.
 
 ## Tests
 
-Runner: read-only gate (whole run refused, nothing sent; a radio survey in its
-own words, with no change suggested, also when a switch comes before the
-radio and when a `commands` template renders it), per-device
+Runner: read-only gate (whole run refused, nothing sent; a command hidden
+behind a control character, by the runner and by `devices.exec`; a radio
+survey in its own words, with no change suggested, however it is written, also
+when a switch comes before the radio and when a `commands` template renders
+it), per-device
 failures isolated, compare grouping with volatile-line trimming, parse with
 and without a template, output cap, retention. Templates: strict undefined,
 each variable kind's validation, render context from collected data and the
