@@ -177,6 +177,11 @@ describe('browser notifications', () => {
     expect(fake.shown).toMatchObject([
       { title: 'Nocturne test notification', body: 'A test of the screen channel Nocturne screens. No device is in trouble.', tag: 'test:builtin.screens' },
     ]);
+    expect(fake.shown[0]?.silent).toBeNull();
+    // Muted here, the system adds no sound of its own to a test either.
+    screen.setPrefs({ muted_until: 'manual' });
+    screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    expect(fake.shown).toMatchObject([{ silent: true }]);
     // A channel that never shows one shows none for its test either.
     fake.shown.length = 0;
     notifier.test(channel({ system_notification: 'never' }), ASKED, false);

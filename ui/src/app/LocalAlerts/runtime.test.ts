@@ -372,14 +372,24 @@ describe("the strip's lines", () => {
 
   it('a screen is said to have been closed only when it was', async () => {
     const yesterday = firing({ severity: 'high', notified_at: T0 - 26 * 60 * MINUTE });
-    const screen = await started(screenHarness({ desktop: true, firing: [yesterday], prefs: { muted_until: T0 + 10_000 } }));
+    const storage = fakeStorage();
+    const screen = await started(screenHarness({ desktop: true, storage, firing: [yesterday], prefs: { muted_until: T0 + 10_000 } }));
     const muted = firing({ severity: 'high' });
     screen.announce(muted);
+    // On its way for minutes, over a line that is worse than slow: too late to ring, but heard of here.
+    const slow = firing({ severity: 'high', notified_at: T0 - 5 * MINUTE });
+    screen.announce(slow);
     await pass(20_000);
     const date = new Date(T0 - 26 * 60 * MINUTE);
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     expect(screen.status(yesterday.id)).toBe(`Announced at ${localTime(T0 - 26 * 60 * MINUTE)} on ${day} while this screen was closed`);
     expect(screen.status(muted.id)).toBe(`Announced at ${localTime(T0)}, made no sound here`);
+    expect(screen.status(slow.id)).toBe(`Announced at ${localTime(T0 - 5 * MINUTE)}, made no sound here`);
+    // Loaded again, the page still knows that it was open, and muted, when the one was announced.
+    screen.runtime.dispose();
+    const again = await started(screenHarness({ desktop: true, storage, firing: [yesterday, muted] }));
+    expect(again.status(yesterday.id)).toContain('while this screen was closed');
+    expect(again.status(muted.id)).toBe(`Announced at ${localTime(T0)}, made no sound here`);
   });
 
   it('how long ago it rang is said in the largest unit that fits', () => {
