@@ -248,37 +248,38 @@ fn compile(source: &RfSource, own: Identity) -> Result<Source, String> {
     })
 }
 
-/// Give an address and a name to every source that has neither and whose radio
-/// hears the address of its place from another one: a source keeps what it was
-/// called when one before it goes ([`World::forget_listener`]), and nobody who
-/// adds a neighbour after that should have to know. The address is one no
-/// source of the list has, and written down, so that it stays.
-fn name_the_crowded(sources: &mut [RfSource]) {
-    let address = |source: &RfSource| Mac::parse(source.address.as_deref()?);
-    let given: BTreeSet<Mac> = sources.iter().filter_map(address).collect();
-    let heard: BTreeSet<(String, Mac)> = sources
+/// Write out the address and the name of every source that does not give them.
+/// They follow its place in the list, and a place whose address another source
+/// has gives one that none has. Written out, they stay with the source when the
+/// list around it changes: when it transmits follows from its address, and
+/// taking one neighbour away must not change what the others do.
+fn name_sources(sources: &mut [RfSource]) {
+    let given: BTreeSet<Mac> = sources
         .iter()
-        .filter_map(|source| Some((source.node.clone(), address(source)?)))
+        .filter_map(|source| Mac::parse(source.address.as_deref()?))
         .collect();
     let mut spare = (sources.len() + 1..)
         .map(Identity::listed)
         .filter(|own| !given.contains(&own.address));
     for (index, source) in sources.iter_mut().enumerate() {
-        let taken = (source.node.clone(), Identity::listed(index + 1).address);
-        if source.address.is_none()
-            && heard.contains(&taken)
-            && let Some(own) = spare.next()
-        {
+        let mut own = Identity::listed(index + 1);
+        if source.address.is_none() {
+            if given.contains(&own.address)
+                && let Some(free) = spare.next()
+            {
+                own = free;
+            }
             source.address = Some(own.address.colon());
-            source.name.get_or_insert(own.name);
         }
+        source.name.get_or_insert(own.name);
     }
 }
 
 /// The sources of a lab: as they were given, and as each radio hears them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Air {
-    /// `LabSpec.rf`, with the node by id: its name may change.
+    /// `LabSpec.rf`, each source with its address and its name
+    /// ([`name_sources`]), and with the node by id: its name may change.
     listed: Vec<(NodeId, RfSource)>,
     /// The listed sources and those of the faults that stand, by node.
     heard: BTreeMap<NodeId, Vec<Source>>,
@@ -299,8 +300,8 @@ impl World {
         }
     }
 
-    /// The sources of the lab's air as they were given, each with its node's
-    /// present name.
+    /// The sources of the lab's air, each with its own name and address and
+    /// with its node's present name.
     pub(crate) fn rf_sources(&self) -> Vec<RfSource> {
         self.air
             .listed
@@ -322,7 +323,7 @@ impl World {
                 sources.len()
             )));
         }
-        name_the_crowded(&mut sources);
+        name_sources(&mut sources);
         let mut listed: Vec<(NodeId, RfSource)> = Vec::new();
         let mut places: BTreeMap<(NodeId, Mac), usize> = BTreeMap::new();
         for (index, source) in sources.into_iter().enumerate() {
@@ -349,30 +350,13 @@ impl World {
         Ok(())
     }
 
-    /// A node is gone, and what was heard at it. A source further down the
-    /// list keeps the address and the name its place gave it: when it
-    /// transmits follows from its address, and removing a mast must not change
-    /// what the others hear.
+    /// A node is gone, and what was heard at it.
     pub(crate) fn forget_listener(&mut self, gone: NodeId) {
         if !self.air.heard.contains_key(&gone) {
             return;
         }
         let mut air = Air::clone(&self.air);
-        let mut removed = false;
-        let mut place = 0;
-        air.listed.retain_mut(|(node, source)| {
-            place += 1;
-            if *node == gone {
-                removed = true;
-                return false;
-            }
-            if removed {
-                let own = Identity::listed(place);
-                source.address.get_or_insert_with(|| own.address.colon());
-                source.name.get_or_insert(own.name);
-            }
-            true
-        });
+        air.listed.retain(|(node, _)| *node != gone);
         self.air = Arc::new(air);
         self.refresh_air();
     }

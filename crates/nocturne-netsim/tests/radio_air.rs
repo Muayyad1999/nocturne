@@ -1243,11 +1243,11 @@ fn a_neighbour_that_is_loud_in_office_hours_leaves_the_night_alone() {
 #[test]
 fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
     let (mut lab, _, station, _) = linked_pair();
-    let known = RfSource {
-        address: Some("02:00:5e:20:00:2a".into()),
-        ..source("TOWER-B", 5745, 20, -80.0, 1.0)
-    };
-    lab.set_rf_sources(vec![known.clone()]).unwrap();
+    lab.set_rf_sources(vec![source("TOWER-B", 5745, 20, -80.0, 1.0)])
+        .unwrap();
+    // As the lab tells it, a source can be told apart from every other.
+    let listed = lab.rf_sources();
+    let known = &listed[0];
     let noise = |lab: &mut Lab| peer(lab, station).unwrap().noise;
     assert_eq!(noise(&mut lab), -80);
     // A louder one beside it.
@@ -1266,7 +1266,7 @@ fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
     // Still a source to be decoded, and only once.
     let scan = "radio Dot11Radio0 scan rounds 1";
     let printed = exec(&mut lab, station, scan);
-    assert_eq!(printed.matches("02:00:5e:20:00:2a").count(), 1, "{printed}");
+    assert_eq!(printed.matches("02:00:5e:20:00:01").count(), 1, "{printed}");
     // With nothing to decode either, it is gone altogether.
     let gone = interferer(
         &mut lab,
@@ -1277,13 +1277,13 @@ fn an_interferer_comes_and_goes_and_one_with_a_known_address_takes_its_place() {
         },
     );
     let printed = exec(&mut lab, station, scan);
-    assert!(!printed.contains("02:00:5e:20:00:2a"), "{printed}");
+    assert!(!printed.contains("02:00:5e:20:00:01"), "{printed}");
     lab.clear_fault(gone);
     lab.advance(10 * SECOND);
     lab.clear_fault(silent);
     assert_eq!(noise(&mut lab), -80);
     // The lab's own list never knew of any of it.
-    assert_eq!(lab.rf_sources(), [known]);
+    assert_eq!(lab.rf_sources(), listed);
 }
 
 // ------------------------------------------------- the lab file and its edits
@@ -1304,14 +1304,16 @@ fn a_labs_air_is_saved_with_it_and_a_lab_without_one_as_before() {
     assert_eq!(sources[1], source("TOWER-B", 5745, 20, -70.0, 1.0));
     lab.set_rf_sources(sources.clone()).unwrap();
     let spec = lab.to_spec();
-    assert_eq!(spec.rf, sources);
+    assert_eq!(spec.rf[0], sources[0]);
     let json = serde_json::to_value(&spec).unwrap();
     assert_eq!(json["rf"][0], written);
+    // The file says what a scan prints, also where it was left to the lab.
     assert_eq!(
         json["rf"][1],
         serde_json::json!({
             "node": "TOWER-B", "centre_mhz": 5745, "width_mhz": 20, "level_dbm": -70.0,
-            "decodable": true, "busy": {"constant": 1.0}
+            "decodable": true, "busy": {"constant": 1.0},
+            "address": "02:00:5e:20:00:02", "name": "nb-2"
         })
     );
     let read: LabSpec = serde_json::from_value(json).unwrap();
@@ -1338,6 +1340,7 @@ fn a_source_that_cannot_be_is_refused_and_nothing_changes() {
     lab.add_node("switch", Some("SW1"), 0.0, 0.0).unwrap();
     let good = source("TOWER-B", 5745, 20, -70.0, 1.0);
     lab.set_rf_sources(vec![good.clone()]).unwrap();
+    let taken = lab.rf_sources();
     let with = |change: fn(&mut RfSource)| {
         let mut bad = good.clone();
         change(&mut bad);
@@ -1403,7 +1406,7 @@ fn a_source_that_cannot_be_is_refused_and_nothing_changes() {
     let too_many = vec![good.clone(); 4097];
     let error = lab.set_rf_sources(too_many).unwrap_err().to_string();
     assert!(error.contains("4096"), "{error}");
-    assert_eq!(lab.rf_sources(), std::slice::from_ref(&good));
+    assert_eq!(lab.rf_sources(), taken);
     assert_eq!(peer(&mut lab, station).unwrap().noise, -70);
     assert_eq!(lab.faults(), []);
     lab.set_rf_sources(vec![twin("TOWER-A"), twin("TOWER-B")])
@@ -1488,21 +1491,37 @@ fn a_source_follows_its_radio_to_a_new_name_and_leaves_with_it() {
 }
 
 #[test]
-fn a_neighbour_added_after_a_mast_went_has_an_address_of_its_own() {
+fn a_source_keeps_its_address_whatever_becomes_of_the_list() {
     let (mut lab, root, station, _) = linked_pair();
     let neighbour = |node: &str| source(node, 5745, 20, -70.0, 0.5);
     let sources = [["TOWER-A"; 3], ["TOWER-B"; 3]].concat();
     lab.set_rf_sources(sources.into_iter().map(neighbour).collect())
         .unwrap();
-    lab.remove_node(root).unwrap();
-    // The three that are left are called what they were, the fourth to the
-    // sixth. The next two to come are the fourth and the fifth of the list.
+    let numbers = |lab: &Lab| -> Vec<String> {
+        let sources = lab.rf_sources();
+        let called = sources.iter().map(|s| (s.address.clone(), s.name.clone()));
+        called
+            .map(|(address, name)| {
+                let number = name.unwrap().replace("nb-", "");
+                assert_eq!(address, Some(format!("02:00:5e:20:00:0{number}")));
+                number
+            })
+            .collect()
+    };
+    assert_eq!(numbers(&lab), ["1", "2", "3", "4", "5", "6"]);
+    // The first is taken out and another put in, at the place of one that
+    // still has that place's address, though at the other mast.
     let mut sources = lab.rf_sources();
-    sources.push(neighbour("TOWER-B"));
-    sources.push(RfSource {
-        name: Some("shop".into()),
-        ..neighbour("TOWER-B")
-    });
+    sources.remove(0);
+    sources.push(neighbour("TOWER-A"));
+    lab.set_rf_sources(sources).unwrap();
+    assert_eq!(numbers(&lab), ["2", "3", "4", "5", "6", "7"]);
+    // A mast goes with all it heard, and two more come where it was not.
+    lab.remove_node(root).unwrap();
+    assert_eq!(numbers(&lab), ["4", "5", "6"]);
+    let mut sources = lab.rf_sources();
+    sources.extend([neighbour("TOWER-B"), neighbour("TOWER-B")]);
+    sources[4].name = Some("shop".into());
     lab.set_rf_sources(sources).unwrap();
     let printed = exec(&mut lab, station, "radio Dot11Radio0 scan rounds 1");
     let found: Vec<(&str, &str)> = printed
@@ -1521,10 +1540,6 @@ fn a_neighbour_added_after_a_mast_went_has_an_address_of_its_own() {
         ],
         "{printed}"
     );
-    // And the lab's file says so, so that nothing changes with the next one.
-    let told = lab.rf_sources();
-    lab.set_rf_sources(told.clone()).unwrap();
-    assert_eq!(lab.rf_sources(), told);
 }
 
 #[test]

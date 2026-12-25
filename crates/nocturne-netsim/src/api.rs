@@ -245,9 +245,11 @@ pub struct RfSource {
     /// width.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control_mhz: Option<u32>,
-    /// What a scan prints of it. Left out, they follow its place in the list:
-    /// the seventh is `02:00:5e:20:00:07`, `NEIGHBOR`, `nb-7` (or a number
-    /// nobody has, where another source of the node goes by that address).
+    /// What a scan prints of it. Left out, the network is `NEIGHBOR`, and the
+    /// address and the name follow its place in the list: `02:00:5e:20:00:07`
+    /// and `nb-7` for the seventh, or a number no source has where another one
+    /// has that address. The lab writes these two out when it takes the list,
+    /// so that they stay with the source.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -154,7 +154,8 @@ impl Lab {
     pub fn node_by_name(&self, name: &str) -> Option<NodeId>;
     pub fn node_by_ip(&self, ip: std::net::Ipv4Addr) -> Option<NodeId>;
     pub fn set_notes(&mut self, notes: Vec<NoteSpec>);
-    /// What transmits in the lab's air besides its own radios, as given.
+    /// What transmits in the lab's air besides its own radios, as given and
+    /// with every address and name written out.
     pub fn rf_sources(&self) -> Vec<RfSource>;
     /// Replace it from this instant on: all of it, or nothing when one cannot be.
     pub fn set_rf_sources(&mut self, sources: Vec<RfSource>) -> Result<(), LabError>;
@@ -980,14 +981,16 @@ other than what predicted it.
   node and the `address` of a source that is there takes its place: with
   `busy` 0 that source falls silent (a scan still finds it, idle), and with
   `decodable` false as well it is gone.
+* A source that gives no `address` or no `name` gets them from its place in
+  the list, or from a number that no source has where another one has the
+  address of that place, and both are written into the list when it is taken.
+  So the saved lab says what a scan prints, and a source keeps its address,
+  and with it its seconds, whatever is added to the list or taken from it.
 * A source is refused, with the reason, when its node has no radio, when one
   of its figures is out of the ranges above, or when it gives an `address`
   that another source at the same node has; `Lab::from_spec` and
   `Lab::set_rf_sources` then take none of them. A source goes with its node
-  when that is renamed or removed. The sources further down the list keep the
-  address and the name their place gave them, from then on written out in
-  `rf`; a source that gives no address, in a place whose address its node
-  hears already, gets one that no source of the list has.
+  when that is renamed or removed.
 
 The tables (`QUIET_CDBM`, `SNR_REQ_DB`, `BITS_SIXTHS`, `DATA_SUBCARRIERS`,
 `STREAMS`, `SYMBOL_US`, `SHARE_CDB`, `LEAK_CDB`, with `modulation` and
