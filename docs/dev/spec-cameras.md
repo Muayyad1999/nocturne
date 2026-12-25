@@ -1673,9 +1673,23 @@ allowed to whoever has the right, logged, never planned.
 | move, zoom, focus, go to a preset | | save, rename or remove a preset; restart (one press: the dialog is the plan) |
 | read any setting; wait for events | | defaults, factory state, firmware, formatting a card |
 
-The class stands beside each request in the profile and three purposes of
-`connect::api` enforce it. A test sends every request of every shipped file
-through the two wrong doors and expects a refusal with the request's name.
+The class stands beside each request in the profile, and beside each operation
+of the open standard in the engine; three purposes of `connect::api` enforce it.
+A test sends every request of every shipped file and every operation of the
+standard through the two wrong doors and expects a refusal with its name.
+
+**One camera, one dialog.** A change of one camera that is low or medium and
+hits nothing protected is one dialog, and the dialog is the plan: what changes,
+who feels it, the way back, [Do it] [Tonight]. It has the same hash, steps,
+proof and record as every other; the press is the approval, by somebody who may
+approve. What is protected, critical or for many goes the long way.
+
+**Trying a value.** Dragging a slider sends nothing. *Try* sends this one value
+as such a small plan and puts the picture before and after side by side; *Back*
+writes the old value as the next one; who leaves is asked *Keep or back?* Where
+that is too slow for finding a value by eye, one approved plan names the picture
+settings, their limits and ten minutes; inside it values go out as they are
+tried, and the old ones return by themselves unless somebody presses *Keep*.
 
 ### A typed change (contract, in `nocturne-changes`)
 
@@ -1683,17 +1697,21 @@ A caller names **what**, never **how**: no request, no maker's word, no path.
 
 ```rust
 Intent::Settings { set: Vec<Set>, expect: Expect }
-Intent::Operate  { operation, args, expect: Expect }          // an operation of the closed list
-Set    { property, channel?, picture_set?, value }  |  { property: "login", credential_id }     // never a password, only its entry in the vault
-Expect { serial?, mac? }                                      // who must answer at that address when we send
+Intent::Operate  { operation, args, expect: Expect }          // an operation of the closed list that has no intent of its own
+Intent::Login    { credential_id, … }  Intent::Restart { … }  // those of spec-completion.md; on a device with `api` they are carried out by the profile's `ways`
+Set    { property, channel?, picture_set?, value }            // never a password: that is `Login`, and names only its entry in the vault
+Expect { serial?, mac? }                                      // who must answer at that address when we send; `serial` is required for address, password, firmware and
+                                                              // both resets, and a plan without it is refused
 Plan  += properties: [{ property, channel?, from: Said, to, effect?, near_ok: bool }], steps: [{ n, on: device_id, text, way, proof, way_back }],
          who_feels: [{ device_id, text }], by_hand: [{ n, text, open?: url, green_when }], no_way_back?: string, needs_consent?: [{ profile, operation }]
 ```
 
-`Settings` and `Operate` are shared with the other typed changes: what is common
-to them and to the radio's (properties, steps, consent by operation, one typed
-line for a batch, stages) is built once, by whoever comes first. A new password
-is `Login {credential_id}` of `spec-completion.md`.
+**One type for an operation.** What a profile's `operations:` hold, `commands`
+for a command line or `ways` for an interface, is one Rust type, owned by
+`nocturne-changes` and written by the delivery of `spec-completion.md` that
+comes first. What is common to typed changes (properties, steps, consent by
+operation, one typed line for a batch, stages) belongs to S14 and carries these
+names; the radio links keep their own types until they want to change over.
 
 * **What a person reads** is a short table, property, now, then, never requests:
   "Light picture · H.265, 704×480, 25/s → **H.264**, 704×480, 12/s · the picture
@@ -1704,12 +1722,25 @@ is `Login {credential_id}` of `spec-completion.md`.
   source: 192.0.2.5 on all 200".
 * **Planning reads the device**, takes its limits from it, refuses with the
   property's name and what is possible, and leaves out what is already so.
-* **The hash** binds device, serial number, MAC, profile with its version, the
-  properties with the values read, the rendered requests, the vault entries
-  with their versions, and a firmware file's SHA-256. It covers only the
-  settings concerned: an hour more of running time voids nothing, a changed
-  time source does. Just before sending all of it is read again; a difference
-  stops this camera: "changed since the plan".
+* **The hash** binds device, serial number, MAC, profile with its version, HTTPS
+  or HTTP, the properties with the values read, the rendered requests, the vault
+  entries with their versions, and a firmware file's SHA-256. It covers only the
+  settings concerned: a new event voids nothing, a changed time source does.
+  Just before sending all of it is read again; a difference stops this camera:
+  "changed since the plan".
+* **An object that is written whole** (one make takes its settings only so) is
+  read right before the write and lives in the memory of that one step: the
+  field that changes is changed, everything else goes back as it came, its
+  secrets with it, and it is dropped. Plan, hash, copy and log see the cleaned
+  one.
+* **Every device a step touches is taken**, not only those the change is for:
+  recorders and switches in `steps[].on` belong to the change from its start to
+  its end, and a second change that needs one of them is refused with the name
+  of the first.
+* **A write is sent once.** An answer that is empty, broken or missing is
+  *unknown*, and reading decides. *Written, works after a restart* is a word of
+  its own, for ports and what else needs one: then the restart is a step of the
+  same plan, said beforehand, and the proof comes after it.
 * **The copy** is the settings copy, cleaned of secrets and sorted, as kind
   `settings`. The maker's own export file is full of passwords and cannot be
   read here: fetched and kept in the vault's class only where a profile knows
@@ -1721,35 +1752,36 @@ is `Login {credential_id}` of `spec-completion.md`.
   after; never one known by name only, never one on the secret list.
 
 **Each setting** ● through the maker's own interface, with the open standard
-behind it where that has one · ○ by the open standard only · – no published
-way: a step by hand, or "not on this device". D Dahua, U Uniview, H Hikvision,
-O any other. Every row is read back before it counts as done; from top to
+behind it where that has one · ○ by the open standard only (on Dahua and
+Hikvision that needs a login of the standard's own list) · – no published way: a
+step by hand, or "not on this device". D Dahua, U Uniview, H Hikvision, O any
+other. Every row is read back before it counts as done; from top to
 bottom it is also the order inside one plan.
 
 | Setting | D U H O | Level | Meanwhile | Also looked at | Way back |
 |---|---|---|---|---|---|
 | name of the device · of the channel | ● ○ ● ○ · ● ● ○ ○ | low | – | a fresh still for the eye | old text |
-| texts on the picture: name, clock · own lines | ● ● ○ ○ · ● ● – – | low | – | the same | old text and place |
+| texts on the picture: name, clock · own lines | ● ● ○ ○ · ● ● ○ ○ | low | – | the same | old text and place |
 | time source, zone, summer rule | ● ● ● ○ | low; a step over a minute medium | a clock that jumps leaves a hole or a double stretch in the film | the clock after a minute and after an hour | old values |
 | the clock itself | ● ● ● ○ | as above | as above | within 3 s | none needed |
 | brightness, contrast, sharpness, backlight | ● ● ○ ○ | low | – | before and after, side by side | old values |
-| day and night · lamps · white balance, sets, mains frequency | ● ● ● ○ · ● ● – – · ● – – – | low | – | the picture after dark becomes an open point | old values |
+| day and night · its hours, by the clock · lamps · white balance, sets, mains frequency | ● ● ● ○ · ● – – – · ● ● – – · ● – – – | low | – | the picture after dark becomes an open point | old values |
 | turned, mirrored | ● ● ○ ○ | medium | may restart | a fresh still; masks and drawn areas are listed to be looked at again | old value |
 | privacy masks | ● ○ ○ ○ | medium; one removed or smaller is high | – | drawn over a fresh still, a person ticks | old rectangles |
-| motion, covered · people and vehicles | ● ● ● – · ● – – – | medium | – | an event within a day | old area and numbers |
+| motion, covered · its hours · people and vehicles | ● ● ● – · ● ● – – · ● – – – | medium | – | an event within a day | old area and numbers |
 | presets | ● ○ ○ ○ | low; one overwritten is named | the dome moves | the list | the old position where the camera tells it; else none |
 | full and light stream · third · smart coding | ● ● ● ○ · ● ● ● – · ● ● – – | medium | the picture stops for seconds, some restart | the stream itself has this codec, size and rate; the recorder has the channel; this computer can show it | old values, by itself if no picture comes |
-| what is recorded and when | ● –, on its recorder ● – – | medium; recording less is high and *evidence* | – | the newest film an hour later | old plan |
+| what is recorded · in which hours (Uniview: on its recorder) | ● – – – · ● ● – – | medium; recording less is high and *evidence* | – | the newest film an hour later | old plan |
 | how long it is kept | on a Dahua recorder ●, else – | high, *evidence* when shorter | – | days in reach the next day | old number; what was erased is gone |
-| cloud, phone app, UPnP, SSH, safe sign-in, ONVIF sign-in | ● – – – | medium; stricter or off is high | – | answers from here, yes or no | old value, over a way still open |
+| cloud, phone app, UPnP, SSH, safe sign-in, ONVIF sign-in · found by the standard's search | ● – – – · ○ ○ ○ ○ | medium; stricter or off is high | – | answers from here, yes or no | old value, over a way still open |
 | lock after wrong tries · weekly restart | ● – ● – · ● – – – | medium | – | – | old numbers |
-| accounts | ● ● – ○ | high | – | the new one signs in once | remove it; one removed comes back only with a new password |
-| ports · allowed addresses | ● ○ ● ○ · ● ○ ○ ○ | high, *own path* | cut off | this computer and the recorder still get in | old values over the new way |
+| accounts | ● ● ○ ○ | high | – | the new one signs in once | remove it; one removed comes back only with a new password |
+| ports · allowed addresses | ● ○ ● ○ · ● ○ ○ ○ | high, *own path* | cut off; ports work after a restart | this computer and every recorder still get in, under the address the camera itself names for our session (`sessions`); one that is not known: refused | old values over the new way |
 | **password** · the ONVIF list's own | ● ● – ○ · ● ○ ○ ○ | high, *recorded by* | – | "A password" | the same |
 | **address** | ● ● ● ○ | high, *own path*, *recorded by* | cut off | "An address" | the same |
-| recorder: add or remove a camera · its password there | ● – – – · – | high, *recorded by* | – | the recorder says *here*, its newest film is fresh, all other channels are as before | the old entry; needs the camera's password in the vault |
+| recorder: add or remove a camera · its password there | ● – – – · – | high, *recorded by*; removing also *evidence* | – | the recorder says *here*, its newest film is fresh, all other channels are as before | the old entry; needs the camera's password in the vault |
 | restart | ● ● ● ○ | low for one, medium for many | dark for its start-up time | same serial number, picture, clock | not needed |
-| firmware | ● ● ● ○ | critical | dark for ten minutes | "The other hard ones" | none, said before |
+| firmware | ● ● ● ○ | critical | dark for ten minutes; nothing cuts its power for `takes_min` and its start-up | the new version, read after the restart | none, said before |
 | defaults · factory state | ● ○ ● ○ | high · critical | dark | the settings read before are put back · it is found again as new | the copy · none |
 | format a card | ● – – – | critical, *evidence* | – | empty, and recording | none |
 
@@ -1758,24 +1790,45 @@ level. `recorded_by`: a recorder uses the address or login being changed ("NVR-1
 channel 14 will lose it", with what is done about it) · `own_path`: we may not
 get in afterwards · `evidence`: recordings go, or go sooner; how much, from when
 to when · `hands_off`: the camera's own mark, who wrote it and why ·
-`last_admin`: nobody could administer it afterwards, which is refused.
+`last_admin`: nobody could administer it afterwards, which is refused. The
+engine asks this feature by name while it plans, `cameras.guards {device_ids,
+properties} → [{device_id, hit, text}]`; no answer is a hit too: "it could not
+be checked whether a recorder uses this".
 
 ### An address
 
 The dangerous one: a mistake is a ladder. The same procedure for one and for two
 hundred.
 
-1. **Before**: serial number, MAC, port, present network values. The new address
-   fits its network and gateway, is not twice in the batch, not in the
-   inventory, not reserved (`ipam.search`), not in a router's ARP, answers no
-   echo and no maker's search: "not in use as far as can be seen", with what was
-   asked. It fits the network of the port the camera is on, else: "it will
-   answer only when port 7 is moved to VLAN 20", offered as the next change. Can
-   this computer reach it afterwards? Who has the old one written down?
-2. **Order**: everything else first, the address last and alone. The exception:
+1. **Before**: serial number, MAC, port, present network values.
+   * *Refused*: the network's own, the broadcast's, the gateway's and this
+     computer's address; one twice in the batch, in the inventory, reserved
+     (`ipam.search`), in a router's ARP, answering an echo or a maker's search;
+     one inside a range that is given out by lease, unless it is reserved there.
+   * *Listed as taken*: an address last held by something that is dark now.
+   * What is left is "not in use as far as can be seen", with what was asked. A
+     run of free ones comes from `ipam.next_address {prefix_id, count}`.
+   * It fits the network of the port the camera is on, else: "it will answer
+     only when port 7 is moved to VLAN 20", offered as the next change.
+   * **Can this computer reach it afterwards?** If not, the plan is refused; or,
+     with typed words, proven by others: the switch (its MAC on its port) and
+     the recorder that has it again.
+2. **Order**: everything else first, the address last and alone. The first
+   camera of each target network always goes alone and has to answer there
+   before the next is sent, however well its model is known. The exception:
    cameras that share one address get their own first, one at a time.
-3. **Send** once, in one request. Silence means *unknown*, never *failed*.
-4. **Look** for three minutes: at the new address, by the makers' search and the
+3. **At a shared address** nobody can say whom the next packet reaches. So the
+   serial number is read and the address written **over one and the same
+   connection**. Where a make hangs up after each answer it is written only
+   while the switch shows exactly one MAC for that address (the other ports get
+   their power back afterwards), or while one camera is plugged in at a time;
+   the page says which of the two and counts along.
+4. **Send** once. By the open standard gateway and address are two writes; their
+   order is the engine's ("A make is a file"), and the gateway is read back
+   before the address goes. Where neither order can work from here the plan is
+   refused: "only from a computer in that network". Silence means *unknown*,
+   never *failed*.
+5. **Look** for three minutes: at the new address, by the makers' search and the
    standard's, at the old one, at the factory one, by its MAC on the port.
 
 | Found | Means | Then |
@@ -1795,25 +1848,38 @@ unmanaged switch everything on it moves, and the plan names it all.
 
 1. **Who else signs in with it?** Recorders that hold this camera, programs in
    its list of connected users, other cameras with the same vault entry. Each is
-   a line in the plan. The safer way stands above it: *an account of its own for
-   Nocturne and for each recorder*, once for all cameras; then a new
-   administrator's password locks nobody out.
-2. The new one exists in the vault **before** anything is sent, typed twice or
-   made inside the maker's rule (length, kinds, forbidden signs), one for all or
-   one each.
-3. The old one is proven with one read; refused is stop. HTTPS where the camera
-   has it; where not, the plan says "readable on the wire".
-4. Sent once. The new one is tried once for each way that keeps its own list
-   (web, RTSP, ONVIF). A refusal there is a line, "ONVIF still has the old one",
-   and no reason to try again.
-5. Refused on the first way: the old one is tried once. It works: *back as
+   a line in the plan, and the first line of every such plan is ticked
+   beforehand: ***Give each recorder and Nocturne an account of its own
+   first***. That is done once; from then on a new administrator's password
+   locks nobody out.
+2. **While a recorder signs in with the very login being changed and no request
+   for its side is published, the plan is not made.** First the accounts, then
+   the password. Typed words override that for one camera at a time and never in
+   a batch; the next camera then waits until the recorder has the one before
+   again, and nothing runs at night while steps by hand are open. For a Dahua
+   recorder there is a third way, offered with its doubt: take the channel out
+   and add it again with the new login, one channel first, its name, its
+   recording plan and its film compared afterwards, because nobody publishes
+   whether its recordings stay (*evidence*).
+3. The new one exists in the vault **before** anything is sent, typed twice or
+   made inside the maker's rule (length, kinds, forbidden signs), of signs that
+   need no escaping. One for all or one each; where it travels readable, one
+   each is what a batch proposes, because whoever hears one hears no other.
+4. The old one is proven with one read; refused is stop. HTTPS where the camera
+   has it; where not, the plan says "readable on the wire", also where the maker
+   encrypts it with a key that came over the same open line.
+5. Sent once. The new one is tried once on the maker's own way, and once for the
+   open standard where a login for that had been chosen; else "ONVIF not asked:
+   it has accounts of its own here". A refusal there is a line, "ONVIF still has
+   the old one", and no reason to try again.
+6. Refused on the first way: the old one is tried once. It works: *back as
    before*. Neither works: stop, **both are kept**, "Login unknown since 14:02:
    one of two", and nothing automatic signs in there until a person decides.
-6. The recorders get it in the same change where a request is published; else as
+7. The recorders get it in the same change where a request is published; else as
    a numbered step by hand that turns green when the recorder has the camera
    again, with how many seconds there are before its old tries lock the account.
-7. Only then does the inventory point to the new entry. The old one stays 30
-   days.
+8. Only then does the inventory point to the new entry. The old one stays 30
+   days. Until the change has ended neither can be removed from the vault.
 
 **Forgotten**: the page names the maker's own ways in steps (`forgot`), shows
 the serial number and the date the camera believes it is, and which recorder
@@ -1821,15 +1887,26 @@ still gets in. No way around a password is ever tried.
 
 ### The first password
 
-| Way | Offered |
-|---|---|
-| `page`, or its recorder, or the maker's tool | where the maker publishes no request for it. The plan's first step is a person's; Nocturne opens the page, watches the maker's search turn from *no password yet* to *set up*, signs in once with the entry chosen for it and does the rest by itself: "sixty cameras: once the maker's tool, once ours" |
-| `printed` | where the manual prints a factory login. A person marks the boxes as new and types it; one try on each of these and nowhere else; the first thing sent is the new password. The program does not hold it |
-| `request` | where the maker publishes the exchange (Hikvision). One more step of the plan |
+Dahua and Uniview publish no request for it; Hikvision describes one, and nobody
+here has seen it work. So for every make the plan's first step is a person's,
+and Nocturne does everything around it: it opens the page, watches the maker's
+search turn from *no password yet* to *set up*, signs in once with the entry
+chosen for it, and goes on by itself.
 
-The exchange of a make that does not publish it is not written from guesses. It
-can be added to the profile when it has been recorded on a camera of one's own
-and proven byte by byte.
+| Way, in the order offered | When | By hand |
+|---|---|---|
+| its recorder | the camera hangs on a port of a recorder that gives new cameras its own password by itself (Dahua calls it Plug and Play) | once for all of them |
+| `page`, the camera's own | always | three presses a camera, "+3 each" in every count: 180 for sixty |
+| the maker's tool | many at once and no such recorder | once for all, in another program; the page says so without shame |
+| `printed` | the manual prints a factory login. A person marks the boxes as new and types it; one try on each of these and nowhere else; the first thing sent is the new password. The program does not hold it | once |
+| `request` | locked (S30) | none |
+
+**`request` stays locked** until somebody has recorded the first set-up of one
+camera of his own, with a password he throws away, and what we send was proven
+byte by byte against that recording; where the maker describes the exchange, one
+camera on which it worked is enough. Then it is one more step of the plan, for
+that make and firmware. Nothing of it is written from guesses, and no way that
+was found by taking a maker's program apart is ever used.
 
 ### Many at once
 
@@ -1838,9 +1915,13 @@ and proven byte by byte.
   does everything but send: reach, sign in, read, limits, recorders, addresses.
 * **Every model earns its batch.** The first of each model and firmware goes
   alone; when it took the setting and shows a picture its group goes on, three,
-  ten, then eight at a time. *Worked here* skips that round next time. Never two
-  at once on one recorder, never two neighbours, at most a third of a building
-  or box: no place is blind on both sides.
+  ten, then eight at a time. *Worked here* skips that round next time, but never
+  for an address in a network not yet used, a login or a firmware file. Never
+  two at once on one recorder, never two neighbours, at most a third of a
+  building or box: no place is blind on both sides.
+* **One login over many** is tried on two cameras alone first. If both refuse it
+  the batch stops there and asks, because the next thirty would lock thirty
+  accounts.
 * **Consent is narrow**: a list "Uniview cameras: time, names, streams", given
   by whom and when. Opening cameras opens no switch.
 * **One typed line for one operation**: `change 200 addresses`. A mixed change
@@ -1850,7 +1931,11 @@ and proven byte by byte.
   stops answering; at the end of its window. A value a model refuses is not sent
   to the others of that model.
 * **Approve by day, run at night**: `changes.apply {id, at, until}`; each camera
-  is compared with its plan again just before.
+  is compared with its plan again just before. Not where the vault waits for a
+  person after a restart: a computer that restarts at two in the morning would
+  leave cameras half way. There it says so and offers the hours in which
+  somebody is here; the same holds for every step that goes on until it is told
+  to stop.
 
 **No row can half fail.** Before a byte leaves, the step stands in the journal,
 `change_steps {change_id, device_id, n, on_device, state:
@@ -1858,7 +1943,8 @@ planned|sending|answered|unknown|proven|refused|undoing|undone|undo_failed|alrea
 tries, at, saw}`, committed. What happened is decided by reading the camera,
 never by its answer. A write is repeated only after a read proved it had no
 effect. So a row ends as exactly one of: *done* · *done, near value* ("asked
-4096, it took 3072": rates and picture values only) · *already so* · *back as
+4096, it took 3072": rates and picture values only) · *written, works after a
+restart* (only where the person left the restart out) · *already so* · *back as
 before* · *needs a hand* · *lost* · *not started*; the counts always add up,
 also after a power cut: at the next start the change is *interrupted*, every
 camera that was in flight is looked at first, and a person chooses *Go on*, *Put
@@ -1878,10 +1964,11 @@ makers' tools.
   replacement) · which addresses (a free run from IPAM, typed, DHCP) · which
   logins · which template · which recorder. Then **a look at the bench**: has
   this computer an address where new cameras answer (else the exact line for
-  this system to add a second one, and on the desktop *Lend it*, asked first,
-  written down and taken away afterwards), is the time server there, is there a
-  lease server, enough watts for so many at once. Nothing blocks; each line says
-  what will not work without it.
+  this system to add a second one, and *Lend it*, both as
+  `discovery.lend_address` of `spec-identify.md` does it: with a yes, for
+  minutes, written down, taken back), is the time server there, is there a lease
+  server, enough watts for so many at once. Nothing blocks; each line says what
+  will not work without it.
 * **Six ways to tie a box to a row**, always by serial number and MAC: *next one
   plugged in* (spoken: "Camera 7, loading dock") · *the label*, scanned · *bench
   port*: port 1 is row 1, where the bench switch can be read · *any order* for
@@ -1892,11 +1979,11 @@ makers' tools.
 | Lamp | Green when | Amber when |
 |---|---|---|
 | Seen | the box announced itself or answered | not for ten minutes; another model than planned |
-| Password | it says it has one, or a login works | *no password yet: three ways* |
+| Password | it says it has one, or a login works | *no password yet*: the ways that exist here |
 | Login | the set-up login worked, once | refused: another, or wait until 10:42 |
 | Address | the right box answers at the wanted one | it *says* so on the bench; to be proven on site |
 | Name | device, picture and channel read back | a character it does not take |
-| Settings | nothing differs from the template but named exceptions | "2 values it does not have" |
+| Settings | nothing differs from the template but named exceptions | "2 values it does not have"; written, works after a restart |
 | Place | seen behind the planned switch, or written | elsewhere; swapped with row 9; port to be named |
 | Recorder | the recorder says *here* and holds film of the last ten minutes | channel taken; wrong login there; records nothing |
 | Checked | a person looked and said it shows what it should | – |
@@ -1941,19 +2028,30 @@ exchange the settings (a plan).
 
 ### The other hard ones
 
-* **Firmware**: the maker's file from a person's disk, kept by SHA-256 with its
-  note; model and region compared with the camera's own words, and "the camera
-  will refuse a wrong one, or not" said; one of each model first, then ten
-  minutes of watching; never two on one box, never while its recorder copies;
-  settings compared before and after. Way back: *none*, above the button.
+* **Firmware**: the maker's file from a person's disk, kept by SHA-256 on a
+  shelf that both the change engine and this feature know, and **with a note
+  that says who wrote which models, regions and hardware versions it fits, and
+  from where**. An empty note is refused. The plan puts note and camera side by
+  side: "Sara, 3 March: fits IPC-A, region 'EU' · the camera says IPC-A,
+  hardware 1.0". The first of each model goes alone, however often another file
+  worked here, then ten minutes of watching; never two on one box, never while
+  its recorder copies; settings compared before and after. *Done* is the new
+  version read after the restart; a make that says "ask me again" is asked
+  again, one that says "this one or a newer one is on it" is *already so*. While
+  it runs, and after a failed or unknown one, the page says **"Do not switch it
+  off"** and nothing of ours does. Way back: *none*, above the button.
 * **Recorder**: *join* is a table camera → recorder → free channel, with an
-  account of the recorder's own in the camera; proven in three steps: all other
-  channels as before, the new one *here* within two minutes, film ten minutes
-  later. *Leave* says whether anybody else records it. *Move* joins there,
-  proves film there, and only then leaves here; looking back goes on asking the
-  old recorder for the old days. Where a make publishes no request the page is
-  one click away, the login prepared, the order given, and the same three
-  proofs.
+  account of the recorder's own in the camera, and with the way it will be
+  asked: a camera of the recorder's own make by that maker's port, any other by
+  the open standard. Proven in three steps: all other channels as before, the
+  new one *here* within two minutes, film ten minutes later. *Leave* says
+  whether anybody else records it, and "not known whether its recordings stay";
+  just before, address and serial number are read back under exactly the number
+  that will be sent, and a number that means *all of them* is never sent. *Move*
+  joins there, proves film there, and only then leaves here; looking back goes
+  on asking the old recorder for the old days. Where a make publishes no request
+  (Uniview's and Hikvision's recorders) the page is one click away, the login
+  prepared, the order given, and the same three proofs.
 * **What does it cost?** (`cameras.cost`, on every plan that touches streams or
   recording, and as a page): Mbit/s for each uplink, days of recording before
   and after, disk for so many cameras and days, watts by day and night. Measured
