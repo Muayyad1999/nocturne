@@ -843,6 +843,10 @@ describe('Settings → This screen', () => {
     expect(result('Voice')).toContain('Said at 40%.');
     // It waits its turn behind an alert's line, and cuts none short.
     expect(speech.cancelled).toBe(0);
+    // Where nothing rings there is no channel to name.
+    await click(box('Nocturne screens'));
+    await click(button('Hear it here'));
+    expect(speech.lines[1]).toBe('This is a test of a screen channel. No device is in trouble.');
 
     const silent = speaks([voice('Samantha', 'en-US')], { endless: true });
     await open();

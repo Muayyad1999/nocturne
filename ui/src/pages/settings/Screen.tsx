@@ -149,6 +149,9 @@ function anyOf(channels: readonly ScreenChannel[]): string {
   return new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(channels.map(({ name }) => name));
 }
 
+/** The channel a sample's words name: the first that rings here. Where none does they name none. */
+const exampleOf = (ringing: readonly ScreenChannel[] | undefined) => ringing?.[0]?.name ?? '';
+
 function RulesLink() {
   return <Link to="/monitoring/rules">Monitoring → Rules</Link>;
 }
@@ -757,7 +760,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
 
   const say = async (voice: SpeechSynthesisVoice) => {
     setSaying(true);
-    const said = await sayHere(testSpokenLine(ringing?.[0]?.name ?? 'Nocturne screens'), voice, prefs.volume);
+    const said = await sayHere(testSpokenLine(exampleOf(ringing)), voice, prefs.volume);
     setSaying(false);
     setHeard(said ? heardAt('Said', prefs.volume, desktop) : 'This voice did not speak. Choose another one.');
   };
@@ -906,12 +909,7 @@ function OutOfSight({ prefs, change, saved, ringing }: Part & { ringing: readonl
           onChange={(event) => change({ title_mark: event.target.checked })}
         />
       </Setting>
-      <BrowserNotifications
-        prefs={prefs}
-        change={change}
-        saved={saved}
-        channel={ringing?.[0]?.name ?? 'Nocturne screens'}
-      />
+      <BrowserNotifications prefs={prefs} change={change} saved={saved} channel={exampleOf(ringing)} />
     </Group>
   );
 }
