@@ -814,7 +814,10 @@ MAC before address, for the rows on the screen, and the switch's *Site* text as
 the building; without a switch that can be read: "Not known: no switch has been
 read yet". One function, `place/line.rs`, makes the short line below from the
 fields; where a whole sentence stands (the card, an alarm, a report), Places'
-`text` is taken as it comes. No screen and no message builds its own.
+`text` is taken as it comes. No screen and no message builds its own, and
+**whatever names a camera carries this line**: every row, tile, menu, message,
+printed page and answer to the assistant ("Everywhere", under "Screens"). Whose
+rights do not reach the network gets building and floor of it, and no switch.
 
 ### The cases, and what is shown (contract)
 
@@ -823,9 +826,11 @@ how it is known.
 
 | `word` | The short line beside the camera | Building | Exact port | Offered first |
 |---|---|---|---|---|
-| `port` | SW-B2 port 7 · Building B, floor 1 | yes | yes | – |
+| `port`, with a proof | SW-B2 port 7 · Building B, floor 1 | yes | yes | – |
+| `port`, without one | SW-B2 port 7, alone there: directly, or through something nobody can read · Building B, floor 1 | yes | tilde | *Plugged in directly* · *There is a box: name it* |
 | `shared` | SW-B2 port 7, through phone 204 · Building B | yes | yes | – |
 | `box_port` | ATTIC-B port 3 (port test, 4 Dec) · hangs on SW-B2 port 12 · Building B | the box's | yes | – |
+| `box_port`, doubted | ATTIC-B port 3, written 4 Dec, doubted since 10:42: the box moved | the box's | amber | *Still right* · *Test again* |
 | `box` | On ATTIC-B, port not known · hangs on SW-B2 port 12 · Building B | the box's | no | *Find its port* |
 | `one_of` | On ATTIC-B or ATTIC-EAST · both hang on SW-B2 port 12 · Building B | only the one they share | no | *Which one?* |
 | `behind` | Behind SW-CORE Gi1/0/8 with 8 others; nobody has named what is there | **not known** | no | *Name what is there* |
@@ -840,6 +845,12 @@ how it is known.
 | `not_read` · `no_mac` | No switch has been read yet · No router that was read lists its address, so its MAC is not known | not known | no | *Read the switches* · *Give a login* |
 | `through` (ours) | Has no address of its own: channel 5 of NVR-2 | the recorder's, tilde, unless its port is known | as `recorder` | – |
 
+* **When a port is exact.** A small switch with one living camera on it looks,
+  in every table, just like that camera on the port. So `exact` needs a proof:
+  the port gives the camera its power (what it feeds, it can also restart), a
+  port test, or a person's *Plugged in directly* (`direct`; for one camera, for
+  what is selected, or for a whole building at once). A person's word falls when
+  a second device shows on that port.
 * The building is **not** carried past a port with several devices and no name:
   "Behind Gi1/0/8" says nothing about the building at the other end of that
   cable. *It is in Building C too* writes it as assumed by a person.
@@ -892,8 +903,12 @@ of its cameras on its own ports.
 ### Moves
 
 `locate.moved` and `places.where_changed` come from their owners. For a camera:
-a line in its history, the list's filter *Moved this week*, and an alarm only
-where a rule asks for one. A written port that no longer fits is doubted by
+a line in its history, and on its row, page and tile, right after the line,
+"moved today 10:42, was SW-B2 port 7" (`where.moved {from, at}`) until somebody
+ticks it off or for seven days; the list's filter *Moved this week*; under *Open
+points* the group *Moved: are name and place still right?*, because the name on
+the picture may now belong to another gate; and an alarm only where a rule asks
+for one. A written port that no longer fits is doubted by
 Places (*It has moved*, *Only for a test*, *That is wrong*). Another serial
 number on the old port is a replacement, not a move. A box that moved takes its
 cameras with it: one line, not eight. Two cameras that changed places on the
@@ -902,26 +917,32 @@ same box leave no trace anywhere; the box's page says that once.
 ### Before Places is in the build
 
 `locate.*` gives switch and port, `site` the building. A box is an inventory
-device without an address (role `switch`, never watched); what it hangs on is
-`topology.manual.save`; its *Site* is its building; the port of a camera on it
-is `on_box` in the camera's record. When Places lands, one pass hands `on_box`
-over through `places.apply` and empties it. From then on it is refused with
-"write it in Places". Nothing is kept twice.
+device without an address (`transport: none`, role `switch`, never watched; the
+inventory takes that since whichever of S8a and Places' D2 and D3 came first);
+what it hangs on is `topology.manual.save`; its *Site* is its building; the port
+of a camera on it is `on_box` in the camera's record. When Places lands, one
+pass hands `on_box` over through `places.apply` and empties it. From then on it
+is refused with "write it in Places". Nothing is kept twice.
 
 ### What is still not known
 
 The line on top of the list and on the Overview, from `places.coverage`, or
 from the same rules here:
 
-> **40 cameras: 31 have switch and building · 12 the exact port · 9 are behind
-> SW-CORE Gi1/0/8, which nobody has named yet.**
+> **40 cameras: 31 have switch and building, 12 of them the exact port as well.
+> 6 hang on a port directly or through something nobody can read, 13 on a box
+> whose port is not known. 9 are behind SW-CORE Gi1/0/8, which nobody has named
+> yet.**
 
-Every number is a filter, and every group ends in the button that makes it
-smaller. **Open points** lists all of it in one place, most cameras first:
-ports nobody has named · boxes without a building · cameras on boxes without a
-port · in no table · without a login · with a factory name · with the name of
-another place · without a recorder · whose clock was never compared. Naming one
-port repairs nine cameras; the page says so on the button.
+Every camera is in one of these numbers and in one only, every number is a
+filter, and every group ends in the button that makes it smaller. (The `exact`
+of Places counts everything that is alone on a port; ours asks for the proof
+above, and says how many lack it.) **Open points** lists all of it in one place,
+most cameras first: ports nobody has named · boxes without a building · cameras
+on boxes without a port · on a port, directly or not · moved, name and place not
+looked at · in no table · without a login · with a factory name · with the name
+of another place · without a recorder · whose clock was never compared. Naming
+one port repairs nine cameras; the page says so on the button.
 
 **Names.** Five may exist: here, in the camera, on its picture, in the
 recorder, at the switch port. They are laid side by side, what differs is
@@ -931,9 +952,11 @@ name that says another building than the port is listed, not corrected.
 
 ## The picture
 
-No picture is ever encoded or decoded in Nocturne's own program, and no codec
-is shipped. What the camera sent is what the window decodes (WebCodecs, in a
-worker), what a clip holds and what is handed out.
+No camera's picture is ever decoded or encoded in Nocturne's own program, and no
+codec is shipped: what the camera sent is what the window decodes (WebCodecs, in
+a worker), what a clip holds and what is handed out. Only the test camera of our
+own tests writes pictures, its own ("Wire facts"); the lab that ships sends
+JPEG.
 
 ### Eight laws of the tile
 
@@ -958,48 +981,61 @@ Each has a test, none has an exception.
    another sentence than "the camera is silent".
 8. It never judges a quiet picture. An empty corridor looks like that.
 
-### The states of a tile (contract: the first true line, these words)
+### The states of a tile (contract: the first true line of the 24, these words)
 
 | # | State | Where *Live* stands | Line under the name | Picture | Offers |
 |---|---|---|---|---|---|
 | 1 | `window` nothing painted, no sign of the worker for 2 s | No pictures here | This window stopped showing pictures at 10:41:07. Starting again | dimmed | by itself, three times in ten minutes; then *Start again* |
 | 2 | `no_connection` nothing through the channel for 12 s | No connection | No connection to Nocturne since 10:41 | dimmed | tries after 1, 2, 4 … 30 s |
-| 3 | `not_allowed` | Not allowed | You may not watch this camera · You may look back 7 days; this was 12 days ago · Until 10:41 you could | none | *Whom to ask* |
-| 4 | `dark` cause known | Dark 12 min | Without power or cable: ATTIC-B and all 8 behind it, since 10:41 | last, dimmed, its time | *Open the cause* · *Tell me when it is back* |
-| 5 | `silent` cause not known | Dark 12 min | Silent since 10:41:07. Its port, its cable, or the camera | the same | *Test now* |
-| 6 | `refused` | Not signed in | Name or password refused at 10:40. Not tried again until you say so. 1 of 5 tries used | dimmed or none | *Another login* · *Try again* |
-| 7 | `locked` | Locked | Locked by the camera until 10:46 · for about 5 minutes; it does not tell | the same | *Who keeps trying?* |
-| 8 | `new` | New | This camera has no password yet | none | *Set it up* |
-| 9 | `full` | Full | The camera has no free stream. Connected: NVR-1, 192.0.2.77. Asked again in 60 s | dimmed | *Who is watching?* · *Take a still* |
-| 10 | `not_here` arrives, cannot be shown on this computer | Still 3 s old · Not shown | The picture is H.265, which this computer cannot show. A still every 5 s | still | *Get it* · *Change the camera to H.264 …* · *Another player* |
-| 11 | `stopped` connected, nothing new for 5 s or three intervals | Stopped | Stopped at 10:41:07 (14 s) | last, dimmed | *Test now* |
-| 12 | `undecoded` pictures come, none decoded for 2 s | Not decoded | Pictures arrive, but cannot be decoded since 10:41:07 | last | the next rung, by itself |
-| 13 | `filler` the recorder says its camera is gone | Camera gone | NVR-1 says this camera is gone since 10:38. What you see is the recorder's own picture | dimmed | *Open the recorder* |
-| 14 | `connecting` | … | Connecting · Signed in · Waiting for a whole picture (it sends one every 4 s) | last, dimmed | – |
-| 15 | `hesitates` 1.5 to 5 s without a picture | 2 s old | – | as it is | – |
-| 16 | `late` | 6 s behind | The way to here is slow | as it is | *Light picture* · *Why?* |
-| 17 | `still` on purpose | Still 4 s old | A still every 5 s | as it is | – |
-| 18 | `recorded` playing | Recorded 10:31:12 | from NVR-1 · 2× | double frame | *Back to live* |
-| 19 | `held` | Held 10:31:12.480 | picture 12 of 25 · Live goes on behind it | double frame | *Back to live* |
-| 20 | `nothing_recorded` | Nothing recorded | 10:28 to 10:33: nothing recorded. NVR-1 was asked at 10:44 | none | *To the next recording* |
-| 21 | `not_told` | Could not ask | NVR-1 did not answer at 10:44. Whether there is a recording is not known | none | *Ask again* |
-| 22 | `covered` | Covered | Pictures are covered on this screen | none | *Show again* |
-| 23 | `live` | Live | only what law 6 asks for | as it is | – |
+| 3 | `not_allowed` | Not allowed | You may not watch this camera · You may look back 7 days; this was 12 days ago · Until 10:41 you could · Pictures over the network have not been allowed yet; that is done once, at the computer Nocturne runs on | none | *Whom to ask* |
+| 4 | `needs_https` a browser on another computer, over plain http; tested before any codec | Still, received 4 s ago | Pictures need https here. This browser shows moving pictures only over https, or on the computer itself. A still every 5 s | still | *How to switch https on* |
+| 5 | `dark` cause known | Dark 12 min | Without power or cable: ATTIC-B and all 8 behind it, since 10:41 | last, dimmed, its time | *Open the cause* · *Tell me when it is back* |
+| 6 | `silent` cause not known | Dark 12 min | Silent since 10:41:07. Its port, its cable, or the camera | the same | *Test now* |
+| 7 | `refused` | Not signed in | Name or password refused at 10:40. Not tried again until you say so (our 1st try; the manual says it locks at 5) · Refused or locked: it does not say which | dimmed or none | *Another login* · *Try again* |
+| 8 | `locked` | Locked | Locked by the camera until 10:46 · for about 5 minutes; it does not tell | the same | *Who keeps trying?* |
+| 9 | `new` | New | This camera has no password yet | none | *Set it up* |
+| 10 | `full` | Full | The camera has no free stream. Connected: NVR-1, 192.0.2.77 (without `see`: NVR-1 and one more). Asked again in 60 s | dimmed | *Who is watching?* · *Take a still* |
+| 11 | `not_here` arrives, cannot be shown on this computer | Still, received 3 s ago · Not shown | The picture is H.265, which this computer cannot show. A still every 5 s · This picture claims 20,000 × 20,000 points and is not opened | still | *Get it* · *Change the camera to H.264 …* · *Another player* (in a browser) |
+| 12 | `stopped` connected, nothing new for 5 s or three intervals | Stopped | Stopped at 10:41:07 (14 s) | last, dimmed | *Test now* |
+| 13 | `undecoded` pictures come, none decoded for 2 s | Not decoded | Pictures arrive, but cannot be decoded since 10:41:07 | last | the next rung, by itself |
+| 14 | `filler` the recorder says its camera is gone | Camera gone | NVR-1 says this camera is gone since 10:38. What you see is the recorder's own picture | dimmed | *Open the recorder* |
+| 15 | `connecting` | … | Connecting · Signed in · Waiting for a whole picture (it sends one every 4 s) | the still asked for in the same moment, "Still, received 1 s ago"; else the last, dimmed | – |
+| 16 | `hesitates` 1.5 to 5 s without a picture | 2 s old | – | as it is | – |
+| 17 | `late` | 6 s behind | The way to here is slow · The camera falls behind: its way to Nocturne is full | as it is | *Light picture* · *Why?* |
+| 18 | `still` on purpose | Still, received 4 s ago | A still every 5 s | as it is | – |
+| 19 | `recorded` playing | Recorded 10:31:12 | from NVR-1 · 2× | double frame | *Back to live* |
+| 20 | `held` | Held 10:31:12.480 | picture 12 of 25 · Live goes on behind it | double frame | *Back to live* |
+| 21 | `nothing_recorded` | Nothing recorded | 10:28 to 10:33: nothing recorded. NVR-1 was asked at 10:44 | none | *To the next recording* |
+| 22 | `not_told` | Could not ask | NVR-1 did not answer at 10:44. Whether there is a recording is not known | none | *Ask again* |
+| 23 | `covered` | Covered | Pictures are covered on this screen | none | *Show again* |
+| 24 | `live` | Live · through a recorder: Live from NVR-1, asked 12 s ago | only what law 6 asks for | as it is | – |
 
-`covered` takes the picture away in every state and leaves the word. A clock
-that is off by 2 s or more is a mark beside the state: "camera clock 47 min
-behind". The lines are constants in `ui/src/pages/cameras/words.ts` with a test
-for each; a builder invents no others.
+`covered` takes the picture away in every state and leaves the word. The age of
+a still counts from when it was received; the camera's own time stands beside it
+only where the answer carries one. A clock that is off by 2 s or more is a mark
+beside the state: "camera clock 47 min behind". The lines are constants in
+`ui/src/pages/cameras/words.ts` with a test for each; a builder invents no
+others.
 
 **How live is measured**, without trusting any clock: the worker knows, on one
 monotonic clock, when a record arrived, was decoded and was painted. The
 interval is the median of the last 20 pictures by the stream's own clock.
-*Behind* is arrival here minus arrival at Nocturne, minus the smallest such
-difference in ten minutes, plus the round trip. What happens between the lens
-and Nocturne is added only if the camera's clock was compared that day; else
-*Why?* says "between the camera and Nocturne: not known". Beside the word four
-small dots move on once a second while pictures are painted; the worker paints
-them itself, so they cannot move over a picture that stands still.
+*Behind* is two delays together:
+
+* from Nocturne to here: arrival here minus arrival at Nocturne, minus the
+  smallest such difference in ten minutes, plus the round trip;
+* from the camera to Nocturne: how far arrival minus the stream's own time has
+  **grown** above its smallest value since this connection began. No two clocks
+  run alike, so that smallest value may creep up by 0.2 ms a second. A way that
+  slowly fills therefore takes the word *Live* away too, above 2 s like any
+  other delay, although every picture is painted the moment it comes.
+
+What lay between lens and Nocturne at the very beginning stays unknown unless
+the camera's clock was compared that day; *Why?* says so. A stream without
+usable times says "age not known". Beside the word four small dots move on once
+a second while pictures are painted; the worker paints them itself, so they
+cannot move over a picture that stands still. Where the system asks for less
+movement the seconds count in digits instead.
 
 ### Which stream
 
@@ -1015,12 +1051,20 @@ them itself, so they cannot move over a picture that stands still.
 `Q` sets it for one tile: automatic, full, light, a still every 5 s. **Enlarging
 never waits**: the light picture is stretched at once and says so; the full one
 takes its place at the same moment of the film when its first whole picture is
-there. A source keeps the newest whole picture and all after it (15 s or 8 MB
-at most), so whoever comes second sees a picture in the time of one decode. The
-next page of a wall and the next step of a tour are opened 3 s early.
+there. The next page of a wall and the next step of a tour are opened 3 s early.
+
+**What is kept in memory.** Every source keeps its newest whole picture and all
+after it, 8 MB at most, so whoever comes second sees a picture in the time of
+one decode. **The last 30 seconds** of the selected tile are kept by its *light*
+stream, which for that runs on beside the full one: 30 s or 16 MB, whichever is
+reached first. The tile's bar says how far back it reaches while it fills: "`R`:
+14 s". These two numbers hold everywhere in this document.
 
 **What it costs is said before**: "This view takes 42 Mbit/s, 31 of them over
-SW-CORE Gi1/0/8, a 100 Mbit/s port"; above 60 % of an uplink it asks first.
+SW-CORE Gi1/0/8, a 100 Mbit/s port". Above 60 % of an uplink it asks, once for a
+view: the answer is kept with its figure, and it asks again only when the figure
+grew by a fifth or the way changed. Where nobody sits to answer (a wall that
+starts by itself) it opens with light pictures and says so on its bar.
 
 ### One connection, many viewers
 
@@ -1037,10 +1081,17 @@ connecting → full      asks again after 60 s, then every 5 min                
 *Lost* tries again after 1, 2, 4, 8, 15, 30, 60 s, each ±30 %, at once when the
 monitor hears the device again, one at a time to one recorder, eight a second in
 all: two hundred cameras after a power cut return in half a minute and nobody's
-lock is touched. The camera is asked directly where that works; else its
-recorder's channel, and the tile says "through NVR-1". While a picture comes
-through a recorder, that channel's state is read every 30 s, because a recorder
-sends a moving grey picture for a camera that is gone.
+lock is touched. When a source starts and nothing of it is kept, the camera is
+asked **once** for a whole picture (`key_picture`), where its make has a way; no
+timer repeats that. The first tile without any picture takes a still in the same
+moment.
+
+The camera is asked directly where that works; else its recorder's channel. A
+recorder sends a moving grey picture for a camera that is gone, so through a
+recorder the word is never plain *Live*: it is "Live from NVR-1, asked 12 s
+ago", the age of what it last said about this channel. That is what it pushes
+by itself where its make does so (`channel` events), else a question every 30 s,
+and one at once when size or rate of the pictures jumps.
 
 ### The media channel (contract)
 
@@ -1051,22 +1102,41 @@ and authorised; nothing can be asked for through it.*
 |---|---|
 | **Open** | `cameras.view.open {}` → `{view_id, ticket, expires_at}`: 128 random bits, bound to the caller, good for one attachment within 30 s, never logged. One view a window |
 | **Say what** | `cameras.view.set {view_id, tiles: [Tile]}`: the whole list each time, idempotent. Here rights are asked, the watch log is written, sources are opened and closed |
-| **Attach, server** | `GET /api/media?ticket=…&token=…`, one WebSocket with the checks of `/api/events` (Host, Origin, token). The page sends every 250 ms eight bytes, how much it has taken; any other message closes it |
-| **Attach, desktop** | the page's worker fetches `nocturne-media://localhost/<ticket>/<n>` (Windows `http://nocturne-media.localhost/…`), n = 0, 1, 2 …: everything waiting, 4 MB at most, or after 5 s nothing. The same n repeats the same bytes, any other n ends the view. Between two answers 0 ms up to 8 tiles, 15 ms up to 16, 33 ms above |
+| **Attach, server** | `GET /api/media?ticket=…`, one WebSocket with the checks of `/api/events` for Host and Origin; the ticket stands for the session, and nothing else secret is in the address. Only over https, or from this computer itself. Down: binary messages of one or more whole records. Up, every 250 ms: one binary message of eight bytes, a u64 little endian, how many bytes of records the page has taken so far; any other message closes it |
+| **Attach, desktop** | the page's worker fetches `nocturne-media://localhost/<ticket>/<n>` (Windows `http://nocturne-media.localhost/…`), n = 0, 1, 2 …: the body is every record that waits, 4 MB at most, or after 5 s nothing. Asking for n + 1 says that n arrived; the same n repeats the same bytes, any other n ends the view. Between two answers 0 ms up to 8 tiles, 15 ms up to 16, 33 ms above. Its answers carry `Access-Control-Allow-Origin` with the page's own origin, `Cache-Control: no-store` and `Content-Type: application/octet-stream` |
+| **When it breaks** | the page opens a **new** view, sets the same tiles and attaches with the new ticket. The sources stay open for ten seconds, so the pictures go on with the next whole one and no camera notices |
 | **Close** | `cameras.view.close`; the end of the session, right or visit it stands on; 30 s without a page |
 
 ```ts
 Tile { track: int, device_id, channel, quality: 'auto'|'full'|'light'|'third'|'stills'|'quiet' /* a still a minute, live while something moves */, sound: bool, paused: bool, width: px, reason? }
-// a record, little endian: u32 length of what follows · u8 kind · u8 flags · u16 track · f64 stream time µs · f64 arrived (live) or filmed (back) µs since 1970 · body
-// kind 1 description, 2 whole picture, 3 other picture, 4 sound, 5 notice, 6 end · flags 1 decode, do not show; 2 something is missing before this; 4 last of the catching up; 8 camera time not known
-Description { epoch, media: 'video'|'audio', codec: "avc1.64001E", description?: base64, width?, height?, fps?, rate?, channels?, source: 'full'|'light'|'third'|'still'|'back' }
+// a record, little endian: at 0 u32 length of what follows (20 + body) · at 4 u8 kind · at 5 u8 flags · at 6 u16 track · at 8 f64 stream time µs ·
+//   at 16 f64 arrived (live) or filmed (back), µs since 1970 · at 24 the body
+// kind 1 description (JSON), 2 whole picture, 3 other picture, 4 sound, 5 notice (JSON), 6 end of this track · flags 1 decode, do not show; 2 something is
+//   missing before this; 4 last of the catching up; 8 camera time not known
+// the body of a picture: its units, each with a length of four bytes (big endian) before it, without parameter sets and delimiters; of a JPEG: the file
+Description { epoch /* counts up when the camera changes size or codec */, media: 'video'|'audio', codec: "avc1.64001E" | "hvc1.…" | "jpeg" | "alaw" | "ulaw" | "mp4a.40.2",
+    description?: base64 /* avcC, hvcC, or the sound's own */, width?, height?, fps?, rate?, channels?, source: 'full'|'light'|'third'|'still'|'back' }
 Notice { code: 'alive'|'dropped'|'stopped'|'resumed'|'reconnecting'|'refused'|'reordered', pictures?, since?, try?, in_ms?, why? }
 ```
 
-* An unknown or used ticket is answered with 404 and nothing else. The desktop's
-  own scheme is not covered by Tauri's permissions, so the ticket is the only
-  gate, and `spec-desktop.md` says so; its content policy gains this one
-  address in `connect-src`.
+* An unknown or used ticket is answered with 404 and an empty body. The
+  desktop's own scheme is not covered by Tauri's permissions, so the ticket is
+  the only gate, and `spec-desktop.md` says so.
+* **The two content policies**, each pinned letter by letter by a test. In
+  `crates/nocturne-server/src/headers.rs` after `font-src 'self' data:;` comes
+  `media-src 'self' blob:;`. In `apps/desktop/src-tauri/tauri.conf.json`
+  `connect-src` ends in `ipc: http://ipc.localhost nocturne-media:
+  http://nocturne-media.localhost`, and after it comes `media-src 'self' blob:
+  nocturne-media: http://nocturne-media.localhost`.
+* **Pictures over the network are off** until somebody at the computer Nocturne
+  runs on has allowed them once (`pictures_over_server`), under one sentence:
+  "Everybody who can sign in here and holds the right to watch will see these
+  cameras from other computers; that is …" and the names. Over plain http from
+  another computer no ticket is given out at all, for no picture, film or copy;
+  stills through `cameras.still` go on (state 4).
+* **A size is read before a picture is opened**, from the parameter set or the
+  JPEG's own header: above 64 megapixels that tile says so (state 11), and
+  nothing else is touched.
 * **A slow viewer hurts nobody**: its queue holds one second or 4 MB, then it
   jumps to the next whole picture and says "caught up, 1.4 s left out". Under
   way and not yet acknowledged is half a second at most (64 KB at least).
@@ -1074,8 +1144,20 @@ Notice { code: 'alive'|'dropped'|'stopped'|'resumed'|'reconnecting'|'refused'|'r
   dead, which is state 2 and not the camera's fault.
 * **Every track holds a lease** on `cameras.watch` where the camera stands;
   when it ends, that track ends with state 3 and the others go on.
-* Speaking has a ticket of its own, up only: 20 ms of 16-bit sound at 8 kHz a
-  message, 60 s without the button at most.
+* **Speaking** has a ticket of its own, up only: messages of 320 bytes, 20 ms of
+  16-bit sound at 8 kHz, little endian; on the server a WebSocket on
+  `/api/media`, on the desktop a `POST` to
+  `nocturne-media://localhost/<ticket>/<n>`. It ends 1 s after the last message,
+  after 60 s in any case.
+* **Films and copies as files** (S18): `GET /api/media/file?ticket=`, on the
+  desktop `nocturne-media://localhost/file/<ticket>`, with `Range`, one ticket
+  for one file.
+* **Another player** (a browser only): `GET /api/media/play?ticket=` gives this
+  stream as one MP4 file without an end, for a player that can show what the
+  browser cannot. One start within 60 s, then the same source, the same lease
+  and the same line in the watch log; it ends with the right. On the desktop
+  there is no such address, because Nocturne opens no port there; a kept clip is
+  opened by the computer's own player.
 * Refused, because each would be a way in that no RPC authorised: a port on
   127.0.0.1, a second API, a token that opens all video.
 
@@ -1096,11 +1178,8 @@ being steered give in last.
 One rule is worth more than any tuning: many cameras do not say that their
 pictures arrive in order, and decoders then hold several back, a constant delay
 of half a second. The engine writes the missing statement into the H.264
-stream's own description. Test vectors, before and after:
-`6764001eac2c6a82c0f69b828082a0000003002000000303d08000` →
-`6764001eac2c6a82c0f69b828082a0000003002000000303d1b41108d4` and
-`674d001ee5405017fca8` → `674d001ee5405017fcb00da08846a0`. A clip keeps the
-film untouched.
+stream's own description ("The parameter set that makes a decoder wait", under
+"Wire facts", with test vectors). A clip keeps the film untouched.
 
 ### When it cannot be shown: the ladder
 
@@ -1115,12 +1194,17 @@ film untouched.
 It climbs by itself and never changes the camera to do so. Three ways out stand
 beside the reason. *Get it*: exactly what is missing on this computer and what
 it costs (Windows: *HEVC Video Extensions* from the Microsoft Store). *Change
-the light picture to H.264 …*: a change, for one camera or for all that need
-it, with what it costs in Mbit/s and in days of recording. *Another player*: a
-playlist file with a one-time address **of Nocturne**, never the camera's, good
-for one start within 60 s. **Settings → Video on this computer** shows what a
-self-test of real pictures found, codec by codec, with how many at once; what a
-browser claims is not believed.
+the light picture to H.264 …*: a change, for one camera or for all that need it,
+with what it costs in Mbit/s and in days of recording. *Another player*, in a
+browser: a small file that opens the computer's own player on a one-time address
+**of Nocturne**, never the camera's.
+
+**Settings → Video on this computer** shows what a self-test of real pictures
+found, codec by codec, with how many at once; what a browser claims is not
+believed. The first time *Look* is opened on a computer that test runs before
+the first picture, about a second, and says once, with the number and with the
+three ways out: "This computer cannot show H.265. That concerns the full picture
+of 31 of your 40 cameras; their light pictures play."
 
 ### Why does it stutter?
 
@@ -1140,26 +1224,42 @@ under it with where each was measured:
 ### Sound, speaking, steering, lamp
 
 * **Sound** is off until a person switches on one lens (`M`); a level bar tells
-  silence from "no sound in this stream". It is off for everybody where a
-  building does not allow listening, which is the default.
-* **Speaking**: the button is held; the first time it says "People there will
-  hear you". Over plain HTTP a browser gives no microphone, and the button says
-  so. Who spoke, where and how long is audited, never what.
-* **Steering.** A move is sent for two seconds and renewed every second while
-  the key is down; when renewal stops, for whatever reason, *stop* is sent
-  twice, 200 ms apart. For a make that goes on until told (`stops_itself:
+  silence from "no sound in this stream". Where a building does not allow
+  listening, which is the default, **the sound track is not even set up**: it
+  never reaches this computer, and no clip or copy made here can hold it.
+* **Speaking**: the button is held; who cannot hold one presses once to open and
+  once to close. The seconds stand large beside it, 60 at most. The first time
+  it says "People there will hear you". Over plain http a browser gives no
+  microphone, and the button says so. *Speak to these …* takes up to eight
+  chosen lenses, names each in its dialog and is confirmed each time; there is
+  no button for *all*. Who spoke, where and how long is audited, a line a lens,
+  never what.
+* **Steering with the mouse**: a click brings that spot to the middle, where the
+  make can (`centre`); dragging turns, the further the faster; the wheel zooms.
+  At the edge of the tile stand a pad with its speed, the presets as small
+  pictures with their numbers (the still taken when a preset was saved),
+  focus and iris, and a button for each of *patrol*, *heater*, *lamp*, *wiper*
+  that this device type has. One press of an arrow is one step of half a second;
+  holding it goes on.
+* **How a move is sent**: for two seconds, renewed every second while the key is
+  down; when renewal stops, for whatever reason, *stop* is sent twice, 200 ms
+  apart. For a make that goes on until told (`stops_itself:
   false`) the move is written down before it is sent and stopped at the next
   start if Nocturne died in between. If no stop is confirmed in 3 s: "It may
   still be moving: it does not answer". One hand at a time: whoever moves holds
   the lens until 5 s after the last command; others see "R. is steering" and
   *Ask for it*, or *Take it* with the right to arrange. One command under way,
   none queued.
-* **Home**: a preset, after how many minutes without a hand it returns, and an
-  hour at which it returns in any case. It is a *go to* sent by Nocturne while
-  it runs; whoever looks is asked first.
-* **Lamp, siren, wiper, relay**: confirmed or held each time, 60 s at most,
-  then off; never by the assistant; by a rule only as "Rules" says. A door is
-  never opened by a rule.
+* **Home** (`cameras.ptz.home`): a preset, after how many minutes without a hand
+  it returns, and an hour at which it returns in any case. It is a *go to* sent
+  by Nocturne while it runs; whoever looks is asked first.
+* **Lamp, siren, wiper, heater, relay**: confirmed or held each time, 60 s at
+  most, then off; never by the assistant; by a rule only as "Rules" says. What
+  the make can time itself it is given with its duration; everything else is
+  written down before it is sent and switched off first thing at the next start
+  if Nocturne died in between. A siren and a relay want a reason each time. **A
+  relay is off** until a person has written what it switches ("relay 1: the lamp
+  at Gate 3"), and it has a right of its own. A door is never opened by a rule.
 * A preset saved, renamed or removed is configuration and a change. The motor
   focus stays where it was put; it is *use* all the same, because it is done
   standing at the picture, and the position before is audited.
