@@ -31,8 +31,9 @@ import { plural } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
 import { ApplyStepper, Checks } from '../ApplyStepper';
 import { CommandList } from '../CommandList';
-import { canApprove, hitKindLabel, RISK_LABEL, riskTone, targetStateTone, type StepperRow } from '../change';
+import { canApprove, hitKindLabel, RISK_LABEL, riskTone, type StepperRow } from '../change';
 import card from '../DeviceCard.module.css';
+import type { Underway } from '../live';
 import { figureRows } from './figures';
 import { FiguresView } from './FiguresView';
 import { holdsOf } from './holds';
@@ -50,14 +51,15 @@ import type { LedgerRead } from './useLedger';
 import {
   airText,
   anythingSent,
+  deviceState,
   hitsText,
   inSeconds,
   kindLabel,
   linkEffect,
+  noSteps,
   noUndo,
   operationWords,
   settingSentence,
-  targetStateLabel,
   whatItDoes,
   type RadioFacts,
 } from './words';
@@ -73,6 +75,8 @@ export interface RadioCardProps {
   ledger: LedgerRead;
   /** The steps that happened, and those still to come while it runs. */
   rows: readonly StepperRow[];
+  /** Whether those are all there were. */
+  how: Underway;
   /** When the plan stops counting. */
   lapse?: Lapse;
   /** Called once with the hash of each plan that counts as read. */
@@ -86,6 +90,7 @@ export function RadioCard({
   protectedDevice,
   ledger,
   rows,
+  how,
   lapse,
   onSeen,
 }: RadioCardProps) {
@@ -93,6 +98,7 @@ export function RadioCard({
   const plan = target.plan ?? undefined;
   const result = target.result ?? undefined;
   const hits = plan?.protected_hits ?? [];
+  const state = result && deviceState(result.state, how.status);
   const { device } = facts;
 
   const seen = useRef<string | null>(null);
@@ -133,7 +139,7 @@ export function RadioCard({
             </Badge>
           )}
           {plan && <Badge tone={riskTone(plan.risk.level)}>{RISK_LABEL[plan.risk.level]}</Badge>}
-          {result && <StatusPill tone={targetStateTone(result.state)}>{targetStateLabel(result.state)}</StatusPill>}
+          {state && <StatusPill tone={state.tone}>{state.label}</StatusPill>}
         </button>
       </h3>
 
@@ -148,6 +154,7 @@ export function RadioCard({
               radio={facts.plan}
               result={result}
               rows={rows}
+              how={how}
               ledger={ledger}
               lapse={lapse}
             />
@@ -244,11 +251,12 @@ interface PlannedProps {
   radio: RadioPlan;
   result: TargetResult | undefined;
   rows: readonly StepperRow[];
+  how: Underway;
   ledger: LedgerRead;
   lapse?: Lapse;
 }
 
-function Planned({ change, target, facts, plan, radio, result, rows, ledger, lapse }: PlannedProps) {
+function Planned({ change, target, facts, plan, radio, result, rows, how, ledger, lapse }: PlannedProps) {
   const { device, step } = facts;
   const profiles = useRpc<ProfileList>('profiles.list');
   const os = profiles.data?.profiles.find((profile) => profile.id === plan.profile)?.os;
@@ -274,7 +282,7 @@ function Planned({ change, target, facts, plan, radio, result, rows, ledger, lap
       {/* Once it runs, what a person comes here for is how far it is or how it
           ended. The plan follows as the record of what was approved. */}
       {started && (
-        <Outcome change={change} facts={facts} result={result} rows={rows} realDevice={realDevice}>
+        <Outcome change={change} facts={facts} result={result} rows={rows} how={how} realDevice={realDevice}>
           <h5 className={card.subTitle}>Armed reverts</h5>
           <LedgerPanel read={ledger} facts={facts} change={change} />
         </Outcome>
@@ -548,6 +556,7 @@ function Outcome({
   facts,
   result,
   rows,
+  how,
   realDevice,
   children,
 }: {
@@ -555,6 +564,7 @@ function Outcome({
   facts: RadioFacts;
   result: TargetResult | undefined;
   rows: readonly StepperRow[];
+  how: Underway;
   realDevice: string;
   children: ReactNode;
 }) {
@@ -562,8 +572,11 @@ function Outcome({
   const running = change.state === 'applying';
   const none = noUndo(facts, change);
   const sent = result?.sent ?? [];
+  // A plan without a line had none to send, whatever the record holds.
+  const tried = facts.nothing ? false : anythingSent(result);
   return (
-    <Block title={running ? 'How far it is' : 'How it went'}>
+    <Block title={!running ? 'How it went' : how.status === 'interrupted' ? 'How far it came' : 'How far it is'}>
+      {running && rows.length === 0 && <p className={styles.text}>{noSteps(how)}</p>}
       <ApplyStepper
         result={result}
         rows={rows}
@@ -608,9 +621,11 @@ function Outcome({
             <p className={styles.text}>
               {running
                 ? 'Each line, and what the device answered, is on record here once the change has ended.'
-                : anythingSent(result) === false
-                  ? 'Nothing was sent.'
-                  : 'No line is on record, although a step that sends one was tried. The steps above say how far it came.'}
+                : tried === undefined
+                  ? 'No line is on record, and no step either: whether anything was sent is not known.'
+                  : tried
+                    ? 'No line is on record, although a step that sends one was tried. The steps above say how far it came.'
+                    : 'Nothing was sent.'}
             </p>
           )}
         </>

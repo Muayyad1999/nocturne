@@ -111,6 +111,20 @@ describe('what is known of a change that is being applied', () => {
     });
   });
 
+  it('is not read from a job the change does not name, nor waited for where it names none', () => {
+    expect(underway(change(), { data: job(RECORDED, { id: 'j0' }), error: null })).toEqual({ status: 'reading' });
+    expect(underway(Object.assign(change(), { job_id: null }), { data: undefined, error: null })).toEqual({
+      status: 'unreadable',
+      why: 'this change names no job',
+    });
+  });
+
+  it('is everything once the change has ended, however its job did', () => {
+    const over = change({ state: 'failed' });
+    expect(underway(over, { data: job([], { state: 'failed' }), error: null })).toEqual({ status: 'known' });
+    expect(underway(over, { data: undefined, error: new Error('gone') })).toEqual({ status: 'known' });
+  });
+
   it('is what the change itself holds, where the engine writes each step there', () => {
     const stored = change();
     stored.targets[0]!.result = { ...PENDING, state: 'applying' };

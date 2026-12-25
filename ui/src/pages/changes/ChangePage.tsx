@@ -349,7 +349,7 @@ export default function ChangePage({ id }: ChangePageProps) {
   const how = underway(data, applyJob);
   // Nobody drives a radio change that Nocturne was closed in the middle of:
   // the engine finds it when it starts, and marks it by what it then reads.
-  const interrupted = running && radio !== undefined && how.status === 'interrupted';
+  const interrupted = radio !== undefined && how.status === 'interrupted';
   const radioRows = radio && radioStepper(only?.result ?? undefined, radio, how.status === 'known');
   const stepsDone = radioRows?.filter((row) => row.at !== undefined).length;
   const applyError = (applying.error ?? null) as RpcError | null;
@@ -482,7 +482,11 @@ export default function ChangePage({ id }: ChangePageProps) {
       <div className={styles.page}>
         <header className={styles.intro}>
           <div className={styles.headline}>
-            <StatusPill tone={stateTone(data.state)}>{STATE_LABEL[data.state]}</StatusPill>
+            {interrupted ? (
+              <StatusPill tone="warn">Interrupted</StatusPill>
+            ) : (
+              <StatusPill tone={stateTone(data.state)}>{STATE_LABEL[data.state]}</StatusPill>
+            )}
             {risk && <Badge tone={riskTone(risk)}>{RISK_LABEL[risk]}</Badge>}
             {hits > 0 && (
               <Tooltip
@@ -749,6 +753,7 @@ export default function ChangePage({ id }: ChangePageProps) {
                   facts={radio}
                   protectedDevice={Boolean(device?.protected)}
                   rows={radioRows}
+                  how={how}
                   ledger={ledger}
                   lapse={lapse}
                   onSeen={seen}

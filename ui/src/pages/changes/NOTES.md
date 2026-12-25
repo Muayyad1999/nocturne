@@ -22,6 +22,7 @@ LinesEditor.tsx    the CodeMirror box (line numbers, nothing clever)
 NewChange.tsx      the three-step wizard: devices → what to do → review and plan
 TemplatePicker.tsx `templates.*`, when a build has them (this one does not)
 change.ts          states, tones, words, the stepper          (unit tested)
+live.ts            the steps of a device that is being worked on (unit tested)
 approval.ts        the approval gate and the hash binding     (unit tested)
 useChangeJob.ts    following a plan or an apply to the end
 radio/             a radio change: its own card, order and words, and the
@@ -98,6 +99,16 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
 * **History comes from `audit.list`.** The audit `text` filter matches only
   the message and the source, not the body, so the page reads the `changes.`
   sources and filters on `body.change_id` in the browser.
+* **The steps of a running device come from the log of the job.** The engine
+  writes a device's result into the change when it is done with that device;
+  until then the record says `pending` and has no step. `changes.progress`
+  tells each step to a page that is open, and nothing to one that is opened
+  later or was reloaded. The job's log has them all, so `live.ts` puts them
+  into the change the page draws, and the steps look the same before and after
+  the engine has written them down (`tests/changes.spec.ts` holds a real one in
+  the middle and compares). If the engine ever writes a result with every step,
+  that is used, and this is no longer needed. While a device is worked on, what
+  each line answered is not known yet, and the card says so.
 * **`templates.*` is not in this build.** The source is offered disabled with
   that as its reason. `TemplatePicker` exists for builds that have the
   methods and reads their answers defensively, because no spec in this
@@ -160,6 +171,11 @@ what they answer.
   counts devices.
 * **The list of armed reverts is asked again with every change event and once
   a minute.** The contract has no event for an entry that a read closes.
+* **A change whose job was broken off is neither running nor over.** Nocturne
+  was closed in the middle, and marks the change when it starts again, from
+  what it then reads (`spec-radio.md`, "A restart of Nocturne during a radio
+  change"). Until then the page says that, names what is read, and offers no
+  "Stop": there is nothing left to stop.
 
 The engine cannot plan a radio change yet. `tests/changes-radio.spec.ts` and
 `tests/changes-radio.shots.ts` therefore run on the mock transport with plans

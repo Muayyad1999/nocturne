@@ -60,7 +60,7 @@ export function withSteps(
   return found ? { ...change, targets } : change;
 }
 
-/** What is known of how far a change that is being applied has come. */
+/** How far a change has come, as far as it is known. */
 export type Underway =
   /** The change holds every step that has been reported. */
   | { status: 'known' }
@@ -74,7 +74,9 @@ export function underway(
   change: ChangeView,
   read: { data: Job | undefined; error: Error | null },
 ): Underway {
-  const job = read.data;
+  if (change.state !== 'applying') return { status: 'known' };
+  if (change.job_id == null) return { status: 'unreadable', why: 'this change names no job' };
+  const job = read.data?.id === change.job_id ? read.data : undefined;
   // A change is marked before its job ends, and a job that has marked one never fails.
   if (job?.state === 'failed') {
     return { status: 'interrupted', why: job.error ?? 'the job that was applying it has failed' };

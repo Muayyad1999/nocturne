@@ -24,10 +24,12 @@ import {
   asSentence,
   canUndo,
   channelInFull,
+  deviceState,
   hitsText,
   inSeconds,
   kindLabel,
   linkEffect,
+  noSteps,
   noUndo,
   nowSentence,
   operationWords,
@@ -39,7 +41,6 @@ import {
   settingSentence,
   stateSentence,
   stopSentence,
-  targetStateLabel,
   undoQuestion,
   undoSentence,
   whatItDoes,
@@ -218,6 +219,10 @@ describe('the state of a radio change', () => {
   it('claims neither when there is no record of what was sent', () => {
     expect(anythingSent(undefined)).toBeUndefined();
     expect(stateSentence('failed', facts(retune()), undefined)).toMatch(/no record of what was sent/);
+    // What a restart of Nocturne leaves: a result, and nothing in it.
+    const empty = resultOf({ state: 'failed', error: 'Nocturne was closed during the apply' });
+    expect(anythingSent(empty)).toBeUndefined();
+    expect(stateSentence('failed', facts(retune()), empty)).toMatch(/no record of what was sent/);
   });
 
   it('counts an arming that failed as something that was sent', () => {
@@ -238,8 +243,30 @@ describe('the state of a radio change', () => {
   });
 
   it('calls a dead-man that ran an ending, not something still to come', () => {
-    expect(targetStateLabel('guard_fired')).toBe('Put back by the device');
-    expect(targetStateLabel('failed')).toBe('Failed');
+    expect(deviceState('guard_fired')?.label).toBe('Put back by the device');
+    expect(deviceState('rolled_back')?.label).toBe('Put back');
+    expect(deviceState('failed')).toEqual({ tone: 'crit', label: 'Failed' });
+  });
+
+  it('calls a device waiting only where no step of it was missed', () => {
+    expect(deviceState('pending')).toEqual({ tone: 'idle', label: 'Waiting' });
+    expect(deviceState('pending', 'unreadable')).toEqual({ tone: 'idle', label: 'Not known' });
+    expect(deviceState('pending', 'reading')).toBeUndefined();
+    // Whatever it had reached, nobody is at it any more.
+    expect(deviceState('pending', 'interrupted')?.label).toBe('Interrupted');
+    expect(deviceState('applying', 'interrupted')?.label).toBe('Interrupted');
+    expect(deviceState('applying')?.label).toBe('Applying');
+  });
+
+  it('says why no step is shown, and never that none was done', () => {
+    const texts = (
+      [{ status: 'reading' }, { status: 'unreadable', why: 'gone' }, { status: 'interrupted', why: 'gone' }] as const
+    ).map(noSteps);
+    expect(texts).toEqual([
+      'Reading which steps have been done.',
+      'Which steps have been done could not be read.',
+      'Which steps had been done when it stopped is not on record.',
+    ]);
   });
 });
 

@@ -401,6 +401,70 @@ test.describe('applying', () => {
     expect(console.messages).toEqual([]);
   });
 
+  test('shows each step as it happens, to a page that is opened in the middle too', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    const device = await startLab(rpc, 'Midway');
+    // Afterwards the switch has to reach an address on its own network that
+    // nobody has, and waits ten seconds of the lab's time for it.
+    const id = await planned(
+      rpc,
+      'Give the switch an address',
+      device,
+      ['interface Loopback0', 'ip address 10.9.0.1 255.255.255.0', 'exit'],
+      { options: { verify: { pings: ['10.9.0.77'] } } },
+    );
+    await openApp(page, `/changes/${id}`, { backend });
+    await page.getByRole('checkbox', { name: 'I have reviewed the plans' }).check();
+    await page.getByRole('button', { name: /Approve & apply to 1 device/ }).click();
+
+    // A paused lab has no time, so the change stays where it is for as long as is needed.
+    await expect
+      .poll(
+        async () => {
+          const { job_id } = await rpc<{ job_id: string | null }>('changes.get', { id });
+          if (!job_id) return '';
+          return (await rpc<{ log: { message: string }[] }>('jobs.get', { id: job_id })).log.at(-1)?.message;
+        },
+        { timeout: 60_000, intervals: [100] },
+      )
+      .toContain('apply — ');
+    await rpc('labs.speed', { id: running, speed: 0 });
+
+    const rows = cards(page).first().getByTestId('apply-step');
+    const status = () => rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-status')));
+    /** The name of each step and what was said of it, without the time. */
+    const said = () =>
+      rows.evaluateAll((nodes) => nodes.map((node) => [...node.children].slice(1, 3).map((part) => part.textContent)));
+    const inTheMiddle = async () => {
+      await expect
+        .poll(status)
+        .toEqual(['done', 'done', 'done', 'done', 'done', 'running', 'waiting', 'waiting']);
+      await expect(rows.nth(5)).toContainText('Verify');
+      await expect(page.getByRole('region', { name: 'Applying' })).toBeVisible();
+      return (await said()).slice(0, 5);
+    };
+    const whileOpen = await inTheMiddle();
+    expect(whileOpen[4]).toEqual(['Send', '3 commands accepted']);
+    await page.reload();
+    await pageLoaded(page);
+    expect(await inTheMiddle()).toEqual(whileOpen);
+
+    // Nobody answers the ping, so the change is taken back. What was told on
+    // the way is what the engine then has on record.
+    await rpc('labs.speed', { id: running, speed: 16 });
+    await expect(page.getByText('Rolled back', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+    await expect.poll(status).toEqual(['done', 'done', 'done', 'done', 'done', 'failed', 'done']);
+    const { targets } = await rpc<{ targets: { result: { steps: { detail: string }[] } }[] }>('changes.get', { id });
+    expect((await said()).map(([, detail]) => detail)).toEqual(targets[0]?.result.steps.map((step) => step.detail));
+    expect((await said()).slice(0, 5)).toEqual(whileOpen);
+    await expect(rows.nth(5)).toContainText('ping 10.9.0.77: 0% of the packets came back');
+    expect(console.messages).toEqual([]);
+  });
+
   test('is refused by the engine when the device drifted, in the engine’s own words', async ({
     page,
     request,

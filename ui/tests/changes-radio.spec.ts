@@ -755,6 +755,10 @@ test.describe('while a radio change is being applied', () => {
     );
     await expect(page.getByTestId('state-sentence')).toHaveText('Being applied now.');
     await expect(page.getByTestId('apply-step')).toHaveCount(0);
+    const card = page.getByTestId('device-card');
+    await expect(card).toContainText('Which steps have been done could not be read.');
+    await expect(card.getByText('Not known', { exact: true })).toBeVisible();
+    await expect(card.getByText('Waiting', { exact: true })).toHaveCount(0);
     await expect(page.getByTestId('armed-revert')).toHaveAttribute('data-standing', 'at work');
   });
 
@@ -771,9 +775,21 @@ test.describe('while a radio change is being applied', () => {
     );
     await expect(banner(page)).toHaveCount(0);
     await expect(page.getByTestId('apply-step')).toHaveCount(0);
+    const card = page.getByTestId('device-card');
+    await expect(card).toContainText('Which steps had been done when it stopped is not on record.');
+    for (const word of ['Applying', 'Waiting']) await expect(page.getByText(word, { exact: true })).toHaveCount(0);
     // Nobody is driving it, so there is nobody to stop.
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
     await expect(page.getByTestId('armed-revert')).toContainText('It would put frequency back to 5745.');
+
+    // One that broke off while Nocturne went on running has its steps still, and no next one.
+    await open(page, {
+      changes,
+      jobs: [{ ...job, state: 'failed', error: 'the operation stopped unexpectedly (internal error)' }],
+      guards: [own()],
+    });
+    await expect(page.getByRole('region', { name: 'Interrupted' })).toContainText('The operation stopped unexpectedly');
+    expect(await attributes(page.getByTestId('apply-step'), 'data-status')).toEqual(before.map(() => 'done'));
   });
 
   test('its own dead-man is at work, and nobody is asked to remove it', async ({ page }) => {
@@ -882,6 +898,24 @@ test.describe('how a radio change ended', () => {
     await expect(page.getByTestId('device-card')).toContainText('Nothing was sent.');
     await banner.getByRole('button', { name: 'Plan again' }).click();
     await expect.poll(() => callsTo(page, 'changes.plan')).toEqual([{ id: radio.RETUNE }]);
+  });
+
+  test('a record without a step is not read as one of nothing having been sent', async ({ page }) => {
+    // What a start of Nocturne makes today of a change it was closed in the middle of (`db::recover_interrupted`).
+    const error = 'Nocturne was closed during the apply — check these devices: TOWER-A';
+    await open(page, {
+      changes: [radio.retune({ state: 'failed', result: radio.resultOf({ state: 'failed', error }) })],
+      guards: [own()],
+    });
+    await expect(page.getByTestId('state-sentence')).toHaveText(
+      'It failed, and there is no record of what was sent. Read TOWER-A before anything else is done.',
+    );
+    const card = page.getByTestId('device-card');
+    await expect(card).toContainText(error);
+    await expect(card).toContainText('whether anything was sent is not known');
+    await expect(card).not.toContainText('Nothing was sent');
+    await expect(page.getByTestId('stopped')).toHaveCount(0);
+    await expect(page.getByTestId('armed-revert')).toHaveAttribute('data-standing', 'left behind');
   });
 });
 

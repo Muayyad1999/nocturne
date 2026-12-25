@@ -29,7 +29,14 @@ import type {
 } from '@/api/types/changes';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, formatDuration } from '@/lib/format';
-import { RISK_LABEL, TARGET_STATE_LABEL, type Linked, type StepperRow, type UndoNotice } from '../change';
+import {
+  RISK_LABEL,
+  TARGET_STATE_LABEL,
+  targetStateTone,
+  type Linked,
+  type StepperRow,
+  type UndoNotice,
+} from '../change';
 import type { Underway } from '../live';
 
 export type RadioStep = RadioPlan['step'];
@@ -339,10 +346,15 @@ export function reachSentence(value: RadioReachValue, device: string, via: strin
 /** The steps that send something to the device: once one was tried, a failure may have left a trace. */
 const SENDING = new Set(['arm', 'armed', 'set', 'survey', 'drill', 'guard_remove']);
 
-/** Whether the record shows that anything was sent, or was tried; `undefined` where there is no record. */
+/**
+ * Whether the record shows that anything was sent, or was tried; `undefined`
+ * where there is no record. One without a single step is none: every change
+ * that is tried has at least the step it stopped at.
+ */
 export function anythingSent(result: Pick<TargetResult, 'sent' | 'steps'> | undefined): boolean | undefined {
   if (!result) return undefined;
-  return result.sent.length > 0 || result.steps.some((step) => SENDING.has(step.name));
+  if (result.sent.length > 0) return true;
+  return result.steps.length > 0 ? result.steps.some((step) => SENDING.has(step.name)) : undefined;
 }
 
 /**
@@ -410,11 +422,32 @@ function doneSentence({ step, plan, device, nothing }: RadioFacts): string {
   }
 }
 
-/** How it ended on the device. A dead-man that ran is an ending here, not something still to come. */
-export function targetStateLabel(state: TargetState): string {
-  if (state === 'guard_fired') return 'Put back by the device';
-  if (state === 'rolled_back') return 'Put back';
-  return TARGET_STATE_LABEL[state];
+/** The state of the device, beside its name. A dead-man that ran is an ending here, not something still to come. */
+export function deviceState(
+  state: TargetState,
+  how: Underway['status'] = 'known',
+): { tone: StatusTone; label: string } | undefined {
+  const underWay = state === 'pending' || state === 'applying';
+  if (underWay && how === 'interrupted') return { tone: 'warn', label: 'Interrupted' };
+  // Until the engine is done with a device its record says `pending`: that is
+  // "waiting" only where no step is known to have been reported.
+  if (state === 'pending' && how === 'reading') return undefined;
+  if (state === 'pending' && how === 'unreadable') return { tone: 'idle', label: 'Not known' };
+  const label =
+    state === 'guard_fired'
+      ? 'Put back by the device'
+      : state === 'rolled_back'
+        ? 'Put back'
+        : TARGET_STATE_LABEL[state];
+  return { tone: targetStateTone(state), label };
+}
+
+/** In place of the steps, where none can be shown. */
+export function noSteps({ status }: Underway): string {
+  if (status === 'interrupted') return 'Which steps had been done when it stopped is not on record.';
+  return status === 'reading'
+    ? 'Reading which steps have been done.'
+    : 'Which steps have been done could not be read.';
 }
 
 /** Where a change stands while it runs, for the banner above it. */

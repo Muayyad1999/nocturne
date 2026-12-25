@@ -64,14 +64,17 @@ const BEFORE: radio.StepEntry[] = [
   ['reach_test', 'two reads in a row showed TOWER-B gone', true, 5],
 ];
 
-const applying = radio.retune({
-  state: 'applying',
-  result: radio.resultOf({
-    state: 'applying',
-    steps: radio.steps(...BEFORE),
-    sent: radio.SENT_RETUNE.slice(0, 2),
-  }),
-});
+const applying = radio.underway(radio.retune(), ...BEFORE);
+/** The same, had Nocturne been closed there: the job is over, and its log is gone. */
+const interrupted = {
+  ...applying,
+  jobs: applying.jobs.map((job) => ({
+    ...job,
+    state: 'failed' as const,
+    error: 'Nocturne was closed while this was running',
+    log: [],
+  })),
+};
 
 const applied = radio.retune({
   state: 'applied',
@@ -221,7 +224,8 @@ const SHOTS_OF: Record<string, Shot> = {
     width: 1280,
   },
   approved: { world: { changes: [radio.retune({ state: 'approved' })] }, route: change(radio.RETUNE), width: 1280 },
-  applying: { world: { changes: [applying], guards: [own] }, route: change(radio.RETUNE), width: 1280 },
+  applying: { world: { ...applying, guards: [own] }, route: change(radio.RETUNE), width: 1280 },
+  interrupted: { world: { ...interrupted, guards: [own] }, route: change(radio.RETUNE), width: 1280 },
   applied: { world: { changes: [applied], guards: [{ ...own, open: false }] }, route: change(radio.RETUNE), width: 1280 },
   'put-back': { world: { changes: [putBack], guards: [{ ...own, open: false }] }, route: change(radio.RETUNE), width: 1280 },
   lost: { world: { changes: [lost], guards: [own] }, route: change(radio.RETUNE), width: 1280 },
