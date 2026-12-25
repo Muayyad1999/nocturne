@@ -2044,6 +2044,38 @@ cli:
         );
     }
 
+    /// A platform prints a value with quotes or without, and its profile has a
+    /// pattern for each.
+    #[test]
+    fn a_secret_that_two_patterns_find_is_one_secret() {
+        const SECRETIVE: &str = r#"
+id: acme_secretive
+name: Acme, with secrets
+config:
+  secrets:
+    - '\bpassphrase="(?P<secret>[^"]*)"'
+    - '\b(?:passphrase|key)=(?P<secret>\S+)'
+    - 'WPA-\w+'
+"#;
+        let platform = Registry::empty().add(SECRETIVE, Origin::Builtin).unwrap();
+        let text = "WPA-staple key=5180 passphrase=\"correct horse\"\nkey=\"\" key=battery\n";
+        let found: Vec<_> = platform
+            .secrets_in(text)
+            .iter()
+            .map(|secret| (secret.said, secret.value))
+            .collect();
+        // In the order they stand in, without their quotes; no value is none.
+        assert_eq!(
+            found,
+            vec![
+                ("WPA-staple", "WPA-staple"),
+                ("key=5180", "5180"),
+                ("passphrase=\"correct horse", "correct horse"),
+                ("key=battery", "battery"),
+            ]
+        );
+    }
+
     #[test]
     fn adding_to_a_list_is_refused_when_there_is_nothing_to_add_to() {
         let mut registry = Registry::empty();

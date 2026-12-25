@@ -757,6 +757,11 @@ collect:
             r"read_only: ['^/interface \S+ (?:(?:registration-table |station )?print|monitor [\w-]+ once$)']",
         );
         load(&plain);
+        // Nor need it be for every name that radios have somewhere.
+        load(&with(
+            r"station print|monitor)\b']",
+            r"station print)\b', '^/interface \S+ monitor wlan\d+ once$']",
+        ));
 
         let survey = refused(&with(
             "/interface wireless monitor {interface} once",
@@ -1223,6 +1228,34 @@ collect:
             !device
                 .commands_run()
                 .contains(&"/interface wireless monitor wlan2 once".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_step_per_row_knows_what_the_one_before_it_read() {
+        let yaml = with(
+            "    - command: /interface w60g print detail",
+            r"    - command: /interface wireless registration-table print count {interface}
+      stack: wireless
+      per: row
+      for: state == 'running-ap'
+      merge_on: interface
+      parser: colon
+      map: {peers: clients}
+    - command: /interface w60g print detail",
+        );
+        let mut device = both_stacks().with(
+            "/interface wireless registration-table print count wlan1",
+            "clients: 3\n",
+        );
+        let snapshot = collect(&yaml, &mut device, &[Kind::Radio]).await;
+        assert_eq!(snapshot.problems, vec![], "only wlan1 is running");
+        assert_eq!(
+            radios(&snapshot)
+                .iter()
+                .map(|radio| radio.peers)
+                .collect::<Vec<_>>(),
+            vec![Some(3), None, None]
         );
     }
 
