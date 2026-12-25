@@ -605,6 +605,14 @@ raised by other features through `alerts.raise`, and configuration-change
 alerts (a record of something that happened), are left alone. Switching
 monitoring back on starts from the next poll and the next run.
 
+**A deleted device's alerts end before they go** (`alerts::forget_device`).
+Its alerts are dropped with it, and the open ones are resolved first, whoever
+raised them, with a note that says why: `alerts.changed` for each, and the
+resolved notice of those whose firing notice went out. Dropped without a
+word, an alert would leave every screen it rang on ringing about a row that
+is no longer there to acknowledge, and an incident in a chat or a pager that
+never closes.
+
 **One key, one open alert** holds under concurrency: looking for the open
 alert and writing the new one (or the counted one, the acknowledged one, the
 resolved one) is a single store transaction. Polls and checks finish on
@@ -1054,7 +1062,9 @@ own list; screens given when a window's end lets the notice out, at a
 sighting and at the scheduler's pass, from the channels as they are then;
 `screens` unchanged by later edits of the rule and the channels and by a
 later severity, and the resolved notice marking the same channels; none for
-an alert announced before screen channels existed; a screen channel marked
+an alert announced before screen channels existed; the alerts about a
+deleted device ending for everybody who was told, and only for them, before
+they go with it; a screen channel marked
 sent for both notices in place, with nothing delivered or logged; a test
 publishing one `notify.screen_tested` and audited, also while the channel is
 switched off; `alerts.summary` counting firing alerts on screen channels

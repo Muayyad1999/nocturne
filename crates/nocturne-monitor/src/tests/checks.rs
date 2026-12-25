@@ -1434,12 +1434,13 @@ async fn deleting_a_device_takes_its_checks_with_it() {
     // The checks go when the feature hears that the device was deleted,
     // which happens on the event bus: waited for with a deadline, not slept
     // through for a fixed time.
+    let deadline = listeners::soon();
     while crate::checks::store::get(&harness.app, &check)
         .unwrap()
         .is_some()
     {
         assert!(
-            std::time::Instant::now() < listeners::soon(),
+            std::time::Instant::now() < deadline,
             "the device's checks were never forgotten"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;

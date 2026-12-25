@@ -211,7 +211,32 @@ pub fn open_of_device(app: &App, device_id: &str) -> AppResult<Vec<Alert>> {
     })
 }
 
-pub fn forget_device(app: &App, device_id: &str) -> AppResult<()> {
+/// Drop the alerts of a device that has been deleted, once the open ones
+/// have ended.
+///
+/// Ended, and not only dropped: nothing looks at the device again, so this
+/// is the last moment at which anybody can be told. Every screen an alert
+/// rang on would ring on about a row that is no longer there to acknowledge,
+/// and whoever was sent it would keep an incident that never closes. It is
+/// the end a device gets whose monitoring is switched off
+/// (`rules::stand_down`), here for every alert about it, whoever raised it:
+/// there is no device left for any of them to be true of.
+pub fn forget_device(app: &App, device_id: &str, now: i64) -> AppResult<()> {
+    for alert in open_of_device(app, device_id)? {
+        let channels = rule_channels(app, &alert);
+        let ended = resolve(
+            app,
+            Target::Id(&alert.id),
+            now,
+            None,
+            Some("The device was deleted, so this is no longer being watched."),
+            &channels,
+        );
+        // The device is gone either way, and so are its alerts.
+        if let Err(err) = ended {
+            tracing::warn!(alert = %alert.id, %err, "an alert about a deleted device could not be closed");
+        }
+    }
     app.store().with(|conn| {
         conn.execute(
             "DELETE FROM monitor_alerts WHERE device_id = ?1",

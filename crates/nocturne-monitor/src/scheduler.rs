@@ -367,12 +367,13 @@ fn stand_down_unmonitored(app: &App, payload: &Value) {
 
 fn forget_devices(app: &App, payload: &Value) {
     let state = app.state::<MonitorState>();
+    let now = state.now();
     for id in payload["ids"].as_array().into_iter().flatten() {
         let Some(id) = id.as_str() else { continue };
         state.forget(id);
         let _ = interfaces::forget(app, id);
         let _ = crate::qos::forget(app, id);
-        let _ = alerts::forget_device(app, id);
+        let _ = alerts::forget_device(app, id, now);
         // A check belongs to its device: when the device goes, so do its
         // checks and everything they found.
         if let Ok(rows) = checks::store::of_device(app, id) {

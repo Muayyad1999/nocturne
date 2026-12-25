@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::listeners;
 use super::notifications::{MINUTES, listen, window};
 use crate::db::{
     channel_secret_id,
@@ -1265,6 +1266,98 @@ async fn testing_a_screen_channel_publishes_one_test_event_and_is_audited() {
     );
 }
 
+#[tokio::test]
+async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_told() {
+    // A switch is taken out: it goes down, the siren starts, and whoever is
+    // at it deletes the device. The alert goes with the device; without a
+    // word, every screen would ring on about a row that is no longer there
+    // to acknowledge, and the chat keep an incident that never ends.
+    let (harness, clock) = harness().await;
+    let (_, hears) = webhook(&harness, "hook").await;
+    harness.only_rule("builtin.device_down").await;
+    let device = a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
+    let the_rules = open_about(&harness, &device).await;
+    let another_features = raise(
+        &harness,
+        "logs:r1:SW1:Gi0/3",
+        "critical",
+        json!({"device_id": device}),
+    )
+    .await;
+    // Acknowledged, so nobody is rung by it any more, and still open.
+    harness
+        .rpc("alerts.ack", json!({"id": another_features["id"]}))
+        .await;
+    // Never announced, so its end is no news either.
+    let nobodys = raise(
+        &harness,
+        "k-nobody",
+        "critical",
+        json!({"device_id": device, "notify": []}),
+    )
+    .await;
+    let elsewhere = raise(&harness, "k-elsewhere", "critical", json!({})).await;
+    assert_eq!(hears.events(3).await, ["firing"; 3]);
+    let mut events = harness.app.subscribe();
+
+    crate::scheduler::spawn(&harness.app);
+    harness
+        .rpc("devices.delete", json!({"ids": [device]}))
+        .await;
+    // Heard on the event bus: waited for with a deadline.
+    let mut ended: Vec<(Value, Value, Value)> = Vec::new();
+    while ended.len() < 3 {
+        let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+            .await
+            .expect("each of the three ends")
+            .expect("the bus");
+        let alert = &event.payload["alert"];
+        if event.topic == "alerts.changed" && alert["state"] == "resolved" {
+            assert_eq!(
+                alert["detail"],
+                "The device was deleted, so this is no longer being watched."
+            );
+            ended.push((
+                alert["id"].clone(),
+                event.payload["notification"].clone(),
+                alert["screens"].clone(),
+            ));
+        }
+    }
+    let of = |alert: &Value| {
+        ended
+            .iter()
+            .find(|(id, _, _)| *id == alert["id"])
+            .map(|(_, notification, screens)| (notification.clone(), screens.clone()))
+            .unwrap_or_else(|| panic!("{alert} ends: {ended:?}"))
+    };
+    let told = (json!("resolved"), json!([BUILTIN_SCREENS]));
+    assert_eq!(of(&the_rules), told);
+    assert_eq!(of(&another_features), told);
+    assert_eq!(of(&nobodys), (Value::Null, json!([])));
+    assert_eq!(
+        hears.events(5).await,
+        ["firing", "firing", "firing", "resolved", "resolved"]
+    );
+
+    // And then they are gone, with the device; what is about something else
+    // rings on.
+    let deadline = listeners::soon();
+    while harness.all_alerts().len() > 1 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the alerts of the deleted device are still on record"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(harness.all_alerts()[0].id, elsewhere["id"]);
+    assert_eq!(
+        harness.rpc("alerts.summary", json!({})).await["on_screens"],
+        json!({"firing": 1, "worst": "critical"})
+    );
+    harness.app.shutdown();
+}
+
 // ------------------------------------------------------------- the summary
 
 #[tokio::test]
@@ -2093,11 +2186,7 @@ async fn a_start_cut_short_among_the_rules_is_finished_by_the_next_and_leaves_no
         )
         .await["id"]
         .clone();
-    let named = [
-        "builtin.cpu_high",
-        "builtin.device_down",
-        "builtin.uplink_down",
-    ];
+    let named = ["builtin.device_down", "builtin.uplink_down"];
     for rule in named {
         harness
             .rpc("alerts.rules.save", json!({"id": rule, "notify": [hook]}))
@@ -2130,7 +2219,7 @@ async fn a_start_cut_short_among_the_rules_is_finished_by_the_next_and_leaves_no
             .collect()
     };
 
-    // The start stops after the first of the three rules, where a power cut
+    // The start stops after the first of the two rules, where a power cut
     // would leave it.
     store
         .with(|conn| {
@@ -2164,10 +2253,25 @@ async fn a_start_cut_short_among_the_rules_is_finished_by_the_next_and_leaves_no
         .unwrap();
     crate::notify::ensure_builtin_screens(&harness.app).unwrap();
     assert_eq!(joined().await, named, "each of them once");
-    let audited = audited();
-    for rule in named {
-        assert!(audited.contains(&json!(rule)), "{rule}: {audited:?}");
-    }
+    let entries: Vec<(String, Value)> = audit_entries(&harness, "alert.rule.screens_added")
+        .into_iter()
+        .map(|entry| (entry.message, entry.body.expect("which rules")))
+        .collect();
+    let left = named.iter().find(|rule| **rule != changed[0]);
+    assert_eq!(
+        entries,
+        [
+            (
+                "Added the built-in screen channel to 1 alert rule that names its own channels, so that the desktop keeps showing what it showed".to_string(),
+                json!({"rule_ids": [left]})
+            ),
+            (
+                "Added the built-in screen channel to 2 alert rules that name their own channels, so that the desktop keeps showing what it showed".to_string(),
+                json!({"rule_ids": named})
+            ),
+        ],
+        "newest first: what the second start still had to add, and what the first set out to"
+    );
     assert_eq!(channel(&harness, BUILTIN_SCREENS).await["builtin"], true);
 }
 
