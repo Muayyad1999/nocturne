@@ -357,7 +357,7 @@ function LinksTable({
     {
       id: 'link',
       header: 'Link',
-      width: 210,
+      width: 208,
       required: true,
       sortValue: (row) => row.name,
       cell: (row) => (
@@ -384,14 +384,14 @@ function LinksTable({
     {
       id: 'ends',
       header: 'Master, then slave',
-      width: 218,
+      width: 214,
       sortValue: (row) => endText(row.master),
       cell: (row) => <Two first={<End role="Master" end={row.master} />} second={<End role="Slave" end={row.slave} />} />,
     },
     {
       id: 'channel',
       header: 'Channel',
-      width: 90,
+      width: 100,
       sortValue: (row) =>
         row.channel ? row.channel.control_mhz + row.channel.offset_mhz : (row.frequency_mhz ?? null),
       cell: (row) => <Air row={row} unchecked={markUnverified && row.unverified} />,
@@ -424,7 +424,7 @@ function LinksTable({
     {
       id: 'moved',
       header: 'Last move',
-      width: 118,
+      width: 114,
       ...(rows.every((row) => row.last_move !== undefined)
         ? { sortValue: (row: LinkSummary) => (row.last_move && !isFirstSeen(row.last_move) ? row.last_move.at : null) }
         : {}),
