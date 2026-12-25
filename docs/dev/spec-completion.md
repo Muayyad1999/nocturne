@@ -281,9 +281,9 @@ watched here."
 
 `RuleDrawer` gains the condition "A service check": *which* — any, any of
 these kinds, or one check — and *finds it* down / with a warning / cannot run
-(`Condition::CheckState { check, kinds, state }`). `conditionText` says it back:
-"An HTTPS check finds the service down". "Test this rule" already works in the
-engine.
+(`Condition::CheckState { check, kinds, state }`). `conditionText` says it
+back: "An HTTPS check finds the service down". "Test this rule" already works
+in the engine.
 
 ### Tests
 
@@ -480,12 +480,13 @@ device. If the cause has none:
   `dedup_key(rule, parent, "behind:<port>")`, about the parent, instance the
   port: "10 devices behind SW-CORE Gi1/0/5 do not answer", or, with a `via`,
   "10 devices behind the switch in the gatehouse (SW-CORE Gi1/0/5) do not
-  answer"; for a part of them "9 of 11 devices behind … fell silent within
-  40 s". The detail names the first ten and says what is known of the port:
-  "The port is down." / "The port is up, so whatever is on it has lost its
-  power or failed." / "The port was last read 40 min ago." It resolves when one
-  of them answers, or, for a part, when half of that part does. (The sweep in `rules.rs` that resolves an alert whose
-  instance no finding names leaves keys with `behind:` to this module.)
+  answer"; for a part of them "9 of 11 devices behind … fell silent within 40
+  s". The detail names the first ten and says what is known of the port: "The
+  port is down." / "The port is up, so whatever is on it has lost its power or
+  failed." / "The port was last read 40 min ago." It resolves when one of them
+  answers, or, for a part, when half of that part does. (The sweep in
+  `rules.rs` that resolves an alert whose instance no finding names leaves
+  keys with `behind:` to this module.)
 
 **When the cause ends** every device that was behind it is due at once and
 every 15 s, and its notice waits for `outage_settle_s` (180 s): a switch powers
@@ -623,17 +624,16 @@ transports): `thirty_devices_behind_one_switch_are_one_notice`,
 `the_wait_ends_when_a_parent_cannot_be_asked_in_time`,
 `a_window_over_the_parent_keeps_the_children_quiet`,
 `a_restart_in_the_middle_of_an_outage_announces_nothing_twice`,
-`a_loop_is_refused_and_named`,
-`the_map_never_overwrites_what_a_person_typed`,
+`a_loop_is_refused_and_named`, `the_map_never_overwrites_what_a_person_typed`,
 `a_shared_subnet_is_not_a_parent`,
 `a_host_is_placed_at_the_port_its_mac_was_learnt_on`,
 `the_summary_counts_an_outage_once`,
 `the_list_of_a_device_shows_its_alert_whatever_it_is_behind`,
-`two_thousand_devices_are_judged_in_under_a_second`.
-Interface: unit tests of the tree's order and of a device with two parents;
-end to end (`ui/tests/outages.spec.ts`): the demo campus with DS1, AS1 and AS2
-powered off in one go shows one alert with two devices behind it, and none
-after they are powered on.
+`two_thousand_devices_are_judged_in_under_a_second`. Interface: unit tests of
+the tree's order and of a device with two parents; end to end
+(`ui/tests/outages.spec.ts`): the demo campus with DS1, AS1 and AS2 powered
+off in one go shows one alert with two devices behind it, and none after they
+are powered on.
 
 ---
 
@@ -959,9 +959,10 @@ enum ShareProtocol { Smb, Nfs }                                    // 445 2049
   greeting, are facts of the run (`facts.server`, `facts.said`), shown through
   the one rule for text (part 10a).
 
-These four kinds run every five minutes unless told otherwise: some servers
-count visitors. The form says so, and that a mail or database server may write
-a line about each visit.
+These four kinds run every five minutes unless told otherwise (`checks.kinds`
+gains `default_interval_s`, and a new check without an interval takes it):
+some servers count visitors. The form says so, and that a mail or database
+server may write a line about each visit.
 
 **`tcp`** gains `expect: Option<String>`: the server's first words must hold it
 (`SSH-2.0`). **`http` and `https`** gain `forbid_text`: the page must not hold
@@ -974,10 +975,10 @@ gains `warn_ms`: an answer slower than this is a warning, code `slow`:
 
 ### Watching an answer for change
 
-`dns`, `tls`, `https` and `snmp` gain `watch: Option<bool>`. The first answer is
-remembered as the accepted one; from then on a different answer is a `warning`
-with the code `changed` and both values in the message, until a person accepts
-the new one or the old one comes back.
+`dns`, `tls`, `https` and `snmp` gain `watch: Option<bool>`. The first answer
+is remembered as the accepted one; from then on a different answer is a
+`warning` with the code `changed` and both values in the message, until a
+person accepts the new one or the old one comes back.
 
 | Kind | What is compared |
 |---|---|
@@ -994,8 +995,8 @@ rule, "A watched answer changed" (`check_state {kinds: ["dns", "tls", "https",
 `changed`, and the built-in "Certificate about to expire" no longer matches a
 warning with that code.
 
-`checks.try {device_id, spec, host?, timeout_ms?}` runs once and answers `{state:
-CheckState}`, keeping nothing: the form's **Try it** button.
+`checks.try {device_id, spec, host?, timeout_ms?}` runs once and answers
+`{state: CheckState}`, keeping nothing: the form's **Try it** button.
 
 Refusals (`invalid`, `details.field`):
 
@@ -1007,16 +1008,17 @@ Refusals (`invalid`, `details.field`):
 | `watch` | "a port has no answer to compare; watch a `dns`, `tls`, `https` or `snmp` check" |
 | `warn_ms` | "the warning time must be shorter than the time a run may take (2,000 ms)" |
 
-The screen: four more cards in `CheckDrawer`, with ready-made payloads for `udp`
-(SIP `OPTIONS`, a TFTP read request, a line of text); *Warn when slower than*
-and *Tell me when the answer changes* under *What answers*; in `CheckView` a
-changed answer shows both values one under the other with [This is right now]
-(accept) and [Run now].
+The screen: four more cards in `CheckDrawer`, with ready-made payloads for
+`udp` (SIP `OPTIONS`, a TFTP read request, a line of text); *Warn when slower
+than* and *Tell me when the answer changes* under *What answers*; in
+`CheckView` a changed answer shows both values one under the other with [This
+is right now] (accept) and [Run now].
 
-Where: `nocturne-netprobe` gains `udp.rs`, `mail.rs`, `database.rs`, `share.rs`
-(each one exchange over a connected socket, a deadline, no secret, errors as
-`ProbeError`), and `http.rs` the search; `nocturne-monitor/src/checks/**` the
-kinds. Specification: `docs/dev/spec-netprobe.md`, `docs/dev/features/monitor.md`.
+Where: `nocturne-netprobe` gains `udp.rs`, `mail.rs`, `database.rs`,
+`share.rs` (each one exchange over a connected socket, a deadline, no secret,
+errors as `ProbeError`), and `http.rs` the search;
+`nocturne-monitor/src/checks/**` the kinds. Specification:
+`docs/dev/spec-netprobe.md`, `docs/dev/features/monitor.md`.
 
 ### Tests
 
@@ -1045,8 +1047,8 @@ Against servers the tests start on loopback, speaking real bytes:
 **Today** (read): a webhook, Slack, Teams, Discord or e-mail channel is told
 once that an alert fires and once that it resolved. If that one message is
 missed, nothing follows. A channel has no quiet hours. When an open alert is
-seen again with a higher severity the record changes and nobody hears of it; its
-title stays the old one (`alerts.rs`, `fire`, the counted sighting). An
+seen again with a higher severity the record changes and nobody hears of it;
+its title stays the old one (`alerts.rs`, `fire`, the counted sighting). An
 acknowledgement cannot be taken back. A channel that would send nothing — no
 address stored, the vault locked — is shown as a problem only after the first
 alert was lost on it (`status.rs` looks at `last_error`).
@@ -1076,10 +1078,10 @@ again every `every_min` minutes after its last successful message, up to
 `at_most`. Acknowledging, snoozing or resolving stops it. The message says so:
 "Still down after 1 h 15 min, and nobody has taken it (reminder 5)".
 
-**Quiet hours** (`from`, `to`, `days`, `keep: none | critical`), on the clock of
-the machine Nocturne runs on, which the editor names ("on this server's clock:
-14:32 now"). In them nothing is sent, except critical alerts with `keep:
-critical`. What was held back is not lost:
+**Quiet hours** (`from`, `to`, `days`, `keep: none | critical`), on the clock
+of the machine Nocturne runs on, which the editor names ("on this server's
+clock: 14:32 now"). In them nothing is sent, except critical alerts with
+`keep: critical`. What was held back is not lost:
 
 * an alert that is still firing when the quiet hours end is sent then, once;
 * a *resolved* for an alert this channel was told of before they began is sent
@@ -1098,6 +1100,15 @@ does not change. A fall in severity is recorded and not sent. (So
 `docs/dev/features/detect.md` no longer has to say that a rise reaches no
 channel.)
 
+**Up and down.** A link that flaps every few minutes sends two messages each
+time (read: every resolve ends the alert, and the next sighting is a new one).
+When the same key fires for the `flap_count`th time (4) within
+`flap_window_min` (60), the alert says so — "Gi1/0/3 on AS2 keeps going down
+(4 times in 37 min)" — and stays open until its condition has been clear for
+`flap_quiet_min` (15): one message when it begins, one when it is over.
+`Alert` gains `flaps: u32`, how often it came back while open. `flap_count: 0`
+switches it off.
+
 **Taking an acknowledgement back**: `alerts.unack {id, note?}` → `Alert`:
 `firing` again, `acked_at` and `ack_note` cleared, the note and who had it kept
 in the event log, repeats run on from now. `conflict` when it is not
@@ -1109,9 +1120,9 @@ up and the alert is still open.
 
 A new table, `monitor_notices (alert_id, channel_id, first_at, last_at, stage,
 severity, repeats, held)`, one row for each alert and channel. It is how the
-pass of the scheduler that pays what is owed (`announce_owed`, every 15 s) finds
-the repeats that are due, what quiet hours hold back, and which channels a
-*resolved* goes to — the ones that heard the alert, even if the rule names
+pass of the scheduler that pays what is owed (`announce_owed`, every 15 s)
+finds the repeats that are due, what quiet hours hold back, and which channels
+a *resolved* goes to — the ones that heard the alert, even if the rule names
 others by now. Rows go with their alert. A restart repeats nothing early.
 
 `Stage` gains `Worse`, `Again` and `Digest`. The generic webhook's body gains
@@ -1125,18 +1136,18 @@ message is still that.
 * **`monitor.status.problems`** gains one entry of kind `channel` for each
   enabled channel that would send nothing, in the words its test gives
   (`notify::refusal`): "`Night phone` sends nothing: it has no address
-  stored"; and one, once, when the vault is locked and a channel's address is in
-  it: "The credential vault is locked, so 3 notification channels send nothing
-  until it is unlocked." It is there from the moment it is true, not from the
-  first loss.
-* **`notify.audience {rule_id?, severity, device_id?, at?}`** → `{channels: [{id,
-  name, kind, hears: bool, why, repeats: Option<String>}]}`: who would be told,
-  and why not. "`E-mail` — not now: quiet until 07:00, then in one message."
-  "`Slack` — only from high upwards." Used by the rule editor ("Who hears it"
-  under *Notify*) and by the alert drawer ("Who was told": from
+  stored"; and one, once, when the vault is locked and a channel's address is
+  in it: "The credential vault is locked, so 3 notification channels send
+  nothing until it is unlocked." It is there from the moment it is true, not
+  from the first loss.
+* **`notify.audience {rule_id?, severity, device_id?, at?}`** → `{channels:
+  [{id, name, kind, hears: bool, why, repeats: Option<String>}]}`: who would
+  be told, and why not. "`E-mail` — not now: quiet until 07:00, then in one
+  message." "`Slack` — only from high upwards." Used by the rule editor ("Who
+  hears it" under *Notify*) and by the alert drawer ("Who was told": from
   `monitor_notices`, with times and failures).
-* A channel's row in Rules → Channels shows *Say it again* and *Quiet* in words,
-  and a crescent while it is quiet.
+* A channel's row in Rules → Channels shows *Say it again* and *Quiet* in
+  words, and a crescent while it is quiet.
 
 Refusals: `every_min` "say it again every 5 minutes to a day"; `at_most` "1 to
 100 times"; `quiet` as for screens; `again` on a screen channel "a screen's
@@ -1160,6 +1171,7 @@ menu the same. The `Alerts` state filter needs nothing new.
 `a_rise_reaches_a_channel_the_first_severity_did_not`,
 `a_rise_ends_a_snooze_but_not_a_window`, `a_fall_is_recorded_and_not_told`,
 `an_acknowledgement_with_a_time_takes_itself_back`,
+`a_link_that_flaps_is_one_alert_until_it_has_been_quiet`,
 `a_resolved_goes_to_who_heard_the_alert_though_the_rule_changed`,
 `a_channel_without_an_address_is_a_problem_before_any_alert`,
 `a_locked_vault_is_one_problem_not_one_per_channel`,
@@ -1192,6 +1204,7 @@ struct Reading {
     label_oid: Option<String>,      // rows: the column that names each row
     only: Option<String>,           // rows: a glob on that name
     kind: ReadingKind,              // gauge | counter (recorded as a rate per second)
+    of: Option<String>,             // recorded as a share of this object at the same index, in per cent
     unit: String,                   // "%", "W", "V", "°C", "dBm", "b/s", "B", "s", "/s" or typed, at most 8
     scale: f64,                     // the value times this; 1
     names: BTreeMap<i64, String>,   // for a state: 2 → "on battery"; at most 32
@@ -1214,6 +1227,9 @@ struct Reading {
   or text that is a number (`23.5`, `-61 dBm`: the number at its start). Other
   text is no sample; the reading's status says "it answered `normal`, which is
   not a number".
+* With **`of`** both objects are read in one request and the value is their
+  quotient in per cent: storage used of its size, power drawn of what the
+  supply can give. No sample when the second is missing or 0.
 * A device without the object is `no_such_object`: not a failure of the device
   and not a zero. It is asked again once an hour, not every minute.
 * Lab devices have no agent: "a simulated device answers no SNMP".
@@ -1224,7 +1240,7 @@ struct Reading {
 | `monitor.readings.get` | `{id}` → the same with `per_device: [{device_id, device, state: ok\|no_such_object\|failed\|not_yet\|no_snmp, why?, at?, rows, newest: [{instance, value}]}]`, 500 at most |
 | `monitor.readings.save` | `Reading` without `id`, `key`, `oid`, or with `id` → `Reading` |
 | `monitor.readings.delete` | `{id, history?: "keep"\|"delete"}` → `{deleted, rules: [name]}`; `conflict` naming the rules that use it, unless `force: true` |
-| `monitor.readings.try` | `{device_id, object, shape?, label_oid?, only?, kind?, scale?}` → `{oid, name?, type, rows: [{instance, raw, value?}] (20), total, note?}`; a counter is read twice, five seconds apart |
+| `monitor.readings.try` | `{device_id, object, shape?, label_oid?, only?, kind?, of?, scale?}` → `{oid, name?, type, rows: [{instance, raw, value?}] (20), total, note?}`; a counter is read twice, five seconds apart |
 | `metrics.latest` | `{metrics: [..8], device_ids?: [..1000], instance?, within_s?: 900}` → `{rows: [{device_id, metric, instance, value, at}], truncated}`, 20,000 at most |
 
 `metrics.latest` is the newest sample of each series, by the store's own index.
@@ -1233,18 +1249,19 @@ Health reads its columns with it: today it uses `metrics.top`, which stops at
 (read, `Health.tsx`).
 
 Refusals: `object` "`upsCharge` is not an object Nocturne knows; type its
-number, or pick one from the list"; `object` for a shape that does not fit "this
-is a table: choose *every row*"; `scale` "a number other than 0"; `names` "only
-for whole numbers"; `name` taken; the 51st reading "at most 50 readings". A
-subtree that holds secrets (part 7) is refused: "this table holds the device's
-SNMP secrets".
+number, or pick one from the list"; `object` for a shape that does not fit
+"this is a table: choose *every row*"; `scale` "a number other than 0";
+`names` "only for whole numbers"; `name` taken; the 51st reading "at most 50
+readings". A subtree that holds secrets (part 7) is refused: "this table holds
+the device's SNMP secrets".
 
-**Rules.** `threshold` takes `own.<key>` as it is. `Op` gains `Eq` and `Ne` (`eq`,
-`ne`) for states: "Battery status is *on battery*"; with them `clear_value` is
-refused and the alert clears when the comparison stops holding. An alert of a
-rule on such a series records `metric` beside `instance` — for every threshold
-rule, so that an alert of a rule with a glob (`if.*_err_ps`) can be charted too,
-which it cannot today (seen: "there is no one series to draw").
+**Rules.** `threshold` takes `own.<key>` as it is. `Op` gains `Eq` and `Ne`
+(`eq`, `ne`) for states: "Battery status is *on battery*"; with them
+`clear_value` is refused and the alert clears when the comparison stops
+holding. An alert of a rule on such a series records `metric` beside
+`instance` — for every threshold rule, so that an alert of a rule with a glob
+(`if.*_err_ps`) can be charted too, which it cannot today (read,
+`AlertDrawer.tsx`: "there is no one series to draw").
 
 ### Screens
 
@@ -1253,10 +1270,10 @@ counts, and an editor:
 
 1. *Start from* — a short list of ready ones, data in the crate
    (`readings.yaml`), names and units filled in: battery charge, battery
-   status, time on battery, output load (UPS-MIB); PoE drawn by a switch
-   (`pethMainPseConsumptionPower`); storage used (`hrStorageUsed`, named by
-   `hrStorageDescr`); temperature and other sensors (`entPhySensorValue`,
-   named by `entPhysicalName`); BGP and OSPF neighbour state; spanning-tree
+   status, time on battery, output load (UPS-MIB); PoE drawn by a switch, in
+   watts and of what it has (`pethMainPseConsumptionPower`,
+   `pethMainPsePower`); storage used (`hrStorageUsed` of `hrStorageSize`,
+   named by `hrStorageDescr`); BGP and OSPF neighbour state; spanning-tree
    topology changes; connections of a host (`tcpCurrEstab`). Or *an object of
    my own*.
 2. *The object*: a box that suggests names as one types (`tools.oid.search`,
@@ -1272,8 +1289,9 @@ store fed by `monitor.readings.list`; a metric whose reading is gone keeps its
 key as its name). A state's axis and values are words.
 
 **Charts are kept.** The explorer's devices, series, range and overlay go into
-the address (`/monitoring/charts?s=<device>~<metric>~<instance>&…&range=`), so a
-chart can be sent and reopened, and *Put on a board…* (part 8) makes one stay.
+the address (`/monitoring/charts?s=<device>~<metric>~<instance>&…&range=`), so
+a chart can be sent and reopened, and *Put on a board…* (part 8) makes one
+stay.
 
 ### Tests
 
@@ -1281,6 +1299,7 @@ chart can be sent and reopened, and *Put on a board…* (part 8) makes one stay.
 `a_table_is_recorded_row_by_row_under_its_labels`,
 `an_interface_table_uses_the_interfaces_names`,
 `a_counter_is_a_rate_and_a_restart_is_a_gap`,
+`storage_is_a_share_of_its_size_and_nothing_without_it`,
 `text_that_is_not_a_number_is_said_and_not_recorded`,
 `a_device_without_the_object_is_not_failing_and_is_asked_less`,
 `a_state_fires_when_it_is_that_state_and_clears_when_it_is_not`,
@@ -1301,8 +1320,8 @@ person who wonders what a UPS answers opens another program.
 ### The method (`nocturne-toolbox`, contract)
 
 `probe.snmp {device? , host?, credential_id?, port?, object?: "", how: "get" |
-"next" | "walk", max_rows?: 2000, timeout_ms?: 2000}` → `{job_id, run_id}`, a job
-like the other probes, stopped with `jobs.cancel`.
+"next" | "walk", max_rows?: 2000, timeout_ms?: 2000}` → `{job_id, run_id}`, a
+job like the other probes, stopped with `jobs.cancel`.
 
 * `device` uses the device's own SNMP credential and session
   (`nocturne_app::snmp::session`), so it takes its turn with the poller. `host`
@@ -1315,11 +1334,11 @@ like the other probes, stopped with `jobs.cancel`.
   `max_rows` 1 to 20,000.
 * While it runs: `probe.snmp.rows {job_id, run_id, rows: [SnmpRow], total}`, at
   most five times a second.
-* The job's result: `{run_id, total, hidden, ended: "end" | "limit" | "stopped" |
-  "silent" | "looping", took_ms}`. The rows of the last five runs are kept in
-  memory: `probe.snmp.result {run_id, after?: 0, limit?: 500}` → `{rows, total,
-  hidden}`, so leaving the screen loses nothing; a restart does. The history
-  keeps the question and the summary.
+* The job's result: `{run_id, total, hidden, ended: "end" | "limit" |
+  "stopped" | "silent" | "looping", took_ms}`. The rows of the last five runs
+  are kept in memory: `probe.snmp.result {run_id, after?: 0, limit?: 500}` →
+  `{rows, total, hidden}`, so leaving the screen loses nothing; a restart
+  does. The history keeps the question and the summary.
 
 ```rust
 struct SnmpRow { oid: String, name: Option<String>,   // "ifDescr.3"
@@ -1335,13 +1354,14 @@ struct SnmpRow { oid: String, name: Option<String>,   // "ifDescr.3"
 **Nocturne sends no SNMP SET**, here or anywhere.
 
 **Secrets.** An agent can hand out communities and key material:
-`names::holds_secrets(oid)` knows `snmpCommunityTable` (1.3.6.1.6.3.18.1.1) and
-`usmUserTable` (1.3.6.1.6.3.15.1.2.2), index included, and any value equal to the
-community or passphrase the session uses is a secret wherever it stands. Those
-rows arrive as `hidden`, "holds an SNMP secret". `redact: false` shows them, is
-audited (`probe.view_unredacted`) and is never the assistant's. Under a walk
-that entered a maker's own tree (1.3.6.1.4.1) the screen says: "This maker's own
-objects may hold secrets nobody has listed. Look before you share it."
+`names::holds_secrets(oid)` knows `snmpCommunityTable` (1.3.6.1.6.3.18.1.1)
+and `usmUserTable` (1.3.6.1.6.3.15.1.2.2), index included, and any value equal
+to the community or passphrase the session uses is a secret wherever it
+stands. Those rows arrive as `hidden`, "holds an SNMP secret". `redact: false`
+shows them, is audited (`probe.view_unredacted`) and is never the assistant's.
+Under a walk that entered a maker's own tree (1.3.6.1.4.1) the screen says:
+"This maker's own objects may hold secrets nobody has listed. Look before you
+share it."
 
 ### The screen
 
@@ -1355,12 +1375,12 @@ arrives, under a line "1,204 objects, still walking" [Stop]. Two shapes:
   known: columns by name, a row for each index — how a person reads `ifTable`.
 
 A row's menu: Copy the value · Copy the number · Walk from here · What is this
-(`tools.oid`) · **Chart this…** (part 6, filled in with device, object, type and,
-in a table, the row's label). Copy all as text or CSV. The page of a device has
-*Look into it over SNMP…* in its menu. When nothing answers: which of the usual
-reasons can be told apart — no route, a closed port, silence, which with SNMP
-also means a wrong community: "SNMP does not say when a community is wrong; it
-does not answer."
+(`tools.oid`) · **Chart this…** (part 6, filled in with device, object, type
+and, in a table, the row's label). Copy all as text or CSV. The page of a
+device has *Look into it over SNMP…* in its menu. When nothing answers: which
+of the usual reasons can be told apart — no route, a closed port, silence,
+which with SNMP also means a wrong community: "SNMP does not say when a
+community is wrong; it does not answer."
 
 ### Tests
 
@@ -1368,7 +1388,8 @@ does not answer."
 `a_stopped_walk_keeps_what_it_had`, `an_agent_that_goes_in_circles_is_left`,
 `a_community_is_hidden_in_a_walk_and_shown_only_on_request`,
 `a_value_equal_to_the_sessions_own_community_is_hidden_anywhere`,
-`names_are_found_by_any_part_of_them`, `the_rows_are_there_after_leaving_the_page`,
+`names_are_found_by_any_part_of_them`,
+`the_rows_are_there_after_leaving_the_page`,
 `a_device_named_by_a_name_is_reached`, `no_set_is_ever_sent` (the fake agent
 records every PDU).
 
@@ -1428,9 +1449,10 @@ A tile's figure that could not be read is "—" with why, as everywhere.
 
 ### The screen
 
-`/wall/:id?page=2` is a route of its own beside the shell (`WallShell`): no rail,
-no header, no status bar. It mounts the same connection, theme and local alerts
-as the shell (`app/LocalAlerts`), so a wall sounds and speaks like any screen.
+`/wall/:id?page=2` is a route of its own beside the shell (`WallShell`): no
+rail, no header, no status bar. It mounts the same connection, theme and local
+alerts as the shell (`app/LocalAlerts`), so a wall sounds and speaks like any
+screen.
 
 * *Turning*: pages change by themselves; dots at the bottom show which. Moving
   the pointer shows a thin bar for five seconds: name, ← →, Pause, Full screen,
@@ -1442,33 +1464,33 @@ as the shell (`app/LocalAlerts`), so a wall sounds and speaks like any screen.
 * *Night*: dimmed between the hours given, on the clock of the machine the wall
   runs on. *The screen itself* is kept from burning in by moving everything two
   pixels every five minutes.
-* *Not live*: when the connection has been gone for five seconds, a band across
-  the top: "Not live. This is what it showed at 14:02:10", and every tile loses
-  its colour. A wall that looks fine while its engine is dead is the worst thing
-  it could be.
+* *Not live*: when the connection has been gone for five seconds, a band
+  across the top: "Not live. This is what it showed at 14:02:10", and every
+  tile loses its colour. A wall that looks fine while its engine is dead is
+  the worst thing it could be.
 * *Awake*: `navigator.wakeLock` while in full screen, where the browser allows
   it (HTTPS or this machine); else the bar says that the computer's own setting
   has to keep the screen on.
-* *A new version*: when `app.info` names another version than the page was built
-  as, it reloads by itself at the next minute in which nothing rings.
+* *A new version*: when `app.info` names another version than the page was
+  built as, it reloads by itself at the next minute in which nothing rings.
 * *Type*: sized by the tile (`cqmin`), never under 18 px on a 1080-line screen.
 
-**Operations → Boards** lists them: Open · Open on another screen · Edit… · Copy
-· Delete…. Empty: "A board is a page for a screen on the wall." [Outages] [The
-whole network] [Services] [An empty one] — the first three are made of what is
-there and open at once. *Edit* shows the grid: drag and pull tiles; by keyboard
-the arrows move the chosen tile, with Shift they size it, Delete removes it;
-overlapping is shown and not saved. *Put on a board…* is in the menu of every
-chart, map, saved filter of alerts and services list, and makes a board when
-there is none.
+**Operations → Boards** lists them: Open · Open on another screen · Edit… ·
+Copy · Delete…. Empty: "A board is a page for a screen on the wall." [Outages]
+[The whole network] [Services] [An empty one] — the first three are made of
+what is there and open at once. *Edit* shows the grid: drag and pull tiles; by
+keyboard the arrows move the chosen tile, with Shift they size it, Delete
+removes it; overlapping is shown and not saved. *Put on a board…* is in the
+menu of every chart, map, saved filter of alerts and services list, and makes
+a board when there is none.
 
-**The desktop** (`apps/desktop/src-tauri/src/wall.rs`): *Open on another screen*
-opens a second window with `#/wall/<id>?sound=off` in full screen on a monitor
-the person picks (`available_monitors`), one wall at a time, remembered by the
-monitor's name; Escape twice closes it. The main window makes the sound. The
-window gets the same command and event channel as the main one and no further
-permission: `capabilities/default.json` names both windows, and the test that
-pins it is changed on purpose.
+**The desktop** (`apps/desktop/src-tauri/src/wall.rs`): *Open on another
+screen* opens a second window with `#/wall/<id>?sound=off` in full screen on a
+monitor the person picks (`available_monitors`), one wall at a time,
+remembered by the monitor's name; Escape twice closes it. The main window
+makes the sound. The window gets the same command and event channel as the
+main one and no further permission: `capabilities/default.json` names both
+windows, and the test that pins it is changed on purpose.
 
 *Signing in*: a wall in a browser signs in like any browser. A key that opens
 one board and can only read is asked of the specification for people; until it
@@ -1530,13 +1552,13 @@ operations:
     unverified: true               # from the documentation; not yet seen on a real device
 ```
 
-`Save` uses `config.save`, which every profile with a saved configuration has. A
-platform without the block, or with an empty `config.save`, is refused at
-planning: "Nocturne does not know how `Cisco IOS-XR` is restarted" / "`MikroTik
-RouterOS` keeps every change at once; there is nothing to save". Commands named
-here are the only `Dangerous` ones the engine ever sends, only for this intent
-and only as the profile spells them; `Lines` holding `reload` is refused as
-before.
+`Save` uses `config.save`, which every profile with a saved configuration has.
+A platform without the block, or with an empty `config.save`, is refused at
+planning: "Nocturne does not know how `Cisco IOS-XR` is restarted" /
+"`MikroTik RouterOS` keeps every change at once; there is nothing to save".
+Commands named here are the only `Dangerous` ones the engine ever sends, only
+for this intent and only as the profile spells them; `Lines` holding `reload`
+is refused as before.
 
 | Profile | `restart` | |
 |---|---|---|
@@ -1578,18 +1600,18 @@ to `back_within_s` + 5 min (its absence is said, not an error) → restart →
   answering, or a refusal, is failure: "it did not restart: `…`".
 * **Wait**: a connection every ten seconds until `back_within_s`; the step says
   "gone for 1 min 40 s".
-* **Verify**: `uptime` — younger than the time since the command, plus 60 s; from
-  the profile's facts, else `sysUpTime` over SNMP, else *not run*, and then a
-  refused connection in between counts and is what the check says.
+* **Verify**: `uptime` — younger than the time since the command, plus 60 s;
+  from the profile's facts, else `sysUpTime` over SNMP, else *not run*, and
+  then a refused connection in between counts and is what the check says.
   `configuration` — the running one equals what the plan predicted.
   `interfaces` and `neighbours` — those that were there are back, looked at
-  every 15 s for up to five minutes. `version` — said when it changed: "it came
-  back with 15.2(7)E8, it had 15.2(7)E" (never a failure).
+  every 15 s for up to five minutes. `version` — said when it changed: "it
+  came back with 15.2(7)E8, it had 15.2(7)E" (never a failure).
 * A restart that came back without a port is `failed`: "It restarted, and
   Gi1/0/3 has not come back." Nothing is rolled back, and the result says so.
-* Never back: `failed`, "not reachable 15 min after it was told to restart", and
-  an alert through `alerts.raise` (`critical`, key `change:<id>:<device>`) by
-  name.
+* Never back: `failed`, "not reachable 15 min after it was told to restart",
+  and an alert through `alerts.raise` (`critical`, key `change:<id>:<device>`)
+  by name.
 
 Several devices: one at a time unless a person chooses otherwise, those that
 others hang on last (`monitor.parents.list` by name; else the order given), and
@@ -1639,13 +1661,14 @@ gets its failing test first.
 
 1. **A trunk that becomes an access port is `low` risk with nothing flagged.**
    `switchport mode access` and `switchport access vlan` are on the low list
-   (`risk.rs`, `is_low_risk_line`), and `protect.rs` looks at `switchport` lines
-   only on the management interface. One port off, "put this port in VLAN 20"
-   takes an uplink away without a typed name or a dead-man switch, and with
-   autonomy `low_risk` the assistant may do it alone. New hits: `trunk_to_access`
-   when the port is a trunk today, or `uplink` when it has a network neighbour,
-   for `switchport mode access`, `switchport access vlan`, `no switchport`,
-   `no switchport mode` and `default interface`. A hit is never `low`.
+   (`risk.rs`, `is_low_risk_line`), and `protect.rs` looks at `switchport`
+   lines only on the management interface. One port off, "put this port in
+   VLAN 20" takes an uplink away without a typed name or a dead-man switch,
+   and with autonomy `low_risk` the assistant may do it alone. New hits:
+   `trunk_to_access` when the port is a trunk today, or `uplink` when it has a
+   network neighbour, for `switchport mode access`, `switchport access vlan`,
+   `no switchport`, `no switchport mode` and `default interface`. A hit is
+   never `low`.
 2. **Any neighbour makes a port an uplink**, also a phone or an access point
    (`protect.rs`, the monitor's `uplink_names`, topology's `network_ports`). So
    "Uplink down" fires, high, for a telephone. `Neighbor::carries_others() ->
@@ -1653,12 +1676,12 @@ gets its failing test first.
    three, from the capabilities it announces: a bridge or router carries
    others; a telephone, a station or an access point does not; unknown counts
    as yes.
-3. **`power inline` can never be sent.** Configuration lines are judged with the
-   command policy, whose dangerous list has `power` for the exec command
+3. **`power inline` can never be sent.** Configuration lines are judged with
+   the command policy, whose dangerous list has `power` for the exec command
    (`_cli_ios_like.yaml`). A profile gains `policy.config_dangerous`; the list
-   for exec no longer applies to lines sent in configuration mode, except those
-   that act at once in any mode (`reload`, `erase`, `write erase`, `format`,
-   `factory-reset`, and `do …` followed by any dangerous command).
+   for exec no longer applies to lines sent in configuration mode, except
+   those that act at once in any mode (`reload`, `erase`, `write erase`,
+   `format`, `factory-reset`, and `do …` followed by any dangerous command).
 4. **Shutting a port that has a neighbour undoes itself.** The interface check
    excuses the ports a change shuts; the neighbour check does not, so the
    neighbour that went with the port "is gone" and the change is rolled back.
@@ -1670,26 +1693,26 @@ gets its failing test first.
    touches, the ports with a network neighbour, and the management interface.
    What else went down is said in the check's detail and does not fail it.
 6. **A change by lines on RouterOS cannot succeed.** Nothing predicts the
-   result there, so the configuration check answers "could not be predicted" as
-   a failure, and a comment on a port is rolled back, or cannot be. That check
-   becomes *not run* when there is nothing to compare with, and in its place the
-   engine compares before and after: the difference must hold every line that
-   was sent and nothing in another section (`check: "difference"`). A `set …
-   comment=`, `disabled=yes|no`, `disable` and `enable` on one item of
-   `/interface` get a computed way back, because the value before is in the
+   result there, so the configuration check answers "could not be predicted"
+   as a failure, and a comment on a port is rolled back, or cannot be. That
+   check becomes *not run* when there is nothing to compare with, and in its
+   place the engine compares before and after: the difference must hold every
+   line that was sent and nothing in another section (`check: "difference"`).
+   A `set … comment=`, `disabled=yes|no`, `disable` and `enable` on one item
+   of `/interface` get a computed way back, because the value before is in the
    configuration the plan was made from.
 
-`Check.not_run` is not in the interface's types, so a check that did not run is
-drawn with a tick (read, `ApplyStepper.tsx`). It gets a third look:
-a dash in a circle, "Not run", and its reason; the headline counts it: "5 checks
+`Check.not_run` is not in the interface's types, so a check that did not run
+is drawn with a tick (read, `ApplyStepper.tsx`). It gets a third look: a dash
+in a circle, "Not run", and its reason; the headline counts it: "5 checks
 passed, 1 could not be made".
 
 ### Screens
 
-* **A device's menu**: *Save its configuration…*, *Restart…*. Each opens a small
-  dialog that says what the plan will show, takes a title (filled in) and a
-  ticket where one is required, and lands on the change page. *Restart…* asks:
-  "12 lines are not saved. [Save them first] [Let them go]".
+* **A device's menu**: *Save its configuration…*, *Restart…*. Each opens a
+  small dialog that says what the plan will show, takes a title (filled in)
+  and a ticket where one is required, and lands on the change page. *Restart…*
+  asks: "12 lines are not saved. [Save them first] [Let them go]".
 * **Config → Backups, "Unsaved changes"**: tick boxes and **Save them…**: one
   change for all.
 * **An insight about unsaved configuration** gets *Save it…*
@@ -1724,22 +1747,24 @@ passed, 1 could not be made".
 `a_device_that_drifted_before_the_time_is_left_alone`,
 `a_time_that_passed_while_nocturne_was_off_sends_nothing_late`,
 `withdrawing_the_approval_takes_the_time_away`,
-`a_failure_at_night_raises_an_alert`, `a_schedule_still_cannot_apply_a_change`,
+`a_failure_at_night_raises_an_alert`,
+`a_schedule_still_cannot_apply_a_change`,
 `editing_a_draft_discards_its_plan_and_approval`,
 `a_trunk_made_an_access_port_is_flagged`, `a_phone_is_no_uplink`,
-`power_inline_is_configuration`, `shutting_a_port_with_a_neighbour_stays_shut`,
+`power_inline_is_configuration`,
+`shutting_a_port_with_a_neighbour_stays_shut`,
 `a_pc_switched_off_does_not_undo_a_description`,
 `a_comment_on_a_routeros_port_is_applied_verified_and_can_be_undone`,
-`a_check_that_did_not_run_is_not_drawn_as_passed`. End to end: a lab switch with
-unsaved lines is saved, then restarted, and the page follows it until it is
-back.
+`a_check_that_did_not_run_is_not_drawn_as_passed`. End to end: a lab switch
+with unsaved lines is saved, then restarted, and the page follows it until it
+is back.
 
 ---
 
 ## 10. What reviews left open
 
-Each point was looked up in the code again; all of them are still there. (c) and
-(e) are in parts 9 and 10e; the letters are those of the reviews' list.
+Each point was looked up in the code again; all of them are still there. (c)
+and (e) are in parts 9 and 10e; the letters are those of the reviews' list.
 
 ### a. Text that turns the text around it
 
@@ -1775,7 +1800,8 @@ began; the tools are off; a read that fails while there is a picture is a line
 above it, never instead of it. The same rule goes into `useRpc`'s callers with
 a helper, `design/Kept` (`data`, `error`, `since`), used here first.
 
-Tests: `a_lab_being_reset_keeps_its_picture`, `a_first_read_that_fails_is_a_page`.
+Tests: `a_lab_being_reset_keeps_its_picture`,
+`a_first_read_that_fails_is_a_page`.
 
 ### d. Types that say less than the wire
 
@@ -1792,8 +1818,9 @@ edit: the list's generator and the test are handed over for it.
 
 ### e. Quality of service on the screen
 
-The engine reads, records and judges QoS, and no screen shows it; `spec-qos.md`,
-"The interface", says what should be there and stands as written. Precisely:
+The engine reads, records and judges QoS, and no screen shows it;
+`spec-qos.md`, "The interface", says what should be there and stands as
+written. Precisely:
 
 * **An interface's drawer** (Monitoring) gains *Quality of service*:
   `monitor.qos {device_id, interface}`, a table with direction, policy, class
@@ -1843,8 +1870,8 @@ Tests: `each_absence_of_qos_reads_differently`,
 
 `unredacted_config_views` and `unredacted_terminal_views` count entries of the
 audit trail. Reading one raw session log page by page makes ten entries and an
-alarm; reading ten labs or changes with their values showing makes none, because
-their entries are looked at by nothing.
+alarm; reading ten labs or changes with their values showing makes none,
+because their entries are looked at by nothing.
 
 They count *subjects*: different things opened within the window.
 
@@ -1858,15 +1885,15 @@ They count *subjects*: different things opened within the window.
 | `probe.view_unredacted` (part 7) | the run |
 
 The first four and the last are counted together as configuration views, the
-fifth as terminal views, both against `unredacted_views`. A subject counted in a
-hit does not count towards the next one inside the window. The title says what
-it counted: "7 configurations, changes or labs were read with their secrets
-showing in 10 minutes". `watch.rs`, `catalogue.rs` and
+fifth as terminal views, both against `unredacted_views`. A subject counted in
+a hit does not count towards the next one inside the window. The title says
+what it counted: "7 configurations, changes or labs were read with their
+secrets showing in 10 minutes". `watch.rs`, `catalogue.rs` and
 `docs/dev/features/detect.md` name the entries.
 
-`config.export` writes configurations *with* their secrets unless told otherwise,
-against the rule that they are hidden by default. Its default becomes
-`redact: true`; `redact: false` is what a caller must write.
+`config.export` writes configurations *with* their secrets unless told
+otherwise, against the rule that they are hidden by default. Its default
+becomes `redact: true`; `redact: false` is what a caller must write.
 
 Tests: `paging_one_log_is_one_view`,
 `five_changes_read_with_their_values_are_counted`,
@@ -1877,45 +1904,47 @@ Tests: `paging_one_log_is_one_view`,
 
 A twin of a RouterOS device runs in a simulator that speaks IOS, so its device
 type is not the one its configuration came from, and what redacts its backups,
-changes, sessions and evidence knows the wrong platform's secrets. The lab knows
-the right ones (`LabRecord.source_profiles`) and nobody can ask it.
+changes, sessions and evidence knows the wrong platform's secrets. The lab
+knows the right ones (`LabRecord.source_profiles`) and nobody can ask it.
 
-`LabRef` in the core gains `source_profiles: Vec<String>`; the lab writes it when
-it makes the inventory device of a node, and at start for labs that exist. One
-function answers for everybody: `nocturne_app::profiles::secret_patterns(app,
-&device) -> Vec<String>`: the device's own type and the types it came from. It
-replaces the look-ups by one profile in config (`redact.rs`, `versions.rs`,
-`diff.rs`, `intended.rs`, `search.rs`, `export.rs`, `compliance.rs`,
-`compliance/run.rs`), changes (`redact.rs`, and its callers), terminal
-(`platform.rs`), ops (`redact.rs`) and the assistant (`redact.rs`).
+`LabRef` in the core gains `source_profiles: Vec<String>`; the lab writes it
+when it makes the inventory device of a node, and at start for labs that
+exist. One function answers for everybody:
+`nocturne_app::profiles::secret_patterns(app, &device) -> Vec<String>`: the
+device's own type and the types it came from. It replaces the look-ups by one
+profile in config (`redact.rs`, `versions.rs`, `diff.rs`, `intended.rs`,
+`search.rs`, `export.rs`, `compliance.rs`, `compliance/run.rs`), changes
+(`redact.rs`, and its callers), terminal (`platform.rs`), ops (`redact.rs`)
+and the assistant (`redact.rs`).
 
 Tests: `a_twins_backup_hides_what_its_source_would`, one through each of the
 five features; `a_lab_from_before_gets_its_sources_at_the_next_start`.
 
 ### h. A line of syslog costs a disk sync
 
-The writers (`syslog.rs`, `traps/mod.rs`) take whatever is there and commit it, so
-at five lines a second there are five commits a second, each with a sync, on the
-one connection every feature shares. After the first line of a batch the writer
-waits for more: at most 200 ms, or until 500 rows. Nothing is weaker than
-today: a line is stored when it is committed, and the queue in front holds it
-until then. A stop writes at once.
+The writers (`syslog.rs`, `traps/mod.rs`) take whatever is there and commit
+it, so at five lines a second there are five commits a second, each with a
+sync, on the one connection every feature shares. After the first line of a
+batch the writer waits for more: at most 200 ms, or until 500 rows. Nothing is
+weaker than today: a line is stored when it is committed, and the queue in
+front holds it until then. A stop writes at once.
 
-Tests (with the test clock): `a_trickle_is_written_five_times_a_second_at_most`,
+Tests (with the test clock):
+`a_trickle_is_written_five_times_a_second_at_most`,
 `a_storm_is_not_held_back`, `stopping_writes_what_is_waiting`.
 
 ### i. Work limits for the expressions of a playbook
 
-A template may use 500,000 steps a device (`render.rs`). `when`, `assert`, `set`
-and the message of an assertion go through `nocturne_drivers::expr` without any
-limit, and `regex_search` and its kind compile their pattern at every use.
-`Expressions` gains `with_budget(Budget { fuel: 50_000, output_bytes: 65_536 })`,
-used for every expression a person can write; the workspace's `minijinja` gets
-the feature `fuel` that automation already uses. Compiled patterns are kept, 256
-of them, with a size limit (`RegexBuilder::size_limit`, 1 MiB) and each use
-charged by the length of the text. The refusal reads as the template's does and
-names the step: "step 4, `when`: this expression did not finish within the work
-one step may do".
+A template may use 500,000 steps a device (`render.rs`). `when`, `assert`,
+`set` and the message of an assertion go through `nocturne_drivers::expr`
+without any limit, and `regex_search` and its kind compile their pattern at
+every use. `Expressions` gains `with_budget(Budget { fuel: 50_000,
+output_bytes: 65_536 })`, used for every expression a person can write; the
+workspace's `minijinja` gets the feature `fuel` that automation already uses.
+Compiled patterns are kept, 256 of them, with a size limit
+(`RegexBuilder::size_limit`, 1 MiB) and each use charged by the length of the
+text. The refusal reads as the template's does and names the step: "step 4,
+`when`: this expression did not finish within the work one step may do".
 
 Tests: `an_expression_that_never_ends_is_stopped_and_named`,
 `a_device_profile_is_not_limited`, `a_pattern_is_compiled_once`.
@@ -1935,14 +1964,14 @@ seconds (`scan.rs`, `watcher`): every `collect.updated` puts it off again. With
 tables read around the clock that moment never comes. The first event sets the
 time and later ones do not move it past a minute.
 
-And findings as alerts: a fresh demo raises twelve "high" alerts, two for each of
-six switches (seen): a default SNMP community, unsaved lines. These are standing
-weaknesses, one piece of work for one person. A check in `catalogue.rs` says
-`alert: each | together`: *each* for what breaks one place (a duplex mismatch, a
-flapping port), *together* for what is a habit of the network: one alert, key
-`insight:<check>`, "6 devices have the default SNMP community `public`", its
-detail naming ten of them, resolved when the last is gone. The alert opens the
-findings.
+And findings as alerts: a fresh demo raises twelve "high" alerts, two for each
+of six switches (seen): a default SNMP community, unsaved lines. These are
+standing weaknesses, one piece of work for one person. A check in
+`catalogue.rs` says `alert: each | together`: *each* for what breaks one place
+(a duplex mismatch, a flapping port), *together* for what is a habit of the
+network: one alert, key `insight:<check>`, "6 devices have the default SNMP
+community `public`", its detail naming ten of them, resolved when the last is
+gone. The alert opens the findings.
 
 Tests: `a_port_that_stopped_answering_is_undecided`,
 `a_steady_stream_of_readings_does_not_starve_the_scan`,
@@ -1950,18 +1979,18 @@ Tests: `a_port_that_stopped_answering_is_undecided`,
 
 ### k. A token inherited by the tests
 
-`ui/tests/support/backend.ts` starts the server with the whole environment. On a
-machine where `NOCTURNE_TOKEN` or `NOCTURNE_DATA_DIR` is set the tests' server
-would take that token, or that folder. Both are taken out of the environment the
-child gets; a unit test sets them and looks.
+`ui/tests/support/backend.ts` starts the server with the whole environment. On
+a machine where `NOCTURNE_TOKEN` or `NOCTURNE_DATA_DIR` is set the tests'
+server would take that token, or that folder. Both are taken out of the
+environment the child gets; a unit test sets them and looks.
 
 ### l. Documents behind the code
 
 Listed for whoever edits them (part 13, delivery `last`); a builder does not:
 
 * `README.md` says the Lab can "trace packets hop by hop" and that a design is
-  made "in the Lab screen". Neither can be reached (part 11.8, 11.9). Until they
-  can, the two rows should say so.
+  made "in the Lab screen". Neither can be reached (part 11.8, 11.9). Until
+  they can, the two rows should say so.
 * `docs/STATUS.md`: the counts of methods (413; the engine answers about 480),
   tests and features are old; the Discovery screen, detections, forwarding,
   evidence, snippets, QoS and radio are missing or partial in its tables; it
@@ -1979,51 +2008,54 @@ Listed for whoever edits them (part 13, delivery `last`); a builder does not:
 
 ### 11.1 The way back in: a locked vault, and an unknown host key
 
-**A dead end, seen.** Set a master password, restart Nocturne, and the vault is
-locked. Nothing in the interface unlocks it. Settings → Security says "Locked",
-offers *Change master password*, and the engine refuses that too: "the credential
-vault is locked; unlock it before changing the master password". *Lock now* does
-the same without a restart. Until somebody calls `vault.unlock` by hand no
-device can be logged in to, SNMP stops, and notification channels whose address
-is in the vault send nothing. This is the first thing to repair.
+**A dead end, seen.** Set a master password, restart Nocturne, and the vault
+is locked. Nothing in the interface unlocks it. Settings → Security says
+"Locked", offers *Change master password*, and the engine refuses that too:
+"the credential vault is locked; unlock it before changing the master
+password". *Lock now* does the same without a restart. Until somebody calls
+`vault.unlock` by hand no device can be logged in to, SNMP stops, and
+notification channels whose address is in the vault send nothing. This is the
+first thing to repair.
 
-* **`app/VaultGate`**: while `vault.state` is `locked`, a dialog over everything:
-  "Unlock Nocturne" — the master password (`autocomplete="current-password"`,
-  a sign when Caps Lock is on), [Unlock]. Wrong: "That is not the master
-  password", the field stays. *Carry on without it* closes it and leaves a band
-  at the top of every page: "The vault is locked: devices cannot be logged in to,
-  SNMP is not read, and 3 notification channels send nothing." [Unlock…]. It
-  follows `vault.changed`, so unlocking on one screen unlocks all.
+* **`app/VaultGate`**: while `vault.state` is `locked`, a dialog over
+  everything: "Unlock Nocturne" — the master password
+  (`autocomplete="current-password"`, a sign when Caps Lock is on), [Unlock].
+  Wrong: "That is not the master password", the field stays. *Carry on without
+  it* closes it and leaves a band at the top of every page: "The vault is
+  locked: devices cannot be logged in to, SNMP is not read, and 3 notification
+  channels send nothing." [Unlock…]. It follows `vault.changed`, so unlocking
+  on one screen unlocks all.
 * Security shows [Unlock…] instead of *Change* while it is locked, and stops
   saying "once per session": the password is asked for after every start.
 * `vault.set_password` with the right `current` works on a locked vault. Its
-  parameters are strict (`deny_unknown_fields`), and taking the password away has
-  to be said: `remove: true`. Today any call without `new` — a misspelled name is
-  enough — removes the master password and answers "ok" (tried).
+  parameters are strict (`deny_unknown_fields`), and taking the password away
+  has to be said: `remove: true`. Today any call without `new` — a misspelled
+  name is enough — removes the master password and answers "ok" (tried).
 * **A server that restarts at night** must not wait for a person:
-  `nocturne-server --vault-password-file <file>` unlocks at start from a file only
-  its owner can read (refused otherwise, saying which mode it has; systemd's
-  `LoadCredential` fits). The log says that it was used, never what it held.
+  `nocturne-server --vault-password-file <file>` unlocks at start from a file
+  only its owner can read (refused otherwise, saying which mode it has;
+  systemd's `LoadCredential` fits). The log says that it was used, never what
+  it held.
 
-**An unknown or changed host key** has no control either (read). `hostkeys.trust`
-is called by nothing, and the engine's refusals point to one: "trust it under
-Settings → Security → Known hosts". Under the policy `strict` no new device can
-ever be reached.
+**An unknown or changed host key** has no control either (read).
+`hostkeys.trust` is called by nothing, and the engine's refusals point to one:
+"trust it under Settings → Security → Known hosts". Under the policy `strict`
+no new device can ever be reached.
 
 * `hostkeys.refused {}` → `[{host, port, known?, presented: {algorithm,
   fingerprint, openssh}, at, devices: [{id, name}]}]`: what the engine already
   remembers of its refusals (`ConnectState::refusals`).
 * **`app/HostKeyDialog`** on `connect.host_key_changed`: which device, both
-  fingerprints in blocks of four, when the old one was first seen, "Right after
-  the device was replaced or its keys were made again; wrong if nobody knows of
-  such a thing: then somebody may be between you and it." *Keep refusing* has the
-  focus; *Trust the new key* asks for the device's name to be typed. One dialog
-  a host, also when a poll meets it every minute; a dismissed one stays in the
-  bell and under Security → *Refused*.
-* On `connect.host_key_unknown` (strict): a toast, "SW-7 showed a key nobody has
-  confirmed" [Look at it…], and the same dialog with one fingerprint and the
-  command that prints it on the device (`show ip ssh`, `ssh-keygen -lf …`) where
-  the device type names one (`operations.host_key`, text only).
+  fingerprints in blocks of four, when the old one was first seen, "Right
+  after the device was replaced or its keys were made again; wrong if nobody
+  knows of such a thing: then somebody may be between you and it." *Keep
+  refusing* has the focus; *Trust the new key* asks for the device's name to
+  be typed. One dialog a host, also when a poll meets it every minute; a
+  dismissed one stays in the bell and under Security → *Refused*.
+* On `connect.host_key_unknown` (strict): a toast, "SW-7 showed a key nobody
+  has confirmed" [Look at it…], and the same dialog with one fingerprint and
+  the command that prints it on the device (`show ip ssh`, `ssh-keygen -lf …`)
+  where the device type names one (`operations.host_key`, text only).
 
 Tests: `a_locked_vault_is_unlocked_from_any_page`,
 `a_wrong_password_says_so_and_stays`,
@@ -2036,17 +2068,18 @@ walked through.
 
 ### 11.2 Jobs, the bell and the badges
 
-* **Jobs** (specified in `spec-ui-pages.md`, never built): the status bar shows
-  "2 running · Backup 14 of 40"; it opens a drawer with what runs and the last 50
-  (`jobs.list`, `jobs.changed`): title, who or what started it, progress, how
-  long, and, opened, its last lines, its result in a sentence with a link to
-  where it lives, and *Stop*. *Clear the finished ones* (`jobs.clear`). A job the
-  person started ends in a toast with that link, on whatever page they are.
+* **Jobs** (specified in `spec-ui-pages.md`, never built): the status bar
+  shows "2 running · Backup 14 of 40"; it opens a drawer with what runs and
+  the last 50 (`jobs.list`, `jobs.changed`): title, who or what started it,
+  progress, how long, and, opened, its last lines, its result in a sentence
+  with a link to where it lives, and *Stop*. *Clear the finished ones*
+  (`jobs.clear`). A job the person started ends in a toast with that link, on
+  whatever page they are.
 * **The bell** holds this session's toasts, and nothing in it can be clicked
   (read). It gets two parts: *Open now* — the ten worst firing alerts, failed
-  jobs of the last day, refused host keys, a locked vault — and *This session*.
-  Each row leads somewhere (`toast({… , to})`). The dot counts what is new since it
-  was last opened, alerts included.
+  jobs of the last day, refused host keys, a locked vault — and *This
+  session*. Each row leads somewhere (`toast({… , to})`). The dot counts what
+  is new since it was last opened, alerts included.
 * **Badges and status items** exist only while their own page is open: the rail
   shows "12" at Monitoring and forgets it on the next page (seen). Open alerts
   (`alerts.summary`) and changes waiting for approval (`changes.list {state:
@@ -2065,45 +2098,47 @@ alert. All of that is specified in `spec-ui-pages.md`. The list has no *Open
 terminals* and no *Run command…*.
 
 **One menu for a device, everywhere.** `app/deviceActions.ts`: a registry —
-`registerDeviceAction({id, label, icon, group, order, requires, offered(device),
-run(devices)})`, with a sentence instead of `true` where an action is not
-possible ("nothing to log in to: it is monitored only"). `app/DeviceMenu` draws
-it. It is the menu of a row in every list of devices, of a node on the map, of
-the device in an alert's drawer and of its page. Each feature adds its own:
-Terminal · Open · Collect · Back up · New change… · Save its configuration… ·
-Restart… · Run commands… · Poll now · Hangs on… · Quiet for… (a maintenance
-window) · Look into it over SNMP… · Show on the map · Ask the assistant · Copy
-link · Edit… · Delete….
+`registerDeviceAction({id, label, icon, group, order, requires,
+offered(device), run(devices)})`, with a sentence instead of `true` where an
+action is not possible ("nothing to log in to: it is monitored only").
+`app/DeviceMenu` draws it. It is the menu of a row in every list of devices,
+of a node on the map, of the device in an alert's drawer and of its page. Each
+feature adds its own: Terminal · Open · Collect · Back up · New change… · Save
+its configuration… · Restart… · Run commands… · Poll now · Hangs on… · Quiet
+for… (a maintenance window) · Look into it over SNMP… · Show on the map · Ask
+the assistant · Copy link · Edit… · Delete….
 
-**The page.** *Terminal* is its primary button; *Collect* and the menu beside it.
+**The page.** *Terminal* is its primary button; *Collect* and the menu beside
+it.
 
-* *Summary* gains: **Open alerts** and **Findings** (`insights.list {device_id}`),
-  worst first, each opening where it is dealt with; **Where** — "Hangs on SW-CORE
-  Gi1/0/5" (part 2), and for a device without neighbours the port its address is
-  seen on (`locate.host`); round-trip and CPU of the last day as sparklines.
+* *Summary* gains: **Open alerts** and **Findings** (`insights.list
+  {device_id}`), worst first, each opening where it is dealt with; **Where** —
+  "Hangs on SW-CORE Gi1/0/5" (part 2), and for a device without neighbours the
+  port its address is seen on (`locate.host`); round-trip and CPU of the last
+  day as sparklines.
 * **Configuration**: when it was last backed up, unsaved lines [Save…], the
   newest text (hidden values, *Show them* as in Config), its versions with what
   changed in each [Compare] [Open in Config].
-* **Changes** (`changes.list {device_id}`), **Logs** (`logs.query`, the newest 200,
-  live) [Open in Logs], and *Data*, *Interfaces*, *Notes* as they are.
+* **Changes** (`changes.list {device_id}`), **Logs** (`logs.query`, the newest
+  200, live) [Open in Logs], and *Data*, *Interfaces*, *Notes* as they are.
 * A tab whose feature is not in the build is not there. The tab is in the
   address: `/devices/<id>/<tab>`.
 * "Uptime 0 ms" (seen) reads "less than a minute".
 
-**The list**: the bulk bar gains *Open terminals* (asks from six on, 20 at most),
-*Run commands…* (`/automation/run?devices=…`, which that page learns to read) and
-*Quiet for…*.
+**The list**: the bulk bar gains *Open terminals* (asks from six on, 20 at
+most), *Run commands…* (`/automation/run?devices=…`, which that page learns to
+read) and *Quiet for…*.
 
 **The terminal**: `/terminal?device=<id>` shows that device's session or opens
 one. `Ctrl+Shift+Escape` leaves the terminal for the session list, because
 nothing does today and a keyboard user is caught in it.
 
-**Importing** (Devices, and IPAM): a table copied from a spreadsheet arrives with
-tabs, and in many countries a CSV with semicolons; both importers read commas
-only (`inventory.rs`, `portability.rs`) and see one column. They take the
-separator — tab, semicolon, comma — that splits the header line into the most
-known columns, and the preview says which it was. A header with none of the known
-names is refused with the names that are.
+**Importing** (Devices, and IPAM): a table copied from a spreadsheet arrives
+with tabs, and in many countries a CSV with semicolons; both importers read
+commas only (`inventory.rs`, `portability.rs`) and see one column. They take
+the separator — tab, semicolon, comma — that splits the header line into the
+most known columns, and the preview says which it was. A header with none of
+the known names is refused with the names that are.
 
 Tests: `a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
 `an_action_that_is_not_possible_says_why`,
@@ -2121,10 +2156,11 @@ notes, incidents, changes, configuration lines, addresses and log lines, and no
 screen calls it.
 
 * **The palette finds things.** From two characters on, 150 ms after the last
-  key: commands first when they match by name, then `search.query {q, limit: 5}` in
-  groups. An address or a MAC gets its answer on top: "10.10.20.14 is on AS2
-  Fa0/2, VLAN 20, seen 4 min ago". What did not answer in time is said ("Logs did
-  not answer in time" [Search there]). `>` looks among commands only.
+  key: commands first when they match by name, then `search.query {q, limit:
+  5}` in groups. An address or a MAC gets its answer on top: "10.10.20.14 is
+  on AS2 Fa0/2, VLAN 20, seen 4 min ago". What did not answer in time is said
+  ("Logs did not answer in time" [Search there]). `>` looks among commands
+  only.
 * Enter opens; `→` on a device lists its actions in place (`DS1 › Terminal`).
 * For an address nobody knows: *Ping it* · *Open a terminal to it…* · *Which
   network is it in*.
@@ -2132,34 +2168,35 @@ screen calls it.
   `app/CommandPalette` for what other features know: checks, readings, maps,
   boards, places, cameras.
 * **Empty**, it shows what was opened last (devices, changes, incidents, maps:
-  names and addresses of pages, 20, in this browser; *Forget them* in Settings →
-  General) before the commands. The overview shows the same five under *Recently
-  opened*.
+  names and addresses of pages, 20, in this browser; *Forget them* in Settings
+  → General) before the commands. The overview shows the same five under
+  *Recently opened*.
 * A link of Nocturne pasted into it opens (11.7).
 * `?` opens **Shortcuts**: every command with a key, and the keys of tables,
-  trees, maps and the terminal, which register them (`registerKeys({scope, label,
-  keys})`), with a filter.
+  trees, maps and the terminal, which register them (`registerKeys({scope,
+  label, keys})`), with a filter.
 
 Tests: `a_device_is_found_by_part_of_its_name`,
-`a_mac_address_says_which_port_it_is_on`, `a_slow_source_does_not_hold_the_rest`,
-`an_answer_to_an_older_question_is_dropped`, `every_key_in_the_list_works` (the
-list is made of the registrations).
+`a_mac_address_says_which_port_it_is_on`,
+`a_slow_source_does_not_hold_the_rest`,
+`an_answer_to_an_older_question_is_dropped`, `every_key_in_the_list_works`
+(the list is made of the registrations).
 
 ### 11.5 Settings without a screen
 
-Settings shows six sections. Fourteen more exist in the engine, and apart from a
-receiver's switch and port (Logs → Receivers) no screen changes anything in
+Settings shows six sections. Fourteen more exist in the engine, and apart from
+a receiver's switch and port (Logs → Receivers) no screen changes anything in
 them: not how much the assistant may do by itself, not whether a lab may send
-notifications, not how long anything is kept. In the desktop application there is
-no other way (read). `sections.ts` lists three of them behind methods that do not
-exist (`monitor.settings`, `logs.receivers`, `ai.providers`), so they never
-appear. A section is offered when `settings.all` has it. Each is a `Group` of
-`Setting`s in its own file, saved one by one as today; `files` and `backup` come
-with this document.
+notifications, not how long anything is kept. In the desktop application there
+is no other way (read). `sections.ts` lists three of them behind methods that
+do not exist (`monitor.settings`, `logs.receivers`, `ai.providers`), so they
+never appear. A section is offered when `settings.all` has it. Each is a
+`Group` of `Setting`s in its own file, saved one by one as today; `files` and
+`backup` come with this document.
 
 | Section | Holds |
 |---|---|
-| `monitoring` | polling on or off; polls at once (1–256); polls missed before a device is down (1–10); ping timeout (100–10,000 ms); command-line interval (60–86,400 s); QoS interval and classes a device; checks on or off, history (1–365 days); certificate warning (1–90 days); kept: raw 1–7 days, hourly 7–365 days; **tell people about lab devices**; part 2's five |
+| `monitoring` | polling on or off; polls at once (1–256); polls missed before a device is down (1–10); ping timeout (100–10,000 ms); command-line interval (60–86,400 s); QoS interval and classes a device; checks on or off, history (1–365 days); certificate warning (1–90 days); kept: raw 1–7 days, hourly 7–365 days; **tell people about lab devices**; part 2's five and part 5's three |
 | `logs` | receivers for syslog, traps and flows: on, port, address, *only known communities*; days (1–365) and rows (10,000–50,000,000) kept; lines from unknown senders: keep or drop. *Delete stored lines…* (`logs.clear`: by stream and age, with the number first). The lines to paste into a device are there already, in Logs → Receivers; this links to it |
 | `config` | back up the saved configuration too; back up when a device reports a change; at once (1–32); versions kept (5–5,000). *Back up every night* (a schedule, 11.13) |
 | `changes` | default minutes of the dead-man switch (1–240); devices at once (1–32); tries and seconds to reconnect; keep transcripts; **a ticket is required**; **apply through device types nobody has verified** |
@@ -2176,16 +2213,17 @@ with this document.
 | `files` | how much room pictures may take (part 3) |
 | `backup` | 11.11 |
 
-Those in bold ask once and say what they mean. The engine checks what is written:
-each section registers `settings::check_writes` (only `insights` does today; every
-other section stores any JSON, and one wrong value makes the section unreadable)
-and answers `details.field` with the range: "`down_after` is a whole number from 1
-to 10". A value out of range that is stored already is shown with that sentence
-and *Use the default*.
+Those in bold ask once and say what they mean. The engine checks what is
+written: each section registers `settings::check_writes` (only `insights` does
+today; every other section stores any JSON, and one wrong value makes the
+section unreadable) and answers `details.field` with the range: "`down_after`
+is a whole number from 1 to 10". A value out of range that is stored already
+is shown with that sentence and *Use the default*.
 
-*Credentials* gains **Make a key pair…** (`keys.generate`, called by no screen): the
-private half goes into the vault and is not shown, the public half is there to
-copy, with the lines that install it on the device types that say how.
+*Credentials* gains **Make a key pair…** (`keys.generate`, called by no
+screen): the private half goes into the vault and is not shown, the public
+half is there to copy, with the lines that install it on the device types that
+say how.
 
 Tests: `every_section_of_the_engine_has_a_screen` (from `settings.all`: a new
 section without one fails), `a_value_out_of_range_is_refused_at_its_field`,
@@ -2194,27 +2232,28 @@ section without one fails), `a_value_out_of_range_is_refused_at_its_field`,
 
 ### 11.6 Rows, tables and times
 
-* **One click opens.** A click on a row marks it and does nothing else; a second
-  one opens it, and nothing says so (seen, in every table). A click opens what
-  Enter opens, except on a control, on a tick box, or when text was selected. On
-  a touch screen the same.
+* **One click opens.** A click on a row marks it and does nothing else; a
+  second one opens it, and nothing says so (seen, in every table). A click
+  opens what Enter opens, except on a control, on a tick box, or when text was
+  selected. On a touch screen the same.
 * **Names get the room.** In Devices, names are cut short while a third of the
-  table is empty (seen). A column may be `grow`; the name column is. The
-  edge of a header can be dragged (or `Alt+←/→` on it), a double click fits, and
+  table is empty (seen). A column may be `grow`; the name column is. The edge
+  of a header can be dragged (or `Alt+←/→` on it), a double click fits, and
   widths are remembered for each table in this browser.
-* **What is on the screen can be taken along**: Ctrl or ⌘ `C` copies the selected
-  rows with tabs; the table's menu has *Copy as a table* and *Download as CSV*
-  (guarded against formulas, as the engine's exports are), of all rows that match,
-  not only those drawn.
-* **The two settings that do nothing** (read): *Density* is given to every table
-  that does not ask for another; *Clock* is what `lib/time.ts` writes, seconds and
-  tooltips included. Durations and the UTC line stay 24-hour.
-* **A time is measured by the engine's clock**, not the browser's: "3 min ago" is
-  wrong by the difference of the two today. `lib/serverClock.ts` takes the offset
-  the local alerts already estimate. A time of 0 is "—", not "56 years ago".
+* **What is on the screen can be taken along**: Ctrl or ⌘ `C` copies the
+  selected rows with tabs; the table's menu has *Copy as a table* and
+  *Download as CSV* (guarded against formulas, as the engine's exports are),
+  of all rows that match, not only those drawn.
+* **The two settings that do nothing** (read): *Density* is given to every
+  table that does not ask for another; *Clock* is what `lib/time.ts` writes,
+  seconds and tooltips included. Durations and the UTC line stay 24-hour.
+* **A time is measured by the engine's clock**, not the browser's: "3 min ago"
+  is wrong by the difference of the two today. `lib/serverClock.ts` takes the
+  offset the local alerts already estimate. A time of 0 is "—", not "56 years
+  ago".
 * **A filter keeps the old rows, dimmed, until the new ones are there**
-  (`useRpc(…, {keepPrevious: true})`); today the table empties and shows a skeleton
-  at each letter.
+  (`useRpc(…, {keepPrevious: true})`); today the table empties and shows a
+  skeleton at each letter.
 * **Not live.** When the connection has been gone for five seconds a band under
   the header says "Not connected since 14:02:10. What you see is from then."
   Today a small word in the corner changes (read).
@@ -2227,8 +2266,8 @@ Tests: `a_click_opens_and_a_selection_does_not`,
 
 ### 11.7 Addresses, links and unsaved work
 
-* **Everything a person can open has an address**, written with `replace` so that
-  Back leaves the page:
+* **Everything a person can open has an address**, written with `replace` so
+  that Back leaves the page:
 
   | Screen | Address |
   |---|---|
@@ -2240,15 +2279,16 @@ Tests: `a_click_opens_and_a_selection_does_not`,
   | IPAM | `/ipam?block&address&tab&q` |
   | Lab, Tools, Settings, Operations | `/lab/<id>?node`, `/tools/<tool>?…` its fields but never a secret one, `/settings/<section>`, as today |
 
-* `app/links.ts` has one function for each kind of thing; screens use it instead of
-  writing addresses. **Copy link** is in the header of every page (`Ctrl+Shift+L`):
-  the full address in a browser, `nocturne:/devices/…` in the desktop, and either
-  opens when pasted into the palette. The token is never part of it.
-* **Unsaved work asks.** `app/unsaved.ts`: `useUnsaved(dirty, "the rule “Uplink
-  down”")` in every drawer and dialog with fields. Closing it, going elsewhere,
-  reloading or closing the desktop's window asks: "Leave without saving the rule
-  “Uplink down”?" [Stay] [Leave]. Today all of these throw it away without a word
-  (read).
+* `app/links.ts` has one function for each kind of thing; screens use it
+  instead of writing addresses. **Copy link** is in the header of every page
+  (`Ctrl+Shift+L`): the full address in a browser, `nocturne:/devices/…` in
+  the desktop, and either opens when pasted into the palette. The token is
+  never part of it.
+* **Unsaved work asks.** `app/unsaved.ts`: `useUnsaved(dirty, "the rule
+  “Uplink down”")` in every drawer and dialog with fields. Closing it, going
+  elsewhere, reloading or closing the desktop's window asks: "Leave without
+  saving the rule “Uplink down”?" [Stay] [Leave]. Today all of these throw it
+  away without a word (read).
 
 Tests: `a_filter_survives_a_reload_and_back_leaves_the_page`,
 `a_copied_link_opens_the_same_thing_and_holds_no_token`,
@@ -2259,14 +2299,14 @@ Tests: `a_filter_survives_a_reload_and_back_leaves_the_page`,
 
 `spec-ui-pages.md` describes the whole lab; its editor builds networks, opens
 consoles, tests reachability and makes twins. Nineteen methods behind it are
-called by no screen: capture, trace, packets, flows, faults, configurations of a
-node, import, export, duplicate, opening a device to other programs. The types
-for all of them exist (`api/types/lab.ts`).
+called by no screen: capture, trace, packets, flows, faults, configurations of
+a node, import, export, duplicate, opening a device to other programs. The
+types for all of them exist (`api/types/lab.ts`).
 
 **Simulation mode** (a switch in the toolbar, `/lab/<id>?mode=packets`): the
 palette at the left becomes *Send a test packet* — from, to (a node or an
-address), ICMP, TCP or UDP and a port — and the inspector at the right the list of
-events.
+address), ICMP, TCP or UDP and a port — and the inspector at the right the
+list of events.
 
 * `labs.capture {on: true}` while the mode is on; `labs.packets` pages and the
   event `labs.packets` follow it by `next_seq` (it wraps; the comparison is the
@@ -2274,40 +2314,43 @@ events.
 * *The list*: simulated time, at which device, protocol, what happened, in one
   line. Filters: protocol, device, "only this packet" (`pdu`), "only dropped".
   20,000 are kept by the engine, and the list says when older ones have gone.
-* *Play*: ⏮ ◀ ▶ ⏭ and a speed. The chosen event lights its device or cable on the
-  canvas, and the packet moves along the cable (a jump with reduced motion).
-  `←` `→` step, Space plays.
-* *One event*: the layers as the engine gives them (`layers`, with their lines) and
-  its `decision` in full: "The switch's inbound list GUEST-IN matches line 20: the
-  packet is dropped". A dropped one is marked where it died.
+* *Play*: ⏮ ◀ ▶ ⏭ and a speed. The chosen event lights its device or cable on
+  the canvas, and the packet moves along the cable (a jump with reduced
+  motion). `←` `→` step, Space plays.
+* *One event*: the layers as the engine gives them (`layers`, with their
+  lines) and its `decision` in full: "The switch's inbound list GUEST-IN
+  matches line 20: the packet is dropped". A dropped one is marked where it
+  died.
 * `labs.trace {from, to, pdu, port}` narrows the list to its `trace_id`;
   `labs.trace_done` writes the end: "It arrived after 6 hops" or why not.
 
-**Traffic** (a drawer): `labs.flow.list` with what is offered, what arrives and
-the reason when nothing does; add and remove: from, to, how much, steady, in waves
-or in bursts, marking (DSCP by name). **Faults** (a drawer, also *Break
-something…* in the menu of a device or cable): link down, packet loss, flapping,
-duplex mismatch, errors on a port, a busy processor, power off — each in force is
-a mark on the canvas and a line with *Repair*; *Repair everything*.
+**Traffic** (a drawer): `labs.flow.list` with what is offered, what arrives
+and the reason when nothing does; add and remove: from, to, how much, steady,
+in waves or in bursts, marking (DSCP by name). **Faults** (a drawer, also
+*Break something…* in the menu of a device or cable): link down, packet loss,
+flapping, duplex mismatch, errors on a port, a busy processor, power off —
+each in force is a mark on the canvas and a line with *Repair*; *Repair
+everything*.
 
-**A node's configuration** (inspector → *Configuration…*): running and saved side
-by side, hidden values as everywhere; *Edit the saved one*: the text, *Apply and
-restart this device*, and then the lines it accepted and each one it refused with
-its words (`labs.node.config_set`). **Counters** (`labs.node.metrics`) in the
-tables drawer. **Notes** on the canvas can be written, moved, sized and coloured
-(`labs.update {notes}`); a note's text wraps inside its box (seen: it runs out of
-it, under the cables).
+**A node's configuration** (inspector → *Configuration…*): running and saved
+side by side, hidden values as everywhere; *Edit the saved one*: the text,
+*Apply and restart this device*, and then the lines it accepted and each one
+it refused with its words (`labs.node.config_set`). **Counters**
+(`labs.node.metrics`) in the tables drawer. **Notes** on the canvas can be
+written, moved, sized and coloured (`labs.update {notes}`); a note's text
+wraps inside its box (seen: it runs out of it, under the cables).
 
 **Files**: *Export…* (JSON or YAML; with secrets hidden unless asked, which is
 audited), *Import…* (paste or drop; what is wrong is named by node and link),
-*Duplicate…*. **Open to other programs…** in a device's menu: SSH or Telnet on a
-port of this computer (`labs.expose`), the address to copy, a mark on the device,
-*Close*; an address other than this computer's asks first.
+*Duplicate…*. **Open to other programs…** in a device's menu: SSH or Telnet on
+a port of this computer (`labs.expose`), the address to copy, a mark on the
+device, *Close*; an address other than this computer's asks first.
 
-**Which network am I on?** Lab devices are in Devices, Monitoring and Alerts beside
-real ones by design. The switch *All · Real · Lab*, which Devices and Health have,
-is one control for the whole application, in the header while a lab runs,
-remembered in this browser, and lists follow it. The default stays *All*.
+**Which network am I on?** Lab devices are in Devices, Monitoring and Alerts
+beside real ones by design. The switch *All · Real · Lab*, which Devices and
+Health have, is one control for the whole application, in the header while a
+lab runs, remembered in this browser, and lists follow it. The default stays
+*All*.
 
 Tests: `an_event_lights_its_hop`, `the_list_goes_on_across_the_wrap`,
 `a_dropped_packet_says_where_and_why`, `a_fault_is_seen_and_repaired`,
@@ -2318,10 +2361,10 @@ Tests: `an_event_lights_its_hop`, `the_list_goes_on_across_the_wrap`,
 
 ### 11.9 A network from requirements
 
-`design.*` works — requirements in, a proven design out — and no screen calls it.
-Lab → **Design a network…** (`/lab/design`), one page, the questions at the left
-and the answer at the right, worked out again half a second after each change
-(`design.generate`; it reads no clock and creates nothing).
+`design.*` works — requirements in, a proven design out — and no screen calls
+it. Lab → **Design a network…** (`/lab/design`), one page, the questions at
+the left and the answer at the right, worked out again half a second after
+each change (`design.generate`; it reads no clock and creates nothing).
 
 * *Start from* one of `design.examples`, or an empty one.
 * *Sites*: a row each — name, people, telephones, visitors' Wi-Fi, servers,
@@ -2329,24 +2372,25 @@ and the answer at the right, worked out again half a second after each change
   id).
 * *How much may fail*: nothing doubled · two uplinks · everything doubled, each
   with the engine's own sentence.
-* *Between the sites*: none, hub and spokes, full mesh, which is the hub, where the
-  Internet comes in; *Addresses*: the base block, the management VLAN; *Routing*;
-  *Room to grow* (25 %); 24 or 48 ports; services. All with the engine's defaults
-  filled in.
-* *The answer*: warnings first; then the decisions with their reasons, VLANs and
-  addresses, devices, links, and the whole document. `problems` from
-  `design.validate` stand at the question they are about where one is named, all of
-  them at once.
+* *Between the sites*: none, hub and spokes, full mesh, which is the hub,
+  where the Internet comes in; *Addresses*: the base block, the management
+  VLAN; *Routing*; *Room to grow* (25 %); 24 or 48 ports; services. All with
+  the engine's defaults filled in.
+* *The answer*: warnings first; then the decisions with their reasons, VLANs
+  and addresses, devices, links, and the whole document. `problems` from
+  `design.validate` stand at the question they are about where one is named,
+  all of them at once.
 * **Build it in the lab**: `design.create_lab`, then `labs.start`, then
-  `labs.connectivity`, as three lines that fill in: "19 devices · started · all 210
-  pairs that should reach each other do", and the lab opens. A pair that fails is
-  shown with its reason. (`docs/dev/features/lab.md` says that `design.create_lab`
-  does all three; it makes the lab only. The document is put right.)
-* **Take it along**: the document (Markdown), or the configurations of all devices
-  (one file, or one each in a `.tar`), naming the ones that have none.
+  `labs.connectivity`, as three lines that fill in: "19 devices · started ·
+  all 210 pairs that should reach each other do", and the lab opens. A pair
+  that fails is shown with its reason. (`docs/dev/features/lab.md` says that
+  `design.create_lab` does all three; it makes the lab only. The document is
+  put right.)
+* **Take it along**: the document (Markdown), or the configurations of all
+  devices (one file, or one each in a `.tar`), naming the ones that have none.
 
-Requirements are kept in this browser until the page is left with nothing to lose;
-*Save as a file* and *Open a file* keep them for good.
+Requirements are kept in this browser until the page is left with nothing to
+lose; *Save as a file* and *Open a file* keep them for good.
 
 Tests: `every_problem_is_shown_at_once`,
 `a_change_of_mind_does_not_show_an_older_answer`,
@@ -2355,32 +2399,32 @@ Tests: `every_problem_is_shown_at_once`,
 
 ### 11.10 Configurations: rules of one's own, comparing, taking along
 
-* **Rules of one's own.** The engine has policies with rules, `validate`, `test`,
-  `duplicate`, `delete`; the screen can only switch the shipped ones on and off.
-  Compliance → **Policies**: a list and an editor: name, what for, which devices;
-  rules, each with a title, a severity, why it matters, *one* check — a line is
-  there · a line is not there · some line matches · no line matches · in every
-  section like … these must (not) be there · in sections like … that contain … —
-  and, if wanted, the lines that would put it right. Beside it *Try it*: a device's
-  newest configuration or pasted text, answered as one types (`compliance.test`),
-  with the lines that decided marked. A shipped policy is opened to read, with
-  *Make my own copy*.
-* **The score over time** (`compliance.runs`): a line above the findings, each run a
-  point, a run that covered fewer devices marked.
-* **Two devices side by side** (`config.compare`): *Compare with another device…* in
-  History and in a device's menu: "Why does SW2 behave differently from SW1?"
-  Names and addresses that must differ can be folded away: *Hide what is only the
-  other's name or address*.
+* **Rules of one's own.** The engine has policies with rules, `validate`,
+  `test`, `duplicate`, `delete`; the screen can only switch the shipped ones
+  on and off. Compliance → **Policies**: a list and an editor: name, what for,
+  which devices; rules, each with a title, a severity, why it matters, *one*
+  check — a line is there · a line is not there · some line matches · no line
+  matches · in every section like … these must (not) be there · in sections
+  like … that contain … — and, if wanted, the lines that would put it right.
+  Beside it *Try it*: a device's newest configuration or pasted text, answered
+  as one types (`compliance.test`), with the lines that decided marked. A
+  shipped policy is opened to read, with *Make my own copy*.
+* **The score over time** (`compliance.runs`): a line above the findings, each
+  run a point, a run that covered fewer devices marked.
+* **Two devices side by side** (`config.compare`): *Compare with another
+  device…* in History and in a device's menu: "Why does SW2 behave differently
+  from SW1?" Names and addresses that must differ can be folded away: *Hide
+  what is only the other's name or address*.
 * **Taking configurations along**: *Download…* on a selection: one text, or a
   `.tar` with one file a device, made in the browser from `config.get`, hidden
-  values unless asked for, which is audited per device. This works from a browser
-  too; `config.export` writes into a folder of the machine Nocturne runs on and
-  stays for scripts there.
-* **Old versions** can be deleted (`config.delete`), never pinned ones, with what
-  goes named first.
-* **Back up every night**: one switch in Backups, "02:30 each night, 24 devices"
-  [Change…], which makes the schedule (`schedules.save`, `config.backup`) and says
-  how the last night went.
+  values unless asked for, which is audited per device. This works from a
+  browser too; `config.export` writes into a folder of the machine Nocturne
+  runs on and stays for scripts there.
+* **Old versions** can be deleted (`config.delete`), never pinned ones, with
+  what goes named first.
+* **Back up every night**: one switch in Backups, "02:30 each night, 24
+  devices" [Change…], which makes the schedule (`schedules.save`,
+  `config.backup`) and says how the last night went.
 
 Tests: `a_rule_is_tried_before_it_is_saved`,
 `a_pattern_that_does_not_compile_is_named_at_its_field`,
@@ -2392,10 +2436,11 @@ Tests: `a_rule_is_tried_before_it_is_saved`,
 
 ### 11.11 A copy of everything
 
-**Missing** (read). Nocturne holds the inventory, every configuration it ever saw,
-the incidents, the maps and the logins, and has no way to make a copy of itself.
-About shows the folder and leaves the rest to the person. A copy of a running
-database file is not a sound one, and one without `vault.key` has lost every login.
+**Missing** (read). Nocturne holds the inventory, every configuration it ever
+saw, the incidents, the maps and the logins, and has no way to make a copy of
+itself. About shows the folder and leaves the rest to the person. A copy of a
+running database file is not a sound one, and one without `vault.key` has lost
+every login.
 
 `nocturne-app/src/backup.rs`, settings section `backup`:
 
@@ -2409,43 +2454,48 @@ database file is not a sound one, and one without `vault.key` has lost every log
 | `app.restore.prepare` | `{name, passphrase}` → `{job_id}`; ready, and nothing changed yet |
 | `app.restore.cancel` | `{}` |
 
-* **One file**, `nocturne-<date>-<time>.nocturne-backup`, in `<data_dir>/backups`: a
-  plain header (format 1, version, schema, when, the parts, the salt), then every
-  part in sealed pieces of 1 MiB (XChaCha20-Poly1305, the key from the passphrase
-  with Argon2id: both are in the tree for the vault). The number of a piece and
-  whether it is the last are sealed with it, so a shortened or shuffled file is
-  found out.
-* **Parts**: the database, taken with `VACUUM INTO`; the vault's key as it is kept
-  (with a master password it stays wrapped, and that password is still needed);
-  pictures; the person's own device types; terminal logs when asked. Without
-  `history` the samples are left out of the copy: a tenth of the size. Never in it:
-  the server's token, its certificate and the log of the application.
-* **The passphrase** is at least 12 characters. "Nobody can open this file without
-  it, us included." It is required: a backup is every login of the network in one
-  file.
-* **By itself**: `backup: {every: "off" | "day" | "week", at: "03:10", keep: 7}`, off
-  until a person turns it on and gives the passphrase, which the vault keeps. A run
-  that failed raises an alert (`alerts.raise`, by name). A folder other than the
-  usual one is a start option of the server (`--backup-dir`) and a choice in the
-  desktop; a caller from the network cannot name one.
-* **Restoring** never happens under a running application. `prepare` checks the whole
-  file, unpacks it beside the data and writes a mark; at the next start the data
-  that is there moves to `before-restore-<date>` and the restored one takes its
-  place, before anything opens. A backup of a later schema is refused with the
-  version it needs. `nocturne-server restore <file>` and `nocturne restore <file>`
-  do the same from a terminal, where nothing of the application starts at all.
+* **One file**, `nocturne-<date>-<time>.nocturne-backup`, in
+  `<data_dir>/backups`: a plain header (format 1, version, schema, when, the
+  parts, the salt), then every part in sealed pieces of 1 MiB
+  (XChaCha20-Poly1305, the key from the passphrase with Argon2id: both are in
+  the tree for the vault). The number of a piece and whether it is the last
+  are sealed with it, so a shortened or shuffled file is found out.
+* **Parts**: the database, taken with `VACUUM INTO`; the vault's key as it is
+  kept (with a master password it stays wrapped, and that password is still
+  needed); pictures; the person's own device types; terminal logs when asked.
+  Without `history` the samples are left out of the copy: a tenth of the size.
+  Never in it: the server's token, its certificate and the log of the
+  application.
+* **The passphrase** is at least 12 characters. "Nobody can open this file
+  without it, us included." It is required: a backup is every login of the
+  network in one file.
+* **By itself**: `backup: {every: "off" | "day" | "week", at: "03:10", keep:
+  7}`, off until a person turns it on and gives the passphrase, which the
+  vault keeps. A run that failed raises an alert (`alerts.raise`, by name). A
+  folder other than the usual one is a start option of the server
+  (`--backup-dir`) and a choice in the desktop; a caller from the network
+  cannot name one.
+* **Restoring** never happens under a running application. `prepare` checks
+  the whole file, unpacks it beside the data and writes a mark; at the next
+  start the data that is there moves to `before-restore-<date>` and the
+  restored one takes its place, before anything opens. A backup of a later
+  schema is refused with the version it needs. `nocturne-server restore
+  <file>` and `nocturne restore <file>` do the same from a terminal, where
+  nothing of the application starts at all.
 
-Settings → **Your data** (new, before About): where it is and how large, by kind;
-*Make a copy now…*; the copies there are, with *Download*, *Check* and *Delete*;
-the nightly copy; *Restore from a copy…*, which says in words what is replaced and
-that Nocturne restarts; what happens when the passphrase or the master password is
-forgotten: nothing can be done, say so here and not later.
+Settings → **Your data** (new, before About): where it is and how large, by
+kind; *Make a copy now…*; the copies there are, with *Download*, *Check* and
+*Delete*; the nightly copy; *Restore from a copy…*, which says in words what
+is replaced and that Nocturne restarts; what happens when the passphrase or
+the master password is forgotten: nothing can be done, say so here and not
+later.
 
-And so that a download arrives at all on the desktop: the shell builds its window
-without a download handler, and by reading, macOS then saves nothing for any
-*Download* or *Export* button. `apps/desktop/src-tauri/src/download.rs`:
-`on_download` lets it through to the Downloads folder and tells the page the path:
-"Saved to Downloads/… " [Show it].
+And so that a download arrives at all on the desktop: the shell builds its
+window without a download handler, and by reading, macOS then saves nothing
+for any *Download* or *Export* button.
+`apps/desktop/src-tauri/src/download.rs`: `on_download` lets it through to the
+Downloads folder and tells the page the path: "Saved to Downloads/… " [Show
+it].
 
 Tests: `a_backup_restored_elsewhere_has_every_login`,
 `a_backup_made_while_polling_is_sound`,
@@ -2460,22 +2510,24 @@ Tests: `a_backup_restored_elsewhere_has_every_login`,
 ### 11.12 Files on devices
 
 The file panel of the terminal lists a device's files, opens folders and moves
-files to and from *the machine Nocturne runs on*. From a browser that is no use:
-`sftp.download` and `.upload` need local access. Making a folder, renaming,
-deleting, looking into a text file and changing it exist in the engine and are not
-in the panel (read).
+files to and from *the machine Nocturne runs on*. From a browser that is no
+use: `sftp.download` and `.upload` need local access. Making a folder,
+renaming, deleting, looking into a text file and changing it exist in the
+engine and are not in the panel (read).
 
-* `sftp.read {sftp_id, path, offset}` → `{data, next_offset?, bytes}` and `sftp.write
-  {sftp_id, path, offset, data, last}`, in pieces of 256 KiB, at most 512 MiB a file:
-  with them the panel downloads and uploads through the browser, with progress and
-  *Stop*, wherever it runs. An upload is written under a temporary name and renamed
-  at the end; one that stops halfway is removed. Audited with name and size.
-* The panel: *Upload*, *Download*, *New folder*, *Rename* (`F2`), *Delete…* (names
-  what goes; a folder only when empty), *Open as text* (up to 1 MiB: read, and *Edit*
-  and *Save*, which first checks that nobody changed the file since). The size and
-  SHA-256 of an uploaded file beside it, to compare with the maker's.
-* **Send break** in the terminal's menu for serial sessions (`terminal.send_break`),
-  which password recovery needs.
+* `sftp.read {sftp_id, path, offset}` → `{data, next_offset?, bytes}` and
+  `sftp.write {sftp_id, path, offset, data, last}`, in pieces of 256 KiB, at
+  most 512 MiB a file: with them the panel downloads and uploads through the
+  browser, with progress and *Stop*, wherever it runs. An upload is written
+  under a temporary name and renamed at the end; one that stops halfway is
+  removed. Audited with name and size.
+* The panel: *Upload*, *Download*, *New folder*, *Rename* (`F2`), *Delete…*
+  (names what goes; a folder only when empty), *Open as text* (up to 1 MiB:
+  read, and *Edit* and *Save*, which first checks that nobody changed the file
+  since). The size and SHA-256 of an uploaded file beside it, to compare with
+  the maker's.
+* **Send break** in the terminal's menu for serial sessions
+  (`terminal.send_break`), which password recovery needs.
 
 Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 `an_upload_that_stops_leaves_nothing_behind`,
@@ -2503,14 +2555,15 @@ Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 
 **The 81 methods no screen calls.** Discovery's ten have a screen on its way.
 Fifty-nine get one here: `checks.*` (1); `monitor.qos` (10e); `vault.unlock`,
-`hostkeys.trust`, `jobs.clear` (11.1, 11.2); `search.query` (11.4); `settings.all`,
-`keys.generate`, `logs.clear` (11.5); `changes.update` (9); `topology.changes` (3);
-nineteen of `labs.*` (11.8); `design.*` (11.9); `config.compare`, `.delete`,
-`compliance.policies.*` (11.10); `sftp.*` and `terminal.send_break` (11.12);
-`incidents.assign`, `logs.around`, `.bursts`, `.top` (11.13). The rest needs none:
-`alerts.clear`, `changes.assistant_apply`, `labs.links`, `monitor.ifindex`,
-`config.latest` and `devices.exec` are called by other features, the assistant or
-scripts, and `alerts.get`, `ipam.address.get`, `playbooks.get`, `tasks.get`,
+`hostkeys.trust`, `jobs.clear` (11.1, 11.2); `search.query` (11.4);
+`settings.all`, `keys.generate`, `logs.clear` (11.5); `changes.update` (9);
+`topology.changes` (3); nineteen of `labs.*` (11.8); `design.*` (11.9);
+`config.compare`, `.delete`, `compliance.policies.*` (11.10); `sftp.*` and
+`terminal.send_break` (11.12); `incidents.assign`, `logs.around`, `.bursts`,
+`.top` (11.13). The rest needs none: `alerts.clear`,
+`changes.assistant_apply`, `labs.links`, `monitor.ifindex`, `config.latest`
+and `devices.exec` are called by other features, the assistant or scripts, and
+`alerts.get`, `ipam.address.get`, `playbooks.get`, `tasks.get`,
 `templates.get` and `triggers.get` answer for one row of a list that a screen
 already has.
 
@@ -2571,6 +2624,7 @@ screen.
 | Setting | Default |
 |---|---|
 | `monitoring`: `one_notice_per_outage`, `root_device_id`, `parents_from_map`, `outage_wait_s`, `outage_settle_s` | on, none, `fill`, 60, 180 |
+| `monitoring`: `flap_count`, `flap_window_min`, `flap_quiet_min` | 4, 60, 15 |
 | `files`: `max_total_mb` | 4,096 |
 | `backup`: `every`, `at`, `keep` | `off`, `03:10`, 7 |
 
@@ -2578,13 +2632,13 @@ screen.
 
 ## 13. Build plan
 
-Twenty-seven deliveries, each a working thing with its tests, its documents and
-its screenshots. **Within a wave no two own the same file** (checked by a script
-over this table), so all of a wave can be built at the same time. A file named in
-two waves is handed on: the later delivery starts from what was merged. "One line
-in" are places where a delivery registers itself — a `mod` and a call in a crate's
-`lib.rs`, a route, a component in a page — and touches nothing else there; two
-such lines beside each other are the merge's business.
+Twenty-seven deliveries, each a working thing with its tests, its documents
+and its screenshots. **Within a wave no two own the same file** (checked by a
+script over this table), so all of a wave can be built at the same time. A
+file named in two waves is handed on: the later delivery starts from what was
+merged. "One line in" are places where a delivery registers itself — a `mod`
+and a call in a crate's `lib.rs`, a route, a component in a page — and touches
+nothing else there; two such lines beside each other are the merge's business.
 
 Shared by all and edited by none: `crates/nocturne-suite/**`, the assistant's
 `boundary.rs`, the workspace's `Cargo.toml`, `docs/STATUS.md`, `README.md`,
@@ -2592,14 +2646,14 @@ Shared by all and edited by none: `crates/nocturne-suite/**`, the assistant's
 `image` (png, jpeg, webp) for `files`; `minijinja`'s feature `fuel` for
 `follow-ups-2`; the methods of part 12 for the suite's test and the boundary.
 
-Racks, cameras, radio links and people are built at the same time from their own
-plans. Where one of them wants a file of this table — most likely
+Racks, cameras, radio links and people are built at the same time from their
+own plans. Where one of them wants a file of this table — most likely
 `monitoring/index.tsx`, the monitor's `alerts.rs` and `poll.rs`, the change
-engine's `protect.rs`, the core's `store.rs`, `routes.tsx` — whoever comes second
-starts from the first one's merge.
+engine's `protect.rs`, the core's `store.rs`, `routes.tsx` — whoever comes
+second starts from the first one's merge.
 
-Sizes: **S** a few files; **M** one crate or one screen; **L** several crates, or a
-new part of an engine.
+Sizes: **S** a few files; **M** one crate or one screen; **L** several crates,
+or a new part of an engine.
 
 #### Before the others
 
@@ -2627,7 +2681,7 @@ new part of an engine.
 
 | Delivery | What | Owns | One line in | Needs | Size |
 |---|---|---|---|---|---|
-| **`notices`** Until somebody has it | Again, quiet hours, a rise, taking back, who hears it (part 5) | `crates/nocturne-monitor/src/{notices, alerts, notify, status, scheduler, db}.rs`; `crates/nocturne-monitor/src/tests/notices.rs`; `ui/src/pages/monitoring/{ChannelDrawer, Rules, Alerts, AlertDrawer, WhoHears}.tsx`; `ui/src/pages/monitoring/channelForm.ts`; `docs/dev/features/monitor.md` | `RuleDrawer.tsx`; `lib.rs` of the monitor | `parents` | M |
+| **`notices`** Until somebody has it | Again, quiet hours, a rise, up and down, taking back, who hears it (part 5) | `crates/nocturne-monitor/src/{notices, alerts, notify, status, scheduler, db}.rs`; `crates/nocturne-monitor/src/tests/notices.rs`; `ui/src/pages/monitoring/{ChannelDrawer, Rules, Alerts, AlertDrawer, WhoHears}.tsx`; `ui/src/pages/monitoring/channelForm.ts`; `docs/dev/features/monitor.md` | `RuleDrawer.tsx`; `lib.rs` of the monitor | `parents` | M |
 | **`kinds`** More to check | UDP, mail, databases, file servers, words in a page, slow answers, answers that changed (part 4) | `crates/nocturne-netprobe/src/**`; `crates/nocturne-monitor/src/checks/**`; `ui/src/pages/monitoring/services/**`; `docs/dev/spec-netprobe.md`; `ui/tests/services.spec.ts` | one built-in rule in `rules.rs` | `services` | L |
 | **`readings`** Any object, charted | Named readings, rules on states, charts with an address (part 6) | `ui/src/pages/monitoring/readings/**`; `crates/nocturne-monitor/src/{readings, poll, read, rules}.rs`; `crates/nocturne-monitor/src/readings.yaml`; `crates/nocturne-monitor/src/tests/readings.rs`; `ui/src/pages/monitoring/{Charts, MetricChart, RuleDrawer}.tsx`; `ui/src/pages/monitoring/vocab.ts`; `docs/dev/spec-readings.md`; `ui/tests/readings.spec.ts` | `lib.rs` of the monitor | `services`, `parents` | M |
 | **`snmp-tool`** Looking into a device | The walk, names as one types, devices named by a name (part 7) | `crates/nocturne-toolbox/src/**`; `ui/src/pages/tools/**`; `crates/nocturne-snmp/src/names.rs`; `crates/nocturne-app/src/snmp/session.rs`; `ui/src/api/types/toolbox.ts`; `docs/dev/features/toolbox.md`; `ui/tests/tools.spec.ts` | — | — | M |
@@ -2648,57 +2702,60 @@ new part of an engine.
 | **`addresses`** Everything has an address | What can be opened is in the address, copy a link, unsaved work asks, one switch for lab devices (11.7, 11.8) | `ui/src/app/Header/**`; `ui/src/pages/{devices,monitoring,config,changes,ipam,insights,logs,automation,tools,lab,assistant}/**` for their addresses and forms; `ui/src/app/{links, unsaved, labScope}.ts`; `docs/dev/spec-ui-pages.md`; `ui/tests/addresses.spec.ts` | — | the second wave merged | L |
 | **`last`** The last mile | Journeys end to end, every screen with a keyboard and an accessibility check, screenshots, the assistant’s `outages` tool, notes and documents as they are (10l, 11.13 14 and 15) | `crates/nocturne-assistant/src/tools/**`; `ui/src/pages/*/NOTES.md`; `ui/src/pages/discovery/**` (one switch); `ui/tests/{journeys, a11y}.spec.ts` | — | everything before it | M |
 
-**In which order, when not all of a wave fits at once.** First wave: `shell` (it
-removes a dead end that locks a person out), then `services`, `parents`, `devices`
-and `changes`; then the rest. Second wave: `notices`, `maps` and `finding`; then
-`readings`, `kinds`, `config` and `settings`; then the rest. `twins`, `follow-ups-1`,
-`follow-ups-2` and `files` need nothing and nobody waits for the first three, so
-they fill whatever is free from the start.
+**In which order, when not all of a wave fits at once.** First wave: `shell`
+(it removes a dead end that locks a person out), then `services`, `parents`,
+`devices` and `changes`; then the rest. Second wave: `notices`, `maps` and
+`finding`; then `readings`, `kinds`, `config` and `settings`; then the rest.
+`twins`, `follow-ups-1`, `follow-ups-2` and `files` need nothing and nobody
+waits for the first three, so they fill whatever is free from the start.
 
-**What a person has after each wave.** After the first: no way to be locked out; one
-message for an outage; services watched from a screen; a device whose page leads
-everywhere; saving, restarting and changes at night. After the second: maps of
-their own; reminders and quiet hours; any object charted; every setting; everything
-found from one box; the whole lab; a copy of everything. After the third: the wall,
-and an address for whatever is on the screen.
+**What a person has after each wave.** After the first: no way to be locked
+out; one message for an outage; services watched from a screen; a device whose
+page leads everywhere; saving, restarting and changes at night. After the
+second: maps of their own; reminders and quiet hours; any object charted;
+every setting; everything found from one box; the whole lab; a copy of
+everything. After the third: the wall, and an address for whatever is on the
+screen.
 
-**When a delivery is done**: its tests by the names above, and that they fail without
-it; `cargo fmt`, `clippy -D warnings`, the crate's tests; the interface's unit tests,
-build and its own end-to-end file; screenshots of each new screen in both themes at
-1440 × 900 and 1280 × 720 with the dock open; its lines in the specifications named;
-and a report that says what was not checked.
+**When a delivery is done**: its tests by the names above, and that they fail
+without it; `cargo fmt`, `clippy -D warnings`, the crate's tests; the
+interface's unit tests, build and its own end-to-end file; screenshots of each
+new screen in both themes at 1440 × 900 and 1280 × 720 with the dock open; its
+lines in the specifications named; and a report that says what was not
+checked.
 
 ---
 
 ## 14. Not building, and why
 
-* **Signing in to what is checked.** A check of a database, a mail server or a file
-  share that signs in needs a login of its own on every one of them, kept here and
-  used every five minutes. The first words of a server say whether it is there. For
-  the same reason: no named folder of a file share, no RADIUS, no LDAP bind; `tcp`
-  watches their ports.
-* **SNMP SET.** Nocturne changes devices through the change pipeline, and SNMP has
-  no way to show, approve and undo what a SET does.
-* **A compiler for MIB files.** About 3,800 names are built in and any number can be
-  typed. A compiler would be a program for one file format, written for the few
-  objects a person needs once.
-* **Restarting Linux servers and IOS-XR.** The first has no one way that works for a
-  login without root; the second changed its command between releases. Both can be
-  added as data when somebody has recorded them.
-* **Escalation chains, who is on call, telephone calls and text messages.** Services
-  that do only this do it well and take a webhook. A reminder that goes on until
-  somebody has the alert, and quiet hours, are what a channel needs itself.
+* **Signing in to what is checked.** A check of a database, a mail server or a
+  file share that signs in needs a login of its own on every one of them, kept
+  here and used every five minutes. The first words of a server say whether it
+  is there. For the same reason: no named folder of a file share, no RADIUS,
+  no LDAP bind; `tcp` watches their ports.
+* **SNMP SET.** Nocturne changes devices through the change pipeline, and SNMP
+  has no way to show, approve and undo what a SET does.
+* **A compiler for MIB files.** About 3,800 names are built in and any number
+  can be typed. A compiler would be a program for one file format, written for
+  the few objects a person needs once.
+* **Restarting Linux servers and IOS-XR.** The first has no one way that works
+  for a login without root; the second changed its command between releases.
+  Both can be added as data when somebody has recorded them.
+* **Escalation chains, who is on call, telephone calls and text messages.**
+  Services that do only this do it well and take a webhook. A reminder that
+  goes on until somebody has the alert, and quiet hours, are what a channel
+  needs itself.
 * **Drawings as SVG or PDF under a map.** An SVG can hold programs, a PDF is a
   program to read. Both are a "save as PNG" away.
 * **Street maps from the internet.** Nocturne asks nobody anything by itself. A
   picture of a map under a map works, offline.
-* **Two people drawing one map at the same moment, letter by letter.** A second save
-  is noticed and nothing is lost; more is not worth what it costs.
-* **Changing anything from the wall**, but the pages it shows. Whoever stands in front
-  of it is not signed in as somebody.
-* **The master password in the operating system's keychain.** It would need a system
-  library on each platform and put every login of the network behind the login of one
-  computer. A server has the password file (11.1).
+* **Two people drawing one map at the same moment, letter by letter.** A
+  second save is noticed and nothing is lost; more is not worth what it costs.
+* **Changing anything from the wall**, but the pages it shows. Whoever stands
+  in front of it is not signed in as somebody.
+* **The master password in the operating system's keychain.** It would need a
+  system library on each platform and put every login of the network behind
+  the login of one computer. A server has the password file (11.1).
 * **A program run on an alert**, a sound file, an online voice: as in
   `spec-local-alerts.md`.
 
@@ -2709,81 +2766,86 @@ and a report that says what was not checked.
 1. **An outage is worked out from devices, not from cables.** What matters is
    whether everything nearer is out. A device may have several parents; a cable
    that failed shows as the port it was on.
-2. **The alerts of an outage are raised and held back, not left out.** The history of
-   every device stays true, and what does not come back is announced by the same
-   record.
-3. **Parents are filled in from the map without being asked.** Nobody types five
-   hundred of them, and a wrong one is found out by the devices themselves: what
-   answered while its parent was down does not hang on it.
-4. **People wait up to a minute for the right message.** The nearer devices are asked
-   at once, so it is seconds in practice. Thirty-one messages in the first ten are
-   worth less than one after five.
-5. **What is drawn on a map is a record of its own.** Views stay filters, and an older
-   screen cannot empty a drawing it does not know.
-6. **Pictures are written again, never kept as they came.** It is the only way to
-   promise that a photo's place is gone, wherever the photo came from.
-7. **No check signs in** (part 14), and none leaves a server with a complaint about
-   Nocturne: MySQL's handshake is finished for that reason alone.
-8. **Reminders, quiet hours and what was sent are per channel** and live in the
-   engine. A screen's own repeats stay on the screen.
-9. **A rise breaks a snooze but not a window, and does not take an alert away from
-   who has it.**
-10. **A person's readings live under `own.`**, so that a series the monitor adds later
-    can never have the same name.
-11. **A tile of the wall is a piece of the interface, not of the engine.** The engine
-    keeps where it stands; a feature brings its own.
+2. **The alerts of an outage are raised and held back, not left out.** The
+   history of every device stays true, and what does not come back is
+   announced by the same record.
+3. **Parents are filled in from the map without being asked.** Nobody types
+   five hundred of them, and a wrong one is found out by the devices
+   themselves: what answered while its parent was down does not hang on it.
+4. **People wait up to a minute for the right message.** The nearer devices
+   are asked at once, so it is seconds in practice. Thirty-one messages in the
+   first ten are worth less than one after five.
+5. **What is drawn on a map is a record of its own.** Views stay filters, and
+   an older screen cannot empty a drawing it does not know.
+6. **Pictures are written again, never kept as they came.** It is the only way
+   to promise that a photo's place is gone, wherever the photo came from.
+7. **No check signs in** (part 14), and none leaves a server with a complaint
+   about Nocturne: MySQL's handshake is finished for that reason alone.
+8. **Reminders, quiet hours and what was sent are per channel** and live in
+   the engine. A screen's own repeats stay on the screen. Going up and down
+   belongs to the alert: everybody hears of it once.
+9. **A rise breaks a snooze but not a window, and does not take an alert away
+   from who has it.**
+10. **A person's readings live under `own.`**, so that a series the monitor
+    adds later can never have the same name.
+11. **A tile of the wall is a piece of the interface, not of the engine.** The
+    engine keeps where it stands; a feature brings its own.
 12. **Two operations, not a way to run anything.** Saving and restarting have a
     beginning, an end and a proof. The profile spells them; nobody types them.
-13. **The time of a change belongs to its approval.** Schedules go on refusing to
-    apply changes.
-14. **One click opens a row.** Marking without opening helps nobody who has not read
-    the manual.
-15. **A backup is always sealed.** An open one would be the shortest way to every
-    login of the network.
+13. **The time of a change belongs to its approval.** Schedules go on refusing
+    to apply changes.
+14. **One click opens a row.** Marking without opening helps nobody who has
+    not read the manual.
+15. **A backup is always sealed.** An open one would be the shortest way to
+    every login of the network.
 16. **An export hides secrets unless told**, like everything else.
-17. **The assistant gains one tool that reads.** Restarting, saving, parents, boards,
-    backups and files stay with people.
-18. **The contract comes first** (`base`): the shared fields are written once, by one
-    builder, so that nine others need not wait for each other.
+17. **The assistant gains one tool that reads.** Restarting, saving, parents,
+    boards, backups and files stay with people.
+18. **The contract comes first** (`base`): the shared fields are written once,
+    by one builder, so that nine others need not wait for each other.
 
 ---
 
 ## 16. Not verified, and open
 
-**What this rests on.** The code was read at `a5ee94e`, and for the monitor, the
-change engine and SNMP in the branches being finished at the time; whoever builds
-looks again at the names. The application was used once: a build of the server on
-Linux with the demo campus, in Chromium. What was seen there says *seen*. Nothing
-was seen on Windows, macOS or in the desktop window, and nothing here was built or
-measured.
+**What this rests on.** The code was read at `a5ee94e`, and for the monitor,
+the change engine and SNMP in the branches being finished at the time; whoever
+builds looks again at the names. The application was used once: a build of the
+server on Linux with the demo campus, in Chromium. What was seen there says
+*seen*. Nothing was seen on Windows, macOS or in the desktop window, and
+nothing here was built or measured.
 
-* The six defects of part 9 and most of part 11 were found by reading. Each needs a
-  failing test before it is repaired; one that cannot be made to fail is reported,
-  not repaired.
-* How each platform asks before it restarts is from what is written about it; only
-  the simulator can be tried here. Every `restart` block starts `unverified`, and the
-  plan says so.
+* The six defects of part 9 and most of part 11 were found by reading. Each
+  needs a failing test before it is repaired; one that cannot be made to fail
+  is reported, not repaired.
+* How each platform asks before it restarts is from what is written about it;
+  only the simulator can be tried here. Every `restart` block starts
+  `unverified`, and the plan says so.
 * What database servers do with a visitor that does not sign in is from their
-  documentation (MySQL's `host_cache`, PostgreSQL's protocol, MS-TDS). The tests
-  speak the same bytes; a real server of each kind should be asked once by hand.
-* That macOS saves nothing for a *Download* button is read from the shell's source.
-  It needs a Mac.
-* `navigator.wakeLock`, a second window in full screen, and Web Locks between two
-  windows of the desktop differ by platform; the wall must work without them.
-* The numbers — two thousand devices judged in a second, ten seconds from a dead
-  switch to a red tile — are goals for tests, not measurements.
+  documentation (MySQL's `host_cache`, PostgreSQL's protocol, MS-TDS). The
+  tests speak the same bytes; a real server of each kind should be asked once
+  by hand.
+* That macOS saves nothing for a *Download* button is read from the shell's
+  source. It needs a Mac.
+* `navigator.wakeLock`, a second window in full screen, and Web Locks between
+  two windows of the desktop differ by platform; the wall must work without
+  them.
+* The numbers — two thousand devices judged in a second, ten seconds from a
+  dead switch to a red tile — are goals for tests, not measurements.
 
 **Open, for the person who runs the network.**
 
-1. Should Nocturne fill in what hangs on what from the map by itself (proposed), or
-   only suggest it?
-2. A lab's devices and alerts stand beside the real ones in every list and count in
-   the badge. One switch in the header can hide them (11.8). Should they be hidden
-   until asked for?
-3. The nightly copy needs a passphrase that nobody can recover. Should Nocturne ask
-   for one at the first start, or wait until somebody opens *Your data*?
-4. What will show the wall: a computer with the desktop application, or a browser on
-   a television? The second is signed in with the full key until people and roles
-   are there.
-5. Which devices may be restarted at all from here? Today: every one whose platform
-   says how and that has writing switched on, always with its name typed.
+1. Should Nocturne fill in what hangs on what from the map by itself
+   (proposed), or only suggest it?
+2. A lab's devices and alerts stand beside the real ones in every list and
+   count in the badge. One switch in the header can hide them (11.8). Should
+   they be hidden until asked for?
+3. The nightly copy needs a passphrase that nobody can recover. Should
+   Nocturne ask for one at the first start, or wait until somebody opens *Your
+   data*?
+4. What will show the wall: a computer with the desktop application, or a
+   browser on a television? The second is signed in with the full key until
+   people and roles are there.
+5. Which devices may be restarted at all from here? Today: every one whose
+   platform says how and that has writing switched on, always with its name
+   typed.
