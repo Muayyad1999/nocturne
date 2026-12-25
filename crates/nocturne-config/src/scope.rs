@@ -9,6 +9,8 @@ use nocturne_app::{App, AppResult, profiles};
 use nocturne_drivers::hier::Syntax;
 use nocturne_drivers::profile::Platform;
 
+use crate::outline;
+
 /// A device together with the device type it is driven with.
 #[derive(Clone, Debug)]
 pub(crate) struct Target {
@@ -26,6 +28,35 @@ impl Target {
     pub fn syntax(&self, app: &App) -> Syntax {
         self.platform(app)
             .map_or(Syntax::Flat, |platform| platform.profile.config.syntax)
+    }
+
+    /// What the device is configured to do, and not how a command prints it:
+    /// without what the device type ignores, comments and display lines. Two
+    /// texts of one device that say the same are the same in this form.
+    pub fn comparable(&self, app: &App, text: &str) -> String {
+        let mut out = String::new();
+        for (line, _) in self.comparable_lines(app, text) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out
+    }
+
+    /// [`comparable`](Self::comparable), line by line, each with the number
+    /// it has in `text`.
+    pub fn comparable_lines(&self, app: &App, text: &str) -> Vec<(String, usize)> {
+        let syntax = self.syntax(app);
+        let Some(platform) = self.platform(app) else {
+            return outline::canonical_lines(text, syntax);
+        };
+        // One line at a time, because what is dropped from a whole text takes
+        // the numbers of everything below it along.
+        let mut kept = String::with_capacity(text.len());
+        for line in text.lines() {
+            kept.push_str(platform.clean_config(line).trim_end_matches('\n'));
+            kept.push('\n');
+        }
+        outline::canonical_lines(&kept, syntax)
     }
 
     /// The profile and those it extends, nearest first.

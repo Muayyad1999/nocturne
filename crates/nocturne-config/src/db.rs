@@ -3,16 +3,22 @@
 //! Configuration snapshots live in the core's `configs` table and are written
 //! through `store.config_insert` (the change pipeline stores its pre- and
 //! post-change snapshots the same way). What that table has no column for —
-//! when a version was last seen unchanged, its size, why it is pinned — is
-//! kept beside it, keyed by the version id. Compliance runs get tables of
-//! their own because a run is one finding per device and rule, and the
-//! results screen filters and pages through them.
+//! when a version was last seen unchanged, its size, why it is pinned, which
+//! number it has in its own history — is kept beside it, keyed by the version
+//! id. Compliance runs get tables of their own because a run is one finding
+//! per device and rule, and the results screen filters and pages through them.
+//!
+//! The change pipeline writes versions without asking this feature, so a row
+//! of `configs` may have nothing beside it yet. Whoever reads one fills in
+//! what is missing: [`number`] for the number, `versions::from_row` for the
+//! size, `versions::with_deltas` for the lines it changed.
 //!
 //! This is also the one place that queries `configs` directly, for what the
 //! store does not offer: paging, the previous version, and removing single
 //! versions (retention, `config.delete`).
 
 use nocturne_app::AppResult;
+use nocturne_app::model::collections;
 use nocturne_app::store::Store;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -29,6 +35,42 @@ CREATE TABLE IF NOT EXISTS config_pins (
     pinned_at  INTEGER NOT NULL,
     PRIMARY KEY (version_id, reason)
 ) WITHOUT ROWID;
+-- What a person calls a version: “version 3 of SW1”. Counted per device and
+-- kind and never given twice, so the number written into a ticket names the
+-- same text after older versions have gone. `config_counters` remembers the
+-- last one given for as long as the device exists.
+CREATE TABLE IF NOT EXISTS config_numbers (
+    version_id INTEGER PRIMARY KEY,
+    number     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS config_counters (
+    device_id TEXT NOT NULL,
+    kind      TEXT NOT NULL,
+    last      INTEGER NOT NULL,
+    PRIMARY KEY (device_id, kind)
+) WITHOUT ROWID;
+-- How many lines a version added and removed against the version before it.
+-- `against_id` says which one that was: once it has been deleted the counts
+-- are about a text nobody can see any more, and are made again.
+CREATE TABLE IF NOT EXISTS config_deltas (
+    version_id INTEGER PRIMARY KEY,
+    against_id INTEGER NOT NULL,
+    added      INTEGER NOT NULL,
+    removed    INTEGER NOT NULL
+);
+-- When a version stopped being the newest, for those whose successor has been
+-- deleted. For every other version that is when its successor came.
+CREATE TABLE IF NOT EXISTS config_spans (
+    version_id  INTEGER PRIMARY KEY,
+    replaced_at INTEGER NOT NULL
+);
+-- Saved configurations that hold what a change of ours left. `by_change` is
+-- NULL until the change has been asked whether it saved them itself.
+CREATE TABLE IF NOT EXISTS config_saves (
+    version_id INTEGER PRIMARY KEY,
+    change_id  TEXT NOT NULL,
+    by_change  INTEGER
+);
 CREATE TABLE IF NOT EXISTS compliance_runs (
     seq          INTEGER PRIMARY KEY AUTOINCREMENT,
     id           TEXT NOT NULL UNIQUE,
@@ -69,13 +111,25 @@ pub(crate) struct VersionRow {
     /// `None` for a version this feature has not looked at yet (stored by the change pipeline).
     pub last_seen: Option<i64>,
     pub bytes: Option<u64>,
+    /// Its number in its own history; `None` until [`number`] has given it one.
+    pub number: Option<u32>,
+    /// `(against_id, added, removed)` as last counted.
+    pub delta: Option<(i64, u32, u32)>,
+    /// The change of ours whose result this saved configuration holds, and
+    /// whether that change saved it itself (`None`: not asked yet).
+    pub save: Option<(String, Option<bool>)>,
     pub pins: Vec<String>,
 }
 
 const VERSION_SELECT: &str = "
     SELECT c.id, c.device_id, c.kind, c.sha256, c.lines, c.taken_at, c.source, c.note, m.last_seen, m.bytes,
-           (SELECT group_concat(p.reason, char(10)) FROM config_pins p WHERE p.version_id = c.id)
-    FROM configs c LEFT JOIN config_meta m ON m.version_id = c.id";
+           (SELECT group_concat(p.reason, char(10)) FROM config_pins p WHERE p.version_id = c.id),
+           n.number, d.against_id, d.added, d.removed, s.change_id, s.by_change
+    FROM configs c
+    LEFT JOIN config_meta m ON m.version_id = c.id
+    LEFT JOIN config_numbers n ON n.version_id = c.id
+    LEFT JOIN config_deltas d ON d.version_id = c.id
+    LEFT JOIN config_saves s ON s.version_id = c.id";
 
 fn version_row(row: &Row<'_>) -> rusqlite::Result<VersionRow> {
     let pins: Option<String> = row.get(10)?;
@@ -95,6 +149,15 @@ fn version_row(row: &Row<'_>) -> rusqlite::Result<VersionRow> {
         last_seen: row.get(8)?,
         // SQLite has no unsigned integers: a size is stored as the i64 it fits in.
         bytes: row.get::<_, Option<i64>>(9)?.map(|bytes| bytes as u64),
+        number: row.get(11)?,
+        delta: match row.get(12)? {
+            Some(against_id) => Some((against_id, row.get(13)?, row.get(14)?)),
+            None => None,
+        },
+        save: match row.get(15)? {
+            Some(change_id) => Some((change_id, row.get(16)?)),
+            None => None,
+        },
         pins,
     })
 }
@@ -108,6 +171,115 @@ pub(crate) fn version(store: &Store, id: i64) -> AppResult<Option<VersionRow>> {
         )
         .optional()
     })
+}
+
+/// Note that a version is what the device has now, whatever has been deleted
+/// since it was first seen.
+pub(crate) fn current(store: &Store, version_id: i64) -> AppResult<()> {
+    store.with(|conn| {
+        conn.execute(
+            "DELETE FROM config_spans WHERE version_id = ?1",
+            params![version_id],
+        )
+    })?;
+    Ok(())
+}
+
+/// Give every version of `device_id` that has none yet its number, in the
+/// order they were stored.
+///
+/// Numbering is not done where versions are stored, because the change
+/// pipeline stores its own without this feature knowing. It has to happen
+/// before any of a device's versions is removed: afterwards nobody could tell
+/// that there had been one.
+pub(crate) fn number(store: &Store, device_id: &str) -> AppResult<()> {
+    store.transaction(|tx| {
+        tx.execute(
+            "INSERT INTO config_numbers (version_id, number)
+             SELECT c.id,
+                    COALESCE((SELECT k.last FROM config_counters k WHERE k.device_id = c.device_id AND k.kind = c.kind), 0)
+                    + ROW_NUMBER() OVER (PARTITION BY c.kind ORDER BY c.id)
+             FROM configs c
+             WHERE c.device_id = ?1 AND NOT EXISTS (SELECT 1 FROM config_numbers n WHERE n.version_id = c.id)",
+            params![device_id],
+        )?;
+        tx.execute(
+            "INSERT INTO config_counters (device_id, kind, last)
+             SELECT c.device_id, c.kind, MAX(n.number)
+             FROM configs c JOIN config_numbers n ON n.version_id = c.id
+             WHERE c.device_id = ?1 GROUP BY c.device_id, c.kind
+             ON CONFLICT (device_id, kind) DO UPDATE SET last = MAX(last, excluded.last)",
+            params![device_id],
+        )?;
+        Ok(())
+    })
+}
+
+/// The kept neighbours of a version in its own history.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Neighbours {
+    /// The version before it that is still stored.
+    pub previous: Option<i64>,
+    /// When it stopped being the newest; `None` while it is.
+    pub replaced_at: Option<i64>,
+}
+
+pub(crate) fn neighbours(store: &Store, row: &VersionRow) -> AppResult<Neighbours> {
+    store.with(|conn| {
+        let previous = conn
+            .prepare_cached(
+                "SELECT id FROM configs WHERE device_id = ?1 AND kind = ?2 AND id < ?3 ORDER BY id DESC LIMIT 1",
+            )?
+            .query_row(params![row.device_id, row.kind, row.id], |found| found.get(0))
+            .optional()?;
+        // What was written down when the successor was deleted is the truth;
+        // the version that follows now came later.
+        let replaced_at = conn
+            .prepare_cached(
+                "SELECT COALESCE(
+                    (SELECT replaced_at FROM config_spans WHERE version_id = ?3),
+                    (SELECT taken_at FROM configs WHERE device_id = ?1 AND kind = ?2 AND id > ?3 ORDER BY id LIMIT 1))",
+            )?
+            .query_row(params![row.device_id, row.kind, row.id], |found| found.get(0))?;
+        Ok(Neighbours {
+            previous,
+            replaced_at,
+        })
+    })
+}
+
+/// Note how many lines a version added and removed against `against_id`.
+pub(crate) fn record_delta(
+    store: &Store,
+    version_id: i64,
+    against_id: i64,
+    added: u32,
+    removed: u32,
+) -> AppResult<()> {
+    store.with(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO config_deltas (version_id, against_id, added, removed) VALUES (?1, ?2, ?3, ?4)",
+            params![version_id, against_id, added, removed],
+        )
+    })?;
+    Ok(())
+}
+
+/// Note that a saved configuration holds what a change of ours left, and what
+/// that change says of having saved it (`None`: it has not been asked).
+pub(crate) fn record_save(
+    store: &Store,
+    version_id: i64,
+    change_id: &str,
+    by_change: Option<bool>,
+) -> AppResult<()> {
+    store.with(|conn| {
+        conn.execute(
+            "INSERT OR REPLACE INTO config_saves (version_id, change_id, by_change) VALUES (?1, ?2, ?3)",
+            params![version_id, change_id, by_change],
+        )
+    })?;
+    Ok(())
 }
 
 /// Versions of one device and kind, newest first, starting below `before_id`.
@@ -250,29 +422,58 @@ pub(crate) fn crowded(store: &Store, keep: u32) -> AppResult<Vec<(String, String
     })
 }
 
-/// Ids of a device's versions of every kind, split into `(removable, pinned)`.
-pub(crate) fn of_device(store: &Store, device_id: &str) -> AppResult<(Vec<i64>, Vec<i64>)> {
-    let rows: Vec<(i64, bool)> = store.with(|conn| {
-        let mut statement = conn.prepare_cached(
-            "SELECT c.id, EXISTS (SELECT 1 FROM config_pins p WHERE p.version_id = c.id)
-             FROM configs c WHERE c.device_id = ?1 ORDER BY c.id",
-        )?;
-        let rows = statement.query_map(params![device_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+/// Every version of a device, of one kind or of both, oldest first.
+pub(crate) fn of_device(
+    store: &Store,
+    device_id: &str,
+    kind: Option<&str>,
+) -> AppResult<Vec<VersionRow>> {
+    store.with(|conn| {
+        let mut statement = conn.prepare_cached(&format!(
+            "{VERSION_SELECT} WHERE c.device_id = ?1 AND (?2 IS NULL OR c.kind = ?2) ORDER BY c.id"
+        ))?;
+        let rows = statement.query_map(params![device_id, kind], version_row)?;
         rows.collect()
-    })?;
-    let (pinned, removable): (Vec<_>, Vec<_>) = rows.into_iter().partition(|(_, pinned)| *pinned);
-    let ids = |rows: Vec<(i64, bool)>| rows.into_iter().map(|(id, _)| id).collect();
-    Ok((ids(removable), ids(pinned)))
+    })
 }
 
-/// Remove versions and everything recorded about them.
+/// The tables that say something about one version, by its id.
+const BESIDE: [&str; 6] = [
+    "config_meta",
+    "config_pins",
+    "config_numbers",
+    "config_deltas",
+    "config_spans",
+    "config_saves",
+];
+
+/// Remove versions and everything recorded about them. `ids` go oldest first.
 pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<usize> {
+    // The end of a version is when its successor came, and that is about to be
+    // forgotten: keep it for the version that stays before each one that goes.
+    // Oldest first, and never overwritten, so that of several that go in a row
+    // the first one, which is the one that ended it, counts.
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
     store.transaction(|tx| {
         let mut removed = 0;
-        for id in ids {
+        for id in &ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO config_spans (version_id, replaced_at)
+                 SELECT p.id, c.taken_at FROM configs c
+                 JOIN configs p ON p.id = (
+                     SELECT MAX(b.id) FROM configs b
+                     WHERE b.device_id = c.device_id AND b.kind = c.kind AND b.id < c.id)
+                 WHERE c.id = ?1",
+                params![id],
+            )?;
             removed += tx.execute("DELETE FROM configs WHERE id = ?1", params![id])?;
-            tx.execute("DELETE FROM config_meta WHERE version_id = ?1", params![id])?;
-            tx.execute("DELETE FROM config_pins WHERE version_id = ?1", params![id])?;
+            for table in BESIDE {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE version_id = ?1"),
+                    params![id],
+                )?;
+            }
         }
         Ok(removed)
     })
@@ -282,13 +483,18 @@ pub(crate) fn delete(store: &Store, ids: &[i64]) -> AppResult<usize> {
 /// device's snapshots itself).
 pub(crate) fn sweep(store: &Store) -> AppResult<()> {
     store.transaction(|tx| {
+        for table in BESIDE {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE version_id NOT IN (SELECT id FROM configs)"),
+                [],
+            )?;
+        }
+        // How far a device's versions were counted goes with the device, not
+        // with its versions: when all of them have been deleted the next one
+        // still gets a number nobody has written down for another text.
         tx.execute(
-            "DELETE FROM config_meta WHERE version_id NOT IN (SELECT id FROM configs)",
-            [],
-        )?;
-        tx.execute(
-            "DELETE FROM config_pins WHERE version_id NOT IN (SELECT id FROM configs)",
-            [],
+            "DELETE FROM config_counters WHERE device_id NOT IN (SELECT id FROM docs WHERE collection = ?1)",
+            params![collections::DEVICES],
         )?;
         Ok(())
     })

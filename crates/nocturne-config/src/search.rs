@@ -12,6 +12,7 @@ use nocturne_drivers::hier::Syntax;
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
+use crate::blocking;
 use crate::outline::{self, Outline};
 use crate::redact::{self, Redaction};
 use crate::scope::{self, Target};
@@ -251,15 +252,6 @@ struct MissingParams {
     filter: Option<DeviceFilter>,
     device_ids: Option<Vec<String>>,
     kind: Option<Kind>,
-}
-
-/// Run a scan off the async runtime: it reads and inflates every device's configuration.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> AppResult<T> + Send + 'static,
-) -> AppResult<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|err| AppError::internal(format!("the search stopped unexpectedly: {err}")))?
 }
 
 pub(crate) fn register(router: &mut Router) {

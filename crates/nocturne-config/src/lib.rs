@@ -16,11 +16,27 @@ pub mod export;
 mod handoff;
 pub mod intended;
 pub mod outline;
+mod own;
 pub mod redact;
 mod scope;
 pub mod search;
 pub mod settings;
 pub mod versions;
+
+use nocturne_app::{AppError, AppResult};
+
+/// Run work off the async runtime that reads, inflates, redacts or compares
+/// stored configurations: a hundred of them take long enough to hold up
+/// everything else the application is doing.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tokio::task::spawn_blocking(work).await.map_err(|err| {
+        AppError::internal(format!(
+            "reading the stored configurations stopped unexpectedly: {err}"
+        ))
+    })?
+}
 
 /// Register this feature's settings, state, RPC methods and background tasks.
 pub fn init(builder: &mut nocturne_app::AppBuilder) {

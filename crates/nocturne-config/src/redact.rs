@@ -71,6 +71,14 @@ pub fn has_secret(text: &str) -> bool {
     redactor.redact(text) != text
 }
 
+/// Whether hiding the secrets of `text` may turn several of its lines into
+/// one placeholder. Only then do two texts differ in another number of lines
+/// than their redacted forms: everywhere else one value is one placeholder on
+/// the line where it stood.
+pub fn may_span_lines(text: &str) -> bool {
+    text.contains("-----BEGIN ")
+}
+
 /// Whether `text` carries placeholders left by an earlier redaction.
 pub fn has_placeholders(text: &str) -> bool {
     Redactor::has_placeholders(text)
@@ -172,6 +180,29 @@ end
         // Everything after the key is where it was.
         assert_eq!(after[6..], before[6..]);
         assert!(redacted.ends_with("end\n"));
+    }
+
+    #[test]
+    fn only_a_private_key_makes_fewer_lines_different() {
+        let key = "crypto key\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n";
+        assert!(may_span_lines(key));
+        // Every other secret this crate knows of stays on its line.
+        for line in [
+            "enable secret 5 $1$abcd$efghijklmnopqrstuvwxyz",
+            "snmp-server community S3cr3t RO",
+            " key-string 7 00071A150754",
+            "ntp authentication-key 1 md5 11223344556677 7",
+        ] {
+            let text = format!("hostname R1\n{line}\nntp server 192.0.2.1\n");
+            assert!(!may_span_lines(&text));
+            let redacted = redact(&text);
+            let lines: Vec<&str> = redacted.lines().collect();
+            assert_eq!(
+                (lines[0], lines[2]),
+                ("hostname R1", "ntp server 192.0.2.1"),
+                "{line}"
+            );
+        }
     }
 
     #[test]

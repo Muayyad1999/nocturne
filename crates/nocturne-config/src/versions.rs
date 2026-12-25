@@ -1,16 +1,21 @@
 //! Stored configuration versions: reading, pinning, deleting and retention.
+//!
+//! A device has two histories, one per [`Kind`], and a version is always shown
+//! as part of one of them: with its number in it, from when until when it was
+//! the newest, the lines it added and removed against the version before it,
+//! and the change of ours it belongs to.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult, Router, inventory};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::db;
 use crate::redact::Redaction;
 use crate::scope;
 use crate::settings::ConfigSettings;
+use crate::{blocking, db, diff};
 
 /// Which of a device's configurations a version is.
 #[derive(
@@ -40,10 +45,59 @@ impl Kind {
     }
 }
 
+/// [`Kind::label`] of a stored row, whose kind is text.
+fn label_of(kind: &str) -> &str {
+    if kind == Kind::Startup.as_str() {
+        Kind::Startup.label()
+    } else {
+        Kind::Running.label()
+    }
+}
+
+/// What a change of ours has to do with a stored version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeRole {
+    /// The configuration the change was sent to, and what its way back needs.
+    Before,
+    /// What the change left on the device.
+    After,
+    /// The copy of that which the change itself saved.
+    Saved,
+}
+
+/// A change of ours a version belongs to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionChange {
+    pub id: String,
+    pub role: ChangeRole,
+    /// What the change is called. Absent when nobody could be asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Its state today: `applied`, `rolled_back`, …
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The record of the change has been deleted since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+// How the change pipeline says which change a version belongs to: in the note
+// of the versions it stores, and in the reason for which it pins one.
+const BEFORE_CHANGE: &str = "before change ";
+const AFTER_CHANGE: &str = "after change ";
+const PINNED_FOR_CHANGE: &str = "needed to roll back change ";
+
 /// One stored version of a device's configuration (without its text).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigVersion {
+    /// What methods and links go by. Counted over all devices together.
     pub id: i64,
+    /// What a person calls it, "version 3": counted from 1 in the history of
+    /// this device and kind. Never given to another version, not even when
+    /// this one is deleted.
+    #[serde(default)]
+    pub number: u32,
     pub device_id: String,
     /// `running` or `startup`.
     pub kind: String,
@@ -54,6 +108,9 @@ pub struct ConfigVersion {
     pub first_seen: i64,
     /// When a fetch last returned exactly this content.
     pub last_seen: i64,
+    /// When another version of this kind took its place. Absent while it is the newest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_at: Option<i64>,
     /// What stored it: `manual`, `scheduled`, `assistant`, `event`, `pre-change`, `post-change`, …
     pub origin: String,
     /// Pinned versions are never pruned or deleted.
@@ -62,9 +119,84 @@ pub struct ConfigVersion {
     pub pin_reasons: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The version before it that is still stored; absent for the oldest one kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_number: Option<u32>,
+    /// Lines it added and removed against `previous_id`, counted as the
+    /// comparison of the two shows them. Only `config.versions` says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u32>,
+    /// The changes of ours it belongs to; named by `config.versions` only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<VersionChange>,
 }
 
-fn from_row(app: &App, row: db::VersionRow) -> AppResult<ConfigVersion> {
+impl ConfigVersion {
+    /// "version 3 of the running-config", for a sentence.
+    pub fn called(&self) -> String {
+        format!("version {} of the {}", self.number, label_of(&self.kind))
+    }
+}
+
+/// The changes of ours that a stored row says it belongs to, not yet named.
+fn changes_of(row: &db::VersionRow) -> Vec<VersionChange> {
+    let mut changes: Vec<VersionChange> = Vec::new();
+    let mut add = |id: &str, role: ChangeRole| {
+        let id = id.trim();
+        if !id.is_empty() && !changes.iter().any(|known| known.id == id) {
+            changes.push(VersionChange {
+                id: id.to_string(),
+                role,
+                title: None,
+                state: None,
+                gone: false,
+            });
+        }
+    };
+    if let Some((id, by_change)) = &row.save {
+        add(
+            id,
+            match by_change {
+                Some(true) => ChangeRole::Saved,
+                // Not known to have been saved by it, only to hold what it left.
+                _ => ChangeRole::After,
+            },
+        );
+    }
+    if let Some(id) = row.note.strip_prefix(AFTER_CHANGE) {
+        // A saved configuration the change engine stored is the one it saved.
+        add(
+            id,
+            if row.kind == Kind::Startup.as_str() {
+                ChangeRole::Saved
+            } else {
+                ChangeRole::After
+            },
+        );
+    }
+    if let Some(id) = row.note.strip_prefix(BEFORE_CHANGE) {
+        add(id, ChangeRole::Before);
+    }
+    for reason in &row.pins {
+        if let Some(id) = reason.strip_prefix(PINNED_FOR_CHANGE) {
+            add(id, ChangeRole::Before);
+        }
+    }
+    changes
+}
+
+/// A row as a version, without its place in the history (see [`placed`]).
+fn from_row(app: &App, mut row: db::VersionRow) -> AppResult<ConfigVersion> {
+    // The change pipeline stores versions without this feature knowing: one it
+    // has not seen before gets its number now, and so do all before it.
+    if row.number.is_none() {
+        db::number(app.store(), &row.device_id)?;
+        row = db::version(app.store(), row.id)?.ok_or_else(|| not_found(row.id))?;
+    }
     // A version the change pipeline stored has no metadata yet: measure it once.
     let bytes = match row.bytes {
         Some(bytes) => bytes,
@@ -76,7 +208,9 @@ fn from_row(app: &App, row: db::VersionRow) -> AppResult<ConfigVersion> {
         }
     };
     Ok(ConfigVersion {
+        changes: changes_of(&row),
         id: row.id,
+        number: row.number.unwrap_or_default(),
         device_id: row.device_id,
         kind: row.kind,
         sha256: row.sha256,
@@ -84,11 +218,31 @@ fn from_row(app: &App, row: db::VersionRow) -> AppResult<ConfigVersion> {
         bytes,
         first_seen: row.taken_at,
         last_seen: row.last_seen.unwrap_or(row.taken_at).max(row.taken_at),
+        replaced_at: None,
         origin: row.source,
         pinned: !row.pins.is_empty(),
         pin_reasons: row.pins,
         note: row.note,
+        previous_id: None,
+        previous_number: None,
+        added: None,
+        removed: None,
     })
+}
+
+/// A row as a version that knows its neighbours in the history.
+fn placed(app: &App, row: db::VersionRow) -> AppResult<ConfigVersion> {
+    let neighbours = db::neighbours(app.store(), &row)?;
+    let mut version = from_row(app, row)?;
+    version.replaced_at = neighbours.replaced_at;
+    if let Some(id) = neighbours.previous
+        && let Some(previous) = db::version(app.store(), id)?
+    {
+        version.previous_id = Some(id);
+        // Whatever comes before a numbered version has been numbered with it.
+        version.previous_number = previous.number;
+    }
+    Ok(version)
 }
 
 fn not_found(id: i64) -> AppError {
@@ -97,7 +251,7 @@ fn not_found(id: i64) -> AppError {
 
 pub fn get(app: &App, id: i64) -> AppResult<ConfigVersion> {
     let row = db::version(app.store(), id)?.ok_or_else(|| not_found(id))?;
-    from_row(app, row)
+    placed(app, row)
 }
 
 /// A version and its text, exactly as stored.
@@ -156,6 +310,165 @@ pub(crate) fn latest_of_each(
         .collect()
 }
 
+// ------------------------------------------------------------------- history
+
+/// Lines added and removed, version by version. Holds on to the text it read
+/// last: a history is counted newest first, so that text is the newer side of
+/// the next comparison.
+struct Counter<'a> {
+    app: &'a App,
+    held: Option<(i64, String)>,
+    /// Device type by device id.
+    profiles: HashMap<String, String>,
+}
+
+impl<'a> Counter<'a> {
+    fn new(app: &'a App) -> Counter<'a> {
+        Counter {
+            app,
+            held: None,
+            profiles: HashMap::new(),
+        }
+    }
+
+    fn count(&mut self, version: &ConfigVersion, against: i64) -> AppResult<(u32, u32)> {
+        let new = match self.held.take() {
+            Some((id, text)) if id == version.id => text,
+            _ => self.app.store().config_get(version.id)?.1,
+        };
+        let old = self.app.store().config_get(against)?.1;
+        let app = self.app;
+        let profile = self
+            .profiles
+            .entry(version.device_id.clone())
+            .or_insert_with(|| {
+                scope::target(app, &version.device_id).map_or_else(|_| String::new(), |t| t.profile)
+            });
+        let (added, removed) = diff::count(app, profile, &old, &new);
+        let counted = (added as u32, removed as u32);
+        db::record_delta(app.store(), version.id, against, counted.0, counted.1)?;
+        self.held = Some((against, old));
+        Ok(counted)
+    }
+}
+
+/// Rows of a history as versions that say what they changed.
+fn with_deltas(app: &App, rows: Vec<db::VersionRow>) -> AppResult<Vec<ConfigVersion>> {
+    let mut counter = Counter::new(app);
+    let mut versions = Vec::with_capacity(rows.len());
+    for row in rows {
+        let counted = row.delta;
+        let mut version = match placed(app, row) {
+            Ok(version) => version,
+            // Removed by retention while the list was being made.
+            Err(err) if err.code == "not_found" => continue,
+            Err(err) => return Err(err),
+        };
+        if let Some(previous) = version.previous_id {
+            let delta = match counted {
+                Some((against, added, removed)) if against == previous => Some((added, removed)),
+                // Never counted, or against a version that has been deleted since.
+                _ => match counter.count(&version, previous) {
+                    Ok(delta) => Some(delta),
+                    Err(err) if err.code == "not_found" => None,
+                    Err(err) => return Err(err),
+                },
+            };
+            version.added = delta.map(|(added, _)| added);
+            version.removed = delta.map(|(_, removed)| removed);
+        }
+        versions.push(version);
+    }
+    Ok(versions)
+}
+
+/// What the change engine answers about one change.
+enum Asked {
+    Known {
+        title: String,
+        state: String,
+        /// The devices on which it wrote the startup configuration itself.
+        saved_on: HashSet<String>,
+    },
+    /// Its record has been deleted.
+    Gone,
+    /// The change engine is not in this build, or cannot answer just now.
+    Unknown,
+}
+
+async fn ask(app: &App, change_id: &str) -> Asked {
+    match app.rpc("changes.get", json!({"id": change_id})).await {
+        Ok(change) => {
+            let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
+            let targets = change["targets"].as_array().map(Vec::as_slice);
+            let saved = |target: &&serde_json::Value| {
+                target["result"]["steps"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|step| step["name"] == "save" && step["ok"] == true)
+            };
+            Asked::Known {
+                title: text(&change["title"]),
+                state: text(&change["state"]),
+                saved_on: targets
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(saved)
+                    .map(|target| text(&target["device_id"]))
+                    .collect(),
+            }
+        }
+        Err(err) if err.code == "not_found" => Asked::Gone,
+        Err(_) => Asked::Unknown,
+    }
+}
+
+/// Name the changes these versions belong to, and find out whether a saved
+/// configuration was saved by the change whose result it holds. The change
+/// engine is another feature: without it the versions keep the ids.
+async fn name_changes(app: &App, versions: &mut [ConfigVersion]) -> AppResult<()> {
+    let mut answers: HashMap<String, Asked> = HashMap::new();
+    for version in versions {
+        for index in 0..version.changes.len() {
+            let id = version.changes[index].id.clone();
+            if !answers.contains_key(&id) {
+                answers.insert(id.clone(), ask(app, &id).await);
+            }
+            let change = &mut version.changes[index];
+            let by_change = match answers.get(&id) {
+                Some(Asked::Known {
+                    title,
+                    state,
+                    saved_on,
+                }) => {
+                    change.title = Some(title.clone()).filter(|title| !title.is_empty());
+                    change.state = Some(state.clone()).filter(|state| !state.is_empty());
+                    saved_on.contains(&version.device_id)
+                }
+                Some(Asked::Gone) => {
+                    change.gone = true;
+                    false
+                }
+                Some(Asked::Unknown) | None => continue,
+            };
+            // Only a saved configuration this feature recognised itself is in
+            // doubt; one the change engine stored says so in its note.
+            let recognised = version.kind == Kind::Startup.as_str()
+                && change.role == ChangeRole::After
+                && !version.note.starts_with(AFTER_CHANGE);
+            if recognised && by_change {
+                change.role = ChangeRole::Saved;
+                // The answer stays true after the record of the change is deleted.
+                db::record_save(app.store(), version.id, &id, Some(true))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------- storing
+
 /// What storing a freshly fetched configuration did.
 #[derive(Clone, Debug)]
 pub struct Stored {
@@ -163,12 +476,60 @@ pub struct Stored {
     /// The version this one replaced as the latest; `None` when nothing new
     /// was stored or when this is the first version.
     pub previous: Option<ConfigVersion>,
-    /// Whether the content differed from the latest version (or there was none).
+    /// Whether the content is news: it differed from the latest version (or
+    /// there was none), and it is not the copy a change of ours has saved.
     pub new: bool,
 }
 
+/// How many versions of the running configuration are looked at for the one a
+/// newly read startup configuration holds.
+const SAVED_LOOKBACK: usize = 10;
+
+/// The change of ours whose result a newly read startup configuration holds,
+/// if there is one.
+///
+/// A change saves the configuration after it has been verified, and nobody
+/// reads the saved copy until the next backup. That copy is new to this
+/// feature and news to nobody: its lines were planned, approved and recorded
+/// with the change, and announcing them again an hour later as "configuration
+/// changed" sends somebody to look for a change that nobody made.
+fn saved_from(
+    app: &App,
+    device_id: &str,
+    text: &str,
+    before: &ConfigVersion,
+) -> AppResult<Option<String>> {
+    let Ok(target) = scope::target(app, device_id) else {
+        return Ok(None);
+    };
+    let running = db::newest(
+        app.store(),
+        device_id,
+        Kind::Running.as_str(),
+        SAVED_LOOKBACK,
+    )?;
+    let saved = target.comparable(app, text);
+    for (index, row) in running.iter().enumerate() {
+        let Some(change_id) = row.note.strip_prefix(AFTER_CHANGE) else {
+            continue;
+        };
+        // What the device runs now, or what it ran since its startup
+        // configuration was last read. Anything older coming back is somebody
+        // undoing what was saved since, and that is news.
+        if index > 0 && row.taken_at < before.last_seen {
+            continue;
+        }
+        let (_, left) = app.store().config_get(row.id)?;
+        if target.comparable(app, &left) == saved {
+            return Ok(Some(change_id.to_string()));
+        }
+    }
+    Ok(None)
+}
+
 /// Store a fetched configuration. Identical content is not stored twice: the
-/// latest version's `last_seen` moves instead.
+/// latest version's `last_seen` moves instead. The copy a change of ours saved
+/// is stored, marked as that, and not reported as new.
 pub fn store_fetched(
     app: &App,
     device_id: &str,
@@ -181,6 +542,32 @@ pub fn store_fetched(
         .store()
         .config_insert(device_id, kind.as_str(), text, origin, "")?;
     db::record(app.store(), stored.id, now_ms(), text.len() as u64)?;
+    // Whatever was deleted after it: this is what the device has now.
+    db::current(app.store(), stored.id)?;
+
+    if new
+        && kind == Kind::Startup
+        && let Some(before) = &previous
+        && let Some(change_id) = saved_from(app, device_id, text, before)?
+    {
+        db::record_save(app.store(), stored.id, &change_id, None)?;
+        let version = get(app, stored.id)?;
+        app.publish(
+            "config.saved",
+            &json!({
+                "device_id": device_id, "name": device_name(app, device_id),
+                "version_id": version.id, "change_id": change_id,
+            }),
+        );
+        // Retention follows an announcement, and this version gets none.
+        let keep = ConfigSettings::load(app).keep_versions;
+        prune(app, device_id, kind.as_str(), keep)?;
+        return Ok(Stored {
+            version,
+            previous: None,
+            new: false,
+        });
+    }
     Ok(Stored {
         version: get(app, stored.id)?,
         previous: previous.filter(|_| new),
@@ -203,10 +590,11 @@ pub fn pin(app: &App, version_id: i64, reason: &str) -> AppResult<ConfigVersion>
         "config.pin",
         Some(&version.device_id),
         format!(
-            "Pinned configuration version {version_id} of `{}`: {reason}",
+            "Pinned {} of `{}`: {reason}",
+            version.called(),
             device_name(app, &version.device_id)
         ),
-        json!({"version_id": version_id, "reason": reason}),
+        json!({"version_id": version_id, "number": version.number, "kind": version.kind, "reason": reason}),
     );
     announce_pin(app, &version, true);
     get(app, version_id)
@@ -223,14 +611,15 @@ pub fn unpin(app: &App, version_id: i64, reason: Option<&str>) -> AppResult<Conf
             "config.unpin",
             Some(&version.device_id),
             format!(
-                "Unpinned configuration version {version_id} of `{}`{}",
+                "Unpinned {} of `{}`{}",
+                version.called(),
                 device_name(app, &version.device_id),
                 match &reason {
                     Some(reason) => format!(": {reason}"),
                     None => String::new(),
                 }
             ),
-            json!({"version_id": version_id, "reason": reason}),
+            json!({"version_id": version_id, "number": version.number, "kind": version.kind, "reason": reason}),
         );
     }
     if version.pinned != version_now.pinned {
@@ -248,34 +637,178 @@ fn announce_pin(app: &App, version: &ConfigVersion, pinned: bool) {
 
 // --------------------------------------------------------- delete, retention
 
+/// A version that was deleted, or would be.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Gone {
+    pub id: i64,
+    pub number: u32,
+    pub kind: String,
+    pub lines: u32,
+    pub first_seen: i64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Deleted {
+    /// How many went; with `dry_run`, how many would.
     pub deleted: usize,
-    /// Versions that were asked for but stay because they are pinned.
+    /// Versions that were meant but stay because they are pinned.
     pub kept_pinned: Vec<i64>,
+    /// Versions that were meant but stay because they are the newest of their
+    /// kind: what the next backup is compared with.
+    pub kept_newest: Vec<i64>,
+    /// What went, or would go: oldest first, kind by kind.
+    pub versions: Vec<Gone>,
+    /// Nothing was deleted: this is what would happen.
+    pub dry_run: bool,
+}
+
+/// What is to be deleted of a device's history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    /// Everything, the newest version included: the history starts over.
+    Everything,
+    /// What had been replaced by the given time. What was in force after it
+    /// can still be looked up.
+    ReplacedBefore(i64),
 }
 
 fn device_name(app: &App, device_id: &str) -> String {
     inventory::get(app, device_id).map_or_else(|_| device_id.to_string(), |device| device.name)
 }
 
-fn announce_deleted(app: &App, by_device: &BTreeMap<String, Vec<i64>>) {
-    for (device_id, ids) in by_device {
+/// `1 to 4, 7`: numbers in ascending order, runs folded.
+fn numbers(sorted: &[u32]) -> String {
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for number in sorted {
+        match runs.last_mut() {
+            Some((_, last)) if *last + 1 == *number => *last = *number,
+            _ => runs.push((*number, *number)),
+        }
+    }
+    runs.into_iter()
+        .map(|(first, last)| match last - first {
+            0 => first.to_string(),
+            1 => format!("{first}, {last}"),
+            _ => format!("{first} to {last}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `version 3 of the running-config and versions 1 to 4 of the startup-config`.
+fn named(versions: &[&Gone]) -> String {
+    [Kind::Running, Kind::Startup]
+        .iter()
+        .filter_map(|kind| {
+            let mut of_kind: Vec<u32> = versions
+                .iter()
+                .filter(|version| version.kind == kind.as_str())
+                .map(|version| version.number)
+                .collect();
+            of_kind.sort_unstable();
+            let word = match of_kind.len() {
+                0 => return None,
+                1 => "version",
+                _ => "versions",
+            };
+            Some(format!(
+                "{word} {} of the {}",
+                numbers(&of_kind),
+                kind.label()
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
+/// Remove `rows`, except pinned ones and, unless `newest_too`, the newest of
+/// each history. With `dry_run` only say what would go.
+fn remove(
+    app: &App,
+    rows: Vec<db::VersionRow>,
+    newest_too: bool,
+    dry_run: bool,
+) -> AppResult<Deleted> {
+    let mut result = Deleted {
+        dry_run,
+        ..Deleted::default()
+    };
+    let mut newest: HashMap<(String, String), Option<i64>> = HashMap::new();
+    let mut by_device: BTreeMap<String, Vec<Gone>> = BTreeMap::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    for row in rows {
+        if !seen.insert(row.id) {
+            continue;
+        }
+        if !row.pins.is_empty() {
+            result.kept_pinned.push(row.id);
+            continue;
+        }
+        if !newest_too {
+            let history = (row.device_id.clone(), row.kind.clone());
+            let newest = match newest.get(&history) {
+                Some(id) => *id,
+                None => {
+                    let id = db::newest(app.store(), &row.device_id, &row.kind, 1)?
+                        .first()
+                        .map(|row| row.id);
+                    newest.insert(history, id);
+                    id
+                }
+            };
+            if newest == Some(row.id) {
+                result.kept_newest.push(row.id);
+                continue;
+            }
+        }
+        // Numbered before it goes: afterwards nobody could tell there had been one.
+        let version = from_row(app, row)?;
+        by_device
+            .entry(version.device_id.clone())
+            .or_default()
+            .push(Gone {
+                id: version.id,
+                number: version.number,
+                kind: version.kind,
+                lines: version.lines,
+                first_seen: version.first_seen,
+            });
+    }
+    for versions in by_device.values_mut() {
+        versions.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.id.cmp(&b.id)));
+    }
+    let ids: Vec<i64> = by_device.values().flatten().map(|gone| gone.id).collect();
+    if dry_run {
+        result.deleted = ids.len();
+    } else {
+        result.deleted = db::delete(app.store(), &ids)?;
+        announce_deleted(app, &by_device);
+    }
+    result.versions = by_device.into_values().flatten().collect();
+    Ok(result)
+}
+
+fn announce_deleted(app: &App, by_device: &BTreeMap<String, Vec<Gone>>) {
+    for (device_id, versions) in by_device {
+        let ids: Vec<i64> = versions.iter().map(|version| version.id).collect();
         app.audit(
             "config.delete",
             Some(device_id),
             format!(
-                "Deleted {} stored configuration version{} of `{}`",
-                ids.len(),
-                if ids.len() == 1 { "" } else { "s" },
+                "Deleted {} of `{}`",
+                named(&versions.iter().collect::<Vec<_>>()),
                 device_name(app, device_id)
             ),
-            json!({"version_ids": ids}),
+            json!({"version_ids": ids, "versions": versions}),
         );
     }
     if !by_device.is_empty() {
         let device_ids: Vec<&String> = by_device.keys().collect();
-        let version_ids: Vec<i64> = by_device.values().flatten().copied().collect();
+        let version_ids: Vec<i64> = by_device
+            .values()
+            .flatten()
+            .map(|version| version.id)
+            .collect();
         app.publish(
             "config.deleted",
             &json!({"device_ids": device_ids, "version_ids": version_ids}),
@@ -283,39 +816,36 @@ fn announce_deleted(app: &App, by_device: &BTreeMap<String, Vec<i64>>) {
     }
 }
 
-/// Delete the named versions, except pinned ones. An unknown id refuses the
-/// whole request before anything is removed.
-pub fn delete_versions(app: &App, ids: &[i64]) -> AppResult<Deleted> {
-    let mut by_device: BTreeMap<String, Vec<i64>> = BTreeMap::new();
-    let mut kept_pinned = Vec::new();
-    for id in ids {
-        let row = db::version(app.store(), *id)?.ok_or_else(|| not_found(*id))?;
-        if !row.pins.is_empty() {
-            kept_pinned.push(row.id);
-        } else if !by_device.values().flatten().any(|known| known == id) {
-            by_device.entry(row.device_id).or_default().push(row.id);
-        }
-    }
-    let removable: Vec<i64> = by_device.values().flatten().copied().collect();
-    let deleted = db::delete(app.store(), &removable)?;
-    announce_deleted(app, &by_device);
-    Ok(Deleted {
-        deleted,
-        kept_pinned,
-    })
+/// Delete the named versions, except pinned ones and the newest of a history.
+/// An unknown id refuses the whole request before anything is removed.
+pub fn delete_versions(app: &App, ids: &[i64], dry_run: bool) -> AppResult<Deleted> {
+    let rows = ids
+        .iter()
+        .map(|id| db::version(app.store(), *id)?.ok_or_else(|| not_found(*id)))
+        .collect::<AppResult<Vec<_>>>()?;
+    remove(app, rows, false, dry_run)
 }
 
-/// Delete every stored version of a device, of both kinds, except pinned ones.
-pub fn delete_device(app: &App, device_id: &str) -> AppResult<Deleted> {
-    let (removable, kept_pinned) = db::of_device(app.store(), device_id)?;
-    let deleted = db::delete(app.store(), &removable)?;
-    if !removable.is_empty() {
-        announce_deleted(app, &BTreeMap::from([(device_id.to_string(), removable)]));
+/// Delete stored versions of a device, of one kind or of both, except pinned ones.
+pub fn delete_of_device(
+    app: &App,
+    device_id: &str,
+    kind: Option<Kind>,
+    which: Which,
+    dry_run: bool,
+) -> AppResult<Deleted> {
+    let mut rows = db::of_device(app.store(), device_id, kind.map(Kind::as_str))?;
+    if let Which::ReplacedBefore(before) = which {
+        let mut old = Vec::new();
+        for row in rows {
+            let ended = db::neighbours(app.store(), &row)?.replaced_at;
+            if ended.is_some_and(|at| at <= before) {
+                old.push(row);
+            }
+        }
+        rows = old;
     }
-    Ok(Deleted {
-        deleted,
-        kept_pinned,
-    })
+    remove(app, rows, which == Which::Everything, dry_run)
 }
 
 /// Apply retention to one history: keep the newest `keep` versions and
@@ -325,6 +855,8 @@ pub fn prune(app: &App, device_id: &str, kind: &str, keep: u32) -> AppResult<usi
     if expired.is_empty() {
         return Ok(0);
     }
+    // Numbers are given before anything goes, so that the next one is right.
+    db::number(app.store(), device_id)?;
     let removed = db::delete(app.store(), &expired)?;
     tracing::debug!(
         device_id,
@@ -349,11 +881,15 @@ pub fn prune_all(app: &App) -> AppResult<usize> {
 
 #[derive(Deserialize)]
 struct VersionsParams {
-    device_id: String,
+    device_id: Option<String>,
     kind: Option<Kind>,
     limit: Option<usize>,
     before_id: Option<i64>,
+    version_ids: Option<Vec<i64>>,
 }
+
+/// The most versions one `config.versions` answers with.
+const MOST_VERSIONS: usize = 500;
 
 #[derive(Deserialize)]
 struct GetParams {
@@ -380,6 +916,10 @@ pub struct ConfigText {
 struct DeleteParams {
     device_id: Option<String>,
     version_ids: Option<Vec<i64>>,
+    kind: Option<Kind>,
+    replaced_before: Option<i64>,
+    #[serde(default)]
+    dry_run: bool,
 }
 
 #[derive(Deserialize)]
@@ -442,18 +982,43 @@ pub(crate) fn register(router: &mut Router) {
     router.add(
         "config.versions",
         |app: App, params: VersionsParams| async move {
-            let device = inventory::find(&app, &params.device_id)?;
-            let limit = params.limit.unwrap_or(50).clamp(1, 500);
-            db::page(
-                app.store(),
-                &device.id,
-                params.kind.unwrap_or_default().as_str(),
-                params.before_id,
-                limit,
-            )?
-            .into_iter()
-            .map(|row| from_row(&app, row))
-            .collect::<AppResult<Vec<ConfigVersion>>>()
+            let rows = match (params.device_id, params.version_ids) {
+                (Some(device_id), None) => {
+                    let device = inventory::find(&app, &device_id)?;
+                    db::page(
+                        app.store(),
+                        &device.id,
+                        params.kind.unwrap_or_default().as_str(),
+                        params.before_id,
+                        params.limit.unwrap_or(50).clamp(1, MOST_VERSIONS),
+                    )?
+                }
+                // For whoever holds ids: a change names the versions before and
+                // after it. One that has gone since is left out.
+                (None, Some(ids)) if ids.len() <= MOST_VERSIONS => {
+                    let mut rows = Vec::new();
+                    for id in ids {
+                        rows.extend(db::version(app.store(), id)?);
+                    }
+                    rows
+                }
+                (None, Some(_)) => {
+                    return Err(AppError::invalid(format!(
+                        "`version_ids` names more than {MOST_VERSIONS} versions; ask in parts"
+                    )));
+                }
+                _ => {
+                    return Err(AppError::invalid(
+                        "say whose versions: either `device_id` (its history, newest first) or `version_ids`",
+                    ));
+                }
+            };
+            let mut versions = {
+                let app = app.clone();
+                blocking(move || with_deltas(&app, rows)).await?
+            };
+            name_changes(&app, &mut versions).await?;
+            Ok(versions)
         },
     );
 
@@ -481,11 +1046,20 @@ pub(crate) fn register(router: &mut Router) {
         match (params.device_id, params.version_ids) {
             (Some(device_id), None) => {
                 let device = inventory::find(&app, &device_id)?;
-                delete_device(&app, &device.id)
+                let which = params
+                    .replaced_before
+                    .map_or(Which::Everything, Which::ReplacedBefore);
+                delete_of_device(&app, &device.id, params.kind, which, params.dry_run)
             }
-            (None, Some(ids)) if !ids.is_empty() => delete_versions(&app, &ids),
+            (None, Some(ids))
+                if !ids.is_empty()
+                    && params.kind.is_none()
+                    && params.replaced_before.is_none() =>
+            {
+                delete_versions(&app, &ids, params.dry_run)
+            }
             _ => Err(AppError::invalid(
-                "name what to delete: either `device_id` (every stored version of that device) or `version_ids`",
+                "name what to delete: either `device_id` (every stored version of that device, or with `kind` and `replaced_before` part of its history) or `version_ids`",
             )),
         }
     });

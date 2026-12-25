@@ -457,6 +457,25 @@ pub fn canonical(text: &str, syntax: Syntax) -> String {
     out
 }
 
+/// The lines of [`canonical`], each with the physical line of `text` it stands on.
+pub fn canonical_lines(text: &str, syntax: Syntax) -> Vec<(String, usize)> {
+    let outline = Outline::parse(text, syntax);
+    let blocks = matches!(syntax, Syntax::Ios | Syntax::Vrp);
+    let mut out = Vec::with_capacity(outline.lines.len());
+    for (index, line) in outline.lines.iter().enumerate() {
+        if blocks {
+            for (offset, part) in line.text.lines().enumerate() {
+                // The body of a banner keeps its own layout.
+                let indent = if offset == 0 { line.depth } else { 0 };
+                out.push((format!("{}{part}", " ".repeat(indent)), line.no + offset));
+            }
+        } else if let Some(statement) = outline.statement(index) {
+            out.push((statement, line.no));
+        }
+    }
+    out
+}
+
 /// A RouterOS configuration with one complete command per line (the form
 /// `/export terse` prints and the remediation engine expects), whichever way
 /// it was exported.
@@ -602,6 +621,53 @@ end
         );
         assert_eq!(outline.descendants(6), 7..11);
         assert!(outline.has_children(8) && !outline.has_children(10));
+    }
+
+    #[test]
+    fn canonical_lines_are_the_canonical_text_with_its_numbers() {
+        let routeros = "\
+# 2026-11-13 by RouterOS 7.16
+/ip service
+set telnet disabled=yes
+set ssh port=2200 \\
+    address=10.0.0.0/8
+/interface vlan
+add interface=bridge name=users vlan-id=10
+/system identity set name=R1
+";
+        for (text, syntax) in [
+            (IOS, Syntax::Ios),
+            (routeros, Syntax::Routeros),
+            (
+                "#\nsysname SW-A\n#\ninterface GigabitEthernet0/0/1\n description x\n#\nreturn\n",
+                Syntax::Vrp,
+            ),
+            (
+                "set system host-name R1\n\nset system services ssh\n",
+                Syntax::Set,
+            ),
+        ] {
+            let lines = canonical_lines(text, syntax);
+            let joined: String = lines.iter().map(|(line, _)| format!("{line}\n")).collect();
+            assert_eq!(joined, canonical(text, syntax));
+            // Every number is where the line, or its last word, really stands.
+            let physical: Vec<&str> = text.lines().collect();
+            for (line, no) in &lines {
+                let word = line.split_whitespace().next().unwrap_or_default();
+                let command = line.split_whitespace().last().unwrap_or_default();
+                let there = physical[no - 1];
+                assert!(
+                    there.contains(word) || there.contains(command) || there.contains("ssh"),
+                    "line {no} of the text is `{there}`, not `{line}`"
+                );
+            }
+        }
+        let numbered = canonical_lines(routeros, Syntax::Routeros);
+        assert_eq!(
+            numbered[0],
+            ("/ip service set telnet disabled=yes".into(), 3)
+        );
+        assert_eq!(numbered[2].1, 7);
     }
 
     #[test]

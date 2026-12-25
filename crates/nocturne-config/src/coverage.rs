@@ -5,28 +5,35 @@ use std::collections::HashMap;
 
 use nocturne_app::inventory::DeviceFilter;
 use nocturne_app::{App, AppResult, Router};
-use nocturne_drivers::hier;
 use serde::{Deserialize, Serialize};
 
 use crate::backup::{self, BackupStatus};
+use crate::redact::{self, Redaction};
 use crate::scope::{self, Target};
 use crate::versions::{self, ConfigVersion, Kind};
-use crate::{db, outline};
+use crate::{blocking, db, diff};
 
 /// The latest stored version of one kind, as the coverage table shows it.
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
     pub version_id: i64,
+    /// What a person calls it: its number in the history of this kind.
+    pub number: u32,
+    /// How many versions of this kind are stored. Running and startup are two
+    /// histories; only together do they make up [`Coverage::versions`].
+    pub versions: u64,
     /// When a fetch last returned this content.
     pub fetched_at: i64,
     pub lines: u32,
     pub sha256: String,
 }
 
-impl From<ConfigVersion> for Snapshot {
-    fn from(version: ConfigVersion) -> Self {
+impl Snapshot {
+    fn of(version: ConfigVersion, versions: u64) -> Self {
         Snapshot {
             version_id: version.id,
+            number: version.number,
+            versions,
             fetched_at: version.last_seen,
             lines: version.lines,
             sha256: version.sha256,
@@ -78,12 +85,13 @@ pub(crate) fn devices(app: &App, targets: Vec<Target>) -> AppResult<Vec<Coverage
     let mut running = versions::latest_of_each(app, &ids, Kind::Running)?;
     let mut startup = versions::latest_of_each(app, &ids, Kind::Startup)?;
     let mut statuses = statuses(app)?;
-    // (all versions, running versions) per device.
+    // (running versions, startup versions) per device.
     let mut counts: HashMap<String, (u64, u64)> = HashMap::new();
     for (device_id, kind, count) in db::counts(app.store())? {
         let entry = counts.entry(device_id).or_default();
-        entry.0 += count;
         if kind == Kind::Running.as_str() {
+            entry.0 += count;
+        } else {
             entry.1 += count;
         }
     }
@@ -92,7 +100,7 @@ pub(crate) fn devices(app: &App, targets: Vec<Target>) -> AppResult<Vec<Coverage
         .into_iter()
         .map(|target| {
             let id = &target.device.id;
-            let (versions, running_versions) = counts.get(id).copied().unwrap_or_default();
+            let (running_versions, startup_versions) = counts.get(id).copied().unwrap_or_default();
             let running = running.remove(id);
             let status = statuses.remove(id).unwrap_or_default();
             Coverage {
@@ -101,9 +109,11 @@ pub(crate) fn devices(app: &App, targets: Vec<Target>) -> AppResult<Vec<Coverage
                     .as_ref()
                     .filter(|_| running_versions > 1)
                     .map(|version| version.first_seen),
-                running: running.map(Snapshot::from),
-                startup: startup.remove(id).map(Snapshot::from),
-                versions,
+                running: running.map(|version| Snapshot::of(version, running_versions)),
+                startup: startup
+                    .remove(id)
+                    .map(|version| Snapshot::of(version, startup_versions)),
+                versions: running_versions + startup_versions,
                 last_error: status.last_error,
                 last_attempt_at: status.last_attempt_at,
                 skipped: status.skipped,
@@ -157,15 +167,26 @@ enum Saved {
     Unknown(String),
 }
 
-fn saved(app: &App, target: &Target, status: &BackupStatus) -> AppResult<Saved> {
+/// The two configurations a device's last backup read, in one session.
+pub(crate) struct Pair {
+    pub running: (ConfigVersion, String),
+    pub startup: (ConfigVersion, String),
+    pub fetched_at: i64,
+}
+
+/// The pair of configurations the question "is it saved?" is about, or why
+/// there is none.
+pub(crate) fn last_pair(app: &App, target: &Target) -> AppResult<Result<Pair, String>> {
+    pair(app, &backup::status_of(app, &target.device.id)?)
+}
+
+fn pair(app: &App, status: &BackupStatus) -> AppResult<Result<Pair, String>> {
     let Some(fetched_at) = status.last_success_at else {
-        return Ok(Saved::Unknown(
-            match (&status.skipped, &status.last_error) {
-                (Some(reason), _) => format!("not backed up: {reason}"),
-                (None, Some(error)) => format!("no backup yet; the last attempt failed: {error}"),
-                (None, None) => "no backup yet".to_string(),
-            },
-        ));
+        return Ok(Err(match (&status.skipped, &status.last_error) {
+            (Some(reason), _) => format!("not backed up: {reason}"),
+            (None, Some(error)) => format!("no backup yet; the last attempt failed: {error}"),
+            (None, None) => "no backup yet".to_string(),
+        }));
     };
     let captured = &status.captured;
     let absent = |kind: Kind, note: &Option<String>| {
@@ -174,55 +195,56 @@ fn saved(app: &App, target: &Target, status: &BackupStatus) -> AppResult<Saved> 
     };
     let (running_id, startup_id) = match (captured.running, captured.startup) {
         (Some(running), Some(startup)) => (running, startup),
-        (None, _) => {
-            return Ok(Saved::Unknown(absent(
-                Kind::Running,
-                &captured.running_note,
-            )));
-        }
-        (_, None) => {
-            return Ok(Saved::Unknown(absent(
-                Kind::Startup,
-                &captured.startup_note,
-            )));
-        }
+        (None, _) => return Ok(Err(absent(Kind::Running, &captured.running_note))),
+        (_, None) => return Ok(Err(absent(Kind::Startup, &captured.startup_note))),
     };
-    let (Ok((running, running_text)), Ok((startup, startup_text))) = (
+    let (Ok(running), Ok(startup)) = (
         versions::read(app, running_id),
         versions::read(app, startup_id),
     ) else {
-        return Ok(Saved::Unknown(
+        return Ok(Err(
             "the versions of the last backup are no longer stored; back the device up again".into(),
         ));
     };
+    Ok(Ok(Pair {
+        running,
+        startup,
+        fetched_at,
+    }))
+}
+
+fn saved(app: &App, target: &Target, status: &BackupStatus) -> AppResult<Saved> {
+    let pair = match pair(app, status)? {
+        Ok(pair) => pair,
+        Err(reason) => return Ok(Saved::Unknown(reason)),
+    };
+    let ((running, running_text), (startup, startup_text)) = (pair.running, pair.startup);
     if running.sha256 == startup.sha256 {
         return Ok(Saved::Yes);
     }
-    // Compare what the device is configured to do, not how the two commands
-    // print it: re-apply what the device type ignores, drop comments and display lines.
-    let syntax = target.syntax(app);
-    let platform = target.platform(app);
-    let comparable = |text: &str| match &platform {
-        Some(platform) => outline::canonical(&platform.clean_config(text), syntax),
-        None => outline::canonical(text, syntax),
-    };
-    let diff = hier::text_diff(
-        &comparable(&startup_text),
-        &comparable(&running_text),
-        Some(0),
-    );
-    if diff.added == 0 && diff.removed == 0 {
+    let mut lines = diff::unsaved(app, target, &startup_text, &running_text);
+    if lines.added == 0 && lines.removed == 0 {
         return Ok(Saved::Yes);
+    }
+    // The lines are shown with their secrets hidden, and are counted that way.
+    if redact::may_span_lines(&startup_text) || redact::may_span_lines(&running_text) {
+        let redaction = Redaction::for_profiles(app, [target.profile.as_str()]);
+        lines = diff::unsaved(
+            app,
+            target,
+            &redaction.text(&startup_text),
+            &redaction.text(&running_text),
+        );
     }
     Ok(Saved::No(Unsaved {
         device_id: target.device.id.clone(),
         name: target.device.name.clone(),
         lab: target.device.lab.is_some(),
-        running_version_id: running_id,
-        startup_version_id: startup_id,
-        added: diff.added,
-        removed: diff.removed,
-        fetched_at,
+        running_version_id: running.id,
+        startup_version_id: startup.id,
+        added: lines.added,
+        removed: lines.removed,
+        fetched_at: pair.fetched_at,
     }))
 }
 
@@ -258,7 +280,7 @@ pub(crate) fn register(router: &mut Router) {
         |app: App, params: ScopeParams| async move {
             let targets =
                 scope::targets(&app, params.device_ids.as_deref(), params.filter.as_ref())?;
-            devices(&app, targets)
+            blocking(move || devices(&app, targets)).await
         },
     );
     router.add(
@@ -266,7 +288,7 @@ pub(crate) fn register(router: &mut Router) {
         |app: App, params: ScopeParams| async move {
             let targets =
                 scope::targets(&app, params.device_ids.as_deref(), params.filter.as_ref())?;
-            unsaved(&app, targets)
+            blocking(move || unsaved(&app, targets)).await
         },
     );
 }
