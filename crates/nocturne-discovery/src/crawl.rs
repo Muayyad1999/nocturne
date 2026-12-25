@@ -59,7 +59,7 @@ use crate::identify::{self, Consoles, Context, Known};
 use crate::model::{Found, Scan, ToldBy};
 use crate::probe::Rate;
 use crate::scan::{FLUSH_EVERY, FOUND_EVENTS, SNMP_PORT, finish_find};
-use crate::settings::DiscoverySettings;
+use crate::settings::{self, DiscoverySettings};
 use crate::targets;
 
 /// ARP entries taken from one device. A distribution switch can know ten
@@ -206,12 +206,10 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     }
     let consoles = Consoles::served(app).await?;
     let credentials = Arc::new(crate::snmp::resolve_all(app, &request.credential_ids)?);
-    let ports = match request.ports.trim() {
-        "" => settings.ports.clone(),
-        given => given.to_string(),
-    };
-    let ports = nocturne_netprobe::tcp::parse_ports(&ports)
-        .map_err(|error| AppError::invalid(error.to_string()))?;
+    let ports = settings::ports(match request.ports.trim() {
+        "" => &settings.ports,
+        given => given,
+    })?;
 
     let targets = name_seeds(&seeds);
     let scan = Scan {

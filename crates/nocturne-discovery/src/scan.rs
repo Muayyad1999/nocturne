@@ -16,7 +16,6 @@ use futures::StreamExt;
 use nocturne_app::jobs::{self, JobCtx, JobSpec};
 use nocturne_app::{App, AppError, AppResult, Router, util};
 use nocturne_netprobe::local::Neighbour;
-use nocturne_netprobe::tcp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -24,7 +23,7 @@ use crate::db;
 use crate::identify::{self, Consoles, Context, Known};
 use crate::model::{Found, Scan, ScanRequest};
 use crate::probe::Rate;
-use crate::settings::DiscoverySettings;
+use crate::settings::{self, DiscoverySettings};
 use crate::targets;
 
 /// How many `discovery.found` events one scan streams before it asks the UI
@@ -94,7 +93,8 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
     )
     .await?;
 
-    let ports = parse_ports(&request, &settings)?;
+    // Left out, `ports` means the settings' list; an empty one means none.
+    let ports = settings::ports(request.ports.as_deref().unwrap_or(&settings.ports))?;
     if !request.icmp && ports.is_empty() && request.snmp_credential_ids.is_empty() {
         return Err(AppError::invalid(
             "a scan with no echo requests, no ports and no SNMP credential has no way to find anything",
@@ -514,19 +514,6 @@ async fn neighbour_map(context: &Context) -> HashMap<String, Neighbour> {
         .into_iter()
         .map(|neighbour| (neighbour.address.clone(), neighbour))
         .collect()
-}
-
-fn parse_ports(request: &ScanRequest, settings: &DiscoverySettings) -> AppResult<Vec<u16>> {
-    // No `ports` at all means "the usual ones", from the settings; an empty
-    // string means the user asked for no port probing.
-    let spec = match request.ports.as_deref() {
-        None => settings.ports.trim().to_string(),
-        Some(given) => given.trim().to_string(),
-    };
-    if spec.is_empty() {
-        return Ok(Vec::new());
-    }
-    tcp::parse_ports(&spec).map_err(|error| AppError::invalid(error.to_string()))
 }
 
 /// The lab consoles served on this machine, to tell where finds stand. A lab

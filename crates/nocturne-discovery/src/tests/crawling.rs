@@ -1925,6 +1925,29 @@ async fn a_crawl_probes_no_more_than_a_scan_may_cover_and_still_reads_what_is_ma
 }
 
 #[tokio::test]
+async fn a_crawl_tries_no_port_when_the_settings_name_none() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    arp_table(&fake, 1);
+    let (sw1, _served) = support::on_the_network(&lab, &fake, "HQ").await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"ports": ""}}),
+        )
+        .await
+        .unwrap();
+    let (_scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": true}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(probes.sent_of("echo").len(), 1);
+    assert_eq!(probes.sent_of("tcp"), [], "none is a list too");
+}
+
+#[tokio::test]
 async fn a_crawl_from_a_great_many_devices_names_the_first_and_counts_the_rest() {
     let (lab, _probes) = support::lab(&[]).await;
     let mut ids = Vec::new();

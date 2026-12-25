@@ -51,7 +51,7 @@ import {
   stateTone,
   unreadLine,
 } from './live';
-import { findKey, leftOut, selectionPlan, standing } from './reading';
+import { findKey, leftOut, selectionPlan, standing, tickedWith } from './reading';
 import styles from './Discovery.module.css';
 
 export interface ScanViewProps {
@@ -354,7 +354,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
           rows={rows}
           loading={finds.isPending}
           selected={selected}
-          onSelect={setSelected}
+          onSelect={(ticked) => setSelected((before) => tickedWith(before, rows.map(findKey), ticked))}
           onOpen={(found) => setOpenKey(findKey(found))}
           onAdd={(addresses) => setAdding(addresses)}
           onIgnore={(addresses) => setIgnoring(addresses)}

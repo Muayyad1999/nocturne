@@ -533,7 +533,7 @@ export interface DiscoverySettings {
   concurrency: number;
   /** Per-probe timeout. Default 800, clamped to 50…30000. */
   timeout_ms: number;
-  /** Ports tried when a scan does not name its own. */
+  /** Ports tried when a scan does not name its own; `""` for none. */
   ports: string;
   /** Whether a scan may ask for public address space at all. Default false. */
   allow_public: boolean;

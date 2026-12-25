@@ -75,9 +75,12 @@ describe('the ports of a sweep', () => {
     expect(hint({ ports: '', icmp: false })).toBe('Empty: no port is tried, and nothing else is sent either.');
   });
 
-  it('refuses a list that is not one', () => {
-    expect(portsProblem('22,ssh')).toMatch(/Port numbers and ranges/);
-    expect(portsProblem('22, 23 ,8000-8010')).toBeNull();
+  it('refuses what no list can hold, and leaves the rest to the engine, which knows more than numbers', () => {
+    expect(portsProblem('22/tcp')).toMatch(/Ports, ranges or service names/);
+    expect(portsProblem('10.0.0.1:22')).toMatch(/Ports, ranges or service names/);
+    for (const known of ['22, 23 ,8000-8010', 'ssh,https', '22 80 443', 'common', 'top100', '']) {
+      expect(portsProblem(known), known).toBeNull();
+    }
   });
 });
 

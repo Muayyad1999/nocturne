@@ -85,15 +85,18 @@ export function parseBounded(
   return { value };
 }
 
-const PORT_LIST = /^\s*\d{1,5}(\s*-\s*\d{1,5})?(\s*,\s*\d{1,5}(\s*-\s*\d{1,5})?)*\s*$/;
+const PORT_LIST = /^[\w\s,;*-]+$/;
 
 /**
- * Only the shape is checked here (`22,23,8000-8010`); the engine owns what a
- * port list may contain and says so when it refuses one.
+ * Only what no port list can hold is refused here (`22/tcp`, `10.0.0.1:22`).
+ * The engine owns what one may name: numbers and ranges, but services
+ * (`ssh`) and its own short lists (`common`, `top100`) too. It says so when it
+ * does not know one.
  */
 export function portsProblem(ports: string): string | null {
-  if (ports.trim() === '') return null;
-  return PORT_LIST.test(ports) ? null : 'Port numbers and ranges, separated by commas: 22,23,8000-8010.';
+  return ports === '' || PORT_LIST.test(ports)
+    ? null
+    : 'Ports, ranges or service names, separated by commas: 22,ssh,8000-8010.';
 }
 
 export function buildScan(form: SweepForm, settings: DiscoverySettings | undefined): Built<ScanRequest> {

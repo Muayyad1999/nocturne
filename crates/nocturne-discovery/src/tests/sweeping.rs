@@ -737,7 +737,7 @@ async fn a_write_that_would_leave_the_limits_unreadable_is_refused() {
         (json!({"never_scan": ["10.9.0.0/99"]}), "10.9.0.0/99"),
         (json!({"rate": "fast"}), "fast"),
         (json!({"rate": -1}), "-1"),
-        (json!({"ports": "22,http"}), "http"),
+        (json!({"ports": "22,ftelp"}), "ftelp"),
     ] {
         let refused = write(value.clone()).await.unwrap_err();
         assert_eq!(refused.code, "invalid", "{value}");

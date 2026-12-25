@@ -12,6 +12,7 @@
 //! stored cannot be read all the same, no scan starts ([`DiscoverySettings::load`]).
 
 use nocturne_app::{App, AppError, AppResult};
+use nocturne_netprobe::tcp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -37,7 +38,8 @@ pub struct DiscoverySettings {
     pub concurrency: u32,
     /// How long one probe waits for an answer.
     pub timeout_ms: u64,
-    /// TCP ports tried on each address when a scan does not name its own.
+    /// TCP ports tried on each address when a scan does not name its own;
+    /// empty for none.
     pub ports: String,
     /// Whether a scan may ask for addresses outside private, link-local and
     /// loopback space at all. Off: `allow_public` on a request is refused.
@@ -104,8 +106,17 @@ pub fn check_write(patch: &Value) -> AppResult<()> {
     let set: DiscoverySettings =
         serde_json::from_value(patch.clone()).map_err(|error| refused(error.to_string()))?;
     targets::never_scan_blocks(&set.never_scan).map_err(|error| refused(error.message))?;
-    nocturne_netprobe::tcp::parse_ports(&set.ports).map_err(|error| refused(error.to_string()))?;
+    ports(&set.ports).map_err(|error| refused(error.message))?;
     Ok(())
+}
+
+/// The TCP ports a list names. An empty one names none, in the settings as in
+/// a request: then echo requests and SNMP are all that is sent.
+pub fn ports(list: &str) -> AppResult<Vec<u16>> {
+    if list.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    tcp::parse_ports(list).map_err(|error| AppError::invalid(error.to_string()))
 }
 
 /// What one scan is allowed to do: the request, narrowed by the settings.

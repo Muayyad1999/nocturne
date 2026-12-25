@@ -41,6 +41,7 @@ import {
   useStartScan,
   useSuggestions,
 } from './data';
+import { tickedWith } from './reading';
 import {
   buildCrawl,
   buildScan,
@@ -174,6 +175,41 @@ function Group({
   );
 }
 
+/**
+ * Addresses outside private space: a choice when the settings allow them at
+ * all, else the sentence that says so. While the settings are on their way
+ * there is neither, because nobody has said which it is.
+ */
+function PublicSpace({
+  settings,
+  choice,
+  refused,
+  checked,
+  onChange,
+}: {
+  settings: { data?: DiscoverySettings; error: RpcError | null };
+  choice: string;
+  refused: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  if (settings.data?.allow_public) {
+    return (
+      <Checkbox checked={checked} onChange={(event) => onChange(event.target.checked)}>
+        {choice}
+      </Checkbox>
+    );
+  }
+  if (settings.data) return <p className={styles.note}>{refused}</p>;
+  if (!settings.error) return null;
+  return (
+    <p className={styles.note}>
+      The settings could not be read ({settings.error.message}), so addresses outside private space
+      cannot be asked for.
+    </p>
+  );
+}
+
 function Suggested({
   suggestions,
   settings,
@@ -297,6 +333,8 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
     );
   }, [devices.data, seedQuery]);
   const labSeeds = (devices.data ?? []).filter((device) => device.lab && crawl.seedIds.includes(device.id));
+  const chooseSeeds = (ticked: ReadonlySet<string>) =>
+    setCrawl({ ...crawl, seedIds: [...tickedWith(crawl.seedIds, seeds.map((device) => device.id), ticked)] });
 
   const failure = kind === 'sweep' ? startScan.error : startCrawl.error;
   const pending = startScan.isPending || startCrawl.isPending;
@@ -483,19 +521,13 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
                   />
                 </Field>
               </div>
-              {limits?.allow_public ? (
-                <Checkbox
-                  checked={sweep.allowPublic}
-                  onChange={(event) => setSweep({ ...sweep, allowPublic: event.target.checked })}
-                >
-                  Include addresses outside private space (the job log says so)
-                </Checkbox>
-              ) : (
-                <p className={styles.note}>
-                  Addresses outside private space are refused: public scans are off under Settings →
-                  Discovery.
-                </p>
-              )}
+              <PublicSpace
+                settings={settings}
+                choice="Include addresses outside private space (the job log says so)"
+                refused="Addresses outside private space are refused: public scans are off under Settings → Discovery."
+                checked={sweep.allowPublic}
+                onChange={(allowPublic) => setSweep({ ...sweep, allowPublic })}
+              />
             </Panel>
 
             <Field label="Note" hint="A label for whoever reads the list of scans later.">
@@ -530,7 +562,7 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
                   loading={devices.isPending}
                   selection={{
                     selected: new Set(crawl.seedIds),
-                    onChange: (selected) => setCrawl({ ...crawl, seedIds: [...selected] }),
+                    onChange: chooseSeeds,
                   }}
                   maxHeight={220}
                   defaultSort={{ columnId: 'name', direction: 'asc' }}
@@ -589,19 +621,13 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
               >
                 Also read routing tables (next hops)
               </Checkbox>
-              {limits?.allow_public ? (
-                <Checkbox
-                  checked={crawl.allowPublic}
-                  onChange={(event) => setCrawl({ ...crawl, allowPublic: event.target.checked })}
-                >
-                  Also probe addresses outside private space (the job log says so)
-                </Checkbox>
-              ) : (
-                <p className={styles.note}>
-                  An address outside private space is listed but not probed: public scans are off
-                  under Settings → Discovery.
-                </p>
-              )}
+              <PublicSpace
+                settings={settings}
+                choice="Also probe addresses outside private space (the job log says so)"
+                refused="An address outside private space is listed but not probed: public scans are off under Settings → Discovery."
+                checked={crawl.allowPublic}
+                onChange={(allowPublic) => setCrawl({ ...crawl, allowPublic })}
+              />
             </div>
 
             <Group

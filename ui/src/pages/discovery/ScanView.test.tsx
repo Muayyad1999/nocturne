@@ -141,6 +141,25 @@ describe('a crawl that was told of more than it may probe', () => {
   });
 });
 
+describe('the finds that are ticked', () => {
+  it('are all that were, whatever the search lists now', async () => {
+    engine.hosts = ['127.77.1.2', '127.77.1.3', '127.77.2.2', '127.77.2.3'].map((address) => ({ ...SWEEP_NEW, address }));
+    await open({ ...RUNNING_SCAN, state: 'finished' });
+    const tickAll = () => act(() => document.querySelector<HTMLElement>('[aria-label="Select all rows"]')?.click());
+    const selected = () => document.querySelector('[aria-label="Actions for the selected finds"]')?.textContent;
+
+    await search('127.77.1.');
+    tickAll();
+    await search('127.77.2.');
+    // What is acted on is what is on screen, and none of these is ticked yet.
+    expect(selected()).toBeUndefined();
+    tickAll();
+    expect(selected()).toContain('2 selected');
+    await search('');
+    expect(selected()).toContain('4 selected');
+  });
+});
+
 describe('a scan that is open while it runs', () => {
   it('lists what answers as it is announced, without reading the scan again', async () => {
     await open(RUNNING_SCAN);

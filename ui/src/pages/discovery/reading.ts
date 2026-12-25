@@ -262,6 +262,20 @@ export function evidenceGroups(lines: readonly Evidence[]): EvidenceGroup[] {
 
 // -------------------------------------------------------------- selection
 
+/**
+ * What is ticked once a table that lists only some rows has answered. It
+ * answers for the rows it has, and ticking or clearing all of those is one
+ * click; what a search hides from it stays as it was chosen.
+ */
+export function tickedWith(
+  before: Iterable<string>,
+  listed: Iterable<string>,
+  ticked: ReadonlySet<string>,
+): Set<string> {
+  const known = new Set(listed);
+  return new Set([...[...before].filter((key) => !known.has(key)), ...ticked]);
+}
+
 /** What the two selection actions would act on, and what they would leave alone. */
 export interface SelectionPlan {
   /** Addresses of new finds: the only ones that can be added or ignored. */
