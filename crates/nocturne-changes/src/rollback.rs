@@ -20,12 +20,14 @@ use nocturne_app::{App, inventory, profiles};
 use nocturne_drivers::hier::ConfigTree;
 use serde_json::json;
 
+use crate::apart;
 use crate::compare;
 use crate::db;
 use crate::model::{
     Change, ChangeState, Intent, Origin, Plan, Step, Target, TargetResult, TargetState,
 };
 use crate::redact::Hider;
+use crate::verify;
 
 /// A device the change left changed, or may have: one whose own rollback did
 /// not finish, or whose dead-man switch was left to fire.
@@ -166,6 +168,10 @@ pub fn undo_of(app: &App, original: &Change, device_ids: &[String]) -> AppResult
             intent: Intent::Intended {
                 config: before,
                 exact: true,
+                // The version is what the device printed; what it kept apart
+                // from that is in the plan, which was only sent while the
+                // device still had it so.
+                apart: target.plan.as_ref().and_then(|plan| plan.apart.clone()),
             },
             plan: None,
             result: None,
@@ -233,7 +239,7 @@ pub(crate) fn named(lines: &[String], hide: &Hider) -> String {
 /// from before. Both are about the configuration, so the lines they name are
 /// named without their values.
 pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, plan: &mut Plan) {
-    let Intent::Intended { config: before, .. } = intent else {
+    let Some(before) = &verify::exact_configuration(intent) else {
         return;
     };
     let Ok(original) = db::get(app, original_id) else {
@@ -249,19 +255,26 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
     let device = inventory::get(app, device_id)
         .map(|device| device.name)
         .unwrap_or_else(|_| device_id.to_string());
+    let now = apart::whole(&now, plan.apart.as_deref());
     let hide = Hider::for_platform(&platform);
     hide.learn(&now);
     hide.learn(before);
 
-    let left_by = original
+    let undone = original
         .targets
         .iter()
-        .find(|target| target.device_id == device_id)
+        .find(|target| target.device_id == device_id);
+    let undone_plan = undone.and_then(|target| target.plan.as_ref());
+    let left_by = undone
         .and_then(|target| target.result.as_ref())
         .and_then(|result| result.after_version_id)
         .and_then(|id| app.store().config_get(id).ok());
     match left_by {
         Some((_, after)) => {
+            let after = match undone_plan {
+                Some(plan) => apart::left_by(&platform, after, plan),
+                None => after,
+            };
             hide.learn(&after);
             let since = compare::differences_of(&after, &now, syntax);
             if !since.is_empty() {
@@ -283,6 +296,19 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
             "Nocturne kept no copy of `{device}` as `{}` left it, so it cannot tell what has changed on it since. These commands are the way from what it holds now back to before that change.",
             original.title
         )),
+    }
+
+    // A change from before plans had what a device keeps apart: what that was
+    // is known to nobody.
+    if let Some(spec) = &platform.profile.config.apart
+        && !platform.prints_apart(before)
+        && undone_plan.is_some_and(|plan| plan.apart.is_none() && apart::planned(&platform, plan))
+    {
+        plan.warnings.push(format!(
+            "`{}` was about the {what} of `{device}`, which its running configuration does not show, and what they were before it was not kept. This undo leaves the {what} as they are: check them by hand.",
+            original.title,
+            what = spec.what
+        ));
     }
 
     // Only where the planner could predict the result: elsewhere the apply

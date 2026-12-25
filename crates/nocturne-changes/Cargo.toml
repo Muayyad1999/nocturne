@@ -20,10 +20,10 @@ nocturne-ai.workspace = true
 regex.workspace = true
 sha2.workspace = true
 hex.workspace = true
+async-trait.workspace = true
 
 [dev-dependencies]
 nocturne-app = { workspace = true, features = ["testing"] }
-async-trait.workspace = true
 # Tests need one device that is *not* a lab device: a fake switch served over
 # a real SSH socket on localhost.
 nocturne-transport.workspace = true

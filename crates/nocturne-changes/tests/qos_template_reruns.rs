@@ -25,179 +25,12 @@
 
 mod common;
 
-use std::sync::Arc;
-use std::time::Duration;
-
+use common::simulator::*;
 use common::*;
-use nocturne_app::connect::{ConnectState, SimConnector};
-use nocturne_app::model::LabRef;
-use nocturne_app::testing;
-use nocturne_app::{App, AppError, AppResult};
 use nocturne_drivers::hier::{ConfigTree, Syntax};
-use nocturne_netsim::Lab as SimLab;
-use nocturne_transport::{Connection, ConnectionInfo, Input, Output, TransportKind};
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-// ------------------------------------------------------------ the simulator
-
-/// Simulated devices, served to the pipeline as lab devices the way the lab
-/// feature serves them (as in `tests/qos.rs`).
-struct Simulator {
-    lab: Arc<Mutex<SimLab>>,
-}
-
-#[async_trait::async_trait]
-impl SimConnector for Simulator {
-    async fn open(&self, _app: &App, lab: &LabRef, cols: u16, rows: u16) -> AppResult<Connection> {
-        let console = {
-            let mut sim = self.lab.lock();
-            let node = sim
-                .node_by_name(&lab.node)
-                .ok_or_else(|| AppError::not_found(format!("lab node `{}`", lab.node)))?;
-            let console = sim
-                .console_open(node)
-                .map_err(|err| AppError::unavailable(err.to_string()))?;
-            sim.console_resize(console, cols.max(1), rows.max(1));
-            console
-        };
-        let info = ConnectionInfo {
-            kind: Some(TransportKind::Sim),
-            peer: format!("lab:{}", lab.node),
-            ..ConnectionInfo::default()
-        };
-        let (connection, mut backend) = Connection::pair(info, Connection::DEFAULT_BUFFER);
-        let sim = self.lab.clone();
-        tokio::spawn(async move {
-            loop {
-                let output = sim.lock().console_output(console);
-                if !output.is_empty()
-                    && backend
-                        .output
-                        .send(Output::Data(output.into()))
-                        .await
-                        .is_err()
-                {
-                    break;
-                }
-                tokio::select! {
-                    input = backend.input.recv() => match input {
-                        Some(Input::Data(bytes)) => {
-                            let mut sim = sim.lock();
-                            sim.console_input(console, &bytes);
-                            sim.advance(2_000);
-                        }
-                        Some(Input::Break) => sim.lock().console_input(console, &[0x03]),
-                        Some(Input::Resize { cols, rows }) => {
-                            sim.lock().console_resize(console, cols.max(1), rows.max(1));
-                        }
-                        Some(Input::Close) | None => break,
-                    },
-                    // The simulated clock runs while the console is open, as
-                    // in the lab: a reload the pipeline forgot would come.
-                    _ = tokio::time::sleep(Duration::from_millis(10)) => sim.lock().advance(10_000),
-                }
-            }
-            sim.lock().console_close(console);
-            let _ = backend.output.send(Output::Closed { reason: None }).await;
-        });
-        Ok(connection)
-    }
-}
-
-struct Devices {
-    lab: testing::Lab,
-    sim: Arc<Mutex<SimLab>>,
-    ids: Vec<(String, String)>,
-}
-
-impl Devices {
-    fn app(&self) -> &App {
-        &self.lab.app
-    }
-
-    fn id(&self, name: &str) -> String {
-        self.ids
-            .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, id)| id.clone())
-            .unwrap_or_else(|| panic!("no device `{name}`"))
-    }
-
-    fn running(&self, name: &str) -> String {
-        let sim = self.sim.lock();
-        let node = sim.node_by_name(name).expect("the device");
-        sim.running_config(node).expect("its configuration")
-    }
-
-    fn exec(&self, name: &str, command: &str) -> String {
-        let mut sim = self.sim.lock();
-        let node = sim.node_by_name(name).expect("the device");
-        sim.exec(node, command).expect("the command")
-    }
-}
-
-/// Simulated devices of the given catalogue models, driven with the device
-/// type the lab feature gives them (`cisco_ios`), their configuration saved
-/// as on any device in service: one with nothing saved gets no reload timer.
-async fn lab_nodes(nodes: &[(&str, &str)]) -> Devices {
-    let mut builder = testing::builder();
-    nocturne_changes::init(&mut builder);
-    let lab = testing::lab(builder, &[]).await;
-    let mut sim = SimLab::new("reruns");
-    for (name, model) in nodes {
-        sim.add_node(model, Some(name), 0.0, 0.0)
-            .unwrap_or_else(|err| panic!("a {model}: {err}"));
-    }
-    sim.settle(30_000_000);
-    for (name, _) in nodes {
-        let node = sim.node_by_name(name).expect("the device");
-        sim.exec(node, "write memory").expect("it is saved");
-    }
-    let sim = Arc::new(Mutex::new(sim));
-    lab.app
-        .state::<ConnectState>()
-        .set_sim_connector(Arc::new(Simulator { lab: sim.clone() }));
-    let mut ids = Vec::new();
-    for (name, _) in nodes {
-        let device = lab
-            .app
-            .rpc(
-                "devices.create",
-                json!({"name": name, "profile": "cisco_ios", "site": "Lab",
-                       "lab": {"lab_id": "reruns", "node": name}}),
-            )
-            .await
-            .expect("a lab device");
-        ids.push((
-            name.to_string(),
-            device["id"].as_str().expect("id").to_string(),
-        ));
-    }
-    Devices { lab, sim, ids }
-}
-
 // ---------------------------------------------------------------- helpers
-
-fn texts(lines: &[&str]) -> Vec<String> {
-    lines.iter().map(|line| line.to_string()).collect()
-}
-
-/// Every step of the first target with its detail, for a failure message.
-fn story(change: &Value) -> String {
-    let result = &change["targets"][0]["result"];
-    let mut out = String::new();
-    for step in result["steps"].as_array().cloned().unwrap_or_default() {
-        out.push_str(&format!(
-            "\n  {} {} — {}",
-            step["name"].as_str().unwrap_or_default(),
-            if step["ok"] == true { "ok" } else { "FAILED" },
-            step["detail"].as_str().unwrap_or_default()
-        ));
-    }
-    out.push_str(&format!("\n  error: {}", result["error"]));
-    out
-}
 
 /// The check called `name` in the first target's verification.
 fn check<'a>(change: &'a Value, name: &str) -> &'a Value {
@@ -344,7 +177,7 @@ fn markings(config: &str, name: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn the_wan_template_run_again_with_moved_markings_leaves_each_in_one_class_as_planned() {
-    let devices = lab_nodes(&[("R1", "router")]).await;
+    let devices = in_service(&[("R1", "router")]).await;
     applied_with_the_guard(
         &devices,
         "R1",
@@ -386,7 +219,7 @@ async fn the_wan_template_run_again_with_moved_markings_leaves_each_in_one_class
 #[tokio::test]
 async fn the_wan_template_run_again_to_move_share_to_voice_lowers_critical_data_first_and_is_applied()
  {
-    let devices = lab_nodes(&[("R1", "router")]).await;
+    let devices = in_service(&[("R1", "router")]).await;
     applied_with_the_guard(
         &devices,
         "R1",
@@ -447,7 +280,7 @@ async fn the_wan_template_run_again_to_move_share_to_voice_lowers_critical_data_
 /// their order.
 #[tokio::test]
 async fn the_wan_template_run_again_to_take_share_from_voice_is_sent_as_it_is_rendered() {
-    let devices = lab_nodes(&[("R1", "router")]).await;
+    let devices = in_service(&[("R1", "router")]).await;
     applied_with_the_guard(
         &devices,
         "R1",
@@ -473,7 +306,7 @@ async fn the_wan_template_run_again_to_take_share_from_voice_is_sent_as_it_is_re
 
 #[tokio::test]
 async fn the_access_port_template_re_marks_a_lab_switch_port_and_moves_it_to_trust_as_planned() {
-    let devices = lab_nodes(&[("SW1", "switch")]).await;
+    let devices = in_service(&[("SW1", "switch")]).await;
     // `ios_qos_access_port_dscp` for `interface: Fa0/5`: mode `set`, `dscp:
     // ef`, `enable_qos: true`.
     applied_with_the_guard(

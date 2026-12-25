@@ -19,159 +19,11 @@
 
 mod common;
 
-use std::sync::Arc;
-use std::time::Duration;
-
+use common::simulator::*;
 use common::*;
-use nocturne_app::connect::{ConnectState, SimConnector};
-use nocturne_app::model::LabRef;
+use nocturne_app::App;
 use nocturne_app::testing::{self, Lab};
-use nocturne_app::{App, AppError, AppResult};
-use nocturne_netsim::Lab as SimLab;
-use nocturne_transport::{Connection, ConnectionInfo, Input, Output, TransportKind};
-use parking_lot::Mutex;
 use serde_json::{Value, json};
-
-// ------------------------------------------------------------ the simulator
-
-/// Simulated routers, served to the pipeline as lab devices.
-struct Simulator {
-    lab: Arc<Mutex<SimLab>>,
-}
-
-#[async_trait::async_trait]
-impl SimConnector for Simulator {
-    async fn open(&self, _app: &App, lab: &LabRef, cols: u16, rows: u16) -> AppResult<Connection> {
-        let console = {
-            let mut sim = self.lab.lock();
-            let node = sim
-                .node_by_name(&lab.node)
-                .ok_or_else(|| AppError::not_found(format!("lab node `{}`", lab.node)))?;
-            let console = sim
-                .console_open(node)
-                .map_err(|err| AppError::unavailable(err.to_string()))?;
-            sim.console_resize(console, cols.max(1), rows.max(1));
-            console
-        };
-        let info = ConnectionInfo {
-            kind: Some(TransportKind::Sim),
-            peer: format!("lab:{}", lab.node),
-            ..ConnectionInfo::default()
-        };
-        let (connection, mut backend) = Connection::pair(info, Connection::DEFAULT_BUFFER);
-        let sim = self.lab.clone();
-        tokio::spawn(async move {
-            loop {
-                let output = sim.lock().console_output(console);
-                if !output.is_empty()
-                    && backend
-                        .output
-                        .send(Output::Data(output.into()))
-                        .await
-                        .is_err()
-                {
-                    break;
-                }
-                tokio::select! {
-                    input = backend.input.recv() => match input {
-                        Some(Input::Data(bytes)) => {
-                            let mut sim = sim.lock();
-                            sim.console_input(console, &bytes);
-                            // As the lab feature does: a sliver of simulated
-                            // time, so what the typing started has moved.
-                            sim.advance(2_000);
-                        }
-                        Some(Input::Break) => sim.lock().console_input(console, &[0x03]),
-                        Some(Input::Resize { cols, rows }) => {
-                            sim.lock().console_resize(console, cols.max(1), rows.max(1));
-                        }
-                        Some(Input::Close) | None => break,
-                    },
-                    // A console also speaks by itself (a log message).
-                    _ = tokio::time::sleep(Duration::from_millis(10)) => sim.lock().advance(10_000),
-                }
-            }
-            sim.lock().console_close(console);
-            let _ = backend.output.send(Output::Closed { reason: None }).await;
-        });
-        Ok(connection)
-    }
-}
-
-/// An app with the change pipeline and simulated routers as lab devices,
-/// driven with the device type the lab feature gives them.
-struct Routers {
-    lab: Lab,
-    sim: Arc<Mutex<SimLab>>,
-    ids: Vec<(String, String)>,
-}
-
-impl Routers {
-    fn app(&self) -> &App {
-        &self.lab.app
-    }
-
-    fn id(&self, name: &str) -> String {
-        self.ids
-            .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, id)| id.clone())
-            .unwrap_or_else(|| panic!("no router `{name}`"))
-    }
-
-    /// `show running-config`, read off the simulator itself.
-    fn running(&self, name: &str) -> String {
-        let sim = self.sim.lock();
-        let node = sim.node_by_name(name).expect("the router");
-        sim.running_config(node).expect("its configuration")
-    }
-
-    fn exec(&self, name: &str, command: &str) -> String {
-        let mut sim = self.sim.lock();
-        let node = sim.node_by_name(name).expect("the router");
-        sim.exec(node, command).expect("the command")
-    }
-}
-
-async fn routers(names: &[&str]) -> Routers {
-    let nodes: Vec<(&str, &str)> = names.iter().map(|name| (*name, "router")).collect();
-    lab_nodes(&nodes).await
-}
-
-/// Simulated devices of the given catalogue kinds (`router`, `switch`), by name.
-async fn lab_nodes(nodes: &[(&str, &str)]) -> Routers {
-    let names: Vec<&str> = nodes.iter().map(|(name, _)| *name).collect();
-    let mut builder = testing::builder();
-    nocturne_changes::init(&mut builder);
-    let lab = testing::lab(builder, &[]).await;
-    let mut sim = SimLab::new("qos");
-    for (name, kind) in nodes {
-        sim.add_node(kind, Some(name), 0.0, 0.0)
-            .unwrap_or_else(|err| panic!("a {kind}: {err}"));
-    }
-    sim.settle(30_000_000);
-    let sim = Arc::new(Mutex::new(sim));
-    lab.app
-        .state::<ConnectState>()
-        .set_sim_connector(Arc::new(Simulator { lab: sim.clone() }));
-    let mut ids = Vec::new();
-    for name in names {
-        let device = lab
-            .app
-            .rpc(
-                "devices.create",
-                json!({"name": name, "profile": "cisco_ios", "site": "Lab",
-                       "lab": {"lab_id": "qos", "node": name}}),
-            )
-            .await
-            .expect("a lab router");
-        ids.push((
-            name.to_string(),
-            device["id"].as_str().expect("id").to_string(),
-        ));
-    }
-    Routers { lab, sim, ids }
-}
 
 // ---------------------------------------------------------------- helpers
 
@@ -187,30 +39,6 @@ fn unguarded(more: Value) -> Value {
         options.extend(more);
     }
     options
-}
-
-fn lines(lines: &[String]) -> Value {
-    json!({"type": "lines", "lines": lines})
-}
-
-fn texts(lines: &[&str]) -> Vec<String> {
-    lines.iter().map(|line| line.to_string()).collect()
-}
-
-/// Every step of the first target with its detail, for a failure message.
-fn story(change: &Value) -> String {
-    let result = &change["targets"][0]["result"];
-    let mut out = String::new();
-    for step in result["steps"].as_array().cloned().unwrap_or_default() {
-        out.push_str(&format!(
-            "\n  {} {} — {}",
-            step["name"].as_str().unwrap_or_default(),
-            if step["ok"] == true { "ok" } else { "FAILED" },
-            step["detail"].as_str().unwrap_or_default()
-        ));
-    }
-    out.push_str(&format!("\n  error: {}", result["error"]));
-    out
 }
 
 /// The check called `name` in the first target's verification.
@@ -478,7 +306,7 @@ fn edited(config: &str, old: &str, new: &str) -> String {
 /// The same change planned twice: once to be applied, and once with a check
 /// that cannot pass (nothing answers at 192.0.2.250), so that the rollback
 /// inside the apply has to undo it.
-async fn planned_and_doomed(r: &Routers, name: &str, intent: Value) -> (Value, Value) {
+async fn planned_and_doomed(r: &Devices, name: &str, intent: Value) -> (Value, Value) {
     let app = r.app();
     let doomed = planned(
         app,
@@ -498,7 +326,7 @@ async fn planned_and_doomed(r: &Routers, name: &str, intent: Value) -> (Value, V
 /// prediction kept the old `priority` and `shape` line beside the new one.
 #[tokio::test]
 async fn a_qos_value_typed_again_replaces_the_old_one_and_the_change_is_applied() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let pristine = r.running("R1");
 
@@ -594,7 +422,7 @@ async fn a_qos_value_typed_again_replaces_the_old_one_and_the_change_is_applied(
 /// router refused those lines and the rollback failed with orphans left.
 #[tokio::test]
 async fn undoing_the_wan_policy_takes_it_off_first_and_removes_what_uses_before_what_is_used() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let pristine = r.running("R1");
     let change = planned(
@@ -641,7 +469,7 @@ async fn undoing_the_wan_policy_takes_it_off_first_and_removes_what_uses_before_
 /// fail is taken off again, every class map and policy map with it.
 #[tokio::test]
 async fn a_wan_policy_that_fails_its_checks_is_rolled_back_without_leaving_anything_behind() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let pristine = r.running("R1");
     let change = planned(
@@ -664,7 +492,7 @@ async fn a_wan_policy_that_fails_its_checks_is_rolled_back_without_leaving_anyth
 /// back from a router that had done what was asked.
 #[tokio::test]
 async fn taking_one_marking_out_of_a_match_statement_is_predicted_as_the_router_does_it() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let change = planned(
         app,
@@ -710,7 +538,7 @@ async fn taking_one_marking_out_of_a_match_statement_is_predicted_as_the_router_
 /// so a router that did what was asked is not rolled back.
 #[tokio::test]
 async fn markings_in_any_spelling_and_classes_without_exit_verify_on_the_router() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let typed = texts(&[
         "class-map match-any PHONES",
@@ -809,7 +637,7 @@ async fn qos_names_in_lower_case_are_names_not_keywords() {
 /// switch that keeps RouterOS lines as it is given them).
 #[tokio::test]
 async fn the_lines_of_every_built_in_qos_template_plan() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     for (template, typed) in [
         ("ios_qos_wan_edge", wan_edge(10, 0)),
         ("ios_qos_wan_edge, shaped", wan_edge(10, 50_000)),
@@ -945,7 +773,7 @@ async fn qos_lines_the_device_would_refuse_are_refused_at_planning_with_the_way_
 /// order.
 #[tokio::test]
 async fn a_policy_rebuilt_in_a_new_order_that_fails_its_checks_is_rebuilt_as_it_was() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let change = planned(
         app,
@@ -1296,7 +1124,7 @@ async fn the_assistant_never_applies_qos_on_the_way_in_or_on_an_uplink_by_itself
 
 /// The WAN policy on Gi0/1 of a lab router: the starting point of the
 /// ordering cases below. Returns the router's configuration with it.
-async fn with_wan_policy(r: &Routers) -> String {
+async fn with_wan_policy(r: &Devices) -> String {
     let app = r.app();
     let change = planned(
         app,
@@ -1318,7 +1146,7 @@ async fn with_wan_policy(r: &Routers) -> String {
 /// it was, byte for byte.
 #[tokio::test]
 async fn a_policy_replaced_by_another_goes_on_after_the_old_one_is_off_and_comes_back_exactly() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let pristine = r.running("R1");
     let shaped = with_wan_policy(&r).await;
@@ -1405,7 +1233,7 @@ async fn a_policy_replaced_by_another_goes_on_after_the_old_one_is_off_and_comes
 /// map goes after it.
 #[tokio::test]
 async fn a_class_map_in_use_is_taken_out_of_its_policy_before_it_goes_and_comes_back_exactly() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let shaped = with_wan_policy(&r).await;
     let intended = edited(
@@ -1467,7 +1295,7 @@ async fn a_class_map_in_use_is_taken_out_of_its_policy_before_it_goes_and_comes_
 /// back into it afterwards — while the parent stays on the port.
 #[tokio::test]
 async fn a_class_map_typed_again_takes_its_policy_out_of_the_parent_and_back_and_returns_exactly() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let shaped = with_wan_policy(&r).await;
     let intended = edited(
@@ -1564,7 +1392,7 @@ async fn a_class_map_typed_again_takes_its_policy_out_of_the_parent_and_back_and
 /// change undone takes the router back exactly.
 #[tokio::test]
 async fn a_policer_and_a_marking_typed_again_replace_the_old_ones_and_are_undone_exactly() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     let pristine = r.running("R1");
     let policed = |mark: &str, rate: u64| {
@@ -1639,7 +1467,7 @@ async fn a_policer_and_a_marking_typed_again_replace_the_old_ones_and_are_undone
 /// switch: those plan (above) and cannot be tried in a lab.
 #[tokio::test]
 async fn the_shaped_uplink_and_the_access_port_marking_apply_as_predicted_and_are_undone_exactly() {
-    let r = lab_nodes(&[("R1", "router"), ("SW1", "switch")]).await;
+    let r = in_service(&[("R1", "router"), ("SW1", "switch")]).await;
     let app = r.app();
     let marking = texts(&[
         "policy-map MARK-DSCP-EF",

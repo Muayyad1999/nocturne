@@ -48,7 +48,12 @@ fn check_intent(intent: &Intent, device: &str) -> AppResult<()> {
 fn refuse_placeholders(intent: &Intent, device: &str) -> AppResult<()> {
     let copied = match intent {
         Intent::Lines { lines } => lines.iter().any(|line| redact::has_placeholder(line)),
-        Intent::Intended { config, .. } => redact::has_numbered_placeholder(config),
+        Intent::Intended { config, apart, .. } => {
+            redact::has_numbered_placeholder(config)
+                || apart
+                    .as_deref()
+                    .is_some_and(redact::has_numbered_placeholder)
+        }
     };
     if !copied {
         return Ok(());

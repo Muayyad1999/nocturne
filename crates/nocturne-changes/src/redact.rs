@@ -566,7 +566,10 @@ impl Shown {
     fn intent(&self, intent: &mut Intent) {
         match intent {
             Intent::Lines { lines } => self.lines(lines),
-            Intent::Intended { config, .. } => *config = self.text(config),
+            Intent::Intended { config, apart, .. } => {
+                *config = self.text(config);
+                *apart = apart.as_deref().map(|text| self.text(text));
+            }
         }
     }
 
@@ -583,6 +586,7 @@ impl Shown {
         for hit in &mut plan.protected_hits {
             hit.command = self.text(&hit.command);
         }
+        plan.apart = plan.apart.as_deref().map(|text| self.text(text));
     }
 }
 
@@ -594,12 +598,16 @@ fn plan_lines(plan: &Plan) -> impl Iterator<Item = &str> {
         .map(String::as_str)
         .chain(plan.diff.lines.iter().map(|line| line.text.as_str()))
         .chain(plan.protected_hits.iter().map(|hit| hit.command.as_str()))
+        .chain(plan.apart.iter().flat_map(|text| text.lines()))
 }
 
 fn intent_lines(intent: &Intent) -> Vec<&str> {
     match intent {
         Intent::Lines { lines } => lines.iter().map(String::as_str).collect(),
-        Intent::Intended { config, .. } => config.lines().collect(),
+        Intent::Intended { config, apart, .. } => config
+            .lines()
+            .chain(apart.iter().flat_map(|text| text.lines()))
+            .collect(),
     }
 }
 
@@ -607,9 +615,12 @@ fn intent_lines(intent: &Intent) -> Vec<&str> {
 /// as one text: a configuration of twenty thousand lines is read in one pass
 /// whole, and in twenty thousand line by line.
 fn target_texts(target: &Target) -> Vec<&str> {
-    let mut texts = match &target.intent {
+    let mut texts: Vec<&str> = match &target.intent {
         Intent::Lines { lines } => lines.iter().map(String::as_str).collect(),
-        Intent::Intended { config, .. } => vec![config.as_str()],
+        Intent::Intended { config, apart, .. } => std::iter::once(config)
+            .chain(apart)
+            .map(String::as_str)
+            .collect(),
     };
     if let Some(plan) = &target.plan {
         texts.extend(plan_lines(plan));
@@ -987,13 +998,15 @@ mod tests {
         let mut intent = Intent::Intended {
             config: config.to_string(),
             exact: true,
+            apart: None,
         };
         shown.intent(&mut intent);
         assert_eq!(
             intent,
             Intent::Intended {
                 config: "hostname AP1\n wlan-key <secret:1>\nend\n".into(),
-                exact: true
+                exact: true,
+                apart: None
             },
             "an intended configuration keeps its lines"
         );
@@ -1092,6 +1105,7 @@ mod tests {
                 &plan.commands,
                 &plan.rollback,
                 &plan.base_sha256,
+                plan.apart.as_deref(),
                 &options,
             )
         };

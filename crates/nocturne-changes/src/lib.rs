@@ -9,6 +9,7 @@
 //! Specification: `docs/dev/features/changes.md` (conventions: `docs/dev/features/README.md`).
 
 pub mod abbrev;
+pub mod apart;
 pub mod apply;
 pub mod autonomy;
 pub mod compare;

@@ -269,6 +269,8 @@ pub struct ConfigSpec {
     pub errors: Vec<String>,
     pub answers: Vec<Answer>,
     pub guard: Option<Guard>,
+    /// What the device keeps apart from the configuration it prints.
+    pub apart: Option<Apart>,
     /// Extra secret patterns for redaction (named group `secret`).
     pub secrets: Vec<String>,
 }
@@ -289,9 +291,38 @@ impl Default for ConfigSpec {
             errors: Vec::new(),
             answers: Vec::new(),
             guard: None,
+            apart: None,
             secrets: Vec::new(),
         }
     }
+}
+
+/// Configuration the device keeps apart from the one it prints: a Cisco switch
+/// has its VLANs in a file of their own, and says nothing of them in its
+/// running configuration unless it is in VTP transparent mode.
+///
+/// The running configuration cannot check or undo a change that is about it.
+/// So a collector reads it, and it is written here the way the configuration
+/// would have it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Apart {
+    /// What it is, as it is called in a sentence: `VLANs`.
+    pub what: String,
+    /// Patterns for the first line of each of its sections. A running
+    /// configuration with such a line has it after all.
+    pub lines: Vec<String>,
+    /// Patterns for other lines that decide whether the running configuration
+    /// has it.
+    pub moved_by: Vec<String>,
+    /// The collector that reads it.
+    pub collect: Option<Kind>,
+    /// Which of the collector's rows a configuration would speak of: an
+    /// expression over a row, as in a collector.
+    pub when: Option<String>,
+    /// The lines it would have for a row, each an expression that gives the
+    /// line, or nothing.
+    pub write: Vec<String>,
 }
 
 /// A dead-man switch: something the device will do by itself unless told
@@ -1016,6 +1047,8 @@ pub struct Platform {
     pub(crate) config_answers: Vec<(Regex, String)>,
     pub(crate) config_ignore: Vec<Regex>,
     pub(crate) no_startup: Vec<Regex>,
+    pub(crate) apart_lines: Vec<Regex>,
+    pub(crate) apart_moved_by: Vec<Regex>,
     pub(crate) unsolicited: Vec<Regex>,
     pub(crate) banner: Vec<Regex>,
     pub(crate) sysdescr: Vec<Regex>,
@@ -1101,6 +1134,56 @@ impl Platform {
             .any(|line| self.no_startup.iter().any(|pattern| pattern.is_match(line)))
     }
 
+    /// Whether a running configuration has what the device otherwise keeps
+    /// apart (`config.apart`).
+    pub fn prints_apart(&self, running: &str) -> bool {
+        running.lines().any(|line| {
+            self.apart_lines
+                .iter()
+                .any(|pattern| pattern.is_match(line))
+        })
+    }
+
+    /// Whether a top-level configuration line, typed or taken back, is about
+    /// what the device keeps apart.
+    pub fn is_apart(&self, line: &str) -> bool {
+        let line = line
+            .strip_prefix("no ")
+            .or_else(|| line.strip_prefix("undo "))
+            .unwrap_or(line);
+        self.apart_lines
+            .iter()
+            .chain(&self.apart_moved_by)
+            .any(|pattern| pattern.is_match(line))
+    }
+
+    /// What the device keeps apart, the way its configuration would have it,
+    /// from the rows its collector read.
+    pub fn write_apart(
+        &self,
+        rows: &[serde_json::Value],
+        expressions: &Expressions,
+    ) -> Result<String, String> {
+        let mut out = String::new();
+        let Some(apart) = &self.profile.config.apart else {
+            return Ok(out);
+        };
+        for row in rows {
+            if let Some(condition) = &apart.when
+                && !expressions.truthy(condition, row)?
+            {
+                continue;
+            }
+            for line in &apart.write {
+                if let serde_json::Value::String(line) = expressions.eval(line, row)? {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Drop volatile lines from a fetched configuration.
     pub fn clean_config(&self, text: &str) -> String {
         let mut cleaned = String::with_capacity(text.len());
@@ -1168,6 +1251,9 @@ impl Platform {
             "config.no_startup",
             &profile.config.no_startup,
         );
+        let apart = profile.config.apart.clone().unwrap_or_default();
+        let apart_lines = compile_list(&mut problems, "config.apart.lines", &apart.lines);
+        let apart_moved_by = compile_list(&mut problems, "config.apart.moved_by", &apart.moved_by);
         let unsolicited = compile_list(&mut problems, "cli.unsolicited", &cli.unsolicited);
         let banner = compile_list(&mut problems, "detect.banner", &profile.detect.banner);
         let sysdescr = compile_list(&mut problems, "detect.sysdescr", &profile.detect.sysdescr);
@@ -1280,6 +1366,9 @@ impl Platform {
                 );
             }
         }
+        if let Some(apart) = &profile.config.apart {
+            check_apart(&mut problems, apart, expressions);
+        }
         check_snmp(&mut problems, &profile.snmp);
 
         if !problems.is_empty() {
@@ -1306,6 +1395,8 @@ impl Platform {
             config_answers,
             config_ignore,
             no_startup,
+            apart_lines,
+            apart_moved_by,
             unsolicited,
             banner,
             sysdescr,
@@ -1314,6 +1405,34 @@ impl Platform {
             origin,
             source,
         })
+    }
+}
+
+/// What can be wrong with `config.apart` without a device to try it on. That
+/// the device type has the collector it names is not asked here: a profile
+/// that replaces another's collectors is a good one all the same, and a change
+/// that needs them says that it cannot be planned.
+fn check_apart(problems: &mut Vec<String>, apart: &Apart, expressions: &Expressions) {
+    let at = "config.apart";
+    for (field, missing) in [
+        ("what", apart.what.trim().is_empty()),
+        ("lines", apart.lines.is_empty()),
+        ("collect", apart.collect.is_none()),
+        ("write", apart.write.is_empty()),
+    ] {
+        if missing {
+            problems.push(format!("{at}.{field}: must not be empty"));
+        }
+    }
+    for (index, line) in apart.write.iter().enumerate() {
+        if let Err(err) = expressions.check(line) {
+            problems.push(format!("{at}.write[{index}]: {err}"));
+        }
+    }
+    if let Some(condition) = &apart.when
+        && let Err(err) = expressions.check(condition)
+    {
+        problems.push(format!("{at}.when: {err}"));
     }
 }
 
@@ -2083,6 +2202,70 @@ config:
             "Using 1234 out of 65536 bytes\n!\nversion 15.2\nhostname SW1\nend\n",
         ] {
             assert!(!ios.nothing_saved(other), "{other}");
+        }
+    }
+
+    /// What a Catalyst in VTP server mode does not print in its running
+    /// configuration is written the way one in transparent mode prints it.
+    #[test]
+    fn the_vlans_an_ios_switch_does_not_print_are_written_as_its_configuration_would_have_them() {
+        let (registry, _) = Registry::builtin();
+        let ios = registry.get("cisco_ios").expect("the IOS device type");
+        for line in [
+            "vlan 30",
+            "no vlan 30,40",
+            "vtp mode transparent",
+            "no vtp mode",
+        ] {
+            assert!(ios.is_apart(line), "{line}");
+        }
+        for line in [
+            "vlan internal allocation policy ascending",
+            "vlan configuration 30",
+            "switchport access vlan 30",
+            "interface Vlan30",
+            "spanning-tree vlan 30 priority 4096",
+            "vtp domain LAB",
+        ] {
+            assert!(!ios.is_apart(line), "{line}");
+        }
+        assert!(ios.prints_apart("vtp mode transparent\n!\nvlan 30\n name printers\n"));
+        assert!(!ios.prints_apart("vtp mode transparent\ninterface Vlan30\n no ip address\n"));
+
+        let rows = serde_json::json!([
+            {"id": 1, "name": "default", "status": "active"},
+            {"id": 10, "name": "Staff", "status": "active"},
+            {"id": 20, "name": "VLAN0020", "status": "active"},
+            {"id": 21, "name": "VLAN0020", "status": "suspended"},
+            {"id": 30, "name": "printers", "status": "act/lshut"},
+            {"id": 1002, "name": "fddi-default", "status": "act/unsup"},
+            {"id": 1005, "name": "trnet-default", "status": "act/unsup"},
+            {"id": 2001, "name": "VLAN2001", "status": "sus/lshut"},
+        ]);
+        assert_eq!(
+            ios.write_apart(rows.as_array().expect("rows"), &registry.expressions())
+                .expect("the configuration"),
+            "vlan 10\n name Staff\nvlan 20\nvlan 21\n name VLAN0020\n state suspend\nvlan 30\n name printers\n shutdown\nvlan 2001\n state suspend\n shutdown\n"
+        );
+    }
+
+    #[test]
+    fn what_a_profile_says_a_device_keeps_apart_is_checked_when_it_is_loaded() {
+        let mut registry = Registry::empty();
+        let err = registry
+            .add(
+                "id: broken\nname: Broken\nconfig: {apart: {lines: ['^vlan ('], write: ['id | nosuchfilter']}}\n",
+                Origin::User,
+            )
+            .expect_err("nothing in it can be used")
+            .to_string();
+        for says in [
+            "config.apart.what: must not be empty",
+            "config.apart.collect: must not be empty",
+            "config.apart.lines",
+            "config.apart.write[0]",
+        ] {
+            assert!(err.contains(says), "`{says}` is not in: {err}");
         }
     }
 

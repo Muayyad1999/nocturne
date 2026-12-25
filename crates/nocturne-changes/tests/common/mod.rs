@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod simulator;
+
 use nocturne_app::jobs::{self, Job, JobState};
 use nocturne_app::testing::{self, Lab};
 use nocturne_app::{App, AppResult};
@@ -242,6 +244,26 @@ pub async fn apply(app: &App, change: &Value) -> Value {
     app.rpc("changes.get", json!({"id": id}))
         .await
         .expect("get")
+}
+
+/// Ask for the undo of a change and wait for the engine to plan it.
+pub async fn undo_of(app: &App, id: &str, device_ids: Value) -> Value {
+    let answer = app
+        .rpc(
+            "changes.rollback",
+            json!({"id": id, "device_ids": device_ids}),
+        )
+        .await
+        .unwrap_or_else(|err| panic!("changes.rollback: {err}"));
+    let undo_id = answer["change"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the answer names the undo: {answer:#}"))
+        .to_string();
+    let planning = finish(app, &answer).await;
+    assert_eq!(planning.state, JobState::Succeeded, "{:?}", planning.error);
+    app.rpc("changes.get", json!({"id": undo_id}))
+        .await
+        .expect("the undo")
 }
 
 /// The state of the first target.
@@ -560,4 +582,47 @@ pub async fn impatient(app: &App) {
     )
     .await
     .expect("settings");
+}
+
+// ------------------------------------------------ what a change says of itself
+
+/// Every step of the first target with its detail, for a failure message.
+pub fn story(change: &Value) -> String {
+    let result = &change["targets"][0]["result"];
+    let mut out = String::new();
+    for step in result["steps"].as_array().cloned().unwrap_or_default() {
+        out.push_str(&format!(
+            "\n  {} {} — {}",
+            step["name"].as_str().unwrap_or_default(),
+            if step["ok"] == true { "ok" } else { "FAILED" },
+            step["detail"].as_str().unwrap_or_default()
+        ));
+    }
+    out.push_str(&format!("\n  error: {}", result["error"]));
+    out
+}
+
+pub fn error_of(change: &Value) -> String {
+    change["targets"][0]["result"]["error"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+pub fn warnings(change: &Value) -> String {
+    plan(change)["warnings"].to_string()
+}
+
+pub fn says(text: &str, wanted: &[&str]) {
+    for part in wanted {
+        assert!(text.contains(part), "`{part}` is not in: {text}");
+    }
+}
+
+pub fn texts(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|line| line.to_string()).collect()
+}
+
+pub fn lines(lines: &[String]) -> Value {
+    json!({"type": "lines", "lines": lines})
 }

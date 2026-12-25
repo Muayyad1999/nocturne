@@ -91,6 +91,23 @@ config:
     effect: >-
       The device reloads and comes back with its saved (startup)
       configuration, undoing every change that was not saved.
+  # A switch keeps its VLANs in a file of their own: "Configurations for VLAN
+  # IDs 1 to 1005 are written to the vlan.dat file (VLAN database)", and only
+  # "if the VTP mode is transparent, they are also saved in the device running
+  # configuration file" (Cisco's VLAN guide for the Catalyst 1000, 15.2(7)Ex).
+  # The mode of a switch nobody has set is server.
+  apart:
+    what: VLANs
+    lines: ['^vlan \d']
+    moved_by: ['^vtp mode\b']
+    collect: vlans
+    # No configuration speaks of the ones every switch has.
+    when: id > 1 and id not in [1002, 1003, 1004, 1005]
+    write:
+      - "'vlan ' ~ id"
+      - "' name ' ~ name if name is not matching('^VLAN0*' ~ id ~ '$')"
+      - "' state suspend' if status is matching('^sus')"
+      - "' shutdown' if status is matching('/lshut$')"
 
 collect:
   facts:

@@ -29,39 +29,6 @@ fn doomed() -> Value {
     json!({"guard_minutes": 10, "verify": {"pings": ["192.0.2.7"]}})
 }
 
-/// Every step of the first target with its detail, for a failure message.
-fn story(change: &Value) -> String {
-    let result = &change["targets"][0]["result"];
-    let mut out = String::new();
-    for step in result["steps"].as_array().cloned().unwrap_or_default() {
-        out.push_str(&format!(
-            "\n  {} {} — {}",
-            step["name"].as_str().unwrap_or_default(),
-            if step["ok"] == true { "ok" } else { "FAILED" },
-            step["detail"].as_str().unwrap_or_default()
-        ));
-    }
-    out.push_str(&format!("\n  error: {}", result["error"]));
-    out
-}
-
-fn error_of(change: &Value) -> String {
-    change["targets"][0]["result"]["error"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn says(text: &str, wanted: &[&str]) {
-    for part in wanted {
-        assert!(text.contains(part), "`{part}` is not in: {text}");
-    }
-}
-
-fn warnings(change: &Value) -> String {
-    plan(change)["warnings"].to_string()
-}
-
 // --------------------------------------------- a switch that stays armed
 
 /// The rollback put the device back, and then the device would not cancel its

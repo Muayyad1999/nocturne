@@ -31,214 +31,12 @@
 
 mod common;
 
-use std::sync::Arc;
-use std::time::Duration;
-
+use common::simulator::*;
 use common::*;
-use nocturne_app::connect::{ConnectState, SimConnector};
-use nocturne_app::model::LabRef;
-use nocturne_app::testing;
 use nocturne_app::util::now_ms;
-use nocturne_app::{App, AppError, AppResult};
-use nocturne_netsim::Lab as SimLab;
-use nocturne_transport::{Connection, ConnectionInfo, Input, Output, TransportKind};
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-// ------------------------------------------------------------ the simulator
-
-/// Simulated routers, served to the pipeline as lab devices the way the lab
-/// feature serves them (as in `tests/qos.rs`).
-struct Simulator {
-    lab: Arc<Mutex<SimLab>>,
-}
-
-#[async_trait::async_trait]
-impl SimConnector for Simulator {
-    async fn open(&self, _app: &App, lab: &LabRef, cols: u16, rows: u16) -> AppResult<Connection> {
-        let console = {
-            let mut sim = self.lab.lock();
-            let node = sim
-                .node_by_name(&lab.node)
-                .ok_or_else(|| AppError::not_found(format!("lab node `{}`", lab.node)))?;
-            let console = sim
-                .console_open(node)
-                .map_err(|err| AppError::unavailable(err.to_string()))?;
-            sim.console_resize(console, cols.max(1), rows.max(1));
-            console
-        };
-        let info = ConnectionInfo {
-            kind: Some(TransportKind::Sim),
-            peer: format!("lab:{}", lab.node),
-            ..ConnectionInfo::default()
-        };
-        let (connection, mut backend) = Connection::pair(info, Connection::DEFAULT_BUFFER);
-        let sim = self.lab.clone();
-        tokio::spawn(async move {
-            loop {
-                let output = sim.lock().console_output(console);
-                if !output.is_empty()
-                    && backend
-                        .output
-                        .send(Output::Data(output.into()))
-                        .await
-                        .is_err()
-                {
-                    break;
-                }
-                tokio::select! {
-                    input = backend.input.recv() => match input {
-                        Some(Input::Data(bytes)) => {
-                            let mut sim = sim.lock();
-                            sim.console_input(console, &bytes);
-                            sim.advance(2_000);
-                        }
-                        Some(Input::Break) => sim.lock().console_input(console, &[0x03]),
-                        Some(Input::Resize { cols, rows }) => {
-                            sim.lock().console_resize(console, cols.max(1), rows.max(1));
-                        }
-                        Some(Input::Close) | None => break,
-                    },
-                    // The simulated clock runs while the console is open, as
-                    // in the lab.
-                    _ = tokio::time::sleep(Duration::from_millis(10)) => sim.lock().advance(10_000),
-                }
-            }
-            sim.lock().console_close(console);
-            let _ = backend.output.send(Output::Closed { reason: None }).await;
-        });
-        Ok(connection)
-    }
-}
-
-struct Routers {
-    lab: testing::Lab,
-    sim: Arc<Mutex<SimLab>>,
-    ids: Vec<(String, String)>,
-}
-
-impl Routers {
-    fn app(&self) -> &App {
-        &self.lab.app
-    }
-
-    fn id(&self, name: &str) -> String {
-        self.ids
-            .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, id)| id.clone())
-            .unwrap_or_else(|| panic!("no router `{name}`"))
-    }
-
-    fn running(&self, name: &str) -> String {
-        let sim = self.sim.lock();
-        let node = sim.node_by_name(name).expect("the router");
-        sim.running_config(node).expect("its configuration")
-    }
-
-    fn exec(&self, name: &str, command: &str) -> String {
-        let mut sim = self.sim.lock();
-        let node = sim.node_by_name(name).expect("the router");
-        sim.exec(node, command).expect("the command")
-    }
-
-    /// What the router would come back with after a reload.
-    fn startup(&self, name: &str) -> String {
-        let sim = self.sim.lock();
-        let node = sim.node_by_name(name).expect("the router");
-        sim.startup_config(node).expect("its saved configuration")
-    }
-
-    /// Typed at the router's own console, outside the change pipeline.
-    fn by_hand(&self, name: &str, lines: &[String]) {
-        let mut sim = self.sim.lock();
-        let node = sim.node_by_name(name).expect("the router");
-        let outcome = sim.configure(node, lines).expect("configuration mode");
-        assert!(
-            outcome.ok,
-            "the router refused a line typed by hand: {:#?}",
-            outcome.lines
-        );
-    }
-}
-
-/// Simulated routers, as lab devices driven with the `cisco_ios` device type,
-/// their configuration saved as on any router in service: one with nothing
-/// saved gets no reload timer.
-async fn routers(names: &[&str]) -> Routers {
-    let routers = routers_out_of_the_box(names).await;
-    for name in names {
-        routers.exec(name, "write memory");
-    }
-    routers
-}
-
-/// The same with nothing ever saved on them.
-async fn routers_out_of_the_box(names: &[&str]) -> Routers {
-    let mut builder = testing::builder();
-    nocturne_changes::init(&mut builder);
-    let lab = testing::lab(builder, &[]).await;
-    let mut sim = SimLab::new("rollback");
-    for name in names {
-        sim.add_node("router", Some(name), 0.0, 0.0)
-            .unwrap_or_else(|err| panic!("a router: {err}"));
-    }
-    sim.settle(30_000_000);
-    let sim = Arc::new(Mutex::new(sim));
-    lab.app
-        .state::<ConnectState>()
-        .set_sim_connector(Arc::new(Simulator { lab: sim.clone() }));
-    let mut ids = Vec::new();
-    for name in names {
-        let device = lab
-            .app
-            .rpc(
-                "devices.create",
-                json!({"name": name, "profile": "cisco_ios", "site": "Lab",
-                       "lab": {"lab_id": "rollback", "node": name}}),
-            )
-            .await
-            .expect("a lab router");
-        ids.push((
-            name.to_string(),
-            device["id"].as_str().expect("id").to_string(),
-        ));
-    }
-    Routers { lab, sim, ids }
-}
-
 // ---------------------------------------------------------------- helpers
-
-fn texts(lines: &[&str]) -> Vec<String> {
-    lines.iter().map(|line| line.to_string()).collect()
-}
-
-fn lines(lines: &[String]) -> Value {
-    json!({"type": "lines", "lines": lines})
-}
-
-/// Every step of the first target with its detail, for a failure message.
-fn story(change: &Value) -> String {
-    let result = &change["targets"][0]["result"];
-    let mut out = String::new();
-    for step in result["steps"].as_array().cloned().unwrap_or_default() {
-        out.push_str(&format!(
-            "\n  {} {} — {}",
-            step["name"].as_str().unwrap_or_default(),
-            if step["ok"] == true { "ok" } else { "FAILED" },
-            step["detail"].as_str().unwrap_or_default()
-        ));
-    }
-    out.push_str(&format!("\n  error: {}", result["error"]));
-    out
-}
-
-fn error_of(change: &Value) -> String {
-    change["targets"][0]["result"]["error"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string()
-}
 
 /// The step called `name` in the first target; the test fails when there is
 /// none.
@@ -398,7 +196,7 @@ fn says_when_it_reloads(words: &str, minutes: i64, started: i64, finished: i64) 
 /// voice goes up (110 percent the other way, which the router refuses).
 #[tokio::test]
 async fn a_rollback_that_moves_share_back_lowers_before_it_raises_and_puts_the_router_back() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     r.by_hand("R1", &wan_policy(30, 10, 10, Some(20)));
     let before = r.running("R1");
@@ -461,7 +259,7 @@ async fn a_rollback_that_moves_share_back_lowers_before_it_raises_and_puts_the_r
 /// (kbps)`), twice.
 #[tokio::test]
 async fn a_rollback_raises_the_interface_bandwidth_before_the_share_carved_from_it() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     r.by_hand(
         "R1",
@@ -521,7 +319,7 @@ async fn a_rollback_raises_the_interface_bandwidth_before_the_share_carved_from_
 /// pass worked out from it, the same.
 #[tokio::test]
 async fn a_rollback_takes_a_rate_away_before_it_raises_a_share_that_needs_the_room() {
-    let r = routers(&["R1", "R2"]).await;
+    let r = in_service(&[("R1", "router"), ("R2", "router")]).await;
     let app = r.app();
     let cases = [
         (
@@ -618,7 +416,7 @@ async fn a_rollback_takes_a_rate_away_before_it_raises_a_share_that_needs_the_ro
 /// along.
 #[tokio::test]
 async fn a_rollback_takes_a_share_off_while_another_crosses_from_kbit_s_to_percent() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     r.by_hand(
         "R1",
@@ -685,7 +483,7 @@ async fn a_rollback_takes_a_share_off_while_another_crosses_from_kbit_s_to_perce
 /// first, voice's excepted.
 #[tokio::test]
 async fn a_policy_moved_from_percent_to_kbit_s_gets_there_and_is_undone_without_a_line_refused() {
-    let r = routers(&["R1", "R2"]).await;
+    let r = in_service(&[("R1", "router"), ("R2", "router")]).await;
     let app = r.app();
     let in_kbps = |config: &str| {
         let mut out = config.to_string();
@@ -745,7 +543,7 @@ async fn a_policy_moved_from_percent_to_kbit_s_gets_there_and_is_undone_without_
 /// leave in the old unit is named instead.
 #[tokio::test]
 async fn shares_typed_in_another_unit_are_refused_with_the_change_that_goes_first() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     r.by_hand("R1", &wan_policy(30, 10, 10, Some(20)));
     let before = r.running("R1");
@@ -843,7 +641,7 @@ async fn shares_typed_in_another_unit_are_refused_with_the_change_that_goes_firs
 #[tokio::test]
 async fn a_share_in_kbit_s_that_does_not_fit_is_said_in_the_plan_and_undone_when_the_router_refuses_it()
  {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     r.by_hand(
         "R1",
@@ -894,7 +692,7 @@ async fn a_share_in_kbit_s_that_does_not_fit_is_said_in_the_plan_and_undone_when
 /// there.
 #[tokio::test]
 async fn a_rollback_takes_a_shaper_away_by_its_whole_line() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     r.by_hand(
         "R1",
@@ -942,7 +740,7 @@ async fn a_rollback_takes_a_shaper_away_by_its_whole_line() {
 /// saying what is over and what to do.
 #[tokio::test]
 async fn the_wan_template_run_again_over_a_class_added_by_hand_is_refused_at_planning() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     r.by_hand("R1", &wan_policy(30, 10, 10, Some(20)));
     let before = r.running("R1");
@@ -1002,7 +800,7 @@ async fn the_wan_template_run_again_over_a_class_added_by_hand_is_refused_at_pla
 /// the way back moves the share back without going over either.
 #[tokio::test]
 async fn a_re_run_that_moves_share_to_an_earlier_class_is_put_in_order_and_undone_exactly() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     r.by_hand("R1", &wan_policy(10, 20, 60, None));
     let before = r.running("R1");
@@ -1077,7 +875,7 @@ async fn a_re_run_that_moves_share_to_an_earlier_class_is_put_in_order_and_undon
 /// fires, by the router's clock and by Nocturne's, and what not to do.
 #[tokio::test]
 async fn a_rollback_a_lab_router_cannot_finish_leaves_its_reload_timer_armed_to_put_it_back() {
-    let r = routers(&["R1"]).await;
+    let r = in_service(&[("R1", "router")]).await;
     let app = r.app();
     // Saved, so that what the reload comes back with is what it had.
     r.exec("R1", "write memory");
@@ -1157,7 +955,7 @@ async fn a_rollback_a_lab_router_cannot_finish_leaves_its_reload_timer_armed_to_
 /// The plan says so, and how to have one.
 #[tokio::test]
 async fn a_router_with_nothing_saved_gets_no_reload_timer_because_it_would_come_back_empty() {
-    let r = routers_out_of_the_box(&["R1"]).await;
+    let r = out_of_the_box(&[("R1", "router")]).await;
     let app = r.app();
     assert_eq!(
         r.exec("R1", "show startup-config").trim(),

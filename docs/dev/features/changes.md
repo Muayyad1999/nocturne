@@ -52,7 +52,9 @@ enum Intent {                                        // #[serde(tag = "type", re
     Lines { lines: Vec<String> },
     /// Desired configuration (whole file or fragment): the commands are computed by hier diff against the running-config.
     Intended { config: String, /// true: the device must equal `config` (remove what is not in it); false: `config` must be present (additive)
-               exact: bool },
+               exact: bool,
+               /// what the device kept apart from `config` when it printed it (Planning); set by an undo
+               apart: Option<String> },
 }
 
 struct Plan {
@@ -64,8 +66,9 @@ struct Plan {
     warnings: Vec<String>,               // hold no secret value (`<hidden>`)
     base_version_id: i64,                // the running-config backup the plan was computed against
     base_sha256: String,
+    apart: Option<String>,               // what the device keeps apart from the configuration it prints, where the change is about it (Planning)
     guard: Option<GuardPlan>,            // the dead-man switch that will be armed, if any
-    plan_hash: String,                   // sha256 over device, commands, rollback, base_sha256, options
+    plan_hash: String,                   // sha256 over device, commands, rollback, base_sha256, apart, options
     planned_at,
     predicted_sha256: String,            // sha256 of the predicted configuration ("" = it could not be predicted)
     profile: String, maturity: String,   // the device type the plan was computed for, and how far it has been checked
@@ -245,6 +248,8 @@ What this asks of a caller:
 For each target, over one CLI session:
 
 1. Fetch the running-config; store it as a version (`base_version_id`).
+   Where the change is about something the device keeps apart from it, read
+   that too ([What a device keeps apart](#what-a-device-keeps-apart)).
 2. Build the command list:
    * `Lines`: the lines as given, validated against the tree: each must be
      parseable into the platform's hierarchy (a sub-command with no section
@@ -309,6 +314,54 @@ re-reads the running-config and refuses with `conflict` ("the configuration
 of X changed since this was planned — plan again") if its sha256 differs from
 `base_sha256`.
 
+### What a device keeps apart
+
+The pipeline knows a device by its running configuration, and not every
+device prints all of its configuration there. A Cisco switch has its VLANs in
+a file of their own and says nothing of them in `show running-config` unless
+it is in VTP transparent mode; a switch nobody has set is a VTP server. Taken
+for all there is, that configuration made every change that named a VLAN fail
+its check; it made the rollback remove a VLAN that had been there all along,
+with the ports in it, and call the switch as it was; and it did not show that
+a VLAN the change had removed was still missing.
+
+What a device keeps apart is data of its type (`config.apart` in
+[profiles](../../profiles.md)): the lines it is about, the collector that
+reads it, and how its configuration would have it. Where a change has such a
+line (typed, or at the top level of an intended configuration; for VLANs also
+`vtp mode`, which decides whether they are printed) and the running
+configuration has none, it is read by that collector over the same session
+and kept in `plan.apart`, written as configuration. The two together are then
+what the change is predicted from and goes back to:
+
+* the plan's warnings say that these are read on their own, and that only
+  what that shows of them (of a VLAN: that it is there, its name, whether it
+  is suspended or shut down) is checked and can be put back;
+* it is read again at the drift check ("the VLANs of X changed since this was
+  planned — plan again"), at the configuration check, and after a rollback;
+* the version stored, `base_sha256` and `predicted_sha256`'s base stay what
+  they are for any plan: the version is what the device printed. A plan with
+  something in `apart` has it in its hash;
+* a read that fails, or is only partly good, refuses the plan ("they could
+  not be read on their own … without them this can be neither checked nor
+  undone"): that a device shows none is not that it has none;
+* the reload of a dead-man switch does not undo it, because it is saved apart
+  too: the switch's `effect` says that it may stay as it is then;
+* an undo on demand has what the device kept apart before the original change
+  in its intent (`apart`), and goes back to that as well;
+* a plan made before plans had this is refused at the drift check, and an
+  undo of a change applied before then says that it leaves the VLANs as they
+  are.
+
+A change that is not about it reads nothing more and says nothing of it. One
+thing is not seen: a switch that makes the VLAN of a port itself (`switchport
+access vlan 30` where there is no VLAN 30) has one more afterwards, and keeps
+it when the change is undone.
+
+Lines for several VLANs (`vlan 10,20-22`, `no vlan 10,20`) are a section for
+each VLAN wherever configurations are compared, typed or undone: to undo
+`vlan 10,20` where VLAN 10 was there is `no vlan 20`.
+
 ### Risk and protected resources
 
 Protected hits (each forces a typed confirmation — the device name — at
@@ -354,7 +407,8 @@ the queue it takes on every link after this one). Every level comes with
 
 Per device (in `options.parallel` lanes, in target order):
 
-1. Connect; **drift check** (above).
+1. Connect; **drift check** (above), of what the device keeps apart as well
+   where the change is about it.
 2. Snapshot what verification needs (`collect::run_on` for neighbors /
    interfaces / routes as requested) — best effort: a kind the platform
    cannot collect disables that check with a note, it does not fail the change.
@@ -501,9 +555,10 @@ somebody at the console), and the way back is new configuration in everything
 but name. So `changes.rollback` sends nothing. It creates a change that:
 
 * has, for each chosen device, the intent `Intended { config: <the version
-  backed up before the original change>, exact: true }`: the planner works the
-  commands out from what the device holds *now*, so a line somebody added
-  after the original change is taken out as well;
+  backed up before the original change>, exact: true }` (and `apart`, what the
+  device kept apart from it then): the planner works the commands out from
+  what the device holds *now*, so a line somebody added after the original
+  change is taken out as well;
 * is titled `Undo: <title>`, `origin: restore`, `created_by: user`, with the
   original's options (so it has to pass the same checks) and ticket (a
   back-out runs under the change request it backs out), `undoes:` the
@@ -1146,6 +1201,22 @@ none, whatever its risk and whatever was asked for, and one once it is saved
 interrupted by a restart says when the guard it had armed fires
 (`tests/orchestration.rs`). On a device type that commits, lines whose order
 IOS would refuse are planned (`tests/planning.rs`).
+
+What a device keeps apart (`tests/kept_apart.rs`; the lab switch, in the VTP
+mode it starts in, which prints no VLANs): a VLAN made with a port in it is
+applied, and a change that is not about VLANs reads and says nothing of them;
+a change that names a VLAN which was there, or removes two, or has one line
+for three, is undone after a failed ping with the VLANs that were there, their
+names and their ports, and without the one it made; an undo asked for later
+does the same, and names a VLAN somebody has made since, which it takes away;
+`vtp mode transparent`, after which the switch prints them all, is applied and
+undone, and a change made in between needs no second read; a VLAN made by hand
+after the plan stops the change before anything is sent, and so does a plan
+from before VLANs were read, whose undo says that it leaves them; VLANs that
+cannot be read refuse the plan; and a VLAN is said to outlive the reload of
+the guard, and does. In `profile.rs`: the lines IOS would have for what `show
+vlan` says, and what can be wrong with `config.apart`. In `hier.rs`: a line of
+several VLANs is a section for each, compared, typed and undone.
 
 Secrets (`tests/secrets.rs`, synthetic configurations): a device whose
 configuration holds an enable secret, a type 7 password, a community, a

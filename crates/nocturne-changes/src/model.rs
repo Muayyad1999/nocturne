@@ -128,6 +128,11 @@ pub enum Intent {
         /// `false`: `config` must be present (additive).
         #[serde(default)]
         exact: bool,
+        /// What the device kept apart from `config` when it printed it (the
+        /// VLANs of a switch), as an undo goes back to that too. `None` where
+        /// `config` is all there is to say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        apart: Option<String>,
     },
 }
 
@@ -160,11 +165,17 @@ pub struct Plan {
     /// The running-config backup the plan was computed against.
     pub base_version_id: i64,
     pub base_sha256: String,
+    /// What the device keeps apart from the configuration it prints (the
+    /// VLANs of a switch), as it was read for this plan and written the way
+    /// the configuration would have it. `None` where the change is not about
+    /// that, or the device prints it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apart: Option<String>,
     /// sha256 of the predicted configuration (empty when it could not be predicted).
     pub predicted_sha256: String,
     /// The dead-man switch that will be armed, if any.
     pub guard: Option<GuardPlan>,
-    /// sha256 over device, commands, rollback, base_sha256 and options.
+    /// sha256 over device, commands, rollback, base_sha256, `apart` and options.
     pub plan_hash: String,
     pub planned_at: i64,
     /// The device type the plan was computed for.

@@ -840,6 +840,22 @@ export interface Guard {
   effect: string;
 }
 
+/** Configuration a device keeps apart from the one it prints: a switch's VLANs. */
+export interface Apart {
+  /** What it is, as it is called in a sentence: `VLANs`. */
+  what: string;
+  /** Patterns for the first line of each of its sections. */
+  lines: string[];
+  /** Patterns for other lines that decide whether the running configuration has it. */
+  moved_by: string[];
+  /** The collector that reads it. */
+  collect: Kind | null;
+  /** An expression: which of the collector's rows a configuration would speak of. */
+  when: string | null;
+  /** Expressions: the lines it would have for a row. */
+  write: string[];
+}
+
 /** How configuration is read and written on a platform. */
 export interface ConfigSpec {
   syntax: Syntax;
@@ -858,6 +874,7 @@ export interface ConfigSpec {
   errors: string[];
   answers: { prompt: string; answer: string }[];
   guard?: Guard | null;
+  apart?: Apart | null;
   secrets: string[];
 }
 

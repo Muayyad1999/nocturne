@@ -23,6 +23,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::abbrev::{self, Verdict};
+use crate::apart::{self, Running};
 use crate::apply;
 use crate::compare;
 use crate::db;
@@ -271,11 +272,12 @@ pub async fn plan_on(
     // Everything this plan says about its lines — a refusal, a warning, a
     // reason — goes through this, taught the configuration it is about.
     let hide = Hider::for_platform(&platform);
-    let running = cli
-        .session()
-        .fetch_config(false)
+    let read = apart::read(app, cli, apart::intended(&platform, intent))
         .await
         .map_err(|err| hide.error(err))?;
+    // What the change is about, which the device may not print all of.
+    let running = read.whole();
+    let Running { printed, apart } = read;
     hide.learn(&running);
     match intent {
         Intent::Lines { lines } => hide.learn_lines(lines),
@@ -284,16 +286,35 @@ pub async fn plan_on(
     let (version, _) = app.store().config_insert(
         &device.id,
         "running",
-        &running,
+        &printed,
         "pre-change",
         "read while planning a change",
     )?;
 
     let mut warnings: Vec<String> = Vec::new();
+    // Named only where it is needed below: what this device does not print.
+    let kept_apart = platform
+        .profile
+        .config
+        .apart
+        .as_ref()
+        .filter(|_| apart.is_some());
+    if let Some(spec) = kept_apart {
+        warnings.push(format!(
+            "`{}` shows no {what} in its running configuration, so Nocturne reads them on their own, before the change and after it. Only what that shows of them is checked, and can be put back.",
+            device.name,
+            what = spec.what
+        ));
+    }
     let (mut commands, unknown) = match intent {
         Intent::Lines { lines } => validate_lines(lines, syntax, &hide)?,
-        Intent::Intended { config, exact } => {
-            let remediation = hier::remediate(&running, config, syntax);
+        Intent::Intended {
+            config,
+            exact,
+            apart,
+        } => {
+            let config = apart::whole(config, apart.as_deref());
+            let remediation = hier::remediate(&running, &config, syntax);
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(
                     "Nocturne cannot work out the difference between two configurations on `{}` ({}). {} Give the exact commands to send instead.",
@@ -512,7 +533,7 @@ pub async fn plan_on(
     // does. Where the device still holds something of that change, the switch
     // is its way back: to take that away and save keeps what the other left,
     // and a person decides that, whatever the lines of this change are.
-    let left = db::guard_left(app, &device.id, &running, syntax)?;
+    let left = db::guard_left(app, &device.id, &printed, syntax)?;
     if let Some(left) = left.as_ref().filter(|left| left.needed) {
         risk.level = risk.level.max(RiskLevel::High);
         risk.reasons.insert(
@@ -523,7 +544,16 @@ pub async fn plan_on(
             ),
         );
     }
-    let wanted = guard_plan(&guard_spec, options, &settings, risk.level, left.is_some());
+    let mut wanted = guard_plan(&guard_spec, options, &settings, risk.level, left.is_some());
+    // What a device keeps apart from its configuration it keeps over a reload
+    // too: "every change that was not saved" is not all of this one.
+    if let (Some(guard), Some(spec)) = (&mut wanted, kept_apart) {
+        guard.effect = format!(
+            "{}. Its {} are kept apart from that and may stay as they are at that moment: check them afterwards.",
+            guard.effect.trim().trim_end_matches('.'),
+            spec.what
+        );
+    }
     let saved = match &wanted {
         Some(_) => read_saved(cli, &platform).await,
         None => None,
@@ -586,7 +616,7 @@ pub async fn plan_on(
             saved,
             &device.name,
             switch,
-            &running,
+            &printed,
             syntax,
             &hide,
         ));
@@ -612,7 +642,14 @@ pub async fn plan_on(
     hide.learn_lines(&commands);
     hide.learn_lines(&rollback);
     let mut plan = Plan {
-        plan_hash: plan_hash(&device, &commands, &rollback, &version.sha256, options),
+        plan_hash: plan_hash(
+            &device,
+            &commands,
+            &rollback,
+            &version.sha256,
+            apart.as_deref(),
+            options,
+        ),
         commands,
         rollback,
         diff,
@@ -621,6 +658,7 @@ pub async fn plan_on(
         warnings,
         base_version_id: version.id,
         base_sha256: version.sha256,
+        apart,
         predicted_sha256: if prediction_supported {
             hex::encode(Sha256::digest(predicted.as_bytes()))
         } else {
@@ -777,6 +815,7 @@ pub(crate) fn plan_hash(
     commands: &[String],
     rollback: &[String],
     base_sha256: &str,
+    apart: Option<&str>,
     options: &Options,
 ) -> String {
     let mut hasher = Sha256::new();
@@ -794,6 +833,12 @@ pub(crate) fn plan_hash(
         field(command);
     }
     field(base_sha256);
+    // Only where there is some, so that a plan approved before plans had it
+    // keeps its hash.
+    if let Some(apart) = apart {
+        field("--apart--");
+        field(apart);
+    }
     field(&serde_json::to_string(options).unwrap_or_default());
     hex::encode(hasher.finalize())
 }
@@ -903,6 +948,7 @@ mod tests {
                 &lines(commands),
                 &lines(rollback),
                 "the-base",
+                None,
                 &options,
             )
         };

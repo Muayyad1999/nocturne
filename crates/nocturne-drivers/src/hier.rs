@@ -18,7 +18,7 @@
 //! * which sections are **order-sensitive** (access lists) and so are rebuilt
 //!   rather than patched.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -62,6 +62,7 @@ impl ConfigTree {
                     // A configuration somebody wrote reads like the one the
                     // device prints, so the two compare as equal.
                     canonical_qos(&mut roots);
+                    canonical_vlans(&mut roots);
                 }
                 ConfigTree { roots }
             }
@@ -1151,7 +1152,8 @@ impl ConfigTree {
         }
         let grammar = Grammar::for_syntax(syntax);
         let mut path: Vec<String> = Vec::new();
-        for raw in commands {
+        let each = (syntax == Syntax::Ios).then(|| one_vlan_at_a_time(commands));
+        for raw in each.as_deref().unwrap_or(commands) {
             self.apply_line(&mut path, raw, &grammar, &mut report);
         }
         report
@@ -1303,6 +1305,85 @@ fn enter_section(roots: &mut Vec<Node>, path: &mut Vec<String>, line: &str, synt
 
 fn first_word(line: &str) -> &str {
     line.split_whitespace().next().unwrap_or("")
+}
+
+/// The VLANs of a line that is for several: `vlan 10,20,30-32`.
+fn several_vlans(line: &str) -> Option<BTreeSet<u16>> {
+    line.trim()
+        .strip_prefix("vlan ")
+        .filter(|list| list.contains([',', '-']))
+        .and_then(parse_vlan_ranges)
+}
+
+/// A section for each VLAN of a line that is for several. Devices print those
+/// that have nothing of their own like that (NX-OS and EOS all of them, and
+/// the ones with a name again by themselves). As one line, a VLAN more made it
+/// another line: the way from one to the other removed them all.
+fn canonical_vlans(roots: &mut Vec<Node>) {
+    if !roots.iter().any(|node| several_vlans(&node.text).is_some()) {
+        return;
+    }
+    let mut out: Vec<Node> = Vec::with_capacity(roots.len());
+    let mut known: HashMap<String, usize> = HashMap::new();
+    for node in std::mem::take(roots) {
+        let headers: Vec<String> = match several_vlans(&node.text) {
+            Some(vlans) => vlans.iter().map(|vlan| format!("vlan {vlan}")).collect(),
+            None if node.text.starts_with("vlan ") => vec![node.text.clone()],
+            None => {
+                out.push(node);
+                continue;
+            }
+        };
+        for header in headers {
+            let at = *known.entry(header.clone()).or_insert_with(|| {
+                out.push(Node {
+                    text: header,
+                    children: Vec::new(),
+                });
+                out.len() - 1
+            });
+            for child in &node.children {
+                if !out[at].children.contains(child) {
+                    out[at].children.push(child.clone());
+                }
+            }
+        }
+    }
+    *roots = out;
+}
+
+/// Typed lines with those for several VLANs at once written out for each: what
+/// they leave behind is a section per VLAN, some of which may have been there.
+fn one_vlan_at_a_time(commands: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(commands.len());
+    let mut at = 0;
+    while at < commands.len() {
+        let line = commands[at].trim();
+        let (negate, header) = match line.strip_prefix("no ") {
+            Some(target) => ("no ", target),
+            None => ("", line),
+        };
+        let Some(vlans) = several_vlans(header) else {
+            out.push(commands[at].clone());
+            at += 1;
+            continue;
+        };
+        at += 1;
+        let body = at;
+        if negate.is_empty() {
+            while commands.get(at).is_some_and(|line| {
+                let line = line.trim();
+                line != "exit" && line != "end" && !is_global(line, Syntax::Ios)
+            }) {
+                at += 1;
+            }
+        }
+        for vlan in vlans {
+            out.push(format!("{negate}vlan {vlan}"));
+            out.extend(commands[body..at].iter().cloned());
+        }
+    }
+    out
 }
 
 /// `no …` / `undo …`: inside the open section first, as the device does, then
@@ -3419,6 +3500,86 @@ end
                 "switchport trunk allowed vlan add 30",
                 "exit",
             ]
+        );
+    }
+
+    /// Devices print the VLANs that have no name on one line. As one setting,
+    /// `vlan 10,20` and `vlan 10,20,30` were two different lines: a VLAN more
+    /// was `vlan 10,20,30`, then `no vlan 10,20`.
+    #[test]
+    fn a_line_of_several_vlans_is_a_section_for_each_so_one_more_removes_none() {
+        let between = |running: &str, intended: &str| {
+            let commands = remediate(running, intended, Syntax::Ios).commands;
+            let after = apply_to(
+                running,
+                &commands.iter().map(String::as_str).collect::<Vec<_>>(),
+            );
+            assert_eq!(
+                canonical(&after, Syntax::Ios),
+                canonical(intended, Syntax::Ios)
+            );
+            commands
+        };
+        assert_eq!(
+            between("vlan 10,20\n", "vlan 10,20,30\n"),
+            ["vlan 30", "exit"]
+        );
+        assert_eq!(
+            between("vlan 10,20,30-32\n", "vlan 10,30-32\n"),
+            ["no vlan 20"]
+        );
+        // The way NX-OS and EOS print them: all on one line, and the ones with
+        // a name again by themselves.
+        assert_eq!(
+            between(
+                "vlan 1,10,20\nvlan 10\n  name Staff\n",
+                "vlan 1,10,20-21\nvlan 10\n  name Staff\nvlan 21\n  name Voice\n"
+            ),
+            ["vlan 21", "name Voice", "exit"]
+        );
+        assert_eq!(
+            ConfigTree::parse("vlan 1,10,20\nvlan 10\n  name Staff\n", Syntax::Ios).render(),
+            "vlan 1\nvlan 10\n name Staff\nvlan 20\n"
+        );
+        // Anything else that starts like one is left as it is.
+        for line in [
+            "vlan 10",
+            "vlan internal allocation policy ascending",
+            "vlan 10,x",
+        ] {
+            assert_eq!(
+                ConfigTree::parse(line, Syntax::Ios).render(),
+                format!("{line}\n")
+            );
+        }
+    }
+
+    /// `vlan 10,30` typed where VLAN 10 is there already makes one VLAN, and
+    /// undoing it takes that one away again and leaves VLAN 10 alone.
+    #[test]
+    fn several_vlans_typed_on_one_line_are_undone_without_the_ones_that_were_there() {
+        let running = "vlan 10\n name Staff\ninterface Gi0/1\n shutdown\n";
+        let after = apply_to(
+            running,
+            &[
+                "vlan 10,30-31",
+                "state suspend",
+                "interface Gi0/1",
+                "no shutdown",
+            ],
+        );
+        assert_eq!(
+            after,
+            "vlan 10\n name Staff\n state suspend\ninterface Gi0/1\nvlan 30\n state suspend\nvlan 31\n state suspend\n"
+        );
+        let made = apply_to(running, &["vlan 10,30", "exit", "ntp server 10.0.0.9"]);
+        assert_eq!(
+            remediate(&made, running, Syntax::Ios).commands,
+            ["no vlan 30", "no ntp server 10.0.0.9"]
+        );
+        assert_eq!(
+            apply_to(&made, &["no vlan 30,40"]),
+            "vlan 10\n name Staff\ninterface Gi0/1\n shutdown\nntp server 10.0.0.9\n"
         );
     }
 

@@ -32,6 +32,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::apart;
 use crate::compare;
 use crate::db;
 use crate::model::{
@@ -354,7 +355,7 @@ fn sha256(text: &str) -> String {
 }
 
 /// Was the session lost, rather than the command refused?
-fn session_lost(err: &DriverError) -> bool {
+pub(crate) fn session_lost(err: &DriverError) -> bool {
     matches!(
         err,
         DriverError::Closed { .. } | DriverError::Channel(_) | DriverError::Timeout { .. }
@@ -433,8 +434,9 @@ async fn apply_device(
     run.hide.learn_lines(&plan.rollback);
 
     // 2. Drift check: the plan is only valid for the configuration it was made against.
-    let before = match cli.session().fetch_config(false).await {
-        Ok(text) => text,
+    let about_apart = apart::planned(&cli.platform, plan);
+    let found = match apart::read(app, &mut cli, about_apart).await {
+        Ok(running) => running,
         Err(err) => {
             run.step("drift check", false, err.to_string());
             run.fail(TargetState::Failed, err.to_string());
@@ -442,18 +444,35 @@ async fn apply_device(
             return run.result;
         }
     };
+    // What the change is about and has to go back to; what is kept as a
+    // version is what the device printed.
+    let before = found.whole();
+    let printed = found.printed;
     run.hide.learn(&before);
-    if sha256(&before) != plan.base_sha256 {
-        let message = format!(
-            "the configuration of `{}` changed since this was planned — plan again, look at what is different, and approve the new plan",
-            device.name
-        );
+    if sha256(&printed) != plan.base_sha256 || found.apart != plan.apart {
+        let kept_apart = cli.platform.profile.config.apart.as_ref();
+        let message = match kept_apart.filter(|_| sha256(&printed) == plan.base_sha256) {
+            // Planned before plans were made with what a device keeps apart:
+            // undoing it would take away what it does not know was there.
+            Some(spec) if plan.apart.is_none() => format!(
+                "this was planned without the {} of `{}`, which its running configuration does not show — plan again, look at what is different, and approve the new plan",
+                spec.what, device.name
+            ),
+            Some(spec) => format!(
+                "the {} of `{}` changed since this was planned — plan again, look at what is different, and approve the new plan",
+                spec.what, device.name
+            ),
+            None => format!(
+                "the configuration of `{}` changed since this was planned — plan again, look at what is different, and approve the new plan",
+                device.name
+            ),
+        };
         run.step("drift check", false, message.clone());
         // Keep what the device looks like now: that is what the operator has to look at.
         if let Ok((version, _)) = app.store().config_insert(
             device_id,
             "running",
-            &before,
+            &printed,
             "pre-change",
             "found by a drift check before a change",
         ) {
@@ -497,7 +516,7 @@ async fn apply_device(
     match app.store().config_insert(
         device_id,
         "running",
-        &before,
+        &printed,
         "pre-change",
         &format!("before change {change_id}"),
     ) {
@@ -527,7 +546,7 @@ async fn apply_device(
     // 5. Arm the dead-man switch before anything is sent. It takes the place of
     // one an earlier change left running, and what that one was left to undo
     // is this one's to undo until this change is known to be good.
-    let inherited = db::guard_left(app, device_id, &before, syntax)
+    let inherited = db::guard_left(app, device_id, &printed, syntax)
         .ok()
         .flatten()
         .filter(|left| left.needed)
@@ -568,6 +587,7 @@ async fn apply_device(
                         app,
                         plan,
                         before: &before,
+                        about_apart,
                         settings,
                         syntax,
                         armed: Some(&armed),
@@ -587,6 +607,7 @@ async fn apply_device(
         app,
         plan,
         before: &before,
+        about_apart,
         settings,
         syntax,
         armed: armed.as_ref(),
@@ -648,8 +669,9 @@ async fn apply_device(
         if settle > 0 {
             tokio::time::sleep(Duration::from_secs(settle as u64)).await;
         }
-        match cli.session().fetch_config(false).await {
-            Ok(after) => {
+        match apart::read(app, &mut cli, about_apart).await {
+            Ok(found) => {
+                let after = found.whole();
                 // What the device holds now may be somebody else's doing,
                 // and is as secret as what it held before.
                 run.hide.learn(&after);
@@ -675,7 +697,8 @@ async fn apply_device(
                 if bad.is_empty() {
                     let summary = verified(&run.result.verification);
                     run.step("verify", true, summary);
-                    run.result.after_version_id = store_after(app, device_id, &after, change_id);
+                    run.result.after_version_id =
+                        store_after(app, device_id, &found.printed, change_id);
                 } else {
                     run.step("verify", false, bad.join(" | "));
                     failure = Some(bad.join(" | "));
@@ -1039,8 +1062,10 @@ async fn disarm(run: &mut Run<'_>, cli: &mut Cli, guard: &GuardPlan) -> Result<(
 struct Undo<'a> {
     app: &'a App,
     plan: &'a Plan,
-    /// The running configuration from before the change.
+    /// The running configuration from before the change, with what the device
+    /// keeps apart from it where the change is about that (`about_apart`).
     before: &'a str,
+    about_apart: bool,
     settings: &'a Settings,
     syntax: Syntax,
     armed: Option<&'a Armed>,
@@ -1268,8 +1293,10 @@ async fn roll_back(
     from_the_plan: bool,
 ) -> Result<(), Unfinished> {
     let Undo {
+        app,
         plan,
         before,
+        about_apart,
         syntax,
         ..
     } = *undo;
@@ -1323,8 +1350,8 @@ async fn roll_back(
 
     // Did it actually come back?
     for attempt in 0..2 {
-        let now = match cli.session().fetch_config(false).await {
-            Ok(text) => text,
+        let now = match apart::read(app, cli, about_apart).await {
+            Ok(running) => running.whole(),
             Err(err) => {
                 run.step(
                     "rollback",

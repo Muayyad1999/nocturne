@@ -764,7 +764,12 @@ fn global_rules(survey: &Survey, item: &Located, hits: &mut Vec<ProtectedHit>) {
             ),
         );
     }
-    if negated && let Some(vlan) = rest(bare, "vlan ").and_then(|id| id.parse::<u16>().ok()) {
+    // One line can remove many: `no vlan 10,30-32`.
+    let removed = negated
+        .then(|| rest(bare, "vlan ").and_then(parse_vlan_ranges))
+        .flatten()
+        .unwrap_or_default();
+    for vlan in removed {
         if let Some(why) = survey.used_vlans.get(&vlan) {
             push(
                 hits,
@@ -1861,6 +1866,9 @@ line vty 0 4
                 "routing_removal",
             ),
             (vec!["no vlan 10"], "vlan_removal"),
+            // Several on one line used to pass for none.
+            (vec!["no vlan 8-12,40"], "vlan_removal"),
+            (vec!["no vlan 8-12,40"], "management_vlan"),
             (vec!["spanning-tree vlan 10 priority 4096"], "spanning_tree"),
             (vec!["hostname OTHER"], "hostname"),
         ] {
