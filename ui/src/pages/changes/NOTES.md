@@ -164,7 +164,8 @@ what they answer.
 The engine cannot plan a radio change yet. `tests/changes-radio.spec.ts` and
 `tests/changes-radio.shots.ts` therefore run on the mock transport with plans
 written by hand from the contract (`tests/support/radioChanges.ts`,
-`radioWorld.ts`): they show what this page makes of those documents, and
+`radioWorld.ts`; `radioWire.ts` puts `null` where there is nothing, as the
+engine's structs do): they show what this page makes of those documents, and
 nothing about what the engine or a radio does.
 
 ## Things the foundation (or another slice) might want
