@@ -3,24 +3,34 @@
 //! Specification: `docs/dev/features/ipam.md`. Every method here is reachable
 //! only through `App::rpc`, and every mutation is audited.
 
-use std::time::Duration;
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use nocturne_app::settings;
-use nocturne_app::{App, AppBuilder, AppError, AppResult, NoParams};
+use nocturne_app::{App, AppBuilder, AppError, AppResult, Event, NoParams};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::model::{Address, Conflict, PrefixRow, Settings, Source, VlanRow};
-use crate::net;
+use crate::addresses::{Reservation, Wanted};
+use crate::model::{Address, Conflict, Holder, PrefixRow, Settings, Source, Taken, VlanRow};
+use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry, PrefixInput, SplitRequest};
-use crate::{addresses, collected, conflicts, db, portability, sync, vlans};
+use crate::sync::SyncResult;
+use crate::taken::{self, Claims, Missing};
+use crate::{
+    addresses, alerts, collected, conflicts, db, history, holders, identity, labs, portability,
+    reread, sync, vlans,
+};
 
 pub const SETTINGS_SECTION: &str = "ipam";
 
 /// How long the watcher waits when the settings cannot be read at all.
 const FALLBACK_DEBOUNCE: Duration = Duration::from_millis(1_500);
 
-fn config(app: &App) -> AppResult<Settings> {
+/// How long a list of conflicts looks for switch ports.
+const PORTS_AT_MOST: Duration = Duration::from_millis(1_500);
+
+pub fn config(app: &App) -> AppResult<Settings> {
     settings::get::<Settings>(app, SETTINGS_SECTION)
 }
 
@@ -114,6 +124,9 @@ struct NextAddressParams {
     count: usize,
     #[serde(default)]
     skip_first: u64,
+    /// All of them side by side, or none.
+    #[serde(default)]
+    together: bool,
 }
 
 fn one() -> usize {
@@ -128,9 +141,28 @@ struct AddressKeyParams {
 }
 
 #[derive(Debug, Deserialize)]
+struct HistoryParams {
+    #[serde(alias = "ip")]
+    address: String,
+    #[serde(default)]
+    scope: String,
+    /// The moment asked about, in milliseconds.
+    at: Option<i64>,
+    #[serde(default = "history_limit")]
+    limit: usize,
+}
+
+fn history_limit() -> usize {
+    history::LIMIT
+}
+
+#[derive(Debug, Deserialize)]
 struct ReserveParams {
     prefix_id: String,
     ip: Option<String>,
+    /// How many, side by side.
+    #[serde(default = "one")]
+    count: usize,
     #[serde(default)]
     hostname: String,
     #[serde(default)]
@@ -157,6 +189,23 @@ struct SyncParams {
 #[derive(Debug, Default, Deserialize)]
 struct ReconcileParams {
     site: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ConflictsParams {
+    /// Those somebody has put aside as well.
+    #[serde(default)]
+    include_dismissed: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct DismissParams {
+    id: String,
+    /// For good when it is left out.
+    days: Option<u32>,
+    #[serde(default)]
+    note: String,
+    by: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,6 +264,11 @@ struct PrefixDetail {
     grid: bool,
     /// What the free space does and does not mean.
     note: String,
+    /// What is spoken for in here without answering, each with its reason.
+    taken: Vec<Taken>,
+    /// The devices of this block whose configuration could not be asked what
+    /// else is.
+    not_read: Vec<Missing>,
     /// The devices that could have seen anything in this block, and when they
     /// were last read.
     coverage: Vec<collected::DeviceCoverage>,
@@ -247,7 +301,13 @@ struct Summary {
     observations: u64,
     vlans: u64,
     utilisation: Vec<Utilisation>,
+    /// Those somebody has put aside are not among them.
     conflicts: usize,
+    conflicts_dismissed: usize,
+    /// When the oldest and the newest of the tables behind all this were read
+    /// from their devices.
+    oldest_table: Option<i64>,
+    newest_table: Option<i64>,
     /// Devices whose interfaces have never been collected: everything above
     /// is only as complete as this.
     devices_never_collected: u32,
@@ -295,29 +355,74 @@ fn in_subtree(entries: &[Entry], entry: &Entry, root: &str) -> bool {
     false
 }
 
-/// The rows of a search result: each the record, the sightings, and nothing
-/// merged. The evidence is fetched for the whole result in two queries.
-fn found_rows(
-    app: &App,
-    settings: &Settings,
-    entries: &[Entry],
-    keys: &[(String, String)],
-) -> AppResult<Vec<Address>> {
-    let records = db::records_of(app.store(), keys)?;
-    let observations = db::observations_of(app.store(), keys)?;
-    let now = nocturne_app::util::now_ms();
-    let mut rows = Vec::with_capacity(keys.len());
-    for key in keys {
-        let address = net::addr(&key.1)?;
-        let record = records.get(key);
-        let evidence = observations.get(key).cloned().unwrap_or_default();
-        let entry = prefixes::containing(entries, &key.0, &address);
-        let conflict = conflicts::for_evidence(settings, entries, &key.0, record, &evidence, now);
-        rows.push(addresses::compose(
-            &address, record, &evidence, entry, conflict,
-        ));
+/// Say in the audit trail that a sync wrote blocks.
+pub fn tell_sync(app: &App, result: &SyncResult) {
+    if result.prefixes_added > 0 {
+        app.audit(
+            "ipam.sync",
+            None,
+            format!(
+                "Discovered {} {} from collected interface addresses",
+                result.prefixes_added,
+                if result.prefixes_added == 1 {
+                    "prefix"
+                } else {
+                    "prefixes"
+                }
+            ),
+            json!({"prefixes_added": result.prefixes_added}),
+        );
     }
-    Ok(rows)
+    changed(app, &["addresses", "prefixes", "vlans", "conflicts"]);
+}
+
+/// Look for the switch ports of the holders in some conflicts.
+async fn find_ports(app: &App, conflicts: &mut [Conflict]) {
+    // Every look goes through the MAC tables of all switches. Ten conflicts
+    // are worth waiting for; at a hundred the list comes first.
+    let deadline = Instant::now() + PORTS_AT_MOST;
+    for conflict in conflicts {
+        for side in &mut conflict.involved {
+            if let Some(holder) = &mut side.holder {
+                let holder = std::slice::from_mut(holder);
+                identity::find_ports(app, &conflict.scope, holder, Some(deadline)).await;
+            }
+        }
+    }
+}
+
+/// The addresses a search is about: those it found, and the one that was
+/// typed, in every namespace that has a block for it.
+fn keys_of(entries: &[Entry], found: &db::Found, typed: Option<&Addr>) -> Vec<(String, String)> {
+    let mut keys: Vec<(String, String)> = Vec::new();
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let of_records = found
+        .records
+        .iter()
+        .map(|record| (record.scope.clone(), record.ip.clone()));
+    let of_sightings = found
+        .observations
+        .iter()
+        .map(|sighting| (sighting.scope.clone(), sighting.ip.clone()));
+    let of_blocks = typed.iter().flat_map(|address| {
+        entries
+            .iter()
+            .filter(|entry| entry.net.contains_addr(address))
+            .map(|entry| (entry.scope.clone(), address.text.clone()))
+    });
+    for key in of_records.chain(of_sightings).chain(of_blocks) {
+        if seen.insert(key.clone()) {
+            keys.push(key);
+        }
+    }
+    // Typed, and nothing anywhere knows it: the answer says so about the real
+    // network, and not that nothing was found.
+    if let Some(address) = typed
+        && !keys.iter().any(|(_, ip)| *ip == address.text)
+    {
+        keys.push((String::new(), address.text.clone()));
+    }
+    keys
 }
 
 fn rows_for(
@@ -333,6 +438,8 @@ fn rows_for(
 
 pub fn init(builder: &mut AppBuilder) {
     builder.state(sync::SyncState::default());
+    builder.state(identity::Ports::default());
+    builder.state(alerts::Alerts::default());
     settings::declare(builder, SETTINGS_SECTION, &Settings::default());
     // Without its tables the feature has nowhere to keep records or
     // evidence: failing here means a broken database, not a condition to
@@ -407,12 +514,10 @@ pub fn init(builder: &mut AppBuilder) {
             let settings = config(&app)?;
             let entries = prefixes::load(&app)?;
             let entry = prefixes::find(&entries, &params.id)?;
-            // Only the conflicts of this block, which is a range query
-            // rather than a walk of the estate.
-            let conflicting = conflicts::in_block(&app, &settings, &entry.scope, &entry.net)?;
-            let has = |_scope: &str, ip: &str| conflicting.contains(ip);
+            let claims = Claims::in_block(app.store(), &entry.scope, &entry.net)?
+                .planned(prefixes::inside(&entries, entry));
             let rows = if params.addresses {
-                addresses::in_prefix(&app, &settings, entry, &entries, &has)?
+                addresses::in_prefix(&app, &settings, entry, &entries, &claims)?
             } else {
                 Vec::new()
             };
@@ -421,11 +526,12 @@ pub fn init(builder: &mut AppBuilder) {
             } else {
                 addresses::occupied_values(&app, &settings, &entry.scope, &entry.net)?
             };
+            let runs = taken::inside(&claims.joined(entry.net.family), &entry.net);
             let grid = entry.net.total() <= u64::from(settings.grid_max_addresses);
             // The devices that could have seen anything in this block: one
             // range query, not one per device in the inventory.
             let inside = db::interfaces_in(app.store(), &entry.scope, &entry.net, 500)?;
-            let seen_by: std::collections::BTreeSet<&str> = inside
+            let seen_by: BTreeSet<&str> = inside
                 .iter()
                 .map(|observation| observation.device_id.as_str())
                 .chain(rows.iter().flat_map(|address| {
@@ -443,14 +549,21 @@ pub fn init(builder: &mut AppBuilder) {
             Ok(PrefixDetail {
                 prefix: prefixes::row(&app, &settings, entry, &entries)?,
                 addresses: rows,
-                free_ranges: prefixes::free_ranges(&entry.net, &occupied, prefixes::FREE_RANGES),
+                free_ranges: prefixes::free_ranges(
+                    &entry.net,
+                    &occupied,
+                    &runs,
+                    prefixes::FREE_RANGES,
+                ),
                 free_child_prefixes: prefixes::free_child_space(entry, &entries)?,
                 grid,
                 note: if grid {
-                    "every address of the block is listed; `free` means nothing documented it and nothing has answered on it".to_string()
+                    "every address of the block is listed; `free` means nothing documented it, nothing has answered on it and no stored configuration speaks for it".to_string()
                 } else {
-                    "the block is too large to list address by address: only addresses with a record or a sighting are here".to_string()
+                    "the block is too large to list address by address: only addresses with a record, a sighting or a reason to be taken are here".to_string()
                 },
+                taken: claims.list(),
+                not_read: taken::missing(app.store(), &addresses::devices_in(&app, entry)?)?,
                 coverage,
             })
         },
@@ -460,7 +573,9 @@ pub fn init(builder: &mut AppBuilder) {
         "ipam.prefix.save",
         |app: App, params: PrefixInput| async move {
             let settings = config(&app)?;
-            let saved = prefixes::save(&app, params, &settings)?;
+            // Whether the block exists already is a look before a write, and a
+            // sync that discovers it in between would make it twice.
+            let saved = sync::alone(&app, || prefixes::save(&app, params, &settings))?;
             app.audit(
                 "ipam.prefix.save",
                 None,
@@ -483,7 +598,7 @@ pub fn init(builder: &mut AppBuilder) {
     router.add(
         "ipam.prefix.delete",
         |app: App, params: IdParams| async move {
-            let deleted = prefixes::delete(&app, &params.id)?;
+            let deleted = sync::alone(&app, || prefixes::delete(&app, &params.id))?;
             if deleted.deleted {
                 app.audit(
                     "ipam.prefix.delete",
@@ -524,7 +639,7 @@ pub fn init(builder: &mut AppBuilder) {
                         site: entry.prefix.site.clone(),
                         ..PrefixInput::default()
                     };
-                    match prefixes::save(&app, input, &settings) {
+                    match sync::alone(&app, || prefixes::save(&app, input, &settings)) {
                         Ok(saved) => {
                             child.id = Some(saved.prefix.prefix.id);
                             created += 1;
@@ -578,7 +693,17 @@ pub fn init(builder: &mut AppBuilder) {
             let settings = config(&app)?;
             let entries = prefixes::load(&app)?;
             let entry = prefixes::find(&entries, &params.prefix_id)?;
-            addresses::next_free(&app, &settings, entry, params.count, params.skip_first)
+            addresses::next_free(
+                &app,
+                &settings,
+                &entries,
+                entry,
+                Wanted {
+                    count: params.count,
+                    skip_first: params.skip_first,
+                    together: params.together,
+                },
+            )
         },
     );
 
@@ -626,24 +751,31 @@ pub fn init(builder: &mut AppBuilder) {
             let saved = addresses::reserve(
                 &app,
                 &settings,
-                &params.prefix_id,
-                params.ip.as_deref(),
-                &params.hostname,
-                &params.description,
+                &Reservation {
+                    prefix_id: params.prefix_id.clone(),
+                    ip: params.ip,
+                    count: params.count,
+                    hostname: params.hostname.clone(),
+                    description: params.description,
+                },
             )?;
+            let ips: Vec<&str> = saved.addresses.iter().map(|row| row.ip.as_str()).collect();
             app.audit(
                 "ipam.address.reserve",
                 None,
                 format!(
                     "Reserved {}{}",
-                    saved.address.ip,
+                    match ips.as_slice() {
+                        [first, .., last] => format!("{} addresses, {first} to {last}", ips.len()),
+                        _ => saved.address.ip.clone(),
+                    },
                     if params.hostname.is_empty() {
                         String::new()
                     } else {
                         format!(" for {}", params.hostname)
                     }
                 ),
-                json!({"ip": saved.address.ip, "prefix": params.prefix_id}),
+                json!({"ip": saved.address.ip, "addresses": ips, "prefix": params.prefix_id}),
             );
             changed(&app, &["addresses"]);
             Ok(saved)
@@ -657,23 +789,60 @@ pub fn init(builder: &mut AppBuilder) {
             let address = net::addr(&params.ip)?;
             let entries = prefixes::load(&app)?;
             let entry = prefixes::containing(&entries, &params.scope, &address);
-            let record = db::record(app.store(), &params.scope, &address.text)?;
-            let observations = db::observations_of_ip(app.store(), &params.scope, &address.text)?;
-            if record.is_none() && observations.is_empty() && entry.is_none() {
-                return Err(AppError::not_found(format!(
-                    "nothing is known about {}",
-                    address.text
-                )));
+            let row = addresses::row_of(&app, &settings, &entries, &params.scope, &address)?;
+            if !row.documented && !row.observed && row.taken.is_empty() && entry.is_none() {
+                return Err(AppError::new(
+                    "not_found",
+                    format!(
+                        "Nothing is known about {}: no block contains it, nobody has documented it and nothing has answered on it",
+                        address.text
+                    ),
+                ));
             }
-            let conflict =
-                conflicts::for_ip(&app, &settings, &entries, &params.scope, &address.text)?;
-            let composed =
-                addresses::compose(&address, record.as_ref(), &observations, entry, conflict);
             let prefix = match entry {
                 Some(entry) => Some(prefixes::row(&app, &settings, entry, &entries)?),
                 None => None,
             };
-            Ok(json!({"address": composed, "prefix": prefix}))
+            let record = db::record(app.store(), &params.scope, &address.text)?;
+            let mut about = conflicts::about(
+                &app,
+                &settings,
+                &entries,
+                &params.scope,
+                &address,
+                record.as_ref(),
+            )?;
+            find_ports(&app, &mut about).await;
+            Ok(json!({"address": row, "prefix": prefix, "conflicts": about}))
+        },
+    );
+
+    router.add(
+        "ipam.address.history",
+        |app: App, params: HistoryParams| async move {
+            let settings = config(&app)?;
+            let address = net::addr(&params.address)?;
+            let entries = prefixes::load(&app)?;
+            let mut history = history::of(
+                &app,
+                &settings,
+                &entries,
+                &params.scope,
+                &address,
+                params.at,
+                params.limit,
+            )?;
+            // Where somebody is now is worth knowing of those who have it and
+            // of those who are asked about. A port for every phone that ever
+            // had the address would read all tables of all switches for each.
+            for holder in history.holders.iter_mut().filter(|holder| holder.current) {
+                let holder = std::slice::from_mut(holder);
+                identity::find_ports(&app, &params.scope, holder, None).await;
+            }
+            if let Some(at) = &mut history.at {
+                identity::find_ports(&app, &params.scope, &mut at.holders, None).await;
+            }
+            Ok(history)
         },
     );
 
@@ -698,33 +867,10 @@ pub fn init(builder: &mut AppBuilder) {
                 chosen.push(index);
             }
         }
-        // One row per address found, whichever half of it matched.
-        let mut keys: Vec<(String, String)> = Vec::new();
-        let mut seen: std::collections::BTreeSet<(String, String)> = Default::default();
-        for (scope, ip) in found
-            .records
-            .iter()
-            .map(|record| (record.scope.clone(), record.ip.clone()))
-            .chain(
-                found
-                    .observations
-                    .iter()
-                    .map(|observation| (observation.scope.clone(), observation.ip.clone())),
-            )
-            .chain(
-                typed
-                    .iter()
-                    .map(|address| (String::new(), address.text.clone())),
-            )
-        {
-            if seen.insert((scope.clone(), ip.clone())) {
-                keys.push((scope, ip));
-            }
-        }
-        let rows = found_rows(&app, &settings, &entries, &keys)?;
+        let keys = keys_of(&entries, &found, typed.as_ref());
         Ok(SearchResult {
             prefixes: rows_for(&app, &settings, &entries, &chosen)?,
-            addresses: rows,
+            addresses: addresses::rows_of(&app, &settings, &entries, &keys)?,
             vlans: vlans::rows(&app, None, Some(&query))?,
         })
     });
@@ -732,19 +878,14 @@ pub fn init(builder: &mut AppBuilder) {
     router.add("ipam.sync", |app: App, params: SyncParams| async move {
         let settings = config(&app)?;
         let result = sync::sync(&app, &settings, &params.device_ids)?;
-        if result.prefixes_added > 0 {
-            app.audit(
-                "ipam.sync",
-                None,
-                format!(
-                    "Discovered {} prefixes from collected interface addresses",
-                    result.prefixes_added
-                ),
-                json!({"prefixes_added": result.prefixes_added}),
-            );
-        }
-        changed(&app, &["addresses", "prefixes", "vlans", "conflicts"]);
+        tell_sync(&app, &result);
+        alerts::settle(&app, &settings).await?;
         Ok(result)
+    });
+
+    router.add("ipam.reread", |app: App, params: SyncParams| async move {
+        let settings = config(&app)?;
+        reread::start(&app, settings, &params.device_ids).await
     });
 
     router.add(
@@ -783,11 +924,85 @@ pub fn init(builder: &mut AppBuilder) {
         Ok(plan)
     });
 
-    router.add("ipam.conflicts", |app: App, _: NoParams| async move {
-        let settings = config(&app)?;
-        let entries = prefixes::load(&app)?;
-        Ok::<Vec<Conflict>, AppError>(conflicts::detect(&app, &settings, &entries)?.conflicts)
-    });
+    router.add(
+        "ipam.conflicts",
+        |app: App, params: ConflictsParams| async move {
+            let settings = config(&app)?;
+            let entries = prefixes::load(&app)?;
+            let report = conflicts::detect(&app, &settings, &entries)?;
+            let mut found = if params.include_dismissed {
+                report.conflicts
+            } else {
+                report.open()
+            };
+            find_ports(&app, &mut found).await;
+            Ok::<Vec<Conflict>, AppError>(found)
+        },
+    );
+
+    router.add(
+        "ipam.conflict.dismiss",
+        |app: App, params: DismissParams| async move {
+            let settings = config(&app)?;
+            let entries = prefixes::load(&app)?;
+            let conflict = conflicts::dismiss(
+                &app,
+                &settings,
+                &entries,
+                &params.id,
+                params.days,
+                &params.note,
+                params.by.as_deref(),
+            )?;
+            let mut found = [conflict];
+            find_ports(&app, &mut found).await;
+            let [conflict] = found;
+            app.audit(
+                "ipam.conflict.dismiss",
+                None,
+                format!(
+                    "Put the conflict about {} aside {}{}",
+                    conflict.subject,
+                    match params.days {
+                        Some(1) => "for a day".to_string(),
+                        Some(days) => format!("for {days} days"),
+                        None => "for good".to_string(),
+                    },
+                    match conflict
+                        .dismissed
+                        .as_ref()
+                        .and_then(|aside| aside.by.as_ref())
+                    {
+                        Some(by) => format!(" ({by})"),
+                        None => String::new(),
+                    }
+                ),
+                json!({"conflict": conflict.id, "days": params.days, "note": params.note}),
+            );
+            changed(&app, &["conflicts"]);
+            alerts::settle(&app, &settings).await?;
+            Ok(conflict)
+        },
+    );
+
+    router.add(
+        "ipam.conflict.reopen",
+        |app: App, params: IdParams| async move {
+            let settings = config(&app)?;
+            let reopened = conflicts::reopen(&app, &params.id)?;
+            if reopened {
+                app.audit(
+                    "ipam.conflict.reopen",
+                    None,
+                    "Took a conflict up again that was put aside",
+                    json!({"conflict": params.id}),
+                );
+                changed(&app, &["conflicts"]);
+                alerts::settle(&app, &settings).await?;
+            }
+            Ok(json!({"reopened": reopened}))
+        },
+    );
 
     router.add("ipam.vlans", |app: App, params: VlansParams| async move {
         vlans::rows(&app, params.site.as_deref(), params.query.as_deref())
@@ -833,8 +1048,9 @@ pub fn init(builder: &mut AppBuilder) {
             )));
         }
         let settings = config(&app)?;
-        let result =
-            portability::import(&app, &params.kind, &params.text, params.dry_run, &settings)?;
+        let result = sync::alone(&app, || {
+            portability::import(&app, &params.kind, &params.text, params.dry_run, &settings)
+        })?;
         if !params.dry_run && (result.created > 0 || result.updated > 0) {
             app.audit(
                 "ipam.import",
@@ -888,6 +1104,14 @@ pub fn init(builder: &mut AppBuilder) {
         });
         utilisation.truncate(10);
         let coverage = collected::harvest(&app, &[])?.coverage;
+        let tables = || {
+            coverage
+                .iter()
+                .flat_map(|row| [row.interfaces_at, row.arp_at])
+                .flatten()
+        };
+        let report = conflicts::detect(&app, &settings, &entries)?;
+        let open = report.open().len();
         Ok(Summary {
             prefixes: u64::try_from(entries.len()).unwrap_or(u64::MAX),
             prefixes_discovered: u64::try_from(
@@ -901,9 +1125,10 @@ pub fn init(builder: &mut AppBuilder) {
             observations: db::count_observations(app.store())?,
             vlans: app.store().count(db::VLANS)?,
             utilisation,
-            conflicts: conflicts::detect(&app, &settings, &entries)?
-                .conflicts
-                .len(),
+            conflicts: open,
+            conflicts_dismissed: report.conflicts.len() - open,
+            oldest_table: tables().min(),
+            newest_table: tables().max(),
             devices_never_collected: u32::try_from(
                 coverage
                     .iter()
@@ -921,47 +1146,176 @@ pub fn init(builder: &mut AppBuilder) {
     });
 }
 
-/// Re-read collected data once the collections have stopped arriving, and
-/// forget a deleted device's sightings.
-async fn watcher(app: App, mut events: tokio::sync::broadcast::Receiver<nocturne_app::Event>) {
+/// What has happened since the watcher last worked, and what it asks for.
+#[derive(Debug, Default)]
+struct Pending {
+    /// Tables were collected.
+    sync: bool,
+    /// Devices whose stored configuration is another one.
+    configurations: BTreeSet<String>,
+    /// Devices that left the inventory.
+    gone: BTreeSet<String>,
+    /// Labs that were deleted.
+    labs_gone: BTreeSet<String>,
+    /// A lab is new or has another name.
+    labs: bool,
+    /// Events were missed: whatever they said has to be found out.
+    everything: bool,
+}
+
+impl Pending {
+    /// Take one event in. `false` when it has nothing to do with addresses.
+    fn note(&mut self, event: &Event) -> bool {
+        let text = |field: &str| event.payload[field].as_str().map(str::to_string);
+        match event.topic.as_str() {
+            "collect.updated" => self.sync = true,
+            "config.first_backup" | "config.changed" => {
+                self.configurations.extend(text("device_id"));
+            }
+            "devices.changed" if event.payload["change"] == "deleted" => {
+                self.gone.extend(
+                    event.payload["ids"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|id| id.as_str().map(str::to_string)),
+                );
+            }
+            "labs.changed" if event.payload["reason"] == "deleted" => {
+                self.labs_gone.extend(text("lab_id"));
+            }
+            "labs.changed" => self.labs = true,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Do what it asks for. Answers with what has changed on the screen.
+    async fn work(self, app: &App) -> Vec<&'static str> {
+        let mut kinds: Vec<&'static str> = Vec::new();
+        let store = app.store();
+        for id in &self.gone {
+            let forgotten = db::forget_device(store, id).and_then(|removed| {
+                // Who had an address on it stays known; nobody reads it on.
+                holders::nobody_looks(store, id)?;
+                taken::forget(store, id)?;
+                Ok(removed)
+            });
+            match forgotten {
+                Ok(removed) if removed > 0 => kinds.extend(["addresses", "conflicts"]),
+                Ok(_) => {}
+                Err(err) => tracing::debug!(%err, "ipam: a deleted device's sightings stayed"),
+            }
+        }
+        if self.everything {
+            kinds.extend(sweep(app).await);
+        } else if self.labs && labs::look(app).await.is_some_and(|there| there.renamed) {
+            kinds.extend(["prefixes", "vlans"]);
+        }
+        for lab_id in &self.labs_gone {
+            match labs::forget(app, lab_id) {
+                Ok((lab, cleared)) => {
+                    tell_lab(app, &lab, &cleared);
+                    kinds.extend(["prefixes", "addresses", "vlans", "conflicts"]);
+                }
+                Err(err) => tracing::warn!(%err, "ipam: a deleted lab's blocks stayed"),
+            }
+        }
+        let settings = match config(app) {
+            Ok(settings) => settings,
+            Err(err) => {
+                tracing::debug!(%err, "ipam: its settings could not be read");
+                return kinds;
+            }
+        };
+        if (self.sync || self.everything) && settings.sync_on_collect {
+            match sync::sync(app, &settings, &[]) {
+                Ok(result) => {
+                    if result.tables_new > 0 || result.addresses_aged_out > 0 {
+                        kinds.extend(["addresses", "conflicts", "prefixes"]);
+                    }
+                    if result.prefixes_added > 0 {
+                        kinds.push("prefixes");
+                    }
+                }
+                Err(err) => tracing::debug!(%err, "ipam: collected data could not be read"),
+            }
+        } else if self.everything || !self.configurations.is_empty() {
+            // A sync reads the configurations as well; without one they are
+            // read for their own sake.
+            let ids: Vec<String> = if self.everything {
+                Vec::new()
+            } else {
+                self.configurations.into_iter().collect()
+            };
+            match taken::refresh(app, &ids) {
+                Ok(true) => kinds.extend(["addresses", "prefixes", "conflicts"]),
+                Ok(false) => {}
+                Err(err) => tracing::debug!(%err, "ipam: stored configurations could not be read"),
+            }
+        }
+        if let Err(err) = alerts::settle(app, &settings).await {
+            tracing::debug!(%err, "ipam: conflicts could not be told");
+        }
+        kinds
+    }
+}
+
+/// Take away what labs left behind that went while nobody was listening.
+async fn sweep(app: &App) -> Vec<&'static str> {
+    match labs::sweep(app).await {
+        Ok(gone) if gone.is_empty() => Vec::new(),
+        Ok(gone) => {
+            for (lab, cleared) in &gone {
+                tell_lab(app, lab, cleared);
+            }
+            vec!["prefixes", "addresses", "vlans", "conflicts"]
+        }
+        Err(err) => {
+            tracing::debug!(%err, "ipam: what deleted labs left behind could not be looked for");
+            Vec::new()
+        }
+    }
+}
+
+fn tell_lab(app: &App, lab: &crate::model::LabName, cleared: &labs::Cleared) {
+    if !cleared.is_nothing() {
+        app.audit(
+            "ipam.lab.gone",
+            None,
+            labs::told(lab, cleared),
+            json!({"lab": lab.id, "cleared": cleared}),
+        );
+    }
+}
+
+/// Follow what is collected, backed up, built and deleted, once it has
+/// stopped arriving.
+async fn watcher(app: App, mut events: tokio::sync::broadcast::Receiver<Event>) {
     use tokio::sync::broadcast::error::RecvError;
 
-    /// What a topic asks the feature to do.
-    enum Wake {
-        Sync,
-        Forget(Vec<String>),
-    }
-
-    fn wake_of(event: &nocturne_app::Event) -> Option<Wake> {
-        match event.topic.as_str() {
-            "collect.updated" => Some(Wake::Sync),
-            "devices.changed" if event.payload["change"] == "deleted" => {
-                let ids = event.payload["ids"]
-                    .as_array()
-                    .map(|ids| {
-                        ids.iter()
-                            .filter_map(|id| id.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                Some(Wake::Forget(ids))
-            }
-            _ => None,
-        }
-    }
-
+    // What was missed while the application was closed: a lab deleted by a
+    // version that did not listen, a configuration stored before addresses
+    // were read out of it, a conflict that ended.
+    let mut pending = Pending {
+        everything: true,
+        ..Pending::default()
+    };
     loop {
-        let mut pending_sync = false;
-        let mut forget: Vec<String> = Vec::new();
-        match events.recv().await {
-            Ok(event) => match wake_of(&event) {
-                Some(Wake::Sync) => pending_sync = true,
-                Some(Wake::Forget(ids)) => forget.extend(ids),
-                None => continue,
-            },
-            Err(RecvError::Lagged(_)) => pending_sync = true,
-            Err(RecvError::Closed) => return,
+        let mut kinds = std::mem::take(&mut pending).work(&app).await;
+        if !kinds.is_empty() {
+            kinds.sort_unstable();
+            kinds.dedup();
+            changed(&app, &kinds);
         }
+        while !match events.recv().await {
+            Ok(event) => pending.note(&event),
+            Err(RecvError::Lagged(_)) => {
+                pending.everything = true;
+                true
+            }
+            Err(RecvError::Closed) => return,
+        } {}
         // Everything that arrives while the dust settles is the same change.
         let settle = tokio::time::sleep(
             config(&app)
@@ -974,57 +1328,12 @@ async fn watcher(app: App, mut events: tokio::sync::broadcast::Receiver<nocturne
                 () = &mut settle => break,
                 received = events.recv() => match received {
                     Ok(event) => {
-                        match wake_of(&event) {
-                            Some(Wake::Sync) => pending_sync = true,
-                            Some(Wake::Forget(ids)) => forget.extend(ids),
-                            None => {}
-                        }
-                        continue;
+                        pending.note(&event);
                     }
-                    Err(RecvError::Lagged(_)) => {
-                        pending_sync = true;
-                        continue;
-                    }
+                    Err(RecvError::Lagged(_)) => pending.everything = true,
                     Err(RecvError::Closed) => return,
                 },
             }
-        }
-        let mut kinds: Vec<&str> = Vec::new();
-        for id in &forget {
-            match db::forget_device(app.store(), id) {
-                Ok(removed) if removed > 0 => kinds.push("addresses"),
-                Ok(_) => {}
-                Err(err) => tracing::debug!(%err, "ipam: a deleted device's sightings stayed"),
-            }
-        }
-        if pending_sync {
-            let settings = match config(&app) {
-                Ok(settings) => settings,
-                Err(err) => {
-                    tracing::debug!(%err, "ipam: its settings could not be read");
-                    continue;
-                }
-            };
-            if !settings.sync_on_collect {
-                continue;
-            }
-            match sync::sync(&app, &settings, &[]) {
-                Ok(result) => {
-                    kinds.push("addresses");
-                    if result.prefixes_added > 0 || result.prefixes_refreshed > 0 {
-                        kinds.push("prefixes");
-                    }
-                    if !result.conflicts.is_empty() {
-                        kinds.push("conflicts");
-                    }
-                }
-                Err(err) => tracing::debug!(%err, "ipam: collected data could not be read"),
-            }
-        }
-        if !kinds.is_empty() {
-            kinds.sort_unstable();
-            kinds.dedup();
-            changed(&app, &kinds);
         }
     }
 }

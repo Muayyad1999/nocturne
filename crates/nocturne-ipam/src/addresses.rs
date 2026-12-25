@@ -325,6 +325,10 @@ pub fn in_prefix(
     let inside: Vec<&Entry> = prefixes::inside(entries, entry)
         .filter(|candidate| candidate.prefix.id != entry.prefix.id)
         .collect();
+    let by_id: std::collections::HashMap<&str, &Entry> = entries
+        .iter()
+        .map(|entry| (entry.prefix.id.as_str(), entry))
+        .collect();
     let most_specific = |address: &Addr| -> Option<&Entry> {
         inside
             .iter()
@@ -376,9 +380,11 @@ pub fn in_prefix(
                 Some(dispute) => conflicts::holders_of(store, dispute)?,
                 None => Vec::new(),
             },
+            // One that names no block is in this one, which is as it should be.
             misfiled: record
                 .as_ref()
-                .is_some_and(|record| conflicts::is_misfiled(entries, record)),
+                .and_then(|record| by_id.get(record.prefix_id.as_deref()?))
+                .is_some_and(|claimed| !claimed.net.contains_addr(&address)),
             taken: claims.of(&address),
         };
         rows.push(compose(
@@ -782,7 +788,10 @@ pub fn save(app: &App, settings: &Settings, input: AddressInput) -> AppResult<Sa
     if let Some(description) = input.description {
         record.description = description;
     }
-    if let Some(device_id) = input.device_id.filter(|id| record.device_id.as_ref() != Some(id)) {
+    if let Some(device_id) = input
+        .device_id
+        .filter(|id| record.device_id.as_ref() != Some(id))
+    {
         // A record may outlive its device; it cannot be given one there is not.
         if !device_id.is_empty() && inventory::get(app, &device_id).is_err() {
             return Err(AppError::invalid(
@@ -801,9 +810,7 @@ pub fn save(app: &App, settings: &Settings, input: AddressInput) -> AppResult<Sa
             text => Some(
                 nocturne_tools::mac::info(text)
                     .map(|info| info.colon)
-                    .map_err(|err| {
-                        net::tool_error(err).with_details(json!({"field": "mac"}))
-                    })?,
+                    .map_err(|err| net::tool_error(err).with_details(json!({"field": "mac"})))?,
             ),
         };
     }
@@ -1102,16 +1109,29 @@ mod tests {
             scope: String::new(),
             first_seen: 1_000,
             last_seen: 2_000,
+            answered_at: None,
+            fixed: false,
+            admin_up: None,
+            oper_up: None,
             collected_at: 2_000,
             collector: "cli".into(),
             current: true,
         }
     }
 
+    /// The row of an address nothing special is known about.
+    fn composed(
+        address: &Addr,
+        record: Option<&AddressRecord>,
+        observations: &[Observation],
+    ) -> Address {
+        compose(address, "", record, observations, None, Besides::default())
+    }
+
     #[test]
     fn an_address_nobody_has_seen_or_written_down_is_free_not_available() {
         let address = net::addr("10.1.10.50").unwrap();
-        let row = compose(&address, None, &[], None, false);
+        let row = composed(&address, None, &[]);
         assert_eq!(row.status, Status::Free);
         assert!(!row.documented && !row.observed);
         assert_eq!((row.first_seen, row.last_seen), (None, None));
@@ -1130,7 +1150,7 @@ mod tests {
         };
         let seen = observation("10.1.10.5", ObservationKind::Arp, "SW1", "Vlan10");
 
-        let documented_only = compose(&address, Some(&record), &[], None, false);
+        let documented_only = composed(&address, Some(&record), &[]);
         assert!(documented_only.documented && !documented_only.observed);
         assert_eq!(documented_only.source, AddressSource::Manual);
         assert_eq!(
@@ -1139,13 +1159,13 @@ mod tests {
         );
         assert_eq!(documented_only.documented_at, Some(500));
 
-        let observed_only = compose(&address, None, std::slice::from_ref(&seen), None, false);
+        let observed_only = composed(&address, None, std::slice::from_ref(&seen));
         assert!(!observed_only.documented && observed_only.observed);
         assert_eq!(observed_only.source, AddressSource::Arp);
         assert_eq!(observed_only.last_seen, Some(2_000));
         assert_eq!(observed_only.hostname, None, "nobody named it");
 
-        let both = compose(&address, Some(&record), &[seen], None, false);
+        let both = composed(&address, Some(&record), &[seen]);
         assert!(both.documented && both.observed);
         assert_eq!(
             both.source,
@@ -1168,7 +1188,7 @@ mod tests {
         };
         let mut seen = observation("10.1.10.1", ObservationKind::Interface, "SW2", "Vlan10");
         seen.mac = Some("00:11:22:33:44:55".into());
-        let row = compose(&address, Some(&record), &[seen], None, false);
+        let row = composed(&address, Some(&record), &[seen]);
         assert_eq!(
             row.device_id.as_deref(),
             Some("id-SW1"),
@@ -1184,7 +1204,7 @@ mod tests {
 
         // The same device on another interface is an interface disagreement.
         let moved = observation("10.1.10.1", ObservationKind::Interface, "SW1", "Vlan20");
-        let row = compose(&address, Some(&record), &[moved], None, false);
+        let row = composed(&address, Some(&record), &[moved]);
         assert_eq!(row.disagreements.len(), 1);
         assert_eq!(row.disagreements[0].field, "interface");
 
@@ -1192,7 +1212,7 @@ mod tests {
         let mut same = observation("10.1.10.1", ObservationKind::Interface, "SW1", "Vlan10");
         same.mac = Some("AABB.CCDD.EEFF".into());
         assert!(
-            compose(&address, Some(&record), &[same], None, false)
+            composed(&address, Some(&record), &[same])
                 .disagreements
                 .is_empty()
         );
@@ -1203,7 +1223,7 @@ mod tests {
         let address = net::addr("10.1.10.1").unwrap();
         let arp = observation("10.1.10.1", ObservationKind::Arp, "SW2", "Vlan10");
         let configured = observation("10.1.10.1", ObservationKind::Interface, "SW1", "Vlan10");
-        let row = compose(&address, None, &[arp, configured], None, false);
+        let row = composed(&address, None, &[arp, configured]);
         assert_eq!(row.source, AddressSource::Interface);
         assert_eq!(
             row.device_id.as_deref(),
@@ -1211,5 +1231,59 @@ mod tests {
             "the device that has the address configured, not the one that saw it"
         );
         assert_eq!(row.observations.len(), 2, "both sightings are kept");
+    }
+
+    #[test]
+    fn the_two_times_are_those_of_the_holder_that_is_shown() {
+        let address = net::addr("10.1.10.7").unwrap();
+        let seen = |mac: &str, first_seen: i64, last_seen: i64, current: bool| Observation {
+            mac: Some(mac.into()),
+            first_seen,
+            last_seen,
+            current,
+            ..observation("10.1.10.7", ObservationKind::Arp, "DS1", "Vlan10")
+        };
+        // The laptop had it since March; the reader has had it since today.
+        let laptop = seen("00:11:22:33:44:55", 100, 5_000, false);
+        let reader = seen("00:aa:bb:cc:dd:ee", 6_000, 9_000, true);
+        let row = composed(&address, None, &[laptop, reader]);
+        assert_eq!(row.mac.as_deref(), Some("00:aa:bb:cc:dd:ee"));
+        assert_eq!((row.first_seen, row.last_seen), (Some(6_000), Some(9_000)));
+        assert_eq!(
+            row.observations.len(),
+            2,
+            "the former one is still evidence"
+        );
+    }
+
+    #[test]
+    fn an_address_that_only_a_shut_interface_has_is_taken_and_not_in_use() {
+        let address = net::addr("10.1.10.12").unwrap();
+        let shut = Observation {
+            admin_up: Some(false),
+            ..observation("10.1.10.12", ObservationKind::Interface, "SW1", "Vlan99")
+        };
+        assert_eq!(
+            composed(&address, None, std::slice::from_ref(&shut)).status,
+            Status::Taken
+        );
+        // Somebody else answers for it meanwhile: he is the one it shows.
+        let host = Observation {
+            mac: Some("00:11:22:33:44:55".into()),
+            ..observation("10.1.10.12", ObservationKind::Arp, "DS1", "Vlan10")
+        };
+        let row = composed(&address, None, &[shut, host]);
+        assert_eq!(row.status, Status::Active);
+        assert_eq!(row.source, AddressSource::Arp);
+        // A record is a person's word, whatever the interface says.
+        let record = AddressRecord {
+            ip: address.text.clone(),
+            status: Status::Reserved,
+            ..AddressRecord::default()
+        };
+        assert_eq!(
+            composed(&address, Some(&record), &[]).status,
+            Status::Reserved
+        );
     }
 }

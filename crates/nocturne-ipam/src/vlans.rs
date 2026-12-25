@@ -10,15 +10,18 @@ use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppError, AppResult};
 use serde::Deserialize;
 
-use crate::db;
+use crate::labs::{self, Labs};
 use crate::model::{Source, VlanDevice, VlanPrefix, VlanRecord, VlanRow};
 use crate::prefixes::{self, Entry};
+use crate::{collected, db};
 
 /// Every VLAN: documented, seen, or both.
 pub fn rows(app: &App, site: Option<&str>, query: Option<&str>) -> AppResult<Vec<VlanRow>> {
     let records: Vec<VlanRecord> = app.store().list(db::VLANS)?;
-    let sightings = crate::collected::vlan_sightings(app)?;
+    let sightings = collected::vlan_sightings(app)?;
     let entries = prefixes::load(app)?;
+    let labs = Labs::load(app)?;
+    let lab_of = |site: &Option<String>| site.as_deref().and_then(|site| labs.of(site));
 
     let mut rows: Vec<VlanRow> = Vec::new();
     for record in &records {
@@ -28,6 +31,7 @@ pub fn rows(app: &App, site: Option<&str>, query: Option<&str>) -> AppResult<Vec
             observed: !devices.is_empty(),
             documented: true,
             devices,
+            lab: lab_of(&record.site),
             vlan: record.clone(),
         });
     }
@@ -54,6 +58,7 @@ pub fn rows(app: &App, site: Option<&str>, query: Option<&str>) -> AppResult<Vec
             .find(|name| !name.is_empty())
             .unwrap_or_default();
         rows.push(VlanRow {
+            lab: lab_of(&site_of),
             vlan: VlanRecord {
                 id: String::new(),
                 vid: sighting.vid,
@@ -81,6 +86,7 @@ pub fn rows(app: &App, site: Option<&str>, query: Option<&str>) -> AppResult<Vec
             continue;
         }
         rows.push(VlanRow {
+            lab: lab_of(&entry.prefix.site),
             vlan: VlanRecord {
                 id: String::new(),
                 vid,
@@ -128,7 +134,7 @@ pub fn rows(app: &App, site: Option<&str>, query: Option<&str>) -> AppResult<Vec
     Ok(rows)
 }
 
-fn sighting_site(sighting: &crate::collected::VlanSighting) -> Option<String> {
+fn sighting_site(sighting: &collected::VlanSighting) -> Option<String> {
     if sighting.device.scope.is_empty() {
         Some(sighting.device.site.clone()).filter(|site| !site.is_empty())
     } else {
@@ -137,7 +143,7 @@ fn sighting_site(sighting: &crate::collected::VlanSighting) -> Option<String> {
 }
 
 fn devices_for(
-    sightings: &[crate::collected::VlanSighting],
+    sightings: &[collected::VlanSighting],
     vid: u16,
     site: Option<&str>,
 ) -> Vec<VlanDevice> {
@@ -225,14 +231,13 @@ pub fn save(app: &App, input: VlanInput) -> AppResult<VlanRow> {
     // Two records for one VLAN in one site would make "the" VLAN ambiguous.
     for other in app.store().list::<VlanRecord>(db::VLANS)? {
         if other.id != record.id && other.vid == record.vid && other.site == record.site {
+            let place = match &record.site {
+                Some(site) => format!(" in {}", labs::site_called(app, site)?),
+                None => String::new(),
+            };
             return Err(AppError::conflict(format!(
-                "VLAN {} is already recorded{}",
-                record.vid,
-                record
-                    .site
-                    .as_ref()
-                    .map(|site| format!(" in {site}"))
-                    .unwrap_or_default()
+                "VLAN {} is already recorded{place}",
+                record.vid
             )));
         }
     }
@@ -242,14 +247,16 @@ pub fn save(app: &App, input: VlanInput) -> AppResult<VlanRow> {
     record.updated_at = now_ms();
     app.store().put(db::VLANS, &record.id, &record)?;
 
-    let sightings = crate::collected::vlan_sightings(app)?;
+    let sightings = collected::vlan_sightings(app)?;
     let entries = prefixes::load(app)?;
+    let labs = Labs::load(app)?;
     let devices = devices_for(&sightings, record.vid, record.site.as_deref());
     Ok(VlanRow {
         prefixes: prefixes_for(&entries, &record),
         observed: !devices.is_empty(),
         documented: true,
         devices,
+        lab: record.site.as_deref().and_then(|site| labs.of(site)),
         vlan: record,
     })
 }

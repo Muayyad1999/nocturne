@@ -149,7 +149,9 @@ fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResul
             // Never read: what was stored before stays, because a failed read
             // is not an empty one.
             let Some(at) = read_at else { continue };
-            let fresh = rows.remove(&(&coverage.device_id, kind)).unwrap_or_default();
+            let fresh = rows
+                .remove(&(&coverage.device_id, kind))
+                .unwrap_or_default();
             work_in(app, coverage, kind, at, fresh, &mut result)?;
         }
     }
@@ -312,7 +314,11 @@ fn forget_old_holders(app: &App, settings: &Settings, now: i64) -> AppResult<()>
     holders::prune(
         store,
         days(settings.keep_holders_days),
-        if everything { 0 } else { since.min(private_floor) },
+        if everything {
+            0
+        } else {
+            since.min(private_floor)
+        },
         private_floor,
         now,
     )?;

@@ -201,7 +201,14 @@ fn indented(section: &Node, claims: &mut Vec<Claim>) {
         }
         // The address on the far side of a fixed translation is the last one
         // of the line, whichever way the line translates.
-        ["ip", "nat", "inside" | "outside", "source", "static", rest @ ..] => {
+        [
+            "ip",
+            "nat",
+            "inside" | "outside",
+            "source",
+            "static",
+            rest @ ..,
+        ] => {
             fixed_translation(rest, claims);
         }
         _ => {}
@@ -418,7 +425,15 @@ fn set_lines(lines: &[Node], claims: &mut Vec<Claim>) {
             }
             continue;
         }
-        if let ["set", "high-availability", "vrrp", "group", group, rest @ ..] = words.as_slice() {
+        if let [
+            "set",
+            "high-availability",
+            "vrrp",
+            "group",
+            group,
+            rest @ ..,
+        ] = words.as_slice()
+        {
             if let Some(shared) = after(rest, "virtual-address")
                 .or_else(|| after(rest, "address"))
                 .and_then(quoted_address)
@@ -468,12 +483,7 @@ fn set_interface<'a, 'b>(words: &'b [&'a str]) -> Option<(String, &'b [&'a str])
         return None;
     };
     const KINDS: [&str; 6] = [
-        "ethernet",
-        "bonding",
-        "bridge",
-        "loopback",
-        "dummy",
-        "tunnel",
+        "ethernet", "bonding", "bridge", "loopback", "dummy", "tunnel",
     ];
     let (name, rest) = match rest {
         [second, rest @ ..] if KINDS.contains(name) => (*second, rest),
@@ -671,8 +681,7 @@ fn routeros_nat<'a>(value: &dyn Fn(&str) -> Option<&'a str>, claims: &mut Vec<Cl
             {
                 claims.push(Claim {
                     last,
-                    ..Claim::one(TakenBy::NatPool, first)
-                        .pool(value("comment").unwrap_or_default())
+                    ..Claim::one(TakenBy::NatPool, first).pool(value("comment").unwrap_or_default())
                 });
             }
         }
@@ -1341,10 +1350,7 @@ mod tests {
     fn a_grammar_nobody_taught_it_is_not_read_as_a_configuration_without_claims() {
         assert!(read(&ConfigTree::parse("auto eth0", Syntax::Flat), Syntax::Flat).is_none());
         assert_eq!(
-            read(
-                &ConfigTree::parse("hostname SW1", Syntax::Ios),
-                Syntax::Ios
-            ),
+            read(&ConfigTree::parse("hostname SW1", Syntax::Ios), Syntax::Ios),
             Some(Vec::new())
         );
     }

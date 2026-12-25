@@ -10,11 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_app::store::Store;
 use nocturne_app::util::now_ms;
-use nocturne_app::{App, AppResult};
+use nocturne_app::{App, AppError, AppResult};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::holders::{self, DAY_MS, MINUTE_MS, Owner, REMEMBERED_MS, Span, Stay};
+use crate::labs::Labs;
 use crate::model::{
-    AddressRecord, Conflict, ConflictKind, Holder, Involved, Observation, ObservationKind, Settings,
+    AddressRecord, Conflict, ConflictKind, Dismissed, Holder, Involved, Observation,
+    ObservationKind, Settings,
 };
 use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry};
@@ -234,7 +238,10 @@ pub fn judge(settings: &Settings, case: &Case<'_>) -> Option<Dispute> {
         return Some(dispute(
             case,
             Why::ChangedHands,
-            [latest(&one), latest(&other)].into_iter().flatten().collect(),
+            [latest(&one), latest(&other)]
+                .into_iter()
+                .flatten()
+                .collect(),
             u32::try_from(changes.count()).unwrap_or(u32::MAX),
             Some(last_change_at),
         ));
@@ -578,8 +585,8 @@ fn minutes(count: u32) -> String {
 /// The id of the conflict about who has an address, and the key its alert is
 /// raised under. Anything else that hears of the same trouble (a router's own
 /// log line about a duplicate address) raises under this key too, and one
-/// trouble stays one alert. It is part of the contract: `docs/dev/features/
-/// ipam.md`.
+/// trouble stays one alert. That makes it part of the contract, and the
+/// feature's specification names it.
 pub fn duplicate_key(scope: &str, ip: &str) -> String {
     if scope.is_empty() {
         format!("ipam:duplicate_ip:{ip}")
@@ -631,22 +638,32 @@ fn conflict_of(
 
 // ------------------------------------------------------------- every conflict
 
-/// Every conflict, plus a quick index so an address row can say it is in one.
+/// Every conflict there is, those somebody has put aside among them.
 #[derive(Debug, Default)]
 pub struct Report {
     pub conflicts: Vec<Conflict>,
-    pub disputes: Disputes,
-    conflicting: BTreeSet<(String, String)>,
+    /// The addresses in one, for a row that has to say so.
+    addresses: BTreeSet<(String, String)>,
 }
 
 impl Report {
     pub fn has(&self, scope: &str, ip: &str) -> bool {
-        self.conflicting
+        self.addresses
             .contains(&(scope.to_string(), ip.to_string()))
     }
 
-    fn add_address(&mut self, scope: &str, ip: &str, conflict: Conflict) {
-        self.conflicting.insert((scope.to_string(), ip.to_string()));
+    /// Those that still want somebody's attention.
+    pub fn open(&self) -> Vec<Conflict> {
+        self.conflicts
+            .iter()
+            .filter(|conflict| conflict.dismissed.is_none())
+            .cloned()
+            .collect()
+    }
+
+    fn add_address(&mut self, conflict: Conflict) {
+        self.addresses
+            .insert((conflict.scope.clone(), conflict.subject.clone()));
         self.conflicts.push(conflict);
     }
 }
@@ -671,20 +688,10 @@ fn between_records(id: String, kind: ConflictKind, scope: &str, subject: &str) -
 /// Look for every kind of conflict across the whole estate.
 pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Report> {
     let store = app.store();
-    let mut report = Report {
-        disputes: disputes(store, settings, Span::Everywhere)?,
-        ..Report::default()
-    };
+    let mut report = Report::default();
 
-    // ------------------------------------------------ one address, two holders
-    let found: Vec<Conflict> = report
-        .disputes
-        .iter()
-        .map(|dispute| conflict_of(store, settings, entries, dispute))
-        .collect::<AppResult<_>>()?;
-    for conflict in found {
-        let (scope, ip) = (conflict.scope.clone(), conflict.subject.clone());
-        report.add_address(&scope, &ip, conflict);
+    for conflict in duplicates(app, settings, entries)? {
+        report.add_address(conflict);
     }
 
     // ------------------------------------------------------ overlapping blocks
@@ -732,58 +739,17 @@ pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Re
 
     // ------------------------------------- a record outside the prefix it claims
     for entry in entries {
-        for record in db::records_outside(app.store(), &entry.prefix.id, &entry.net)? {
-            let Ok(address) = net::addr(&record.ip) else {
-                continue;
-            };
-            report.add_address(
-                &record.scope,
-                &record.ip,
-                Conflict {
-                    prefix_id: Some(entry.prefix.id.clone()),
-                    detail: format!(
-                        "{} is recorded in {} but is not inside it{}",
-                        record.ip,
-                        entry.prefix.cidr,
-                        match prefixes::containing(entries, &record.scope, &address) {
-                            Some(real) => format!(" (it is inside {})", real.prefix.cidr),
-                            None => String::new(),
-                        }
-                    ),
-                    involved: vec![Involved {
-                        ip: Some(record.ip.clone()),
-                        prefix_id: Some(entry.prefix.id.clone()),
-                        cidr: Some(entry.prefix.cidr.clone()),
-                        ..Involved::record()
-                    }],
-                    ..outside(&record)
-                },
-            );
+        for record in db::records_outside(store, &entry.prefix.id, &entry.net)? {
+            if let Some(conflict) = misfiled(entries, &record) {
+                report.add_address(conflict);
+            }
         }
     }
     // A record that names no prefix, and that none contains.
-    for record in db::unfiled_records(app.store(), MAX_UNFILED)? {
-        let Ok(address) = net::addr(&record.ip) else {
-            continue;
-        };
-        if prefixes::containing(entries, &record.scope, &address).is_some() {
-            continue;
+    for record in db::unfiled_records(store, MAX_UNFILED)? {
+        if let Some(conflict) = misfiled(entries, &record) {
+            report.add_address(conflict);
         }
-        report.add_address(
-            &record.scope,
-            &record.ip,
-            Conflict {
-                detail: format!(
-                    "{} is documented but no prefix on record contains it",
-                    record.ip
-                ),
-                involved: vec![Involved {
-                    ip: Some(record.ip.clone()),
-                    ..Involved::record()
-                }],
-                ..outside(&record)
-            },
-        );
     }
 
     // -------------------------------------------------- the documented gateway
@@ -843,30 +809,225 @@ pub fn detect(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Re
     report.conflicts.sort_by(|a, b| {
         (format!("{:?}", a.kind), &a.subject).cmp(&(format!("{:?}", b.kind), &b.subject))
     });
+    finish(app, &mut report.conflicts)?;
     Ok(report)
 }
 
-fn outside(record: &AddressRecord) -> Conflict {
-    between_records(
-        format!("ipam:outside:{}:{}", record.scope, record.ip),
-        ConflictKind::OutsideAnyPrefix,
-        &record.scope,
-        &record.ip,
-    )
+/// The addresses with two holders, those that were put aside among them.
+pub fn duplicates(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Vec<Conflict>> {
+    let store = app.store();
+    let mut found = disputes(store, settings, Span::Everywhere)?
+        .iter()
+        .map(|dispute| conflict_of(store, settings, entries, dispute))
+        .collect::<AppResult<Vec<_>>>()?;
+    finish(app, &mut found)?;
+    Ok(found)
+}
+
+/// The conflicts one address is in, those that were put aside among them.
+pub fn about(
+    app: &App,
+    settings: &Settings,
+    entries: &[Entry],
+    scope: &str,
+    address: &Addr,
+    record: Option<&AddressRecord>,
+) -> AppResult<Vec<Conflict>> {
+    let store = app.store();
+    let mut found = Vec::new();
+    if let Some(dispute) =
+        disputes(store, settings, Span::One(scope, address))?.get(scope, &address.text)
+    {
+        found.push(conflict_of(store, settings, entries, dispute)?);
+    }
+    found.extend(record.and_then(|record| misfiled(entries, record)));
+    finish(app, &mut found)?;
+    Ok(found)
+}
+
+/// What no conflict knows by itself: the name of its lab, and whether somebody
+/// has put it aside.
+fn finish(app: &App, conflicts: &mut [Conflict]) -> AppResult<()> {
+    if conflicts.is_empty() {
+        return Ok(());
+    }
+    let labs = Labs::load(app)?;
+    let aside = put_aside(app.store(), now_ms())?;
+    for conflict in conflicts {
+        conflict.lab = labs.of(&conflict.scope);
+        conflict.dismissed = aside
+            .get(&conflict.id)
+            .filter(|aside| parties(conflict).is_subset(&aside.parties))
+            .map(|aside| aside.dismissed.clone());
+    }
+    Ok(())
 }
 
 /// A record that claims a prefix it is not in, or that no prefix contains.
-pub fn is_misfiled(entries: &[Entry], record: &AddressRecord) -> bool {
-    let Ok(address) = net::addr(&record.ip) else {
-        return false;
+fn misfiled(entries: &[Entry], record: &AddressRecord) -> Option<Conflict> {
+    let address = net::addr(&record.ip).ok()?;
+    let real = prefixes::containing(entries, &record.scope, &address);
+    let claimed = match &record.prefix_id {
+        Some(id) => {
+            let entry = entries.iter().find(|entry| &entry.prefix.id == id)?;
+            if entry.net.contains_addr(&address) {
+                return None;
+            }
+            Some(entry)
+        }
+        None if real.is_some() => return None,
+        None => None,
     };
-    match &record.prefix_id {
-        Some(id) => entries
-            .iter()
-            .find(|entry| &entry.prefix.id == id)
-            .is_some_and(|entry| !entry.net.contains_addr(&address)),
-        None => prefixes::containing(entries, &record.scope, &address).is_none(),
+    Some(Conflict {
+        prefix_id: claimed.map(|entry| entry.prefix.id.clone()),
+        detail: match claimed {
+            Some(entry) => format!(
+                "{} is recorded in {} but is not inside it{}",
+                record.ip,
+                entry.prefix.cidr,
+                match real {
+                    Some(real) => format!(" (it is inside {})", real.prefix.cidr),
+                    None => String::new(),
+                }
+            ),
+            None => format!(
+                "{} is documented but no prefix on record contains it",
+                record.ip
+            ),
+        },
+        involved: vec![Involved {
+            ip: Some(record.ip.clone()),
+            prefix_id: claimed.map(|entry| entry.prefix.id.clone()),
+            cidr: claimed.map(|entry| entry.prefix.cidr.clone()),
+            ..Involved::record()
+        }],
+        ..between_records(
+            format!("ipam:outside:{}:{}", record.scope, record.ip),
+            ConflictKind::OutsideAnyPrefix,
+            &record.scope,
+            &record.ip,
+        )
+    })
+}
+
+/// Whether [`misfiled`] would say something about this record.
+pub fn is_misfiled(entries: &[Entry], record: &AddressRecord) -> bool {
+    misfiled(entries, record).is_some()
+}
+
+// ---------------------------------------------------------------- put aside
+
+/// What somebody has put aside, as a document a conflict.
+const DISMISSED: &str = "ipam.dismissed";
+
+/// The longest a conflict is put aside by days; for good is asked for by
+/// leaving them out.
+const MAX_DAYS: u32 = 3_650;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PutAside {
+    id: String,
+    scope: String,
+    /// Whom it was about. The same address with somebody else in it is another
+    /// conflict, and nobody has said a word about that one.
+    parties: BTreeSet<String>,
+    #[serde(flatten)]
+    dismissed: Dismissed,
+}
+
+/// Who or what a conflict is between.
+fn parties(conflict: &Conflict) -> BTreeSet<String> {
+    conflict
+        .involved
+        .iter()
+        .filter_map(|side| match (&side.holder, side.kind.as_str()) {
+            (Some(holder), _) => holder.mac.clone().or_else(|| holder.device_id.clone()),
+            // The records are what contradicts; the interfaces beside a wrong
+            // gateway are only what was found instead, and one more of them is
+            // no new conflict.
+            (None, "record") => side.ip.clone().or_else(|| side.cidr.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What is put aside at this moment, by the id of its conflict.
+fn put_aside(store: &Store, now: i64) -> AppResult<BTreeMap<String, PutAside>> {
+    Ok(store
+        .list::<PutAside>(DISMISSED)?
+        .into_iter()
+        .filter(|aside| aside.dismissed.until.is_none_or(|until| now < until))
+        .map(|aside| (aside.id.clone(), aside))
+        .collect())
+}
+
+/// Put a conflict aside: for some days, or for good. It is still there and
+/// still in the answer that asks for everything; it no longer asks for
+/// attention.
+pub fn dismiss(
+    app: &App,
+    settings: &Settings,
+    entries: &[Entry],
+    id: &str,
+    days: Option<u32>,
+    note: &str,
+    by: Option<&str>,
+) -> AppResult<Conflict> {
+    if let Some(days) = days
+        && !(1..=MAX_DAYS).contains(&days)
+    {
+        return Err(AppError::invalid(format!(
+            "a conflict is put aside for 1 to {MAX_DAYS} days, or for good when no days are given"
+        ))
+        .with_details(json!({"field": "days"})));
     }
+    let mut conflict = detect(app, settings, entries)?
+        .conflicts
+        .into_iter()
+        .find(|conflict| conflict.id == id)
+        .ok_or_else(|| {
+            AppError::new(
+                "not_found",
+                "this conflict is over: there is nothing left to put aside",
+            )
+        })?;
+    let now = now_ms();
+    let dismissed = Dismissed {
+        at: now,
+        until: days.map(|days| now + i64::from(days) * DAY_MS),
+        by: by
+            .map(str::trim)
+            .filter(|by| !by.is_empty())
+            .map(str::to_string),
+        note: note.trim().to_string(),
+    };
+    app.store().put(
+        DISMISSED,
+        id,
+        &PutAside {
+            id: id.to_string(),
+            scope: conflict.scope.clone(),
+            parties: parties(&conflict),
+            dismissed: dismissed.clone(),
+        },
+    )?;
+    conflict.dismissed = Some(dismissed);
+    Ok(conflict)
+}
+
+/// Take a conflict up again. `false` when it was not put aside.
+pub fn reopen(app: &App, id: &str) -> AppResult<bool> {
+    app.store().delete(DISMISSED, id)
+}
+
+/// What was put aside in a lab goes with it.
+pub fn forget_scope(store: &Store, scope: &str) -> AppResult<()> {
+    for aside in store.list::<PutAside>(DISMISSED)? {
+        if aside.scope == scope {
+            store.delete(DISMISSED, &aside.id)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -885,5 +1046,335 @@ mod tests {
         assert_eq!(virtual_protocol("0000.0c12.3456"), None);
         assert_eq!(virtual_protocol("aa:bb:cc:dd:ee:ff"), None);
         assert_eq!(virtual_protocol("nonsense"), None);
+    }
+
+    // ------------------------------------------------------------ the judge
+
+    const A: &str = "001122334455";
+    const B: &str = "00aabbccddee";
+    const C: &str = "d4ca6d000001";
+    /// Some day at noon; the rules know no clock, only differences.
+    const NOON: i64 = 1_766_000_000_000;
+
+    /// `minutes` after noon.
+    fn after(minutes: i64) -> i64 {
+        NOON + minutes * MINUTE_MS
+    }
+
+    fn address() -> Addr {
+        net::addr("10.10.10.102").unwrap()
+    }
+
+    /// An entry in the ARP table of `router`, there from one reading to the
+    /// other.
+    fn entry(router: &str, mac: &str, from: i64, to: i64) -> Observation {
+        Observation {
+            ip: address().text,
+            kind: ObservationKind::Arp,
+            device_id: router.into(),
+            device: router.into(),
+            interface: "Vlan10".into(),
+            prefix_len: None,
+            cidr: None,
+            mac: Some(identity::colon(mac)),
+            vendor: None,
+            scope: String::new(),
+            first_seen: after(from),
+            last_seen: after(to),
+            answered_at: Some(after(to)),
+            fixed: false,
+            admin_up: None,
+            oper_up: None,
+            collected_at: after(to),
+            collector: "cli".into(),
+            current: true,
+        }
+    }
+
+    fn configured(device: &str, mac: &str, from: i64, to: i64) -> Observation {
+        Observation {
+            kind: ObservationKind::Interface,
+            prefix_len: Some(24),
+            cidr: Some("10.10.10.102/24".into()),
+            answered_at: None,
+            admin_up: Some(true),
+            oper_up: Some(true),
+            ..entry(device, mac, from, to)
+        }
+    }
+
+    /// A stay in the table of DS1, the only router.
+    fn stay(mac: &str, from: i64, to: i64) -> Stay {
+        Side::of(&entry("DS1", mac, from, to), &address()).stay
+    }
+
+    fn judged_with(
+        sightings: &[Observation],
+        stays: &[Stay],
+        shared: bool,
+        owners: &BTreeMap<String, Owner>,
+    ) -> Option<Dispute> {
+        judge(
+            &Settings::default(),
+            &Case {
+                address: &address(),
+                sightings,
+                stays,
+                shared,
+                owners,
+            },
+        )
+    }
+
+    fn judged(sightings: &[Observation], stays: &[Stay]) -> Option<Dispute> {
+        judged_with(sightings, stays, false, &BTreeMap::new())
+    }
+
+    fn macs(dispute: &Dispute) -> Vec<&str> {
+        dispute
+            .sides
+            .iter()
+            .map(|side| side.stay.mac.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn an_address_that_is_handed_over_once_is_no_conflict() {
+        // A laptop's lease until 04:32, a card reader's from 04:40.
+        assert_eq!(judged(&[], &[stay(A, -600, -8), stay(B, 0, 60)]), None);
+        // The former holder is still in the other router's table, where it
+        // answered for the last time long before.
+        let remembered = Observation {
+            answered_at: Some(after(-8)),
+            ..entry("DS2", A, -600, 60)
+        };
+        assert_eq!(
+            judged(
+                &[entry("DS1", B, 0, 60), remembered],
+                &[stay(A, -600, -8), stay(B, 0, 60)]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn an_address_that_goes_back_and_forth_behind_one_router_has_two_holders() {
+        let stays = [
+            stay(A, -600, 0),
+            stay(B, 5, 5),
+            stay(A, 10, 10),
+            stay(B, 15, 20),
+        ];
+        let dispute = judged(&[], &stays).expect("a conflict");
+        assert_eq!(dispute.why, Why::ChangedHands);
+        assert_eq!(macs(&dispute), [B, A], "both, the newest first");
+        assert_eq!(dispute.changes, 3);
+        assert_eq!(dispute.last_change_at, Some(after(15)));
+
+        // Back within the hour is enough; after longer, the laptop was away
+        // and somebody else had its address meanwhile.
+        assert!(judged(&[], &[stay(A, -600, 0), stay(B, 10, 40), stay(A, 50, 55)]).is_some());
+        assert_eq!(
+            judged(
+                &[],
+                &[stay(A, -600, 0), stay(B, 10, 100), stay(A, 110, 115)]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_conflict_is_over_when_the_table_has_shown_one_holder_for_an_hour() {
+        let until = |last: i64| [stay(A, -600, 0), stay(B, 5, 5), stay(A, 10, last)];
+        assert!(judged(&[], &until(69)).is_some());
+        assert_eq!(judged(&[], &until(71)), None);
+    }
+
+    #[test]
+    fn a_table_that_is_read_every_two_hours_shows_it_by_going_back_and_forth_twice() {
+        let once = [stay(A, -600, 0), stay(B, 120, 120), stay(A, 240, 240)];
+        assert_eq!(judged(&[], &once), None, "it may have been a day out");
+        let twice = [
+            stay(A, -600, 0),
+            stay(B, 120, 120),
+            stay(A, 240, 240),
+            stay(B, 360, 360),
+        ];
+        let dispute = judged(&[], &twice).expect("a conflict");
+        assert_eq!(macs(&dispute), [B, A]);
+    }
+
+    #[test]
+    fn two_routers_that_heard_from_two_hosts_at_the_same_time_make_a_conflict() {
+        let sightings = [entry("DS1", A, -30, 60), entry("DS2", B, -30, 60)];
+        let dispute = judged(&sightings, &[]).expect("a conflict");
+        assert_eq!(dispute.why, Why::Answered);
+        assert_eq!(dispute.sides.len(), 2);
+
+        // Without ages nobody can say which of the two is a memory, unless
+        // both have been there for longer than an entry is kept.
+        let ageless = |sighting: &Observation, from: i64| Observation {
+            answered_at: None,
+            first_seen: after(from),
+            ..sighting.clone()
+        };
+        assert_eq!(
+            judged(
+                &[ageless(&sightings[0], -30), ageless(&sightings[1], 45)],
+                &[]
+            ),
+            None
+        );
+        assert!(
+            judged(
+                &[ageless(&sightings[0], -30), ageless(&sightings[1], -30)],
+                &[]
+            )
+            .is_some()
+        );
+        // An entry somebody typed in answers for nobody.
+        let typed_in = Observation {
+            fixed: true,
+            ..sightings[1].clone()
+        };
+        assert_eq!(judged(&[sightings[0].clone(), typed_in], &[]), None);
+    }
+
+    #[test]
+    fn an_address_configured_on_two_devices_is_a_conflict_unless_it_is_shared() {
+        let two = [configured("SW1", A, -60, 60), configured("SW2", B, -60, 55)];
+        let dispute = judged(&two, &[]).expect("a conflict");
+        assert_eq!(dispute.why, Why::Configured);
+        assert_eq!(dispute.sides.len(), 2);
+
+        // Two routers that share it say so in their configuration.
+        assert_eq!(judged_with(&two, &[], true, &BTreeMap::new()), None);
+        // One MAC on both is the same gateway in two places.
+        assert_eq!(
+            judged(
+                &[configured("SW1", A, -60, 60), configured("SW2", A, -60, 60)],
+                &[]
+            ),
+            None
+        );
+        // Every router of an anycast service has it on a loopback.
+        let loopback = |device: &str, mac: &str| Observation {
+            interface: "Loopback1".into(),
+            prefix_len: Some(32),
+            ..configured(device, mac, -60, 60)
+        };
+        assert_eq!(judged(&[loopback("R1", ""), loopback("R2", "")], &[]), None);
+        // On an interface that is shut down it is nobody's.
+        let shut = Observation {
+            admin_up: Some(false),
+            ..two[1].clone()
+        };
+        assert_eq!(judged(&[two[0].clone(), shut], &[]), None);
+    }
+
+    #[test]
+    fn an_address_that_moved_to_another_switch_is_no_conflict_until_the_old_one_is_read() {
+        // SW1 was read in the morning; since then SW2 has the address, and it
+        // is SW2's MAC that answers for it.
+        let sightings = [
+            configured("SW1", A, -600, -180),
+            configured("SW2", B, -30, 60),
+            entry("DS1", B, -20, 60),
+        ];
+        assert_eq!(judged(&sightings, &[]), None);
+        // SW1 is read again and still has it: both say so now.
+        let again = [
+            configured("SW1", A, -600, 60),
+            sightings[1].clone(),
+            sightings[2].clone(),
+        ];
+        assert_eq!(
+            judged(&again, &[]).map(|dispute| dispute.why),
+            Some(Why::Configured)
+        );
+    }
+
+    #[test]
+    fn a_router_that_answers_for_the_hosts_behind_it_is_not_a_second_host() {
+        let owner = |has_address: bool, addresses: u32| {
+            BTreeMap::from([(
+                C.to_string(),
+                Owner {
+                    device_id: "R9".into(),
+                    device: "R9".into(),
+                    interface: "ether1".into(),
+                    has_address,
+                    addresses,
+                },
+            )])
+        };
+        let sightings = [entry("DS1", A, -30, 60), entry("DS2", C, -30, 60)];
+        assert_eq!(judged_with(&sightings, &[], false, &owner(false, 12)), None);
+        // A printer of the inventory with one address of its own cannot be
+        // answering for others.
+        assert!(judged_with(&sightings, &[], false, &owner(false, 1)).is_some());
+        // Neither can one that has this very address.
+        assert!(judged_with(&sightings, &[], false, &owner(true, 12)).is_some());
+    }
+
+    #[test]
+    fn the_routers_of_one_group_share_an_address_and_a_host_that_takes_it_does_not() {
+        let virtual_mac = "00000c07ac0a";
+        let shared = [
+            entry("SW1", virtual_mac, -60, 60),
+            entry("SW2", virtual_mac, -60, 60),
+        ];
+        assert_eq!(judged_with(&shared, &[], true, &BTreeMap::new()), None);
+        // Somebody typed the gateway's address into a printer.
+        let printer = [shared[0].clone(), entry("SW2", A, -60, 60)];
+        let dispute = judged_with(&printer, &[], true, &BTreeMap::new()).expect("a conflict");
+        assert_eq!(dispute.why, Why::Answered);
+        assert_eq!(dispute.sides.len(), 2);
+    }
+
+    #[test]
+    fn a_conflict_that_was_put_aside_speaks_up_again_when_a_third_one_joins() {
+        let side = |mac: &str| Involved {
+            kind: "observation".into(),
+            holder: Some(Holder {
+                mac: Some(identity::colon(mac)),
+                vendor: None,
+                private_mac: false,
+                shared_by: None,
+                name: None,
+                name_from: None,
+                device_id: None,
+                kind: ObservationKind::Arp,
+                first_seen: 0,
+                last_seen: 0,
+                until: None,
+                current: true,
+                seen_by: Vec::new(),
+                port: None,
+                port_unknown: None,
+            }),
+            ..Involved::default()
+        };
+        let between = |macs: &[&str]| Conflict {
+            involved: macs.iter().map(|mac| side(mac)).collect(),
+            ..between_records(
+                duplicate_key("", "10.10.10.102"),
+                ConflictKind::DuplicateIp,
+                "",
+                "10.10.10.102",
+            )
+        };
+        let known = parties(&between(&[A, B]));
+        assert!(parties(&between(&[B, A])).is_subset(&known), "the same two");
+        assert!(!parties(&between(&[A, C])).is_subset(&known), "another one");
+    }
+
+    #[test]
+    fn the_key_of_a_conflict_names_the_lab_and_so_does_not_meet_the_real_network() {
+        assert_eq!(duplicate_key("", "10.1.1.1"), "ipam:duplicate_ip:10.1.1.1");
+        assert_eq!(
+            duplicate_key("lab:x3", "10.1.1.1"),
+            "ipam:duplicate_ip:lab:x3:10.1.1.1"
+        );
     }
 }

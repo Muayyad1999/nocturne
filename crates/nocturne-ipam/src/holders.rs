@@ -152,15 +152,7 @@ fn carry_over(tx: &Connection) -> rusqlite::Result<()> {
             // Whoever's hardware it was, the address was this device's on this
             // interface: the time is the holder's own.
             ObservationKind::Interface => {
-                insert(
-                    tx,
-                    watch,
-                    &address,
-                    &mac,
-                    sighting.first_seen,
-                    None,
-                    None,
-                )?;
+                insert(tx, watch, &address, &mac, sighting.first_seen, None, None)?;
             }
             ObservationKind::Arp => {
                 let gone = !sighting.current;
@@ -600,9 +592,8 @@ pub fn prune(
 }
 
 pub fn count_stays(store: &Store) -> AppResult<u64> {
-    let count: i64 = store.with(|conn| {
-        conn.query_row("SELECT COUNT(*) FROM ipam_holder", [], |row| row.get(0))
-    })?;
+    let count: i64 = store
+        .with(|conn| conn.query_row("SELECT COUNT(*) FROM ipam_holder", [], |row| row.get(0)))?;
     Ok(count.max(0) as u64)
 }
 
@@ -667,7 +658,9 @@ fn stay_of(row: &Row<'_>) -> rusqlite::Result<Stay> {
             rusqlite::Error::FromSqlConversionFailure(
                 6,
                 rusqlite::types::Type::Text,
-                Box::new(std::io::Error::other(format!("`{key}` is not an address key"))),
+                Box::new(std::io::Error::other(format!(
+                    "`{key}` is not an address key"
+                ))),
             )
         })?,
         mac: row.get(7)?,
@@ -691,12 +684,7 @@ pub fn stays_of(store: &Store, scope: &str, address: &Addr) -> AppResult<Vec<Sta
 }
 
 /// The stays on one address that reach into the time since `since`.
-pub fn stays_since(
-    store: &Store,
-    scope: &str,
-    address: &Addr,
-    since: i64,
-) -> AppResult<Vec<Stay>> {
+pub fn stays_since(store: &Store, scope: &str, address: &Addr, since: i64) -> AppResult<Vec<Stay>> {
     store.with(|conn| {
         let mut statement = conn.prepare_cached(&format!(
             "{STAY} WHERE h.family = ?1 AND h.ip_key = ?2 AND w.scope = ?3

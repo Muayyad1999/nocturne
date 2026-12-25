@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use nocturne_app::store::Store;
 use nocturne_app::util::now_ms;
@@ -135,47 +136,58 @@ struct Place {
 }
 
 /// Look for the switch port of each holder, and say why where there is none.
-pub async fn find_ports(app: &App, scope: &str, holders: &mut [Holder]) {
+/// After the deadline only what is still known from a look before is given.
+pub async fn find_ports(app: &App, scope: &str, holders: &mut [Holder], deadline: Option<Instant>) {
     for holder in holders {
         let Some(mac) = holder.mac.clone() else {
             continue;
         };
         if holder.shared_by.is_some() {
-            holder.port_unknown =
-                Some("a shared address moves between its routers and has no port of its own".into());
+            holder.port_unknown = Some(
+                "a shared address moves between its routers and has no port of its own".into(),
+            );
             continue;
         }
-        match port_of(app, scope, &mac).await {
+        let found = match port_known(app, scope, &mac) {
+            Some(found) => found,
+            None if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
+                Err("its port was not looked for yet: open the address to see it".to_string())
+            }
+            None => {
+                let found = locate(app, scope, &mac).await;
+                remember_port(app, scope, &mac, &found);
+                found
+            }
+        };
+        match found {
             Ok(port) => holder.port = Some(port),
             Err(why) => holder.port_unknown = Some(why),
         }
     }
 }
 
-async fn port_of(app: &App, scope: &str, mac: &str) -> Result<Port, String> {
-    let key = (scope.to_string(), mac.to_string());
+/// What was found out about this MAC a moment ago.
+fn port_known(app: &App, scope: &str, mac: &str) -> Option<Result<Port, String>> {
+    let state = app.state::<Ports>();
+    let known = state
+        .known
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    known
+        .get(&(scope.to_string(), mac.to_string()))
+        .filter(|(at, _)| (0..FRESH_MS).contains(&(now_ms() - at)))
+        .map(|(_, found)| found.clone())
+}
+
+fn remember_port(app: &App, scope: &str, mac: &str, found: &Result<Port, String>) {
     let now = now_ms();
-    {
-        let state = app.state::<Ports>();
-        let known = state
-            .known
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((at, found)) = known.get(&key)
-            && (0..FRESH_MS).contains(&(now - at))
-        {
-            return found.clone();
-        }
-    }
-    let found = locate(app, scope, mac).await;
     let state = app.state::<Ports>();
     let mut known = state
         .known
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     known.retain(|_, (at, _)| (0..FRESH_MS).contains(&(now - *at)));
-    known.insert(key, (now, found.clone()));
-    found
+    known.insert((scope.to_string(), mac.to_string()), (now, found.clone()));
 }
 
 async fn locate(app: &App, scope: &str, mac: &str) -> Result<Port, String> {
@@ -230,7 +242,12 @@ mod tests {
 
     #[test]
     fn a_made_up_mac_is_told_from_a_makers() {
-        for private in ["02aabbccddee", "6e0000000001", "da0000000001", "a60000000001"] {
+        for private in [
+            "02aabbccddee",
+            "6e0000000001",
+            "da0000000001",
+            "a60000000001",
+        ] {
             assert!(is_private(private), "{private}");
         }
         for bought in ["00000c123456", "d4ca6d000001", ""] {

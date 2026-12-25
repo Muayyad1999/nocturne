@@ -7,13 +7,13 @@ use nocturne_app::{App, AppError, AppResult};
 use nocturne_tools::{subnet, vlsm};
 use serde::{Deserialize, Serialize};
 
+use crate::db;
 use crate::labs::{self, Labs};
 use crate::model::{
     DhcpRange, FreeRange, LabName, Prefix, PrefixDevice, PrefixRow, Settings, Source,
 };
 use crate::net::{self, Addr, Net};
 use crate::taken::{self, Claims};
-use crate::db;
 
 /// How many interfaces a prefix row lists. The count is not capped; the list
 /// is, because nobody reads ten thousand of them.
@@ -335,8 +335,8 @@ pub fn row(
     )?;
     let interfaces = db::interfaces_in(app.store(), &entry.scope, &entry.net, DEVICES_PER_ROW)?;
     let floor = arp_floor(settings, now_ms());
-    let claims = Claims::in_block(app.store(), &entry.scope, &entry.net)?
-        .planned(inside(entries, entry));
+    let claims =
+        Claims::in_block(app.store(), &entry.scope, &entry.net)?.planned(inside(entries, entry));
     let runs = taken::inside(&claims.joined(entry.net.family), &entry.net);
     let taken = left_over(entry.net.family, &runs, |from, to| {
         db::known_between(app.store(), &entry.scope, entry.net.family, from, to, floor)
@@ -962,13 +962,7 @@ mod tests {
         let p32 = net::net("192.168.1.7/32").unwrap().net;
         assert_eq!(free_ranges(&p32, &[], &[], 10)[0].count, 1);
         assert!(
-            free_ranges(
-                &p32,
-                &[net::addr("192.168.1.7").unwrap().value],
-                &[],
-                10
-            )
-            .is_empty(),
+            free_ranges(&p32, &[net::addr("192.168.1.7").unwrap().value], &[], 10).is_empty(),
             "a /32 whose one address is taken has no free run"
         );
     }

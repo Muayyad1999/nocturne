@@ -236,8 +236,9 @@ pub fn record_with_mac(store: &Store, scope: &str, mac: &str) -> AppResult<Optio
         return Ok(None);
     }
     let found: Vec<AddressRecord> = store.with(|conn| {
-        let mut statement = conn
-            .prepare_cached("SELECT body FROM ipam_address WHERE mac = ?1 AND mac != '' AND scope = ?2")?;
+        let mut statement = conn.prepare_cached(
+            "SELECT body FROM ipam_address WHERE mac = ?1 AND mac != '' AND scope = ?2",
+        )?;
         let rows = statement.query_map(params![mac, scope], record_of)?;
         rows.collect()
     })?;
@@ -1056,6 +1057,10 @@ mod tests {
             scope: String::new(),
             first_seen: 100,
             last_seen: 100,
+            answered_at: None,
+            fixed: false,
+            admin_up: None,
+            oper_up: None,
             collected_at: 100,
             collector: "cli".into(),
             current: true,
@@ -1102,6 +1107,10 @@ mod tests {
             scope: String::new(),
             first_seen: 1_000,
             last_seen: 1_000,
+            answered_at: None,
+            fixed: false,
+            admin_up: None,
+            oper_up: None,
             collected_at: 1_000,
             collector: "cli".into(),
             current: false,

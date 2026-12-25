@@ -80,14 +80,22 @@ struct Listed {
     name: String,
 }
 
+/// The labs there are.
+#[derive(Debug, Default)]
+pub struct There {
+    pub ids: BTreeSet<String>,
+    /// One is new, or is called something else than the last time.
+    pub renamed: bool,
+}
+
 /// Ask what labs there are, and note what they are called.
 ///
 /// `None` when nobody can say: without the feature that keeps the labs, a lab
 /// that cannot be found is not a lab that is gone.
-pub async fn look(app: &App) -> Option<BTreeSet<String>> {
+pub async fn look(app: &App) -> Option<There> {
     let answer = app.rpc("labs.list", json!({})).await.ok()?;
     let labs: Vec<Listed> = serde_json::from_value(answer).ok()?;
-    let mut ids = BTreeSet::new();
+    let mut there = There::default();
     let known = Labs::load(app).unwrap_or_default();
     for lab in labs {
         let name = LabName {
@@ -95,14 +103,15 @@ pub async fn look(app: &App) -> Option<BTreeSet<String>> {
             name: (!lab.name.trim().is_empty()).then(|| lab.name.trim().to_string()),
             gone: false,
         };
-        if known.0.get(&lab.id) != Some(&name)
-            && let Err(err) = app.store().put(LABS, &lab.id, &name)
-        {
-            tracing::debug!(%err, "ipam: a lab's name was not noted");
+        if known.0.get(&lab.id) != Some(&name) {
+            there.renamed = true;
+            if let Err(err) = app.store().put(LABS, &lab.id, &name) {
+                tracing::debug!(%err, "ipam: a lab's name was not noted");
+            }
         }
-        ids.insert(lab.id);
+        there.ids.insert(lab.id);
     }
-    Some(ids)
+    Some(there)
 }
 
 /// What went with a lab.
@@ -131,14 +140,15 @@ fn name_from_devices(blocks: &[Prefix]) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-/// Take away what was only ever seen in a lab that is gone.
-pub fn forget(app: &App, lab_id: &str) -> AppResult<Cleared> {
+/// Take away what was only ever seen in a lab that is gone. Answers with what
+/// it was called and what went with it.
+pub fn forget(app: &App, lab_id: &str) -> AppResult<(LabName, Cleared)> {
     // A sync that is still working through the lab's tables would write the
     // blocks again behind this.
     sync::alone(app, || forget_alone(app, lab_id))
 }
 
-fn forget_alone(app: &App, lab_id: &str) -> AppResult<Cleared> {
+fn forget_alone(app: &App, lab_id: &str) -> AppResult<(LabName, Cleared)> {
     let store = app.store();
     let scope = scope_of(lab_id);
     let mut cleared = Cleared::default();
@@ -178,20 +188,18 @@ fn forget_alone(app: &App, lab_id: &str) -> AppResult<Cleared> {
     taken::forget_scope(store, &scope)?;
     conflicts::forget_scope(store, &scope)?;
     cleared.kept += u32::try_from(db::count_records_of(store, &scope)?).unwrap_or(u32::MAX);
+    let lab = LabName {
+        id: lab_id.to_string(),
+        name,
+        gone: true,
+    };
     if cleared.kept > 0 {
-        store.put(
-            LABS,
-            lab_id,
-            &LabName {
-                id: lab_id.to_string(),
-                name,
-                gone: true,
-            },
-        )?;
+        // Somebody will read what stays and ask whose it was.
+        store.put(LABS, lab_id, &lab)?;
     } else {
         store.delete(LABS, lab_id)?;
     }
-    Ok(cleared)
+    Ok((lab, cleared))
 }
 
 /// The labs something is kept for: blocks, VLANs, records or sightings.
@@ -234,24 +242,17 @@ pub async fn sweep(app: &App) -> AppResult<Vec<(LabName, Cleared)>> {
     let labs = Labs::load(app)?;
     let mut gone = Vec::new();
     for lab_id in kept_for(app)? {
-        if there.contains(&lab_id) || with_devices.contains(&lab_id) {
+        if there.ids.contains(&lab_id) || with_devices.contains(&lab_id) {
             continue;
         }
         let before = labs.0.get(&lab_id).is_some_and(|lab| lab.gone);
-        let cleared = forget(app, &lab_id)?;
+        let (lab, cleared) = forget(app, &lab_id)?;
         if cleared.is_nothing() && before {
             // Only what a person documented is left, and that was settled at
             // an earlier start.
             continue;
         }
-        let name = Labs::load(app)?
-            .of(&scope_of(&lab_id))
-            .unwrap_or(LabName {
-                id: lab_id,
-                name: None,
-                gone: true,
-            });
-        gone.push((name, cleared));
+        gone.push((lab, cleared));
     }
     Ok(gone)
 }

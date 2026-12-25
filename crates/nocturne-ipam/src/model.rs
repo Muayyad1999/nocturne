@@ -49,6 +49,9 @@ pub struct Settings {
     /// Raise an alert when an address has two holders, unless Insights has
     /// said it already.
     pub alert_on_duplicates: bool,
+    /// How long such a conflict waits for Insights to say it first. Insights
+    /// looks five seconds after a collection, unless it was told otherwise.
+    pub alert_delay_ms: u32,
 }
 
 impl Default for Settings {
@@ -63,6 +66,7 @@ impl Default for Settings {
             keep_holders_days: 400,
             keep_private_days: 2,
             alert_on_duplicates: true,
+            alert_delay_ms: 20_000,
         }
     }
 }
