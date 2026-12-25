@@ -10,7 +10,7 @@ import type { Evaluation } from '@/api/types/radio';
 import { evaluation, link, NOW, survey, unprepared, type RadioWorld } from '../../../../tests/support/radio';
 import { newWorld } from '../../../../tests/support/radioClient';
 import { withNulls, withoutNulls } from '../../../../tests/support/radioNulls';
-import { later, mount, press, rowsOf, text, unmount } from '../../../../tests/support/radioScreen';
+import { later, mount, press, rowsOf, unmount } from '../../../../tests/support/radioScreen';
 import { RadioLinkPage, RadioTab } from '.';
 
 vi.mock('@/api/client', async () => (await import('../../../../tests/support/radioClient')).client);
@@ -62,8 +62,28 @@ function links(): ReturnType<typeof link>[] {
   ];
 }
 
-/** Every screen of a world whose answers pass through `wire`, as text. */
-async function everything(wire: (method: string, answer: unknown) => unknown): Promise<Map<string, string>> {
+/**
+ * What stands on the page, piece by piece, with what only a pointer or a
+ * screen reader is told: a difference is then one line of the report.
+ */
+function pieces(): string[] {
+  return [...document.body.querySelectorAll('*')]
+    .map((element) =>
+      [
+        ...[...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent),
+        element.getAttribute('aria-label'),
+        element.getAttribute('title'),
+        element.hasAttribute('disabled') ? '(disabled)' : null,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .trim(),
+    )
+    .filter(Boolean);
+}
+
+/** Every screen of a world whose answers pass through `wire`. */
+async function everything(wire: (method: string, answer: unknown) => unknown): Promise<Map<string, string[]>> {
   const world: RadioWorld = newWorld();
   world.links.push(...links());
   world.ledger = [
@@ -72,11 +92,11 @@ async function everything(wire: (method: string, answer: unknown) => unknown): P
   const reply = world.reply.bind(world);
   world.reply = async (method, params) => wire(method, await reply(method, params));
 
-  const said = new Map<string, string>();
+  const said = new Map<string, string[]>();
   const read = async (name: string) => {
     // A row without a last move asks for it, once it is there itself.
     await later();
-    said.set(name, text());
+    said.set(name, pieces());
   };
   await mount(<RadioTab />);
   await read('the list');
@@ -100,7 +120,8 @@ it('what the engine has nothing for reads the same whether it writes null or lea
   const left = await everything(withoutNulls);
   expect(written.size).toBe(16);
   for (const [screen, words] of written) {
-    expect(left.get(screen), screen).toBe(words);
-    expect(words, screen).not.toMatch(/\b(null|undefined|NaN|Infinity|1970)\b/);
+    expect(words.length, screen).toBeGreaterThan(40);
+    expect(left.get(screen), screen).toEqual(words);
+    expect(words.filter((piece) => /\b(null|undefined|NaN|Infinity|1970)\b/.test(piece)), screen).toEqual([]);
   }
 });
