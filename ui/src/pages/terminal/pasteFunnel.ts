@@ -19,6 +19,7 @@
 
 import type { TerminalLineClass } from '@/api/types/terminal';
 import { asTyped, bracketed, needsConfirmation, normaliseLines, type PasteSource } from './paste';
+import { worstClasses } from './snippets';
 
 export type { PasteSource } from './paste';
 
@@ -26,8 +27,12 @@ export type { PasteSource } from './paste';
 export interface PasteTarget {
   /** The session's title, for the question. */
   title: string;
-  /** The inventory device whose policy judges the lines; the generic policy without one. */
-  deviceId: string | null;
+  /**
+   * The inventory devices whose policies judge the lines, null for the generic
+   * policy: the session's own, and while typing is broadcast each one the text
+   * would reach.
+   */
+  deviceIds: readonly (string | null)[];
   /** How many sessions the text would reach: more than one while typing is broadcast. */
   targets: number;
   /** The program at the far end has asked for pastes to be bracketed (DECSET 2004). */
@@ -158,7 +163,8 @@ export class PasteFunnel {
 
       let classes: TerminalLineClass[] | null;
       try {
-        classes = await deps.classify(first.deviceId, text);
+        const judge = (deviceId: string | null) => deps.classify(deviceId, text);
+        classes = worstClasses(await Promise.all(first.deviceIds.map(judge)));
       } catch {
         // A policy that cannot be asked must not stop a paste; the sheet says so.
         classes = null;

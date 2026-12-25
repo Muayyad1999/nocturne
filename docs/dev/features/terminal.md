@@ -393,16 +393,19 @@ other code calls `terminal.input` with pasted text.
 1. Normalises line endings: CRLF, a bare CR and LF each become one line
    break. (`terminal.classify` splits on LF only; text with bare carriage
    returns would otherwise be judged as a single line.)
-2. Asks `terminal.classify` with the session's device. If the policy cannot
-   be asked, the paste is not blocked; the question says so.
+2. Asks `terminal.classify` with the session's device and, while typing is
+   being broadcast, with every other device the text would reach: a line is
+   what the worst of them makes of it. If a policy cannot be asked, the paste
+   is not blocked; the question says so.
 3. Asks the person when the text has more than one line, when any line is
    not read-only, or when typing is being broadcast to several sessions.
    One read-only line goes straight through. The Terminal screen shows the
    sheet with every line and its class; other screens a plain confirm dialog.
    Both count the lines that are dangerous, disruptive (a radio survey) or
    change the configuration, and give the worst line's reason in the policy's
-   own words. The button that says yes is red when a line is disruptive or
-   dangerous: either takes something down, the radio or the device.
+   own words, without the middle of a command that is a whole script. The
+   button that says yes is red when a line is disruptive or dangerous: either
+   takes something down, the radio or the device.
 4. Sends once, after the answer — never before it, and nothing at all on
    "Cancel". Pastes are handled strictly one after another.
 

@@ -43,7 +43,7 @@ function world(options: {
   const answers: ((confirmed: boolean) => void)[] = [];
   const target: PasteTarget = {
     title: 'SW1',
-    deviceId: 'dev-1',
+    deviceIds: ['dev-1'],
     targets: 1,
     bracketedPaste: false,
     ...options.target,
@@ -192,6 +192,27 @@ describe('PasteFunnel', () => {
     answer(true);
     await outcome;
     expect(sent).toEqual([['s1', 'show version']]);
+  });
+
+  it('says of a broadcast line what the device it is worst for would make of it', async () => {
+    const survey: TerminalLineClass = { line: 'radio scan', class: 'disruptive', reason: 'takes the radio off the air' };
+    const change: TerminalLineClass = { line: 'radio scan', class: 'change', reason: 'not on the read-only list' };
+    // The switch is in front; the radio is one of the others.
+    const { funnel, asked, classified, answer } = world({
+      target: { deviceIds: ['switch', 'radio'], targets: 2 },
+      classify: async (deviceId) => [deviceId === 'radio' ? survey : change],
+    });
+
+    const outcome = funnel.offer('s1', 'radio scan');
+    await settle();
+
+    expect(classified).toEqual([
+      ['switch', 'radio scan'],
+      ['radio', 'radio scan'],
+    ]);
+    expect(asked[0]?.classes).toEqual([survey]);
+    answer(false);
+    await expect(outcome).resolves.toBe('cancelled');
   });
 
   it('never presses Enter for a snippet', async () => {
@@ -444,7 +465,7 @@ describe('PasteFunnel', () => {
     let fail = true;
     const sent: [string, string][] = [];
     const funnel = new PasteFunnel({
-      target: async () => ({ title: 'SW1', deviceId: null, targets: 1, bracketedPaste: false }),
+      target: async () => ({ title: 'SW1', deviceIds: [null], targets: 1, bracketedPaste: false }),
       classify: async (_device, text) => text.split('\n').map(readOnly),
       ask: async () => {
         if (fail) throw new Error('no sheet to show it on');

@@ -164,6 +164,36 @@ describe('a paste the browser raises', () => {
     expect(called('terminal.input')).toEqual([]);
   });
 
+  it('is judged by every device a broadcast reaches, and by its own when it is not part of one', async () => {
+    const answer = backend.answer;
+    const devices = new Map<unknown, string | null>();
+    backend.answer = (method, params) =>
+      method === 'terminal.attach'
+        ? {
+            info: info(String(params.session_id), { device_id: devices.get(params.session_id) ?? null }),
+            scrollback: base64('SW1> '),
+            seq: 0,
+          }
+        : answer(method, params);
+    const open = async (device: string | null) => {
+      devices.set(`sess-${next + 1}`, device);
+      return adopt();
+    };
+    // Two sessions to one switch, one to a radio, and one to a host the inventory does not know.
+    const [one, two, radio, host] = [await open('switch'), await open('switch'), await open('radio'), await open(null)];
+    terminals.setBroadcast({ targets: [one, two, radio], send: () => undefined });
+    terminals.setPasteAsker(() => Promise.resolve(false));
+    const judges = async (id: string) => {
+      backend.calls.length = 0;
+      terminals.paste(id, 'radio scan wlan1');
+      await settle();
+      return called('terminal.classify').map(([, params]) => params.device_id);
+    };
+
+    expect(await judges(one)).toEqual(['switch', 'radio']);
+    expect(await judges(host)).toEqual([null]);
+  });
+
   it('is bracketed once the program at the far end has asked for that', async () => {
     const id = await adopt();
     terminals.setPasteAsker(() => Promise.resolve(true));
