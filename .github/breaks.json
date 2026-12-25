@@ -1,0 +1,303 @@
+[
+ {
+  "name": "the radar and scan faults of a node that is removed stay",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "            | Fault::PowerOff { node }\n            | Fault::Radar { node, .. }\n            | Fault::ScanNeverEnds { node } => *node != id,",
+  "new": "            | Fault::PowerOff { node } => *node != id,\n            Fault::Radar { .. } | Fault::ScanNeverEnds { .. } => true,",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a radio that changes its state or channel tells nobody",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                if (run.state, run.channel, run.width) != (state, channel, width) {\n                    self.changed.insert(radio.0);\n                }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "an air that changes tells nobody",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "        self.changed\n            .extend(self.air.heard.keys().chain(heard.keys()).copied());\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a search looks again every two seconds, however long its list",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "let round = DWELL * run.list.len() as u64;",
+  "new": "let round = DWELL;",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "5620 is no long channel",
+  "file": "crates/nocturne-netsim/src/device/radio.rs",
+  "old": "row(5620, ALL_WIDTHS, 27, Mark::RadarLong)",
+  "new": "row(5620, ALL_WIDTHS, 27, Mark::Radar)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "several penalties add up",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "(noise.max(voice.level_cdb), penalty.max(voice.penalty_cdb))",
+  "new": "(noise.max(voice.level_cdb), penalty + voice.penalty_cdb)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan prints noise under the quiet level",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": ".map_or(self.quiet_cdb, |(level, _)| self.quiet_cdb.max(*level))",
+  "new": ".map_or(self.quiet_cdb, |(level, _)| *level)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root sends to its stations at the rate of the slowest",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "self.peers.iter().map(|p| p.there.rate_tenths(at)).max()",
+  "new": "self.peers.iter().map(|p| p.there.rate_tenths(at)).min()",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the way of a flow is looked for in the air of one second",
+  "file": "crates/nocturne-netsim/src/sim/mod.rs",
+  "old": "!self.lossless && link.is_radio() && !self.air_carries((node_id, port), link_id)",
+  "new": "link.is_radio() && !self.air_carries((node_id, port), link_id)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the peer's side prints the radio's own signal",
+  "file": "crates/nocturne-netsim/src/device/ios/show/radio.rs",
+  "old": "whole_db(peer.there.signal_cdb),",
+  "new": "whole_db(signal),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a penalty counts while its source is silent",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "        self.voices\n            .iter()\n            .filter(|voice| on(voice))\n            .fold((self.quiet_cdb, 0), |(noise, penalty), voice| {\n                (noise.max(voice.level_cdb), penalty.max(voice.penalty_cdb))\n            })\n",
+  "new": "        let (noise, _) = self\n            .voices\n            .iter()\n            .filter(|voice| on(voice))\n            .fold((self.quiet_cdb, 0), |(noise, penalty), voice| {\n                (noise.max(voice.level_cdb), penalty.max(voice.penalty_cdb))\n            });\n        let penalty = self.voices.iter().map(|voice| voice.penalty_cdb).max();\n        (noise, penalty.unwrap_or(0))\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "radar is taken to have been there for ever",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "Fault::InterfaceErrors { .. } | Fault::Radar { .. } => {\n                self.fault_clock.insert(id, self.now);\n            }",
+  "new": "Fault::InterfaceErrors { .. } => {\n                self.fault_clock.insert(id, self.now);\n            }\n            Fault::Radar { .. } => {}",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a new air is heard only when something else happens",
+  "file": "crates/nocturne-netsim/src/lab.rs",
+  "old": "        self.world.set_rf_sources(sources)?;\n        self.world.touch();\n        self.world.reconcile();\n",
+  "new": "        self.world.set_rf_sources(sources)?;\n        self.world.touch();\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a flow is held to what the radio receives, not to what it sends",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "self.peers.iter().map(|p| p.there.rate_tenths(at)).max()",
+  "new": "self.peers.iter().map(|p| p.here.rate_tenths(at)).max()",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "an interrupted scan prints nothing",
+  "file": "crates/nocturne-netsim/src/sim/procs.rs",
+  "old": "            Kind::Scan(scan) => {\n                let table = scan.table();\n                proc.out.push_str(&table);\n            }",
+  "new": "            Kind::Scan(_) => {}",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan of an empty list is taken",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "    if list.is_empty() {\n        return cx.fail(\"% the scan list holds no channel this radio may use\");\n    }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "4096 sources are one too many",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "if sources.len() > MAX_SOURCES {",
+  "new": "if sources.len() >= MAX_SOURCES {",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "one share of the table is wrong",
+  "file": "crates/nocturne-netsim/src/air_tables.rs",
+  "old": "1204, 903, 727, 602, 505, 426, 359,",
+  "new": "1204, 903, 727, 602, 505, 436, 359,",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root on a channel outside its list goes on from the second of it",
+  "file": "crates/nocturne-netsim/src/device/radio.rs",
+  "old": ".map_or(0, |at| at + 1);",
+  "new": ".map_or(1, |at| at + 1);",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a link holds while something gets through one way or the other",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "holds(&self.at_station) && holds(&self.at_root)",
+  "new": "holds(&self.at_station) || holds(&self.at_root)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "each direction of a link has ten seconds of its own",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "            if watch.path.carries(Second::at(seed, at)) {\n                low = None;\n            } else {\n                low.get_or_insert(at);\n            }\n",
+  "new": "            let second = Second::at(seed, at);\n            let down = (!watch.path.at_station.carries(second), !watch.path.at_root.carries(second));\n            if down == (false, false) || (at > now && {\n                let last = Second::until(seed, at);\n                !(down.0 && !watch.path.at_station.carries(last) || down.1 && !watch.path.at_root.carries(last))\n            }) {\n                low = None;\n            }\n            if down != (false, false) {\n                low.get_or_insert(at);\n            }\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a restart in a scan leaves the radio scanning",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "        self.procs.clear();\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root leaves for radar that was there before it, as if it had come then",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "Some(heard.max(run.started) + RADAR_LEAVES_AFTER)",
+  "new": "Some(heard + RADAR_LEAVES_AFTER)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a station finds a root that still listens for radar",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "run.open_since = run.serves_from;",
+  "new": "run.open_since = now;",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the speed of a root is that of the last of its links",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "*top = rate.max(*top);",
+  "new": "*top = rate;",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the speed of a link is that of its worse direction",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": ".max(at_root.quiet_rate_tenths());",
+  "new": ".min(at_root.quiet_rate_tenths());",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a station shows a speed of its own",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "let cell = run.assoc.as_ref().map_or(*radio, |assoc| assoc.root);",
+  "new": "let cell = *radio;",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a frame is lost where its sender hears nothing",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": ".is_none_or(|peer| peer.there.carries(Second::at(self.seed, self.now)))",
+  "new": ".is_none_or(|peer| peer.here.carries(Second::at(self.seed, self.now)))",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root with nowhere to go waits for the last bar and not the first",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "self.bars(root).map(|bar| bar.until).min()",
+  "new": "self.bars(root).map(|bar| bar.until).max()",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan hears a root behind a cut cable",
+  "file": "crates/nocturne-netsim/src/sim/scan.rs",
+  "old": "                .filter(|l| !l.fault_down && !l.flap_down)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a radio stays off the air after its scan",
+  "file": "crates/nocturne-netsim/src/sim/scan.rs",
+  "old": "            n.procs.finish_scan(id, remark);\n            // The radio starts again.\n            fx.dirty = true;\n",
+  "new": "            n.procs.finish_scan(id, remark);\n            fx.dirty = false;\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a restart makes a radio forget its radar",
+  "file": "crates/nocturne-netsim/src/sim/edit.rs",
+  "old": "        node.epoch = node.epoch.wrapping_add(1);\n        node.boot_time = now;\n",
+  "new": "        node.epoch = node.epoch.wrapping_add(1);\n        node.boot_time = now;\n        node.radar_bars.clear();\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "radar is taken on any frequency",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "if !(CARD_LOW_MHZ..=CARD_HIGH_MHZ).contains(control_mhz) {",
+  "new": "if *control_mhz == 0 {",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan may be asked for a thousand rounds",
+  "file": "crates/nocturne-netsim/src/device/ios/radio.rs",
+  "old": "scan [rounds <1-100:rounds;",
+  "new": "scan [rounds <1-1000:rounds;",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the abort key does not stop a job",
+  "file": "crates/nocturne-netsim/src/device/cli/mod.rs",
+  "old": "                if matches!(key, Key::Interrupt | Key::Abort) {\n                    world.stop_job(self.node, proc);",
+  "new": "                if matches!(key, Key::Interrupt) {\n                    world.stop_job(self.node, proc);",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "the noise floor is what is heard now",
+  "file": "crates/nocturne-netsim/src/device/ios/show/radio.rs",
+  "old": "        .and_then(|r| r.width)\n        .map(|width| whole_db(quiet_cdbm(width)).to_string())",
+  "new": "        .and_then(|r| r.width.map(|width| r.peers.first().map_or(quiet_cdbm(width), |p| p.here.noise_cdb(Second::at(0, 0)))))\n        .map(|noise| whole_db(noise).to_string())",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a penalty may be any number",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "if !within(penalty, 0.0, 60.0) {",
+  "new": "if !within(penalty, 0.0, 6000.0) {",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a threshold of the table is one too low",
+  "file": "crates/nocturne-netsim/src/air_tables.rs",
+  "old": "[4, 7, 9, 12, 16, 20, 21, 22, 27, 29]",
+  "new": "[4, 7, 9, 12, 16, 19, 21, 22, 27, 29]",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "an air that is replaced forgets who heard the old one",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "        let mut air = Air::clone(&self.air);\n        air.listed = listed;\n        self.air = Arc::new(air);\n",
+  "new": "        self.air = Arc::new(Air {\n            listed,\n            heard: BTreeMap::new(),\n        });\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan walks one channel and no more",
+  "file": "crates/nocturne-netsim/src/sim/scan.rs",
+  "old": "let at = self.listened.checked_rem(self.list.len() as u64)?;",
+  "new": "let at = self.listened.checked_rem(1)?;",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "one deaf end does not count while a search looks",
+  "file": "crates/nocturne-netsim/src/sim/air.rs",
+  "old": "        if path.carries(Second::at(seed, at)) {\n            return Look::Finds(at);",
+  "new": "        if path.at_station.carries(Second::at(seed, at)) {\n            return Look::Finds(at);",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "an interferer that is no fault any more is still heard",
+  "file": "crates/nocturne-netsim/src/sim/faults.rs",
+  "old": "            Fault::InterfaceErrors { .. } | Fault::Radar { .. } | Fault::ScanNeverEnds { .. } => {}\n            Fault::Interferer { .. } => self.refresh_air(),\n        }\n        self.touch();\n        self.reconcile();\n    }\n",
+  "new": "            Fault::InterfaceErrors { .. }\n            | Fault::Radar { .. }\n            | Fault::ScanNeverEnds { .. }\n            | Fault::Interferer { .. } => {}\n        }\n        self.touch();\n        self.reconcile();\n    }\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a probe is lost in the noise of a second in which it is not sent",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": ".is_none_or(|peer| peer.there.carries(Second::at(self.seed, self.now)))",
+  "new": ".is_none_or(|peer| peer.there.carries(Second::at(self.seed, self.now + 1_000_000)))",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ }
+]
