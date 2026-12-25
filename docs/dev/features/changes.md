@@ -1161,7 +1161,8 @@ it fits. Between any two it takes, the router refuses no line of
 plan's rollback and then the pass worked out from the router put it back, and
 of that pass it refuses no line; and lines typed in any order over what a
 router has are planned, and all of them taken, whenever what they lead to
-fits.
+fits. Two pairs the generator hardly ever makes, each the reason for a rule,
+are given by hand.
 
 Going back, and a rollback that cannot finish (`tests/failed_rollback.rs`; the
 router is the lab simulator, armed with its own reload timer): the

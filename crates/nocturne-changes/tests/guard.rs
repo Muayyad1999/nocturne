@@ -603,7 +603,9 @@ async fn a_device_put_right_by_hand_has_nothing_left_for_its_switch_to_undo() {
     assert!(plan(&next)["guard"].is_object());
     says(
         &warnings(&next),
-        &["The device is as it was before `test change`, so nothing is left for it to undo."],
+        &[
+            "The running configuration is as it was before `test change`, so nothing is left for it to undo.",
+        ],
     );
     // Rolled back or applied, the timer goes with it.
     let doomed = planned(app, &lab.id("SW1"), desk_change(), doomed()).await;
