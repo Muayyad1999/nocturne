@@ -205,11 +205,73 @@ async fn a_host_that_answers_only_arp_is_found_and_labelled_as_such() {
 }
 
 #[tokio::test]
+async fn what_answers_arp_for_a_whole_network_makes_no_host_of_each_address() {
+    let (lab, probes) = support::lab(&[]).await;
+    // A router that does proxy ARP, or a VPN's adapter: there is an entry for
+    // every address asked for, and all of them have the one hardware address.
+    for last in 1..=30u8 {
+        probes.neighbour(&format!("10.0.0.{last}"), "00:11:22:33:44:55", "reachable");
+    }
+    probes
+        // Behind it, one host that answers for itself.
+        .host("10.0.0.3", FakeHost::alive())
+        // On this segment, one that drops every probe. It has IPv6 as well,
+        // so its hardware address is in the table three times.
+        .neighbour("10.0.0.40", "00:1b:21:aa:bb:cc", "stale")
+        .neighbour("fe80::21b:21ff:feaa:bbcc", "00:1b:21:aa:bb:cc", "stale")
+        .neighbour("2001:db8::40", "00:1b:21:aa:bb:cc", "stale")
+        // Somebody typed its hardware address in for another address, which is
+        // not an answer either.
+        .neighbour("10.0.0.41", "00:1b:21:aa:bb:cc", "permanent");
+
+    let (scan_id, job) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.1-10.0.0.50", "ports": ""}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let listed: Vec<(&str, &str)> = hosts
+        .iter()
+        .map(|host| {
+            (
+                host["address"].as_str().unwrap(),
+                host["via"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(listed, [("10.0.0.3", "icmp"), ("10.0.0.40", "arp")]);
+    assert_eq!(
+        support::evidence_for(support::host_at(&hosts, "10.0.0.3"), "mac"),
+        [
+            "arp: this machine's neighbour table has 10.0.0.3 at 00:11:22:33:44:55 on eth0, and 29 other address(es) at the same one: a router or a VPN may be answering for them"
+        ]
+    );
+    assert_eq!(
+        support::evidence_for(support::host_at(&hosts, "10.0.0.40"), "mac"),
+        ["arp: this machine's neighbour table has 10.0.0.40 at 00:1b:21:aa:bb:cc on eth0"]
+    );
+    // What is not in the list is said, or the network would look empty.
+    assert!(
+        job.log
+            .iter()
+            .any(|line| line.message.starts_with("29 address(es) answered no probe")),
+        "{:?}",
+        job.log
+    );
+}
+
+#[tokio::test]
 async fn hosts_only_the_neighbour_table_knows_share_the_limit_on_announcements() {
     let (lab, probes) = support::lab(&[]).await;
     // A segment full of machines that drop every probe and answer ARP.
     for last in 1..=230u8 {
-        probes.neighbour(&format!("10.0.0.{last}"), "00:1b:21:aa:bb:cc", "reachable");
+        probes.neighbour(
+            &format!("10.0.0.{last}"),
+            &format!("00:1b:21:aa:bb:{last:02x}"),
+            "reachable",
+        );
     }
     let mut events = support::Events::new(&lab.app);
     let (scan_id, job) = support::scan(
@@ -245,7 +307,11 @@ async fn a_sweep_can_be_stopped_while_it_asks_what_silent_hosts_are_called() {
         FakeHost::default().ptr("printer.campus.example"),
     );
     for last in 1..=40u8 {
-        probes.neighbour(&format!("10.0.0.{last}"), "00:1b:21:aa:bb:cc", "reachable");
+        probes.neighbour(
+            &format!("10.0.0.{last}"),
+            &format!("00:1b:21:aa:bb:{last:02x}"),
+            "reachable",
+        );
     }
     probes.slow_resolver(Duration::from_secs(3_600));
     let started = lab
@@ -298,7 +364,7 @@ async fn a_sweep_can_be_stopped_while_it_asks_what_silent_hosts_are_called() {
     );
     assert_eq!(scan["scan"]["found"], 1);
     assert_eq!(scan["hosts"][0]["hostname"], "printer.campus.example");
-    assert_eq!(scan["hosts"][0]["mac"], "00:1b:21:aa:bb:cc");
+    assert_eq!(scan["hosts"][0]["mac"], "00:1b:21:aa:bb:01");
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-83 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+112 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
 crate for CIDR containment and block sizes). `nocturne-transport`, a workspace
@@ -115,6 +115,18 @@ Written in full at the top of `lib.rs`; in short:
   because a resolver that does not know an address may only let the time run
   out (1.5 s each, one after another, was 25 minutes for that /22), and the
   asking ends when the scan is stopped.
+* **An answer to ARP is evidence of a host only where it is the host's own.**
+  A router with proxy ARP and many a VPN's adapter answer for every address of
+  a network, so a sweep over one would have listed all 254 addresses of a
+  block as hosts that "ignored every probe", ready to be added and then
+  monitored as down. A silent address whose hardware address answered for
+  another IPv4 address too is therefore no find (`identify::Neighbours`), and
+  the job log counts them. The price is a filtered host with two addresses,
+  which cannot be told from that. An entry somebody typed in is no answer at
+  all.
+* **A scan is announced when it starts** (`discovery.scans_changed`), because
+  the assistant and other windows start scans too: one that is only listed
+  when it ends cannot be stopped by whoever did not start it.
 * **A running scan keeps its finds in memory and flushes them every 750 ms**;
   `scan_get` serves the live set while it runs and the stored document after,
   so a reader cannot tell the difference. Rewriting one document per
@@ -160,7 +172,7 @@ Written in full at the top of `lib.rs`; in short:
 * **A crawl's candidates on the real network have the sweep's leash**: the
   never-scan list, and public space only with `allow_public` on the request
   and in the settings (added to `CrawlRequest` for that). Refused candidates
-  are reported with an `address`/`settings` evidence line and sent nothing.
+  are reported with an `address` evidence line that says why, and sent nothing.
 * **A lab console served over SSH is still a lab device.** `labs.expose`
   puts a node's console on a real TCP port, and it can be joined to the
   inventory like any SSH device; its record then names no lab, but its tables

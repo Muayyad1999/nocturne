@@ -232,20 +232,78 @@ pub async fn resolve_name(context: &Context, address: IpAddr, found: &mut Found)
     }
 }
 
+/// This machine's neighbour table: which hardware address answered for each
+/// address on the segments it is attached to.
+#[derive(Default)]
+pub struct Neighbours {
+    entries: HashMap<String, Neighbour>,
+    /// How many IPv4 addresses each hardware address answered for. A host has
+    /// several IPv6 addresses as a matter of course, so those say nothing.
+    answered_for: HashMap<String, usize>,
+}
+
+impl Neighbours {
+    pub async fn read(probes: &dyn Probes) -> Neighbours {
+        let mut table = Neighbours::default();
+        for neighbour in probes.neighbours().await {
+            table.entries.insert(neighbour.address.clone(), neighbour);
+        }
+        for neighbour in table.entries.values().filter(|one| answered_arp(one)) {
+            *table.answered_for.entry(neighbour.mac.clone()).or_default() += 1;
+        }
+        table
+    }
+
+    /// The entry of an address that something answered for. One that somebody
+    /// typed in is there whether or not a host is.
+    pub fn answer_for(&self, address: IpAddr) -> Option<&Neighbour> {
+        self.entries
+            .get(&address.to_string())
+            .filter(|neighbour| !typed_in(neighbour))
+    }
+
+    /// How many other addresses the same hardware address answered for. A
+    /// router that does proxy ARP, and the adapter of many a VPN, answers for
+    /// whole networks, whether or not a host is there.
+    pub fn others(&self, neighbour: &Neighbour) -> usize {
+        if !answered_arp(neighbour) {
+            return 0;
+        }
+        self.answered_for
+            .get(&neighbour.mac)
+            .map_or(0, |addresses| addresses - 1)
+    }
+}
+
+/// Linux says `permanent` of an entry nobody answered for, Windows `static`.
+fn typed_in(neighbour: &Neighbour) -> bool {
+    matches!(neighbour.state.as_str(), "permanent" | "static")
+}
+
+fn answered_arp(neighbour: &Neighbour) -> bool {
+    !typed_in(neighbour) && neighbour.address.parse::<Ipv4Addr>().is_ok()
+}
+
 /// Attach the MAC and its vendor from this machine's neighbour table.
 ///
 /// Only hosts on a segment this machine is itself attached to have an entry,
 /// which is exactly what the field means: nothing is inferred for the rest.
-pub fn attach_mac(found: &mut Found, neighbours: &HashMap<String, Neighbour>) {
-    let Some(neighbour) = neighbours.get(&found.address) else {
+pub fn attach_mac(found: &mut Found, neighbours: &Neighbours) {
+    let Some(neighbour) = neighbours.entries.get(&found.address) else {
         return;
     };
     found.mac = Some(neighbour.mac.clone());
+    let others = match neighbours.others(neighbour) {
+        0 => String::new(),
+        others => format!(
+            ", and {others} other address(es) at the same one: a router or a VPN may be answering for them"
+        ),
+    };
     found.say(
         "mac",
         "arp",
         format!(
-            "this machine's neighbour table has {} at {} on {}",
+            "this machine's neighbour table has {} at {} on {}{others}",
             found.address, neighbour.mac, neighbour.interface
         ),
     );

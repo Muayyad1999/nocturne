@@ -109,6 +109,12 @@ a device that could not be read knows is missing from the finds.
   for what answered → MAC from the workstation's neighbour table + OUI
   vendor. Each step failing is normal; the record says what is known and how.
   A scan with no echo requests, no ports and no SNMP credential is refused.
+* On a segment this machine is attached to, a host that ignores every probe
+  still answers ARP: one that the neighbour table has an answer from is a find
+  as well, `via: "arp"`. Not so an entry somebody typed in, nor an address
+  whose hardware address answered for others too: a router that does proxy
+  ARP, or a VPN's adapter, answers for whole networks, whether or not a host
+  is there. The job log says how many were left out for that.
 * Device type: `detect::from_snmp` then `from_banner`. No match → no profile
   (the UI shows "unknown device", the terminal still works with `generic`).
   A role is suggested only from the capabilities a managed device's
@@ -238,7 +244,8 @@ against local fixtures: a TCP listener that prints an SSH banner, the
 in-crate SNMP `Agent` answering sysDescr of a known platform (register a test
 profile with `detect:` rules), a dead address; a host that answers SNMP
 only; `device_id` matching by address and by collected interface IP, and
-never across the lab/real-network line; naming when a resolver gives many
+never across the lab/real-network line; hosts known from ARP alone, and what
+answers ARP for a whole network; naming when a resolver gives many
 addresses one name, or `localhost`, and in a scan kept from before; limits
 that cannot be read; `discovery.add` naming, duplicates,
 transport choice, monitor/SNMP wiring (and `monitor: false`), ignored

@@ -6,7 +6,7 @@
 //! Cancelling is checked between addresses and inside every probe, so a
 //! stopped scan stops sending immediately rather than draining its queue.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::db;
-use crate::identify::{self, Consoles, Context, Known};
+use crate::identify::{self, Consoles, Context, Known, Neighbours};
 use crate::model::{Found, Scan, ScanRequest};
 use crate::probe::Rate;
 use crate::settings::{self, DiscoverySettings};
@@ -418,8 +418,8 @@ fn report(ctx: &JobCtx, scan_id: &str, streamed: &AtomicU64, found: Found) {
 
 /// What this machine's neighbour table adds once every address was probed: the
 /// hardware address of each host on a segment this machine is attached to, and
-/// the hosts that ignored every probe but could not ignore an ARP request. An
-/// entry somebody typed in is there whether or not a host is.
+/// the hosts that ignored every probe but could not ignore an ARP request.
+/// What answers for several addresses is no evidence of a host at any of them.
 async fn read_neighbours(
     ctx: &JobCtx,
     sweep: &Sweep<'_>,
@@ -428,7 +428,10 @@ async fn read_neighbours(
 ) -> AppResult<()> {
     ctx.status("reading this machine's neighbour table");
     let context = sweep.context;
-    let neighbours = ctx.race(async { Ok(neighbour_map(context).await) }).await?;
+    let probes = context.probes.as_ref();
+    let neighbours = ctx
+        .race(async { Ok(Neighbours::read(probes).await) })
+        .await?;
     let mut answered = HashSet::new();
     db::state(ctx.app()).amend_live(sweep.scan_id, |host| {
         identify::attach_mac(host, &neighbours);
@@ -439,15 +442,17 @@ async fn read_neighbours(
     // went unanswered; only their names are left to ask, of the resolver. As
     // many at a time as the sweep probed: a resolver that does not know an
     // address may say so only by letting the time run out.
-    let silent: Vec<(IpAddr, Neighbour)> = addresses
+    let (silent, answered_for): (Vec<_>, Vec<_>) = addresses
         .iter()
-        .filter_map(|address| {
-            let text = address.to_string();
-            let neighbour = neighbours.get(&text)?;
-            let typed_in = matches!(neighbour.state.as_str(), "permanent" | "static");
-            (!typed_in && !answered.contains(&text)).then(|| (*address, neighbour.clone()))
-        })
-        .collect();
+        .filter(|address| !answered.contains(&address.to_string()))
+        .filter_map(|address| Some((*address, neighbours.answer_for(*address)?.clone())))
+        .partition(|(_, neighbour)| neighbours.others(neighbour) == 0);
+    if !answered_for.is_empty() {
+        ctx.info(format!(
+            "{} address(es) answered no probe and share a hardware address with others in this machine's neighbour table, so nothing shows that a host is there (a router or a VPN answers for whole networks like that): they are not in the list",
+            answered_for.len()
+        ));
+    }
     let mut named = futures::stream::iter(silent)
         .map(|(address, neighbour)| silent_host(context, &neighbours, address, neighbour))
         .buffered(concurrency.max(1));
@@ -470,7 +475,7 @@ async fn read_neighbours(
 /// A host that only the neighbour table knows, and its name.
 async fn silent_host(
     context: &Context,
-    neighbours: &HashMap<String, Neighbour>,
+    neighbours: &Neighbours,
     address: IpAddr,
     neighbour: Neighbour,
 ) -> Found {
@@ -510,16 +515,6 @@ pub fn finish_find(
     known.mark(found);
     found.ignored = ignored.contains(&found.address);
     identify::suggest(found, site, role, tried);
-}
-
-async fn neighbour_map(context: &Context) -> HashMap<String, Neighbour> {
-    context
-        .probes
-        .neighbours()
-        .await
-        .into_iter()
-        .map(|neighbour| (neighbour.address.clone(), neighbour))
-        .collect()
 }
 
 /// The lab consoles served on this machine, to tell where finds stand. A lab
