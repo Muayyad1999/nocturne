@@ -155,8 +155,11 @@ standing **now**: *New*, *In the inventory* (a link to the device), *Only in
 a lab* or *Ignored* — in the order the engine skips them. An address inside
 a lab carries the LAB pill, whether or not a device of the lab holds it; one
 address can be a find in a lab and another on the real network, and both are
-listed. A crawl find also says who told us (device, table, interfaces, the
-name it reported) and the path from the seed. One that answered no probe
+listed. A crawl's table shows which device each address is (the inventory's
+name for one that is managed, else the name the reporting device's table
+gives it, on that device's word) and who told us (device, table, interface);
+the find itself adds the far interface and the path from the seed. One that
+answered no probe
 says so; one nothing was sent to says that, and why in the engine's words:
 it is already managed, exists only inside a lab, or the settings keep
 discovery away from it. A field nothing measured is empty, not "none". A row

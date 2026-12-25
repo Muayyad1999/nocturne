@@ -13,8 +13,9 @@
  *    said as that, never as "nothing there"; a device type nobody matched is
  *    *Unknown device*, never a guess from ports or a vendor.
  * 2. **Counts say when they were counted.** A scan's record is what it saw
- *    when it ran; where each find stands now (new, in the inventory,
- *    ignored) is re-read on every read, and the screen keeps the two apart.
+ *    when it ran; where each find stands now (new, in the inventory, only
+ *    in a lab, ignored) is re-read on every read, and the screen keeps the
+ *    two apart.
  * 3. **Nothing is sent or added without a person asking.** Scans start from
  *    the drawer, adds go through the preview, and the SNMP credentials a
  *    scan offers are chosen by name — no secret is ever on this screen.
