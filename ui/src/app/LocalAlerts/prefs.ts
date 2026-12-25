@@ -149,7 +149,15 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   });
 }
 
-/** Whether this screen is muted at `now` (this screen's clock). */
-export function mutedNow(prefs: Pick<ThisScreenPrefs, 'muted_until'>, now: number): boolean {
-  return prefs.muted_until === 'manual' || (typeof prefs.muted_until === 'number' && now < prefs.muted_until);
+/** The longest mute that ends by itself. */
+export const LONGEST_MUTE_MS = 4 * 60 * 60_000;
+
+/**
+ * Whether this screen is muted at `now` (this screen's clock). A mute with
+ * more than the longest one left was chosen on a clock that has been put
+ * right since — a computer whose battery is empty starts in another year —
+ * and is over: until that clock came round again, nothing would ring here.
+ */
+export function mutedNow({ muted_until: until }: Pick<ThisScreenPrefs, 'muted_until'>, now: number): boolean {
+  return until === 'manual' || (until !== null && now < until && until - now <= LONGEST_MUTE_MS);
 }

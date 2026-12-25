@@ -250,6 +250,30 @@ describe('the strip', () => {
     expect(readSilenced(started.storage)).toEqual({});
   });
 
+  it('Mute here lasts as long as it says, and offers the way back', async () => {
+    await startScreen();
+    await announce(firing(), 1_000);
+    const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const choose = (label: string) => {
+      act(() => button('Mute here', strip()!).click());
+      const choice = items().find((item) => item.textContent === label);
+      if (!choice) throw new Error(`"${label}" is not among: ${items().map((item) => item.textContent).join(', ')}`);
+      act(() => choice.click());
+    };
+    for (const [label, minutes] of [
+      ['For 15 minutes', 15],
+      ['For an hour', 60],
+      ['For four hours', 240],
+    ] as const) {
+      choose(label);
+      expect(getThisScreen().muted_until).toBe(Date.now() + minutes * 60_000);
+      choose('Unmute this screen');
+      expect(getThisScreen().muted_until).toBeNull();
+    }
+    choose('Until unmuted');
+    expect(getThisScreen().muted_until).toBe('manual');
+  });
+
   it('in the list, a press counts on a row that stayed where it was and not on one that has just moved', async () => {
     const started = await startScreen();
     const core = firing({ severity: 'critical', title: 'Core switch is not answering' });

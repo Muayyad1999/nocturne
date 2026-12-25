@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useConnection } from '@/api/connection';
 import type { ChannelRow, ScreenSettings } from '@/api/types/monitor';
 import { fakeActivation, fakeAudio, fakeStorage, fullStorage } from './fakes.fixture';
-import { DEFAULT_PREFS, getThisScreen, parsePrefs, PREFS_KEY, reloadThisScreen, setThisScreen } from './prefs';
-import { askForBrowserNotifications, soundState } from './thisScreen';
+import { DEFAULT_PREFS, getThisScreen, mutedNow, parsePrefs, PREFS_KEY, reloadThisScreen, setThisScreen } from './prefs';
+import { askForBrowserNotifications, muteThisScreen, soundState, unmuteThisScreen } from './thisScreen';
 import type { ThisScreenPrefs } from './types';
 
 afterEach(() => {
@@ -66,6 +66,28 @@ describe('this screen', () => {
     setThisScreen({ volume: 20 });
     expect(getThisScreen().volume).toBe(20);
     setThisScreen({ ...DEFAULT_PREFS });
+  });
+});
+
+describe('a mute', () => {
+  it('ends when its time is up, and also when the clock it was chosen on was wrong', () => {
+    const now = new Date(2026, 11, 5, 3, 0).getTime();
+    const HOUR = 3_600_000;
+    const muted = (muted_until: ThisScreenPrefs['muted_until']) => mutedNow({ muted_until }, now);
+    expect([null, now - 1, now, now + 1, now + 4 * HOUR].map(muted)).toEqual([false, false, false, true, true]);
+    // A computer whose battery is empty started a year ahead, somebody muted it for a quarter of an hour, and its clock was put right.
+    expect(muted(now + 365 * 24 * HOUR)).toBe(false);
+    expect(muted('manual')).toBe(true);
+  });
+
+  it('that is asked for longer than the longest is the longest, not none', () => {
+    vi.stubGlobal('localStorage', fakeStorage());
+    reloadThisScreen();
+    muteThisScreen(24 * 3_600_000);
+    expect(mutedNow(getThisScreen(), Date.now())).toBe(true);
+    expect(mutedNow(getThisScreen(), Date.now() + 4 * 3_600_000)).toBe(false);
+    unmuteThisScreen();
+    expect(getThisScreen().muted_until).toBeNull();
   });
 });
 

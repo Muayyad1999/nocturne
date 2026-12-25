@@ -17,7 +17,7 @@ import { useNow } from '@/lib/useNow';
 import { listensTo, screenChannels } from './decide';
 import { pageGate, type GateSnapshot } from './gate';
 import { ownSoundBuffer } from './ownSound';
-import { getThisScreen, mutedNow, setThisScreen, usePrefsStore, type PrefsChange } from './prefs';
+import { getThisScreen, LONGEST_MUTE_MS, mutedNow, setThisScreen, usePrefsStore, type PrefsChange } from './prefs';
 import { inQuietHours } from './quiet';
 import { scoreFor } from './sounds';
 import { isLocalVoice } from './speech';
@@ -59,13 +59,13 @@ export function useChannelRows(): ChannelRow[] | undefined {
 export const MUTE_CHOICES: readonly { label: string; ms: number | 'manual' }[] = [
   { label: 'For 15 minutes', ms: 15 * 60_000 },
   { label: 'For an hour', ms: 60 * 60_000 },
-  { label: 'For four hours', ms: 4 * 60 * 60_000 },
+  { label: 'For four hours', ms: LONGEST_MUTE_MS },
   { label: 'Until unmuted', ms: 'manual' },
 ];
 
-/** Mutes this screen's sound and speech; the strip, the signs and system notifications go on. */
+/** Mutes this screen's sound and speech, for four hours at most or until unmuted; the strip, the signs and system notifications go on. */
 export function muteThisScreen(ms: number | 'manual'): void {
-  setThisScreen({ muted_until: ms === 'manual' ? 'manual' : Date.now() + ms });
+  setThisScreen({ muted_until: ms === 'manual' ? 'manual' : Date.now() + Math.min(ms, LONGEST_MUTE_MS) });
 }
 
 export function unmuteThisScreen(): void {

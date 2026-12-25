@@ -205,6 +205,16 @@ describe('local alerts in the shell', () => {
     expect(JSON.parse(window.localStorage.getItem('nocturne.screen') ?? '{}')).toEqual(getThisScreen());
   });
 
+  it('a mute that runs out is shown as over, though nothing happens that says so', async () => {
+    const { setThisScreen, useCommands } = await openPage();
+    await click(document.body);
+    act(() => setThisScreen({ muted_until: Date.now() + 15 * 60_000 }));
+    const unmute = () => Object.values(useCommands.getState().commands).some((command) => command.title === 'Unmute this screen');
+    expect([soundItem()?.textContent?.startsWith('Muted until '), unmute()]).toEqual([true, true]);
+    await pass(16 * 60_000);
+    expect([soundItem()?.textContent, unmute()]).toEqual(['Sound on', false]);
+  });
+
   it('a channel changed or switched off in Monitoring counts at once', async () => {
     await openPage();
     await announce(firing());

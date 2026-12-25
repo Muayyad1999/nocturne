@@ -361,7 +361,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const lookElsewhere = (): void => {
     if (apis.gate.snapshot().state !== 'waiting' || (heldBack.size === 0 && !test?.owed)) return;
     void apis.election.playsElsewhere().then((plays) => {
-      if (disposed || plays === elsewhere) return;
+      if (plays === elsewhere) return;
       elsewhere = plays;
       // The other tab plays the test, so no click here is waited for.
       if (plays && test) test.owed = false;
