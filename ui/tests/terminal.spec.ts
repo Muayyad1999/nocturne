@@ -358,6 +358,20 @@ test.describe('Terminal', () => {
     await expect(sheet).toContainText(`One line, and it is disruptive. ${survey}.`);
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
+    // The words and the button stay in sight when the line is a script, with
+    // spaces to break at or without, on a wide window and on a narrow one.
+    const window = page.viewportSize() ?? { width: 1280, height: 800 };
+    for (const script of ['radio scan wlan1 duration=10 '.repeat(200), `radio scan ${'w'.repeat(5000)}`]) {
+      await paste(script);
+      for (const width of [window.width, 480]) {
+        await page.setViewportSize({ width, height: window.height });
+        await expect(sheet.getByText('from Monitoring → Radio links.')).toBeInViewport({ ratio: 0.99 });
+        await expect(sheet.getByRole('button', { name: 'Paste anyway' })).toBeInViewport({ ratio: 0.99 });
+      }
+      await page.setViewportSize(window);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+    }
     // What was typed after it has arrived, so whatever had been sent before has too.
     await typeInTerminal(page, 'say BOTH-REFUSED\r');
     await expectOnScreen(page, '[BOTH-REFUSED]');

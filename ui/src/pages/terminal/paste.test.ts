@@ -128,6 +128,17 @@ describe('pasteRisk', () => {
     expect(pasteRisk([RELOAD, SURVEY]).headline).toBe(RELOAD.reason);
   });
 
+  it('keeps what a reason says when the command it quotes is a script of thousands of characters', () => {
+    const words = SURVEY.reason.replace('`radio scan wlan1`', '');
+    for (const script of ['radio scan wlan1 save-file=scan '.repeat(200), `radio scan ${'w'.repeat(5000)}`]) {
+      const { headline } = pasteRisk([line(script, 'disruptive', `\`${script}\`${words}`)]);
+      expect(headline?.startsWith('`radio scan w')).toBe(true);
+      expect(headline?.endsWith(`\`${words}`)).toBe(true);
+      expect(headline?.length).toBeLessThan(220);
+    }
+    expect(pasteRisk([SURVEY]).headline).toBe(SURVEY.reason);
+  });
+
   it('has no headline when everything is read-only', () => {
     expect(pasteRisk([VERSION]).headline).toBeNull();
   });

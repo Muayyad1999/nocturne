@@ -64,11 +64,24 @@ export interface PasteRisk {
   disruptive: number;
   /** Lines the policy calls dangerous. */
   dangerous: number;
-  /** The first reason worth repeating in the summary. */
+  /** The first reason worth repeating in the summary, short enough for one. */
   headline: string | null;
 }
 
 const RANK: Record<CommandClass, number> = { read_only: 0, change: 1, disruptive: 2, dangerous: 3 };
+
+/**
+ * A reason as a sentence to read. It quotes the command first and says what
+ * the command does after that, and a command can be a script of thousands of
+ * characters on one line: in full it pushes what is said of it off the
+ * screen, and the buttons with it. So the middle goes; the sheet shows the
+ * whole line as it is.
+ */
+function readable(reason: string): string {
+  const characters = [...reason];
+  if (characters.length <= 220) return reason;
+  return `${characters.slice(0, 80).join('')} … ${characters.slice(-120).join('')}`;
+}
 
 export function pasteRisk(classes: readonly TerminalLineClass[]): PasteRisk {
   let changes = 0;
@@ -86,7 +99,7 @@ export function pasteRisk(classes: readonly TerminalLineClass[]): PasteRisk {
     changes,
     disruptive,
     dangerous,
-    headline: worst && worst.class !== 'read_only' ? worst.reason : null,
+    headline: worst && worst.class !== 'read_only' ? readable(worst.reason) : null,
   };
 }
 
