@@ -4,7 +4,7 @@
  *
  * The route is `config/:tab?`; everything that makes a view worth sharing is
  * in the query string (`?device=`, `?kind=`, `?q=`, `?regex=1`, and for a
- * history the version, the comparison and the line: `history.ts`), so a
+ * history the version, the comparison and the line: `place.ts`), so a
  * search result or one device's change can be pasted into a ticket. A device
  * without a tab (`/config?device=…`) is its history. The backend contract is
  * `docs/dev/features/config.md` and `src/api/types/config.ts`.
@@ -40,7 +40,7 @@ import { ComplianceTab } from './Compliance';
 import styles from './Config.module.css';
 import { useBackup, useCoverage, useUnsaved } from './data';
 import { HistoryTab } from './History';
-import { HISTORY_ONLY, historyPath, NOWHERE, placeQuery, readPlace } from './history';
+import { HISTORY_ONLY, historyPath, NOWHERE, placeQuery, readPlace } from './place';
 import { IntendedTab } from './Intended';
 import { useMethods } from './methods';
 import { NetworkSearchTab } from './NetworkSearch';

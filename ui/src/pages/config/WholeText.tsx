@@ -17,9 +17,10 @@ import { Icon } from '@/design/Icon';
 import { SearchInput } from '@/design/SearchInput';
 import { Skeleton } from '@/design/Skeleton';
 import { TimeAgo } from '@/design/TimeAgo';
+import { plural } from '@/lib/format';
 import { useConfigText } from './data';
 import { findInText, lineRange, matchOnLine } from './find';
-import type { HistoryPlace } from './history';
+import type { HistoryPlace } from './place';
 import styles from './History.module.css';
 import { RedactedNote } from './Redacted';
 import type { Go } from './VersionPane';
@@ -163,7 +164,8 @@ export function WholeText({ version, kind, place, go, revealed, onSecrets }: Who
               : count === 0
                 ? 'no match'
                 : current === null
-                  ? `${count} further on`
+                  ? // At the line the reader was sent to, which this search does not find itself.
+                    plural(count, 'match', 'matches')
                   : `${current + 1} of ${count}`}
           </span>
         )}

@@ -21,7 +21,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { cx } from '@/lib/cx';
 import { formatCount, plural } from '@/lib/format';
-import { changeName, loadedWords, madeBy, noLongerKept } from './history';
+import { changeName, loadedWords, madeBy, noLongerKept } from './wording';
 import styles from './History.module.css';
 import { originLabel } from './vocab';
 

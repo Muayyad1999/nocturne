@@ -22,7 +22,7 @@ import { toast } from '@/design/Toast';
 import { formatCount, plural } from '@/lib/format';
 import { formatDate } from '@/lib/time';
 import { useDeleteVersions, useDeletionPlan } from './data';
-import { dayStart, goneSpan, goneWords } from './history';
+import { dayStart, goneSpan, goneWords } from './wording';
 import styles from './History.module.css';
 import { KIND_LABEL } from './vocab';
 

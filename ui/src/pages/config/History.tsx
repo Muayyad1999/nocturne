@@ -6,7 +6,7 @@
  * lines it added and removed, whose doing it was. Right: one of them, opened
  * on what it changed, with its whole text beside that; or a comparison — with
  * any other version, with another device, or with what the device has saved.
- * Everything on screen is in the address (`history.ts`), so it can be handed
+ * Everything on screen is in the address (`place.ts`), so it can be handed
  * to somebody else and gone back from.
  *
  * Running and startup are two histories, each with its own numbers. Counting
@@ -34,7 +34,7 @@ import { DevicePane, UnsavedPane } from './Compare';
 import { useHistory, useVersion } from './data';
 import { DeleteVersions } from './DeleteVersions';
 import { DevicePicker } from './DevicePicker';
-import { NOWHERE, type HistoryPlace } from './history';
+import { NOWHERE, type HistoryPlace } from './place';
 import styles from './History.module.css';
 import { VersionList } from './VersionList';
 import { VersionPane, type Go } from './VersionPane';

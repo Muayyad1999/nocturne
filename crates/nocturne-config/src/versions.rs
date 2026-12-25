@@ -234,7 +234,8 @@ fn from_row(app: &App, mut row: db::VersionRow) -> AppResult<ConfigVersion> {
 fn placed(app: &App, row: db::VersionRow) -> AppResult<ConfigVersion> {
     let neighbours = db::neighbours(app.store(), &row)?;
     let mut version = from_row(app, row)?;
-    version.replaced_at = neighbours.replaced_at;
+    // Not before it came, whatever the clock was set to in between.
+    version.replaced_at = neighbours.replaced_at.map(|at| at.max(version.first_seen));
     if let Some(id) = neighbours.previous
         && let Some(previous) = db::version(app.store(), id)?
     {

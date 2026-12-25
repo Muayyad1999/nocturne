@@ -24,15 +24,8 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { toast } from '@/design/Toast';
 import { formatBytes, plural } from '@/lib/format';
 import { useDiff, usePin, useRestore, useUnpin } from './data';
-import {
-  againstSentence,
-  cameSentence,
-  madeBy,
-  minute,
-  neededBy,
-  noLongerKept,
-  type HistoryPlace,
-} from './history';
+import type { HistoryPlace } from './place';
+import { againstSentence, cameSentence, madeBy, minute, neededBy, noLongerKept } from './wording';
 import styles from './History.module.css';
 import { RedactedNote } from './Redacted';
 import { askToReveal } from './reveal';

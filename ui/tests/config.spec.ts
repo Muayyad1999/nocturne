@@ -16,134 +16,26 @@
  * verdicts on a real switch.
  */
 
-import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
+import { atTheConsole, backUp, CONFIGURED, startLab, startStage, type Stage } from './config-support';
 import { openApp, pageLoaded, watchConsole } from './support/app';
-import { startBackend, type Backend } from './support/backend';
-import { rpcFor, type Rpc } from './support/seed';
-
-const run = promisify(execFile);
-const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
+import type { Backend } from './support/backend';
+import { rpcFor } from './support/seed';
 
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 
+let stage: Stage;
 let backend: Backend;
-let uiDir: string;
 
 test.beforeAll(async () => {
   test.setTimeout(300_000);
-  // Built outside `ui/dist`: the server crate embeds that directory, so
-  // writing to it would make cargo rebuild the whole binary first.
-  uiDir = await mkdtemp(join(tmpdir(), 'nocturne-ui-'));
-  await run('pnpm', ['exec', 'vite', 'build', '--outDir', uiDir, '--emptyOutDir'], {
-    cwd: UI_DIR,
-    timeout: 240_000,
-  });
-  backend = await startBackend({ uiDir });
+  stage = await startStage();
+  backend = stage.backend;
 });
 
 test.afterAll(async () => {
-  await backend?.stop();
-  if (uiDir) await rm(uiDir, { recursive: true, force: true });
+  await stage?.stop();
 });
-
-// ----------------------------------------------------------------- the lab
-
-/** The running lab, so each test can stop the one before it (only eight may run). */
-let running: string | null = null;
-
-interface Lab {
-  id: string;
-  /** Inventory ids by node name. */
-  devices: Record<string, string>;
-}
-
-/**
- * A lab with simulated IOS switches, started, and the inventory ids of its
- * nodes. The simulator speaks IOS, so `cisco_ios` drives it and everything
- * the screen shows — the configuration text, the diff, the compliance
- * verdicts — is the real pipeline's work.
- */
-async function startLab(rpc: Rpc, name: string, nodes: string[]): Promise<Lab> {
-  if (running) await rpc('labs.stop', { id: running });
-  const lab = await rpc<{ id: string }>('labs.create', { name });
-  for (const node of nodes) {
-    await rpc('labs.node.add', { lab_id: lab.id, model: 'switch', name: node });
-  }
-  await rpc('labs.start', { id: lab.id });
-  running = lab.id;
-
-  const devices = await rpc<{ id: string; name: string }[]>('devices.list', {});
-  const ids: Record<string, string> = {};
-  for (const node of nodes) {
-    const found = devices.find((device) => device.name === `${name}/${node}`);
-    if (!found) throw new Error(`the lab did not produce a device for ${node}`);
-    ids[node] = found.id;
-  }
-  return { id: lab.id, devices: ids };
-}
-
-/** Backs the devices up through the API, for tests that start from "captured". */
-async function backUp(rpc: Rpc, deviceIds: string[]): Promise<void> {
-  const started = await rpc<{ job_id: string }>('config.backup', { device_ids: deviceIds });
-  await expect
-    .poll(async () => (await rpc<{ state: string }>('jobs.get', { id: started.job_id })).state, {
-      timeout: 60_000,
-    })
-    .not.toBe('running');
-}
-
-/** Replaces a lab node's configuration at its own console, and reboots it onto it. */
-async function atTheConsole(rpc: Rpc, lab: string, node: string, startup: string): Promise<void> {
-  const result = await rpc<{ rejected: { line: string; error: string }[] }>('labs.node.config_set', {
-    lab_id: lab,
-    node,
-    startup,
-  });
-  expect(result.rejected, 'the simulator rejected a line of the configuration').toEqual([]);
-}
-
-/**
- * A switch configuration with two descriptions, a user password and an SNMP
- * community in it: changes a diff can show and secrets redaction must hide.
- * No `enable secret`, because setting one locks Nocturne's own credential
- * out of privileged mode and the next backup then fails — which is correct
- * of it, and not what these tests are about.
- */
-const CONFIGURED = `!
-version 15.2
-no service password-encryption
-!
-hostname SW1
-!
-username netops privilege 15 password 0 sup3rsecret
-no aaa new-model
-!
-snmp-server community public RO
-!
-spanning-tree mode pvst
-!
-interface FastEthernet0/1
- description uplink to dist-1
-!
-interface FastEthernet0/2
- description reception desk
-!
-interface Vlan1
- no ip address
- shutdown
-!
-line con 0
-line vty 0 4
- login
-!
-end
-`;
 
 // --------------------------------------------------------------------- tests
 
@@ -280,8 +172,9 @@ test.describe('two versions of one device', () => {
     await openApp(page, `/config/history?device=${device}`, { backend });
     await expect(page.getByTestId('version-row')).toHaveCount(2);
 
-    // The latest capture is shown, and the secrets in it are marked as
-    // secrets — not drawn as if they were values.
+    // In the whole text the secrets are marked as secrets — not drawn as if
+    // they were values.
+    await page.getByRole('tab', { name: 'Whole text' }).click();
     const note = page.getByTestId('redaction-note');
     await expect(note).toContainText('Secrets hidden');
     await expect(note).toContainText('2 secrets taken out in 2 places');
@@ -295,10 +188,12 @@ test.describe('two versions of one device', () => {
     await expect(page.getByTestId('find-count')).toHaveText('1 of 2');
 
     // Tick both versions: the diff is the engine's, down to the line numbers.
-    for (const version of versions) {
-      await page.getByRole('checkbox', { name: `Compare version ${version.id}` }).check();
+    for (const number of [1, 2]) {
+      await page.getByRole('checkbox', { name: `Compare version ${number}` }).check();
     }
-    await expect(page.getByText(/Version \d+ compared with version \d+/)).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Version 2 compared with version 1' }),
+    ).toBeVisible();
     const added = page.getByTestId('diff-line').filter({ hasText: 'description uplink to dist-1' });
     await expect(added).toBeVisible();
     await expect(page.getByTestId('diff-line').filter({ hasText: 'username netops' })).toContainText(

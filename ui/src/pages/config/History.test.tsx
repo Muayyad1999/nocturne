@@ -1,0 +1,305 @@
+// @vitest-environment happy-dom
+/**
+ * The history as somebody walks through it: what a version opens on, what two
+ * ticks compare, where a link leads. The engine is stood in for; the address
+ * is the real one, so Back and a copied link are what they are in the browser.
+ */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConfigVersion, Coverage, DiffResult, UnsavedReport } from '@/api/types/config';
+import { historyPath, readPlace } from './place';
+import { HistoryTab } from './History';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const HOUR = 3_600_000;
+
+function version(number: number, partial: Partial<ConfigVersion> = {}): ConfigVersion {
+  return {
+    id: number * 100,
+    number,
+    device_id: 'd1',
+    kind: 'running',
+    sha256: 'abcdef0123456789',
+    lines: 115,
+    bytes: 4096,
+    first_seen: Date.now() - (10 - number) * HOUR,
+    last_seen: Date.now() - (9 - number) * HOUR,
+    origin: 'scheduled',
+    pinned: false,
+    ...(number > 1 ? { previous_id: (number - 1) * 100, previous_number: number - 1, added: 1, removed: 1 } : {}),
+    ...partial,
+  };
+}
+
+const engine = vi.hoisted(() => ({
+  listed: [] as unknown[],
+  byId: {} as Record<number, unknown>,
+  diffs: [] as [number | null, number | null][],
+}));
+vi.mock('./data', () => {
+  const idle = { isPending: false, isError: false, isFetching: false, refetch: () => undefined };
+  const mutation = () => ({ isPending: false, mutate: () => undefined });
+  return {
+    useHistory: () => ({
+      ...idle,
+      data: { pages: [engine.listed] },
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: () => undefined,
+    }),
+    useVersion: (id: number | null) => ({
+      ...idle,
+      isPending: id === null,
+      data: id === null ? undefined : [engine.byId[id]].filter(Boolean),
+    }),
+    useDiff: (a: number | null, b: number | null) => {
+      if (engine.diffs.at(-1)?.join() !== [a, b].join()) engine.diffs.push([a, b]);
+      return { ...idle, data: a === null || b === null ? undefined : diff(a, b) };
+    },
+    useConfigText: (id: number) => ({
+      ...idle,
+      data: { version: version(id / 100), text: `hostname SW1-${id}\n`, redacted: true },
+    }),
+    useUnsavedLines: () => ({ ...idle, data: diff(1, 2) }),
+    useCompare: () => ({ ...idle, data: diff(1, 2) }),
+    useDeletionPlan: () => ({
+      ...idle,
+      data: {
+        deleted: 1,
+        kept_pinned: [],
+        kept_newest: [],
+        dry_run: true,
+        versions: [{ id: 200, number: 2, kind: 'running', lines: 1, first_seen: 1 }],
+      },
+    }),
+    useDeleteVersions: () => ({
+      isPending: false,
+      mutate: (_: unknown, handlers: { onSuccess: (result: unknown) => void }) =>
+        handlers.onSuccess({
+          deleted: 1,
+          kept_pinned: [],
+          kept_newest: [],
+          dry_run: false,
+          versions: [{ id: 200, number: 2, kind: 'running', lines: 1, first_seen: 1 }],
+        }),
+    }),
+    usePin: mutation,
+    useUnpin: mutation,
+    useRestore: mutation,
+  };
+});
+vi.mock('./ConfigView', () => ({ default: () => <div data-testid="config-view" /> }));
+
+function diff(a: number, b: number): DiffResult {
+  return {
+    a: version(a / 100),
+    b: version(b / 100),
+    redacted: true,
+    sections: [],
+    diff: { added: 1, removed: 0, lines: [{ tag: '+', text: `vlan ${b}`, new_line: 1 }] },
+  };
+}
+
+const COVERAGE: Coverage[] = [
+  {
+    device_id: 'd1',
+    name: 'SW1',
+    profile: 'cisco_ios',
+    lab: false,
+    versions: 7,
+    running: { version_id: 400, number: 4, versions: 4, fetched_at: 1, lines: 115, sha256: 'x' },
+    startup: { version_id: 401, number: 3, versions: 3, fetched_at: 1, lines: 115, sha256: 'x' },
+  },
+];
+
+let root: Root;
+let host: HTMLElement;
+let address = '';
+let back: () => void = () => undefined;
+const onBackUp = vi.fn();
+
+/** The tab between the address and itself, the way `index.tsx` puts it there. */
+function Page({ unsaved }: { unsaved?: UnsavedReport }) {
+  const [search] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  address = `${location.pathname}${location.search}`;
+  back = () => void navigate(-1);
+  const place = readPlace(search);
+  return (
+    <HistoryTab
+      coverage={COVERAGE}
+      loading={false}
+      place={place}
+      go={(changes, how) =>
+        void navigate(historyPath({ ...place, ...changes, device: 'd1' }), { replace: how === 'refine' })
+      }
+      unsaved={unsaved}
+      onBackUp={onBackUp}
+      backingUp={false}
+    />
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  engine.listed = [version(4), version(3), version(2), version(1)];
+  engine.byId = {};
+  engine.diffs = [];
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+async function open(path: string, unsaved?: UnsavedReport): Promise<void> {
+  await act(async () => {
+    root.render(
+      <MemoryRouter initialEntries={[path]}>
+        <Page unsaved={unsaved} />
+      </MemoryRouter>,
+    );
+    await vi.dynamicImportSettled();
+  });
+}
+
+const words = () => host.textContent ?? '';
+const title = () => host.querySelector('h2')?.textContent ?? '';
+const tab = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '';
+const list = (number: number) =>
+  [...host.querySelectorAll<HTMLElement>('[data-version-button]')].find((entry) =>
+    entry.textContent?.startsWith(`Version ${number}`),
+  )!;
+const tick = (number: number) =>
+  act(async () => (host.querySelector(`[aria-label="Compare version ${number}"]`) as HTMLElement).click());
+const click = (element: Element | undefined | null) => act(async () => (element as HTMLElement).click());
+const button = (name: RegExp) =>
+  [...document.querySelectorAll('button')].find((entry) => name.test(entry.textContent ?? ''));
+
+describe('a version', () => {
+  it('opens on what it changed, against the one before it', async () => {
+    await open('/config/history?device=d1');
+    expect(title()).toContain('Version 4');
+    expect(title()).toContain('Newest');
+    expect(tab()).toContain('What it changed');
+    expect(engine.diffs.at(-1)).toEqual([300, 400]);
+    expect(words()).toContain('Against version 3, which it replaced.');
+    await click(list(2));
+    expect(engine.diffs.at(-1)).toEqual([100, 200]);
+    expect(address).toBe('/config/history?device=d1&version=200');
+  });
+
+  it('that is the first one opens on its text, because there is nothing it changed', async () => {
+    await open('/config/history?device=d1&version=100');
+    expect(tab()).toBe('Whole text');
+    expect(host.querySelector('[data-testid="config-view"]')).not.toBeNull();
+    await click([...host.querySelectorAll('[role="tab"]')][0]);
+    expect(host.querySelector('[data-testid="nothing-before"]')?.textContent).toContain(
+      'This is the first version that was stored',
+    );
+  });
+
+  it('is gone back from, and typing does not stand in the way', async () => {
+    await open('/config/history?device=d1');
+    await click(list(3));
+    await click([...host.querySelectorAll('[role="tab"]')][1]);
+    expect(address).toBe('/config/history?device=d1&version=300&view=text');
+    await act(async () => back());
+    expect(address).toBe('/config/history?device=d1&version=300');
+    await act(async () => back());
+    expect(title()).toContain('Version 4');
+  });
+
+  it('from a link is found even when it is not among those that are loaded', async () => {
+    engine.byId = { 50: version(4, { id: 50, number: 1, previous_id: undefined }) };
+    await open('/config/history?device=d1&version=50&view=text');
+    expect(title()).toContain('Version 1');
+    expect(title()).not.toContain('Newest');
+  });
+
+  it('that has been deleted since is said to be, instead of another one shown in its place', async () => {
+    await open('/config/history?device=d1&version=777');
+    expect(words()).toContain('That version is no longer stored');
+    await click(button(/^Open the newest one$/));
+    expect(title()).toContain('Version 4');
+  });
+});
+
+describe('two ticks', () => {
+  it('compare the newer version with the older one, whichever was ticked first', async () => {
+    await open('/config/history?device=d1');
+    await tick(4);
+    // One tick alone opens nothing.
+    expect(address).toBe('/config/history?device=d1');
+    await tick(2);
+    expect(address).toBe('/config/history?device=d1&version=400&against=200');
+    expect(title()).toContain('Version 4 compared with version 2');
+    expect(engine.diffs.at(-1)).toEqual([200, 400]);
+    // A third one takes the place of the older of the two.
+    await tick(3);
+    expect(title()).toContain('Version 4 compared with version 3');
+    await tick(3);
+    expect(address).toBe('/config/history?device=d1&version=400');
+    expect(tab()).toContain('What it changed');
+  });
+});
+
+describe('what else is offered', () => {
+  it('counts the versions of this history, not those of running and startup together', async () => {
+    await open('/config/history?device=d1');
+    expect(host.querySelector('[data-testid="version-count"]')?.textContent).toBe('4 versions');
+  });
+
+  it('leads to the unsaved lines when there are some, and only then', async () => {
+    const report: UnsavedReport = {
+      saved: 0,
+      not_comparable: [],
+      devices: [
+        {
+          device_id: 'd1',
+          name: 'SW1',
+          lab: false,
+          running_version_id: 400,
+          startup_version_id: 401,
+          added: 3,
+          removed: 1,
+          fetched_at: 1,
+        },
+      ],
+    };
+    await open('/config/history?device=d1', { ...report, devices: [] });
+    expect(button(/unsaved line/)).toBeUndefined();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open('/config/history?device=d1', report);
+    await click(button(/^4 unsaved lines$/));
+    expect(address).toBe('/config/history?device=d1&view=unsaved');
+    expect(title()).toBe('What SW1 has not saved');
+    // No version is on screen now, so none is marked.
+    expect(host.querySelector('[data-testid="version-row"][data-on]')).toBeNull();
+  });
+
+  it('goes to the newest version when the one on screen has been deleted', async () => {
+    await open('/config/history?device=d1&version=200');
+    await click(host.querySelector('[aria-label="More for this version"]'));
+    await click([...document.querySelectorAll('[role="menuitem"]')].at(-1));
+    await click(button(/^Delete 1 version$/));
+    expect(address).toBe('/config/history?device=d1');
+    expect(title()).toContain('Version 4');
+  });
+
+  it('does not take a device nothing was captured from for one with an empty configuration', async () => {
+    engine.listed = [];
+    await open('/config/history?device=d1');
+    expect(words()).toContain('No running configuration has ever been captured from SW1');
+    await click(button(/^Back up this device now$/));
+    expect(onBackUp).toHaveBeenCalledWith('d1');
+  });
+});

@@ -32,7 +32,7 @@ import { Tooltip } from '@/design/Tooltip';
 import { formatCount, plural } from '@/lib/format';
 import { useMissing, useSearch } from './data';
 import { splitMatches } from './find';
-import { hitPath } from './history';
+import { hitPath } from './place';
 import styles from './NetworkSearch.module.css';
 import { RedactedLine } from './Redacted';
 import { sectionLabel } from './vocab';
