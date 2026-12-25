@@ -268,12 +268,14 @@ pub fn but_for_the_offer(mut answer: Value) -> Value {
             *also_in = Value::Null;
         }
     }
-    if let Some(how) = answer["how"].as_array_mut()
-        && how
-            .first()
-            .is_some_and(|step| step == "looked in the real network")
-    {
-        how.remove(0);
+    if let Some(how) = answer.get_mut("how").and_then(Value::as_array_mut) {
+        let says_where = |step: &Value| {
+            let step = step.as_str().expect("a sentence");
+            step.starts_with("looked in the ")
+        };
+        if how.first().is_some_and(says_where) {
+            how.remove(0);
+        }
     }
     answer
 }
@@ -1497,6 +1499,39 @@ async fn a_lab_built_after_the_map_was_arranged_is_drawn_as_a_whole_and_moves_no
     );
     // A drawing, not a row of leftovers: the core above its access switches.
     assert!(lab[&twin.core1].y < lab[&twin.sw1].y, "{lab:#?}");
+}
+
+#[tokio::test]
+async fn placing_something_in_a_lab_moves_nothing_in_the_real_network() {
+    let app = with_labs(CAMPUS).build();
+    small_campus(&app, REAL);
+    let twin = small_campus(&app, TWIN);
+    let before = call(&app, "topology.get", Value::Null).await;
+    let core = places(&before, true)[&twin.core1];
+    call(
+        &app,
+        "topology.layout.save",
+        json!({"positions": {twin.core1.as_str(): {"x": core.x + 40.0, "y": core.y}}}),
+    )
+    .await;
+    let after = call(&app, "topology.get", Value::Null).await;
+    assert_eq!(places(&after, false), places(&before, false));
+    assert_eq!(places(&after, true)[&twin.core1].x, core.x + 40.0);
+}
+
+#[tokio::test]
+async fn a_real_network_found_after_the_lab_was_arranged_is_not_drawn_on_top_of_it() {
+    let app = with_labs(CAMPUS).build();
+    small_campus(&app, TWIN);
+    call(&app, "topology.autolayout", json!({})).await;
+    let demo = call(&app, "topology.get", Value::Null).await;
+    small_campus(&app, REAL);
+    let both = call(&app, "topology.get", Value::Null).await;
+    assert_eq!(places(&both, true), places(&demo, true));
+    assert!(beside(
+        extent(&places(&both, false)),
+        extent(&places(&both, true))
+    ));
 }
 
 #[tokio::test]

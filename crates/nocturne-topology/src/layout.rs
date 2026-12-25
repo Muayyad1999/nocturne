@@ -56,7 +56,8 @@ pub fn run(
         let mut block = if index == 0 {
             arrange(part, algorithm, &own, root)
         } else if own.is_empty() {
-            block_beside(part, algorithm, root, &placed)
+            let block = arrange(part, algorithm, &own, root);
+            beside(block, &placed)
         } else {
             around_the_pinned(part, algorithm, root, &own)
         };
@@ -88,7 +89,7 @@ pub fn complete(graph: &Graph, stored: &Positions, algorithm: Algorithm) -> Posi
     if placed.is_empty() {
         return run(graph, algorithm, &Positions::new(), None);
     }
-    for part in networks_of(graph) {
+    for (index, part) in networks_of(graph).iter().enumerate() {
         let missing: Vec<String> = part
             .nodes
             .iter()
@@ -98,10 +99,17 @@ pub fn complete(graph: &Graph, stored: &Positions, algorithm: Algorithm) -> Posi
         if missing.is_empty() {
             continue;
         }
-        let new = if missing.len() == part.nodes.len() {
-            block_beside(&part, algorithm, None, &placed)
+        let new = if missing.len() < part.nodes.len() {
+            place_near_neighbours(part, &missing, &placed)
         } else {
-            place_near_neighbours(&part, &missing, &placed)
+            let block = arrange(part, algorithm, &Positions::new(), None);
+            // Somebody has only placed something in a lab. The real network
+            // stays where it was drawn until then, if that is still free.
+            if index == 0 && !Extent::overlap(&block, &placed) {
+                block
+            } else {
+                beside(block, &placed)
+            }
         };
         placed.extend(new);
     }
@@ -157,14 +165,8 @@ fn arrange(
     positions
 }
 
-/// One network laid out as a block of its own, clear of everything placed.
-fn block_beside(
-    graph: &Graph,
-    algorithm: Algorithm,
-    root: Option<&str>,
-    placed: &Positions,
-) -> Positions {
-    let mut block = arrange(graph, algorithm, &Positions::new(), root);
+/// Move the block of one network clear of everything placed.
+fn beside(mut block: Positions, placed: &Positions) -> Positions {
     let (Some(drawing), Some(new)) = (Extent::of(placed), Extent::of(&block)) else {
         return block;
     };
@@ -256,6 +258,17 @@ impl Extent {
             known.bottom = known.bottom.max(at.y + NODE_HEIGHT / 2.0);
         }
         extent
+    }
+
+    /// Whether two drawings lie on the same piece of paper.
+    fn overlap(one: &Positions, other: &Positions) -> bool {
+        let (Some(one), Some(other)) = (Extent::of(one), Extent::of(other)) else {
+            return false;
+        };
+        one.left < other.right
+            && other.left < one.right
+            && one.top < other.bottom
+            && other.top < one.bottom
     }
 
     fn width(&self) -> f64 {
