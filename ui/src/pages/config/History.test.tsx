@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigVersion, Coverage, DiffResult, UnsavedReport } from '@/api/types/config';
+import { RpcError } from '@/api/errors';
 import { historyPath, readPlace } from './place';
 import { HistoryTab } from './History';
 
@@ -37,6 +38,8 @@ function version(number: number, partial: Partial<ConfigVersion> = {}): ConfigVe
 const engine = vi.hoisted(() => ({
   listed: [] as unknown[],
   byId: {} as Record<number, unknown>,
+  /** Why a version cannot be asked for by its id, while that is so. */
+  refusal: null as Error | null,
   diffs: [] as [number | null, number | null][],
 }));
 vi.mock('./data', () => {
@@ -51,11 +54,14 @@ vi.mock('./data', () => {
       isFetchingNextPage: false,
       fetchNextPage: () => undefined,
     }),
-    useVersion: (id: number | null) => ({
-      ...idle,
-      isPending: id === null,
-      data: id === null ? undefined : [engine.byId[id]].filter(Boolean),
-    }),
+    useVersion: (id: number | null) =>
+      engine.refusal && id !== null
+        ? { ...idle, isError: true, error: engine.refusal, refetch: () => (engine.refusal = null) }
+        : {
+            ...idle,
+            isPending: id === null,
+            data: id === null ? undefined : [engine.byId[id]].filter(Boolean),
+          },
     useDiff: (a: number | null, b: number | null) => {
       if (engine.diffs.at(-1)?.join() !== [a, b].join()) engine.diffs.push([a, b]);
       return { ...idle, data: a === null || b === null ? undefined : diff(a, b) };
@@ -121,6 +127,7 @@ let host: HTMLElement;
 let address = '';
 let back: () => void = () => undefined;
 let canRestore = true;
+let coverage = COVERAGE;
 const onBackUp = vi.fn();
 
 /** The tab between the address and itself, the way `index.tsx` puts it there. */
@@ -133,7 +140,7 @@ function Page({ unsaved }: { unsaved?: UnsavedReport }) {
   const place = readPlace(search);
   return (
     <HistoryTab
-      coverage={COVERAGE}
+      coverage={coverage}
       loading={false}
       place={place}
       go={(changes, how) =>
@@ -152,8 +159,10 @@ function Page({ unsaved }: { unsaved?: UnsavedReport }) {
 beforeEach(() => {
   localStorage.clear();
   canRestore = true;
+  coverage = COVERAGE;
   engine.listed = [version(4), version(3), version(2), version(1)];
   engine.byId = {};
+  engine.refusal = null;
   engine.diffs = [];
   host = document.createElement('div');
   document.body.append(host);
@@ -235,6 +244,18 @@ describe('a version', () => {
     expect(words()).toContain('That version is not in this history');
     await click(button(/^Open the newest one$/));
     expect(title()).toContain('Version 4');
+  });
+
+  it('that could not be asked for is not said to have been deleted', async () => {
+    engine.refusal = new RpcError('unavailable', 'The engine did not answer.');
+    engine.byId = { 50: version(4, { id: 50, number: 1, previous_id: undefined }) };
+    await open('/config/history?device=d1&version=50&view=text');
+    expect(words()).toContain('That version could not be looked up');
+    expect(words()).toContain('The engine did not answer.');
+    expect(words()).not.toContain('deleted');
+    await click(button(/^(Try again|Retry)$/));
+    await open('/config/history?device=d1&version=50&view=text');
+    expect(title()).toContain('Version 1');
   });
 
   it('is shown in the history it belongs to, whatever the link says beside it', async () => {
@@ -424,9 +445,44 @@ describe('what else is offered', () => {
 
   it('does not take a device nothing was captured from for one with an empty configuration', async () => {
     engine.listed = [];
+    coverage = [{ device_id: 'd1', name: 'SW1', profile: 'cisco_ios', lab: false, versions: 0 }];
     await open('/config/history?device=d1');
     expect(words()).toContain('No running configuration has ever been captured from SW1');
+    expect(words()).toContain('Nobody has looked yet.');
     await click(button(/^Back up this device now$/));
     expect(onBackUp).toHaveBeenCalledWith('d1');
+  });
+
+  it('says why there is no startup configuration of a device that has been looked at', async () => {
+    engine.listed = [];
+    coverage = [
+      {
+        ...COVERAGE[0]!,
+        startup: undefined,
+        last_attempt_at: 1,
+        absent: { startup: { deleted: false, note: 'could not read the startup-config' } },
+      },
+    ];
+    await open('/config/history?device=d1&kind=startup');
+    expect(words()).toContain('No startup configuration has ever been captured from SW1');
+    expect(words()).toContain('Could not read the startup-config');
+    expect(words()).not.toContain('Nobody has looked');
+  });
+
+  it('does not say of a history that was deleted that there never was one', async () => {
+    engine.listed = [];
+    coverage = [
+      {
+        ...COVERAGE[0]!,
+        running: undefined,
+        last_attempt_at: 1,
+        absent: { running: { deleted: true, last_number: 4 } },
+      },
+    ];
+    await open('/config/history?device=d1');
+    expect(words()).toContain('No running configuration from SW1 is stored any more');
+    expect(words()).toContain('All its versions have been deleted; the last one was version 4.');
+    expect(words()).not.toMatch(/ever been captured|Nobody has looked/);
+    expect(button(/^Back up this device now$/)).toBeDefined();
   });
 });

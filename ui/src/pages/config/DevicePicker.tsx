@@ -34,13 +34,15 @@ export function DevicePicker({
       const note =
         state === 'never'
           ? 'never captured'
-          : state === 'failed'
-            ? 'could not be read'
-            : state === 'skipped'
-              ? 'not backed up'
-              : row[kind]
-                ? plural(row[kind].versions, 'version')
-                : `no ${kind} configuration`;
+          : state === 'deleted'
+            ? 'deleted'
+            : state === 'failed'
+              ? 'could not be read'
+              : state === 'skipped'
+                ? 'not backed up'
+                : row[kind]
+                  ? plural(row[kind].versions, 'version')
+                  : `no ${kind} configuration`;
       return {
         value: row.device_id,
         label: `${row.name}${row.lab ? ' · LAB' : ''} — ${note}`,

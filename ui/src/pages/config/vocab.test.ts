@@ -13,6 +13,7 @@ import {
   sectionLabel,
   severityTone,
   sideBySide,
+  whyNothing,
 } from './vocab';
 
 function coverage(partial: Partial<Coverage> = {}): Coverage {
@@ -64,10 +65,62 @@ describe('captureState', () => {
     expect(captureSentence(coverage())).toContain('not the same as an empty configuration');
   });
 
+  it('tells a device whose versions were deleted from one nobody has looked at', () => {
+    const row = coverage({ last_attempt_at: 5, absent: { running: { deleted: true, last_number: 4 } } });
+    expect(captureState(row)).toBe('deleted');
+    expect(captureSentence(row)).toContain('has been deleted');
+    // One of the two histories is left: that is a stored configuration.
+    const left = coverage({
+      startup: { version_id: 3, number: 1, versions: 1, fetched_at: 10, lines: 90, sha256: 'x' },
+      absent: { running: { deleted: true, last_number: 4 } },
+    });
+    expect(captureState(left)).toBe('captured');
+    // Not brought by the last backup, and never stored: nothing was deleted.
+    expect(captureState(coverage({ absent: { startup: { deleted: false, note: 'no answer' } } }))).toBe('never');
+  });
+
   it('an empty capture is a stored version with no lines, not a missing one', () => {
     expect(isEmptyCapture(undefined)).toBe(false);
     expect(isEmptyCapture(version({ lines: 0 }))).toBe(true);
     expect(isEmptyCapture(version())).toBe(false);
+  });
+});
+
+describe('why nothing is stored', () => {
+  it('is that nobody has looked only where nobody has', () => {
+    expect(whyNothing(coverage(), 'running')).toEqual(['Nobody has looked yet.']);
+    expect(whyNothing(coverage({ last_attempt_at: 5, last_error: 'timed out' }), 'running')).toEqual([
+      'The last attempt failed: timed out',
+    ]);
+    expect(whyNothing(coverage({ skipped: 'monitor-only' }), 'running')).toEqual([
+      'Nocturne does not back this device up: monitor-only',
+    ]);
+    // Looked at, and nothing is known about why: then nothing is made up.
+    expect(whyNothing(coverage({ last_attempt_at: 5 }), 'running')).toEqual([]);
+  });
+
+  it('is what the engine says of the one configuration it did not get', () => {
+    const row = coverage({
+      last_attempt_at: 5,
+      running: { version_id: 3, number: 1, versions: 1, fetched_at: 5, lines: 90, sha256: 'x' },
+      absent: { startup: { deleted: false, note: 'could not read the startup-config' } },
+    });
+    expect(whyNothing(row, 'startup')).toEqual(['Could not read the startup-config']);
+  });
+
+  it('is that it was deleted, and what came after that', () => {
+    const row = coverage({
+      last_attempt_at: 9,
+      last_error: 'timed out',
+      absent: { running: { deleted: true, last_number: 4 }, startup: { deleted: true } },
+    });
+    expect(whyNothing(row, 'running')).toEqual([
+      'All its versions have been deleted; the last one was version 4. The next backup starts its history over.',
+      'The last attempt failed: timed out',
+    ]);
+    expect(whyNothing(row, 'startup')[0]).toBe(
+      'All its versions have been deleted. The next backup starts its history over.',
+    );
   });
 });
 

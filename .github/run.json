@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test -p nocturne-config --lib --test versions --test reading --test backups", "cargo clippy -p nocturne-config --all-targets -- -D warnings", "cargo fmt -p nocturne-config -- --check"], "tests": [], "keep": []}

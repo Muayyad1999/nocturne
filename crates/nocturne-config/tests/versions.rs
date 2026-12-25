@@ -1023,6 +1023,65 @@ async fn what_was_in_force_after_the_day_can_still_be_looked_up() {
     }
 }
 
+/// What `config.devices` knows about the kinds of which nothing is stored.
+async fn absent(app: &App, device_id: &str) -> Value {
+    rpc(app, "config.devices", json!({"device_ids": [device_id]})).await[0]["absent"].clone()
+}
+
+#[tokio::test]
+async fn what_was_deleted_is_not_called_never_captured() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    let device = lab.id("SW1");
+    assert_eq!(
+        absent(&lab.app, &device).await,
+        Value::Null,
+        "nobody has looked"
+    );
+
+    let only_running = json!({"device_ids": [device], "kinds": ["running"]});
+    backup(&lab, only_running).await.expect("the job runs");
+    assert_eq!(
+        absent(&lab.app, &device).await,
+        json!({"startup": {
+            "deleted": false,
+            "note": "the startup-config was not asked for in the last backup",
+        }})
+    );
+
+    backup_device(&lab, "SW1").await;
+    assert_eq!(
+        absent(&lab.app, &device).await,
+        Value::Null,
+        "both are stored"
+    );
+    configure(&lab, "SW1", &["ntp server 192.0.2.1"], false).await;
+    backup_device(&lab, "SW1").await;
+
+    let of_one = json!({"device_id": device, "kind": "running"});
+    rpc(&lab.app, "config.delete", of_one).await;
+    assert_eq!(
+        absent(&lab.app, &device).await,
+        json!({"running": {"deleted": true, "last_number": 2}})
+    );
+    rpc(&lab.app, "config.delete", json!({"device_id": device})).await;
+    let both = json!({
+        "running": {"deleted": true, "last_number": 2},
+        "startup": {"deleted": true, "last_number": 1},
+    });
+    assert_eq!(absent(&lab.app, &device).await, both);
+    assert_eq!(absent(&lab.app, &lab.id("SW2")).await, Value::Null);
+
+    // Stored and deleted before versions had numbers: the last backup still says that it was there.
+    lab.app
+        .store()
+        .with(|conn| conn.execute("DELETE FROM config_counters", []))
+        .expect("the counters are cleared");
+    assert_eq!(
+        absent(&lab.app, &device).await,
+        json!({"running": {"deleted": true}, "startup": {"deleted": true}})
+    );
+}
+
 #[tokio::test]
 async fn a_backup_after_deleting_everything_starts_the_history_over() {
     let lab = lab(&["SW1"]).await;

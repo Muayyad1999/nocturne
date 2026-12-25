@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findInText, lineRange, matchAt, matchOnLine, splitMatches } from './find';
+import { findInText, lineRange, matchAt, matchOnLine, MAX_MATCHES, splitMatches } from './find';
 
 const TEXT = 'interface Vlan30\n description Guest\n no ip address\ninterface Vlan40\n';
 
@@ -38,6 +38,17 @@ describe('findInText', () => {
   it('advances past a zero-width alternative', () => {
     const result = findInText('aaa', 'a*', { regex: true });
     expect(result.ranges).toEqual([{ from: 0, to: 3 }]);
+  });
+});
+
+describe('more matches than are marked', () => {
+  it('are said to be more, and only when they are', () => {
+    const exactly = 'x\n'.repeat(MAX_MATCHES);
+    expect(findInText(exactly, 'x')).toEqual({ ranges: expect.any(Array) });
+    expect(findInText(exactly, 'x').ranges).toHaveLength(MAX_MATCHES);
+    const more = findInText(`${exactly}x\n`, 'x');
+    expect(more.ranges).toHaveLength(MAX_MATCHES);
+    expect(more.cut).toBe(true);
   });
 });
 

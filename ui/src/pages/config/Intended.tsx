@@ -184,7 +184,7 @@ export function IntendedTab({ coverage, deviceId, onDevice, canFix }: IntendedTa
             <EmptyState
               icon={Crosshair}
               title="There is nothing to compare against"
-              description="This device has never been captured, so Nocturne cannot say whether it drifts. Back it up first — an unknown configuration is not a matching one."
+              description="No running configuration of this device is stored, so Nocturne cannot say whether it drifts. Back it up first — an unknown configuration is not a matching one."
               size="compact"
             />
           ) : drift.isPending ? (

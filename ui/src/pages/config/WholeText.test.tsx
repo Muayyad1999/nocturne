@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import type { ConfigVersion } from '@/api/types/config';
 import type { ConfigViewProps } from './ConfigView';
+import { MAX_MATCHES } from './find';
 import { NOWHERE, type HistoryPlace } from './place';
 import { WholeText } from './WholeText';
 
@@ -136,6 +137,13 @@ describe('a hit of the search across all devices', () => {
     expect(at()?.line).toBe(4);
     act(() => (host.querySelector('[aria-label="Next match"]') as HTMLElement).click());
     expect(at()?.line).toBe(6);
+  });
+
+  it('says that there are more matches than it walks through', async () => {
+    const many = 'x\n'.repeat(MAX_MATCHES + 1);
+    answer.current = { data: { version, text: many, redacted: true } };
+    await show({ find: 'x', line: 2 });
+    expect(count()?.replace(/\s/g, ' ')).toBe('2 of the first 5 000');
   });
 
   it('stays at its line when the browser reads the pattern differently from the engine', async () => {

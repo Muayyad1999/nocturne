@@ -1,7 +1,7 @@
 //! What is backed up and what is not saved: the coverage table and the
 //! devices whose running configuration differs from their startup configuration.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use nocturne_app::inventory::DeviceFilter;
 use nocturne_app::{App, AppResult, Router};
@@ -41,6 +41,20 @@ impl Snapshot {
     }
 }
 
+/// What is known about a history of which no version is stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Absent {
+    /// It had versions, and all of them have been deleted. That is not the
+    /// same as never having been captured.
+    pub deleted: bool,
+    /// The number the last of them had.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_number: Option<u32>,
+    /// Why the last backup that worked did not bring one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
 /// One row of the backup coverage table.
 #[derive(Debug, Serialize)]
 pub struct Coverage {
@@ -55,6 +69,10 @@ pub struct Coverage {
     pub startup: Option<Snapshot>,
     /// Stored versions of both kinds.
     pub versions: u64,
+    /// For each kind of which nothing is stored: what is known about why. A
+    /// kind that is neither stored nor in here has never been looked for.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub absent: BTreeMap<Kind, Absent>,
     /// When the running configuration was last seen to differ from the version before it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_change_at: Option<i64>,
@@ -95,6 +113,24 @@ pub(crate) fn devices(app: &App, targets: Vec<Target>) -> AppResult<Vec<Coverage
             entry.1 += count;
         }
     }
+    let mut last_numbers: HashMap<(String, String), u32> = db::counters(app.store())?
+        .into_iter()
+        .map(|(device_id, kind, last)| ((device_id, kind), last))
+        .collect();
+    let mut absent = |status: &BackupStatus, device_id: &str, kind: Kind| {
+        let last_number = last_numbers.remove(&(device_id.to_string(), kind.as_str().to_string()));
+        let (captured, note) = match kind {
+            Kind::Running => (status.captured.running, &status.captured.running_note),
+            Kind::Startup => (status.captured.startup, &status.captured.startup_note),
+        };
+        let absent = Absent {
+            // What a backup stored before versions had numbers has left no number behind.
+            deleted: last_number.is_some() || captured.is_some(),
+            last_number,
+            note: note.clone(),
+        };
+        (absent.deleted || absent.note.is_some()).then_some((kind, absent))
+    };
 
     Ok(targets
         .into_iter()
@@ -103,6 +139,14 @@ pub(crate) fn devices(app: &App, targets: Vec<Target>) -> AppResult<Vec<Coverage
             let (running_versions, startup_versions) = counts.get(id).copied().unwrap_or_default();
             let running = running.remove(id);
             let status = statuses.remove(id).unwrap_or_default();
+            let absent = [
+                (Kind::Running, running_versions),
+                (Kind::Startup, startup_versions),
+            ]
+            .into_iter()
+            .filter(|(_, versions)| *versions == 0)
+            .filter_map(|(kind, _)| absent(&status, id, kind))
+            .collect();
             Coverage {
                 // A first backup is not a change: there has to be a version it differs from.
                 last_change_at: running
@@ -114,6 +158,7 @@ pub(crate) fn devices(app: &App, targets: Vec<Target>) -> AppResult<Vec<Coverage
                     .remove(id)
                     .map(|version| Snapshot::of(version, startup_versions)),
                 versions: running_versions + startup_versions,
+                absent,
                 last_error: status.last_error,
                 last_attempt_at: status.last_attempt_at,
                 skipped: status.skipped,
