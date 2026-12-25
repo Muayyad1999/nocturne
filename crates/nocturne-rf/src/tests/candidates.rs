@@ -74,6 +74,18 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
             "the present busy fraction at the slave is not a fraction",
         );
     }
+    // Busy all of the time is a fraction; a figure of no width was measured
+    // on nothing.
+    input.link.slave.present = Some(Present {
+        busy: 1.0,
+        ..clean_now()
+    });
+    assert!(evaluate(&input).current.is_some());
+    input.link.slave.present = Some(Present {
+        width_mhz: 0,
+        ..clean_now()
+    });
+    unscored(&input, "the present figures at the slave give no width");
     input.link.slave.present = None;
     unscored(
         &input,
@@ -110,23 +122,43 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
         let mut input = clean();
         set(&mut input, 1.0);
         assert!(evaluate(&input).current.is_some(), "all of it: {name}");
-        set(&mut input, 15.0);
-        unscored(&input, &format!("the setting {name} is not a fraction"));
+        for more_than_all in [1.01, 15.0] {
+            set(&mut input, more_than_all);
+            unscored(&input, &format!("the setting {name} is not a fraction"));
+        }
     }
     let mut input = clean();
     input.policy.min_gain = -0.1;
     unscored(&input, "the setting min_gain is not a fraction");
-    let mut input = clean();
-    input.policy.min_ratio = 0.0;
-    unscored(
-        &input,
-        "headroom, mac_efficiency and min_ratio must be over 0",
-    );
+    let factors: [fn(&mut EngineInput, f64); 3] = [
+        |i, x| i.policy.headroom = x,
+        |i, x| i.policy.mac_efficiency = x,
+        |i, x| i.policy.min_ratio = x,
+    ];
+    for set in factors {
+        let mut input = clean();
+        set(&mut input, 0.0);
+        unscored(
+            &input,
+            "headroom, mac_efficiency and min_ratio must be over 0",
+        );
+        // None on top of the traffic, no loss to the medium, no ratio at all.
+        set(&mut input, 1.0);
+        assert!(evaluate(&input).current.is_some());
+    }
     // A leak whose steps are out of order would give a far radio the leak of
-    // a near one.
+    // a near one, and of two that end at one place one is never used.
+    for (from, to) in [(0, 1), (1, 2)] {
+        let mut input = clean();
+        input.policy.leak.swap(from, to);
+        unscored(&input, "the steps of the leak are not in rising order");
+        input = clean();
+        input.policy.leak[from].under_mhz = input.policy.leak[to].under_mhz;
+        unscored(&input, "the steps of the leak are not in rising order");
+    }
     let mut input = clean();
-    input.policy.leak.swap(0, 1);
-    unscored(&input, "the steps of the leak are not in rising order");
+    input.policy.leak[1].db = f64::NAN;
+    unscored(&input, "a step of the leak is not a finite figure");
     let mut input = clean();
     input.link.nss = 0;
     unscored(&input, "the link reports no spatial stream");
@@ -192,6 +224,31 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
         .expect("5875/40 lies on no bin of the surveys");
     assert_eq!(far.reason, "never surveyed at the master");
     assert!(outcome.candidates.iter().all(|c| c.channel != ch(5875, 40)));
+}
+
+#[test]
+fn an_answer_that_scores_nothing_still_says_whether_both_ends_were_seen() {
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.link.nss = 0;
+    // One that failed is no survey, and takes nothing from one that did not.
+    let mut failed = input.link.master.surveys[0].clone();
+    failed.survey.ok = false;
+    input.link.master.surveys.push(failed.clone());
+    let seen = evaluate(&input);
+    assert_eq!(seen.why, "the link reports no spatial stream");
+    assert_eq!((seen.one_sided, seen.trial), (false, false));
+    for blind in [End::Master, End::Slave] {
+        let mut input = input.clone();
+        match blind {
+            End::Master => input.link.master.surveys = vec![failed.clone()],
+            End::Slave => input.link.slave.surveys.clear(),
+        }
+        assert!(evaluate(&input).one_sided, "{blind:?}");
+    }
 }
 
 #[test]
@@ -266,11 +323,21 @@ fn a_radio_of_the_same_site_heard_by_a_survey_is_counted_once() {
         let mut input = input.clone();
         input.link.master.own[0].coupled_dbm = Some(coupled_dbm);
         let outcome = evaluate(&input);
-        scored(&outcome, ch(5765, 20)).ends.master.quiet_snr_db
+        let beside = scored(&outcome, ch(5765, 20));
+        assert!(beside.assumed.is_empty(), "{:?}", beside.assumed);
+        beside.ends.master.quiet_snr_db
     };
     let heard_alone = scored(&once, ch(5765, 20)).ends.master.quiet_snr_db;
     assert_eq!(quiet_with(-60.0), heard_alone);
     assert!(quiet_with(-40.0) < heard_alone - 7.0);
+    // So does the stronger of what two surveys heard.
+    let mut heard_twice = input.clone();
+    let mut fainter = heard_twice.link.master.surveys[1].clone();
+    fainter.survey.networks[0].signal_dbm = Some(-60);
+    heard_twice.link.master.surveys.push(fainter);
+    let heard_twice = evaluate(&heard_twice);
+    let beside = scored(&heard_twice, ch(5765, 20));
+    assert_eq!(beside.ends.master.quiet_snr_db, heard_alone);
 
     // Not recognised as the site's own (its address unknown), the same
     // survey puts L2 in the bins as a stranger transmitting all the time on
@@ -359,6 +426,17 @@ fn a_scan_that_decoded_nothing_does_not_rule_a_channel_in() {
     no_floor.link.master.surveys[0].survey.noise_floor_dbm = None;
     assert_eq!(
         scored(&evaluate(&no_floor), ch(5795, 40)).assumed,
+        vec!["noise floor at the master"]
+    );
+    // On a part of the channel it is named as well: one usage row that printed
+    // no floor, beside one that did.
+    let mut in_part = input.clone();
+    let mut measured = usage("m", End::Master, &[]);
+    let row = measured.rows.iter_mut().find(|row| row.control_mhz == 5800);
+    row.expect("a row on 5800").noise_floor_dbm = None;
+    in_part.link.master.surveys = vec![fresh(measured)];
+    assert_eq!(
+        scored(&evaluate(&in_part), ch(5795, 40)).assumed,
         vec!["noise floor at the master"]
     );
     let row_2 = n1
@@ -558,6 +636,16 @@ fn a_channel_never_surveyed_is_unknown_and_is_never_scored_as_clean() {
              MHz); the order is: prepare the slave's list, survey, evaluate"
         ]
     );
+
+    // One that walked two channels ranks two, and is no narrow survey.
+    let mut two = input.clone();
+    two.link.slave.surveys[0].survey.covered.control_mhz = vec![5755, 5765];
+    let two = evaluate(&two);
+    assert_eq!(
+        scored(&two, ch(5765, 20)).evidence.slave,
+        Class::NothingDecoded
+    );
+    assert!(two.findings.is_empty(), "{:?}", two.findings);
 
     // With the list `default`, what the survey walked cannot be shown: it
     // rules nothing in, not even the channel in use, and says so.
@@ -938,6 +1026,11 @@ fn another_width_is_shown_and_never_chosen() {
     assert_eq!(t4.decision, Decision::Stay);
     assert_eq!(t4.findings.len(), 1);
     assert_eq!(t4.findings[0].kind, FindingKind::NarrowerWouldServe);
+    assert_eq!(
+        t4.findings[0].text,
+        "5795/40 scores 0.462 and would gain 0.159 at a ratio of 1.53: it is 40 MHz wide where the \
+         link is 80, and no width is changed, so it is shown and not offered"
+    );
 
     // Where the link carries nothing now, no number of times is a ratio.
     let mut dead = input.clone();
@@ -1143,6 +1236,30 @@ fn a_higher_power_limit_elsewhere_earns_nothing() {
         lower.assumed,
         vec!["the master's permitted power on 5795/40".to_string()]
     );
+    assert_eq!(lower.ends.slave.signal_dbm, Some(-55.0));
+    // At the same limit it transmits as it does now, whatever its mode: there
+    // is nothing to assume, and nothing to refuse the channel for.
+    for mode in [Some(false), None] {
+        let mut level = lists(30, 30);
+        level.link.master.radio.as_mut().unwrap().bounds_power = mode;
+        let level = evaluate(&level);
+        let there = scored(&level, ch(5795, 40));
+        assert!(there.not_a_target.is_empty(), "{:?}", there.not_a_target);
+        assert!(there.assumed.is_empty(), "{:?}", there.assumed);
+        assert_eq!(there.ends.slave.signal_dbm, Some(-55.0));
+    }
+    // A list nobody checked says nothing of the limit: the signal stays what
+    // it is, and that is an assumption.
+    let mut unchecked = lists(30, 23);
+    let radio = unchecked.link.master.radio.as_mut().unwrap();
+    radio.allowed.as_mut().unwrap().checked = false;
+    let unchecked = evaluate(&unchecked);
+    let there = scored(&unchecked, ch(5795, 40));
+    assert_eq!(there.ends.slave.signal_dbm, Some(-55.0));
+    assert_eq!(
+        there.assumed,
+        vec!["the master's permitted power on 5795/40".to_string()]
+    );
     // With no figure for the present channel either, nothing shows that the
     // limit there is not lower.
     for row in &mut fixed
@@ -1323,6 +1440,13 @@ fn a_slave_surveyed_before_it_could_no_longer_be_asked_is_not_a_blind_end() {
     figure(there.required, 0.1, 0.10, 2);
     assert!(there.slave_unseen);
     assert_eq!(there.evidence.slave, Class::Measured);
+    // What the master receives there is what it receives here: the limit of a
+    // slave that cannot be asked is not known, and that is named.
+    assert_eq!(there.ends.master.signal_dbm, Some(-55.0));
+    assert_eq!(
+        there.assumed,
+        vec!["the slave's permitted power on 5795/40".to_string()]
+    );
     assert_eq!(seen.decision, Decision::Proposal);
     assert!(seen.trial);
 }
@@ -1485,6 +1609,7 @@ fn what_the_operator_excluded_is_no_target_whichever_end_was_written_first() {
     assert_eq!(excluding(5700, 5775).0.len(), 1);
     assert_eq!(excluding(5700, 5774), (vec![], Some(ch(5795, 40))));
     assert_eq!(excluding(5815, 5900), (vec![], Some(ch(5795, 40))));
+    assert_eq!(excluding(5814, 5900).0.len(), 1);
 
     // Nor is licensed spectrum, or a channel the link was sent home from.
     let mut licensed = t1();
@@ -1698,6 +1823,33 @@ fn an_operators_radio_at_an_end_nobody_surveyed_still_counts() {
     let far = scored(&mast, ch(5825, 20));
     assert_eq!(far.ends.master.quiet_snr_db, 40.0);
     assert_eq!(mast.best, Some(ch(5825, 20)));
+
+    // Where the slave must transmit 7 dB less as well, both are lost.
+    let mut less_power = input.clone();
+    for row in rows(&mut less_power.link.slave, &[5765]) {
+        row.max_power_dbm = Some(23);
+    }
+    let quiet_at_master = |input: &EngineInput, channel| {
+        let outcome = evaluate(input);
+        scored(&outcome, channel).ends.master.quiet_snr_db
+    };
+    figure(
+        quiet_at_master(&less_power, ch(5765, 20)),
+        6.034_904_019_943_892,
+        6.0,
+        1,
+    );
+    // On 40 MHz the end collects twice the noise it has now, and L2's beside
+    // it, here at -70 dBm: more than either alone would cost it.
+    let mut wider = input.clone();
+    wider.link.master.own[0].coupled_dbm = Some(-70.0);
+    wider.candidates = candidates(&[ch(5755, 40)]);
+    figure(
+        quiet_at_master(&wider, ch(5755, 40)),
+        32.898_271_974_287,
+        32.9,
+        1,
+    );
 
     // A level nobody measured is the default, and is named where it counts.
     let named = |channel| {
@@ -1916,6 +2068,26 @@ fn a_neighbour_nobody_surveyed_is_harmed_all_the_same() {
         ]
     );
     assert!(!names_l2(&unknown, ch(5725, 20)));
+
+    // Nor can those of one that has no rate anywhere, for reasons of its own.
+    input.others[0].link = l2(NeedInput::default());
+    input.others[0].link.nss = 0;
+    let no_stream = evaluate(&input);
+    input.others[0].link = l2(NeedInput::default());
+    input.others[0].link.rates.bits.pop();
+    let no_table = evaluate(&input);
+    for (outcome, why) in [
+        (no_stream, "the link reports no spatial stream"),
+        (
+            no_table,
+            "the rate table holds 10 signal-to-noise requirements and 9 bit counts",
+        ),
+    ] {
+        assert_eq!(
+            scored(&outcome, ch(5765, 20)).assumed,
+            vec![format!("the harm to link link-2: {why}")]
+        );
+    }
 
     // A table whose modulations carry nothing makes a need of nothing for a
     // neighbour whose need is not known: divided by it, its share would be no

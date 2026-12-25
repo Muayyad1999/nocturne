@@ -478,8 +478,8 @@ impl<'a> Other<'a> {
         if let Some(why) = &self.fault {
             return Err(why.clone());
         }
-        if self.link.rates.fault().is_some() || self.link.nss == 0 {
-            return Err("its rate table is not one".to_string());
+        if let Some(why) = no_rate(self.link) {
+            return Err(why);
         }
         let need = self.need.clone()?;
         let current = &self.link.current;
@@ -627,13 +627,13 @@ fn fault(input: &EngineInput) -> Option<String> {
     {
         return Some("the steps of the leak are not in rising order".into());
     }
-    if let Some(fault) = input.link.rates.fault() {
-        return Some(fault);
-    }
-    if input.link.nss == 0 {
-        return Some("the link reports no spatial stream".into());
-    }
-    None
+    no_rate(&input.link)
+}
+
+/// Why a link has a rate on no channel, whatever it hears there.
+fn no_rate(link: &LinkInput) -> Option<String> {
+    let streams = || (link.nss == 0).then(|| "the link reports no spatial stream".to_string());
+    link.rates.fault().or_else(streams)
 }
 
 /// The answer where nothing can be scored.

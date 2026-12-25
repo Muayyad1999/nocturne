@@ -128,6 +128,17 @@ fn several_surveys_of_one_end_combine_by_the_worst_bin() {
         true,
     );
     assert_eq!(combine([&heard_strongly, &night, &late]), combined);
+    // Nor is the floor it was heard over, however high: how quiet the bin is
+    // was measured too.
+    let mut noisy = scan(
+        "noisy",
+        End::Master,
+        &[5745],
+        vec![network("02:00:00:00:00:01", 5745, 20, 0, -50)],
+    );
+    noisy.noise_floor_dbm = Some(-60);
+    assert_eq!(combine([&bins(&noisy, true), &night, &late]), combined);
+    assert_eq!(combine([&night, &late, &bins(&noisy, true)]), combined);
 
     // Where nothing measured it, the strongest network any survey heard.
     let heard_faint = bins(
@@ -181,6 +192,15 @@ fn a_busy_bin_with_no_level_is_an_assumption() {
         // It is not a measured survey of the bin.
         assert!(!bin.measured_in_busy_hours);
     }
+
+    // One that printed a level and no floor: how strong it is when somebody
+    // sends was measured, how quiet when nobody does was not, and says so.
+    let mut no_floor = usage("no-floor", 5745, 40.0, 0.0, Some(-70.0));
+    no_floor.rows[0].noise_floor_dbm = None;
+    let bin = at(&bins(&no_floor, true), 5745);
+    assert_eq!((bin.state, bin.b), (BinState::Measured, 0.4));
+    assert_eq!((bin.p_dbm, bin.p_assumed), (-70.0 - db(4.0), false));
+    assert_eq!((bin.q_dbm, bin.q_assumed), (-101.0, true));
 
     // A bin that was never busy needs no level: quiet, and measured.
     let quiet = bins(&usage("quiet", 5745, 0.0, -95.0, None), false);
@@ -252,6 +272,71 @@ fn a_network_one_survey_heard_stands_over_the_worst_floor_any_survey_read() {
     assert!(!at(&read, 5745).q_assumed && at(&unread, 5745).q_assumed);
     for both in [combine([&read, &unread]), combine([&unread, &read])] {
         assert_eq!(both, read);
+    }
+}
+
+#[test]
+fn a_scan_in_the_busy_hours_measured_nothing_in_them() {
+    // It says who is there, not for how much of the time: none of its bins is
+    // one that was measured in the busy hours, alone or beside another scan.
+    let evening = |id: &str, address: &str| {
+        let networks = vec![network(address, 5745, 20, 0, -80)];
+        bins(&scan(id, End::Master, &[5745, 5765], networks), true)
+    };
+    let first = evening("first", "02:00:00:00:00:0C");
+    let second = evening("second", "02:00:00:00:00:0D");
+    for seen in [combine([&first, &second]), first] {
+        assert_eq!(seen.state(5745), Some(BinState::Heard));
+        assert_eq!(seen.state(5765), Some(BinState::NothingDecoded));
+        for (k, bin) in seen.iter() {
+            assert!(!bin.measured_in_busy_hours, "{k}");
+        }
+    }
+}
+
+#[test]
+fn a_network_heard_is_busy_for_the_share_the_policy_assumes_and_never_more_than_always() {
+    let seen = scan(
+        "seen",
+        End::Master,
+        &[5745],
+        vec![network("02:00:00:00:00:0C", 5745, 20, 0, -80)],
+    );
+    let assuming = |assumed_busy: f64| {
+        let constants = BinConstants {
+            assumed_busy,
+            ..spec_bin_constants()
+        };
+        seen.bins(&Peer::default(), &constants, true)
+    };
+    assert_eq!(at(&assuming(0.3), 5745).b, 0.3);
+    assert_eq!(at(&assuming(1.5), 5745).b, 1.0);
+    assert_eq!(at(&assuming(-0.5), 5745).b, 0.0);
+    // Of two shares assumed at different times, the larger.
+    let both = combine([&assuming(0.3), &assuming(0.6)]);
+    assert_eq!(at(&both, 5745).b, 0.6);
+}
+
+#[test]
+fn an_address_is_the_peers_however_it_is_written_and_nobody_elses() {
+    let peer = Peer::new(["00:0C:42:AA:00:01", " ", "wlan1-A"]);
+    for written in [
+        "00-0c-42-aa-00-01",
+        "000c.42aa.0001",
+        " 000C42AA0001 ",
+        "WLAN1-a",
+    ] {
+        assert!(peer.is_peer(written), "{written}");
+    }
+    // An octet more or less, a letter no address holds, and no address at all.
+    for written in [
+        "00:0C:42:AA:00:01:00",
+        "00:0C:42:AA:00",
+        "00:0C:42:AA:00:01x",
+        "",
+        " ",
+    ] {
+        assert!(!peer.is_peer(written), "{written}");
     }
 }
 
@@ -392,10 +477,12 @@ fn a_wide_network_whose_place_was_not_given_is_heard_wherever_it_could_be() {
     // An 80 MHz one has four places, the widest there is has 432, and one of
     // 30 MHz has its control channel at its top or at its bottom. They are one
     // stretch, from the lowest to the highest of them, and what lies below
-    // 0 MHz is nowhere.
+    // 0 MHz is nowhere. One no wider than its control channel has one place.
     for (width, stretch, own_bins) in [
         (80, 5675..5815, 16.0),
         (30, 5725..5765, 6.0),
+        (20, 5735..5755, 4.0),
+        (10, 5740..5750, 2.0),
         (8_640, 0..14_375, 1_728.0),
     ] {
         let mut wide = network("02:00:00:00:00:06", 5745, width, 0, -61);
@@ -480,6 +567,20 @@ fn a_network_is_heard_on_the_channel_it_was_decoded_on_whatever_offset_it_claims
 }
 
 #[test]
+fn a_radio_narrower_than_a_bin_is_on_one() {
+    // 3 MHz on 5747 lies inside the bin of 5745: all a network as narrow sends
+    // is heard there, and a radio that works as narrow reads its floor there.
+    let narrow = network("02:00:00:00:00:0E", 5747, 3, 0, -61);
+    let mut seen = scan("narrow", End::Master, &[5765], vec![narrow]);
+    seen.working = Some(Channel::new(5747, 3, 0));
+    let seen = bins(&seen, false);
+    let bin = at(&seen, 5745);
+    assert_eq!((bin.state, bin.p_dbm), (BinState::Heard, -61.0));
+    assert_eq!((bin.q_dbm, bin.q_assumed), (-95.0, false));
+    assert_eq!((seen.state(5740), seen.state(5750)), (None, None));
+}
+
+#[test]
 fn a_reading_that_contradicts_itself_measures_nothing() {
     // A usage row busy less than never is not a quiet channel: its bins stay
     // unknown, where read as 0 % they were quiet and measured.
@@ -548,6 +649,13 @@ fn a_width_no_radio_has_is_not_laid_over_the_bins() {
     assert_eq!((bin.q_dbm, bin.q_assumed), (-101.0, true));
     floor.working = Some(Channel::new(5745, u32::MAX, 0));
     assert!(at(&bins(&floor, false), 5765).q_assumed);
+
+    // The widest a radio can be is a width like any other.
+    usage_row.rows[0].width_mhz = Some(8_640);
+    assert_eq!(bins(&usage_row, true).len(), 1_728);
+    floor.working = Some(Channel::new(5745, 8_640, 0));
+    let bin = at(&bins(&floor, false), 5765);
+    assert_eq!((bin.q_dbm, bin.q_assumed), (-95.0 - db(1_728.0), false));
 }
 
 #[test]
@@ -565,14 +673,20 @@ fn a_frequency_no_radio_has_is_in_no_bin() {
     wide.offset_mhz = None;
     assert!(heard(&wide).is_empty());
     assert!(bins(&usage("far", nowhere, 30.0, -95.0, Some(-70.0)), true).is_empty());
-    let mut spectrum = survey("far", End::Master, Measures::Spectrum);
-    spectrum.rows = vec![SurveyRow {
-        control_mhz: nowhere,
-        avg_dbm: Some(-100.0),
-        peak_dbm: Some(-60.0),
-        ..SurveyRow::default()
-    }];
-    assert!(bins(&spectrum, true).is_empty());
+    let spectrum = |control_mhz| {
+        let mut spectrum = survey("far", End::Master, Measures::Spectrum);
+        spectrum.rows = vec![SurveyRow {
+            control_mhz,
+            avg_dbm: Some(-100.0),
+            peak_dbm: Some(-60.0),
+            ..SurveyRow::default()
+        }];
+        bins(&spectrum, true)
+    };
+    assert!(spectrum(nowhere).is_empty());
+    // 200 GHz itself is past the last bin, which begins 5 MHz under it.
+    assert!(spectrum(200_000).is_empty());
+    assert_eq!(spectrum(199_999).state(199_995), Some(BinState::Measured));
 
     // The highest band a link uses is measured like any other.
     let highest = bins(&usage("d-band", 174_700, 30.0, -95.0, Some(-70.0)), true);
@@ -612,5 +726,7 @@ fn a_spectrum_survey_measures_busy_as_how_far_the_average_rises_toward_the_peak(
     assert!((b - 1.0 / 11.0).abs() < 1e-12);
     assert_eq!(busy.p_dbm, -70.0);
     assert!(busy.measured_in_busy_hours);
+    // Neither level is one that stood in for a reading.
+    assert!(!busy.q_assumed && !busy.p_assumed);
     assert_eq!(measured.len(), 2);
 }

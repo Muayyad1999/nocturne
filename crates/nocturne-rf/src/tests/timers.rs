@@ -296,21 +296,18 @@ fn a_deadline_over_the_limit_is_refused_with_the_figure_that_made_it() {
         (Deadline::Return, 3900)
     );
 
-    // The day a refusal names is the figure's day in UTC, whatever the
-    // machine's zone: the last millisecond of 21 November and the first of
-    // the 22nd, a leap day, and a figure from before 1970.
-    let day = |at: i64| {
-        let mut input = plan();
-        input.follows = vec![follow(301, "c-6", at)];
-        let sentence = timers(&input).unwrap_err().to_string();
-        let on = sentence.find(" on ").expect("a day") + 4;
-        sentence[on..on + 10].to_string()
-    };
-    let midnight = NOV_21 + 76_800_000;
-    assert_eq!(day(midnight - 1), "2026-11-21");
-    assert_eq!(day(midnight), "2026-11-22");
-    assert_eq!(day(1_835_438_400_000), "2028-02-29");
-    assert_eq!(day(-1), "1969-12-31");
+    // Of two as long, the one that passes first: a follow of 909 s with a far
+    // end that takes 699 s to answer holds the guard for as long as the way
+    // home may take.
+    let mut level = plan();
+    level.follows = vec![follow(303, "c-6", NOV_21)];
+    level.management_returns = vec![figure(233, "c-7")];
+    let refused = timers(&level).unwrap_err();
+    assert_eq!(909 + 699 + 60 + 120 + 30, 2 * 909);
+    assert_eq!(
+        (refused.deadline, refused.seconds),
+        (Deadline::GuardDelay, 1818)
+    );
 
     // Where no figure of the link is to blame, the refusal says so.
     let mut settings_alone = plan();
@@ -321,6 +318,84 @@ fn a_deadline_over_the_limit_is_refused_with_the_figure_that_made_it() {
         refused.to_string(),
         "the profile's estimates and the settings would make the way home 2000 s; no deadline may exceed 1800 s"
     );
+}
+
+/// The day the refusal of a plan names for a follow figure taken at `at`.
+fn day_named(at: i64) -> String {
+    let mut input = plan();
+    input.follows = vec![follow(301, "c-1", at)];
+    let sentence = timers(&input).unwrap_err().to_string();
+    let on = sentence.find(" on ").expect("a day") + 4;
+    sentence[on..on + 10].to_string()
+}
+
+#[test]
+fn the_day_a_refusal_names_is_the_calendars_day_in_utc() {
+    // Whatever the machine's zone: the last millisecond of 21 November and the
+    // first of the 22nd, a leap day, and a figure from before 1970.
+    let midnight = NOV_21 + 76_800_000;
+    assert_eq!(day_named(midnight - 1), "2026-11-21");
+    assert_eq!(day_named(midnight), "2026-11-22");
+    assert_eq!(day_named(1_835_438_400_000), "2028-02-29");
+    assert_eq!(day_named(-1), "1969-12-31");
+
+    // Eight centuries counted month by month, as a calendar on a wall has
+    // them: the first and the last moment of every month. 1700, 1800, 1900,
+    // 2100, 2200 and 2300 are no leap years, 1600, 2000 and 2400 are.
+    let leap = |year: i64| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let mut first_day = -135_140;
+    for year in 1600..=2400 {
+        if year == 1970 {
+            assert_eq!(first_day, 0, "the premise: days are counted from 1970");
+        }
+        let february = if leap(year) { 29 } else { 28 };
+        let months = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        for (month, length) in (1..).zip(months) {
+            let first = first_day * 86_400_000;
+            let last = first + length * 86_400_000 - 1;
+            assert_eq!(day_named(first), format!("{year}-{month:02}-01"));
+            assert_eq!(day_named(last), format!("{year}-{month:02}-{length}"));
+            first_day += length;
+        }
+    }
+}
+
+#[test]
+fn a_flagged_figure_is_named_where_it_lengthened_the_wait_and_as_cut_where_it_wanted_more() {
+    // Flagged for a restart that cannot be ruled out, and for a list whose
+    // length is known now and was not when the figure was taken.
+    let may_include_restart = |seconds| flagged(seconds, "c-1");
+    let length_unknown_then = |seconds| FollowFigure {
+        scan_list_len: None,
+        ..follow(seconds, "c-1", NOV_21)
+    };
+    let set_by = |figure: &FollowFigure| {
+        let mut input = plan();
+        input.follows = vec![figure.clone()];
+        let timers = timers(&input).unwrap();
+        (timers.follow_deadline_s, timers.follow)
+    };
+    // Three times 60 s is the profile's estimate, which stands without it.
+    for longest in [may_include_restart(60), length_unknown_then(60)] {
+        assert_eq!(
+            set_by(&longest),
+            (180, FollowBasis::EstimateAboveFigures { longest })
+        );
+    }
+    // Three times 300 s is all the room the limit leaves: nothing was taken
+    // from it. Of one second more, something is.
+    for (seconds, capped) in [(300, false), (301, true)] {
+        let figure = may_include_restart(seconds);
+        assert_eq!(
+            set_by(&figure),
+            (900, FollowBasis::MayIncludeRestart { figure, capped })
+        );
+        let figure = length_unknown_then(seconds);
+        assert_eq!(
+            set_by(&figure),
+            (900, FollowBasis::LengthKnownOnOneSide { figure, capped })
+        );
+    }
 }
 
 #[test]
