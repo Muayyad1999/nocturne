@@ -731,7 +731,9 @@ alert the channel was told of waits like any other.
 not read and how many channels send nothing. It is raised ten minutes after
 the locking was first seen, when something does wait for the vault, reaches
 the channels that need no secret, and ends when the vault is opened. Closed
-by hand it stays closed until the vault is locked anew.
+by hand it stays closed until the vault is locked anew. A device counts when
+something is read from it with a secret: a poll over SNMP, a login, or an SNMP
+check on a device that is only pinged. With monitoring switched off none does.
 
 **An alert about a lab device reaches no channel unless `notify_for_lab` is
 on** (default off). A lab is where things are broken on purpose. The alert

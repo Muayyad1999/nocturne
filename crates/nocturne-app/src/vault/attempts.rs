@@ -168,7 +168,7 @@ mod tests {
     async fn passwords_are_looked_at_one_after_the_other_and_a_crowd_is_sent_away() {
         let attempts = Attempts::default();
         let first = attempts.turn().await.unwrap();
-        let mut waiting: Vec<_> = (0..PLACES - 1).map(|_| Box::pin(attempts.turn())).collect();
+        let mut waiting: Vec<_> = (0..3).map(|_| Box::pin(attempts.turn())).collect();
         for turn in &mut waiting {
             assert!(
                 futures::poll!(turn.as_mut()).is_pending(),

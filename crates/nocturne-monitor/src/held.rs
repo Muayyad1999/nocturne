@@ -21,18 +21,21 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use nocturne_app::model::Credential;
 use nocturne_app::model::collections::CREDENTIALS;
+use nocturne_app::model::{Credential, Device};
 use nocturne_app::vault::VaultState;
 use nocturne_app::{App, AppResult, inventory};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::alerts::{self, AlertSpec, Late};
+use crate::checks::model::CheckKind;
+use crate::checks::store as checks;
 use crate::db::{channel_secret_id, collections::CHANNELS, collections::HELD};
 use crate::model::{Alert, Channel, Severity};
 use crate::notify::{self, Stage};
 use crate::poll;
+use crate::settings::MonitorSettings;
 use crate::state::{Locking, MonitorState};
 
 /// The alert a vault that stays locked is.
@@ -244,7 +247,7 @@ async fn serve(app: &App, channel_id: &str, notices: Vec<Held>) -> AppResult<()>
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Blind {
     /// Monitored devices whose SNMP access, or the login their command line
-    /// is read with, is in the vault.
+    /// is read with, is in the vault, where something is read with it.
     pub devices: usize,
     /// Enabled channels whose address or password is.
     pub channels: usize,
@@ -261,18 +264,31 @@ impl Blind {
             .filter(holds_a_secret)
             .map(|credential| credential.id)
             .collect();
-        let devices = inventory::list(app, &inventory::DeviceFilter::default())?
+        // An agent that is not polled can still have one object asked of it.
+        let checked: HashSet<String> = checks::enabled(app)?
             .into_iter()
-            .map(|row| row.device)
-            .filter(|device| {
-                let plan = poll::plan(device);
-                let login = device.credential_id.as_ref();
-                let snmp = device.monitor.snmp_credential_id.as_ref().or(login);
-                let needs = |id: Option<&String>| id.is_some_and(|id| secret.contains(id));
-                device.monitor.enabled
-                    && ((plan.snmp && needs(snmp)) || (plan.reads_cli() && needs(login)))
-            })
-            .count();
+            .filter(|check| check.kind() == CheckKind::Snmp)
+            .map(|check| check.device_id)
+            .collect();
+        let waits = |device: &Device| {
+            let plan = poll::plan(device);
+            let login = device.credential_id.as_ref();
+            let snmp = device.monitor.snmp_credential_id.as_ref().or(login);
+            let needs = |id: Option<&String>| id.is_some_and(|id| secret.contains(id));
+            let reads_snmp = plan.snmp || checked.contains(&device.id);
+            device.monitor.enabled
+                && ((reads_snmp && needs(snmp)) || (plan.reads_cli() && needs(login)))
+        };
+        // With monitoring switched off nothing is read from any of them,
+        // whatever the vault is.
+        let devices = if MonitorSettings::load(app).enabled {
+            inventory::list(app, &inventory::DeviceFilter::default())?
+                .iter()
+                .filter(|row| waits(&row.device))
+                .count()
+        } else {
+            0
+        };
         let mut channels = 0;
         for channel in app.store().list::<Channel>(CHANNELS)? {
             if channel.enabled && app.vault().exists(&channel_secret_id(&channel.id))? {

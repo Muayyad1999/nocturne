@@ -14,7 +14,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '@/api/queryClient';
 import type { ChannelRow } from '@/api/types/monitor';
+import { useVaultGate } from '@/app/VaultGate/gate';
 import { ChannelDrawer } from './ChannelDrawer';
+import { waitsForVault } from './vocab';
 
 // Nothing here is sent: the drawer is only looked at.
 vi.mock('@/api/client', () => ({
@@ -88,5 +90,19 @@ describe('a channel nothing is sent to', () => {
   it('says nothing of the kind about a channel that is sent to', () => {
     show(row());
     expect(statuses().some((text) => text.startsWith('Nothing is sent'))).toBe(false);
+  });
+
+  it('says what waits when only the locked vault is in the way, and asks for the password from there', () => {
+    useVaultGate.setState({ carriedOn: 1 });
+    show(row({ locked: true, held: 2 }));
+    expect(statuses().some((text) => text.startsWith(waitsForVault({ held: 2 })))).toBe(true);
+    const unlock = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Unlock the vault…');
+    act(() => unlock?.click());
+    expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
+  });
+
+  it('names what has to be changed, and not the vault, when unlocking would not help', () => {
+    show(row({ refused: URL_IN_CLEAR, locked: true }));
+    expect(statuses()).toEqual([`Nothing is sent to this channel as it is saved: ${URL_IN_CLEAR}.`]);
   });
 });

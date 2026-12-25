@@ -8,8 +8,11 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ConnectionTest } from '@/api/types/core';
+import { useHostKeyQuestions } from '@/app/HostKeyDialog/asked';
+import { hostKeyId } from '@/app/HostKeyDialog/words';
+import { useVaultGate } from '@/app/VaultGate/gate';
 import { TestResult } from './TestResult';
 
 let root: Root | null = null;
@@ -24,6 +27,10 @@ function render(result: ConnectionTest): string {
   });
   return host.textContent ?? '';
 }
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -106,5 +113,43 @@ describe('a failed test', () => {
     expect(text).not.toContain('Device type');
     expect(text).not.toContain('Calls itself');
     expect(text).toContain('check the address and port');
+  });
+});
+
+describe('a failure that is put right from here', () => {
+  const failed = (error: ConnectionTest['error']): ConnectionTest => ({
+    ok: false,
+    failed_at: 'connect',
+    error,
+    elapsed_ms: 40,
+    profile_detected: false,
+    warnings: [],
+  });
+  const press = (label: string) => {
+    const button = [...(host?.querySelectorAll('button') ?? [])].find((each) => each.textContent === label);
+    expect(button, label).toBeDefined();
+    act(() => button?.click());
+  };
+
+  it('leads to the question about a host key that was refused, at the address that showed it', () => {
+    // Not the device's own address: its jump host's key was refused.
+    const jump = { host: 'jump.example', port: 2222 };
+    const text = render(failed({ code: 'host_key', message: 'the key has changed', details: jump }));
+    expect(text).toContain('The device answered');
+    expect(text).not.toContain('check the address and port');
+    expect(host?.querySelector('[data-state="done"]')?.textContent).toContain('Reach the device');
+    press('Look at the key…');
+    expect(useHostKeyQuestions.getState().asked).toEqual([hostKeyId(jump)]);
+  });
+
+  it('says that nothing was tried behind a locked vault, and asks for the password', () => {
+    useVaultGate.setState({ carriedOn: 1 });
+    const text = render(
+      failed({ code: 'unauthorized', message: 'the credential vault is locked', details: { reason: 'vault_locked' } }),
+    );
+    expect(text).toContain('The device was not tried');
+    expect(host?.querySelector('[data-state="failed"]'), 'no stage of it failed').toBeNull();
+    press('Unlock the vault…');
+    expect(useVaultGate.getState().carriedOn, 'the question is open again').toBeNull();
   });
 });

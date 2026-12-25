@@ -335,7 +335,7 @@ export function countTone(count: number, tone: Tone): Tone {
 export function waitsForVault(channel: Pick<ChannelRow, 'held'>): string {
   const goesOut =
     channel.held > 0
-      ? `${plural(channel.held, 'notice waits and goes', 'notices wait and go')} out by itself then.`
+      ? `${plural(channel.held, 'notice waits and goes out by itself', 'notices wait and go out by themselves')} then.`
       : 'What there is to say goes out by itself then.';
   return `Nothing is sent to this channel until somebody enters the master password: its address or password is in the vault. ${goesOut}`;
 }

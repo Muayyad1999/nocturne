@@ -489,6 +489,26 @@ async fn a_vault_left_locked_is_one_alert_and_its_opening_ends_it() {
     );
 }
 
+/// The test above looks when it wants to. Here nobody does anything but lock
+/// and unlock.
+#[tokio::test(start_paused = true)]
+async fn the_alert_for_a_locked_vault_comes_and_goes_by_itself() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    harness.with_snmp_credential("public").await;
+    harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    lock(&harness).await;
+    scheduler::spawn(&harness.app);
+    run_for(9 * 60).await;
+    assert!(harness.open_alerts().is_empty());
+    run_for(2 * 60).await;
+    assert_eq!(harness.open_alerts().len(), 1);
+    open(&harness).await;
+    run_for(2).await;
+    assert!(harness.open_alerts().is_empty(), "within seconds");
+    harness.app.shutdown();
+}
+
 #[tokio::test(start_paused = true)]
 async fn nothing_is_said_of_a_locked_vault_that_nothing_waits_for() {
     let harness = Harness::new().await;
@@ -501,6 +521,42 @@ async fn nothing_is_said_of_a_locked_vault_that_nothing_waits_for() {
     assert!(harness.all_alerts().is_empty());
     let status = harness.rpc("monitor.status", json!({})).await;
     assert_eq!(status["problems"], json!([]), "{status:#}");
+}
+
+/// The rules leave a check behind the lock to the one alert, so whatever a
+/// check waits for has to be in it.
+#[tokio::test(start_paused = true)]
+async fn what_waits_for_the_vault_is_what_somebody_watches_with_a_secret() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    let id = harness
+        .device(
+            "SW1",
+            "10.0.0.1",
+            json!({"transport": "none", "credential_id": harness.credential_id}),
+        )
+        .await;
+    lock(&harness).await;
+    let waits = || {
+        held::Blind::of(&harness.app)
+            .expect("the store answers")
+            .devices
+    };
+    assert_eq!(waits(), 0, "it is pinged, and that needs no password");
+
+    let check = harness
+        .check_on(&id, "agent", json!({"kind": "snmp"}), json!({}))
+        .await;
+    assert_eq!(harness.run_check(&check).await.state.code, "vault_locked");
+    assert_eq!(waits(), 1, "one object is asked of its agent");
+
+    harness
+        .rpc(
+            "settings.set",
+            json!({"section": "monitoring", "value": {"enabled": false}}),
+        )
+        .await;
+    assert_eq!(waits(), 0, "nothing is read, locked or not");
 }
 
 #[tokio::test(start_paused = true)]

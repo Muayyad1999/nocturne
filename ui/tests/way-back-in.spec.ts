@@ -179,6 +179,9 @@ test('carrying on without it leaves a band on every page until the vault changes
   await page.keyboard.press('Escape');
   await expect(gateOf(page)).toBeHidden();
   await expect(bandOf(page)).toBeVisible();
+  // And a channel says of itself why it is quiet.
+  await goTo(page, '/monitoring/rules');
+  await expect(page.getByRole('row').filter({ hasText: 'Night shift' })).toContainText('Waits for the vault');
 
   // Where a person looks for it: no more a button the engine refuses.
   await goTo(page, '/settings/security');
