@@ -1,0 +1,275 @@
+[
+ {
+  "name": "a simulated device of no lab counts as real",
+  "file": "crates/nocturne-app/src/model.rs",
+  "old": "            None if self.transport == Transport::Sim => Some(format!(\"sim:{}\", self.id)),\n",
+  "new": "",
+  "test": "cargo test -p nocturne-app --lib -- model::"
+ },
+ {
+  "name": "the labs are loaded into one heap with the real network",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "apart.entry(row.device.network()).or_default().push(row);",
+  "new": "apart.entry(None).or_default().push(row);",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "an address both have goes to the lab",
+  "file": "crates/nocturne-topology/src/ask.rs",
+  "old": ".find(|network| network.network.is_none())",
+  "new": ".find(|network| network.network.is_some())",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a device does not decide which network is meant",
+  "file": "crates/nocturne-topology/src/ask.rs",
+  "old": ".filter(|network| named.iter().filter(devices).all(|one| knows(network, one)))",
+  "new": ".filter(|network| { let _ = (&devices, network); true })",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a network is offered that has only one of the two ends",
+  "file": "crates/nocturne-topology/src/ask.rs",
+  "old": ".filter(|network| named.iter().all(|one| knows(network, one)))",
+  "new": ".filter(|network| named.iter().any(|one| knows(network, one)))",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "lab_id is not followed",
+  "file": "crates/nocturne-topology/src/ask.rs",
+  "old": "match lab_id.map(str::trim).filter(|lab_id| !lab_id.is_empty()) {",
+  "new": "match lab_id.map(str::trim).filter(|_| false) {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a stub of a lab has the id of the real one",
+  "file": "crates/nocturne-topology/src/physical.rs",
+  "old": "let id = collected.own_id(&key);",
+  "new": "let id = key.clone();",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a host of a lab has the id of the real one",
+  "file": "crates/nocturne-topology/src/endpoints.rs",
+  "old": "let node_id = collected.own_id(&format!(\"h:{mac}\"));",
+  "new": "let node_id = format!(\"h:{mac}\");",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a subnet of a lab has the id of the real one",
+  "file": "crates/nocturne-topology/src/l3.rs",
+  "old": "id: collected.own_id(&format!(\"subnet:{subnet}\")),",
+  "new": "id: format!(\"subnet:{subnet}\"),",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a warning about a lab does not say so",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": ".map(|warning| warning.in_lab(&lab.name))",
+  "new": ".inspect(|_| { let _ = &lab.name; })",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "the frame of a lab has its id for a label",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "label: format!(\"Lab {}\", lab.name),",
+  "new": "label: format!(\"Lab {}\", lab.lab_id),",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a cable between two networks can be drawn by hand",
+  "file": "crates/nocturne-topology/src/manual.rs",
+  "old": "&& one.network() != other.network()",
+  "new": "&& one.network() != other.network() && false",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "an old drawn link between two networks goes in silence",
+  "file": "crates/nocturne-topology/src/manual.rs",
+  "old": "(from != to).then(|| {",
+  "new": "(from != to && false).then(|| {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "snapshots of a lab are compared with those of the real network",
+  "file": "crates/nocturne-topology/src/history.rs",
+  "old": ".filter(|snapshot| snapshot.lab_id == lab_id)",
+  "new": ".filter(|snapshot| { let _ = &lab_id; !snapshot.id.is_empty() })",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "snapshots from before are not taken apart",
+  "file": "crates/nocturne-topology/src/history.rs",
+  "old": "if stored.iter().any(|snapshot| !snapshot.apart) {",
+  "new": "if stored.iter().any(|snapshot| !snapshot.apart) && false {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a lab somebody builds is put among the real devices",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "            if index == 0 && !Extent::overlap(&block, &placed) {",
+  "new": "            if index < 9 || !Extent::overlap(&block, &placed) {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "a lab is laid out in the middle of the real network",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "            beside(block, &placed)\n        } else {\n            around_the_pinned",
+  "new": "            block\n        } else {\n            around_the_pinned",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "the refusal does not say that a lab knows the address",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "            \"also_in\": also_in,\n        }))",
+  "new": "            \"also_in\": Vec::<Network>::new(),\n        }))",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "an ARP entry without an answer counts as knowing the host",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": " && bare_mac(&entry.mac).is_some()\n",
+  "new": "\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "the answer does not say where was looked",
+  "file": "crates/nocturne-topology/src/locate.rs",
+  "old": "    if several {\n        let place",
+  "new": "    if several && false {\n        let place",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "only the property test: links of the lab's wiring land in the real part",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "apart.entry(row.device.network()).or_default().push(row);",
+  "new": "let network = row.device.network().filter(|_| row.device.name.contains('W')); apart.entry(network).or_default().push(row);",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::any_lab"
+ },
+ {
+  "name": "an outline of a lab pushes one of the real sites out",
+  "file": "crates/nocturne-topology/src/export/mod.rs",
+  "old": "        one_in\n            .is_some()\n            .cmp(&other_in.is_some())\n",
+  "new": "        other_in\n            .is_some()\n            .cmp(&one_in.is_some())\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios::apart"
+ },
+ {
+  "name": "findings compare all devices in one heap",
+  "file": "crates/nocturne-insights/src/world.rs",
+  "old": "            .entry(data.device.network())\n",
+  "new": "            .entry(data.device.network().filter(|_| false))\n",
+  "test": "cargo test -p nocturne-insights --test apart --"
+ },
+ {
+  "name": "the ARP tables of a twin are compared with the real ones",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "        duplicate_in_arp(world, devices, settings, report);",
+  "new": "        { let _ = devices; duplicate_in_arp(world, &world.devices.iter().collect::<Vec<_>>(), settings, report); }",
+  "test": "cargo test -p nocturne-insights --test apart --"
+ },
+ {
+  "name": "the software of a lab counts for what most devices run",
+  "file": "crates/nocturne-insights/src/checks/fleet.rs",
+  "old": "    for devices in world.networks() {\n        software_of",
+  "new": "    for devices in [world.devices.iter().collect::<Vec<_>>()] {\n        software_of",
+  "test": "cargo test -p nocturne-insights --test apart --"
+ },
+ {
+  "name": "the names a lab gives its VLANs count",
+  "file": "crates/nocturne-insights/src/checks/l2.rs",
+  "old": "    for devices in world.networks() {\n        vlan_names_of",
+  "new": "    for devices in [world.devices.iter().collect::<Vec<_>>()] {\n        vlan_names_of",
+  "test": "cargo test -p nocturne-insights --test apart --"
+ },
+ {
+  "name": "a link the map draws between two networks is believed",
+  "file": "crates/nocturne-insights/src/links.rs",
+  "old": "            || network.get(a.device_id.as_str()) != network.get(b.device_id.as_str())\n",
+  "new": "            || network.is_empty()\n",
+  "test": "cargo test -p nocturne-insights --lib -- links::"
+ },
+ {
+  "name": "the default view narrows a scan",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "json!({\"layer\": \"physical\", \"filter\": {}})",
+  "new": "json!({\"layer\": \"physical\"})",
+  "test": "cargo test -p nocturne-insights --test apart --"
+ },
+ {
+  "name": "simulated devices of no lab are scanned although labs are left out",
+  "file": "crates/nocturne-insights/src/world.rs",
+  "old": "if row.device.network().is_some() && !request.include_lab {",
+  "new": "if row.device.lab.is_some() && !request.include_lab {",
+  "test": "cargo test -p nocturne-insights --test apart --"
+ },
+ {
+  "name": "a hop is looked for in every network on the drawing",
+  "file": "ui/src/pages/topology/trace.ts",
+  "old": "const here = nodes.filter((node) => sameNetwork(node.network, trace.network));",
+  "new": "const here = nodes.filter((node) => sameNetwork(node.network, node.network));",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "the offer is missing where nothing was found",
+  "file": "ui/src/pages/topology/HostPanel.tsx",
+  "old": "    ? answerFromDetails(error.details)\n",
+  "new": "    ? null\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "what a lab has seen can be added as a device",
+  "file": "ui/src/pages/topology/graph.ts",
+  "old": "node.id.startsWith('u:') && !node.network;",
+  "new": "node.id.startsWith('u:');",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "a name both have finds the lab's device",
+  "file": "ui/src/pages/topology/search.ts",
+  "old": "Number(one.node.network !== undefined) - Number(other.node.network !== undefined)",
+  "new": "Number(other.node.network !== undefined) - Number(one.node.network !== undefined)",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "the lab a path was picked in is forgotten",
+  "file": "ui/src/pages/topology/search.ts",
+  "old": "    ...(from.network ? { lab_id: from.network.lab_id } : {}),\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "a question for the real network keeps the lab it was asked in",
+  "file": "ui/src/pages/topology/network.ts",
+  "old": "  delete elsewhere.lab_id;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "a lab's answer beside real devices does not say whose it is",
+  "file": "ui/src/pages/topology/network.ts",
+  "old": "  return network ? there < devices.length : there === 0 && devices.length > 0;",
+  "new": "  return there === 0 && devices.length > 0;",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "\"too\" is said where the real network has nothing",
+  "file": "ui/src/pages/topology/Elsewhere.tsx",
+  "old": "{found && ' too'}",
+  "new": "{(found || true) && ' too'}",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "the staleness of a lab is said of the whole map",
+  "file": "ui/src/pages/topology/Warnings.tsx",
+  "old": "severalNetworks(graph.nodes) && stale.length > 0",
+  "new": "severalNetworks([]) && stale.length > 0",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "a simulated device of no lab counts as scanned although labs are left out",
+  "file": "ui/src/pages/insights/data.ts",
+  "old": "const simulated = Boolean(device.lab) || device.transport === 'sim';",
+  "new": "const simulated = Boolean(device.lab);",
+  "test": "pnpm --dir ui exec vitest run src/pages/insights"
+ }
+]
