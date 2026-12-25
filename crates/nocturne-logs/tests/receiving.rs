@@ -545,6 +545,55 @@ async fn a_line_being_written_still_counts_against_what_the_queue_may_hold() {
     .await;
 }
 
+// On threads of its own: the writer is held up on one of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn holding_the_writers_at_the_rules_holds_up_nothing_else() {
+    use nocturne_app::util::now_ms;
+    use nocturne_logs::state::LogsState;
+
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    set_address(app, &lab.id("SW1"), "127.0.0.1").await;
+    let state = app.state::<LogsState>();
+    let read = || state.syslog.status(now_ms());
+    // Taken before the receiver starts, so that all of its start happens
+    // under the hold. The tests that hold a writer take the hold just after
+    // `start_receiver`, while the end of the start may still be running: a
+    // hold that stopped it there kept the writer the start had just spawned
+    // from ever running, and they waited for a first line that never came.
+    let held = hold_the_rules(app);
+    app.rpc(
+        "settings.set",
+        json!({"section": "logs", "value": {"syslog": {"enabled": true, "udp_port": 0, "tcp_port": 0, "bind": "127.0.0.1"}}}),
+    )
+    .await
+    .expect("the settings are stored");
+    // Through the receiver's own state: see `wait_held`.
+    let bound = || nocturne_logs::syslog::bound_port(app, "udp").ok();
+    wait_held("the receiver to listen", || bound().is_some());
+    std::net::UdpSocket::bind("127.0.0.1:0")
+        .expect("a socket")
+        .send_to(IOS_LINK_DOWN.as_bytes(), ("127.0.0.1", bound().unwrap()))
+        .expect("the line is sent");
+    wait_held("the line to be stored", || read().stored == 1);
+    assert!(
+        read().queued_bytes > 0,
+        "the writer is held with the line in its hands: {:?}",
+        read()
+    );
+    let status = app
+        .rpc("logs.status", Value::Null)
+        .await
+        .expect("the status is readable");
+    assert_eq!(status["syslog"]["stored"], json!(1), "{status:#}");
+    assert!(
+        held.is_holding(),
+        "the line was stored, and the status read, only once the hold gave up: holding the \
+         writers held up the receiver's start or `logs.status` as well"
+    );
+    held.release();
+}
+
 // On threads of its own, as in the application: the writer is held up on
 // one while this one goes on sending and switches the receiver off.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -557,8 +606,8 @@ async fn switching_the_receiver_off_does_not_throw_away_what_it_had_received() {
     set_address(app, &lab.id("SW1"), "127.0.0.1").await;
     let (_, tcp) = start_receiver(app).await;
     let state = app.state::<LogsState>();
-    // Read from memory, not through `logs.status`: that asks the rules what
-    // they hold, and the rules are what this test holds on to.
+    // Read where the receiver keeps them: the waits below run while a
+    // runtime thread is held, without the runtime (see `wait_held`).
     let seen = |ready: &dyn Fn(u64, u64, bool) -> bool| {
         let status = state.syslog.status(now_ms());
         ready(status.received, status.stored, status.enabled)
