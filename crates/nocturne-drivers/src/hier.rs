@@ -365,6 +365,8 @@ impl Grammar {
                     // Sequence-numbered ACL entries are removed by number.
                     (r"^(\d+) (?:permit|deny|remark)\b.*", "no $1"),
                     (r"^(name) .*", "no $1"),
+                    // A VLAN is one or the other, and prints only this one.
+                    (r"^state suspend$", "state active"),
                     // A class of a policy map holds one of each of these, so
                     // the keyword alone names the one to take away. A shaper
                     // is taken away by its whole line (`no shape average
@@ -1226,6 +1228,10 @@ impl ConfigTree {
             line.to_string()
         };
         let nodes = children_at(&mut self.roots, path);
+        if path.first().is_some_and(|open| every_vlan_is(open, &line)) {
+            nodes.retain(|node| node.text != "state suspend");
+            return;
+        }
         if !set_line(nodes, &line, grammar) {
             report.unmodelled.push(raw.trim().to_string());
         }
@@ -1315,11 +1321,24 @@ fn several_vlans(line: &str) -> Option<BTreeSet<u16>> {
         .and_then(parse_vlan_ranges)
 }
 
+/// Whether this line of the section `header` says what a VLAN is anyway, so
+/// that no device prints it.
+fn every_vlan_is(header: &str, line: &str) -> bool {
+    line == "state active"
+        && header
+            .strip_prefix("vlan ")
+            .is_some_and(|list| list.starts_with(|first: char| first.is_ascii_digit()))
+}
+
 /// A section for each VLAN of a line that is for several. Devices print those
 /// that have nothing of their own like that (NX-OS and EOS all of them, and
 /// the ones with a name again by themselves). As one line, a VLAN more made it
 /// another line: the way from one to the other removed them all.
 fn canonical_vlans(roots: &mut Vec<Node>) {
+    for node in roots.iter_mut() {
+        let Node { text, children } = node;
+        children.retain(|line| !every_vlan_is(text, &line.text));
+    }
     if !roots.iter().any(|node| several_vlans(&node.text).is_some()) {
         return;
     }
@@ -3581,6 +3600,22 @@ end
             apply_to(&made, &["no vlan 30,40"]),
             "vlan 10\n name Staff\ninterface Gi0/1\n shutdown\nntp server 10.0.0.9\n"
         );
+    }
+
+    /// Every VLAN is active, and no device says so. Typed, the line was one
+    /// that the device did not have afterwards.
+    #[test]
+    fn a_vlan_made_active_again_is_one_that_is_no_longer_suspended() {
+        let (suspended, active) = ("vlan 20\n state suspend\n", "vlan 20\n name Voice\n");
+        assert_eq!(
+            apply_to(suspended, &["vlan 20", "name Voice", "state active"]),
+            active
+        );
+        assert_eq!(
+            remediate(suspended, active, Syntax::Ios).commands,
+            ["vlan 20", "state active", "name Voice", "exit"]
+        );
+        assert!(remediate(active, "vlan 20\n name Voice\n state active\n", Syntax::Ios).is_empty());
     }
 
     #[test]

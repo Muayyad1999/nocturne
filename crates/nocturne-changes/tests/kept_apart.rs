@@ -352,6 +352,33 @@ async fn a_change_to_vlans_is_refused_where_they_cannot_be_read() {
     );
 }
 
+/// `show vlan` has the name of a VLAN and whether it is on, and nothing the
+/// pipeline reads of what makes it one for a mirrored port. Typed again on a
+/// VLAN that had it, the line was missing afterwards all the same, and undoing
+/// that took it away.
+#[tokio::test]
+async fn a_line_that_is_not_seen_of_a_vlan_is_refused_and_one_that_is_seen_is_checked() {
+    let lab = office_switch().await;
+    for line in ["remote-span", "no remote-span"] {
+        says(
+            &plan_job(lab.app(), &lab.id("SW1"), &["vlan 30", "name mirror", line]).await,
+            &[
+                &format!("`{line}` in `vlan 30` could be neither checked nor undone on `SW1`"),
+                "configure it by hand",
+            ],
+        );
+    }
+
+    let change = planned_lines(&lab, &["vlan 20", "state suspend"], json!({})).await;
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "applied", "{}", story(&after));
+    // And back, in the words nobody's configuration has.
+    let change = planned_lines(&lab, &["vlan 20", "state active"], json!({})).await;
+    assert_eq!(rollback(&change), ["vlan 20", "state suspend", "exit"]);
+    let after = apply(lab.app(), &change).await;
+    assert_eq!(target_state(&after), "applied", "{}", story(&after));
+}
+
 /// Plan lines that are refused; what was said.
 async fn plan_job(app: &App, device_id: &str, typed: &[&str]) -> String {
     let created = app

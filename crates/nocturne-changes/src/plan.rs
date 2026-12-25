@@ -362,6 +362,19 @@ pub async fn plan_on(
         )));
     }
 
+    // Sent, the line would be missing after the change whatever the device made
+    // of it; and undoing it would take it away where it had been there before.
+    if let Some(spec) = kept_apart
+        && let Some((line, section)) = apart::unseen(&platform, &commands)
+    {
+        return Err(AppError::invalid(format!(
+            "`{}` in `{section}` could be neither checked nor undone on `{}`: its running configuration shows no {}, and what is read of them on its own says nothing about such a line. Leave it out of this change, and configure it by hand.",
+            hide.line(line),
+            device.name,
+            spec.what
+        )));
+    }
+
     // The rules for the lines of a QoS change are about what is in force after
     // each of them. Where lines are only a candidate until a commit takes them
     // together, nothing on the way is, and the device judges the whole.

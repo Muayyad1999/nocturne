@@ -854,6 +854,8 @@ export interface Apart {
   when: string | null;
   /** Expressions: the lines it would have for a row. */
   write: string[];
+  /** Patterns for the lines of a section that the rows say something about. */
+  shows: string[];
 }
 
 /** How configuration is read and written on a platform. */

@@ -108,6 +108,9 @@ config:
       - "' name ' ~ name if name is not matching('^VLAN0*' ~ id ~ '$')"
       - "' state suspend' if status is matching('^sus')"
       - "' shutdown' if status is matching('/lshut$')"
+    # Of the rest (`remote-span`, a private VLAN) `show vlan` says something in
+    # tables of their own, which the collector does not read.
+    shows: ['^name\b', '^state\b', '^shutdown\b']
 
 collect:
   facts:

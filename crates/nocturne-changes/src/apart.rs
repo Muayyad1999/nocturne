@@ -21,6 +21,7 @@
 use nocturne_app::connect::Cli;
 use nocturne_app::{App, profiles};
 use nocturne_drivers::collect::{Collector, Runner};
+use nocturne_drivers::hier;
 use nocturne_drivers::profile::Platform;
 use nocturne_drivers::session::{CliSession, DriverError};
 
@@ -76,6 +77,27 @@ pub fn planned(platform: &Platform, plan: &Plan) -> bool {
             .iter()
             .chain(&plan.rollback)
             .any(|line| platform.is_apart(line.trim()))
+}
+
+/// The first line of a change to such a section that what is read of it says
+/// nothing about, and the section. Whether the line was there before is not
+/// known, and whether it is there afterwards would not be.
+pub fn unseen<'a>(platform: &Platform, commands: &'a [String]) -> Option<(&'a str, &'a str)> {
+    let syntax = platform.profile.config.syntax;
+    let mut section = None;
+    for line in commands.iter().map(|line| line.trim()) {
+        if hier::opens_section(line, syntax)
+            || hier::is_global(line, syntax)
+            || matches!(line, "exit" | "quit" | "end")
+        {
+            section = platform.prints_apart(line).then_some(line);
+        } else if let Some(section) = section
+            && !platform.shows_apart(line)
+        {
+            return Some((line, section));
+        }
+    }
+    None
 }
 
 /// The configuration a finished change left (`printed`), with what the device

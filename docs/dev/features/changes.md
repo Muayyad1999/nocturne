@@ -344,7 +344,10 @@ what the change is predicted from and goes back to:
   something in `apart` has it in its hash;
 * a read that fails, or is only partly good, refuses the plan ("they could
   not be read on their own … without them this can be neither checked nor
-  undone"): that a device shows none is not that it has none;
+  undone"): that a device shows none is not that it has none. So does a line
+  that what is read says nothing about (`remote-span` in a VLAN), which would
+  be missing whatever the device made of it, and be taken away by the undo
+  where it had been there before;
 * the reload of a dead-man switch does not undo it, because it is saved apart
   too: the switch's `effect` says that it may stay as it is then;
 * an undo on demand has what the device kept apart before the original change
@@ -1213,8 +1216,9 @@ does the same, and names a VLAN somebody has made since, which it takes away;
 undone, and a change made in between needs no second read; a VLAN made by hand
 after the plan stops the change before anything is sent, and so does a plan
 from before VLANs were read, whose undo says that it leaves them; VLANs that
-cannot be read refuse the plan; and a VLAN is said to outlive the reload of
-the guard, and does. In `profile.rs`: the lines IOS would have for what `show
+cannot be read refuse the plan, and so does a line `show vlan` says nothing
+about; a VLAN is suspended and made active again; and a VLAN is said to
+outlive the reload of the guard, and does. In `profile.rs`: the lines IOS would have for what `show
 vlan` says, and what can be wrong with `config.apart`. In `hier.rs`: a line of
 several VLANs is a section for each, compared, typed and undone.
 

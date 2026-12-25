@@ -323,6 +323,9 @@ pub struct Apart {
     /// The lines it would have for a row, each an expression that gives the
     /// line, or nothing.
     pub write: Vec<String>,
+    /// Patterns for the lines of a section that the rows say something about.
+    /// Whether any other is there is not known, before a change or after it.
+    pub shows: Vec<String>,
 }
 
 /// A dead-man switch: something the device will do by itself unless told
@@ -1049,6 +1052,7 @@ pub struct Platform {
     pub(crate) no_startup: Vec<Regex>,
     pub(crate) apart_lines: Vec<Regex>,
     pub(crate) apart_moved_by: Vec<Regex>,
+    pub(crate) apart_shows: Vec<Regex>,
     pub(crate) unsolicited: Vec<Regex>,
     pub(crate) banner: Vec<Regex>,
     pub(crate) sysdescr: Vec<Regex>,
@@ -1147,13 +1151,19 @@ impl Platform {
     /// Whether a top-level configuration line, typed or taken back, is about
     /// what the device keeps apart.
     pub fn is_apart(&self, line: &str) -> bool {
-        let line = line
-            .strip_prefix("no ")
-            .or_else(|| line.strip_prefix("undo "))
-            .unwrap_or(line);
+        let line = positive(line);
         self.apart_lines
             .iter()
             .chain(&self.apart_moved_by)
+            .any(|pattern| pattern.is_match(line))
+    }
+
+    /// Whether what is read of a section the device keeps apart says if this
+    /// line of it, typed or taken back, is there.
+    pub fn shows_apart(&self, line: &str) -> bool {
+        let line = positive(line);
+        self.apart_shows
+            .iter()
             .any(|pattern| pattern.is_match(line))
     }
 
@@ -1254,6 +1264,7 @@ impl Platform {
         let apart = profile.config.apart.clone().unwrap_or_default();
         let apart_lines = compile_list(&mut problems, "config.apart.lines", &apart.lines);
         let apart_moved_by = compile_list(&mut problems, "config.apart.moved_by", &apart.moved_by);
+        let apart_shows = compile_list(&mut problems, "config.apart.shows", &apart.shows);
         let unsolicited = compile_list(&mut problems, "cli.unsolicited", &cli.unsolicited);
         let banner = compile_list(&mut problems, "detect.banner", &profile.detect.banner);
         let sysdescr = compile_list(&mut problems, "detect.sysdescr", &profile.detect.sysdescr);
@@ -1397,6 +1408,7 @@ impl Platform {
             no_startup,
             apart_lines,
             apart_moved_by,
+            apart_shows,
             unsolicited,
             banner,
             sysdescr,
@@ -1406,6 +1418,13 @@ impl Platform {
             source,
         })
     }
+}
+
+/// A configuration line without the word that takes it back.
+fn positive(line: &str) -> &str {
+    line.strip_prefix("no ")
+        .or_else(|| line.strip_prefix("undo "))
+        .unwrap_or(line)
 }
 
 /// What can be wrong with `config.apart` without a device to try it on. That
@@ -2228,6 +2247,12 @@ config:
             "vtp domain LAB",
         ] {
             assert!(!ios.is_apart(line), "{line}");
+        }
+        for line in ["name printers", "no name", "state suspend", "no shutdown"] {
+            assert!(ios.shows_apart(line), "{line}");
+        }
+        for line in ["remote-span", "no remote-span", "private-vlan primary"] {
+            assert!(!ios.shows_apart(line), "`show vlan` lists no {line}");
         }
         assert!(ios.prints_apart("vtp mode transparent\n!\nvlan 30\n name printers\n"));
         assert!(!ios.prints_apart("vtp mode transparent\ninterface Vlan30\n no ip address\n"));

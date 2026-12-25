@@ -1868,7 +1868,7 @@ line vty 0 4
             (vec!["no vlan 10"], "vlan_removal"),
             // Several on one line used to pass for none.
             (vec!["no vlan 8-12,40"], "vlan_removal"),
-            (vec!["no vlan 8-12,40"], "management_vlan"),
+            (vec!["no vlan 1-3,40"], "management_vlan"),
             (vec!["spanning-tree vlan 10 priority 4096"], "spanning_tree"),
             (vec!["hostname OTHER"], "hostname"),
         ] {
