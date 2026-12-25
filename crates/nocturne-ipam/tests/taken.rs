@@ -394,8 +394,8 @@ async fn several_addresses_are_held_back_side_by_side_or_not_at_all() {
             .await
             .expect_err("there is no room");
         (
-            refused.code.clone(),
-            refused.message.clone(),
+            refused.code,
+            refused.message,
             refused.details.unwrap_or_default(),
         )
     };
@@ -412,17 +412,14 @@ async fn several_addresses_are_held_back_side_by_side_or_not_at_all() {
     let (code, message, details) =
         refuse(json!({"prefix_id": cameras, "ip": "10.1.10.6", "count": 3})).await;
     assert_eq!(
-        (code.as_str(), &details["ip"]),
+        (code, &details["ip"]),
         ("conflict", &json!("10.1.10.8")),
         "{message}"
     );
     // Past the end of the block.
     let (code, _, details) =
         refuse(json!({"prefix_id": cameras, "ip": "10.1.10.14", "count": 2})).await;
-    assert_eq!(
-        (code.as_str(), &details["field"]),
-        ("invalid", &json!("ip"))
-    );
+    assert_eq!((code, &details["field"]), ("invalid", &json!("ip")));
     assert_eq!(records().await, before, "not one of them was written");
 
     // The gap that was found is one of them, asked for as such.
