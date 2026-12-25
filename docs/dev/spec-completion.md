@@ -3167,9 +3167,9 @@ tree, the first).
   and it is an access switch or a distribution or core switch is in the same
   tree: "AS3 is the root of VLAN 20. Nobody chose it: all priorities are the
   default, and the lowest address wins." Devices without a role are not judged.
-  Its suggestion is the ready-made change *Make this switch the root*, which
-  counts as a change of an uplink: the network stands still while the tree is
-  built again.
+  Its suggestion is the ready-made change *Make this switch the root*. The
+  engine protects a priority already (`docs/dev/features/changes.md`); the plan
+  adds why: the network stands still while the tree is built again.
 * How often a tree was built again (`dot1dStpTopChanges`) joins the readings of
   part 6, with a rule: more than ten in ten minutes, `medium`.
 
@@ -3210,7 +3210,7 @@ every reading in per cent the highest day of each week.
 * A trend takes eight weeks at least. It is the middle one of all slopes
   between two weeks, so one week with a copy of everything does not bend it;
   and it is called one when seven of ten pairs of weeks rise.
-* "Po1 of DS1: 61 % in the busy hour, 9 points more than half a year ago; 80 %
+* "Po1 of DS1: 61 % in the busy hour, 31 points more than half a year ago; 80 %
   in about four months." Never further ahead than there is history behind: then
   it says "not within half a year". Without a trend: "no clear direction".
 * Ports without a known speed, and those with less than eight weeks, are listed
@@ -3242,7 +3242,7 @@ screen.
 
 | Method | Built in | Audited | Assistant |
 |---|---|---|---|
-| `monitor.outages`, `monitor.parents.below` | `parents` | reads | allowed: one new tool, `outages` ("what is out, and what hangs on it"), in `last` |
+| `monitor.outages`, `monitor.parents.below` | `parents` | reads | allowed: a new tool, `outages` ("what is out, and what hangs on it"), in `last` |
 | `monitor.parents.list`, `.suggest`; `metrics.latest` | `parents` | reads | never |
 | `monitor.parents.save` | `parents` | yes | never |
 | `files.begin`, `.piece`, `.finish`, `.abort`, `.get` | `files` | `finish` | never: a person's pictures |
@@ -3267,7 +3267,7 @@ screen.
 | `probe.dhcp` | `tools` | like the other probes | never |
 | `probe.throughput`, `throughput.start`, `.stop`, `.status` | `tools` | all but `status` | never |
 | `app.log` | `backup` | reads | never |
-| `insights.vlan`, `insights.vlans` | `vlans` | reads | reads |
+| `insights.vlan`, `insights.vlans` | `vlans` | reads | allowed: a new tool, `vlan` ("where does VLAN 20 go, and where does it stop"), in `last` |
 
 | Method that changes | How |
 |---|---|
@@ -3449,7 +3449,7 @@ does), `an_action_without_its_method_is_not_offered`,
 
 | Delivery | What | Owns | One line in | Needs | Size |
 |---|---|---|---|---|---|
-| **`last`** The last mile | Journeys end to end, every screen with a keyboard, on a phone and through an accessibility check, screenshots, the assistant’s `outages` tool, notes and documents as they are (10l, 11.13 14 and 15) | `crates/nocturne-assistant/src/tools/**`; `ui/src/pages/*/NOTES.md`; `ui/src/pages/discovery/**` (one switch); `ui/tests/{journeys, a11y}.spec.ts` | — | everything before it | M |
+| **`last`** The last mile | Journeys end to end, every screen with a keyboard, on a phone and through an accessibility check, screenshots, the assistant’s tools `outages` and `vlan`, notes and documents as they are (10l, 11.13 14 and 15) | `crates/nocturne-assistant/src/tools/**`; `ui/src/pages/*/NOTES.md`; `ui/src/pages/discovery/**` (one switch); `ui/tests/{journeys, a11y}.spec.ts` | — | everything before it | M |
 
 **In which order, when not all of a wave fits at once.** First wave: `shell`
 (it removes a dead end that locks a person out), then `services`, `parents`,
@@ -3571,8 +3571,9 @@ checked.
 15. **A backup is always sealed.** An open one would be the shortest way to
     every login of the network.
 16. **An export hides secrets unless told**, like everything else.
-17. **The assistant gains one tool that reads.** Restarting, saving, parents,
-    boards, backups and files stay with people.
+17. **The assistant gains two tools, and both only read**: what is out, and
+    where a VLAN goes. Restarting, saving, parents, boards, backups and files
+    stay with people.
 18. **The contract comes first** (`base`): the shared fields are written once,
     by one builder, so that the others need not wait for each other; and what a
     page offers elsewhere lies in its own folder, so that no list is shared.
