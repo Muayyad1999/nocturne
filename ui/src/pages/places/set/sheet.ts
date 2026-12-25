@@ -6,7 +6,7 @@
 
 import type { Applied, GearKind, Op, Problem, Ref } from '@/api/types/places/door';
 import { type Choice, NewPlaces, sameChoice } from '../pick/choice';
-import { certain } from '../pick/match';
+import { certain, choiceOf, pickLines } from '../pick/match';
 import { cleanName, doorName } from '../shared/fold';
 import type { Places } from '../shared/places';
 
@@ -210,23 +210,29 @@ export function writtenRows(sent: readonly Op[]): Set<string> {
   return keys;
 }
 
+/** The place a Site names: the one of that name, else the one the picker would make. */
+function placeForSite(site: string, places: Places): Choice | null {
+  const known = certain({ places, text: site });
+  if (known) return known;
+  const make = pickLines({ places, text: site, nowhere: false }).lines.find((line) => line.line === 'make');
+  return make ? choiceOf(make) : null;
+}
+
 /**
- * What the Sites of the inventory say, as places: the place of that name, or
- * a new building. Nothing is written by it: it only fills the sheet.
+ * What the Sites of the inventory say, as places. Nothing is written by it: it
+ * only fills the sheet.
  */
 export function fromSites(sheet: Sheet, things: readonly Thing[], places: Places): Sheet {
-  const known = new Map<string, Choice>();
+  const known = new Map<string, Choice | null>();
   let next = sheet;
   for (const thing of things) {
     const site = cleanName(thing.site);
     if (site === '' || thing.was !== null || sheet.chosen.has(thing.ref)) continue;
     const key = doorName(site);
-    const choice =
-      known.get(key) ??
-      certain({ places, text: site }) ??
-      ({ is: 'new', under: null, levels: [{ name: site, kind: 'building' }] } satisfies Choice);
-    known.set(key, choice);
-    next = choose(next, [{ key: thing.ref, was: null }], choice);
+    if (!known.has(key)) known.set(key, placeForSite(site, places));
+    const choice = known.get(key);
+    // A text no place can be called: its row stays empty, and is seen so.
+    if (choice) next = choose(next, [{ key: thing.ref, was: null }], choice);
   }
   // Whoever goes on by hand is offered what they chose, not the last Site.
   return { ...next, last: sheet.last };

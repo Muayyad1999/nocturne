@@ -116,7 +116,6 @@ export function PlacePicker({
   const control = useFieldControl(rest);
   const isInvalid = invalid ?? fieldInvalid;
 
-
   const wanted: Wanted = { places, text: text ?? '', recent, favourites, beside, make, nowhere, lab, except, kinds };
   const picked = useMemo(
     () => (open ? pickLines(wanted) : { lines: [], more: 0 }),

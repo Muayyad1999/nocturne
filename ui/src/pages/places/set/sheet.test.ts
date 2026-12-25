@@ -140,7 +140,7 @@ describe('the names in Site', () => {
     ];
     const sheet = fromSites(EMPTY_SHEET, things, places);
     expect(opsOf(sheet).ops).toEqual([
-      { op: 'place.save', tmp: 'new1', name: 'Annex', kind: 'building' },
+      { op: 'place.save', tmp: 'new1', name: 'Annex', kind: 'building', parent: 'place:hq' },
       { op: 'gear.put', ref: 'gear:1', place: 'place:b' },
       { op: 'gear.put', ref: 'gear:2', place: 'tmp:new1' },
       { op: 'gear.put', ref: 'gear:3', place: 'tmp:new1' },
