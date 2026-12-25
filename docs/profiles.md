@@ -665,7 +665,7 @@ cli:
 config:
   secrets: ['\bpassphrase="(?P<secret>[^"]*)"']
 policy:
-  read_only: ['^/interface [\w-]+ (?:print\b|monitor [\w.-]+ once$)']
+  read_only: ['^/interface [\w-]+ (?:print(?: detail| proplist=[\w,-]+)*|monitor [\w.-]+ once)$']
 radio:
   stacks:
     wireless:
@@ -704,7 +704,7 @@ collect:
 | `stack` | The stack the step reads. **Required** in the two radio kinds, and written into every radio the step lists. A step that adds to rows (`merge_on`) adds to those of its own stack, and is not run on a device where that stack has none. |
 | `absent` | Patterns for the answers that mean the device has no such stack. Only on a step that lists one. |
 | `per: row` | Run the command once for each radio of the stack, with the radio's name in place of `{interface}`, and add what it reads to that radio's row. Only in `radio`, and always with `merge_on: interface`. |
-| `for` | Which of those radios: an expression over the row so far (`for: enabled`). Without it, all of them. |
+| `for` | Which of those radios: an expression over the row as the steps before have mapped it (`for: enabled`). What a device printed is still text there, so turn it into a number before comparing it (`frequency_mhz \| num > 5000`). Without `for`, all of them. |
 
 Four rules, because the difference between "no radio" and "could not look" is
 what everything built on these rows depends on:

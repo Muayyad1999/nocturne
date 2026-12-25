@@ -494,16 +494,38 @@ impl Collector {
         output: &str,
     ) -> Result<Vec<Row>, String> {
         let result = self
-            .map_rows(platform, step, output, None)
+            .read(platform, step, Ok(output.to_string()), None)
             .and_then(|mapped| match mapped.first_field_error {
                 Some(error) => Err(error),
                 None => Ok(mapped.rows),
             });
-        match result {
-            // The device has no such stack, here as in a collection.
-            Err(_) if radio::says_absent(step, output) => Ok(Vec::new()),
-            Err(error) => Err(Secrets::of(platform, [output]).hide(&error)),
-            rows => rows,
+        result.map_err(|error| Secrets::of(platform, [output]).hide(&error))
+    }
+
+    /// What a step reads in the device's answer to its command.
+    fn read(
+        &self,
+        platform: &Platform,
+        step: &CollectStep,
+        answer: Result<String, Failure>,
+        facts: Option<&Value>,
+    ) -> Result<Mapped, String> {
+        let (said, outcome) = match answer {
+            Ok(output) => {
+                let outcome = self.map_rows(platform, step, &output, facts);
+                (Some(output), outcome)
+            }
+            Err(failure) => (failure.refusal, Err(failure.message)),
+        };
+        // No row, or rows with nothing in them: some parsers make a row of any
+        // text. Where the device says that it has no such stack, that was
+        // read, and there is none.
+        let nothing = outcome
+            .as_ref()
+            .map_or(true, |mapped| mapped.rows.iter().all(Row::is_empty));
+        match said {
+            Some(said) if nothing && radio::says_absent(step, &said) => Ok(Mapped::default()),
+            _ => outcome,
         }
     }
 
@@ -725,18 +747,8 @@ impl Collector {
             }
 
             let started = Instant::now();
-            let (answer, outcome) = match outputs.get(platform, command).await {
-                Ok(output) => {
-                    let outcome = self.map_rows(platform, step, &output, facts);
-                    (Some(output), outcome)
-                }
-                Err(failure) => (failure.refusal, Err(failure.message)),
-            };
-            // The device has no such stack: that was read, and it is none.
-            let outcome = outcome.or_else(|error| match answer {
-                Some(answer) if radio::says_absent(step, &answer) => Ok(Mapped::default()),
-                _ => Err(error),
-            });
+            let answer = outputs.get(platform, command).await;
+            let outcome = self.read(platform, step, answer, facts);
             report.elapsed_ms = started.elapsed().as_millis() as u64;
             match outcome {
                 Ok(mut mapped) => {

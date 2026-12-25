@@ -145,8 +145,8 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   * *Absent is empty.* `absent` on a listing step holds patterns for the
     answers that mean the device has no such stack: zero rows, read, no
     problem. The answer is the line the device refused the command with
-    (`cli.errors`), or a whole output of one line that the parser places
-    nothing of. Each pattern must hold the stack's word, as a word of its own,
+    (`cli.errors`), or a whole output of one line in which the parser and `map`
+    find nothing. Each pattern must hold the stack's word, as a word of its own,
     and so must the command; what the pattern matched must hold it again when
     the answer comes, because a device gives the same answer to any wrong word
     and a mistyped sub-command is a failure.

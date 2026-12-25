@@ -962,6 +962,38 @@ collect:
         );
     }
 
+    /// `raw` makes a row of any text, and `cli.errors` need not know the line.
+    #[tokio::test]
+    async fn an_absent_answer_is_one_whatever_the_parser_makes_of_it() {
+        let yaml = with(
+            "      absent: ['^bad command name wireless\\b']\n      parser: kv\n      map: {interface: name, role: \"'master'\", enabled: \"'X' not in flags\", frequency_mhz: frequency}\n",
+            "      absent: ['no wireless card']\n      parser: raw\n      map: {interface: \"output | regex_search('^card (.+) is')\", role: \"'master' if 'is an AP' in output else none\"}\n",
+        );
+        for (output, radios) in [
+            ("no wireless card\n", Some(0)),
+            ("card wlan1 is an AP\n", Some(1)),
+            // It found one, and only mentions the words.
+            ("card wlan1 is an AP, no wireless card in slot 2\n", Some(1)),
+            ("no such card\n", None),
+        ] {
+            let mut device = Recorded::new()
+                .with(WIRELESS, output)
+                .with(
+                    "/interface wireless monitor wlan1 once",
+                    "status: running-ap\n",
+                )
+                .refusing(W60G, NO_W60G);
+            let snapshot = collect(&yaml, &mut device, &[Kind::Radio]).await;
+            assert_eq!(
+                snapshot.radio.as_ref().map(Vec::len),
+                radios,
+                "{output}: {:#?}",
+                snapshot.problems
+            );
+            assert_eq!(snapshot.problems.is_empty(), radios.is_some(), "{output}");
+        }
+    }
+
     #[tokio::test]
     async fn no_other_answer_is_taken_for_a_missing_stack() {
         // Looser than its author thought: it holds the word, and matches
