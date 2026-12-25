@@ -414,8 +414,8 @@ fn local(line: &str) -> Option<Outcome> {
         return Some(Outcome::FamilyMissing);
     }
     if lower.contains("ping broadcast") {
-        // What it asks when the system denies it an address that means everybody.
-        let said = "a broadcast address".to_owned();
+        // What it asks when it is told "Permission denied" for an address.
+        let said = "Permission denied".to_owned();
         return Some(Outcome::Local(io::ErrorKind::PermissionDenied, said));
     }
     SAID.iter()
@@ -703,10 +703,7 @@ mod tests {
                          your local firewall rules\n";
         assert_eq!(
             parse_output(broadcast, false),
-            Outcome::Local(
-                io::ErrorKind::PermissionDenied,
-                "a broadcast address".into()
-            )
+            Outcome::Local(io::ErrorKind::PermissionDenied, "Permission denied".into())
         );
         let without_v6 = "/usr/bin/ping: socktype: SOCK_DGRAM\n\
                           /usr/bin/ping: socket: Address family not supported by protocol\n";
