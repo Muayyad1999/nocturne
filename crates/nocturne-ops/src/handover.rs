@@ -249,11 +249,15 @@ pub struct GenerateParams {
     pub until: Option<i64>,
 }
 
+/// A shift ends when it is told, and not later. One that was saved at a
+/// quarter to eight "until eight" would tell nothing of that quarter, and
+/// neither would the next, which begins where it ends.
 fn period_of(since: i64, until: Option<i64>) -> AppResult<Period> {
-    let until = until.unwrap_or_else(now_ms);
+    let now = now_ms();
+    let until = until.unwrap_or(now).min(now);
     if until <= since {
         return Err(AppError::invalid(
-            "a handover period needs `until` after `since`",
+            "a handover period needs `until` after `since`, and a `since` that has passed",
         ));
     }
     Ok(Period { since, until })

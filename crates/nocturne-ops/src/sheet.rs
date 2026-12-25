@@ -38,6 +38,7 @@ use crate::text::{self, counted};
 use crate::timefmt::{Zone, duration};
 
 const DAY_MS: i64 = 86_400_000;
+const MINUTE: i64 = 60_000;
 
 /// How many names a sentence spells out before it counts the rest.
 const NAMES: usize = 4;
@@ -530,8 +531,13 @@ impl Composer {
     // ------------------------------------------------------- what happened
 
     fn happened(&mut self, devices: &Read<DevicesMoved>, events: &[Event]) {
-        if let Read::Missing(why) = devices {
-            return self.missing("happened", "What happened", why.clone());
+        match devices {
+            Read::Here(_) => {}
+            Read::Missing(why) => {
+                return self.missing("happened", "What happened", why.clone());
+            }
+            // "Nothing went down" is only said by who has looked.
+            Read::Never => return,
         }
         let mine: Vec<&Event> = events
             .iter()
@@ -745,16 +751,19 @@ impl Composer {
                         });
                     }
                     Some(to) => {
-                        let late = to - work.agreed_until;
+                        // Between the two times as they are told, so that
+                        // no reader finds 04:36 and 04:37 beside each other
+                        // and nothing said of it.
+                        let late = to.div_euclid(MINUTE) - work.agreed_until.div_euclid(MINUTE);
                         say = say
                             .words(if many { " were" } else { " was" })
                             .words(" down until ")
                             .moment(self.moment(to));
-                        if late >= 60_000 {
+                        if late > 0 {
                             tone = Tone::Warn;
                             say = say.words(format!(
                                 ", {} after the agreed end",
-                                duration(late / 60_000 * 60_000)
+                                duration(late * MINUTE)
                             ));
                         }
                     }
@@ -1207,7 +1216,7 @@ impl Composer {
                     }
                 };
                 if resolved {
-                    say = say.words(", over since");
+                    say = say.words(", over by now");
                 }
                 say = match said.is_empty() {
                     true => say.words(", without a word"),
@@ -1896,5 +1905,276 @@ fn on_which(alerts: &[&AlertRef]) -> String {
     match names.len() {
         0 => String::new(),
         _ => format!(": {}", text::names(&names, NAMES)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    const HOUR: i64 = 60 * MINUTE;
+
+    /// 2026-11-14 22:00 UTC, when a night shift begins.
+    const SINCE: i64 = 20_771 * DAY_MS + 22 * HOUR;
+
+    fn night() -> Period {
+        Period {
+            since: SINCE,
+            until: SINCE + 8 * HOUR,
+        }
+    }
+
+    /// The sheet as somebody whose clock is UTC reads it: a heading, and
+    /// under it `when: what`.
+    fn told(data: &Value, period: Period, last_is_there: bool) -> Vec<String> {
+        let utc = Zone::resolve(Some(0)).unwrap();
+        let mut lines = Vec::new();
+        for section in compose(data, period, last_is_there).sections {
+            lines.push(format!("# {}", section.heading));
+            if let Some(missing) = section.missing {
+                lines.push(format!("missing: {}", missing.message));
+            }
+            for line in &section.lines {
+                let when = line.when.map(|when| when.on(&utc)).unwrap_or_default();
+                lines.push(match when.as_str() {
+                    "" => line.words(&utc),
+                    when => format!("{when}: {}", line.words(&utc)),
+                });
+            }
+        }
+        lines
+    }
+
+    fn device(name: &str) -> Value {
+        json!({"id": name.to_lowercase(), "name": name, "site": "HQ"})
+    }
+
+    /// A device's part in an event: gone at `at`, back at `to`.
+    fn part(name: &str, at: i64, to: Option<i64>) -> Value {
+        let mut part = device(name);
+        part["at"] = json!(at);
+        part["to"] = json!(to);
+        part["down_ms"] = json!(to.unwrap_or(at + HOUR) - at);
+        part["ongoing"] = json!(to.is_none());
+        part
+    }
+
+    fn quiet_devices() -> Value {
+        json!({"added": [], "removed": [], "went_down": [], "unreachable_now": [],
+               "without_reachability_samples": 0, "not_measured": 0})
+    }
+
+    #[test]
+    fn a_shift_over_a_weekend_says_which_day() {
+        let line =
+            |at: i64| json!({"id": "l1", "at": at, "text": "Called the guard", "author": "Sara"});
+        let weekend = Period {
+            since: SINCE,
+            until: SINCE + 3 * DAY_MS,
+        };
+        assert_eq!(
+            told(&json!({"log": [line(SINCE + 25 * HOUR)]}), weekend, true),
+            ["# Shift log", "2026-11-15 23:00: Called the guard — Sara"]
+        );
+        // In one night the time is enough, also after midnight…
+        assert_eq!(
+            told(&json!({"log": [line(SINCE + 5 * HOUR)]}), night(), true),
+            ["# Shift log", "03:00: Called the guard — Sara"]
+        );
+        // …and what began before it did not begin at that time today.
+        let open = json!({"still_open": [{"id": "a1", "title": "Link down", "severity": "high",
+            "state": "firing", "started_at": SINCE - 26 * HOUR}]});
+        assert_eq!(
+            told(&json!({"alerts": open}), night(), true),
+            [
+                "# Open, and nobody has it (1)",
+                "since 2026-11-13 20:00: Link down (high)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_building_that_is_back_except_for_one_switch_says_so() {
+        let from = SINCE + HOUR;
+        let event = |last: i64| {
+            json!({
+                "devices": quiet_devices(),
+                "happened": [{"from": from, "to": last, "times": 1, "longest_ms": last - from,
+                    "site": "Building B", "devices": [
+                        part("SW1", from, Some(from + 3 * MINUTE)),
+                        part("SW2", from, Some(from + 4 * MINUTE)),
+                        part("SW9", from, Some(last)),
+                    ]}],
+            })
+        };
+        assert_eq!(
+            told(&event(from + 40 * MINUTE), night(), true)[1],
+            "23:00–23:40: 3 devices (SW1, SW2 and SW9) at Building B were down for 40 min, SW9 \
+             not before 23:40"
+        );
+        // A minute later is one coming back.
+        assert_eq!(
+            told(&event(from + 5 * MINUTE), night(), true)[1],
+            "23:00–23:05: 3 devices (SW1, SW2 and SW9) at Building B were down for 5 min"
+        );
+    }
+
+    #[test]
+    fn planned_work_says_what_became_of_it() {
+        let from = SINCE + 2 * HOUR;
+        let agreed = from + 6 * MINUTE;
+        let work = |changes: Value| {
+            let mut work = json!({"id": "w1", "name": "Clean the fibre", "note": "",
+                "agreed_from": from, "agreed_until": agreed, "until": agreed, "devices": 3});
+            for (key, value) in changes.as_object().unwrap() {
+                work[key] = value.clone();
+            }
+            json!({"devices": quiet_devices(), "happened": [], "planned": [work]})
+        };
+        let said = |data: Value| {
+            let lines = told(&data, night(), true);
+            assert_eq!(lines[0], "# Planned work");
+            lines[1].clone()
+        };
+        let slot = "Clean the fibre, agreed 00:00 to 00:06";
+        for (changes, expected) in [
+            (
+                json!({}),
+                format!("00:00–00:06: {slot}. None of the 3 devices it covers went down"),
+            ),
+            (
+                json!({"devices": 1}),
+                format!("00:00–00:06: {slot}. The one device it covers did not go down"),
+            ),
+            // Nobody measured it, so nobody can say that it stayed up.
+            (
+                json!({"unwatched": 3}),
+                format!(
+                    "00:00–00:06: {slot}. Whether anything it covers went down is not known: \
+                     none of it is watched"
+                ),
+            ),
+            (
+                json!({"unwatched": 1}),
+                format!(
+                    "00:00–00:06: {slot}. None of the 2 devices it covers went down; one more is \
+                     not watched"
+                ),
+            ),
+            (
+                json!({"until": SINCE + 9 * HOUR, "extended_at": from + 5 * MINUTE}),
+                format!(
+                    "since 00:00: {slot}, moved at 00:05 to 07:00. It is still going on; nothing \
+                     it covers is down"
+                ),
+            ),
+            (
+                json!({"deleted_at": from + 5 * MINUTE}),
+                format!(
+                    "00:00–00:06: {slot}. It was removed at 00:05, and what it covered with it"
+                ),
+            ),
+            (
+                json!({"note": "CampusFibre, tel. 555"}),
+                format!(
+                    "00:00–00:06: {slot}. None of the 3 devices it covers went down. \
+                     “CampusFibre, tel. 555”"
+                ),
+            ),
+        ] {
+            assert_eq!(said(work(changes)), expected);
+        }
+
+        // What it took down, and by how much it ran over, to the minute.
+        let went = |to: Option<i64>| {
+            let mut data = work(json!({"down": {"from": from + MINUTE, "to": to}}));
+            data["happened"] = json!([{"from": from + MINUTE, "to": to, "ongoing": to.is_none(),
+                "times": 1, "longest_ms": 1, "devices": [part("SW1", from + MINUTE, to)],
+                "planned": {"id": "w1", "name": "Clean the fibre", "from": from}}]);
+            said(data)
+        };
+        assert_eq!(
+            went(Some(agreed + MINUTE)),
+            format!("00:00–00:07: {slot}. SW1 was down until 00:07, 1 min after the agreed end")
+        );
+        assert_eq!(
+            went(Some(agreed + 20_000)),
+            format!("00:00–00:06: {slot}. SW1 was down until 00:06"),
+            "both times read 00:06, and nothing is left to say"
+        );
+        assert_eq!(went(None), format!("since 00:00: {slot}. SW1 is not back"));
+    }
+
+    #[test]
+    fn a_gap_is_told_without_the_name_of_a_method() {
+        let data = json!({
+            "alerts": null, "changes": null, "log": null,
+            "unavailable": [
+                {"section": "alerts", "reason": "not_installed",
+                 "message": "`alerts.list` is not part of this build"},
+                {"section": "changes", "reason": "failed",
+                 "message": "`changes.list` failed: the database is locked"},
+            ],
+        });
+        assert_eq!(
+            told(&data, night(), true),
+            [
+                "# Shift log",
+                "missing: It was not recorded why.",
+                "# Alerts",
+                "missing: This build of Nocturne has no such part.",
+                "# Changes",
+                "missing: It could not be read: the database is locked",
+            ]
+        );
+    }
+
+    #[test]
+    fn what_the_last_handover_had_is_told_in_full_once_that_one_is_gone() {
+        let outage = json!({"from": SINCE - HOUR, "to": SINCE + MINUTE, "times": 1,
+            "longest_ms": HOUR, "known": true,
+            "devices": [part("SW1", SINCE - HOUR, Some(SINCE + MINUTE))]});
+        let data = json!({
+            "devices": quiet_devices(),
+            "happened": [outage],
+            "last": {"id": "h1", "author": "Hasan",
+                     "period": {"since": SINCE - 8 * HOUR, "until": SINCE + 2 * MINUTE}},
+        });
+        assert_eq!(
+            told(&data, night(), true),
+            [
+                "# Known from the last handover",
+                "The handover from Hasan of 22:02 has it already, and it has not changed since: 1 \
+                 outage",
+            ]
+        );
+        assert_eq!(
+            told(&data, night(), false),
+            [
+                "# What happened",
+                "2026-11-14 21:00–22:01: SW1 was down for 1 h 1 min"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_that_was_cut_says_so_on_the_sheet() {
+        let data = json!({
+            "alerts": {"still_open": [], "taken": [], "truncated": true},
+            "changes": {"applied": [], "failed_or_rolled_back": [], "awaiting_approval": [],
+                        "truncated": true},
+            "config_changes": [],
+            "config_changes_cut": ["SW1", "SW2"],
+        });
+        let lines = told(&data, night(), true);
+        for said in [
+            "There are more alerts than one handover reads; the oldest are not here",
+            "There are more changes than one handover reads; the oldest are not here",
+            "SW1 and SW2 changed more often than one handover reads; the oldest of it is not here",
+        ] {
+            assert!(lines.iter().any(|line| line == said), "{said}\n{lines:#?}");
+        }
     }
 }

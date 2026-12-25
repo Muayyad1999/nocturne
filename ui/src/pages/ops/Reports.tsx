@@ -12,10 +12,14 @@
  * engine's own reason: "not available in this build" is a fact worth seeing,
  * and the engine generates such a report as a document that says so rather
  * than as an empty table.
+ *
+ * What is open is in the address, `?report=`: the id of a kept report, which
+ * the audit trail links to, or the name of a kind.
  */
 
 import { FileDown, FileText, Printer, Save, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import type { Format, ReportKind, ReportKindInfo } from '@/api/types/ops';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
@@ -40,11 +44,14 @@ import {
   useSavedReport,
   useSavedReports,
 } from './data';
+import { toLocalInput, utcOffsetMinutes } from './moments';
 import styles from './Reports.module.css';
 import opsStyles from './Ops.module.css';
 import { PERIODS, instant, keptReportFilename, periodChoice, reportCoverage } from './ops';
 import { usePrintFrame } from './PrintFrame';
 import { UnavailableNote } from './Unavailable';
+
+const DEFAULT_KIND: ReportKind = 'inventory';
 
 const FORMATS: readonly { value: Format; label: string }[] = [
   { value: 'markdown', label: 'Markdown' },
@@ -53,30 +60,37 @@ const FORMATS: readonly { value: Format; label: string }[] = [
   { value: 'json', label: 'JSON' },
 ];
 
-/** `<input type="datetime-local">` wants local wall-clock text. */
-function toLocalInput(at: number): string {
-  const date = new Date(at - new Date(at).getTimezoneOffset() * 60_000);
-  return date.toISOString().slice(0, 16);
-}
-
 export function ReportsTab() {
   const kinds = useReportKinds();
-  const [kind, setKind] = useState<ReportKind>('inventory');
+  const [search, setSearch] = useSearchParams();
   const [format, setFormat] = useState<Format>('markdown');
   const [periodId, setPeriodId] = useState('7d');
   const [since, setSince] = useState(() => periodChoice('7d').since(Date.now()));
   const [until, setUntil] = useState(() => Date.now());
-  const [openSaved, setOpenSaved] = useState<string | null>(null);
   const [author] = useAuthor();
   const { printDocument, printFrame } = usePrintFrame();
 
-  const info = kinds.data?.kinds.find((entry) => entry.id === kind);
+  const named = search.get('report');
+  const info = kinds.data?.kinds.find((entry) => entry.id === (named || DEFAULT_KIND));
+  // Until the kinds are read nobody can say which of the two a name is.
+  const openSaved = kinds.data && named && !info ? named : null;
+  const kind = info?.id ?? DEFAULT_KIND;
+
+  const setKind = (next: ReportKind) => show(next, { replace: true });
+  const setOpenSaved = (id: string | null) => show(id, { replace: id === null });
+  const show = (name: string | null, how: { replace: boolean }) => {
+    const next = new URLSearchParams(search);
+    if (name === null) next.delete('report');
+    else next.set('report', name);
+    setSearch(next, how);
+  };
+
   const wantsPeriod = info?.period ?? false;
-  const report = useReport({
-    kind,
-    format,
-    ...(wantsPeriod ? { since, until } : {}),
-  });
+  const report = useReport(
+    kinds.data && openSaved === null
+      ? { kind, format, ...(wantsPeriod ? { since, until } : {}) }
+      : null,
+  );
   const save = useSaveReport();
   const saved = useSavedReport(openSaved);
 
@@ -104,10 +118,7 @@ export function ReportsTab() {
             size="sm"
             className={opsStyles.filter}
             value={kind}
-            onChange={(event) => {
-              setKind(event.target.value as ReportKind);
-              setOpenSaved(null);
-            }}
+            onChange={(event) => setKind(event.target.value as ReportKind)}
             options={(kinds.data?.kinds ?? []).map((entry) => ({
               value: entry.id,
               label: entry.available ? entry.title : `${entry.title} (not in this build)`,
@@ -202,7 +213,13 @@ export function ReportsTab() {
             disabled={openSaved !== null || !report.data}
             onClick={() =>
               save.mutate(
-                { kind, format, author, ...(wantsPeriod ? { since, until } : {}) },
+                {
+                  kind,
+                  format,
+                  author,
+                  utc_offset_minutes: utcOffsetMinutes(until),
+                  ...(wantsPeriod ? { since, until } : {}),
+                },
                 { onSuccess: (stored) => setOpenSaved(stored.id) },
               )
             }
@@ -296,10 +313,7 @@ export function ReportsTab() {
                 key={entry.id}
                 info={entry}
                 current={entry.id === kind && openSaved === null}
-                onChoose={() => {
-                  setKind(entry.id);
-                  setOpenSaved(null);
-                }}
+                onChoose={() => setKind(entry.id)}
               />
             ))}
           </ul>
@@ -356,7 +370,28 @@ function SavedReportView({ id, onBack }: { id: string; onBack: () => void }) {
   const saved = useSavedReport(id);
   if (saved.isPending) return <Skeleton shape="block" height={320} />;
   if (saved.isError) {
-    return <ErrorState size="compact" title="That saved report could not be read" error={saved.error} />;
+    if (saved.error.code === 'not_found') {
+      return (
+        <EmptyState
+          icon={FileText}
+          title="That report is not kept any more"
+          description="Somebody deleted it, or the address is not complete. A new one is made from the records as they are now."
+          action={
+            <Button variant="secondary" onClick={onBack}>
+              Generate a new one
+            </Button>
+          }
+        />
+      );
+    }
+    return (
+      <ErrorState
+        size="compact"
+        title="That saved report could not be read"
+        error={saved.error}
+        onRetry={() => void saved.refetch()}
+      />
+    );
   }
   if (!saved.data) return null;
   const report = saved.data;

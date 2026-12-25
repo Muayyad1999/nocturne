@@ -6,8 +6,8 @@
 mod common;
 
 use common::{
-    With, alert, audited, backdate, backup, backup_at, change, fixture, lab, planned_change,
-    reachability, resolved, rpc, take_alert, wrote,
+    With, alert, audited, backdate, backup_at, change, fixture, lab, planned_change, reachability,
+    resolved, rpc, take_alert, wrote,
 };
 use nocturne_app::App;
 use nocturne_app::util::now_ms;
@@ -20,6 +20,12 @@ const HOUR: i64 = 3_600_000;
 
 fn utc() -> Zone {
     Zone::resolve(Some(0)).unwrap()
+}
+
+/// What is written in the very millisecond in which a handover is made
+/// belongs to the next one. Nobody types that fast; a test does.
+async fn a_moment_later() {
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 }
 
 /// A line of a sheet as somebody whose clock is `zone` reads it.
@@ -275,12 +281,7 @@ async fn a_configuration_change_belongs_to_the_change_that_wrote_it_and_to_no_ot
     ]);
     fixture(app).changes.lock()[1]["targets"][0]["result"]["state"] = json!("rolled_back");
 
-    let handover = rpc(
-        app,
-        "handover.generate",
-        json!({"since": now - HOUR, "until": now + HOUR}),
-    )
-    .await;
+    let handover = rpc(app, "handover.generate", json!({"since": now - HOUR})).await;
     let moved: Vec<(String, Value, Value, Value)> = handover["config_changes"]
         .as_array()
         .unwrap()
@@ -400,7 +401,7 @@ async fn the_configuration_page_and_the_handover_tell_one_story() {
         ),
         row(2, json!({"why": "its log was full"})),
     ];
-    let period = json!({"since": now - HOUR, "until": now + HOUR});
+    let period = json!({"since": now - HOUR, "until": now - MINUTE});
     let after = utc().time(now - 50 * MINUTE);
     let by_hand = |device: &str, size: &str, who: &str| {
         format!(
@@ -449,6 +450,7 @@ async fn the_configuration_page_and_the_handover_tell_one_story() {
         by_hand("SW2", "+1 −0", ""),
         by_hand("SW3", "+1 −0", ""),
         by_hand("SW4", "+1 −0", ""),
+        "SW1 to SW4 were backed up for the first time".to_string(),
     ];
     // A row that says nobody's name and no reason is an answer this version
     // cannot read, and not one that means "not known".
@@ -478,7 +480,7 @@ async fn whose_doing_it_was_is_not_known_rather_than_assumed() {
     old["targets"][0]["result"]["before_version_id"] = Value::Null;
     old["targets"][0]["result"]["after_version_id"] = Value::Null;
     fixture(app).changes.lock().push(old);
-    let period = json!({"since": now - HOUR, "until": now + HOUR});
+    let period = json!({"since": now - HOUR, "until": now});
     let moved = |handover: &Value| -> Value {
         handover["config_changes"]
             .as_array()
@@ -515,12 +517,13 @@ async fn whose_doing_it_was_is_not_known_rather_than_assumed() {
 
     // And without a change feature, nothing can be called unplanned.
     let blind = common::lab(&["SW1"], With::nothing()).await;
-    backup(&blind.app, &blind.id("SW1"), "a\n", "scheduled");
-    backup(&blind.app, &blind.id("SW1"), "a\nb\n", "manual");
+    let switch = blind.id("SW1");
+    backup_at(&blind.app, &switch, "a\n", "scheduled", ago(50));
+    backup_at(&blind.app, &switch, "a\nb\n", "manual", ago(10));
     let handover = rpc(
         &blind.app,
         "handover.generate",
-        json!({"since": now - HOUR, "until": now + HOUR}),
+        json!({"since": now - HOUR, "until": now}),
     )
     .await;
     let row = moved(&handover);
@@ -539,12 +542,18 @@ async fn the_first_backup_of_a_device_is_nobodys_change() {
     let app = &lab.app;
     let now = now_ms();
     for name in &names {
-        backup(app, &lab.id(name), &format!("hostname {name}\n"), "manual");
+        backup_at(
+            app,
+            &lab.id(name),
+            &format!("hostname {name}\n"),
+            "manual",
+            now - MINUTE,
+        );
     }
     let handover = rpc(
         app,
         "handover.generate",
-        json!({"since": now - HOUR, "until": now + HOUR}),
+        json!({"since": now - HOUR, "until": now}),
     )
     .await;
     let moved = handover["config_changes"].as_array().unwrap();
@@ -692,13 +701,9 @@ async fn a_removed_device_is_recovered_from_the_audit_trail() {
     let two = lab.id("SW2");
     let since = now_ms() - HOUR;
     rpc(app, "devices.delete", json!({"ids": [two]})).await;
+    a_moment_later().await;
 
-    let handover = rpc(
-        app,
-        "handover.generate",
-        json!({"since": since, "until": now_ms() + 1_000}),
-    )
-    .await;
+    let handover = rpc(app, "handover.generate", json!({"since": since})).await;
     let removed = handover["devices"]["removed"].as_array().unwrap();
     assert_eq!(removed.len(), 1);
     assert_eq!(
@@ -736,7 +741,7 @@ async fn what_people_wrote_as_they_took_an_alert_is_told_in_their_words() {
     fixture(app).alerts.lock().extend([
         noisy,
         alert("a2", &two, "critical", since + 2 * HOUR),
-        // Taken, and over since: it was raised by nothing that is on the
+        // Taken, and over by now: it was raised by nothing that is on the
         // sheet, so what was said about it is said here.
         alert("a3", &two, "medium", since + 3 * HOUR),
     ]);
@@ -764,7 +769,7 @@ async fn what_people_wrote_as_they_took_an_alert_is_told_in_their_words() {
         [
             "Input errors on Gi0/3 on SW1: “I am on it, cable is being changed”, then “I take it”"
                 .to_string(),
-            format!("{two} is not answering on SW2, over since: “PoE budget, moved the camera”"),
+            format!("{two} is not answering on SW2, over by now: “PoE budget, moved the camera”"),
         ]
     );
     let open = section(&handover, "open");
@@ -1074,8 +1079,8 @@ async fn a_changed_word_leaves_the_night_as_it_was() {
     let moved = rpc(
         app,
         "handover.save",
-        json!({"id": saved["id"], "seen_at": changed["updated_at"], "since": since,
-               "until": until + 10, "author": "Sara"}),
+        json!({"id": saved["id"], "seen_at": changed["updated_at"],
+               "since": since - MINUTE, "until": until, "author": "Sara"}),
     )
     .await;
     assert_eq!(moved["data"]["alerts"]["still_open"], json!([]));
@@ -1084,6 +1089,44 @@ async fn a_changed_word_leaves_the_night_as_it_was() {
         moved["notes"], "Watch SW1 closely. Optic changed 07:10.",
         "the words nobody sent are the words that were there"
     );
+}
+
+#[tokio::test]
+async fn a_shift_ends_when_it_is_told_and_not_later() {
+    // Saved at a quarter to eight for a shift until eight. What happens in
+    // that quarter has to be somebody's, and it is the next one's.
+    let lab = lab(&["SW1"], With::all()).await;
+    let app = &lab.app;
+    let told_at = now_ms();
+    let saved = rpc(
+        app,
+        "handover.save",
+        json!({"since": told_at - 8 * HOUR, "until": told_at + 15 * MINUTE, "author": "Sara"}),
+    )
+    .await;
+    let until = saved["period"]["until"].as_i64().unwrap();
+    assert!((told_at..=now_ms()).contains(&until), "{saved:#}");
+
+    a_moment_later().await;
+    rpc(
+        app,
+        "ops.log.add",
+        json!({"text": "Called the guard", "at": until, "author": "Hasan"}),
+    )
+    .await;
+    let next = rpc(app, "handover.generate", json!({"since": until})).await;
+    assert_eq!(next["log"][0]["text"], "Called the guard");
+
+    // And one that has not begun has nothing to tell yet.
+    let err = app
+        .rpc(
+            "handover.generate",
+            json!({"since": now_ms() + HOUR, "until": now_ms() + 2 * HOUR}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid");
+    assert!(err.message.contains("has passed"), "{}", err.message);
 }
 
 #[tokio::test]
@@ -1467,17 +1510,17 @@ async fn the_paper_has_every_line_the_page_has() {
     incident.resolved_at = Some(since + 40 * MINUTE);
     incident.root_cause = "A digger cut the fibre at the gate.".into();
     common::put_incident(app, &incident);
-    fixture(app)
-        .alerts
-        .lock()
-        .push(alert("a1", &two, "high", since + HOUR));
-    backup(app, &two, "hostname SW2\n", "scheduled");
-    backup(app, &two, "hostname SW2\nvlan 40\n", "event");
+    let mut errors = alert("a1", &two, "high", since + HOUR);
+    errors["title"] = json!("Input errors on Gi0/3");
+    fixture(app).alerts.lock().push(errors);
+    let ago = |minutes: i64| until - minutes * MINUTE;
+    backup_at(app, &two, "hostname SW2\n", "scheduled", ago(40));
+    backup_at(app, &two, "hostname SW2\nvlan 40\n", "event", ago(10));
 
     let saved = rpc(
         app,
         "handover.save",
-        json!({"since": since, "until": until + MINUTE, "author": "Sara",
+        json!({"since": since, "until": until, "author": "Sara",
                "notes": "First line.\nSecond line."}),
     )
     .await;

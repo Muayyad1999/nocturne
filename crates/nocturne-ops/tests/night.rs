@@ -629,10 +629,39 @@ async fn the_shift_testers_night_fits_on_one_sheet() {
             t(12)
         ),
         "# Taken".into(),
+        format!(
+            "{}: GigabitEthernet1/0/4 is up but has no link, and B-SW04 was plugged into it on \
+             BldB/B-AGG, without a word",
+            t(25)
+        ),
+        format!(
+            "since {}: Quiet until {}: console changed BldB/B-SW05 from console and no approved \
+             change was being applied",
+            t(13),
+            t(-61)
+        ),
         "# Changes and configuration".into(),
+        format!(
+            "since {}: Rename port Fa0/5 on AS2 for the new printer waits for approval",
+            t(30)
+        ),
+        format!(
+            "{}: BldB/B-SW05 was changed by hand after {} (+1 −0 lines): no change made here \
+             did it",
+            t(12),
+            t(33)
+        ),
         "# Devices".into(),
+        "11 devices have never been watched, so whether they went down is not known".into(),
         "# Known from the last handover".into(),
+        format!(
+            "The handover from Hasan (evening) of {} has it already, and it has not changed \
+             since: 1 outage, 3 alerts that nobody has, 24 alerts that somebody has, 18 first \
+             backups, 29 new devices",
+            t(28)
+        ),
         "# Nothing else".into(),
+        "Also looked at, and nothing there: failed backups, failed jobs, evidence".into(),
     ];
     let lines = read(&handover);
     assert_eq!(lines, expected);

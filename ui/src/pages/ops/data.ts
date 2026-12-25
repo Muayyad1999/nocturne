@@ -372,9 +372,13 @@ export function useReportKinds() {
 }
 
 export function useReport(params: ReportsGenerateParams | null) {
-  return useRpc<GeneratedReport>('reports.generate', params ?? undefined, {
-    enabled: params !== null,
-  });
+  return useRpc<GeneratedReport>(
+    'reports.generate',
+    params === null
+      ? undefined
+      : { ...params, utc_offset_minutes: utcOffsetMinutes(params.until ?? undefined) },
+    { enabled: params !== null },
+  );
 }
 
 export function useSavedReports() {

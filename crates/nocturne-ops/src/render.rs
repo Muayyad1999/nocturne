@@ -1285,6 +1285,71 @@ mod tests {
     }
 
     #[test]
+    fn a_line_of_a_sheet_stays_one_line_in_every_format() {
+        let mut document = Document::new("Shift handover");
+        document.section(Section {
+            heading: "What happened".into(),
+            note: None,
+            body: Body::Lines(vec![
+                PrintedLine {
+                    when: "04:19–04:22".into(),
+                    text: "SW1 was down. “<script>alert(1)</script> | two\nlines”".into(),
+                    from: Some(1),
+                    to: Some(2),
+                },
+                PrintedLine {
+                    text: "=HYPERLINK(\"http://evil.example\") was typed".into(),
+                    ..PrintedLine::default()
+                },
+            ]),
+        });
+        assert_eq!(document.rows(), 2);
+
+        let markdown = document.render(Format::Markdown);
+        let bullets: Vec<&str> = markdown
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .collect();
+        assert_eq!(bullets.len(), 2, "{markdown}");
+        assert!(bullets[0].starts_with("- **04:19–04:22** SW1 was down."));
+
+        let html = document.render(Format::Html);
+        assert!(!html.contains("<script"), "{html}");
+        assert_eq!(html.matches("<tr>").count(), 2, "{html}");
+        assert!(html.contains("<th>04:19–04:22</th>"), "{html}");
+        // A colleague's words can run from right to left.
+        assert_eq!(html.matches("<td dir=\"auto\">").count(), 2, "{html}");
+
+        let csv = document.render(Format::Csv);
+        assert!(
+            csv.contains("'=HYPERLINK"),
+            "a spreadsheet would run it: {csv}"
+        );
+
+        let json: Value = serde_json::from_str(&document.render(Format::Json)).unwrap();
+        let lines = &json["sections"][0]["lines"];
+        assert_eq!(
+            (&lines[0]["from"], &lines[0]["to"]),
+            (&json!(1), &json!(2)),
+            "a program gets the moments, not only the clock"
+        );
+        assert_eq!(lines[1]["when"], "");
+        assert_eq!(lines[1]["from"], Value::Null);
+
+        // Without a single moment there is no empty column for them.
+        let mut plain = Document::new("Shift handover");
+        plain.section(Section {
+            heading: "Devices".into(),
+            note: None,
+            body: Body::Lines(vec![PrintedLine {
+                text: "SW2 does not answer now".into(),
+                ..PrintedLine::default()
+            }]),
+        });
+        assert!(!plain.render(Format::Html).contains("<th>"));
+    }
+
+    #[test]
     fn json_carries_values_not_their_rendering() {
         let evidence: Value =
             serde_json::from_str(&hostile_evidence().render(Format::Json)).unwrap();
