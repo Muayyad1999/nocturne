@@ -194,3 +194,28 @@ test('the showcase renders every group without complaint', async ({ page }) => {
 
   expect(console.messages).toEqual([]);
 });
+
+test('the server’s link opened in this tab again leaves no token on the page or in the address', async ({ page }) => {
+  const console = watchConsole(page);
+  await openApp(page, '/devices');
+  await page.evaluate(() => {
+    (window as unknown as { before?: boolean }).before = true;
+  });
+
+  // What the address bar does with a link that differs in its fragment only.
+  await page.evaluate(() => {
+    window.location.hash = 'token=5e4d3c2b1a';
+  });
+
+  // The page began again, as it would in a new tab, and at the start.
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+  expect(await page.evaluate(() => 'before' in window)).toBe(false);
+  expect(page.url()).not.toContain('5e4d3c2b1a');
+  expect(await page.evaluate(() => window.sessionStorage.getItem('nocturne.token'))).toBe('5e4d3c2b1a');
+
+  // One written by hand, which is no such link, is not read out either.
+  await goTo(page, '/token=5e4d3c2b1a');
+  await expect(page.getByText('There is no screen at this address')).toBeVisible();
+  expect(await page.locator('body').innerText()).not.toContain('5e4d3c2b1a');
+  expect(console.messages).toEqual([]);
+});
