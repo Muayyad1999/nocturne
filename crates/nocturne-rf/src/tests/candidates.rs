@@ -1,0 +1,979 @@
+//! The three kinds of candidate: what cannot be scored, what is scored and
+//! is not a possible target, and the figures that decide which.
+
+use super::fixtures::{
+    candidates, ch, clean_now, figure, link, list, master_only, mbps, network, scan, scored, share,
+    usage,
+};
+use crate::{
+    Candidate, Class, Decision, End, EngineInput, FindingKind, OwnRadio, Present, Radar, evaluate,
+};
+
+/// The networks surveys of N1 and N2 walk 5745 to 5805 on a radio working
+/// on 5755/40 with a floor of -92 dBm.
+const WALKED: [u32; 4] = [5745, 5765, 5785, 5805];
+
+fn reasons(input: &EngineInput, channel: crate::Channel) -> Vec<String> {
+    let outcome = evaluate(input);
+    scored(&outcome, channel).not_a_target.clone()
+}
+
+#[test]
+fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
+    let clean = || {
+        let mut input = link(
+            ch(5755, 40),
+            vec![usage("m", End::Master, &[])],
+            vec![usage("s", End::Slave, &[])],
+        );
+        input.candidates = candidates(&[ch(5795, 40)]);
+        input
+    };
+    let unscored = |input: &EngineInput, reason: &str| {
+        let outcome = evaluate(input);
+        assert_eq!(outcome.current, None, "{outcome:?}");
+        assert!(outcome.candidates.is_empty(), "{:?}", outcome.candidates);
+        assert_eq!(outcome.not_scored.len(), 2);
+        for not in &outcome.not_scored {
+            assert_eq!(not.reason, reason);
+        }
+        assert_eq!(outcome.decision, Decision::Stay);
+        assert_eq!(outcome.best, None);
+    };
+
+    // A signal that is not a number: as a signal-to-noise it would meet no
+    // threshold and read as "no modulation" on the current channel, which
+    // makes every candidate a gain.
+    let mut input = clean();
+    input.link.master.signal_dbm = Some(f64::NAN);
+    unscored(&input, "the signal at the master is not a finite figure");
+    input.link.master.signal_dbm = Some(f64::INFINITY);
+    unscored(&input, "the signal at the master is not a finite figure");
+    input.link.master.signal_dbm = None;
+    unscored(&input, "no signal figure at the master");
+
+    // A blind end's present figures, likewise.
+    let mut input = clean();
+    input.link.slave.surveys.clear();
+    input.link.slave.present = Some(Present {
+        quiet_snr_db: f64::NAN,
+        ..clean_now()
+    });
+    unscored(
+        &input,
+        "a present figure at the slave is not a finite figure",
+    );
+    input.link.slave.present = None;
+    unscored(
+        &input,
+        "the slave has no survey, and its present figures were not read",
+    );
+
+    // An infinite level is a perfect channel: a coupling, or a setting.
+    let mut input = clean();
+    input.link.master.own = vec![OwnRadio {
+        name: "TOWER-A/wlan2".to_string(),
+        addresses: Vec::new(),
+        channel: ch(5835, 20),
+        coupled_dbm: Some(f64::NEG_INFINITY),
+        synchronised: false,
+    }];
+    unscored(
+        &input,
+        "the coupling of TOWER-A/wlan2 is not a finite figure",
+    );
+    let mut input = clean();
+    input.policy.bins.quiet_bin_dbm = f64::NAN;
+    unscored(&input, "the setting quiet_bin_dbm is not a finite figure");
+    // A table whose modulations carry nothing gives a need of nothing to a
+    // link whose need is not known: every share would be divided by zero.
+    let mut input = clean();
+    input.link.rates.bits = vec![0.0; 10];
+    unscored(
+        &input,
+        "the link's need is not known, and the radio's band gives no rate at its present width (40 MHz)",
+    );
+
+    // A level so low that its power is nothing: the noise of the channel it
+    // fills is the dB of zero, minus infinity, and is never scored as a
+    // perfect channel.
+    let mut input = clean();
+    let mut deaf = usage("deaf", End::Master, &[]);
+    let row = |control_mhz, width, noise_floor_dbm| crate::SurveyRow {
+        control_mhz,
+        width_mhz: Some(width),
+        busy_pct: Some(0.0),
+        noise_floor_dbm: Some(noise_floor_dbm),
+        ..crate::SurveyRow::default()
+    };
+    deaf.rows = vec![
+        row(5745, 20, -101.0 + crate::db(4.0)),
+        row(5765, 20, -101.0 + crate::db(4.0)),
+        row(5795, 40, -1e308),
+    ];
+    input.link.master.surveys = vec![super::fixtures::fresh(deaf)];
+    let outcome = evaluate(&input);
+    assert!(outcome.current.is_some());
+    assert_eq!(
+        outcome.not_scored[0].reason,
+        "the noise at the master on 5795/40 is not a finite figure"
+    );
+
+    // A sum of no bins: a candidate the evidence of an observed end does not
+    // reach is never surveyed there, and never scored at all, where the dB of
+    // the empty sum would call it perfect.
+    let mut input = clean();
+    input.candidates = candidates(&[ch(5795, 40), ch(5875, 40)]);
+    let outcome = evaluate(&input);
+    let far = outcome
+        .not_scored
+        .iter()
+        .find(|not| not.channel == ch(5875, 40))
+        .expect("5875/40 lies on no bin of the surveys");
+    assert_eq!(far.reason, "never surveyed at the master");
+    assert!(outcome.candidates.iter().all(|c| c.channel != ch(5875, 40)));
+}
+
+#[test]
+fn a_radio_of_the_same_site_heard_by_a_survey_is_counted_once() {
+    // T6, with L2 heard: L1's master survey decodes L2 at -48 dBm on its
+    // channel, 5785/20, where no usage survey measured. L2 is one of the
+    // operator's radios at the same site, so it is left out of the bins and
+    // counted through `own` at the level the survey heard, and T6's figures
+    // stand.
+    const L2_MAC: &str = "00:0C:42:CC:00:07";
+    let mut measured = usage(
+        "m",
+        End::Master,
+        &[
+            (5745, 20, -73.0, 70.0),
+            (5805, 20, -80.0, 30.0),
+            (5825, 20, -80.0, 10.0),
+        ],
+    );
+    // No usage row reaches 5775 to 5790; a 10 MHz row keeps 5765 and 5770.
+    measured.rows.retain(|row| row.control_mhz != 5780);
+    measured.rows.push(crate::SurveyRow {
+        control_mhz: 5770,
+        width_mhz: Some(10),
+        busy_pct: Some(0.0),
+        noise_floor_dbm: Some(-101.0 + crate::db(2.0)),
+        ..crate::SurveyRow::default()
+    });
+    let heard = scan(
+        "m-scan",
+        End::Master,
+        &[5785],
+        -95,
+        ch(5745, 20),
+        vec![network(L2_MAC, 5785, 20, -48)],
+    );
+    let mut input = link(
+        ch(5745, 20),
+        vec![measured, heard],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5765, 20), ch(5805, 20), ch(5825, 20)]);
+    input.link.master.own = vec![OwnRadio {
+        name: "MAST/L2".to_string(),
+        addresses: vec![L2_MAC.to_ascii_lowercase()],
+        channel: ch(5785, 20),
+        coupled_dbm: None,
+        synchronised: false,
+    }];
+    let once = evaluate(&input);
+    for (channel, reference_q, printed_q) in [
+        (ch(5745, 20), 0.615, 0.615),
+        (ch(5765, 20), 0.3, 0.300),
+        (ch(5805, 20), 0.3, 0.300),
+        (ch(5825, 20), 0.975, 0.975),
+    ] {
+        share(scored(&once, channel).q, reference_q, printed_q);
+    }
+    figure(
+        scored(&once, ch(5765, 20)).ends.master.quiet_snr_db,
+        12.991_302_201_542_373,
+        13.0,
+        1,
+    );
+    // The level was measured, so nothing stood in for it.
+    assert!(!once.assumed.iter().any(|what| what.starts_with("coupling")));
+    assert_eq!(scored(&once, ch(5745, 20)).evidence.master, Class::Measured);
+
+    // Not recognised as the site's own (its address unknown), the same
+    // survey puts L2 in the bins as a stranger transmitting all the time on
+    // 5785/20, and the default coupling counts it again: twice.
+    input.link.master.own[0].addresses.clear();
+    let twice = evaluate(&input);
+    assert!(
+        scored(&twice, ch(5745, 20)).q < 0.6,
+        "{:?}",
+        scored(&twice, ch(5745, 20))
+    );
+    assert!(twice.assumed.contains(&"coupling of MAST/L2".to_string()));
+}
+
+#[test]
+fn a_scan_that_decoded_nothing_does_not_rule_a_channel_in() {
+    // N1: T1's link seen by `scan`. The master decodes a neighbour on its
+    // channel; the slave decodes its own master and nothing else; on
+    // 5795/40 nothing was decoded at either end. The link achieves 0.580.
+    let master = scan(
+        "m",
+        End::Master,
+        &WALKED,
+        -92,
+        ch(5755, 40),
+        vec![network("4C:5E:0C:11:22:33", 5745, 20, -70)],
+    );
+    let slave = scan(
+        "s",
+        End::Slave,
+        &WALKED,
+        -92,
+        ch(5755, 40),
+        vec![network(super::fixtures::MASTER_MAC, 5755, 40, -55)],
+    );
+    let mut input = link(ch(5755, 40), vec![master], vec![slave]);
+    input.candidates = candidates(&[ch(5795, 40)]);
+    input.achieved = super::fixtures::achieving(0.58, 360e6);
+
+    // What must not happen: the master left in its own slave's survey makes
+    // the link's own channel a busy channel at the link's own signal.
+    let mut left_in = input.clone();
+    left_in.link.slave.peer.clear();
+    let wrong = evaluate(&left_in);
+    let wrong_current = scored(&wrong, ch(5755, 40));
+    figure(
+        wrong_current.ends.slave.busy_snr_db,
+        -0.000_002_552_994_288,
+        0.0,
+        1,
+    );
+    mbps(wrong_current.down_bps, 0.0, 0.0);
+    share(wrong_current.q, 0.0, 0.000);
+
+    // With it taken out: the current channel as heard at the master.
+    let n1 = evaluate(&input);
+    let current = scored(&n1, ch(5755, 40));
+    mbps(current.up_bps, 108.0, 108.0);
+    share(current.q, 0.3, 0.300);
+    assert_eq!(current.evidence.master, Class::Heard);
+    // 5795/40: not ruled out, which is all a scan that decoded nothing can
+    // say. It scores 1.000, and that is never a measurement.
+    let quiet = scored(&n1, ch(5795, 40));
+    share(quiet.q, 1.0, 1.000);
+    assert_eq!(quiet.evidence.master, Class::NothingDecoded);
+    assert_eq!(quiet.evidence.slave, Class::NothingDecoded);
+    assert_eq!(Class::NothingDecoded.words(), "not ruled out");
+    share(n1.base.unwrap(), 0.58, 0.580);
+    share(n1.gain.unwrap(), 0.42, 0.420);
+    assert_eq!(n1.decision, Decision::Proposal);
+    assert!(n1.trial);
+    let row_2 = n1
+        .held_by
+        .iter()
+        .find(|row| row.starts_with("row 2"))
+        .expect("held by row 2");
+    assert!(
+        row_2.contains("5795/40 at the master: not ruled out")
+            && row_2.contains("5795/40 at the slave: not ruled out"),
+        "{row_2}"
+    );
+}
+
+#[test]
+fn a_channel_never_surveyed_is_unknown_and_is_never_scored_as_clean() {
+    // N4: the slave's list holds 5755 alone, so its survey covered 5755 and
+    // nothing else. The link is 20 MHz wide on 5755.
+    let master = scan(
+        "m",
+        End::Master,
+        &[5745, 5755, 5765, 5785],
+        -95,
+        ch(5755, 20),
+        Vec::new(),
+    );
+    let slave = scan("s", End::Slave, &[5755], -95, ch(5755, 20), Vec::new());
+    let mut input = link(ch(5755, 20), vec![master], vec![slave]);
+    input
+        .link
+        .master
+        .radio
+        .as_mut()
+        .unwrap()
+        .allowed
+        .as_mut()
+        .unwrap()
+        .rows = list()
+        .into_iter()
+        .chain([crate::ListRow {
+            control_mhz: 5755,
+            widths: vec![20],
+            radar: Some(false),
+            max_power_dbm: Some(30),
+            restrictions: Vec::new(),
+        }])
+        .collect();
+    input.candidates = candidates(&[ch(5775, 20), ch(5765, 20), ch(5765, 40)]);
+    let n4 = evaluate(&input);
+    assert!(n4.current.is_some());
+    let reason = |channel| {
+        n4.not_scored
+            .iter()
+            .find(|not| not.channel == channel)
+            .map(|not| not.reason.clone())
+            .unwrap_or_else(|| panic!("{channel} was scored"))
+    };
+    assert_eq!(reason(ch(5775, 20)), "never surveyed at the slave");
+    // Half surveyed is not surveyed: the unknown half is not quiet.
+    assert_eq!(
+        reason(ch(5765, 20)),
+        "never surveyed at the slave on 5765-5775 MHz"
+    );
+    assert_eq!(
+        reason(ch(5765, 40)),
+        "never surveyed at the slave on 5765-5785 MHz"
+    );
+    assert!(n4.candidates.is_empty());
+    let finding = n4
+        .findings
+        .iter()
+        .find(|f| f.kind == FindingKind::SurveyCoveredOneChannel)
+        .expect("the finding");
+    assert_eq!(
+        finding.text,
+        "a survey of the slave: it covered one channel (5755 MHz); the order is: prepare the \
+         slave's list, survey, evaluate"
+    );
+
+    // With the list `default`, what the survey walked cannot be shown: it
+    // rules nothing in, not even the channel in use, and says so.
+    let mut unknown = input.clone();
+    let survey = &mut unknown.link.slave.surveys[0].survey;
+    survey.covered = crate::Coverage {
+        known: false,
+        control_mhz: vec![5755],
+    };
+    let default = evaluate(&unknown);
+    assert_eq!(default.current, None);
+    assert!(
+        default
+            .not_scored
+            .iter()
+            .all(|not| not.reason.starts_with("never surveyed at the slave"))
+    );
+    assert!(default.findings.iter().any(|f| {
+        f.kind == FindingKind::SurveyCoveredOneChannel && f.text.contains("cannot be shown")
+    }));
+}
+
+#[test]
+fn a_channel_the_link_would_drop_on_when_the_neighbour_transmits_is_not_a_target() {
+    // T2: quiet most of the time at the slave, 5795/40 is under the floor
+    // whenever its neighbour transmits.
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[(5745, 20, -74.0, 20.0)])],
+        vec![usage("s", End::Slave, &[(5795, 40, -61.0, 80.0)])],
+    );
+    input.candidates = candidates(&[ch(5795, 40), ch(5510, 40)]);
+    let t2 = evaluate(&input);
+    let current = scored(&t2, ch(5755, 40));
+    mbps(current.down_bps, 360.0, 360.0);
+    mbps(current.up_bps, 320.4, 320.4);
+    share(current.q, 0.89, 0.890);
+    let busy = scored(&t2, ch(5795, 40));
+    mbps(busy.down_bps, 93.6, 93.6);
+    share(busy.q, 0.26, 0.260);
+    figure(busy.ends.slave.busy_snr_db, 5.999_979_571_021_163, 6.0, 1);
+    assert_eq!(busy.not_a_target, vec!["busy SNR 6.0 dB at the slave"]);
+    let radar = scored(&t2, ch(5510, 40));
+    share(radar.q, 1.0, 1.000);
+    share(radar.a, 0.95, 0.950);
+    assert!(!radar.not_a_target.is_empty());
+    assert_eq!(t2.best, None);
+    assert_eq!(t2.decision, Decision::Stay);
+    assert_eq!(
+        t2.why,
+        "no channel but the present one is a possible target"
+    );
+
+    // From the master's survey alone, the slave as it is now: 5795/40 scores
+    // 1.000 and is a possible target, because the slave's figures are its
+    // present ones and predict nothing.
+    let mut master_alone = input.clone();
+    master_alone.link.slave.surveys.clear();
+    master_alone.link.slave.present = Some(Present {
+        quiet_snr_db: 36.969_100_130_080_56,
+        busy_snr_db: 30.261_331_841_968_53,
+        busy: 0.8,
+        width_mhz: 40,
+    });
+    let alone = evaluate(&master_alone);
+    let not_ruled_out = scored(&alone, ch(5795, 40));
+    share(not_ruled_out.q, 1.0, 1.000);
+    assert!(
+        not_ruled_out.not_a_target.is_empty(),
+        "{:?}",
+        not_ruled_out.not_a_target
+    );
+
+    // N2, the same link seen by `scan`: the networks heard rule 5795/40 out.
+    let master = scan(
+        "m",
+        End::Master,
+        &WALKED,
+        -92,
+        ch(5755, 40),
+        vec![network("4C:5E:0C:11:22:33", 5745, 20, -74)],
+    );
+    let slave = scan(
+        "s",
+        End::Slave,
+        &WALKED,
+        -92,
+        ch(5755, 40),
+        vec![network("4C:5E:0C:44:55:66", 5795, 40, -61)],
+    );
+    let mut seen = link(ch(5755, 40), vec![master], vec![slave]);
+    seen.candidates = candidates(&[ch(5795, 40)]);
+    let n2 = evaluate(&seen);
+    let current = scored(&n2, ch(5755, 40));
+    mbps(current.up_bps, 162.0, 162.0);
+    share(current.q, 0.45, 0.450);
+    let ruled_out = scored(&n2, ch(5795, 40));
+    mbps(ruled_out.down_bps, 27.0, 27.0);
+    share(ruled_out.q, 0.075, 0.075);
+    figure(
+        ruled_out.ends.slave.busy_snr_db,
+        5.999_989_836_355_581,
+        6.0,
+        1,
+    );
+    assert_eq!(ruled_out.not_a_target, vec!["busy SNR 6.0 dB at the slave"]);
+    // From the master's survey alone it is not ruled out.
+    seen.link.slave.surveys.clear();
+    seen.link.slave.present = Some(clean_now());
+    let from_master = evaluate(&seen);
+    assert_eq!(
+        scored(&from_master, ch(5795, 40)).evidence.master,
+        Class::NothingDecoded
+    );
+}
+
+#[test]
+fn a_radar_channel_is_priced_and_never_chosen() {
+    let t7 = |busy_on: f64, busy_beside: f64, detections: u32| {
+        let mut input = link(
+            ch(5755, 40),
+            vec![usage(
+                "m",
+                End::Master,
+                &[(5755, 40, -70.0, busy_on), (5795, 40, -66.0, busy_beside)],
+            )],
+            vec![usage("s", End::Slave, &[])],
+        );
+        input.candidates = vec![
+            Candidate {
+                channel: ch(5795, 40),
+                detections: 0,
+            },
+            Candidate {
+                channel: ch(5510, 40),
+                detections,
+            },
+        ];
+        evaluate(&input)
+    };
+
+    // T7a: the radar channel, with one detection in 30 days, would gain
+    // 0.180 against the 0.20 a radar channel would have had to clear.
+    let t7a = t7(40.0, 30.0, 1);
+    share(scored(&t7a, ch(5755, 40)).a, 0.72, 0.720);
+    let beside = scored(&t7a, ch(5795, 40));
+    share(beside.a, 0.69, 0.690);
+    figure(
+        beside.ends.master.busy_snr_db,
+        10.994_876_895_643_397,
+        11.0,
+        1,
+    );
+    assert_eq!(beside.not_a_target, vec!["busy SNR 11.0 dB at the master"]);
+    let radar = scored(&t7a, ch(5510, 40));
+    assert_eq!(radar.radar, Radar::Radar);
+    share(radar.k_dfs, 0.9, 0.900);
+    share(radar.a, 0.9, 0.900);
+    share(radar.gain.unwrap(), 0.18, 0.180);
+    figure(radar.required, 0.2, 0.20, 2);
+    assert_eq!(
+        radar.not_a_target,
+        vec!["radar channel at the master", "radar channel at the slave"]
+    );
+    assert_eq!(t7a.decision, Decision::Stay);
+    assert!(t7a.findings.is_empty(), "{:?}", t7a.findings);
+
+    // T7b: busier, and no radar history. The radar channel would gain
+    // 0.510: it is the best channel, shown with what it would cost and not
+    // offered.
+    let t7b = t7(80.0, 70.0, 0);
+    share(scored(&t7b, ch(5755, 40)).a, 0.44, 0.440);
+    share(scored(&t7b, ch(5795, 40)).a, 0.38, 0.380);
+    let radar = scored(&t7b, ch(5510, 40));
+    share(radar.a, 0.95, 0.950);
+    share(radar.gain.unwrap(), 0.51, 0.510);
+    assert_eq!(t7b.best, None);
+    assert_eq!(t7b.decision, Decision::Stay);
+    assert_eq!(t7b.findings.len(), 1);
+    assert_eq!(t7b.findings[0].kind, FindingKind::BestIsRadar);
+
+    // T12 (f): a link that sits on a radar channel may be moved off it, and
+    // its own channel is priced as what it is.
+    let mut on_radar = link(
+        ch(5510, 40),
+        vec![usage("m", End::Master, &[(5510, 40, -66.0, 70.0)])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    on_radar.candidates = candidates(&[ch(5795, 40)]);
+    let off = evaluate(&on_radar);
+    let current = off.current.as_ref().unwrap();
+    assert_eq!(current.radar, Radar::Radar);
+    share(current.k_dfs, 0.95, 0.950);
+    assert!(scored(&off, ch(5795, 40)).not_a_target.is_empty());
+    assert_eq!(off.best, Some(ch(5795, 40)));
+    assert_eq!(off.decision, Decision::Proposal);
+}
+
+#[test]
+fn a_channel_with_no_radar_mark_is_a_radar_channel() {
+    // T12 (a): both 20 MHz rows of 5795/40 marked not radar: a possible
+    // target, at full price.
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[(5745, 20, -70.0, 60.0)])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let marked = evaluate(&input);
+    let clear = scored(&marked, ch(5795, 40));
+    assert_eq!(clear.radar, Radar::NotRadar);
+    assert_eq!(clear.k_dfs, 1.0);
+    assert!(clear.not_a_target.is_empty());
+
+    let with_row_5805 = |radar: Option<bool>| {
+        let mut input = input.clone();
+        let rows = &mut input
+            .link
+            .master
+            .radio
+            .as_mut()
+            .unwrap()
+            .allowed
+            .as_mut()
+            .unwrap()
+            .rows;
+        rows.iter_mut()
+            .find(|row| row.control_mhz == 5805)
+            .unwrap()
+            .radar = radar;
+        evaluate(&input)
+    };
+    // (b): one of its rows is marked radar.
+    let one_radar = with_row_5805(Some(true));
+    let radar = scored(&one_radar, ch(5795, 40));
+    assert_eq!(radar.radar, Radar::Radar);
+    assert_eq!(radar.not_a_target, vec!["radar channel at the master"]);
+    // (c): one of its rows carries no mark: treated as radar, priced as
+    // radar, and never a target.
+    let unmarked = with_row_5805(None);
+    let unknown = scored(&unmarked, ch(5795, 40));
+    assert_eq!(unknown.radar, Radar::Unknown);
+    share(unknown.k_dfs, 0.95, 0.950);
+    share(unknown.a, 0.95, 0.950);
+    assert_eq!(
+        unknown.not_a_target,
+        vec!["radar status unknown at the master"]
+    );
+    assert_eq!(unmarked.best, None);
+    // A list whose read has not been checked is no list: unknown again.
+    let mut unchecked = input.clone();
+    unchecked
+        .link
+        .slave
+        .radio
+        .as_mut()
+        .unwrap()
+        .allowed
+        .as_mut()
+        .unwrap()
+        .checked = false;
+    let not_checked = evaluate(&unchecked);
+    let unproven = scored(&not_checked, ch(5795, 40));
+    assert_eq!(unproven.radar, Radar::Unknown);
+    assert!(
+        unproven
+            .not_a_target
+            .contains(&"radar status unknown at the slave".to_string())
+    );
+    assert!(
+        unproven.not_a_target.contains(
+            &"the slave's own list has not been checked against a real device".to_string()
+        )
+    );
+}
+
+#[test]
+fn a_channel_with_no_power_figure_is_not_a_target() {
+    // T12 (d): a row under 5795/40 with no power figure. It is scored and
+    // shown, and it is not a target: its permitted power is not known.
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[(5745, 20, -70.0, 60.0)])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let rows = &mut input
+        .link
+        .slave
+        .radio
+        .as_mut()
+        .unwrap()
+        .allowed
+        .as_mut()
+        .unwrap()
+        .rows;
+    rows.iter_mut()
+        .find(|row| row.control_mhz == 5785)
+        .unwrap()
+        .max_power_dbm = None;
+    let outcome = evaluate(&input);
+    let unknown = scored(&outcome, ch(5795, 40));
+    share(unknown.q, 1.0, 1.000);
+    assert_eq!(
+        unknown.not_a_target,
+        vec!["its permitted power is not known at the slave"]
+    );
+    // Its figures rest on a power term nobody could compute, and say so.
+    assert!(
+        unknown
+            .assumed
+            .contains(&"the slave's permitted power on 5795/40".to_string())
+    );
+    assert_eq!(outcome.best, None);
+    assert_eq!(outcome.decision, Decision::Stay);
+}
+
+#[test]
+fn another_width_is_shown_and_never_chosen() {
+    // T4: an 80 MHz link whose lower half is busy at the slave. A 40 MHz
+    // channel would serve it better, and the width is never changed.
+    let mut input = link(
+        ch(5775, 80),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[(5755, 40, -68.0, 90.0)])],
+    );
+    input.link.master.signal_dbm = Some(-58.0);
+    input.link.slave.signal_dbm = Some(-58.0);
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let t4 = evaluate(&input);
+    let wide = scored(&t4, ch(5775, 80));
+    mbps(wide.down_bps, 235.95, 235.9);
+    mbps(wide.up_bps, 780.0, 780.0);
+    share(wide.q, 0.3025, 0.302);
+    let narrow = scored(&t4, ch(5795, 40));
+    mbps(narrow.down_bps, 360.0, 360.0);
+    mbps(narrow.up_bps, 360.0, 360.0);
+    share(narrow.q, 0.461_538_461_538_461_54, 0.462);
+    share(narrow.gain.unwrap(), 0.159_038_461_538_461_54, 0.159);
+    figure(
+        narrow.a / t4.base.unwrap(),
+        1.525_746_980_292_434_8,
+        1.53,
+        2,
+    );
+    assert_eq!(
+        narrow.not_a_target,
+        vec!["another width (40 MHz) than the link's 80 MHz"]
+    );
+    assert_eq!(t4.best, None);
+    assert_eq!(t4.decision, Decision::Stay);
+    assert_eq!(t4.findings.len(), 1);
+    assert_eq!(t4.findings[0].kind, FindingKind::NarrowerWouldServe);
+
+    // T5: with a need of 150 each way, both carry it: nothing to gain.
+    input.link.need = crate::NeedInput {
+        committed_down_bps: Some(150e6 * 0.5 * 0.7),
+        committed_up_bps: Some(150e6 * 0.5 * 0.7),
+        downlink_share: Some(0.5),
+        ..crate::NeedInput::default()
+    };
+    let t5 = evaluate(&input);
+    share(scored(&t5, ch(5775, 80)).q, 1.0, 1.000);
+    share(scored(&t5, ch(5795, 40)).q, 1.0, 1.000);
+    share(scored(&t5, ch(5795, 40)).gain.unwrap(), 0.0, 0.000);
+    assert_eq!(t5.decision, Decision::Stay);
+    assert!(t5.findings.is_empty(), "{:?}", t5.findings);
+}
+
+#[test]
+fn a_blind_end_is_never_better_on_a_candidate_than_it_is_now() {
+    // T9a: master only, the master clean. The downlink, received at the
+    // slave Nocturne cannot see: quiet SNR 37, busy SNR 11, busy half the
+    // time.
+    let mut input = link(ch(5755, 40), vec![usage("m", End::Master, &[])], Vec::new());
+    master_only(
+        &mut input,
+        Present {
+            quiet_snr_db: 37.0,
+            busy_snr_db: 11.0,
+            busy: 0.5,
+            width_mhz: 40,
+        },
+    );
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let t9a = evaluate(&input);
+    for channel in [ch(5755, 40), ch(5795, 40)] {
+        let both = scored(&t9a, channel);
+        mbps(both.down_bps, 220.5, 220.5);
+        mbps(both.up_bps, 360.0, 360.0);
+        share(both.q, 0.6125, 0.613);
+        assert_eq!(both.evidence.slave, Class::NoBetterThanNow);
+        assert_eq!(both.ends.slave.signal_dbm, None);
+    }
+    share(t9a.gain.unwrap(), 0.0, 0.000);
+    assert_eq!(t9a.decision, Decision::Stay);
+    assert_eq!(
+        t9a.why,
+        "the worse direction is received at the slave, which has no survey"
+    );
+    assert_eq!(t9a.findings.len(), 1);
+    assert_eq!(t9a.findings[0].kind, FindingKind::BlindBottleneck);
+    assert!(t9a.one_sided);
+    assert!(
+        t9a.assumed
+            .contains(&"the slave end is no better than now".to_string())
+    );
+
+    // The bottleneck at the blind end is not cured by anything the master
+    // sees: with the master's own channel busy, the slave still limits every
+    // candidate to what it has now.
+    let mut busy_master = input.clone();
+    busy_master.link.master.surveys = vec![super::fixtures::fresh(usage(
+        "m",
+        End::Master,
+        &[(5755, 40, -70.0, 40.0)],
+    ))];
+    let still = evaluate(&busy_master);
+    assert!(scored(&still, ch(5795, 40)).q <= 0.6125 + 1e-12);
+    assert_eq!(still.decision, Decision::Stay);
+}
+
+#[test]
+fn a_wider_candidate_costs_a_blind_end_its_thermal_noise_and_a_narrower_one_earns_it_nothing() {
+    // T9a's unseen slave, measured at 40 MHz: on 80 MHz it collects 3 dB more
+    // noise; on 20 MHz it earns nothing back.
+    let mut input = link(ch(5755, 40), vec![usage("m", End::Master, &[])], Vec::new());
+    master_only(
+        &mut input,
+        Present {
+            quiet_snr_db: 37.0,
+            busy_snr_db: 11.0,
+            busy: 0.5,
+            width_mhz: 40,
+        },
+    );
+    input.candidates = candidates(&[ch(5775, 80), ch(5745, 20)]);
+    let outcome = evaluate(&input);
+    let wider = scored(&outcome, ch(5775, 80));
+    // 37 - 3.01 still meets the top modulation; 11 - 3.01 falls to the
+    // second: 0.5 * 780 + 0.5 * 117.
+    mbps(wider.down_bps, 448.5, 448.5);
+    figure(
+        wider.ends.slave.busy_snr_db,
+        11.0 - 3.010_299_956_639_812,
+        8.0,
+        1,
+    );
+    let narrower = scored(&outcome, ch(5745, 20));
+    // 11 dB, not 14: 0.5 * 173.3 + 0.5 * 39.
+    mbps(narrower.down_bps, 106.166_666_666_666_67, 106.2);
+    assert_eq!(narrower.ends.slave.busy_snr_db, 11.0);
+}
+
+#[test]
+fn a_higher_power_limit_elsewhere_earns_nothing() {
+    // N7, the other way round: the transmitter's list gives 23 dBm on the
+    // row of the channel in use and 30 on the candidate's. A higher limit is
+    // a limit, not a setting: the candidate scores as with equal limits.
+    let lists = |current: i32, candidate: i32| {
+        let mut input = link(
+            ch(5755, 40),
+            vec![usage("m", End::Master, &[])],
+            vec![usage("s", End::Slave, &[])],
+        );
+        input.candidates = candidates(&[ch(5795, 40)]);
+        for row in &mut input
+            .link
+            .master
+            .radio
+            .as_mut()
+            .unwrap()
+            .allowed
+            .as_mut()
+            .unwrap()
+            .rows
+        {
+            row.max_power_dbm = Some(match row.control_mhz {
+                5745 | 5765 => current,
+                _ => candidate,
+            });
+        }
+        input
+    };
+    let higher = evaluate(&lists(23, 30));
+    let equal = evaluate(&lists(30, 30));
+    let there = scored(&higher, ch(5795, 40));
+    assert_eq!(there.ends.slave.signal_dbm, Some(-55.0));
+    assert_eq!(there, scored(&equal, ch(5795, 40)));
+
+    // A radio that does not lower its own power keeps it everywhere: no term
+    // at all, and a lower limit there makes the channel no target.
+    let mut fixed = lists(30, 23);
+    fixed.link.master.radio.as_mut().unwrap().bounds_power = Some(false);
+    let kept = evaluate(&fixed);
+    let lower = scored(&kept, ch(5795, 40));
+    assert_eq!(lower.ends.slave.signal_dbm, Some(-55.0));
+    assert_eq!(
+        lower.not_a_target,
+        vec![
+            "the master does not lower its own power, and its limit here (23 dBm) is under the \
+             present channel's (30 dBm)"
+        ]
+    );
+    // A power mode nobody read is taken as one that does not lower it.
+    fixed.link.master.radio.as_mut().unwrap().bounds_power = None;
+    assert_eq!(reasons(&fixed, ch(5795, 40)), lower.not_a_target);
+}
+
+#[test]
+fn the_power_term_is_two_rows_of_the_devices_own_list() {
+    // N7: the master's own list gives 30 dBm on the rows of the channel in
+    // use and 23 on one row of the candidate's. The slave receives 7 dB
+    // less there, whatever the master transmits now: the term is the lowest
+    // row the candidate spans against the lowest the present channel spans.
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5795, 40)]);
+    for row in &mut input
+        .link
+        .master
+        .radio
+        .as_mut()
+        .unwrap()
+        .allowed
+        .as_mut()
+        .unwrap()
+        .rows
+    {
+        if row.control_mhz == 5805 {
+            row.max_power_dbm = Some(23);
+        }
+    }
+    let outcome = evaluate(&input);
+    let candidate = scored(&outcome, ch(5795, 40));
+    figure(candidate.ends.slave.signal_dbm.unwrap(), -62.0, -62.0, 1);
+    // The uplink is sent by the slave, whose own list is unchanged.
+    assert_eq!(candidate.ends.master.signal_dbm, Some(-55.0));
+    assert!(candidate.assumed.is_empty(), "{:?}", candidate.assumed);
+    // The channel in use gives up nothing against itself.
+    assert_eq!(
+        outcome.current.as_ref().unwrap().ends.slave.signal_dbm,
+        Some(-55.0)
+    );
+
+    // With no figure on the candidate's row it is not a target at all.
+    for row in &mut input
+        .link
+        .master
+        .radio
+        .as_mut()
+        .unwrap()
+        .allowed
+        .as_mut()
+        .unwrap()
+        .rows
+    {
+        if row.control_mhz == 5805 {
+            row.max_power_dbm = None;
+        }
+    }
+    assert_eq!(
+        reasons(&input, ch(5795, 40)),
+        vec!["its permitted power is not known at the master"]
+    );
+}
+
+#[test]
+fn an_unseen_slaves_power_is_an_assumption_and_a_lower_limit_on_the_masters_list_is_not_a_target() {
+    // T9b: master only, the master hearing a neighbour on its own channel
+    // 70 % of the time, the slave's present figures clean, the master's list
+    // giving 5755 and 5795 the same power figure.
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[(5755, 40, -65.0, 70.0)])],
+        Vec::new(),
+    );
+    master_only(&mut input, clean_now());
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let t9b = evaluate(&input);
+    let current = scored(&t9b, ch(5755, 40));
+    mbps(current.up_bps, 164.7, 164.7);
+    share(current.q, 0.4575, 0.458);
+    let candidate = scored(&t9b, ch(5795, 40));
+    share(candidate.q, 1.0, 1.000);
+    // The uplink's power term is 0 because the slave's list cannot be read,
+    // and that is named, never presented as a measurement.
+    assert_eq!(
+        candidate.assumed,
+        vec![
+            "the slave end is no better than now".to_string(),
+            "the slave's permitted power on 5795/40".to_string()
+        ]
+    );
+    assert!(
+        t9b.assumed
+            .contains(&"the slave's permitted power on 5795/40".to_string())
+    );
+    share(t9b.gain.unwrap(), 0.5425, 0.542);
+    figure(t9b.required.unwrap(), 0.2, 0.20, 2);
+    assert_eq!(t9b.decision, Decision::Proposal);
+    assert!(t9b.trial);
+
+    // Variant: the master's list gives 5795 a lower figure than 5755. A slave
+    // in a fixed-power mode that followed would transmit above that limit,
+    // and its mode cannot be read: not a target.
+    for row in &mut input
+        .link
+        .master
+        .radio
+        .as_mut()
+        .unwrap()
+        .allowed
+        .as_mut()
+        .unwrap()
+        .rows
+    {
+        if row.control_mhz == 5785 || row.control_mhz == 5805 {
+            row.max_power_dbm = Some(23);
+        }
+    }
+    let lower = evaluate(&input);
+    assert_eq!(
+        scored(&lower, ch(5795, 40)).not_a_target,
+        vec!["the slave's power mode and its list cannot be read"]
+    );
+    assert_eq!(lower.decision, Decision::Stay);
+}

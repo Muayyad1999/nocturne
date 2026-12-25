@@ -1,0 +1,845 @@
+//! When to move: the baseline, the rows a proposal is held by, and the
+//! order of the ranking.
+
+use super::fixtures::{
+    AT, DAY, HOUR, achieving, candidates, ch, clean_now, figure, link, list, master_only, mbps,
+    network, radio, scan, scored, share, slave_only, usage,
+};
+use crate::{
+    Candidate, Class, Coupling, Decision, End, EngineInput, EvidenceSurvey, FindingKind, LinkInput,
+    NeedInput, OtherLink, OwnRadio, ScanList, Survey, Verdict, evaluate,
+};
+
+/// T1's link: a neighbour busy 60 % of the time on the master's channel,
+/// 5795/40 clean at both ends.
+fn t1() -> EngineInput {
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[(5745, 20, -70.0, 60.0)])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5795, 40)]);
+    input
+}
+
+fn held_by_row(held_by: &[String], row: u8) -> bool {
+    held_by
+        .iter()
+        .any(|held| held.starts_with(&format!("row {row} ")))
+}
+
+#[test]
+fn a_link_that_has_what_it_needs_stays() {
+    // N3: a 20 MHz link that needs 140 each way. The master decodes an idle
+    // neighbour on its own channel and a fainter one on the candidate. A
+    // networks survey reports whole dBm, so the example's half decibel sits
+    // in the signal: -54.5 dBm, networks at -75 and -83 (busy SNR 20.5 on the
+    // current channel, as the example has it, and 28.5 on the candidate).
+    let walked = [5745, 5765, 5785, 5805, 5825];
+    let master = scan(
+        "m",
+        End::Master,
+        &walked,
+        -95,
+        ch(5745, 20),
+        vec![
+            network("4C:5E:0C:11:22:33", 5745, 20, -75),
+            network("4C:5E:0C:44:55:66", 5825, 20, -83),
+        ],
+    );
+    let slave = scan("s", End::Slave, &walked, -95, ch(5745, 20), Vec::new());
+    let mut input = link(ch(5745, 20), vec![master], vec![slave]);
+    input.link.master.signal_dbm = Some(-54.5);
+    input.link.slave.signal_dbm = Some(-54.5);
+    input.link.need = NeedInput {
+        committed_down_bps: Some(140e6 * 0.5 * 0.7),
+        committed_up_bps: Some(140e6 * 0.5 * 0.7),
+        downlink_share: Some(0.5),
+        ..NeedInput::default()
+    };
+    input.candidates = candidates(&[ch(5825, 20)]);
+
+    // From the surveys alone a rule that reads only them calls this a move.
+    let surveys_alone = evaluate(&input);
+    let current = scored(&surveys_alone, ch(5745, 20));
+    figure(
+        current.ends.master.busy_snr_db,
+        20.499_744_101_835_09,
+        20.5,
+        1,
+    );
+    mbps(current.up_bps, 104.0, 104.0);
+    share(current.q, 0.742_857_142_857_142_9, 0.743);
+    let candidate = scored(&surveys_alone, ch(5825, 20));
+    figure(
+        candidate.ends.master.busy_snr_db,
+        28.498_385_644_245_28,
+        28.5,
+        1,
+    );
+    mbps(candidate.up_bps, 156.0, 156.0);
+    share(candidate.q, 1.0, 1.000);
+    share(surveys_alone.gain.unwrap(), 0.257_142_857_142_857_1, 0.257);
+    figure(
+        candidate.a / surveys_alone.base.unwrap(),
+        1.346_153_846_153_846_2,
+        1.35,
+        2,
+    );
+    assert_eq!(surveys_alone.decision, Decision::Proposal);
+
+    // The link achieves 1.000 in its busy hours: the baseline is what it
+    // does, there is nothing to gain, and row 1 keeps it with no proposal.
+    input.achieved = achieving(1.0, 140e6);
+    let n3 = evaluate(&input);
+    share(n3.base.unwrap(), 1.0, 1.000);
+    share(n3.gain.unwrap(), 0.0, 0.000);
+    assert_eq!(n3.decision, Decision::Stay);
+    assert_eq!(
+        n3.why,
+        "the link has what it needs: it achieves 1.000 of its need in its busy hours"
+    );
+    assert!(n3.held_by.is_empty());
+    assert!(
+        n3.findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::SurveysOverstate)
+    );
+
+    // T1b: T1's link achieving 0.97 stays.
+    let mut t1b = t1();
+    t1b.achieved = achieving(0.97, 360e6);
+    let sufficient = evaluate(&t1b);
+    assert_eq!(sufficient.decision, Decision::Stay);
+    assert!(sufficient.why.starts_with("the link has what it needs"));
+
+    // Row 1 holds by itself: under a policy that would move for any gain at
+    // all, a link that has what it needs still stays, and one just short of
+    // it does not.
+    t1b.policy.min_gain = 0.01;
+    t1b.policy.min_ratio = 1.0;
+    let any_gain = evaluate(&t1b);
+    assert!(any_gain.gain.unwrap() > t1b.policy.min_gain);
+    assert_eq!(any_gain.decision, Decision::Stay);
+    assert!(any_gain.why.starts_with("the link has what it needs"));
+    t1b.achieved = achieving(0.94, 360e6);
+    assert_eq!(evaluate(&t1b).decision, Decision::Proposal);
+}
+
+#[test]
+fn a_prediction_far_from_what_the_link_achieves_moves_nothing_either_way() {
+    let achieving_t1 = |share: Option<f64>| {
+        let mut input = t1();
+        if let Some(share) = share {
+            input.achieved = achieving(share, 360e6);
+        }
+        evaluate(&input)
+    };
+
+    // T1c: the surveys predict 0.580 and the link achieves 0.80. The gain of
+    // 0.200 qualifies, and the proposal is held: the surveys count something
+    // that does not hurt this link.
+    let t1c = achieving_t1(Some(0.80));
+    share(t1c.base.unwrap(), 0.8, 0.800);
+    share(t1c.gain.unwrap(), 0.2, 0.200);
+    assert_eq!(t1c.decision, Decision::Proposal);
+    assert!(held_by_row(&t1c.held_by, 4), "{:?}", t1c.held_by);
+    assert!(t1c.held_by.iter().any(|held| held.contains("0.220 worse")));
+    assert!(
+        t1c.findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::SurveysOverstate)
+    );
+
+    // The other way: the surveys predict 0.580 where the link achieves 0.40.
+    // The cause is something they did not see, or is not the channel: held.
+    let under = achieving_t1(Some(0.40));
+    assert_eq!(under.decision, Decision::Proposal);
+    assert!(held_by_row(&under.held_by, 4), "{:?}", under.held_by);
+    assert!(
+        under
+            .held_by
+            .iter()
+            .any(|held| held.contains("0.180 better"))
+    );
+
+    // Not known is not explained.
+    let unknown = achieving_t1(None);
+    assert!(held_by_row(&unknown.held_by, 4), "{:?}", unknown.held_by);
+
+    // Within 0.15 it is explained, and row 4 is not among what holds it.
+    let explained = achieving_t1(Some(0.58));
+    assert!(
+        !held_by_row(&explained.held_by, 4),
+        "{:?}",
+        explained.held_by
+    );
+}
+
+#[test]
+fn ties_keep_the_current_channel() {
+    // The link is on 5795/40, whose master hears a neighbour 0.1 % of the
+    // time: it scores 0.9993, 0.0007 under the clean 5755/40 below it. Within
+    // 0.001 they are equal, and the link keeps its channel, although the
+    // other is the higher-scoring and the lower frequency.
+    let on_5795 = |busy_pct: f64| {
+        let mut input = link(
+            ch(5795, 40),
+            vec![usage("m", End::Master, &[(5795, 40, -70.0, busy_pct)])],
+            vec![usage("s", End::Slave, &[])],
+        );
+        input.candidates = candidates(&[ch(5755, 40)]);
+        input
+    };
+    let tie = evaluate(&on_5795(0.1));
+    let current = tie.current.as_ref().unwrap();
+    let clean = scored(&tie, ch(5755, 40));
+    assert!(clean.a > current.a && clean.a - current.a < 0.001);
+    assert_eq!(current.rank, Some(1));
+    assert_eq!(clean.rank, Some(2));
+    assert_eq!(tie.best, Some(ch(5755, 40)));
+    assert_eq!(tie.decision, Decision::Stay);
+    // 0.002 apart is not a tie.
+    let apart = evaluate(&on_5795(0.3));
+    assert_eq!(scored(&apart, ch(5755, 40)).rank, Some(1));
+    assert_eq!(apart.current.as_ref().unwrap().rank, Some(2));
+
+    // Between two candidates that tie, the one on which the link's own
+    // history shows it achieved its need goes first; with no history, the
+    // lower frequency.
+    let mut two = on_5795(0.0);
+    two.candidates = candidates(&[ch(5815, 40), ch(5755, 40)]);
+    let by_frequency = evaluate(&two);
+    let order: Vec<_> = by_frequency.candidates.iter().map(|c| c.channel).collect();
+    assert_eq!(order, vec![ch(5755, 40), ch(5815, 40)]);
+    two.achieved_need_on = vec![ch(5815, 40)];
+    let by_history = evaluate(&two);
+    let order: Vec<_> = by_history.candidates.iter().map(|c| c.channel).collect();
+    assert_eq!(order, vec![ch(5815, 40), ch(5755, 40)]);
+}
+
+#[test]
+fn ties_among_undecoded_channels_do_not_all_go_to_the_lowest_frequency() {
+    // Two links in one town, each scanning its own neighbourhood. Nothing is
+    // decoded on 5795/40 or on 5815/40 at either end of either link: with a
+    // networks survey both score the same, and neither scan can tell them
+    // apart. Each link goes the way away from what it did hear.
+    let town = |stranger_centre: u32| {
+        let walked = [5745, 5765, 5785, 5805, 5825];
+        let master = scan(
+            "m",
+            End::Master,
+            &walked,
+            -92,
+            ch(5755, 40),
+            vec![network("4C:5E:0C:11:22:33", stranger_centre, 20, -80)],
+        );
+        let slave = scan("s", End::Slave, &walked, -92, ch(5755, 40), Vec::new());
+        let mut input = link(ch(5755, 40), vec![master], vec![slave]);
+        input.candidates = candidates(&[ch(5795, 40), ch(5815, 40)]);
+        evaluate(&input)
+    };
+
+    // A stranger on the link's own channel, at 5765: 5815/40 lies 20 MHz from
+    // it, 5795/40 touches it.
+    let near_the_bottom = town(5765);
+    let upper = scored(&near_the_bottom, ch(5815, 40));
+    let lower = scored(&near_the_bottom, ch(5795, 40));
+    assert_eq!(upper.a, lower.a);
+    assert_eq!(upper.evidence.master, Class::NothingDecoded);
+    assert_eq!(lower.evidence.master, Class::NothingDecoded);
+    assert_eq!(upper.scan_cannot_tell, vec![ch(5795, 40)]);
+    assert_eq!(lower.scan_cannot_tell, vec![ch(5815, 40)]);
+    assert_eq!(near_the_bottom.best, Some(ch(5815, 40)));
+    assert_eq!(near_the_bottom.decision, Decision::Proposal);
+
+    // A stranger above them both, at 5845: now 5795/40 is the far one.
+    let near_the_top = town(5845);
+    let order: Vec<_> = near_the_top.candidates.iter().map(|c| c.channel).collect();
+    assert_eq!(order, vec![ch(5795, 40), ch(5815, 40)]);
+    assert_eq!(near_the_top.best, Some(ch(5795, 40)));
+}
+
+/// A usage survey of T1's link at one end, `hours_ago` before the
+/// evaluation.
+fn t1_survey(
+    end: End,
+    hours_ago: i64,
+    in_busy_hours: bool,
+    verdict: Option<Verdict>,
+) -> EvidenceSurvey {
+    let interferers: &[(u32, u32, f64, f64)] = match end {
+        End::Master => &[(5745, 20, -70.0, 60.0)],
+        End::Slave => &[],
+    };
+    let mut survey: Survey = usage(&format!("{end:?}-{hours_ago}"), end, interferers);
+    survey.started_at = AT - hours_ago * HOUR;
+    survey.finished_at = survey.started_at + 40_000;
+    EvidenceSurvey {
+        survey,
+        in_busy_hours,
+        verdict,
+    }
+}
+
+fn qualified(best: crate::Channel) -> Option<Verdict> {
+    Some(Verdict {
+        qualified: true,
+        best: Some(best),
+    })
+}
+
+#[test]
+fn four_evaluations_of_one_survey_are_not_persistence() {
+    let best = ch(5795, 40);
+    let mut input = t1();
+    input.achieved = achieving(0.58, 360e6);
+
+    // T8 (a): one survey at each end, evaluated on four days. Every
+    // evaluation qualifies, and they agree because they rest on one survey:
+    // one day, not four.
+    input.link.master.surveys = vec![t1_survey(End::Master, 1, true, None)];
+    input.link.slave.surveys = vec![t1_survey(End::Slave, 1, true, None)];
+    for day in 0..4 {
+        let mut later = input.clone();
+        later.at = AT + day * DAY;
+        if day > 0 {
+            for survey in later
+                .link
+                .master
+                .surveys
+                .iter_mut()
+                .chain(later.link.slave.surveys.iter_mut())
+            {
+                survey.verdict = qualified(best);
+            }
+        }
+        let evaluation = evaluate(&later);
+        assert_eq!(evaluation.decision, Decision::Proposal);
+        assert!(
+            held_by_row(&evaluation.held_by, 5),
+            "day {day}: {:?}",
+            evaluation.held_by
+        );
+    }
+
+    // T8 (b): surveys at both ends on three different days within five, one
+    // of them in the busy hours, each stored by an evaluation that
+    // qualified with the same best. Nothing holds the proposal.
+    let three_days = |end: End| {
+        vec![
+            t1_survey(end, 49, false, qualified(best)),
+            t1_survey(end, 25, false, qualified(best)),
+            t1_survey(end, 1, true, None),
+        ]
+    };
+    input.link.master.surveys = three_days(End::Master);
+    input.link.slave.surveys = three_days(End::Slave);
+    let persisted = evaluate(&input);
+    assert_eq!(persisted.decision, Decision::Proposal);
+    assert!(persisted.held_by.is_empty(), "{:?}", persisted.held_by);
+    assert!(!persisted.trial);
+
+    // Three surveys on one day are one day.
+    let one_day = |end: End| {
+        vec![
+            t1_survey(end, 3, false, qualified(best)),
+            t1_survey(end, 2, false, qualified(best)),
+            t1_survey(end, 1, true, None),
+        ]
+    };
+    input.link.master.surveys = one_day(End::Master);
+    input.link.slave.surveys = one_day(End::Slave);
+    assert!(held_by_row(&evaluate(&input).held_by, 5));
+
+    // A day whose survey's evaluation did not qualify does not count.
+    input.link.master.surveys = three_days(End::Master);
+    input.link.slave.surveys = three_days(End::Slave);
+    input.link.slave.surveys[0].verdict = Some(Verdict {
+        qualified: false,
+        best: Some(best),
+    });
+    assert!(held_by_row(&evaluate(&input).held_by, 5));
+    // Nor does one that qualified with another channel.
+    input.link.slave.surveys[0].verdict = qualified(ch(5815, 40));
+    assert!(held_by_row(&evaluate(&input).held_by, 5));
+}
+
+#[test]
+fn a_candidate_measured_only_outside_the_busy_hours_is_a_trial() {
+    // T8 (d): T1's link, every survey taken at night.
+    let mut input = t1();
+    input.achieved = achieving(0.58, 360e6);
+    for survey in input
+        .link
+        .master
+        .surveys
+        .iter_mut()
+        .chain(input.link.slave.surveys.iter_mut())
+    {
+        survey.in_busy_hours = false;
+    }
+    let night = evaluate(&input);
+    assert_eq!(night.decision, Decision::Proposal);
+    let best = scored(&night, ch(5795, 40));
+    assert_eq!(best.evidence.master, Class::MeasuredOffPeak);
+    assert_eq!(best.evidence.slave, Class::MeasuredOffPeak);
+    assert!(night.trial);
+    assert!(
+        night
+            .held_by
+            .iter()
+            .any(|held| held.starts_with("row 2")
+                && held.contains("measured outside the busy hours")),
+        "{:?}",
+        night.held_by
+    );
+
+    // The same surveys in the busy hours: measured, and no trial.
+    let day = evaluate(&t1_achieving());
+    assert_eq!(scored(&day, ch(5795, 40)).evidence.master, Class::Measured);
+    assert!(!held_by_row(&day.held_by, 2));
+    assert!(!day.trial, "{:?}", day);
+}
+
+fn t1_achieving() -> EngineInput {
+    let mut input = t1();
+    input.achieved = achieving(0.58, 360e6);
+    input
+}
+
+#[test]
+fn a_master_only_candidate_is_a_trial_and_not_a_non_target() {
+    // T9b and T11 (c): master only, nothing stated about the slave. Nothing
+    // of its list can be read, so the master's own list alone decides, and
+    // the candidate is a possible target that is always a trial.
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[(5755, 40, -65.0, 70.0)])],
+        Vec::new(),
+    );
+    master_only(&mut input, clean_now());
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let unseen = evaluate(&input);
+    let candidate = scored(&unseen, ch(5795, 40));
+    assert!(
+        candidate.not_a_target.is_empty(),
+        "{:?}",
+        candidate.not_a_target
+    );
+    assert!(candidate.slave_unseen);
+    assert_eq!(unseen.decision, Decision::Proposal);
+    assert!(unseen.trial);
+    let statement = unseen
+        .findings
+        .iter()
+        .find(|finding| finding.kind == FindingKind::SlaveCannotFollow)
+        .expect("what a person must state");
+    assert_eq!(
+        statement.text,
+        "Nocturne cannot read the slave's list: approving states that the slave looks on 5785 MHz"
+    );
+
+    // A slave that can be asked and whose list could not be read is another
+    // thing: then nothing may go where it cannot be shown to look.
+    input.link.slave.radio = Some(super::fixtures::radio(super::fixtures::list(), None));
+    input.link.slave.radio.as_mut().unwrap().allowed = None;
+    let unread = evaluate(&input);
+    let not_target = scored(&unread, ch(5795, 40));
+    assert!(!not_target.slave_unseen);
+    assert!(
+        not_target
+            .not_a_target
+            .contains(&"the slave's own list could not be read".to_string())
+    );
+    assert_eq!(unread.decision, Decision::Stay);
+}
+
+/// Every order of `items`, by Heap's algorithm.
+fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
+    fn heap<T: Clone>(k: usize, items: &mut Vec<T>, out: &mut Vec<Vec<T>>) {
+        if k <= 1 {
+            out.push(items.clone());
+            return;
+        }
+        heap(k - 1, items, out);
+        for i in 0..k - 1 {
+            if k.is_multiple_of(2) {
+                items.swap(i, k - 1);
+            } else {
+                items.swap(0, k - 1);
+            }
+            heap(k - 1, items, out);
+        }
+    }
+    let mut out = Vec::new();
+    heap(items.len(), &mut items.to_vec(), &mut out);
+    out
+}
+
+#[test]
+fn the_ranking_does_not_depend_on_the_order_candidates_are_given_in() {
+    // T6 with L2 at the mast (harm), a radar channel with detections, and a
+    // channel given twice.
+    let mut mast = link(
+        ch(5745, 20),
+        vec![usage(
+            "m",
+            End::Master,
+            &[
+                (5745, 20, -73.0, 70.0),
+                (5805, 20, -80.0, 30.0),
+                (5825, 20, -80.0, 10.0),
+            ],
+        )],
+        vec![usage("s", End::Slave, &[])],
+    );
+    mast.link.master.own = vec![OwnRadio {
+        name: "MAST/L2".to_string(),
+        addresses: vec!["00:0C:42:CC:00:07".to_string()],
+        channel: ch(5785, 20),
+        coupled_dbm: Some(-48.0),
+        synchronised: false,
+    }];
+    mast.others = vec![OtherLink {
+        link: LinkInput {
+            id: "link-2".to_string(),
+            ..link(
+                ch(5785, 20),
+                vec![usage("l2-m", End::Master, &[])],
+                vec![usage("l2-s", End::Slave, &[])],
+            )
+            .link
+        },
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: Vec::new(),
+            coupled_dbm: Some(-48.0),
+            synchronised: false,
+        }],
+    }];
+    let mast_candidates = vec![
+        Candidate {
+            channel: ch(5765, 20),
+            detections: 0,
+        },
+        Candidate {
+            channel: ch(5520, 20),
+            detections: 2,
+        },
+        Candidate {
+            channel: ch(5825, 20),
+            detections: 0,
+        },
+        Candidate {
+            channel: ch(5805, 20),
+            detections: 0,
+        },
+        Candidate {
+            channel: ch(5520, 20),
+            detections: 0,
+        },
+    ];
+
+    // Ties among channels nothing was decoded on, a stranger heard, and an
+    // operator's radio elsewhere on the band.
+    let walked = [5745, 5765, 5785, 5805, 5825];
+    let mut town = link(
+        ch(5755, 40),
+        vec![scan(
+            "m",
+            End::Master,
+            &walked,
+            -92,
+            ch(5755, 40),
+            vec![network("4C:5E:0C:11:22:33", 5765, 20, -80)],
+        )],
+        vec![scan(
+            "s",
+            End::Slave,
+            &walked,
+            -92,
+            ch(5755, 40),
+            Vec::new(),
+        )],
+    );
+    town.link.slave.own = vec![OwnRadio {
+        name: "HILL/wlan3".to_string(),
+        addresses: Vec::new(),
+        channel: ch(5180, 20),
+        coupled_dbm: None,
+        synchronised: false,
+    }];
+    let town_candidates = candidates(&[ch(5795, 40), ch(5815, 40), ch(5775, 40), ch(5835, 40)]);
+
+    for (mut input, given) in [(mast, mast_candidates), (town, town_candidates)] {
+        input.candidates = given.clone();
+        let first = evaluate(&input);
+        let ranked: Vec<_> = first.candidates.iter().filter_map(|c| c.rank).collect();
+        assert!(!ranked.is_empty());
+        for order in permutations(&given) {
+            input.candidates = order;
+            assert_eq!(evaluate(&input), first);
+        }
+    }
+}
+
+#[test]
+fn the_answer_does_not_depend_on_the_order_of_surveys_radios_links_or_samples() {
+    // T6's mast, busier: four of the operator's radios at L1's master, three
+    // other links at its site, two surveys of the master and three of the
+    // slave, a peer known by two addresses, the devices' lists in another
+    // order, and a busy hour of uneven samples. A sum of three terms or more
+    // can change in its last digit with the order it is taken in, and a
+    // figure at the half of a hundredth then lands on either side of a
+    // threshold: no sum may follow the order of the input. The levels below
+    // are ones at which it did.
+    const L2_MAC: &str = "00:0C:42:CC:00:07";
+    let narrow = |id: &str, known: bool| {
+        let mut survey = scan(id, End::Slave, &[5805], -95, ch(5745, 20), Vec::new());
+        survey.covered.known = known;
+        survey
+    };
+    let mut input = link(
+        ch(5745, 20),
+        vec![
+            usage(
+                "m",
+                End::Master,
+                &[
+                    (5745, 20, -73.0, 70.0),
+                    (5805, 20, -80.0, 30.0),
+                    (5825, 20, -80.0, 10.0),
+                ],
+            ),
+            scan(
+                "m-scan",
+                End::Master,
+                &[5745, 5765, 5785, 5805, 5825, 5865],
+                -95,
+                ch(5745, 20),
+                vec![
+                    network("4C:5E:0C:11:22:33", 5865, 20, -77),
+                    network(L2_MAC, 5785, 20, -63),
+                ],
+            ),
+        ],
+        vec![
+            usage("s", End::Slave, &[(5805, 20, -78.0, 20.0)]),
+            narrow("s-one", true),
+            narrow("s-unknown", false),
+        ],
+    );
+    input.link.master.peer.push("00-0c-42-bb-00-03".to_string());
+    let own = |name: &str, address: &str, centre: u32, coupled_dbm: Option<f64>| OwnRadio {
+        name: name.to_string(),
+        addresses: vec![address.to_string()],
+        channel: ch(centre, 20),
+        coupled_dbm,
+        synchronised: false,
+    };
+    input.link.master.own = vec![
+        own("MAST/L2", L2_MAC, 5785, Some(-60.2)),
+        own("MAST/L4", "00:0C:42:DD:00:09", 5825, Some(-70.0)),
+        own("MAST/L5", "00:0C:42:DD:00:0A", 5865, Some(-59.4)),
+        own("MAST/L6", "00:0C:42:DD:00:0B", 5705, None),
+    ];
+    let other = |id: &str, coupled_dbm: f64| OtherLink {
+        link: LinkInput {
+            id: id.to_string(),
+            ..link(
+                ch(5785, 20),
+                vec![usage(&format!("{id}-m"), End::Master, &[])],
+                vec![usage(&format!("{id}-s"), End::Slave, &[])],
+            )
+            .link
+        },
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: Vec::new(),
+            coupled_dbm: Some(coupled_dbm),
+            synchronised: false,
+        }],
+    };
+    input.others = vec![
+        other("link-2", -46.5),
+        other("link-5", -55.3),
+        other("link-6", -62.0),
+    ];
+    input.candidates = candidates(&[ch(5765, 20), ch(5805, 20), ch(5825, 20)]);
+    let sample = |down_mbps: f64, up_mbps: f64| crate::Sample {
+        down_bps: Some(down_mbps * 1e6),
+        up_bps: Some(up_mbps * 1e6),
+    };
+    let hour = vec![
+        sample(173.3, 52.1),
+        sample(160.2, 173.3),
+        sample(171.9, 98.7),
+        sample(130.4, 117.0),
+        sample(173.3, 61.9),
+    ];
+    input.achieved = vec![hour.clone()];
+    let first = evaluate(&input);
+    assert!(first.current.is_some(), "{first:?}");
+    assert!(scored(&first, ch(5765, 20)).harm > 0.0);
+
+    let same = |changed: &EngineInput, what: &str| {
+        assert_eq!(evaluate(changed), first, "{what}");
+    };
+    for order in permutations(&input.link.master.own) {
+        let mut changed = input.clone();
+        changed.link.master.own = order;
+        same(&changed, "the site's own radios in another order");
+    }
+    for order in permutations(&input.others) {
+        let mut changed = input.clone();
+        changed.others = order;
+        same(&changed, "the other links in another order");
+    }
+    for order in permutations(&hour) {
+        let mut changed = input.clone();
+        changed.achieved = vec![order];
+        same(&changed, "an hour's samples in another order");
+    }
+    for order in permutations(&input.link.slave.surveys) {
+        let mut changed = input.clone();
+        changed.link.slave.surveys = order;
+        same(&changed, "the slave's surveys in another order");
+    }
+    let mut changed = input.clone();
+    changed.link.master.surveys.reverse();
+    same(&changed, "the master's surveys in another order");
+    changed = input.clone();
+    changed.link.master.peer.reverse();
+    same(&changed, "the peer's addresses in another order");
+    changed = input.clone();
+    for end in [&mut changed.link.master, &mut changed.link.slave] {
+        end.radio
+            .as_mut()
+            .unwrap()
+            .allowed
+            .as_mut()
+            .unwrap()
+            .rows
+            .reverse();
+    }
+    same(&changed, "the devices' lists in another order");
+}
+
+#[test]
+fn a_master_nocturne_cannot_ask_still_gets_its_best_channel_for_whoever_controls_it() {
+    // Slave only: T9b turned round. The slave hears a neighbour 70 % of the
+    // time on the link's channel. The master is not in the inventory: nothing
+    // of its list, radar marks or power can be read, it cannot be surveyed,
+    // and Nocturne cannot write it. Its present figures, as the slave's stack
+    // reports them, are clean.
+    let mut input = link(
+        ch(5755, 40),
+        Vec::new(),
+        vec![usage("s", End::Slave, &[(5755, 40, -65.0, 70.0)])],
+    );
+    slave_only(&mut input, clean_now());
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let outcome = evaluate(&input);
+    let current = outcome.current.as_ref().unwrap();
+    mbps(current.down_bps, 164.7, 164.7);
+    share(current.q, 0.4575, 0.458);
+    // The master did not say whether it is a radar channel: priced as one.
+    share(current.a, 0.434_625, 0.435);
+    let best = scored(&outcome, ch(5795, 40));
+    share(best.q, 1.0, 1.000);
+    share(best.a, 0.95, 0.950);
+    // Never a target of a change Nocturne makes, and it says why ...
+    assert_eq!(
+        best.not_a_target,
+        vec![
+            "radar status unknown: the master cannot be asked",
+            "the master cannot be asked: its own list is not known"
+        ]
+    );
+    assert!(best.master_unseen);
+    assert!(
+        best.assumed
+            .contains(&"the master's permitted power on 5795/40".to_string())
+    );
+    // ... and still the best channel, with its evidence, for the person who
+    // controls the master.
+    assert_eq!(best.rank, Some(1));
+    assert_eq!(outcome.best, Some(ch(5795, 40)));
+    share(outcome.gain.unwrap(), 0.515_375, 0.515);
+    figure(outcome.required.unwrap(), 0.4, 0.40, 2);
+    assert_eq!(outcome.decision, Decision::Proposal);
+    assert!(outcome.trial);
+    assert!(held_by_row(&outcome.held_by, 3), "{:?}", outcome.held_by);
+    assert_eq!(
+        outcome.why,
+        "5795/40 would gain 0.515 over 0.435; set it on the master: Nocturne cannot write it"
+    );
+    let words = outcome
+        .findings
+        .iter()
+        .find(|finding| finding.kind == FindingKind::MasterCannotBeAsked)
+        .expect("who sets it, and why Nocturne cannot");
+    assert!(
+        words
+            .text
+            .contains("Set it on the master: Nocturne cannot write it.")
+            && words
+                .text
+                .contains("(its own list, its radar marks, its power limit)"),
+        "{}",
+        words.text
+    );
+
+    // What the slave rules out stays ruled out: a channel it does not look on
+    // is recommended to nobody, and the person is told to prepare the slave,
+    // not that the channel is a radar channel.
+    let mut unprepared = input.clone();
+    unprepared.link.slave.radio.as_mut().unwrap().scan = Some(ScanList {
+        plain_mhz: vec![5745],
+        effective_mhz: None,
+    });
+    let not_there = evaluate(&unprepared);
+    assert_eq!(not_there.best, None);
+    assert_eq!(not_there.decision, Decision::Stay);
+    let kinds: Vec<FindingKind> = not_there.findings.iter().map(|f| f.kind).collect();
+    assert_eq!(kinds, vec![FindingKind::SlaveCannotFollow]);
+
+    // A master that can be read is judged by its own list, and a proposal
+    // for it is not this recommendation.
+    let mut readable = input.clone();
+    readable.link.master.radio = Some(radio(list(), None));
+    let read = evaluate(&readable);
+    let target = scored(&read, ch(5795, 40));
+    assert!(target.not_a_target.is_empty(), "{:?}", target.not_a_target);
+    assert!(!target.master_unseen);
+    assert!(
+        !read
+            .findings
+            .iter()
+            .any(|finding| finding.kind == FindingKind::MasterCannotBeAsked)
+    );
+}
+
+#[test]
+fn a_share_that_meets_its_threshold_on_paper_meets_it() {
+    // T1's link achieving 0.9 of what it needs, under a policy whose ratio
+    // the move clears: the clean channel's 1.000 gains exactly the 0.10 a
+    // move needs. In floating point 1.0 - 0.9 lands a unit in the last
+    // place under 0.1; held against it as it is, the move would fail the
+    // threshold it meets.
+    let mut input = t1();
+    input.policy.min_ratio = 1.10;
+    input.achieved = vec![vec![crate::Sample {
+        down_bps: Some(360e6),
+        up_bps: Some(324e6),
+    }]];
+    let outcome = evaluate(&input);
+    assert_eq!(outcome.base, Some(0.9));
+    let gain = outcome.gain.unwrap();
+    assert!(gain < input.policy.min_gain, "the premise: {gain}");
+    share(gain, 0.1, 0.100);
+    assert_eq!(outcome.decision, Decision::Proposal, "{}", outcome.why);
+}

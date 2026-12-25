@@ -2,7 +2,7 @@
 //! (`docs/dev/spec-radio.md`, `plan.rs`, "Timers").
 //!
 //! ```text
-//! follow              = max(follow_estimate_s, 3 * F)
+//! follow              = max(follow_estimate_s, 3 * F, min(3 * G, room))
 //! follow_deadline_s   = follow
 //! management_return_s = max(the profile's figure, 3 * the largest this link has shown)
 //! guard.delay_s       = follow_deadline_s + management_return_s + stable_s + verify_budget_s + confirm_margin_s
@@ -10,14 +10,27 @@
 //! outage_worst_s      = guard.delay_s + return_deadline_s
 //! ```
 //!
+//! `F` is the longest follow figure that counts and is not flagged, `G` the
+//! longest that counts and is flagged, and `room` the longest follow that
+//! keeps the follow deadline, the guard's delay and the way home within
+//! `max_deadline_s`.
+//!
 //! The profile's estimate is the floor: a figure the link has shown only
 //! ever lengthens a deadline. None of the four deadlines may exceed
 //! `max_deadline_s`; a plan that would, because of a figure that is not
 //! flagged, is refused with that figure, and nothing shortens it again. A
-//! figure flagged "may include a restart" never refuses a plan: it lengthens
-//! `follow` only as far as keeps all four deadlines within the limit, and the
-//! deadline it sets counts as an estimate. `measured` is true only where a
-//! figure that is not flagged set the follow deadline.
+//! flagged figure never refuses a plan: it lengthens `follow` only as far as
+//! keeps all four deadlines within the limit, and the deadline it sets
+//! counts as an estimate. `measured` is true only where a figure that is not
+//! flagged set the follow deadline.
+//!
+//! A figure is flagged when it "may include a restart" of the slave, or when
+//! the length of the slave's scan list is known on one side only: known when
+//! it was taken and unknown now, or the reverse. Whether such a figure
+//! compares with the list the slave walks now cannot be told, and a longer
+//! wait before a revert is the safe direction. A figure taken with the list
+//! at another known length is forgotten; unknown then and unknown now count
+//! as the same length, so that a master-only link learns from its way home.
 //!
 //! Every follow figure counts for itself: a figure that is not flagged is
 //! never capped, so a link whose slave once took longer than the limit
@@ -53,6 +66,25 @@ pub struct FollowFigure {
     /// How many entries the slave's scan list held when the figure was
     /// taken. `None`: the list was not read.
     pub scan_list_len: Option<u32>,
+}
+
+impl FollowFigure {
+    /// Whether the length of the slave's list is known on one side only:
+    /// when the figure was taken, or now.
+    fn length_one_sided(&self, now: Option<u32>) -> bool {
+        self.scan_list_len.is_some() != now.is_some()
+    }
+
+    /// Flagged: it may include a restart, or its list length compares with
+    /// now on one side only.
+    fn flagged(&self, now: Option<u32>) -> bool {
+        self.may_include_restart || self.length_one_sided(now)
+    }
+
+    /// Forgotten: taken with the list at another known length than now.
+    fn forgotten(&self, now: Option<u32>) -> bool {
+        matches!((self.scan_list_len, now), (Some(then), Some(now)) if then != now)
+    }
 }
 
 /// The profile's timing for the stack: the estimates, which are the floor.
@@ -98,9 +130,11 @@ pub struct TimerInput {
     #[serde(default)]
     pub management_returns: Vec<Figure>,
     /// How many entries the slave's scan list holds now. `None`: not read.
-    /// A follow figure counts only where the length it was taken with is
-    /// this one; a list read neither then nor now (master only) is taken as
-    /// unchanged, since a master-only link has no other way to learn.
+    /// A follow figure taken with the list at another known length is
+    /// forgotten; one whose length is known on one side only, then or now,
+    /// counts and is flagged; a list read neither then nor now (master only)
+    /// is taken as unchanged, since a master-only link has no other way to
+    /// learn.
     pub scan_list_len: Option<u32>,
     pub leaving: Leaving,
 }
@@ -118,10 +152,16 @@ pub enum FollowBasis {
     EstimateAboveFigures { longest: FollowFigure },
     /// Three times a figure that is not flagged.
     Measured { figure: FollowFigure },
-    /// A figure flagged "may include a restart", lengthening the deadline
-    /// only as far as the limit allows (`capped` where it wanted more). It
-    /// counts as an estimate.
+    /// A figure flagged "may include a restart", and only that, lengthening
+    /// the deadline only as far as the limit allows (`capped` where it
+    /// wanted more). It counts as an estimate.
     MayIncludeRestart { figure: FollowFigure, capped: bool },
+    /// A figure measured while the slave's list length was not known on both
+    /// sides, lengthening the deadline only as far as the limit allows. It
+    /// counts as an estimate. Where the figure may also include a restart
+    /// (`figure.may_include_restart`), it is flagged both ways and its words
+    /// name both.
+    LengthKnownOnOneSide { figure: FollowFigure, capped: bool },
 }
 
 impl FollowBasis {
@@ -145,6 +185,13 @@ impl FollowBasis {
             FollowBasis::Measured { .. } => "three times the longest this link has needed",
             FollowBasis::MayIncludeRestart { .. } => {
                 "set by a figure that may include a restart of the slave"
+            }
+            FollowBasis::LengthKnownOnOneSide { figure, .. } if figure.may_include_restart => {
+                "set by a figure that may include a restart of the slave and was measured while the \
+                 slave's list length was not known on both sides"
+            }
+            FollowBasis::LengthKnownOnOneSide { .. } => {
+                "set by a figure measured while the slave's list length was not known on both sides"
             }
         }
     }
@@ -325,12 +372,13 @@ pub fn timers(input: &TimerInput) -> Result<Timers, TooLong> {
 
     // A figure taken while the slave's list had another length says nothing
     // of how long it walks the list it has now.
-    let (counting, forgotten): (Vec<&FollowFigure>, Vec<&FollowFigure>) = input
+    let now = input.scan_list_len;
+    let (forgotten, counting): (Vec<&FollowFigure>, Vec<&FollowFigure>) = input
         .follows
         .iter()
-        .partition(|figure| figure.scan_list_len == input.scan_list_len);
-    let unflagged = longest_follow(counting.iter().copied().filter(|f| !f.may_include_restart));
-    let flagged = longest_follow(counting.iter().copied().filter(|f| f.may_include_restart));
+        .partition(|figure| figure.forgotten(now));
+    let unflagged = longest_follow(counting.iter().copied().filter(|f| !f.flagged(now)));
+    let flagged = longest_follow(counting.iter().copied().filter(|f| f.flagged(now)));
 
     let estimate = u64::from(input.estimates.follow_estimate_s);
     let by_measured = unflagged.map_or(0, |figure| 3 * u64::from(figure.seconds));
@@ -353,6 +401,12 @@ pub fn timers(input: &TimerInput) -> Result<Timers, TooLong> {
             (Some(figure), _) if by_measured > estimate && by_measured >= by_flagged => {
                 FollowBasis::Measured {
                     figure: figure.clone(),
+                }
+            }
+            (_, Some(figure)) if flagged_wants > estimate && figure.length_one_sided(now) => {
+                FollowBasis::LengthKnownOnOneSide {
+                    figure: figure.clone(),
+                    capped: flagged_wants > room,
                 }
             }
             (_, Some(figure)) if flagged_wants > estimate => FollowBasis::MayIncludeRestart {
