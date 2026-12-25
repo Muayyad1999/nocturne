@@ -13,11 +13,34 @@
 //! the rest of Nocturne goes through [`calls`], a closed list of method names
 //! held by a test.
 
-pub mod air;
 pub mod calls;
-mod history;
-mod links;
-pub mod mac;
 pub mod model;
+
+mod air;
+mod api;
+mod coverage;
+mod detail;
+mod edit;
+mod ends;
+mod history;
+mod ladder;
+mod links;
+mod list;
+mod mac;
+mod order;
 mod pairing;
-pub mod settings;
+mod reach;
+mod refresh;
+mod settings;
+mod state;
+
+use nocturne_app::AppBuilder;
+
+/// Register the feature on an application.
+pub fn init(builder: &mut AppBuilder) {
+    settings::declare(builder);
+    builder.state(state::RadioState::default());
+    builder.state(reach::Reaches::default());
+    api::init(builder);
+    builder.on_start(state::start);
+}

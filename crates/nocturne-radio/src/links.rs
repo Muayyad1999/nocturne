@@ -8,16 +8,19 @@
 
 use nocturne_app::App;
 use nocturne_app::AppResult;
+use nocturne_app::util::new_id;
 use nocturne_drivers::model::RadioRole;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::air::{Air, Device, Spot, World};
 use crate::history::Sighting;
 use crate::mac::Mac;
 use crate::model::{
-    Confidence, Control, LinkEnd, LinkPolicy, LinkState, Manageable, Pairing, RadioLink, Source,
+    Confidence, Control, LinkEnd, LinkPolicy, LinkState, Manageable, Move, Pairing, RadioLink,
+    Source,
 };
-use crate::pairing::Judgement;
+use crate::pairing::{Judgement, Pair};
 
 const LINKS: &str = "radio.links";
 /// Pairs a person took apart. They are not made again by themselves.
@@ -116,6 +119,9 @@ pub struct LinkRecord {
     /// The channel it was last seen on.
     #[serde(default)]
     pub on: Option<Sighting>,
+    /// The latest row of its history, for the list.
+    #[serde(default)]
+    pub last_move: Option<Move>,
     /// The state and the reasons as last announced.
     #[serde(default)]
     pub state: LinkState,
@@ -125,7 +131,93 @@ pub struct LinkRecord {
     pub updated_at: i64,
 }
 
+/// How far the stored time of the latest sighting may be behind.
+const SIGHTING_LAG_MS: i64 = 3_600_000;
+
 impl LinkRecord {
+    /// A link between two radios that found each other.
+    pub fn paired(pair: &Pair, now: i64) -> LinkRecord {
+        LinkRecord {
+            source: Source::Auto,
+            paired_after: Some(pair.reads),
+            ..LinkRecord::new(&pair.world, pair.ends.clone(), now)
+        }
+    }
+
+    /// A link between two radios a person named.
+    pub fn new(world: &World, ends: [EndRecord; 2], now: i64) -> LinkRecord {
+        LinkRecord {
+            id: new_id(),
+            name: None,
+            lab_id: world.lab_id().map(str::to_string),
+            ends,
+            source: Source::Manual,
+            paired_after: None,
+            evidence: Vec::new(),
+            confirmed_at: None,
+            seen_many_at: None,
+            paired_at: now,
+            accepted_at: now,
+            sync_group: None,
+            policy: LinkPolicy::default(),
+            on: None,
+            last_move: None,
+            state: LinkState::Observing,
+            held_by: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// What was seen of a link, as opposed to what it is.
+    fn without_what_was_seen(&self) -> LinkRecord {
+        LinkRecord {
+            seen_many_at: None,
+            accepted_at: 0,
+            on: None,
+            last_move: None,
+            state: LinkState::Observing,
+            held_by: Vec::new(),
+            updated_at: 0,
+            ..self.clone()
+        }
+    }
+
+    /// Whether this is still the link `other` is: its ends, its name, what
+    /// it rests on and what a person set.
+    pub fn is_still(&self, other: &LinkRecord) -> bool {
+        self.without_what_was_seen() == other.without_what_was_seen()
+    }
+
+    /// Whether the stored copy says all that has to outlive a restart. It
+    /// may be behind on when the channel was last seen, or every read of
+    /// every link would be a write.
+    pub fn is_stored_as(&self, stored: &LinkRecord) -> bool {
+        let last = |link: &LinkRecord| link.on.as_ref().map(|on| on.last);
+        let behind = match (last(self), last(stored)) {
+            (Some(is), Some(was)) => is - was,
+            _ => 0,
+        };
+        let mut same = self.clone();
+        if let (Some(on), Some(was)) = (&mut same.on, last(stored)) {
+            on.last = was;
+        }
+        behind < SIGHTING_LAG_MS && same == *stored
+    }
+
+    /// What the pairing rests on, first of all.
+    pub fn origin(&self) -> String {
+        match self.paired_after {
+            Some(1) => "paired after one read with one station on the master".to_string(),
+            Some(reads) => {
+                format!(
+                    "paired after {reads} reads running with the same one station on the master"
+                )
+            }
+            None => "a person named the two ends".to_string(),
+        }
+    }
+
     pub fn world(&self) -> World {
         World::from_lab_id(self.lab_id.as_deref())
     }
@@ -243,8 +335,22 @@ pub fn manageable(air: &Air, device: Option<&Device>) -> Manageable {
 
 // ----------------------------------------------------------------- the store
 
-pub fn load(app: &App) -> AppResult<Vec<LinkRecord>> {
-    app.store().list(LINKS)
+/// Every stored link, and how many this build cannot read. One document of a
+/// newer Nocturne must not take all the others with it.
+pub fn load(app: &App) -> AppResult<(Vec<LinkRecord>, usize)> {
+    let stored: Vec<Value> = app.store().list(LINKS)?;
+    let count = stored.len();
+    let links: Vec<LinkRecord> = stored
+        .into_iter()
+        .filter_map(|document| {
+            let id = document["id"].as_str().unwrap_or("?").to_string();
+            serde_json::from_value(document)
+                .inspect_err(|err| tracing::error!(%err, id, "a stored radio link cannot be read"))
+                .ok()
+        })
+        .collect();
+    let unreadable = count - links.len();
+    Ok((links, unreadable))
 }
 
 pub fn put(app: &App, link: &LinkRecord) -> AppResult<()> {
@@ -263,6 +369,23 @@ pub struct Removed {
     pub master: Spot,
     pub slave: Mac,
     pub at: i64,
+}
+
+impl Removed {
+    /// `None` when the link could not come back by itself anyway: that takes
+    /// a master in the inventory and the address of its station.
+    pub fn of(link: &LinkRecord, at: i64) -> Option<Removed> {
+        Some(Removed {
+            id: link.id.clone(),
+            master: link.ends[MASTER].spot()?,
+            slave: link.ends[SLAVE].mac?,
+            at,
+        })
+    }
+
+    pub fn is(&self, master: &Spot, slave: Mac) -> bool {
+        self.master == *master && self.slave == slave
+    }
 }
 
 pub fn load_removed(app: &App) -> AppResult<Vec<Removed>> {

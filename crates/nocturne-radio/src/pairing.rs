@@ -432,11 +432,18 @@ impl Judge<'_> {
 
 // ------------------------------------------------------- the other radios
 
+/// The link a radio is an end of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Owner {
+    pub id: String,
+    pub title: String,
+}
+
 /// Which radios are ends of links already, by place and by address.
 #[derive(Clone, Debug, Default)]
 pub struct Taken {
-    spots: HashMap<Spot, String>,
-    addresses: HashMap<(World, Mac), String>,
+    spots: HashMap<Spot, Owner>,
+    addresses: HashMap<(World, Mac), Owner>,
 }
 
 impl Taken {
@@ -449,26 +456,66 @@ impl Taken {
     }
 
     pub fn add(&mut self, air: &Air, link: &LinkRecord) {
-        let title = link.title(air);
+        let owner = Owner {
+            id: link.id.clone(),
+            title: link.title(air),
+        };
         for end in &link.ends {
             if let Some(spot) = end.spot() {
-                self.spots.insert(spot, title.clone());
+                self.spots.insert(spot, owner.clone());
             }
             if let Some(mac) = end.mac {
-                self.addresses.insert((link.world(), mac), title.clone());
+                self.addresses.insert((link.world(), mac), owner.clone());
             }
         }
     }
 
-    pub fn spot(&self, spot: &Spot) -> Option<&str> {
-        self.spots.get(spot).map(String::as_str)
+    pub fn spot(&self, spot: &Spot) -> Option<&Owner> {
+        self.spots.get(spot)
     }
 
-    pub fn address(&self, world: &World, mac: Mac) -> Option<&str> {
-        self.addresses
-            .get(&(world.clone(), mac))
-            .map(String::as_str)
+    pub fn address(&self, world: &World, mac: Mac) -> Option<&Owner> {
+        self.addresses.get(&(world.clone(), mac))
     }
+
+    /// The link that has the radio of this end.
+    pub fn end(&self, world: &World, end: &EndRecord) -> Option<&Owner> {
+        let by_place = end.spot().and_then(|spot| self.spot(&spot));
+        by_place.or_else(|| self.address(world, end.mac?))
+    }
+}
+
+/// Where the radio with this address is. A device can have the address on an
+/// interface that is no radio (a bridge takes the address of one of its
+/// ports); it is then on that device, and which of its radios it is has not
+/// been read.
+pub fn place(air: &Air, index: &Index, world: &World, mac: Mac) -> Found {
+    let found = index.find(world, mac);
+    let Found::At {
+        device_id,
+        interface: Some(interface),
+    } = &found
+    else {
+        return found;
+    };
+    let radios = air.reads(device_id).and_then(|reads| reads.radios.as_ref());
+    match radios {
+        Some(table) if table.rows.iter().all(|radio| radio.interface != *interface) => Found::At {
+            device_id: device_id.clone(),
+            interface: None,
+        },
+        _ => found,
+    }
+}
+
+/// The name an end's radio goes by at the other end.
+pub fn reported(air: &Air, link: &LinkRecord, end: usize) -> Option<String> {
+    let mac = link.ends[end].mac?;
+    let at = link.ends[1 - end].spot()?;
+    air.reads(&at.device_id)?
+        .peers_on(&at.interface)
+        .find(|peer| Mac::parse(&peer.peer_mac) == Some(mac))
+        .and_then(|peer| peer.peer_name.clone())
 }
 
 /// Two radios that belong together and are no link yet.
@@ -655,13 +702,14 @@ impl Seeking<'_> {
             .rules
             .removed
             .iter()
-            .any(|removed| removed.master == spot && removed.slave == mac)
+            .any(|removed| removed.is(&spot, mac))
         {
             return Err(format!(
                 "a person removed its link with {station}: save it by hand to have it back"
             ));
         }
         if let Some(link) = self.rules.taken.address(self.world, mac) {
+            let link = &link.title;
             return Err(format!("its station, {station}, is an end of {link}"));
         }
         let slave = self.other_end(mac, &station)?;
@@ -718,7 +766,7 @@ impl Seeking<'_> {
 
     /// The device and the interface the station's address is on.
     fn other_end(&self, mac: Mac, station: &str) -> Result<EndRecord, String> {
-        let (device_id, interface) = match self.index.find(self.world, mac) {
+        let (device_id, interface) = match place(self.air, self.index, self.world, mac) {
             // Not in the inventory: a link all the same, with one end that
             // is an address and a name.
             Found::Nowhere => return Ok(EndRecord::default()),
@@ -736,18 +784,10 @@ impl Seeking<'_> {
         if device_id == self.device_id {
             return Err(format!("its station, {station}, is on the same device"));
         }
-        // The address of an interface that is no radio, on a device whose
-        // radios are known: it is that device, and which radio is not known.
-        let interface = interface.filter(|interface| {
-            let radios = self
-                .air
-                .reads(&device_id)
-                .and_then(|reads| reads.radios.as_ref());
-            radios.is_none_or(|table| table.rows.iter().any(|radio| radio.interface == *interface))
-        });
         if let Some(interface) = &interface {
             let spot = Spot::new(&device_id, interface);
             if let Some(link) = self.rules.taken.spot(&spot) {
+                let link = &link.title;
                 return Err(format!("its station, {station}, is an end of {link}"));
             }
             if let Some(radio) = self.air.radio(&spot)

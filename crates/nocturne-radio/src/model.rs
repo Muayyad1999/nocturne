@@ -178,13 +178,16 @@ pub struct LinkSummary {
     pub in_probation: bool,
     /// The latest evaluation; none in this build.
     pub last_evaluation: Option<Value>,
+    /// The latest row of the link's history; `None` while its channel has
+    /// never been read.
+    pub last_move: Option<Move>,
     /// What is wrong with the link beside what holds it, in sentences: no
     /// peer registered, an end that does not answer, a read that failed.
     pub problems: Vec<String>,
     /// A read this row was made from has not been checked against a real
     /// device of its type.
     pub unverified: bool,
-    /// Both ends are devices of one lab.
+    /// The link is in a lab: its ends are simulated radios.
     pub lab: bool,
 }
 
@@ -202,9 +205,11 @@ pub struct EndBrief {
     /// What this end receives from the other.
     pub signal_dbm: Option<i32>,
     pub snr_db: Option<i32>,
-    /// The device's own quality figure, only where 100 is good.
+    /// The device's own quality figure for what it sends, only where 100 is
+    /// good.
     pub quality_pct: Option<f32>,
-    /// When these figures were read.
+    /// When these figures were read, or, where there are none, when this
+    /// end was.
     pub read_at: Option<i64>,
 }
 

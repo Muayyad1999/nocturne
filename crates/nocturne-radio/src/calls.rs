@@ -133,6 +133,11 @@ impl Gap {
         matches!(self, Gap::Absent(_))
     }
 
+    /// The method took too long, and would again.
+    pub fn is_stuck(&self) -> bool {
+        matches!(self, Gap::Failed { code, .. } if *code == "timeout")
+    }
+
     /// The method said that what it was asked about does not exist.
     pub fn is_not_found(&self) -> bool {
         matches!(self, Gap::Failed { code, .. } if *code == "not_found")
@@ -173,10 +178,11 @@ async fn call(app: &App, method: Method, params: Value) -> Result<Value, Gap> {
             code: err.code,
             message: err.message,
         }),
-        Err(_) => Err(Gap::failed(
+        Err(_) => Err(Gap::Failed {
             method,
-            format!("no answer within {} seconds", BUDGET.as_secs()),
-        )),
+            code: "timeout",
+            message: format!("no answer within {} seconds", BUDGET.as_secs()),
+        }),
     }
 }
 
@@ -195,12 +201,6 @@ fn read<T: DeserializeOwned>(method: Method, value: Value) -> Result<T, Gap> {
 pub async fn devices(app: &App) -> Result<Vec<DeviceRow>, Gap> {
     let method = Method::DevicesList;
     read(method, call(app, method, json!({})).await?)
-}
-
-/// One device, by its id, its name or its address.
-pub async fn device(app: &App, reference: &str) -> Result<DeviceRow, Gap> {
-    let method = Method::DevicesGet;
-    read(method, call(app, method, json!({"id": reference})).await?)
 }
 
 // ----------------------------------------------------------------- collect

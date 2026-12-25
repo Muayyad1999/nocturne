@@ -93,6 +93,8 @@ pub struct Device {
     /// The device type in effect: its own, or the one detection found.
     /// `None` until something has said what the device is.
     pub profile: Option<String>,
+    /// The type was left to detection, so what that finds counts.
+    detects: bool,
     /// There is a command line to ask it on.
     pub has_cli: bool,
     pub reachable: Option<bool>,
@@ -108,10 +110,12 @@ fn filled(text: &str) -> Option<String> {
 impl Device {
     pub fn of(row: DeviceRow) -> Device {
         let DeviceRow { device, state } = row;
+        let profile = filled(&device.profile);
         let mut known = Device {
             world: World::from_lab_id(device.lab.as_ref().map(|lab| lab.lab_id.as_str())),
             site: filled(&device.site),
-            profile: filled(&device.profile),
+            detects: profile.is_none(),
+            profile,
             has_cli: device.transport != Transport::None,
             id: device.id,
             name: device.name,
@@ -119,11 +123,6 @@ impl Device {
             reachable: None,
             software: None,
         };
-        // The type detection found counts only for a device that has none of
-        // its own, as when a session to it is opened.
-        if known.profile.is_none() {
-            known.profile = state.detected_profile.as_deref().and_then(filled);
-        }
         known.take(&state);
         known
     }
@@ -131,14 +130,18 @@ impl Device {
     /// Take over what a state record says. Answers whether anything a link
     /// shows has changed.
     pub fn take(&mut self, state: &DeviceState) -> bool {
-        let software = state
+        let before = (self.reachable, self.software.take(), self.profile.clone());
+        self.reachable = state.reachable;
+        self.software = state
             .facts
             .as_ref()
             .and_then(|facts| filled(&facts.os_version));
-        let changed = self.reachable != state.reachable || self.software != software;
-        self.reachable = state.reachable;
-        self.software = software;
-        changed
+        // The type detection found counts only for a device that has none of
+        // its own, as when a session to it is opened.
+        if self.detects {
+            self.profile = state.detected_profile.as_deref().and_then(filled);
+        }
+        before != (self.reachable, self.software.clone(), self.profile.clone())
     }
 }
 
@@ -320,6 +323,12 @@ impl Reads {
             .map_or(0, |run| run.reads)
     }
 
+    /// Whether a read kept here has not been checked against a real device.
+    pub fn unverified(&self) -> bool {
+        self.radios.as_ref().is_some_and(|table| table.unverified)
+            || self.peers.as_ref().is_some_and(|table| table.unverified)
+    }
+
     /// When the newest thing kept here was read.
     pub fn latest_at(&self) -> Option<i64> {
         let radios = self.radios.as_ref().map(|table| table.at);
@@ -465,8 +474,9 @@ impl Air {
     }
 
     /// Replace the inventory. Whatever was known of a device that is gone
-    /// goes with it.
-    pub fn set_devices(&mut self, devices: Vec<Device>) {
+    /// goes with it. Answers the devices that were not there before.
+    pub fn set_devices(&mut self, devices: Vec<Device>) -> Vec<String> {
+        let before = std::mem::take(&mut self.devices);
         self.devices = devices
             .into_iter()
             .map(|device| (device.id.clone(), device))
@@ -476,6 +486,11 @@ impl Air {
         if let Some(interfaces) = &mut self.interfaces {
             interfaces.retain(|id, _| self.devices.contains_key(id));
         }
+        self.devices
+            .keys()
+            .filter(|id| !before.contains_key(*id))
+            .cloned()
+            .collect()
     }
 
     /// Whether Nocturne knows how to ask this device for its radios.

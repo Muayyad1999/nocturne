@@ -1,0 +1,230 @@
+//! `radio.links.refresh`: read the radios now and pair them again.
+//!
+//! The reading is the core's (`collect.run`), which opens the sessions, keeps
+//! to the device type's read-only commands and stores what it read. This
+//! only asks for it, waits, and keeps what did not work: a read that failed
+//! is stored nowhere else.
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use nocturne_app::jobs::{self, Job, JobCtx, JobSpec, JobState};
+use nocturne_app::util::now_ms;
+use nocturne_app::{App, AppError, AppResult};
+use nocturne_drivers::model::Kind;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::air::Air;
+use crate::calls;
+use crate::state::RadioState;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RefreshParams {
+    /// Empty: every device whose radios can be read.
+    device_ids: Vec<String>,
+    /// Who asked: `user` (default), `schedule`, `assistant`.
+    origin: Option<String>,
+}
+
+/// A device that is not asked, and why.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Skipped {
+    device_id: String,
+    name: String,
+    why: &'static str,
+}
+
+/// The devices to ask, of all or of those a person named.
+fn chosen(air: &Air, wanted: &[String]) -> AppResult<(Vec<String>, Vec<Skipped>)> {
+    let mut asked = Vec::new();
+    let mut skipped = Vec::new();
+    if wanted.is_empty() {
+        let readable = air
+            .devices
+            .values()
+            .filter(|device| air.reads_radios(device) == Some(true));
+        asked.extend(readable.map(|device| device.id.clone()));
+        if asked.is_empty() {
+            return Err(AppError::invalid(
+                "no device of the inventory is of a type whose radios can be read",
+            ));
+        }
+        return Ok((asked, skipped));
+    }
+    for reference in wanted {
+        let device = air
+            .find_device(reference)
+            .ok_or_else(|| AppError::not_found(format!("device `{reference}`")))?;
+        if asked.contains(&device.id)
+            || skipped.iter().any(|it: &Skipped| it.device_id == device.id)
+        {
+            continue;
+        }
+        let why = match air.reads_radios(device) {
+            Some(false) if !device.has_cli => "it has no command line to ask it on",
+            Some(false) => "it is of a type whose radios are not read",
+            // The type is found out when a session is opened.
+            Some(true) | None => {
+                asked.push(device.id.clone());
+                continue;
+            }
+        };
+        skipped.push(Skipped {
+            device_id: device.id.clone(),
+            name: device.name.clone(),
+            why,
+        });
+    }
+    if asked.is_empty() {
+        let reasons: Vec<String> = skipped
+            .iter()
+            .map(|it| format!("{}: {}", it.name, it.why))
+            .collect();
+        return Err(AppError::invalid(format!(
+            "none of these devices has radios that can be read ({})",
+            reasons.join("; ")
+        )));
+    }
+    Ok((asked, skipped))
+}
+
+pub async fn start(app: &App, params: RefreshParams) -> AppResult<Value> {
+    let state = app.state::<RadioState>();
+    let hub = state.current(app).await?;
+    let (asked, skipped) = chosen(&hub.air, &params.device_ids)?;
+    let title = match asked.as_slice() {
+        [only] => {
+            let name = hub.air.device(only).map(|device| device.name.as_str());
+            format!("Read the radios of {}", name.unwrap_or(only))
+        }
+        several => format!("Read the radios of {} devices", several.len()),
+    };
+    drop(hub);
+    let origin = params.origin.unwrap_or_else(|| "user".to_string());
+    let spec = JobSpec::new("radio.refresh", title)
+        .devices(&asked)
+        .origin(&origin)
+        .total(asked.len() as u64);
+    let job = jobs::start(app, spec, move |ctx| async move {
+        read_and_pair(&ctx, &asked, skipped, &origin).await
+    });
+    Ok(jobs::started(&job))
+}
+
+/// What this feature reads of the outcome of `collect.run`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Outcome {
+    devices: Vec<OfDevice>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct OfDevice {
+    device_id: String,
+    name: String,
+    problems: Vec<Problem>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Problem {
+    kind: String,
+    code: String,
+    message: String,
+}
+
+impl OfDevice {
+    /// Why its radios could not be read, or not all that was asked of them.
+    fn failure(&self) -> Option<String> {
+        if let Some(error) = &self.error {
+            return Some(error.clone());
+        }
+        let problems: Vec<String> = self
+            .problems
+            .iter()
+            .filter(|problem| problem.code != "unsupported")
+            .map(|problem| match problem.kind.as_str() {
+                "radio" => format!("its radios: {}", problem.message),
+                "radio_peers" => format!("what is registered on them: {}", problem.message),
+                other => format!("{other}: {}", problem.message),
+            })
+            .collect();
+        (!problems.is_empty()).then(|| problems.join("; "))
+    }
+}
+
+async fn read_and_pair(
+    ctx: &JobCtx,
+    asked: &[String],
+    skipped: Vec<Skipped>,
+    origin: &str,
+) -> AppResult<Value> {
+    let app = ctx.app();
+    let state = app.state::<RadioState>();
+    let before: BTreeSet<String> = {
+        let hub = state.current(app).await?;
+        hub.links().map(|(link, _)| link.id.clone()).collect()
+    };
+    let kinds = [Kind::Radio, Kind::RadioPeers];
+    let reading = calls::collect(app, asked, &kinds, origin).await?;
+    let read = follow(ctx, &reading).await?;
+    if read.state != JobState::Succeeded {
+        let why = read.error.unwrap_or_else(|| match read.state {
+            JobState::Cancelled => "it was cancelled".to_string(),
+            _ => "it does not say why".to_string(),
+        });
+        return Err(AppError::unavailable(format!(
+            "the radios were not read: {why}"
+        )));
+    }
+    let outcome: Outcome = serde_json::from_value(read.result.unwrap_or_default())
+        .map_err(|err| AppError::internal(format!("the outcome of the read is not one: {err}")))?;
+
+    let mut hub = state.current(app).await?;
+    let now = now_ms();
+    let mut failed = Vec::new();
+    for device in &outcome.devices {
+        if let Some(why) = device.failure() {
+            ctx.device(&device.device_id, "warn", why.clone());
+            failed.push(json!({"device_id": device.device_id, "name": device.name, "error": why}));
+            hub.failed(&device.device_id, now, why);
+        }
+    }
+    hub.look_again(app)?;
+    let made: Vec<Value> = hub
+        .links()
+        .filter(|(link, _)| !before.contains(&link.id))
+        .map(|(link, shown)| json!({"id": link.id, "name": shown.link.name}))
+        .collect();
+    Ok(json!({
+        "asked": asked.len(),
+        "failed": failed,
+        "skipped": skipped,
+        "made": made,
+        "links": hub.links().count(),
+    }))
+}
+
+/// Wait for the reading to end, and pass on how far it is. When this job is
+/// cancelled so is the reading: nobody else has asked for it.
+async fn follow(ctx: &JobCtx, reading: &str) -> AppResult<Job> {
+    let app = ctx.app();
+    loop {
+        let job = jobs::get(app, reading)?;
+        if job.state.is_finished() {
+            return Ok(job);
+        }
+        ctx.progress(job.done, job.message);
+        tokio::select! {
+            _ = ctx.token().cancelled() => {
+                jobs::cancel(app, reading)?;
+                return Err(jobs::cancelled());
+            }
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+        }
+    }
+}

@@ -109,35 +109,29 @@ pub fn seen(air: &Air, link: &LinkRecord, slave_connected: bool) -> Option<Sight
         .flatten()
 }
 
-/// Take a sighting over into the link. Answers whether it is a step.
-pub fn follow(on: &mut Option<Sighting>, seen: Sighting) -> bool {
-    let Some(before) = on else {
-        *on = Some(seen);
-        return true;
-    };
-    if seen.last <= before.last {
-        return false;
+/// Whether a sighting is on another channel than the one before it.
+pub fn is_step(before: Option<&Sighting>, seen: &Sighting) -> bool {
+    before.is_none_or(|before| {
+        // A width that was not read this time is not a width that changed.
+        before.frequency_mhz != seen.frequency_mhz
+            || matches!((before.channel, seen.channel), (Some(was), Some(is)) if was != is)
+    })
+}
+
+/// The same channel, seen again.
+pub fn again(before: &Sighting, seen: Sighting) -> Sighting {
+    // The configuration is kept as it was at the beginning: one that has
+    // changed since and shows its effect only now is what moved it.
+    Sighting {
+        since: before.since,
+        channel: seen.channel.or(before.channel),
+        configured_frequency: before
+            .configured_frequency
+            .clone()
+            .or(seen.configured_frequency),
+        configured_width: before.configured_width.clone().or(seen.configured_width),
+        ..seen
     }
-    // A width that was not read this time is not a width that changed.
-    let elsewhere = before.frequency_mhz != seen.frequency_mhz
-        || matches!((before.channel, seen.channel), (Some(was), Some(is)) if was != is);
-    if elsewhere {
-        *on = Some(seen);
-    } else {
-        // The configuration is kept as it was at the beginning: one that has
-        // changed since and shows its effect only now is what moved it.
-        *before = Sighting {
-            since: before.since,
-            channel: seen.channel.or(before.channel),
-            configured_frequency: before
-                .configured_frequency
-                .take()
-                .or(seen.configured_frequency),
-            configured_width: before.configured_width.take().or(seen.configured_width),
-            ..seen
-        };
-    }
-    elsewhere
 }
 
 /// Whether the radio's configuration is another one than it was on the
@@ -174,15 +168,32 @@ impl Reason {
             note: Some(note.into()),
         }
     }
+
+    /// Of the first row, which is where the link was found and not a move.
+    pub fn first() -> Reason {
+        Reason::unknown("the first read that shows this link's channel")
+    }
+
+    /// Of a move until it is explained, and for good when Nocturne stops
+    /// before it is.
+    pub fn not_yet() -> Reason {
+        Reason::unknown("Nocturne stopped before it had worked out who moved it")
+    }
 }
 
 /// Who moved a link, from what was read before and after and from what
 /// Nocturne did to its master in between.
-pub async fn explain(app: &App, link: &LinkRecord, step: &Step) -> Reason {
-    let Some(from) = &step.from else {
-        return Reason::unknown("the first read that shows this link's channel");
-    };
-    let to = &step.to;
+///
+/// `silent` is why the change engine gave no answer to an earlier question
+/// of the same round. It is then not asked again: a hundred links that moved
+/// at once would otherwise wait for it a hundred times.
+pub async fn explain(
+    app: &App,
+    link: &LinkRecord,
+    from: &Sighting,
+    to: &Sighting,
+    silent: &mut Option<Gap>,
+) -> Reason {
     let master = &link.ends[MASTER];
     let (Some(device_id), Some(interface), true) = (
         &master.device_id,
@@ -199,7 +210,11 @@ pub async fn explain(app: &App, link: &LinkRecord, step: &Step) -> Reason {
             note: Some("the radio's configuration did not change".to_string()),
         };
     }
-    match own_changes(app, device_id, from.since).await {
+    let changes = match silent.clone() {
+        Some(gap) => Err(gap),
+        None => own_changes(app, device_id, from.since).await,
+    };
+    match changes {
         Ok(changes) => {
             if let Some(reason) = own_doing(&changes, device_id, interface, from, to) {
                 return reason;
@@ -209,10 +224,9 @@ pub async fn explain(app: &App, link: &LinkRecord, step: &Step) -> Reason {
         // have done it.
         Err(gap) if gap.is_absent() => {}
         Err(gap) => {
-            return Reason::unknown(format!(
-                "whether Nocturne did it is not known: {}",
-                gap.sentence()
-            ));
+            let why = gap.sentence();
+            *silent = Some(gap);
+            return Reason::unknown(format!("whether Nocturne did it is not known: {why}"));
         }
     }
     match reconfigured {
