@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type Theme } from './support/app';
-import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld, unprepared } from './support/radio';
+import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld, SEEN_WITH_MORE, unprepared } from './support/radio';
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -79,6 +79,10 @@ test('the other links', async ({ page }) => {
     refused: [{ link_id: 'rl-school', what: 'move MAST-2 back to 5570/40', why: '5570/40 is a radar channel, and Nocturne plans no return to one', what_to_do: 'Set the frequency of MAST-2 back to 5560 by hand' }],
     alerts: [{ link_id: 'rl-school', severity: 'high', text: 'The link moved by itself from 5570/40 to 5510/40', at: NOW - 3 * 3_600_000 }],
   };
+  // One reason a person can answer, beside one that only a change of the radio takes away.
+  const school = world.find('rl-school').detail.link;
+  school.held_by.push(SEEN_WITH_MORE);
+  school.pairing.seen_many_at = NOW - 26 * 3_600_000;
   const backend = await world.serve(page);
   for (const [id, name] of [
     ['rl-barn', 'master-only'],
