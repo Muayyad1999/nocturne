@@ -829,6 +829,41 @@ describe('what goes wrong around it', () => {
     expect(screen.calls).toHaveLength(3);
   });
 
+  it('a list that cannot be read for long is asked for less and less often, once a minute at last', async () => {
+    const screen = screenHarness({ desktop: true });
+    screen.setList(null);
+    await started(screen);
+    const asked: number[] = [];
+    for (let second = 1; second <= 300; second += 1) {
+      const before = screen.calls.length;
+      await pass(1_000);
+      if (screen.calls.length > before) asked.push(second);
+    }
+    expect(asked).toEqual([2, 6, 14, 30, 62, 122, 182, 242]);
+    // It answers, and the next time it does not it is asked again as soon as at first.
+    screen.setList([]);
+    await pass(MINUTE);
+    screen.setList(null);
+    screen.reconnect();
+    await pass(0);
+    const before = screen.calls.length;
+    await pass(RETRY_MIN_MS);
+    expect(screen.calls.length).toBe(before + 1);
+  });
+
+  it('of two answers on their way the one to the newer question counts, whichever comes first', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const [before, since] = [firing(), firing()];
+    screen.setList([before], 5_000);
+    screen.reconnect();
+    screen.setList([since]);
+    screen.reconnect();
+    await pass(0);
+    expect(screen.lines().map((line) => line.key)).toEqual([since.id]);
+    await pass(10_000);
+    expect(screen.lines().map((line) => line.key)).toEqual([since.id]);
+  });
+
   it('a list that could not be read, and has been read since, is not asked for again', async () => {
     const screen = screenHarness({ desktop: true });
     screen.setList(null);
@@ -1183,6 +1218,22 @@ describe('when it is closed', () => {
     await pass(SETTLE_MS);
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     waiting.runtime.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // The list was on its way: neither its answer nor its failure starts anything.
+    const asking = await started(screenHarness({ desktop: true }));
+    asking.setList([firing({ screens: ['night'] })], 1_000);
+    asking.reconnect();
+    const asked = asking.refreshes;
+    asking.runtime.dispose();
+    await pass(2_000);
+    expect(asking.refreshes).toBe(asked);
+    const failing = await started(screenHarness({ desktop: true }));
+    await pass(SETTLE_MS);
+    failing.setList(null);
+    failing.reconnect();
+    failing.runtime.dispose();
+    await pass(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 

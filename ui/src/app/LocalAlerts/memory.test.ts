@@ -67,13 +67,18 @@ describe('what a screen remembers', () => {
     expect(readHeard(memory)).toEqual({ a: { slot: 3, rang: 1, at: 1_000 }, b: { slot: 0, rang: 0, at: null } });
     recordHeard(memory, [{ id: 'c', slot: 0 }], true, 3_000, (id) => id === 'a');
     expect(Object.keys(readHeard(memory))).toEqual(['b', 'c']);
+    // Put right for one alert, which leaves the others as they were.
+    rewriteHeard(memory, { b: { slot: 1, rang: 0, at: null } });
+    expect(readHeard(memory)).toEqual({ b: { slot: 1, rang: 0, at: null }, c: { slot: 0, rang: 1, at: 3_000 } });
     pruneHeard(memory, new Set(['c']));
     expect(Object.keys(readHeard(memory))).toEqual(['c']);
 
     markSilenced(memory, 'a', 'silenced');
     markSilenced(memory, 'a', 'dismissed');
-    markSilenced(memory, 'b', 'silenced', (id) => id === 'a');
-    expect(readSilenced(memory)).toEqual({ b: 'silenced' });
+    markSilenced(memory, 'b', 'silenced');
+    expect(readSilenced(memory)).toEqual({ a: 'dismissed', b: 'silenced' });
+    markSilenced(memory, 'c', 'silenced', (id) => id === 'a');
+    expect(readSilenced(memory)).toEqual({ b: 'silenced', c: 'silenced' });
     pruneSilenced(memory, new Set());
     expect(readSilenced(memory)).toEqual({});
   });
