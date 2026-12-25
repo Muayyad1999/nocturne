@@ -894,7 +894,8 @@ describe('Settings → This screen', () => {
     await set(control<HTMLInputElement>('input', 'Volume'), '0');
     expect(select('Sample')?.value).toBe('double');
     await click(button('Play a sample here'));
-    expect(result('Volume')).toBe('The volume is 0, so there was nothing to hear.');
+    await set(control<HTMLInputElement>('input', 'Volume'), '25');
+    expect(result('Volume')).toBe('The volume was 0, so there was nothing to hear.');
 
     for (const [Context, inBrowser, inDesktop] of [
       [fakeAudio({ allowed: true }).Context, 'and that this tab is not muted.', 'Heard nothing? Check this computer’s own volume.'],
@@ -1187,7 +1188,12 @@ describe('Settings → This screen', () => {
     await click(toggle('Browser notifications'));
     expect(kept()?.browser_notifications).toBe(false);
     expect(button('Show one here')).toBeUndefined();
-    // Taken back in the browser's own settings: none is on its way any more.
+    // Switched off, or taken back in the browser's own settings: none is on its way any more.
+    expect(result('Browser notifications')).toBe('');
+    await click(toggle('Browser notifications'));
+    expect(result('Browser notifications')).toBe('');
+    await click(button('Show one here'));
+    expect(result('Browser notifications')).toBe('One is on its way.');
     notifies('denied');
     await act(async () => void window.dispatchEvent(new Event('focus')));
     expect(help('Browser notifications')).toContain('This browser was told to show none for this site.');
@@ -1330,18 +1336,25 @@ describe('Settings → This screen', () => {
   });
 
   it('says so where files are not kept, and where the one kept no longer plays', async () => {
-    keepsFiles();
-    await open({ prefs: { own_sound: { ...GONG, severities: ['critical'] } } });
-    // The browser has thrown its copy away; the page finds out when it is played.
-    await click(button('Play it here'));
-    await pass(50);
-    expect(result('Sound file')).toBe('It could not be played. Choose the file again.');
-    expect(help('Sound file')).toContain('This browser no longer has “gong.ogg”');
-    // The very same file, as asked: that the last one did not play is no news of it.
-    await choose(soundFile('gong.ogg', '2.4'.padEnd(GONG.bytes)));
-    expect(kept()?.own_sound).toMatchObject({ ...GONG, severities: ['critical'] });
-    expect(help('Sound file')).toContain('gong.ogg: 2.4s');
-    expect(result('Sound file')).toBe('');
+    for (const removedFirst of [false, true]) {
+      keepsFiles();
+      await open({ prefs: { own_sound: { ...GONG, severities: ['critical'] } } });
+      // The browser has thrown its copy away; the page finds out when it is played.
+      await click(button('Play it here'));
+      await pass(50);
+      expect(result('Sound file')).toBe('It could not be played. Choose the file again.');
+      expect(help('Sound file')).toContain('This browser no longer has “gong.ogg”');
+      if (removedFirst) {
+        await click(button('Remove…'));
+        await answer('Remove');
+        await pass(50);
+      }
+      // The very same file, as asked: that the last one did not play is no news of it.
+      await choose(soundFile('gong.ogg', '2.4'.padEnd(GONG.bytes)));
+      expect(kept()?.own_sound).toMatchObject({ ...GONG, severities: removedFirst ? ['critical', 'high'] : ['critical'] });
+      expect(help('Sound file')).toContain('gong.ogg: 2.4s');
+      expect(result('Sound file')).toBe('');
+    }
 
     vi.stubGlobal('indexedDB', undefined);
     for (const [desktop, keeper] of [

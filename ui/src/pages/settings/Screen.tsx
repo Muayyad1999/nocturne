@@ -724,12 +724,14 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
 }
 
 /**
- * What a press came to, for as long as it is about what is chosen now: that
- * one voice stayed silent, or one file was played, says nothing of the next.
+ * What a press came to, until what it was about has changed: that one voice
+ * stayed silent, or one file was played, says nothing of the next. Forgotten,
+ * not hidden: a file taken away and chosen again looks the same as before.
  */
 function useOutcome(about: string): [string | null, (words: string | null) => void] {
   const [outcome, setOutcome] = useState<{ about: string; words: string | null }>({ about, words: null });
-  return [outcome.about === about ? outcome.words : null, (words) => setOutcome({ about, words })];
+  if (outcome.about !== about) setOutcome({ about, words: null });
+  return [outcome.words, (words) => setOutcome({ about, words })];
 }
 
 /** Plays a sample on this screen, and what became of it, in words that say where to look next. */
@@ -758,7 +760,8 @@ function sampleWords(result: SampleResult, sound: ScreenSound | 'own', volume: n
 
 /** The page cannot know whether anybody heard it; it can say where else to look. */
 function heardAt(done: 'Played' | 'Said', volume: number, desktop: boolean): string {
-  if (volume === 0) return 'The volume is 0, so there was nothing to hear.';
+  // Still true once the volume has been raised beside it.
+  if (volume === 0) return 'The volume was 0, so there was nothing to hear.';
   return `${done} at ${formatPercent(volume)}. Heard nothing? Check this computer’s own volume${desktop ? '' : ', and that this tab is not muted'}.`;
 }
 
@@ -978,7 +981,7 @@ function BrowserNotifications({ prefs, change, saved, channel }: Omit<Part, 'des
   const access = useNotificationAccess();
   const [asking, setAsking] = useState(false);
   const [unanswered, setUnanswered] = useState(false);
-  const [shown, setShown] = useState<string | null>(null);
+  const [shown, setShown] = useOutcome(`${access} ${prefs.browser_notifications}`);
   const label = 'Browser notifications';
 
   const ask = async () => {
@@ -1021,7 +1024,7 @@ function BrowserNotifications({ prefs, change, saved, channel }: Omit<Part, 'des
         )}
       </Place>
       <Result>
-        {access === 'granted' && shown}
+        {shown}
         {access === 'default' && asking && 'Answer the browser’s question, beside the address.'}
         {access === 'default' && !asking && unanswered && 'The browser’s question was closed without an answer.'}
       </Result>
