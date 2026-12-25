@@ -63,6 +63,7 @@ import { Amount, Dated, Figures, Words } from './Figures';
 import { IssueDraftsDialog } from './IssueDraftsDialog';
 import { formatMoney, totalsLine } from './money';
 import { STATE_WORDS } from './records';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface RunDialogProps {
@@ -186,7 +187,7 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
       title="Bill a period"
       description="One invoice per customer, out of what their subscriptions say they agreed to — not out of today's tariffs. Whoever had a plan in the period is named, billed or not. It previews first, and nothing is written until you say so."
       footer={
-        <>
+        <div className={styles.dialogButtons}>
           <Button onClick={onClose}>Close</Button>
           {!written && (
             <Button
@@ -223,7 +224,7 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
               </Button>
             </>
           )}
-        </>
+        </div>
       }
     >
       <div className={styles.form}>
@@ -248,7 +249,7 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
           />
         </Field>
 
-        {error && <p className={styles.error}>{error.message}</p>}
+        <Refused error={error} />
 
         {result && outcome && (
           <div className={outcome.preview ? styles.preview : styles.written} role="status">
@@ -272,7 +273,7 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
             )}
             {outcome.warnings.map((warning) => (
               <p key={warning} className={styles.warning}>
-                {warning}
+                {sentence(warning)}
               </p>
             ))}
           </div>

@@ -37,6 +37,7 @@ import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
 import { invoiceName, invoicePeriod, lineSubtitle, stretchText } from './billing-rows';
 import { dayText } from './calendar';
+import { sentence } from './closing';
 import { useCurrencies, useCustomer, useDraftInvoice, useDraftPreview } from './data';
 import {
   CHARGE,
@@ -52,9 +53,10 @@ import {
   takesPlans,
   type DraftStart,
 } from './drafting';
-import { Amount, Words } from './Figures';
+import { Amount, Dated, Words } from './Figures';
 import { digitsOf, formatMoney, parseAmount } from './money';
 import { STATE_WORDS } from './records';
+import { Refused } from './Refused';
 import { useSettled } from './settled';
 import styles from './isp.module.css';
 
@@ -378,7 +380,9 @@ function Drafted({
       {earlier && (
         <div className={styles.warning}>
           <p className={styles.note}>
-            {stretchText(earlier)} is on no bill either, and this one would leave it behind.
+            <Dated>
+              {`${stretchText(earlier)} is on no bill either, and this one would leave it behind.`}
+            </Dated>
           </p>
           <Button
             size="sm"
@@ -396,7 +400,7 @@ function Drafted({
       <NotCharged skipped={skipped} onOwnPeriod={onOwnPeriod} onOpenInvoice={onOpenInvoice} />
       {warnings.map((warning) => (
         <p key={warning} className={styles.note}>
-          {warning}
+          <Dated>{sentence(warning)}</Dated>
         </p>
       ))}
     </>
@@ -431,7 +435,7 @@ function NotCharged({
   return skipped.map((row) => (
     <div key={row.subscription_id} className={styles.warning}>
       <p className={styles.note}>
-        <strong>{row.tariff_name}</strong> is not charged: {row.reason}
+        <strong>{row.tariff_name}</strong> is not charged: <Dated>{sentence(row.reason)}</Dated>
       </p>
       <WayOn skipped={row} onOwnPeriod={onOwnPeriod} onOpenInvoice={onOpenInvoice} />
     </div>
@@ -481,7 +485,7 @@ function Refusal({
   const inTheWay = details?.invoice_id;
   return (
     <>
-      <p className={styles.error}>{error.message}</p>
+      <Refused error={error} />
       <div className={styles.inlineGroup}>
         {inTheWay !== undefined && (
           <Button size="sm" onClick={() => onOpenInvoice(inTheWay)}>

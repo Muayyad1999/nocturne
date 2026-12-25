@@ -32,6 +32,7 @@ import { billedText, leftToSettle, sentence } from './closing';
 import { useCalendar, useCustomer, useSetCustomerState } from './data';
 import { PortNote } from './PortNote';
 import { STATE_WORDS } from './records';
+import { Refused } from './Refused';
 import { Settle } from './Settle';
 import styles from './isp.module.css';
 
@@ -164,7 +165,7 @@ function ChangeState({
       }
     >
       <div className={styles.form}>
-        {setState.error && <p className={styles.error}>{setState.error.message}</p>}
+        <Refused error={setState.error} />
 
         {customer.state === 'cancelled' && to === 'active' && (
           <p className={styles.note}>

@@ -43,7 +43,7 @@ import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
 import { dayBefore, dayStart, dayText, offsetName } from './calendar';
-import { sentence } from './closing';
+import { sentence, sentences } from './closing';
 import {
   useAmendSubscription,
   useCalendar,
@@ -61,6 +61,7 @@ import {
   UNIT_PRICE_WORDS,
   UNIT_WORDS,
 } from './records';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface SubscriptionDialogProps {
@@ -170,7 +171,7 @@ function Terms({
       // Kept until it is read: it is about money somebody would be charged
       // twice, or at the wrong price.
       toast.warning(title, {
-        description: saved.warnings.map(sentence).join(' '),
+        description: sentences(saved.warnings),
         duration: null,
       });
     } else {
@@ -231,10 +232,8 @@ function Terms({
       }
     >
       <div className={styles.form}>
-        {mutation.error && <p className={styles.error}>{mutation.error.message}</p>}
-        {tariffs.isError && (
-          <p className={styles.error}>The tariffs could not be read: {tariffs.error.message}</p>
-        )}
+        <Refused error={mutation.error} />
+        <Refused error={tariffs.error} what="The tariffs could not be read" />
 
         <Field label="Tariff" required={!amending} hint={tariffHint}>
           <Select

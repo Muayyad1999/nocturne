@@ -139,3 +139,8 @@ export function sentence(text: string): string {
   const whole = `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
   return /[.!?…:]$/.test(whole) ? whole : `${whole}.`;
 }
+
+/** Several of them, one after the other. */
+export function sentences(texts: readonly string[]): string {
+  return texts.map(sentence).join(' ');
+}

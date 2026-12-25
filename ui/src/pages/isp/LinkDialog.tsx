@@ -26,6 +26,7 @@ import { AmountField } from './AmountField';
 import { useCurrencies, useDeviceNames, useSaveLink } from './data';
 import { digitsOf, parseAmount } from './money';
 import { linkInput } from './records';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface LinkDialogProps {
@@ -113,7 +114,7 @@ export function LinkDialog({ open, link, onClose }: LinkDialogProps) {
       }
     >
       <div className={styles.form}>
-        {save.error && <p className={styles.error}>{save.error.message}</p>}
+        <Refused error={save.error} />
 
         <div className={styles.pair}>
           <Field label="Name" required>

@@ -75,6 +75,7 @@ import {
 import { Amount, Words } from './Figures';
 import { digitsOf, formatMoney, parseAmount, rateText } from './money';
 import { PaymentDialog } from './PaymentDialog';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface InvoiceDrawerProps {
@@ -531,7 +532,7 @@ function IssueDialog({
       }
     >
       <div className={styles.form}>
-        {issue.error && <p className={styles.error}>{issue.error.message}</p>}
+        <Refused error={issue.error} />
         <Field
           label="Due date"
           hint={`Leave it empty for your payment terms (ISP → Settings). It may be the day of issue and not a day before it, and the invoice is overdue only once that day is over. A day of the invoice’s calendar (${offsetName(
@@ -627,7 +628,7 @@ function VoidDialog({
       }
     >
       <div className={styles.form}>
-        {mutation.error && <p className={styles.error}>{mutation.error.message}</p>}
+        <Refused error={mutation.error} />
         <Field label="Reason" required hint="This is what the trail will say happened.">
           <Textarea
             autoFocus
@@ -707,7 +708,7 @@ function LineDialog({
       }
     >
       <div className={styles.form}>
-        {add.error && <p className={styles.error}>{add.error.message}</p>}
+        <Refused error={add.error} />
         <Field label="Description" required>
           <Input
             autoFocus

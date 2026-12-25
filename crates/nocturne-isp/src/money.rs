@@ -199,8 +199,10 @@ pub struct Money {
     pub currency: Currency,
 }
 
-/// A thin space, which is what the screens group digits with.
-const GROUP: char = '\u{2009}';
+/// What the digits of an amount are grouped with, here and on the screens: a
+/// narrow space that no line may break at. At a thin space one may, and a
+/// sentence that ends its line on `settled 11` before `667 IQD` says eleven.
+const GROUP: char = '\u{202f}';
 
 /// The most one entry may be, either side of zero, in minor units: a
 /// thousand million million — ten million million dollars, or a thousand
@@ -898,12 +900,12 @@ mod tests {
     #[test]
     fn a_sentence_never_names_an_amount_without_its_currency() {
         let said = |minor: i64, code: &str| Money::new(minor, Currency::of(code).unwrap()).said();
-        assert_eq!(said(35_000, "IQD"), "35\u{2009}000 IQD");
-        assert_eq!(said(1_250_000, "IQD"), "1\u{2009}250\u{2009}000 IQD");
+        assert_eq!(said(35_000, "IQD"), "35\u{202f}000 IQD");
+        assert_eq!(said(1_250_000, "IQD"), "1\u{202f}250\u{202f}000 IQD");
         // Four digits read as well without a space, and so does a price.
         assert_eq!(said(1_320, "IQD"), "1320 IQD");
         assert_eq!(said(4_645, "USD"), "46.45 USD");
-        assert_eq!(said(-12_345_678, "USD"), "-123\u{2009}456.78 USD");
+        assert_eq!(said(-12_345_678, "USD"), "-123\u{202f}456.78 USD");
         assert_eq!(said(0, "JOD"), "0.000 JOD");
     }
 

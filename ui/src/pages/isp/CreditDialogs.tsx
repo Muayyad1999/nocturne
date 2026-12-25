@@ -31,6 +31,7 @@ import { toast } from '@/design/Toast';
 import { formatCount } from '@/lib/format';
 import { AmountField } from './AmountField';
 import { dayStart, dayText, offsetName } from './calendar';
+import { sentences } from './closing';
 import {
   allocationChoices,
   CREDIT_NOTE_MEANING,
@@ -49,6 +50,7 @@ import {
 } from './data';
 import { digitsOf, formatMoney, parseAmount } from './money';
 import { useOnOpen } from './opening';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 /** How many customers the picker holds. Beyond this, use the customer's own page. */
@@ -168,7 +170,7 @@ export function CreditDialog({
           {
             description:
               issued.warnings.length > 0
-                ? issued.warnings.join(' ')
+                ? sentences(issued.warnings)
                 : issued.invoice
                   ? `${formatMoney(issued.invoice.outstanding)} is outstanding on that invoice now.`
                   : undefined,
@@ -199,7 +201,7 @@ export function CreditDialog({
       }
     >
       <div className={styles.form}>
-        {issue.error && <p className={styles.error}>{issue.error.message}</p>}
+        <Refused error={issue.error} />
 
         {customerId === undefined && (
           <Field
@@ -379,7 +381,7 @@ export function VoidCreditDialog({
       }
     >
       <div className={styles.form}>
-        {voidIt.error && <p className={styles.error}>{voidIt.error.message}</p>}
+        <Refused error={voidIt.error} />
         <Field
           label="Reason"
           required
@@ -451,7 +453,7 @@ export function AllocateCreditDialog({
                       {
                         description:
                           allocated.warnings.length > 0
-                            ? allocated.warnings.join(' ')
+                            ? sentences(allocated.warnings)
                             : allocated.invoice
                               ? `${formatMoney(allocated.invoice.outstanding)} is outstanding on it now.`
                               : undefined,
@@ -469,7 +471,7 @@ export function AllocateCreditDialog({
       }
     >
       <div className={styles.form}>
-        {allocate.error && <p className={styles.error}>{allocate.error.message}</p>}
+        <Refused error={allocate.error} />
         <Field
           label="Invoice"
           required

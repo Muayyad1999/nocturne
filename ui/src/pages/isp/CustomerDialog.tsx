@@ -29,8 +29,10 @@ import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
+import { sentences } from './closing';
 import { useCurrencies, useDeviceNames, useSaveCustomer } from './data';
 import { useOnOpen } from './opening';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface CustomerDialogProps {
@@ -121,7 +123,7 @@ export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerD
           saved.created
             ? `${saved.customer.name} is billed in ${saved.customer.currency}`
             : `${saved.customer.name} was updated`,
-          saved.warnings.length > 0 ? { description: saved.warnings.join(' ') } : undefined,
+          saved.warnings.length > 0 ? { description: sentences(saved.warnings) } : undefined,
         );
         if (saved.created) onCreated?.(saved.customer.id);
         onClose();
@@ -155,7 +157,7 @@ export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerD
       }
     >
       <div className={styles.form}>
-        {save.error && <p className={styles.error}>{save.error.message}</p>}
+        <Refused error={save.error} />
 
         <div className={styles.pair}>
           <Field label="Name" required>

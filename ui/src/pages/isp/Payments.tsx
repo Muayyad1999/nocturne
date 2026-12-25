@@ -49,6 +49,7 @@ import { Amount, Words } from './Figures';
 import { moneySortKey, rateText } from './money';
 import { cursorAfter, cursorParam, usePages } from './paging';
 import { PaymentDialog } from './PaymentDialog';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 const PAGE = 50;
@@ -300,7 +301,7 @@ export function VoidPaymentDialog({
       }
     >
       <div className={styles.form}>
-        {voidIt.error && <p className={styles.error}>{voidIt.error.message}</p>}
+        <Refused error={voidIt.error} />
         <Field label="Reason" required hint="This is what the trail will say happened.">
           <Textarea
             autoFocus

@@ -452,6 +452,15 @@
   gap: var(--sp-6);
 }
 
+/* More buttons under a dialog than a phone is wide: they go to a second row,
+   and none of them out of the window. */
+.dialogButtons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-8);
+}
+
 /* What is chosen on the left, what comes of it on the right. */
 .split {
   display: grid;

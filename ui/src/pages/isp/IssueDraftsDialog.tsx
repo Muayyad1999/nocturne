@@ -37,6 +37,7 @@ import { sentence } from './closing';
 import { useCalendar, useIssueInvoices, useIssuePreview } from './data';
 import { Amount, Dated, Figures } from './Figures';
 import { totalsLine } from './money';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface IssueDraftsDialogProps {
@@ -216,8 +217,8 @@ function IssueDrafts({
       }
     >
       <div className={styles.form}>
-        {issue.error && <p className={styles.error}>{issue.error.message}</p>}
-        {chosen.isError && <p className={styles.error}>{chosen.error.message}</p>}
+        <Refused error={issue.error} />
+        <Refused error={chosen.error} />
 
         <Field
           label="Due date"

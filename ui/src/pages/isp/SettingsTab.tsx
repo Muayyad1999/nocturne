@@ -58,6 +58,7 @@ import {
   useSummary,
 } from './data';
 import { minorText, parseBands, parseWholeNumber, roundingChoices } from './records';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 /** Saves a part of the settings, and says that it did. */
@@ -197,7 +198,7 @@ function CalendarPanel({ stored }: { stored: number }) {
               : 'Use this computer’s offset'}
           </Button>
         </div>
-        {error && <p className={styles.error}>{error.message}</p>}
+        <Refused error={error} />
 
         <p className={styles.quiet}>
           Changing it moves no date on an invoice that already exists: each invoice remembers the
@@ -213,7 +214,7 @@ function TermsPanel({ settings }: { settings: IspSettings }) {
   return (
     <Panel title="Invoices and arrears" padding="none">
       <div className={styles.panelBody}>
-        {error && <p className={styles.error}>{error.message}</p>}
+        <Refused error={error} />
         <div className={styles.pair}>
           <TextSetting
             label="Payment terms, in days"
@@ -338,12 +339,8 @@ function RoundingPanel({ stored }: { stored: Record<string, number> }) {
           What is paid in cash is paid in notes. A bill can be rounded to the nearest amount there
           is a note or a coin for, one currency at a time. It is off until you switch it on here.
         </p>
-        {error && <p className={styles.error}>{error.message}</p>}
-        {currencies.isError && (
-          <p className={styles.error}>
-            The currencies could not be read: {currencies.error.message}
-          </p>
-        )}
+        <Refused error={error} />
+        <Refused error={currencies.error} what="The currencies could not be read" />
         {currencies.isPending ? (
           <Skeleton shape="block" height={64} />
         ) : (
