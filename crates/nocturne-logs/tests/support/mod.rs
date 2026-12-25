@@ -134,12 +134,20 @@ pub struct Held {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
-/// The rules' memory: the syslog and trap writers stop after storing a
-/// batch, where they show it to the rules. (`logs.status` asks the rules
-/// too: read a receiver's numbers from its state meanwhile.)
+/// The compiled rules: the syslog and trap writers stop after storing a
+/// batch, where they fetch the rules to show it to.
+///
+/// Nothing but a writer reads these, which is why they are what is held.
+/// What the rules remember is taken as well by a receiver starting or
+/// stopping, by the sweeper and by `logs.status`, and a task that stops on
+/// a lock keeps the task it last spawned or woke from running: tokio runs
+/// that one next on the same thread and lets no other thread take it. Held
+/// there, a receiver's start caught at its very end, just after
+/// `start_receiver` saw it listening, kept the writer it had just spawned
+/// from ever running.
 pub fn hold_the_rules(app: &App) -> Held {
     hold(app, |state, held| {
-        let _rules = state.memory.lock();
+        let _rules = state.rules.write();
         held();
     })
 }
@@ -178,6 +186,13 @@ fn hold(
 impl Held {
     pub fn release(mut self) {
         self.let_go();
+    }
+
+    /// Still held: not released, and not given up after its thirty seconds.
+    pub fn is_holding(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
     }
 
     fn let_go(&mut self) {
