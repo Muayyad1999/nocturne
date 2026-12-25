@@ -678,6 +678,7 @@ export interface HandoverEvent extends Known {
   ongoing?: boolean;
   /** How often, when the same devices went down again and again. */
   times: number;
+  /** How long something of it was down; of several times, the longest. */
   longest_ms: number;
   devices: (DeviceRef & { at: number; to?: number; down_ms: number; ongoing?: boolean })[];
   /** The one of them that the others are plugged into. */

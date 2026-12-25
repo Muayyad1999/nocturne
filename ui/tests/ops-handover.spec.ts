@@ -23,6 +23,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type {
   Handover,
   HandoverListResult,
+  LogLine,
   LogListResult,
   Rendered,
   SavedHandover,
@@ -597,31 +598,42 @@ test('a link from the audit trail opens its note, its handover and its report', 
   expect(console.messages.filter((message) => !message.includes('404'))).toEqual([]);
 });
 
-test('on a phone the handover is one column that never moves sideways', async ({ page }) => {
+test('on a phone the handover is one column that never moves sideways', async ({ page, request }) => {
   const console = watchConsole(page);
+  const rpc = rpcFor(request, backend);
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, link(written.hasan), { backend });
   await expect(page.getByTestId('handover-line').first()).toBeVisible({ timeout: 30_000 });
+  // What is in the page; the bar above it is the shell's.
   const sideways = () =>
-    page.evaluate(() => {
-      const main = document.querySelector('main');
-      const wide = [document.documentElement, ...(main ? [main, ...main.querySelectorAll('*')] : [])];
-      return wide
+    page.getByRole('main').evaluate((main) =>
+      [main, ...main.querySelectorAll('*')]
         .filter((element) => {
-          const style = getComputedStyle(element);
+          const { overflowX } = getComputedStyle(element);
           return (
-            element.scrollWidth > element.clientWidth + 1 &&
-            (style.overflowX === 'auto' || style.overflowX === 'scroll' || element.tagName === 'HTML')
+            (overflowX === 'auto' || overflowX === 'scroll') &&
+            element.scrollWidth > element.clientWidth + 1
           );
         })
-        .map((element) => `${element.tagName}.${element.className}: ${element.scrollWidth} in ${element.clientWidth}`)
+        .map(
+          (element) =>
+            `${element.tagName}.${element.className}: ${element.scrollWidth} in ${element.clientWidth}`,
+        )
         // The tabs are a strip that is meant to move.
-        .filter((name) => !/tab/i.test(name));
-    });
+        .filter((name) => !/tab/i.test(name)),
+    );
   expect(await sideways()).toEqual([]);
+
+  // Neither a name without a space in it nor a long address makes it wider.
+  const line = await rpc<LogLine>('ops.log.add', {
+    text: `Sent the picture to https://${'pictures-of-the-old-library.'.repeat(8)}example.net/`,
+    author: 'Abdulrahman'.repeat(16),
+  });
   await goTo(page, '/ops/handover');
   await expect(page.getByTestId('handover-sheet')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('log-line').filter({ hasText: 'pictures-of-the' })).toBeVisible();
   expect(await sideways()).toEqual([]);
+  await rpc('ops.log.delete', { id: line.id });
 
   expect(console.messages).toEqual([]);
 });

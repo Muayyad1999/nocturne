@@ -588,28 +588,30 @@ impl Composer {
         let was = if many { "were" } else { "was" };
         let mut say = self.who(Say::default(), event);
         let down: Vec<&happened::Part> = event.devices.iter().filter(|part| part.ongoing).collect();
+        let all_down = event.ongoing && down.len() == event.devices.len();
+        let still = || {
+            let names: Vec<&str> = down.iter().map(|part| part.device.name.as_str()).collect();
+            let are = if down.len() == 1 { "is" } else { "are" };
+            format!(", and {} still {are}", text::names(&names, NAMES))
+        };
         if event.times > 1 {
             say = say.words(format!(
                 " {was} down {} times, {} at the longest{}",
                 event.times,
                 duration(event.longest_ms),
-                if event.ongoing {
-                    ", and is down now"
-                } else {
-                    ""
+                match (event.ongoing, all_down) {
+                    (false, _) => String::new(),
+                    (true, true) if many => ", and are down now".to_string(),
+                    (true, true) => ", and is down now".to_string(),
+                    (true, false) => still(),
                 }
             ));
-        } else if event.ongoing && down.len() == event.devices.len() {
+        } else if all_down {
             say = say.words(if many { " are down" } else { " is down" });
         } else if event.ongoing {
-            let names: Vec<&str> = down.iter().map(|part| part.device.name.as_str()).collect();
-            say = say.words(format!(
-                " were down, and {} still {}",
-                text::names(&names, NAMES),
-                if down.len() == 1 { "is" } else { "are" }
-            ));
+            say = say.words(format!(" were down{}", still()));
         } else {
-            say = say.words(format!(" {was} down for {}", duration(event.down_ms())));
+            say = say.words(format!(" {was} down for {}", duration(event.longest_ms)));
             say = self.last_back(say, event);
         }
         if let Some(planned) = &event.partly_planned {
@@ -2089,6 +2091,34 @@ mod tests {
         assert_eq!(
             told(&event(from + 5 * MINUTE), night(), true)[1],
             "23:00–23:05: 3 devices (SW1, SW2 and SW9) at Building B were down for 5 min"
+        );
+    }
+
+    #[test]
+    fn what_went_down_again_and_again_says_how_often_and_what_is_down_now() {
+        let from = SINCE + HOUR;
+        let over = Some(from + HOUR);
+        let said = |ends: [Option<i64>; 2]| {
+            let ongoing = ends.contains(&None);
+            let event = json!({
+                "devices": quiet_devices(),
+                "happened": [{"from": from, "to": (!ongoing).then_some(from + HOUR),
+                    "ongoing": ongoing, "times": 4, "longest_ms": 3 * MINUTE,
+                    "devices": [part("SW1", from, ends[0]), part("SW2", from, ends[1])]}],
+            });
+            told(&event, night(), true)[1].clone()
+        };
+        assert_eq!(
+            said([over, over]),
+            "23:00–00:00: SW1 and SW2 were down 4 times, 3 min at the longest"
+        );
+        assert_eq!(
+            said([None, None]),
+            "since 23:00: SW1 and SW2 were down 4 times, 3 min at the longest, and are down now"
+        );
+        assert_eq!(
+            said([over, None]),
+            "since 23:00: SW1 and SW2 were down 4 times, 3 min at the longest, and SW2 still is"
         );
     }
 

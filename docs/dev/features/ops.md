@@ -146,6 +146,7 @@ struct HandoverHead  { id, period, author, waiting, taken_over?, changed_by?, ha
 struct Event { from, to?, ongoing?, times, longest_ms, devices: [DeviceRef + {at, to?, down_ms, ongoing?}],
                head?: DeviceRef, behind?: DeviceRef, site?, lab, incident?: {id, name},
                planned?: {id, name, from}, partly_planned?, notes: [{at, text, alert_id}], known? }
+               // longest_ms: how long something of it was down, without the minutes in between; of several times, the longest
 struct PlannedWork { id, name, note, agreed_from, agreed_until, until, extended_at?, deleted_at?,
                      devices, unwatched?, not_measured?, down?: {from, to?}, known? }   // the two are devices of which nobody knows
 
@@ -178,8 +179,10 @@ machine or a dispute.
   many, the device the others hang behind, who is still down, its incident
   and what was written when its alerts were taken. That they went down
   together is counted, not called one cause. The same devices going down
-  three times or more are one line with a count. (Causes from the monitor
-  will replace this rule when it has them.)
+  three times or more are one line with a count. An outage is as long as the
+  time between the observations says, however often somebody pressed *Poll
+  now* in it. (Causes from the monitor will replace this rule when it has
+  them.)
 * **Planned work** has its agreed end and its real end. The agreed end is the
   one that was in force when the work began, from the trail of
   `maintenance.save` (the first save of a window is only what was agreed when
@@ -237,7 +240,9 @@ one. Reading one changes nothing in it.
 
 **Taking over** is a field of its own, written once, and no edit: `seen_at`
 stays good over it. `waiting` is true until somebody has. A handover saved by
-an earlier version never waits: nobody could have said so then.
+an earlier version never waits: nobody could have said so then. Only the
+newest one calls for somebody, on the Overview, on its own page and in the
+list; of an older one it is said quietly that nobody said so.
 
 The data sections are generated here and never taken from the caller: a
 client or a model asked to polish the prose writes `notes` and nothing else.

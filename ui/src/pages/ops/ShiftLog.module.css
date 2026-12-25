@@ -171,9 +171,14 @@
   font-size: var(--fs-11);
 }
 
+/* A name somebody typed may be long and have no space in it. */
+.facts > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .facts a {
   color: var(--text-2);
-  overflow-wrap: anywhere;
 }
 
 /* It is there for a mistake, not an invitation; the keyboard finds it too. */

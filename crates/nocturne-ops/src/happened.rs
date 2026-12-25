@@ -97,7 +97,7 @@ pub struct Event {
     pub ongoing: bool,
     /// How often, when the same devices went down again and again.
     pub times: usize,
-    /// The longest of those.
+    /// How long something of it was down; of several times, the longest.
     pub longest_ms: i64,
     pub devices: Vec<Part>,
     /// The one of them that the others are plugged into.
@@ -136,13 +136,6 @@ pub struct PlannedRef {
 }
 
 impl Event {
-    pub fn down_ms(&self) -> i64 {
-        match (self.times, self.to) {
-            (0 | 1, Some(to)) => to - self.from,
-            _ => self.longest_ms,
-        }
-    }
-
     fn has(&self, device_id: &str) -> bool {
         self.devices.iter().any(|part| part.device.id == device_id)
     }
@@ -313,6 +306,19 @@ pub fn events(downs: &[WentDown], map: &Map, within_ms: i64) -> Vec<Event> {
     events
 }
 
+/// How long at least one of them was down. In the same minutes a device can
+/// answer again and go down again, and the minute in between was no outage.
+fn down_for(downs: &[WentDown]) -> i64 {
+    let mut spans: Vec<(i64, i64)> = downs.iter().map(|down| (down.at, down.until())).collect();
+    spans.sort_unstable();
+    let (mut total, mut reached) = (0, i64::MIN);
+    for (from, until) in spans {
+        total += (until - from.max(reached)).max(0);
+        reached = reached.max(until);
+    }
+    total
+}
+
 fn close(open: Open, map: &Map) -> Event {
     let mut parts: BTreeMap<String, Part> = BTreeMap::new();
     for down in &open.downs {
@@ -397,7 +403,7 @@ fn close(open: Open, map: &Map) -> Event {
         to: (!ongoing).then_some(last),
         ongoing,
         times: 1,
-        longest_ms: last - from,
+        longest_ms: down_for(&open.downs),
         lab: devices.iter().all(|part| part.device.lab),
         devices,
         head,
@@ -689,6 +695,21 @@ mod tests {
             events.iter().map(names).collect::<Vec<_>>(),
             [vec!["SW0", "SW1"], vec!["SW2", "SW3"]]
         );
+    }
+
+    #[test]
+    fn a_minute_in_which_it_answered_is_not_counted_as_down() {
+        // Down, back for a minute and down again, inside the same minutes.
+        let flapping = [down("SW4", "B", 0, 1), down("SW4", "B", 2 * MINUTE, 1)];
+        let found = events(&flapping, &Map::default(), SAME_MINUTES_MS);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].from, found[0].to), (0, Some(3 * MINUTE)));
+        assert_eq!(found[0].longest_ms, 2 * MINUTE);
+
+        // Two that are down by turns leave no minute in which nothing was.
+        let by_turns = [down("SW4", "B", 0, 2), down("SW5", "B", MINUTE, 3)];
+        let found = events(&by_turns, &Map::default(), SAME_MINUTES_MS);
+        assert_eq!(found[0].longest_ms, 4 * MINUTE);
     }
 
     #[test]

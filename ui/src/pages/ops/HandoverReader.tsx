@@ -203,7 +203,7 @@ function Read({
         (isNewest ? (
           <TakeOver saved={saved} />
         ) : (
-          <p className={styles.quiet}>Nobody said that they took this one over.</p>
+          <p className={styles.quiet}>Nobody said they took it over.</p>
         ))}
 
       <div className={styles.desk} data-reading>

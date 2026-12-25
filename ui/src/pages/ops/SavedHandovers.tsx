@@ -18,7 +18,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { StatusPill } from '@/design/StatusPill';
 import { plural } from '@/lib/format';
 import { formatTimestamp } from '@/lib/time';
-import { SAVED_PAGE, useSavedHandovers } from './data';
+import { SAVED_PAGE, useLastHandover, useSavedHandovers } from './data';
 import styles from './Handover.module.css';
 import { dayAndClock, span } from './moments';
 import { refLink } from './ops';
@@ -34,6 +34,7 @@ export function SavedHandovers({ current }: { current?: string }) {
   const [limit, setLimit] = useState(SAVED_PAGE);
   const words = query.trim();
   const saved = useSavedHandovers(words === '' ? { limit } : { query: words, limit });
+  const newest = useLastHandover().data?.handovers[0]?.id;
   const heads = saved.data?.handovers ?? [];
   const searching = words !== '' || heads.length >= WORTH_SEARCHING;
 
@@ -84,7 +85,12 @@ export function SavedHandovers({ current }: { current?: string }) {
       {heads.length > 0 && (
         <ul className={styles.saved}>
           {heads.map((head) => (
-            <Row key={head.id} head={head} current={head.id === current} />
+            <Row
+              key={head.id}
+              head={head}
+              current={head.id === current}
+              isNewest={newest === undefined ? undefined : head.id === newest}
+            />
           ))}
         </ul>
       )}
@@ -109,7 +115,16 @@ export function SavedHandovers({ current }: { current?: string }) {
   );
 }
 
-function Row({ head, current }: { head: HandoverHead; current: boolean }) {
+function Row({
+  head,
+  current,
+  isNewest,
+}: {
+  head: HandoverHead;
+  current: boolean;
+  /** `undefined` while that is not known. */
+  isNewest: boolean | undefined;
+}) {
   const now = Date.now();
   return (
     <li className={styles.savedRow} data-current={current || undefined}>
@@ -121,7 +136,11 @@ function Row({ head, current }: { head: HandoverHead; current: boolean }) {
       >
         <span className={styles.savedWho}>
           {head.author === '' ? <i className={styles.unknown}>No name</i> : head.author}
-          {head.waiting && <StatusPill tone="warn">Nobody has taken over yet</StatusPill>}
+          {/* Only the newest still waits for somebody. An older one that nobody
+              signed for is history, and a list full of warnings hides the one. */}
+          {head.waiting && isNewest && (
+            <StatusPill tone="warn">Nobody has taken over yet</StatusPill>
+          )}
         </span>
         <span className={styles.savedWhen}>{span(head.period.since, head.period.until, now)}</span>
         <span className={styles.savedFacts}>
@@ -130,6 +149,7 @@ function Row({ head, current }: { head: HandoverHead; current: boolean }) {
               taken over by {head.taken_over.by}, {dayAndClock(head.taken_over.at, now)}
             </span>
           )}
+          {head.waiting && isNewest === false && <span>nobody said they took it over</span>}
           <Figure value={head.incidents_opened} word="incident" />
           <Figure value={head.alerts_fired} word="alert" />
           <Figure value={head.changes_applied} word="change" />
