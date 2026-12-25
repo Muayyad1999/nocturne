@@ -63,6 +63,11 @@ pub async fn run_and_record(app: &App, check: &ServiceCheck) -> AppResult<Record
     let state = app.state::<MonitorState>();
     let started_at = state.now();
     let found = run::run_once(app, check).await;
+    // Before the result is recorded, because that can fail: the next run is
+    // due once the vault is open, whatever becomes of this one.
+    state.check(&check.id, |runtime| {
+        runtime.locked_out = found.code == run::VAULT_LOCKED;
+    });
     let at = state.now();
     let Some(recorded) = store::record(app, check, &device, &found, started_at, at)? else {
         return Err(AppError::conflict(format!(

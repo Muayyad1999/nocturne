@@ -42,6 +42,7 @@ pub mod clock;
 pub mod compare;
 pub mod cron;
 pub mod db;
+mod locked;
 pub mod model;
 pub mod playbooks;
 pub mod render;

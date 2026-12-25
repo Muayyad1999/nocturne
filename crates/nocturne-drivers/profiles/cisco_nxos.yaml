@@ -65,6 +65,14 @@ cli:
     - '^[^%]{0,48}%[A-Z][A-Z0-9_]*-[0-7]-[A-Z0-9_]+: '
     - '^.{0,64}%\$ VDC-\d+ %\$ %[A-Z][A-Z0-9_]*-[0-7]-[A-Z0-9_]+: '
 
+operations:
+  # Every host key the switch has, each with its bit count and its
+  # fingerprint: SHA256 since 9.2(1), MD5 before. Cisco Nexus 9000 Series NX-API
+  # CLI Reference, `show ssh key`
+  # (https://developer.cisco.com/docs/cisco-nexus-9000-series-nx-api-cli-reference/latest/ssh-commands,
+  # read 2026-12-25).
+  host_key: show ssh key
+
 config:
   # `write memory` is not an NX-OS command.
   save: [copy running-config startup-config]

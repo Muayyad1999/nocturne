@@ -957,6 +957,11 @@ pub fn register(router: &mut Router) {
             let forwarder: Forwarder =
                 app.store()
                     .require(COLLECTION, &params.id, "log forwarder")?;
+            // Said as what it is, not as a collector that does not answer;
+            // and nothing was sent, so there is nothing to record.
+            if deliver::needs_the_vault(&forwarder) && app.vault().is_locked() {
+                return Err(AppError::vault_locked());
+            }
             let outcome = deliver::test(&app, &forwarder).await;
             app.audit(
                 "logs.forward.test",

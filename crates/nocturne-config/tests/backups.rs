@@ -4,6 +4,7 @@
 mod support;
 
 use nocturne_app::jobs::{self, JobState};
+use nocturne_app::testing::Lab;
 use serde_json::json;
 use support::{Events, audits, backup, backup_device, lab, load};
 
@@ -582,6 +583,40 @@ async fn deleting_a_device_s_versions_removes_them_all() {
     assert_eq!(err.code, "invalid");
 }
 
+/// The backup jobs the application started by itself, as they are now.
+fn system_backups(lab: &Lab) -> Vec<jobs::Job> {
+    jobs::list(&lab.app, &jobs::JobFilter::default())
+        .expect("jobs")
+        .into_iter()
+        .filter(|job| job.kind == "config.backup" && job.origin == "system")
+        .collect()
+}
+
+/// The backup a reported change starts, when it has ended.
+///
+/// Bounded, because a loop with no deadline does not fail when the backup
+/// never starts — it hangs, and a hung job in CI says far less than a
+/// failure naming what never happened.
+async fn the_system_backup(lab: &Lab) -> jobs::Job {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if let Some(job) = system_backups(lab).first() {
+            return jobs::wait(&lab.app, &job.id).await.expect("the job ends");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a configuration change never started a system backup; the jobs \
+             that did start were {:?}",
+            jobs::list(&lab.app, &jobs::JobFilter::default())
+                .expect("jobs")
+                .iter()
+                .map(|job| (job.kind.clone(), job.origin.clone()))
+                .collect::<Vec<_>>()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_configuration_change_reported_by_the_log_feature_queues_a_backup() {
     let lab = lab(&["SW1"]).await;
@@ -595,32 +630,7 @@ async fn a_configuration_change_reported_by_the_log_feature_queues_a_backup() {
     );
 
     // The backup is debounced by a minute (the clock is paused, so no test waits for it).
-    //
-    // Bounded, because a loop with no deadline does not fail when the backup
-    // never starts — it hangs, and a hung job in CI says far less than a
-    // failure naming what never happened.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let job = loop {
-        let started = jobs::list(&lab.app, &jobs::JobFilter::default()).expect("jobs");
-        let system = started
-            .iter()
-            .find(|job| job.kind == "config.backup" && job.origin == "system");
-        match system {
-            Some(job) => break jobs::wait(&lab.app, &job.id).await.expect("the job ends"),
-            None => {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "a configuration change never started a system backup; the jobs \
-                     that did start were {:?}",
-                    started
-                        .iter()
-                        .map(|job| (job.kind.as_str(), job.origin.as_str()))
-                        .collect::<Vec<_>>()
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-        }
-    };
+    let job = the_system_backup(&lab).await;
     assert!(
         job.title.contains("after a configuration change"),
         "{job:?}"
@@ -632,6 +642,82 @@ async fn a_configuration_change_reported_by_the_log_feature_queues_a_backup() {
         .await
         .expect("versions");
     assert_eq!(versions[0]["origin"], "event");
+}
+
+/// The application was started again in the night and nobody has typed the
+/// master password yet, when somebody changes a switch from its console.
+#[tokio::test(start_paused = true)]
+async fn a_change_reported_behind_a_locked_vault_is_backed_up_once_it_is_opened() {
+    let lab = lab(&["SW1"]).await;
+    backup_device(&lab, "SW1").await;
+    support::configure(&lab, "SW1", &["ntp server 192.0.2.4"], false).await;
+    lab.app
+        .rpc(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await
+        .expect("a master password");
+    lab.app
+        .rpc("vault.lock", json!({}))
+        .await
+        .expect("the vault is locked");
+
+    lab.app.publish(
+        "logs.config_changed",
+        &json!({"device_id": lab.id("SW1"), "by": "console"}),
+    );
+    // Hours past the minute it waits for quiet.
+    tokio::time::sleep(std::time::Duration::from_secs(4 * 3600)).await;
+    assert!(
+        system_backups(&lab).is_empty(),
+        "a backup now could only fail, and the change would be forgotten"
+    );
+
+    lab.app
+        .rpc("vault.unlock", json!({"password": "correct horse battery"}))
+        .await
+        .expect("the vault is opened");
+    let job = the_system_backup(&lab).await;
+    assert_eq!(job.result.expect("a result")["changed"], 1);
+    tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+    assert_eq!(system_backups(&lab).len(), 1, "once");
+}
+
+/// Switched off while it waited: what somebody no longer wants is not done
+/// because the vault was opened.
+#[tokio::test(start_paused = true)]
+async fn a_backup_that_waited_for_the_vault_is_dropped_when_it_is_no_longer_wanted() {
+    let lab = lab(&["SW1"]).await;
+    lab.app
+        .rpc(
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        )
+        .await
+        .expect("a master password");
+    lab.app
+        .rpc("vault.lock", json!({}))
+        .await
+        .expect("the vault is locked");
+    lab.app.publish(
+        "logs.config_changed",
+        &json!({"device_id": lab.id("SW1"), "by": "console"}),
+    );
+    tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "config", "value": {"backup_on_change_event": false}}),
+        )
+        .await
+        .expect("the setting is saved");
+    lab.app
+        .rpc("vault.unlock", json!({"password": "correct horse battery"}))
+        .await
+        .expect("the vault is opened");
+    tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+    assert!(system_backups(&lab).is_empty());
 }
 
 #[tokio::test]

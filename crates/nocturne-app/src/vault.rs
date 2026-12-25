@@ -16,6 +16,13 @@
 //!   master password (Argon2id). The vault starts **locked** and nothing that
 //!   needs a credential works until the password is entered.
 //!
+//! Work that runs by itself and finds the vault locked has not failed: nothing
+//! was tried. It waits ([`Vault::opened`], or a look at [`Vault::is_locked`]
+//! each time round) and goes on when somebody has unlocked the vault, without
+//! a restart. The event `vault.changed` says the same to an interface, but a
+//! reader of events that has fallen behind misses some, so nothing in the
+//! engine may depend on that event alone.
+//!
 //! Secrets never leave this module except through [`Vault::get`], and callers
 //! are expected to hand them straight to a transport, never to the UI, a log
 //! or a model.
@@ -29,18 +36,27 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 use crate::error::{AppError, AppResult};
 use crate::store::Store;
-use crate::util::random_bytes;
+use crate::util::{now_ms, random_bytes};
+
+mod attempts;
+pub(crate) mod rpc;
+
+use attempts::Attempts;
 
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
+/// The shortest master password that can be set.
+pub(crate) const MIN_PASSWORD: usize = 8;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct KeyFile {
     version: u32,
     /// `plain` or `password`.
@@ -67,87 +83,163 @@ pub enum VaultState {
     Locked,
 }
 
+/// What the vault is, and since when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultStatus {
+    pub state: VaultState,
+    /// When it became so, in milliseconds since the epoch: the start of the
+    /// application, until something changes it. Tells one locking from the
+    /// next, for an interface that was asked not to mention this one again.
+    pub since: i64,
+}
+
+/// Where the data key is kept between two starts.
+enum KeyPlace {
+    /// `vault.key`.
+    File(PathBuf),
+    /// Nowhere: an in-memory application ends with its process. It holds what
+    /// the file would, so that such a vault can be locked and unlocked too.
+    Memory(Mutex<Option<KeyFile>>),
+}
+
 pub struct Vault {
     store: Arc<Store>,
-    /// `None` keeps the key in memory only (tests, in-memory databases).
-    key_path: Option<PathBuf>,
+    place: KeyPlace,
+    /// `None` while locked.
     key: RwLock<Option<Zeroizing<[u8; KEY_LEN]>>>,
-    protected: RwLock<bool>,
+    /// The state, for those who ask and those who wait for it to change.
+    /// Changed only while `key` is held for writing, so the two agree.
+    status: watch::Sender<VaultStatus>,
+    attempts: Attempts,
 }
 
 impl Vault {
     /// Open the vault whose key file is `key_path`, creating a key on first run.
     pub fn open(store: Arc<Store>, key_path: Option<&Path>) -> AppResult<Vault> {
+        let status = |state| VaultStatus {
+            state,
+            since: now_ms(),
+        };
         let vault = Vault {
             store,
-            key_path: key_path.map(Path::to_path_buf),
+            place: match key_path {
+                Some(path) => KeyPlace::File(path.to_path_buf()),
+                None => KeyPlace::Memory(Mutex::new(None)),
+            },
             key: RwLock::new(None),
-            protected: RwLock::new(false),
+            status: watch::Sender::new(status(VaultState::Locked)),
+            attempts: Attempts::default(),
         };
-        match vault.read_key_file()? {
+        let key = match vault.read_key_file()? {
             None => {
                 let mut key = Zeroizing::new([0u8; KEY_LEN]);
                 random_bytes(key.as_mut());
                 vault.write_plain(&key)?;
-                *vault.key.write() = Some(key);
+                Some(key)
             }
             Some(file) if file.mode == "plain" => {
                 let encoded = file.key.ok_or_else(|| corrupt("the key is missing"))?;
-                *vault.key.write() = Some(decode_key(&encoded)?);
+                Some(decode_key(&encoded)?)
             }
-            Some(file) if file.mode == "password" => *vault.protected.write() = true,
+            Some(file) if file.mode == "password" => None,
             Some(file) => return Err(corrupt(&format!("unknown mode `{}`", file.mode))),
+        };
+        if key.is_some() {
+            *vault.key.write() = key;
+            vault.status.send_replace(status(VaultState::Open));
         }
         Ok(vault)
     }
 
     pub fn state(&self) -> VaultState {
-        match (self.key.read().is_some(), *self.protected.read()) {
-            (false, _) => VaultState::Locked,
-            (true, true) => VaultState::Unlocked,
-            (true, false) => VaultState::Open,
-        }
+        self.status().state
+    }
+
+    pub fn status(&self) -> VaultStatus {
+        *self.status.borrow()
+    }
+
+    /// Whether no secret can be read or written until somebody has entered
+    /// the master password.
+    pub fn is_locked(&self) -> bool {
+        self.state() == VaultState::Locked
+    }
+
+    /// Returns once the vault can be used: at once when it can be now. What
+    /// a task that needs a secret awaits, instead of failing or giving up.
+    pub async fn opened(&self) {
+        let mut status = self.status.subscribe();
+        // The other end is `self`, so it cannot be gone while this waits.
+        let _ = status
+            .wait_for(|status| status.state != VaultState::Locked)
+            .await;
+    }
+
+    /// The gate every password passes that somebody tries on this vault.
+    pub(crate) fn attempts(&self) -> &Attempts {
+        &self.attempts
+    }
+
+    /// Put `key` in its place and say what the vault is now.
+    fn enter(&self, key: Option<Zeroizing<[u8; KEY_LEN]>>, state: VaultState) {
+        let mut held = self.key.write();
+        *held = key;
+        self.status.send_if_modified(|status| {
+            // A changed password leaves it as unlocked as it was.
+            let changed = status.state != state;
+            if changed {
+                *status = VaultStatus {
+                    state,
+                    since: now_ms(),
+                };
+            }
+            changed
+        });
     }
 
     /// Unlock a password-protected vault.
-    pub fn unlock(&self, password: &str) -> AppResult<()> {
-        let file = self
-            .read_key_file()?
-            .ok_or_else(|| corrupt("the key file has disappeared"))?;
+    ///
+    /// Costs a key derivation, which is meant to be slow, and does not
+    /// count or record anything: `vault.unlock` does, and is the way in.
+    pub(crate) fn unlock(&self, password: &str) -> AppResult<()> {
+        let file = self.require_key_file()?;
         if file.mode != "password" {
             return Ok(());
         }
         let key = unwrap_key(&file, password)?;
-        *self.key.write() = Some(key);
+        self.enter(Some(key), VaultState::Unlocked);
         Ok(())
     }
 
     /// Forget the key until [`unlock`](Self::unlock) is called again. No-op
     /// for a vault without a master password (it could not be reopened).
     pub fn lock(&self) {
-        if *self.protected.read() {
-            *self.key.write() = None;
+        if self.state() != VaultState::Open {
+            self.enter(None, VaultState::Locked);
         }
     }
 
     /// Set, change or (with `new: None`) remove the master password.
-    /// The vault must be usable, and `current` must match when one is set.
-    pub fn set_password(&self, current: Option<&str>, new: Option<&str>) -> AppResult<()> {
-        if *self.protected.read() {
-            let file = self
-                .read_key_file()?
-                .ok_or_else(|| corrupt("the key file has disappeared"))?;
-            let current = current
-                .ok_or_else(|| AppError::unauthorized("the current master password is required"))?;
-            unwrap_key(&file, current)?;
-        }
-        let key = self.key.read().clone().ok_or_else(locked)?;
+    ///
+    /// Where there is one, `current` has to be it. Whoever knows it may do
+    /// this on a locked vault as well — unlocking first would ask for the
+    /// same password twice — and finds the vault usable afterwards.
+    ///
+    /// Like [`unlock`](Self::unlock), this counts and records nothing.
+    pub(crate) fn set_password(&self, current: Option<&str>, new: Option<&str>) -> AppResult<()> {
+        let key = if self.state() == VaultState::Open {
+            self.key.read().clone().ok_or_else(AppError::vault_locked)?
+        } else {
+            let current = current.ok_or_else(|| {
+                AppError::invalid("the current master password is required")
+                    .with_details(json!({"field": "current"}))
+            })?;
+            unwrap_key(&self.require_key_file()?, current)?
+        };
         match new {
             Some(password) => {
-                if password.chars().count() < 8 {
-                    return Err(AppError::invalid(
-                        "the master password must be at least 8 characters long",
-                    ));
+                if password.chars().count() < MIN_PASSWORD {
+                    return Err(too_short());
                 }
                 let mut salt = [0u8; 16];
                 random_bytes(&mut salt);
@@ -174,11 +266,11 @@ impl Vault {
                     salt: Some(BASE64.encode(salt)),
                     wrapped: Some(BASE64.encode(wrapped)),
                 })?;
-                *self.protected.write() = true;
+                self.enter(Some(key), VaultState::Unlocked);
             }
             None => {
                 self.write_plain(&key)?;
-                *self.protected.write() = false;
+                self.enter(Some(key), VaultState::Open);
             }
         }
         Ok(())
@@ -239,14 +331,15 @@ impl Vault {
 
     fn cipher(&self) -> AppResult<XChaCha20Poly1305> {
         let guard = self.key.read();
-        let key = guard.as_ref().ok_or_else(locked)?;
+        let key = guard.as_ref().ok_or_else(AppError::vault_locked)?;
         XChaCha20Poly1305::new_from_slice(key.as_ref())
             .map_err(|_| AppError::internal("bad key length"))
     }
 
     fn read_key_file(&self) -> AppResult<Option<KeyFile>> {
-        let Some(path) = &self.key_path else {
-            return Ok(None);
+        let path = match &self.place {
+            KeyPlace::File(path) => path,
+            KeyPlace::Memory(file) => return Ok(file.lock().clone()),
         };
         match std::fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text)
@@ -255,6 +348,12 @@ impl Vault {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err.into()),
         }
+    }
+
+    /// The key file, which was there when the vault was opened.
+    fn require_key_file(&self) -> AppResult<KeyFile> {
+        self.read_key_file()?
+            .ok_or_else(|| corrupt("the key file has disappeared"))
     }
 
     fn write_plain(&self, key: &[u8; KEY_LEN]) -> AppResult<()> {
@@ -268,8 +367,12 @@ impl Vault {
     }
 
     fn write_key_file(&self, file: &KeyFile) -> AppResult<()> {
-        let Some(path) = &self.key_path else {
-            return Ok(());
+        let path = match &self.place {
+            KeyPlace::File(path) => path,
+            KeyPlace::Memory(held) => {
+                *held.lock() = Some(file.clone());
+                return Ok(());
+            }
         };
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -372,7 +475,7 @@ fn unwrap_key(file: &KeyFile, password: &str) -> AppResult<Zeroizing<[u8; KEY_LE
                 aad: b"nocturne-vault-key",
             },
         )
-        .map_err(|_| AppError::unauthorized("that is not the master password"))?;
+        .map_err(|_| wrong_password())?;
     let key: [u8; KEY_LEN] = key
         .try_into()
         .map_err(|_| corrupt("the vault key has the wrong length"))?;
@@ -389,8 +492,27 @@ fn decode_key(encoded: &str) -> AppResult<Zeroizing<[u8; KEY_LEN]>> {
     Ok(Zeroizing::new(key))
 }
 
-fn locked() -> AppError {
-    AppError::unauthorized("the credential vault is locked; enter the master password to continue")
+/// `details.reason` of a master password that is not it.
+const WRONG_PASSWORD: &str = "wrong_password";
+
+fn wrong_password() -> AppError {
+    AppError::unauthorized("that is not the master password")
+        .with_details(json!({ "reason": WRONG_PASSWORD }))
+}
+
+/// Whether a password was tried and was wrong: the one refusal that is a
+/// guess, and is counted, slowed down and recorded.
+pub(crate) fn is_wrong_password(err: &AppError) -> bool {
+    err.details
+        .as_ref()
+        .is_some_and(|details| details["reason"] == WRONG_PASSWORD)
+}
+
+pub(crate) fn too_short() -> AppError {
+    AppError::invalid(format!(
+        "the master password needs at least {MIN_PASSWORD} characters"
+    ))
+    .with_details(json!({"field": "new"}))
 }
 
 fn corrupt(detail: &str) -> AppError {

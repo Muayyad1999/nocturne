@@ -124,6 +124,11 @@ cli:
     - '^[IWE]\s+\d{2}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+\S+:'
   timeout_s: 30
 
+operations:
+  # The fingerprint in hexadecimal, which is MD5. From HP's access security
+  # guide ("Displaying the Public Key"), not from a switch.
+  host_key: show crypto host-public-key fingerprint
+
 config:
   # Indented blocks left with `exit`, negated with `no`: the IOS grammar.
   syntax: ios

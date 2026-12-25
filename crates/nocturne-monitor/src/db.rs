@@ -208,6 +208,9 @@ pub mod collections {
     pub const RULES: &str = "monitor_rules";
     pub const MAINTENANCE: &str = "monitor_maintenance";
     pub const CHANNELS: &str = "monitor_channels";
+    /// Notices that wait for the vault to be opened, one for each alert and
+    /// channel.
+    pub const HELD: &str = "monitor_held";
     /// One per device: last poll, health and per-source status.
     pub const DEVICES: &str = "monitor_devices";
     /// One per device that has answered SNMP: which ifIndex is which

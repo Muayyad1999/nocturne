@@ -26,6 +26,9 @@ use super::outcome::{Outcome, from_probe_error};
 use crate::settings::MonitorSettings;
 use crate::state::MonitorState;
 
+/// The code of a check that could not run because what it asks with is in a
+/// locked vault.
+pub const VAULT_LOCKED: &str = "vault_locked";
 /// Echoes an ICMP check sends when it does not say.
 const DEFAULT_ECHOES: u32 = 3;
 /// Redirects an HTTP check follows when it does not say.
@@ -516,9 +519,14 @@ async fn snmp(app: &App, device: &Device, oid: Option<&str>, timeout: Duration) 
         None => oids::SYS_UP_TIME.parse().expect("a well-formed OID"),
     };
     // A missing or unusable credential is the textbook check that cannot
-    // run: no request is made, so the agent is not implicated.
+    // run: no request is made, so the agent is not implicated. One behind a
+    // locked vault is neither missing nor unusable, and is tried again the
+    // moment the vault is open.
     let target = match crate::snmp::target(app, device) {
         Ok(target) => target,
+        Err(error) if error.is_vault_locked() => {
+            return Outcome::cannot_run(VAULT_LOCKED, error.message);
+        }
         Err(error) => return Outcome::cannot_run("no_credential", error.message),
     };
     let started = Instant::now();

@@ -1718,6 +1718,84 @@ async fn a_collector_that_is_down_is_tried_again_and_what_cannot_be_sent_is_coun
     assert_eq!(messages(app, json!({"stream": "syslog"})).await.len(), 2);
 }
 
+/// The URL of an HTTPS forwarder is a secret. After a start with a master
+/// password nothing can be sent until somebody has typed it, and the lines
+/// of the hours before that are what the collector is there for.
+#[tokio::test]
+async fn a_forwarder_whose_url_is_behind_the_lock_holds_its_lines_until_the_vault_is_opened() {
+    const MASTER: &str = "correct horse battery";
+    let (lab, _core, port) = campus().await;
+    let app = &lab.app;
+    let (collector, mut posted) = http_collector(accepted()).await;
+    let forwarder = save(
+        app,
+        json!({
+            "name": "Events",
+            "kind": "https_json",
+            "url": format!("http://127.0.0.1:{}/services/collector", collector.port),
+            "streams": ["syslog"],
+        }),
+    )
+    .await;
+    let id = id_of(&forwarder);
+    app.rpc("vault.set_password", json!({"new": MASTER}))
+        .await
+        .expect("a master password");
+    app.rpc("vault.lock", Value::Null).await.expect("locked");
+
+    send_udp("127.0.0.1", port, &[LINK_DOWN]).await;
+    let row = until(
+        app,
+        &id,
+        5,
+        "the forwarder to say what it waits for",
+        |row| row["state"] == json!("failing"),
+    )
+    .await;
+    assert!(
+        row["last_error"]
+            .as_str()
+            .is_some_and(|error| error.contains("the vault is locked")),
+        "{row}"
+    );
+    send_udp("127.0.0.1", port, &[CONFIGURED]).await;
+
+    // Longer than the three attempts a batch is given at a collector that is
+    // down (at once, after 1 s and after 2 s more).
+    let sent = within(&mut posted, Duration::from_millis(3_500)).await;
+    assert!(sent.is_empty(), "nobody has opened the vault: {sent:?}");
+    let row = status_of(app, &id).await;
+    assert_eq!(row["dropped"], json!(0), "{row}");
+
+    // A test of it is not a collector that does not answer.
+    let refused = app
+        .rpc("logs.forward.test", json!({"id": id}))
+        .await
+        .expect_err("the vault is locked");
+    assert!(refused.is_vault_locked(), "{refused:?}");
+
+    app.rpc("vault.unlock", json!({"password": MASTER}))
+        .await
+        .expect("unlocked");
+    // Both, in the order they came, and nobody restarted anything.
+    let mut bodies = String::new();
+    while !bodies.contains("SYS-5-CONFIG_I") {
+        bodies.push_str(&next(&mut posted, "the lines that waited").await.body);
+    }
+    assert!(
+        bodies.find("LINK-3-UPDOWN") < bodies.find("SYS-5-CONFIG_I")
+            && bodies.contains("LINK-3-UPDOWN"),
+        "{bodies}"
+    );
+    let row = until(app, &id, 5, "both to be counted", |row| {
+        row["sent"] == json!(2)
+    })
+    .await;
+    assert_eq!(row["state"], json!("ok"));
+    assert_eq!(row["dropped"], json!(0));
+    assert_eq!(row["last_error"], Value::Null);
+}
+
 // ---------------------------------------------------------------- the test
 
 #[tokio::test]

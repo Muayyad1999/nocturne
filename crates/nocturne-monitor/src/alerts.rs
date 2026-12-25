@@ -677,6 +677,48 @@ fn awaits_its_first_poll(
         && !state.device(&device.id, |runtime| runtime.evaluated)
 }
 
+/// What is to become of a firing notice that was decided on but could not be
+/// sent there and then (`held`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Late {
+    /// It is still true and nothing keeps it back.
+    Send,
+    /// A window or a snooze has come along since, or what the alert says is
+    /// from before the application started: ask again later.
+    Wait,
+    /// Somebody has taken it on, or it is over.
+    Drop,
+}
+
+/// Look again at a firing notice that has waited: the questions
+/// [`announce_if_due`] asked when it was decided, except whether anybody has
+/// been told, which is what this notice is about.
+pub(crate) fn late_notice(app: &App, alert: &Alert, now: i64) -> AppResult<Late> {
+    if alert.state != AlertState::Firing {
+        return Ok(Late::Drop);
+    }
+    let device = alert
+        .device_id
+        .as_deref()
+        .and_then(|id| inventory::get(app, id).ok());
+    let look = Look::at(app, device.as_ref(), now)?;
+    let wait = alert.snoozed_until.is_some_and(|until| until > now)
+        || look.in_maintenance
+        || look.quiet_lab
+        || awaits_its_first_poll(
+            &app.state::<MonitorState>(),
+            &MonitorSettings::load(app),
+            alert,
+            device.as_ref(),
+        );
+    Ok(if wait { Late::Wait } else { Late::Send })
+}
+
+/// The alert with this id, or `None` once it is gone.
+pub(crate) fn find(app: &App, id: &str) -> AppResult<Option<Alert>> {
+    app.store().with(|conn| by_id(conn, id))
+}
+
 /// Which alert a resolve is aimed at.
 #[derive(Clone, Copy)]
 enum Target<'a> {

@@ -7,7 +7,7 @@
 //! command) is reported as skipped with the reason; one that could not be
 //! read this time is reported as failed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use nocturne_app::connect::{self, Cli, CliOptions};
@@ -520,30 +520,37 @@ fn on_event(app: &App, waiting: &mut HashMap<String, Waiting>, event: &Event) {
     }
 }
 
-/// Back up the devices whose change notifications have gone quiet.
-fn back_up_due(app: &App, device_ids: Vec<String>) {
-    let targets: Vec<Target> = device_ids
+/// Back up the devices whose change notifications have gone quiet. Those
+/// that cannot be logged in to before the vault is open are handed back:
+/// tried now, each would be a failure and its change forgotten.
+fn back_up_due(app: &App, device_ids: Vec<String>) -> BTreeSet<String> {
+    let (behind_the_lock, targets): (Vec<Target>, Vec<Target>) = device_ids
         .iter()
         // A device deleted in the meantime has nothing to back up.
         .filter_map(|id| scope::target(app, id).ok())
-        .collect();
-    if targets.is_empty() {
-        return;
+        .partition(|target| connect::waits_for_the_vault(app, &target.device));
+    if !targets.is_empty() {
+        start(
+            app,
+            Request {
+                targets,
+                kinds: default_kinds(app),
+                origin: Origin::System,
+            },
+        );
     }
-    start(
-        app,
-        Request {
-            targets,
-            kinds: default_kinds(app),
-            origin: Origin::System,
-        },
-    );
+    behind_the_lock
+        .into_iter()
+        .map(|target| target.device.id)
+        .collect()
 }
 
 /// Follow the event stream: back devices up after they report a
 /// configuration change, forget deleted devices, apply a lowered retention.
 async fn watch(app: App, mut events: broadcast::Receiver<Event>) {
     let mut waiting: HashMap<String, Waiting> = HashMap::new();
+    // Gone quiet, and waiting for somebody to enter the master password.
+    let mut behind_the_lock: BTreeSet<String> = BTreeSet::new();
     loop {
         let next_due = waiting.values().map(|entry| entry.due).min();
         let quiet = async {
@@ -552,6 +559,7 @@ async fn watch(app: App, mut events: broadcast::Receiver<Event>) {
                 None => std::future::pending().await,
             }
         };
+        let held = !behind_the_lock.is_empty();
         tokio::select! {
             event = events.recv() => match event {
                 Ok(event) => on_event(&app, &mut waiting, &event),
@@ -570,7 +578,14 @@ async fn watch(app: App, mut events: broadcast::Receiver<Event>) {
                 for device_id in &due {
                     waiting.remove(device_id);
                 }
-                back_up_due(&app, due);
+                behind_the_lock.extend(back_up_due(&app, due));
+            }
+            _ = app.vault().opened(), if held => {
+                let due = std::mem::take(&mut behind_the_lock);
+                // It can have been hours, and a switch turned off in them counts.
+                if ConfigSettings::load(&app).backup_on_change_event {
+                    behind_the_lock = back_up_due(&app, due.into_iter().collect());
+                }
             }
         }
     }

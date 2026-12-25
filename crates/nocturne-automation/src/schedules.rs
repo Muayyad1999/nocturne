@@ -5,6 +5,7 @@
 //! `changes.apply`, not now and not later. A schedule can produce a change
 //! (through a playbook or a template); a human still approves it.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use nocturne_app::error::{AppError, AppResult};
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 use crate::model::{ActionCall, Schedule, When};
 use crate::settings::Settings;
 use crate::state::AutomationState;
-use crate::{cron, db};
+use crate::{cron, db, locked};
 
 /// Methods a schedule or a trigger may call.
 ///
@@ -180,6 +181,9 @@ async fn fire(app: App, id: String, origin: &'static str, by_hand: bool) -> AppR
 /// The background task.
 async fn scheduler(app: App) {
     let state = app.state::<AutomationState>();
+    // Due, and held back by a locked vault: the slot each one is due for, so
+    // that it is worked out and said once and not at every tick of a night.
+    let mut held: HashMap<String, i64> = HashMap::new();
     loop {
         tokio::time::sleep(TICK).await;
         let settings = Settings::load(&app);
@@ -187,6 +191,10 @@ async fn scheduler(app: App) {
             continue;
         }
         let now = state.now_ms();
+        let locked = app.vault().is_locked();
+        if !locked {
+            held.clear();
+        }
         let Ok(schedules) = db::schedules(&app) else {
             continue;
         };
@@ -227,6 +235,20 @@ async fn scheduler(app: App) {
                 }
                 continue;
             }
+            // It stays due, so it starts with the first tick after the vault
+            // was opened. Checked after the window above: one that waited
+            // longer than a schedule is caught up on moves on like any other.
+            if locked {
+                if held.get(&schedule.id) == Some(&due) {
+                    continue;
+                }
+                if locked::holds_back(&app, &schedule.action, &[]) {
+                    tracing::info!(schedule = %schedule.name, "a schedule is due and waits for the vault to be unlocked");
+                    held.insert(schedule.id.clone(), due);
+                    app.publish("schedules.changed", &Listed::now(&app, schedule));
+                    continue;
+                }
+            }
             // The previous run has not finished: this tick does nothing, and
             // the schedule stays due, so it starts as soon as that one ends.
             let Some(guard) = state.start_firing(&schedule.id) else {
@@ -245,6 +267,29 @@ async fn scheduler(app: App) {
 }
 
 // --------------------------------------------------------------------- rpc
+
+/// A schedule with what only the moment can say of it.
+#[derive(Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    schedule: Schedule,
+    /// It is due, and runs by itself once the vault is unlocked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    waits_for_vault: bool,
+}
+
+impl Listed {
+    fn now(app: &App, schedule: Schedule) -> Listed {
+        let now = app.state::<AutomationState>().now_ms();
+        Listed {
+            waits_for_vault: schedule.enabled
+                && schedule.next_run_at.is_some_and(|due| due <= now)
+                && Settings::load(app).schedules_enabled
+                && locked::holds_back(app, &schedule.action, &[]),
+            schedule,
+        }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct SaveParams {
@@ -282,7 +327,10 @@ pub fn register(builder: &mut AppBuilder) {
     let router = &mut builder.router;
 
     router.add("schedules.list", |app: App, _: NoParams| async move {
-        db::schedules(&app)
+        Ok(db::schedules(&app)?
+            .into_iter()
+            .map(|schedule| Listed::now(&app, schedule))
+            .collect::<Vec<_>>())
     });
 
     router.add(

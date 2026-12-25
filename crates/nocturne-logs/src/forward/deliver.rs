@@ -42,6 +42,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// before the forwarder says so; long enough for a busy indexer to breathe.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+/// What a forwarder says while the vault that holds its URL is locked.
+const BEHIND_THE_LOCK: &str = "the vault is locked, so this forwarder waits; it goes on by itself once somebody has entered the master password";
 /// How much of a refusal's body is read, to find the collector's own error
 /// number in it. Nothing else of it is ever used.
 const ANSWER_LIMIT: usize = 4 * 1024;
@@ -381,6 +383,12 @@ fn tls_failure(error: &rustls::Error) -> String {
     format!("the TLS handshake with the collector failed: {why}")
 }
 
+/// Is this forwarder's destination a secret? Then it cannot be sent to
+/// before the vault is open.
+pub(crate) fn needs_the_vault(forwarder: &Forwarder) -> bool {
+    !forwarder.kind.is_syslog()
+}
+
 /// `logs.forward.test`: one event that says it is a test, sent now, on a
 /// connection of its own.
 pub(crate) async fn test(app: &App, forwarder: &Forwarder) -> Result<(), String> {
@@ -456,6 +464,21 @@ pub(crate) async fn run(
 
         let mut attempt = 0;
         loop {
+            // The destination of an HTTPS forwarder is in the vault. While
+            // that is locked no attempt can succeed, and three of them would
+            // throw the batch away. It is held instead, with what queues up
+            // behind it, for as long as it takes: after a start that may be
+            // until somebody comes to work.
+            if outlet.is_none() && needs_the_vault(forwarder) && app.vault().is_locked() {
+                mark(&app, &counters, Err(BEHIND_THE_LOCK.to_string()));
+                tokio::select! {
+                    _ = running.stop.cancelled() => {
+                        counters.dropped.fetch_add(batch.len() as u64, Ordering::Relaxed);
+                        break 'batches;
+                    }
+                    _ = app.vault().opened() => {}
+                }
+            }
             attempt += 1;
             let sending = async {
                 match &mut outlet {

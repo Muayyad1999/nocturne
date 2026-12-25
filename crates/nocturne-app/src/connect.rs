@@ -24,24 +24,27 @@ use nocturne_drivers::session::{
     Channel, CliSession, CommandOutput, Credentials, DriverError, SessionOptions, Transcript,
 };
 use nocturne_transport::{
-    Connection, ConnectionInfo, HostKeyVerifier, LegacyCrypto, Output, PresentedKey, SerialParams,
-    SshAuth, SshHop, SshParams, SshSession, TelnetParams, TransportError, connect_serial,
-    connect_ssh, connect_telnet,
+    Connection, ConnectionInfo, HostKeyVerifier, LegacyCrypto, Output, SerialParams, SshAuth,
+    SshHop, SshParams, SshSession, TelnetParams, TransportError, connect_serial, connect_ssh,
+    connect_telnet,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::app::{App, AppBuilder, NoParams};
+use crate::app::{App, AppBuilder};
 use crate::credentials::{self, Resolved};
 use crate::error::{AppError, AppResult};
 use crate::model::{Device, LabRef, Transport};
-use crate::util::now_ms;
 use crate::{inventory, profiles, settings};
 
-const KNOWN_HOSTS: &str = "known_hosts";
+mod hostkeys;
+
+pub use hostkeys::KnownHost;
+use hostkeys::{Refusals, StoreVerifier};
+
 /// Profile used when nothing identifies the device.
 pub const GENERIC_PROFILE: &str = "generic";
 /// How far a jump-host chain may go before it is certainly a mistake.
@@ -98,10 +101,8 @@ pub trait SimConnector: Send + Sync {
 pub struct ConnectState {
     sim: RwLock<Option<Arc<dyn SimConnector>>>,
     gates: Mutex<HashMap<String, Arc<Semaphore>>>,
-    /// What the verifier refused most recently, by `host:port`. The transport
-    /// can only hand a rejection back as a sentence, so the fingerprints are
-    /// kept here and attached to the error the caller sees.
-    refusals: Mutex<HashMap<String, Value>>,
+    /// The host keys that were refused and are still to be judged.
+    refusals: Refusals,
 }
 
 impl ConnectState {
@@ -118,150 +119,9 @@ impl From<TransportError> for AppError {
     }
 }
 
-// ----------------------------------------------------------------- host keys
-
-/// A host key Nocturne has accepted.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct KnownHost {
-    pub host: String,
-    pub port: u16,
-    pub algorithm: String,
-    /// `SHA256:…`
-    pub fingerprint: String,
-    /// The public key in OpenSSH format.
-    pub openssh: String,
-    pub first_seen: i64,
-    pub last_seen: i64,
-}
-
-fn known_host_id(host: &str, port: u16) -> String {
-    format!("{}:{port}", host.trim().to_ascii_lowercase())
-}
-
-struct StoreVerifier {
-    app: App,
-}
-
-#[async_trait]
-impl HostKeyVerifier for StoreVerifier {
-    async fn verify(&self, host: &str, port: u16, key: &PresentedKey) -> Result<(), String> {
-        let app = &self.app;
-        let policy = connection_settings(app).host_key_policy;
-        let id = known_host_id(host, port);
-        let known: Option<KnownHost> = app
-            .store()
-            .get(KNOWN_HOSTS, &id)
-            .map_err(|err| err.message)?;
-        let now = now_ms();
-        let remember = |first_seen: i64| {
-            let record = KnownHost {
-                host: host.trim().to_ascii_lowercase(),
-                port,
-                algorithm: key.algorithm.clone(),
-                fingerprint: key.fingerprint.clone(),
-                openssh: key.openssh.clone(),
-                first_seen,
-                last_seen: now,
-            };
-            app.store()
-                .put(KNOWN_HOSTS, &id, &record)
-                .map_err(|err| err.message)
-        };
-        match known {
-            Some(known) if known.fingerprint == key.fingerprint => {
-                // Refresh "last seen" at most once an hour: this runs on every connection.
-                if now - known.last_seen > 3_600_000 {
-                    remember(known.first_seen)?;
-                }
-                forget_refusal(app, &id);
-                Ok(())
-            }
-            Some(known) => {
-                let details = json!({
-                    "host": host, "port": port,
-                    "known": {"algorithm": known.algorithm, "fingerprint": known.fingerprint, "first_seen": known.first_seen},
-                    "presented": {"algorithm": key.algorithm, "fingerprint": key.fingerprint, "openssh": key.openssh},
-                });
-                app.publish("connect.host_key_changed", &details);
-                remember_refusal(app, &id, &details);
-                if policy == "accept" {
-                    tracing::warn!(
-                        host,
-                        port,
-                        "host key changed; accepted because host key checking is off"
-                    );
-                    remember(now)?;
-                    return Ok(());
-                }
-                app.audit(
-                    "connect.host_key_changed",
-                    None,
-                    format!("Refused to connect to {host}:{port}: its SSH host key changed"),
-                    details,
-                );
-                Err(format!(
-                    "the SSH host key of {host}:{port} has changed (was {} {}, now {} {}). \
-                     If the device was replaced or re-keyed, trust the new key under Settings → Security → Known hosts and connect again; \
-                     if not, someone may be intercepting the connection.",
-                    known.algorithm, known.fingerprint, key.algorithm, key.fingerprint
-                ))
-            }
-            None if policy == "strict" => {
-                let details = json!({
-                    "host": host, "port": port,
-                    "presented": {"algorithm": key.algorithm, "fingerprint": key.fingerprint, "openssh": key.openssh},
-                });
-                app.publish("connect.host_key_unknown", &details);
-                remember_refusal(app, &id, &details);
-                Err(format!(
-                    "{host}:{port} presented an SSH host key Nocturne has not seen ({} {}), and the host key policy is strict. \
-                     Verify the fingerprint and trust it under Settings → Security → Known hosts.",
-                    key.algorithm, key.fingerprint
-                ))
-            }
-            None => {
-                if policy != "accept" {
-                    remember(now)?;
-                }
-                forget_refusal(app, &id);
-                Ok(())
-            }
-        }
-    }
-}
-
-fn remember_refusal(app: &App, id: &str, details: &Value) {
-    app.state::<ConnectState>()
-        .refusals
-        .lock()
-        .insert(id.to_string(), details.clone());
-}
-
-fn forget_refusal(app: &App, id: &str) {
-    app.state::<ConnectState>().refusals.lock().remove(id);
-}
-
-/// Attach the fingerprints to a rejected-host-key error, so the interface can
-/// show both keys and offer to trust the new one without listening for events.
-fn with_host_key_details(app: &App, device: &Device, err: AppError) -> AppError {
-    if err.code != "host_key" {
-        return err;
-    }
-    let port = device
-        .port
-        .and_then(|port| u16::try_from(port).ok())
-        .unwrap_or(22);
-    let id = known_host_id(&device.address, port);
-    match app.state::<ConnectState>().refusals.lock().get(&id) {
-        Some(details) => err.with_details(details.clone()),
-        None => err,
-    }
-}
-
 /// The host-key verifier every SSH connection made by Nocturne must use.
 pub fn verifier(app: &App) -> Arc<dyn HostKeyVerifier> {
-    Arc::new(StoreVerifier { app: app.clone() })
+    StoreVerifier::new(app)
 }
 
 // ------------------------------------------------------------ raw connection
@@ -467,6 +327,18 @@ pub fn jump_chain(app: &App, first: Option<&str>, target: &str) -> AppResult<Vec
     Ok(hops)
 }
 
+/// Has logging in to this device to wait for the master password? Its own
+/// credential, or that of a jump host in front of it, is behind the lock.
+pub fn waits_for_the_vault(app: &App, device: &Device) -> bool {
+    app.vault().is_locked()
+        && (device
+            .credential_id
+            .as_deref()
+            .is_some_and(|id| credentials::behind_the_lock(app, id))
+            || jump_chain(app, device.jump_device_id.as_deref(), &device.name)
+                .is_err_and(|err| err.is_vault_locked()))
+}
+
 /// Open the transport to a device. No login automation beyond what the
 /// transport itself does (SSH authentication).
 pub async fn open(app: &App, device: &Device, options: &OpenOptions) -> AppResult<Connection> {
@@ -480,9 +352,10 @@ pub async fn open(app: &App, device: &Device, options: &OpenOptions) -> AppResul
                 (options.cols, options.rows),
                 true,
             )?;
-            connect_ssh(&params, verifier(app))
+            let verifier = StoreVerifier::new(app);
+            connect_ssh(&params, verifier.clone())
                 .await
-                .map_err(|err| with_host_key_details(app, device, err.into()))
+                .map_err(|err| verifier.explain(err.into()))
         }
         Transport::Telnet => {
             if device.jump_device_id.is_some() {
@@ -940,28 +813,6 @@ struct ExecParams {
     command: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct HostParams {
-    host: String,
-    #[serde(default = "default_ssh_port")]
-    port: u16,
-}
-
-fn default_ssh_port() -> u16 {
-    22
-}
-
-#[derive(Deserialize)]
-struct TrustParams {
-    host: String,
-    #[serde(default = "default_ssh_port")]
-    port: u16,
-    algorithm: String,
-    fingerprint: String,
-    #[serde(default)]
-    openssh: String,
-}
-
 pub fn init(builder: &mut AppBuilder) {
     builder.state(ConnectState::default());
     settings::declare(builder, "connections", &ConnectionSettings::default());
@@ -977,60 +828,7 @@ pub fn init(builder: &mut AppBuilder) {
         Ok(json!({"outputs": outputs}))
     });
 
-    router.add("hostkeys.list", |app: App, _: NoParams| async move {
-        let mut hosts: Vec<KnownHost> = app.store().list(KNOWN_HOSTS)?;
-        hosts.sort_by(|a, b| (&a.host, a.port).cmp(&(&b.host, b.port)));
-        Ok(hosts)
-    });
-    router.add(
-        "hostkeys.forget",
-        |app: App, params: HostParams| async move {
-            let removed = app
-                .store()
-                .delete(KNOWN_HOSTS, &known_host_id(&params.host, params.port))?;
-            if removed {
-                app.audit(
-                    "hostkeys.forget",
-                    None,
-                    format!("Forgot the SSH host key of {}:{}", params.host, params.port),
-                    serde_json::Value::Null,
-                );
-            }
-            Ok(json!({"removed": removed}))
-        },
-    );
-    router.add(
-        "hostkeys.trust",
-        |app: App, params: TrustParams| async move {
-            if !params.fingerprint.starts_with("SHA256:") {
-                return Err(AppError::invalid(
-                    "the fingerprint must be in the `SHA256:…` form",
-                ));
-            }
-            let id = known_host_id(&params.host, params.port);
-            let now = now_ms();
-            let record = KnownHost {
-                host: params.host.trim().to_ascii_lowercase(),
-                port: params.port,
-                algorithm: params.algorithm,
-                fingerprint: params.fingerprint,
-                openssh: params.openssh,
-                first_seen: now,
-                last_seen: now,
-            };
-            app.store().put(KNOWN_HOSTS, &id, &record)?;
-            app.audit(
-                "hostkeys.trust",
-                None,
-                format!(
-                    "Trusted SSH host key {} for {}:{}",
-                    record.fingerprint, record.host, record.port
-                ),
-                serde_json::Value::Null,
-            );
-            Ok(record)
-        },
-    );
+    hostkeys::register(router);
 }
 
 #[cfg(test)]
@@ -1432,7 +1230,7 @@ mod tests {
         }
     }
 
-    async fn ssh_server(bind: SocketAddr, fake: &FakeDevice) -> ServerHandle {
+    pub(super) async fn ssh_server(bind: SocketAddr, fake: &FakeDevice) -> ServerHandle {
         let config = SshServerConfig {
             bind,
             users: vec![("admin".into(), "pw".into())],

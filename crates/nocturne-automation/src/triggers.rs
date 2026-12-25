@@ -18,11 +18,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use crate::db;
 use crate::model::{ActionCall, Trigger};
 use crate::schedules;
 use crate::settings::Settings;
 use crate::state::AutomationState;
+use crate::{db, locked};
 
 /// How often pending triggers are checked.
 const TICK: Duration = Duration::from_millis(250);
@@ -118,6 +118,10 @@ struct Pending {
     device_ids: Vec<String>,
     events: u64,
     topic: String,
+    /// Its window has closed, and it waits for the vault to be unlocked. Not
+    /// kept on disk: the next start finds out for itself.
+    #[serde(skip)]
+    held: bool,
 }
 
 fn keep(app: &App, id: &str, pending: &Pending) {
@@ -211,11 +215,12 @@ async fn sweep(app: &App) {
     let state = app.state::<AutomationState>();
     let pendings = app.state::<Pendings>();
     let now = state.now_ms();
+    let vault_locked = app.vault().is_locked();
     let due: Vec<(String, Pending)> = {
         let mut pending = pendings.0.lock();
         let ready: Vec<String> = pending
             .iter()
-            .filter(|(_, entry)| entry.fire_at <= now)
+            .filter(|(_, entry)| entry.fire_at <= now && !(entry.held && vault_locked))
             .map(|(id, _)| id.clone())
             .collect();
         ready
@@ -225,9 +230,9 @@ async fn sweep(app: &App) {
     };
     // Switched off while a window was open, or before a restart that brought
     // one back: the burst is let go, as one arriving now would never be kept.
-    let listening = Settings::load(app).triggers_enabled;
+    let settings = Settings::load(app);
     for (id, entry) in due {
-        if !listening {
+        if !settings.triggers_enabled {
             forget(app, &id);
             continue;
         }
@@ -237,6 +242,32 @@ async fn sweep(app: &App) {
         };
         if !trigger.enabled {
             forget(app, &id);
+            continue;
+        }
+        // Behind the lock it could only fail. It goes on collecting, and is
+        // looked at again when the vault has been opened.
+        if locked::holds_back(app, &trigger.action, &entry.device_ids) {
+            tracing::info!(trigger = %trigger.name, "a trigger's burst waits for the vault to be unlocked");
+            pendings.0.lock().insert(
+                id,
+                Pending {
+                    held: true,
+                    ..entry
+                },
+            );
+            app.publish("triggers.changed", &Listed::now(app, trigger));
+            continue;
+        }
+        // As long as a restart may have lasted, and no longer: what a device
+        // says about a burst of last month is about something else.
+        if entry.held && now - entry.fire_at > settings.catch_up_within_s as i64 * 1000 {
+            tracing::warn!(
+                trigger = %trigger.name,
+                events = entry.events,
+                "a trigger's burst waited too long for the vault to be fired now"
+            );
+            forget(app, &id);
+            app.publish("triggers.changed", &trigger);
             continue;
         }
         // Still running from last time: hold the burst for another window
@@ -356,6 +387,34 @@ async fn listener(app: App, mut events: broadcast::Receiver<Event>) {
 
 // --------------------------------------------------------------------- rpc
 
+/// A trigger with what only the moment can say of it.
+#[derive(Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    trigger: Trigger,
+    /// It has a burst to fire, and does so by itself once the vault is unlocked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    waits_for_vault: bool,
+}
+
+impl Listed {
+    fn now(app: &App, trigger: Trigger) -> Listed {
+        let held = app
+            .state::<Pendings>()
+            .0
+            .lock()
+            .get(&trigger.id)
+            .is_some_and(|pending| pending.held);
+        Listed {
+            waits_for_vault: held
+                && trigger.enabled
+                && app.vault().is_locked()
+                && Settings::load(app).triggers_enabled,
+            trigger,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct SaveParams {
     #[serde(default)]
@@ -387,11 +446,14 @@ pub fn register(builder: &mut AppBuilder) {
     let router = &mut builder.router;
 
     router.add("triggers.list", |app: App, _: NoParams| async move {
-        db::triggers(&app)
+        Ok(db::triggers(&app)?
+            .into_iter()
+            .map(|trigger| Listed::now(&app, trigger))
+            .collect::<Vec<_>>())
     });
 
     router.add("triggers.get", |app: App, params: IdParams| async move {
-        db::trigger(&app, &params.id)
+        Ok(Listed::now(&app, db::trigger(&app, &params.id)?))
     });
 
     router.add("triggers.save", |app: App, params: SaveParams| async move {

@@ -3675,6 +3675,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "indexmap 2.14.2",
+ "md-5",
  "nocturne-ai",
  "nocturne-drivers",
  "nocturne-transport",

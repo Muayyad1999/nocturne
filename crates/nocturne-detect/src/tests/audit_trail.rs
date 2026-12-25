@@ -297,11 +297,16 @@ async fn the_master_password_being_set_or_changed_is_information_and_removed_is_
     )
     .await
     .unwrap();
-    app.rpc("vault.set_password", json!({"current": "battery staple"}))
+    app.rpc(
+        "vault.set_password",
+        json!({"current": "battery staple", "remove": true}),
+    )
+    .await
+    .unwrap();
+    // There is none left: asking again removes nothing and reports nothing.
+    app.rpc("vault.set_password", json!({"remove": true}))
         .await
         .unwrap();
-    // There is none left: asking again removes nothing and reports nothing.
-    app.rpc("vault.set_password", json!({})).await.unwrap();
     settle(app).await;
 
     let said: Vec<(String, String)> = hits_of(app, SECRETS_CHANGED)
@@ -353,9 +358,12 @@ async fn a_removed_master_password_is_an_alert_of_its_own_not_a_count_on_the_one
     app.rpc("vault.set_password", json!({"new": "correct horse"}))
         .await
         .unwrap();
-    app.rpc("vault.set_password", json!({"current": "correct horse"}))
-        .await
-        .unwrap();
+    app.rpc(
+        "vault.set_password",
+        json!({"current": "correct horse", "remove": true}),
+    )
+    .await
+    .unwrap();
     settle(app).await;
 
     // The alert list keeps an open alert's title and sends one notice per
