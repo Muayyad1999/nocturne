@@ -146,11 +146,17 @@ describe('quiet hours, mute and silence here', () => {
   });
 
   it('speech turned off on this screen leaves the sound', async () => {
-    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, prefs: { speech: false } }));
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
+    screen.announce(firing());
+    await pass(2_500);
+    // In the middle of the line: that is cut, and the siren goes on.
+    screen.setPrefs({ speech: false });
+    expect(screen.speech.cancelled).toBe(1);
+    expect(cut(screen)).toEqual([]);
     screen.announce(firing());
     await pass(3_000);
-    expect(screen.sirens()).toBe(1);
-    expect(screen.speech.lines).toEqual([]);
+    expect(screen.sirens()).toBe(2);
+    expect(screen.speech.lines).toHaveLength(1);
   });
 
   it('silence here stops one alert on this screen, dismiss here takes it off the strip, and neither outlives it', async () => {
@@ -543,6 +549,15 @@ describe('a test of a channel', () => {
     screen.runtime.dismissTest();
     expect(screen.lines()).toEqual([]);
 
+    // A click in the moment it appears: the strip has named it before its first tone, as it does an alert.
+    const quick = await started(screenHarness());
+    quick.emit('notify.screen_tested', tested);
+    quick.click();
+    await pass(400);
+    expect(quick.sirens()).toBe(0);
+    await pass(2_000);
+    expect(quick.sirens()).toBe(1);
+
     // What no click and no choice on this screen can change comes first.
     const silent = [screenChannel('builtin.screens', {}, { sounds: { critical: 'none', high: 'none', medium: 'none', low: 'none', info: 'none' } })];
     for (const [options, silence] of [
@@ -858,13 +873,21 @@ describe('what goes wrong around it', () => {
     expect(notified).toEqual([early.id, night.id]);
     expect(screen.bells.map((alert) => alert.id)).toEqual([early.id, night.id]);
 
+    // One answered before its channel was known is nobody's to be told of any more.
+    const brief = firing({ screens: ['brief'] });
+    screen.announce(brief);
+    screen.change({ ...brief, state: 'acknowledged', acked_at: Date.now() });
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night'), screenChannel('brief')]);
+    expect(notified).toHaveLength(2);
+    expect(screen.bells).toHaveLength(2);
+
     // One deleted since is asked for once and then known to be gone, however often its alert changes.
     const orphan = firing({ screens: ['deleted', 'builtin.screens'] });
     screen.announce(orphan);
-    expect(screen.refreshes).toBe(2);
+    expect(screen.refreshes).toBe(3);
     screen.setChannels([screenChannel('builtin.screens'), screenChannel('night')]);
     for (let count = 2; count < 9; count += 1) screen.change({ ...orphan, count });
-    expect(screen.refreshes).toBe(2);
+    expect(screen.refreshes).toBe(3);
     expect(screen.lines().map((line) => line.key)).toContain(orphan.id);
   });
 
@@ -1063,14 +1086,22 @@ describe('when it is closed', () => {
   });
 
   it('while it asks whether another tab plays, the answer changes nothing any more', async () => {
-    const screen = await started(screenHarness());
-    let answer = (_plays: boolean) => {};
-    vi.spyOn(screen.election, 'playsElsewhere').mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const notifier = { firing: vi.fn(), test: vi.fn() };
+    const screen = await started(screenHarness({ notifier }));
+    const answers: (() => void)[] = [];
+    const later = (there: boolean) => () => new Promise<boolean>((resolve) => answers.push(() => resolve(there)));
+    vi.spyOn(screen.election, 'isSpeaker').mockReturnValue(false);
+    const asked = [
+      vi.spyOn(screen.election, 'playsElsewhere').mockImplementation(later(true)),
+      vi.spyOn(screen.election, 'speakerExists').mockImplementation(later(false)),
+    ];
     screen.announce(firing());
     screen.runtime.dispose();
-    answer(true);
+    for (const question of asked) expect(question).toHaveBeenCalled();
+    for (const answer of answers) answer();
     await pass(0);
     expect(screen.lines()).toEqual([]);
+    expect(notifier.firing).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -363,6 +363,11 @@ describe('the strip', () => {
     ]);
     expect(rows()[2]?.querySelector('[id] > [data-tone="ok"]')?.textContent).toBe('Resolved');
     expect(rows().map((row) => row.getAttribute('data-tone'))).toEqual(['crit', 'crit', 'ok']);
+    expect(rows().map((row) => [...row.querySelectorAll('button')].map((found) => found.textContent))).toEqual([
+      ['Acknowledge…', 'Silence here', 'Open'],
+      ['Acknowledge…', 'Silence here', 'Open'],
+      ['Open'],
+    ]);
     // Each button says which alert it is for.
     const silence = button('Silence here', rows()[1]!);
     const described = silence.getAttribute('aria-describedby') ?? '';
@@ -438,6 +443,7 @@ describe('the strip', () => {
     expect(strip()?.textContent).toContain('Test of Nocturne screens — no device is in trouble');
     expect(strip()?.getAttribute('data-tone')).toBe('info');
     expect(strip()?.querySelector('[data-tone="info"]')?.textContent).toBe('Test');
+    expect([...strip()!.querySelectorAll('button')].map((found) => found.textContent)).toEqual(['Turn on sound here', 'Dismiss', 'Mute here']);
     expect(strip()?.textContent).toContain('No sound yet: this browser plays sound only after you click on the page.');
     expect(button('Turn on sound here', strip()!)).toBeTruthy();
     act(() => button('Dismiss', strip()!).click());
