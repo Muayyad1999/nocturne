@@ -1624,6 +1624,8 @@ change stays `approved` and carries `apply_at` and `apply_until` (default two
 hours later).
 
 * `at` is a minute from now to 31 days ahead; `until` 5 min to 24 h after it.
+  Refused otherwise at its field: "a time between a minute from now and 31 days
+  ahead", "5 minutes to a day after the start".
 * What a person approved is still what is sent: the approval is bound to the
   plans, and each device's drift check runs at that time as always. A device
   whose configuration moved in between is not touched and says so.
@@ -1674,8 +1676,8 @@ gets its failing test first.
    "Uplink down" fires, high, for a telephone. `Neighbor::carries_others() ->
    Option<bool>` in `nocturne-drivers/src/model.rs` decides it once for all
    three, from the capabilities it announces: a bridge or router carries
-   others; a telephone, a station or an access point does not; unknown counts
-   as yes.
+   others; a telephone or a station does not, nor an access point that
+   announces nothing else; unknown counts as yes.
 3. **`power inline` can never be sent.** Configuration lines are judged with
    the command policy, whose dangerous list has `power` for the exec command
    (`_cli_ios_like.yaml`). A profile gains `policy.config_dangerous`; the list
