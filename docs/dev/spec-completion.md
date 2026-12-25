@@ -242,7 +242,7 @@ check with that port exists ("watched already"):
 | 80, 8080 | `http` |
 | 443, 8443 | `https` |
 | 53 | `dns`, asking for a name the person types once for all of them |
-| 22, 23, 25, 110, 143, 389, 445, 465, 587, 636, 993, 995, 1433, 3306, 3389, 5432, 5060, 6379, 8291, 8728 | `tcp`, named for the usual service (`SSH 22`, `LDAP 389`, …); once part 4 is in, 25, 110, 143, 465, 587, 993 and 995 become `mail`, 445 `files`, and 1433, 3306, 5432 and 6379 `database` |
+| 22, 23, 25, 110, 143, 389, 445, 465, 587, 636, 993, 995, 1433, 3306, 3389, 5432, 5060, 6379, 8291, 8728 | `tcp`, named for the usual service (`SSH 22`, `LDAP 389`, …); once part 4 is in, 25, 110, 143, 465, 587, 993 and 995 become `mail`, 445 `share`, and 1433, 3306, 5432 and 6379 `database` |
 
 Below the list: "Ping" (`icmp`) for a device that has none, unticked: the
 device's own polling already asks that. "Nothing answered on the 24 usual
@@ -759,7 +759,8 @@ name in a stored link becomes a thing, its places move from `m:<slug>` to
 another script became `m:` and all of them were one node.
 
 A thing is on a map when a link leads from it to something there, or when the
-scene lists it. It has no state: nothing is asked of it.
+scene lists it. It has no state: nothing is asked of it. Its name is 1 to 64
+characters and unique, ignoring case.
 
 **A map in a map.** A gate stands for the devices of its map:
 
@@ -883,5 +884,267 @@ Interface: `undo_brings_back_what_was_deleted`,
 picture is put on a map, survives a reload and is in the exported SVG; a map
 per site is made and a gate opens one and Back returns; an address with `node=`
 selects it.
+
+---
+## 4. More kinds of check
+
+**Today** (read): `icmp`, `tcp`, `dns`, `http`, `https`, `tls`, `ntp`, `snmp`.
+`http` has `expect_text`, but it only ever sees the first 2 KiB of a page
+(`PREVIEW_BYTES`), so a word further down is reported missing.
+
+Four kinds join them, three of the old ones learn something, and a check can be
+told to watch an answer for change.
+
+```rust
+enum CheckSpec { /* … the eight … */
+    /// Something sent to a UDP port, and an answer.
+    Udp { port: u16, send: Payload, expect: Option<Payload> },
+    /// A mail server's own first words.
+    Mail { protocol: MailProtocol, port: Option<u16>,
+           starttls: Option<bool>,             // upgrade and look at the certificate too; off
+           verify_tls: Option<bool>, warn_days: Option<i64> },
+    /// The question any client asks a database before it signs in.
+    Database { engine: Engine, port: Option<u16> },
+    /// A file server's greeting.
+    Share { protocol: ShareProtocol, port: Option<u16> },
+}
+enum Payload { Text(String), Hex(String) }     // at most 1,024 bytes decoded
+enum MailProtocol { Smtp, Smtps, Imap, Imaps, Pop3, Pop3s }        // 25 465 143 993 110 995
+enum Engine { Mysql, Postgresql, Sqlserver, Redis, Mongodb }       // 3306 5432 1433 6379 27017
+enum ShareProtocol { Smb, Nfs }                                    // 445 2049
+```
+
+| Kind | Up | Warning | Down |
+|---|---|---|---|
+| `udp` | an answer, holding `expect` when that is given | an answer without it: "answered, but not with what was expected" | no answer in time; or the host said the port is closed (ICMP port unreachable) — the words tell the two apart |
+| `mail` | `220`, `* OK` or `+OK`; for SMTP then `EHLO` and `QUIT` | a certificate inside its margin (the secure protocols and `starttls`); `starttls` asked for and not offered | any other first line, quoted; no greeting in time |
+| `database` | the engine answered as itself, whether or not it would let this machine in | it says that it is starting (`57P03`, `-LOADING`) | nothing, something else, "too many connections" (MySQL 1040) |
+| `share` | SMB: a negotiate answer, with the dialect; NFS: an answer to the empty call | SMB: it speaks SMB 1 only | nothing, or a refusal |
+
+**No kind ever signs in, and none tries a name or a password.**
+
+* *PostgreSQL* is asked what `pg_isready` asks: a start-up message naming the
+  user `nocturne` and no more; the connection is closed at the request for a
+  password. `28xxx` and `3D000` are answers from a working server.
+* *MySQL and MariaDB* count a visitor who hangs up after the greeting as a
+  handshake error, and after `max_connect_errors` of them (100) refuse that
+  machine altogether, until an administrator flushes the list (MySQL's
+  reference, `host_cache`). So the handshake is finished: an answer without a
+  user, which the server turns away (1045) — an authentication error, which is
+  not on that count. Error 1129, "host is blocked", is `cannot_run` with the
+  remedy: "this server refuses this machine after too many broken connections;
+  `mysqladmin flush-hosts` on it clears that".
+* *SQL Server*: a `PRELOGIN` and its answer. *Redis*: `PING`; `+PONG`,
+  `-NOAUTH` and `-DENIED` are all answers. *MongoDB*: `hello`.
+* The version or dialect a server names, and the first 200 characters of a
+  greeting, are facts of the run (`facts.server`, `facts.said`), shown through
+  the one rule for text (part 10a).
+
+These four kinds run every five minutes unless told otherwise: some servers
+count visitors. The form says so, and that a mail or database server may write
+a line about each visit.
+
+**`tcp`** gains `expect: Option<String>`: the server's first words must hold it
+(`SSH-2.0`). **`http` and `https`** gain `forbid_text`: the page must not hold
+it ("Database connection failed"); `expect_text` and `forbid_text` are looked
+for in the whole body, up to 1 MiB, while it is read
+(`HttpOptions.find: Vec<String>` → `HttpReport.found: Vec<bool>`), and beyond
+that the message says: "not in the first 1 MiB of the page". **Every check**
+gains `warn_ms`: an answer slower than this is a warning, code `slow`:
+"answered in 2.4 s, slower than the 1 s you set".
+
+### Watching an answer for change
+
+`dns`, `tls`, `https` and `snmp` gain `watch: Option<bool>`. The first answer is
+remembered as the accepted one; from then on a different answer is a `warning`
+with the code `changed` and both values in the message, until a person accepts
+the new one or the old one comes back.
+
+| Kind | What is compared |
+|---|---|
+| `dns` | the set of records, sorted, without their times to live |
+| `tls`, `https` | who issued the certificate, and for which names — not the certificate itself, which is renewed every few weeks |
+| `snmp` | the value as text |
+
+`CheckState` gains `accepted: Option<{ value, at }>` and `seen: Option<{ value,
+at }>`. `checks.accept {id}` → `ServiceCheckView` makes what was last seen the
+accepted answer (`conflict` when nothing was seen yet; audited:
+`monitor.check.accept`). Editing what a check asks forgets both. A built-in
+rule, "A watched answer changed" (`check_state {kinds: ["dns", "tls", "https",
+"snmp"], state: "changed"}`, `medium`), tells people; `CheckAlertState` gains
+`changed`, and the built-in "Certificate about to expire" no longer matches a
+warning with that code.
+
+`checks.try {device_id, spec, host?, timeout_ms?}` runs once and answers `{state:
+CheckState}`, keeping nothing: the form's **Try it** button.
+
+Refusals (`invalid`, `details.field`):
+
+| Field | Words |
+|---|---|
+| `send` | "say what to send: a UDP service that is sent nothing answers nothing" |
+| `send`, `expect` | "`0x1g` is not hexadecimal" / "at most 1,024 bytes" |
+| `starttls` | "`smtps` is encrypted from the first byte; use `smtp` with STARTTLS or leave it off" |
+| `watch` | "a port has no answer to compare; watch a `dns`, `tls`, `https` or `snmp` check" |
+| `warn_ms` | "the warning time must be shorter than the time a run may take (2,000 ms)" |
+
+The screen: four more cards in `CheckDrawer`, with ready-made payloads for `udp`
+(SIP `OPTIONS`, a TFTP read request, a line of text); *Warn when slower than*
+and *Tell me when the answer changes* under *What answers*; in `CheckView` a
+changed answer shows both values one under the other with [This is right now]
+(accept) and [Run now].
+
+Where: `nocturne-netprobe` gains `udp.rs`, `mail.rs`, `database.rs`, `share.rs`
+(each one exchange over a connected socket, a deadline, no secret, errors as
+`ProbeError`), and `http.rs` the search; `nocturne-monitor/src/checks/**` the
+kinds. Specification: `docs/dev/spec-netprobe.md`, `docs/dev/features/monitor.md`.
+
+### Tests
+
+Against servers the tests start on loopback, speaking real bytes:
+`a_silent_udp_port_and_a_closed_one_read_differently`,
+`an_unexpected_udp_answer_is_a_warning_not_an_outage`,
+`a_word_past_the_first_two_kilobytes_is_found`,
+`a_page_that_says_it_is_broken_is_down_though_it_answers_200`,
+`a_greeting_of_554_is_down_with_the_servers_own_words`,
+`starttls_is_followed_and_the_certificate_read`,
+`mysql_is_never_left_in_the_middle_of_its_handshake`,
+`a_blocked_host_is_cannot_run_with_the_remedy`,
+`a_database_that_is_starting_is_a_warning`,
+`redis_that_wants_a_password_is_up`,
+`an_smb1_only_server_is_a_warning`,
+`no_kind_sends_a_user_name_of_a_person_or_a_password`,
+`a_changed_dns_answer_warns_until_it_is_accepted`,
+`records_in_another_order_are_the_same_answer`,
+`a_renewed_certificate_from_the_same_issuer_is_no_change`,
+`a_slow_answer_warns`, `trying_a_check_keeps_nothing`.
+
+---
+
+## 5. Notices: again until somebody has it, quiet hours, a rise, and taking back
+
+**Today** (read): a webhook, Slack, Teams, Discord or e-mail channel is told
+once that an alert fires and once that it resolved. If that one message is
+missed, nothing follows. A channel has no quiet hours. When an open alert is
+seen again with a higher severity the record changes and nobody hears of it; its
+title stays the old one (`alerts.rs`, `fire`, the counted sighting). An
+acknowledgement cannot be taken back. A channel that would send nothing — no
+address stored, the vault locked — is shown as a problem only after the first
+alert was lost on it (`status.rs` looks at `last_error`).
+
+Screen channels have their own repeats and quiet hours
+(`spec-local-alerts.md`); nothing here changes them.
+
+### Channels (contract)
+
+```rust
+struct Channel { /* … */
+    again: Option<Again>,          // every kind but `screen`; None = once, as today
+    quiet: Option<QuietHours>,     // the same struct a screen channel has
+}
+struct Again { every_min: u32,     // 5 to 1,440
+    min_severity: Severity,        // repeats are for this and worse
+    at_most: u32 }                 // 1 to 100 repeats after the first message
+```
+
+A new channel starts without either. The editor offers: *Say it again* — never
+(the default), every 15 min, 30 min, 1 h, 4 h, or typed — *for* critical alerts
+(the default) *at most* 20 times.
+
+**Again.** While an alert is `firing`, has been announced, and is not
+snoozed, muted by a window, or behind an outage, a channel with `again` is told
+again every `every_min` minutes after its last successful message, up to
+`at_most`. Acknowledging, snoozing or resolving stops it. The message says so:
+"Still down after 1 h 15 min, and nobody has taken it (reminder 5)".
+
+**Quiet hours** (`from`, `to`, `days`, `keep: none | critical`), on the clock of
+the machine Nocturne runs on, which the editor names ("on this server's clock:
+14:32 now"). In them nothing is sent, except critical alerts with `keep:
+critical`. What was held back is not lost:
+
+* an alert that is still firing when the quiet hours end is sent then, once;
+* a *resolved* for an alert this channel was told of before they began is sent
+  at their end;
+* alerts that came and went in between are one message at the end: "While this
+  channel was quiet (22:00 to 07:00): 2 alerts are still open and follow; 4
+  came and went", with the four in one line each, 20 at most, "and 11 more".
+
+**A rise.** A counted sighting takes the new title with it, always. When its
+severity is higher than the alert's, the channels are told `worse`: those that
+heard the alert, and those whose `min_severity` it now reaches. It is sent once
+for each rise, also for an acknowledged alert — whoever took it on should
+know — but not while a window mutes it. A snooze ends with it: the person who
+asked for four quiet hours asked for them about something milder. The state
+does not change. A fall in severity is recorded and not sent. (So
+`docs/dev/features/detect.md` no longer has to say that a rise reaches no
+channel.)
+
+**Taking an acknowledgement back**: `alerts.unack {id, note?}` → `Alert`:
+`firing` again, `acked_at` and `ack_note` cleared, the note and who had it kept
+in the event log, repeats run on from now. `conflict` when it is not
+acknowledged. `alerts.ack` gains `for_min: Option<u32>` (15 to 10,080):
+"I have it, but ask me again tomorrow" — it takes itself back when the time is
+up and the alert is still open.
+
+### What was sent to whom
+
+A new table, `monitor_notices (alert_id, channel_id, first_at, last_at, stage,
+severity, repeats, held)`, one row for each alert and channel. It is how the
+pass of the scheduler that pays what is owed (`announce_owed`, every 15 s) finds
+the repeats that are due, what quiet hours hold back, and which channels a
+*resolved* goes to — the ones that heard the alert, even if the rule names
+others by now. Rows go with their alert. A restart repeats nothing early.
+
+`Stage` gains `Worse`, `Again` and `Digest`. The generic webhook's body gains
+`stage` with these words, `reminder: n`, `previous_severity`, and for a digest
+`alerts: [...]` in place of `alert`; Slack, Teams, Discord and e-mail get the
+sentences. A receiver that matches `stage: "firing"` keeps working: the first
+message is still that.
+
+### Seeing it before it matters
+
+* **`monitor.status.problems`** gains one entry of kind `channel` for each
+  enabled channel that would send nothing, in the words its test gives
+  (`notify::refusal`): "`Night phone` sends nothing: it has no address
+  stored"; and one, once, when the vault is locked and a channel's address is in
+  it: "The credential vault is locked, so 3 notification channels send nothing
+  until it is unlocked." It is there from the moment it is true, not from the
+  first loss.
+* **`notify.audience {rule_id?, severity, device_id?, at?}`** → `{channels: [{id,
+  name, kind, hears: bool, why, repeats: Option<String>}]}`: who would be told,
+  and why not. "`E-mail` — not now: quiet until 07:00, then in one message."
+  "`Slack` — only from high upwards." Used by the rule editor ("Who hears it"
+  under *Notify*) and by the alert drawer ("Who was told": from
+  `monitor_notices`, with times and failures).
+* A channel's row in Rules → Channels shows *Say it again* and *Quiet* in words,
+  and a crescent while it is quiet.
+
+Refusals: `every_min` "say it again every 5 minutes to a day"; `at_most` "1 to
+100 times"; `quiet` as for screens; `again` on a screen channel "a screen's
+repeats are set with its sounds".
+
+*Interface*: `ChannelDrawer` gains the two groups; `AlertDrawer` *Acknowledge*
+becomes a split button (*until it is resolved* · *for 4 hours* · *until
+tomorrow 08:00*), and for an acknowledged alert *Give it back*; the list's row
+menu the same. The `Alerts` state filter needs nothing new.
+
+### Tests
+
+`a_reminder_goes_out_until_somebody_has_it`,
+`acknowledging_stops_the_reminders_and_giving_it_back_starts_them`,
+`a_snoozed_alert_reminds_nobody`, `reminders_end_at_their_number`,
+`nothing_leaves_in_quiet_hours_but_what_was_asked_to`,
+`what_is_still_open_when_the_quiet_hours_end_is_sent_once`,
+`what_came_and_went_is_one_message`,
+`quiet_hours_over_midnight_belong_to_the_day_they_began`,
+`a_rise_is_told_once_with_the_new_title`,
+`a_rise_reaches_a_channel_the_first_severity_did_not`,
+`a_rise_ends_a_snooze_but_not_a_window`, `a_fall_is_recorded_and_not_told`,
+`an_acknowledgement_with_a_time_takes_itself_back`,
+`a_resolved_goes_to_who_heard_the_alert_though_the_rule_changed`,
+`a_channel_without_an_address_is_a_problem_before_any_alert`,
+`a_locked_vault_is_one_problem_not_one_per_channel`,
+`a_restart_does_not_repeat_early`,
+`who_would_be_told_agrees_with_who_is_told` (the same function answers both).
 
 ---
