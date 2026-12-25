@@ -132,21 +132,20 @@ export function createElection(apis: ElectionApis): Election {
 
 /** Whether a lock request ended because it was withdrawn or its lock was taken over, and not because locks are refused. */
 function takenOver(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError';
+  return (error as Error | null)?.name === 'AbortError';
 }
 
 function lockElection(locks: LockManager, notify: () => void, onRefused: () => void): Behaviour {
   let canPlay = false;
   let holding = false;
-  let disposed = false;
   /** A click that came before this tab's audio ran: it takes the lock once it can. */
   let clickedWhileUnable = false;
-  /** The request in flight; a newer one makes an older one's outcome irrelevant. */
+  /** This tab's one request, from asking until the lock is given back or lost. What becomes of any other is not looked at. */
   let current: { abort: AbortController; release: () => void } | null = null;
 
   const ask = (steal: boolean) => {
+    // Clicked while it waits its turn: it need not wait any more.
     current?.abort.abort();
-    current?.release();
     const abort = new AbortController();
     let release = () => {};
     const held = new Promise<void>((resolve) => {
@@ -158,44 +157,35 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
     const options: LockOptions = steal ? { steal: true } : { signal: abort.signal };
     locks
       .request(SPEAKER_LOCK, options, async () => {
+        // Withdrawn when the lock was already on its way.
         if (current !== mine) return;
         holding = true;
         notify();
         await held;
       })
-      .then(
-        () => {
-          if (current !== mine) return;
-          holding = false;
-          current = null;
-          notify();
-        },
-        (error: unknown) => {
-          if (current !== mine) return;
-          holding = false;
-          current = null;
-          if (disposed) return;
-          if (!takenOver(error)) {
-            // The browser has locks and does not let this page use them (site
-            // data blocked). Asking again would be refused again, at once and
-            // for ever; the tabs elect without.
-            onRefused();
-            return;
-          }
-          notify();
-          // Taken over by a tab that was clicked: ask again and wait.
-          if (canPlay) ask(false);
-        },
-      );
+      .catch((error: unknown) => {
+        if (current !== mine) return;
+        holding = false;
+        if (!takenOver(error)) {
+          // The browser has locks and does not let this page use them (site
+          // data blocked). Asking again would be refused again, at once and
+          // for ever; the tabs elect without.
+          onRefused();
+          return;
+        }
+        notify();
+        // Taken over by a tab that was clicked: ask again and wait.
+        ask(false);
+      });
   };
 
-  const releaseAll = () => {
-    const was = holding;
+  /** Withdraws the request, or gives the lock back. */
+  const letGo = () => {
     current?.abort.abort();
     current?.release();
     current = null;
     holding = false;
-    if (was) notify();
+    notify();
   };
 
   /** Only a tab whose audio runs asks for the lock, so whoever holds it plays. */
@@ -210,13 +200,13 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
 
   return {
     isSpeaker: () => holding,
-    speakerExists: async () => holding || held(),
+    speakerExists: held,
     playsElsewhere: async () => !holding && held(),
     setCanPlay(next) {
       if (next === canPlay) return;
       canPlay = next;
       if (!canPlay) {
-        releaseAll();
+        letGo();
         return;
       }
       ask(clickedWhileUnable);
@@ -229,10 +219,7 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
       }
       if (!holding) ask(true);
     },
-    dispose() {
-      disposed = true;
-      releaseAll();
-    },
+    dispose: letGo,
   };
 }
 
@@ -248,20 +235,10 @@ interface Beat {
  * the lowest id; while none can play, the lowest id holds the role, so that
  * one tab still shows browser notifications.
  */
-export function electFrom(tabs: readonly Omit<Beat, 'gone'>[]): string | null {
+export function electFrom(tabs: readonly Omit<Beat, 'gone'>[]): string | undefined {
   const able = tabs.filter((tab) => tab.canPlay);
-  const pool = able.length > 0 ? able : tabs;
-  let best: Omit<Beat, 'gone'> | null = null;
-  for (const tab of pool) {
-    if (
-      best === null ||
-      tab.clickedAt > best.clickedAt ||
-      (tab.clickedAt === best.clickedAt && tab.id < best.id)
-    ) {
-      best = tab;
-    }
-  }
-  return best?.id ?? null;
+  const [best] = [...(able.length > 0 ? able : tabs)].sort((a, b) => b.clickedAt - a.clickedAt || (a.id < b.id ? -1 : 1));
+  return best?.id;
 }
 
 /**
@@ -271,7 +248,9 @@ export function electFrom(tabs: readonly Omit<Beat, 'gone'>[]): string | null {
  * another tab still reaches it at once. So a tab answers a heartbeat unless
  * it has just sent one, and a tab is taken for gone only when it did neither
  * around this one's last. By time alone, two hidden tabs would each forget
- * the other every minute, and both would play.
+ * the other every minute, and both would play. A tab it did not know is
+ * always answered: one just opened would take itself for the only one until
+ * the next heartbeat.
  */
 function broadcastElection(
   Channel: typeof BroadcastChannel,
@@ -281,7 +260,7 @@ function broadcastElection(
   const channel = new Channel(ELECTION_CHANNEL);
   const self: Beat = { id: apis.id, canPlay: false, clickedAt: 0 };
   const peers = new Map<string, Beat & { seen: number }>();
-  let speaker: string | null = self.id;
+  let speaker: string | undefined = self.id;
   let beatAt = 0;
 
   const recount = () => {
@@ -305,14 +284,14 @@ function broadcastElection(
 
   const leave = () => channel.postMessage({ ...self, gone: true });
 
-  channel.onmessage = (event: MessageEvent) => {
-    const data = event.data as Partial<Beat> | null;
-    if (!data || typeof data.id !== 'string' || data.id === self.id) return;
+  // Nothing else posts on this channel, and a tab does not hear itself.
+  channel.onmessage = ({ data }: MessageEvent<Beat>) => {
     if (data.gone) peers.delete(data.id);
     else {
       const now = apis.now();
-      peers.set(data.id, { id: data.id, canPlay: Boolean(data.canPlay), clickedAt: Number(data.clickedAt) || 0, seen: now });
-      if (now - beatAt >= HEARTBEAT_MS) beat();
+      const known = peers.has(data.id);
+      peers.set(data.id, { ...data, seen: now });
+      if (!known || now - beatAt >= HEARTBEAT_MS) beat();
     }
     recount();
   };
@@ -328,7 +307,7 @@ function broadcastElection(
   return {
     isSpeaker: () => speaker === self.id,
     speakerExists: async () => true,
-    playsElsewhere: async () => speaker !== null && Boolean(peers.get(speaker)?.canPlay),
+    playsElsewhere: async () => speaker !== undefined && Boolean(peers.get(speaker)?.canPlay),
     setCanPlay(canPlay) {
       if (self.canPlay === canPlay) return;
       self.canPlay = canPlay;

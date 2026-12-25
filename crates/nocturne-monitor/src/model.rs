@@ -136,7 +136,9 @@ pub struct Alert {
     /// routing (the rule's channels, or every enabled one), an empty list is
     /// nobody, and such an alert is never announced. Kept here because the
     /// notice can be due long after the call that named them: when a window
-    /// closes, and again when the alert resolves.
+    /// closes, and again when the alert resolves. A rule that is deleted
+    /// leaves the channels it named here, on the alerts it has open, for the
+    /// same reason (`alerts::keep_audience`).
     pub notify: Option<Vec<String>>,
     /// The alert is about a simulated device. Its notices go out only while
     /// the `notify_for_lab` setting is on.

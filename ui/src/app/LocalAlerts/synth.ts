@@ -37,14 +37,14 @@ export function volumeGain(percent: number): number {
   return share * share;
 }
 
-/** The one gain node a context's sounds go through, at `volume` percent. */
-export function createOutput(context: BaseAudioContext, volume: number): Output {
+/** The one gain node a context's sounds go through. */
+export function createOutput(context: BaseAudioContext): Output {
   const gain = context.createGain();
-  gain.gain.value = volumeGain(volume);
   gain.connect(context.destination);
   return { context, gain };
 }
 
+/** Sets the volume, in percent, of every sound: also of one that is playing. */
 export function setVolume(output: Output, volume: number): void {
   output.gain.gain.value = volumeGain(volume);
 }

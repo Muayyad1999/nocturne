@@ -50,13 +50,14 @@ function useAskAgain({ error, refetch }: Pick<UseQueryResult<unknown, RpcError>,
   }, [failed, refetch]);
 }
 
-/** Calls back each time the event stream comes back after a break: events may have been missed. */
-function onReconnect(callback: () => void): () => void {
-  let hasBeenOnline = useConnection.getState().state === 'online';
+/**
+ * Calls back each time the event stream opens. No event tells of what
+ * happened while it was closed: in a break, and also on a page that had read
+ * what is firing before its stream was there.
+ */
+function onOnline(callback: () => void): () => void {
   return useConnection.subscribe((connection, previous) => {
-    if (connection.state !== 'online' || previous.state === 'online') return;
-    if (hasBeenOnline) callback();
-    hasBeenOnline = true;
+    if (connection.state === 'online' && previous.state !== 'online') callback();
   });
 }
 
@@ -112,7 +113,7 @@ function LocalAlertsOn() {
     const instance = createRuntime({
       rpc,
       subscribe,
-      onReconnect,
+      onOnline,
       refreshChannels: () => void queryClient.invalidateQueries({ queryKey: rpcQueryKey('notify.channels.list'), exact: true }),
       localNow: Date.now,
       desktop,
@@ -135,10 +136,7 @@ function LocalAlertsOn() {
     });
     instance.start(getThisScreen());
     setRuntime(instance);
-    return () => {
-      instance.dispose();
-      setRuntime(null);
-    };
+    return () => instance.dispose();
   }, [desktop, queryClient]);
 
   useEffect(() => {

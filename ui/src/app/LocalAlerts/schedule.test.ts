@@ -72,6 +72,8 @@ describe('the slots of an alert', () => {
     expect(settleHeard(critical, DEFAULT_SCREEN, now, heard(0))).toEqual(heard(0));
     expect(settleHeard(critical, DEFAULT_SCREEN, now, undefined)).toBeUndefined();
     expect(settleHeard(critical, DEFAULT_SCREEN, T0 + 20 * MINUTE, heard(9))).toEqual(heard(9));
+    // Nor when the channel has fewer repeats since, and engine time is in none of them.
+    expect(settleHeard(critical, { ...DEFAULT_SCREEN, repeat_max: 3 }, T0 + 5 * MINUTE, heard(9))).toEqual(heard(9));
   });
 
   it('have stopped once the last is over or done with', () => {

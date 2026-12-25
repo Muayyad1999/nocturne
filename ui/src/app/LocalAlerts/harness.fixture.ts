@@ -9,7 +9,7 @@
  */
 
 import { EventHub } from '@/api/events';
-import type { Alert, AlertsChangedEvent, ChannelRow, ScreenSettings } from '@/api/types/monitor';
+import type { Alert, AlertsChangedEvent, ChannelRow, QuietHours, ScreenSettings } from '@/api/types/monitor';
 import type { BrowserNotifier } from './browserNotify';
 import { createElection, type Election } from './election';
 import { fakeActivation, fakeAudio, fakeSpeech, fakeStorage, LOCAL_VOICE } from './fakes.fixture';
@@ -55,6 +55,16 @@ export function screenChannel(id: string, patch: Partial<ChannelRow> = {}, scree
     ...patch,
     screen: { ...DEFAULT_SCREEN, ...screen },
   };
+}
+
+/** Quiet every day from half an hour before `T0` until half an hour after it, on this screen's own clock, whatever its time zone. */
+export function quietAroundT0(keep: QuietHours['keep']): QuietHours {
+  const clock = (at: number) => {
+    const date = new Date(at);
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  };
+  const half = 30 * 60_000;
+  return { from: clock(T0 - half), to: clock(T0 + half), days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], keep };
 }
 
 let counter = 0;
@@ -136,8 +146,9 @@ export function screenHarness(options: HarnessOptions = {}) {
   const calls: { method: string; params: unknown }[] = [];
   let list = options.firing ?? [];
   let listFails = false;
+  let listTakes = 0;
   let refreshes = 0;
-  let reconnect: () => void = () => {};
+  let online: () => void = () => {};
   let skew = options.skewMs ?? 0;
   const prefs: ThisScreenPrefs = { ...DEFAULT_PREFS, ...options.prefs };
   let channels = options.channels ?? [screenChannel('builtin.screens')];
@@ -151,13 +162,15 @@ export function screenHarness(options: HarnessOptions = {}) {
         calls.push({ method, params });
         if (method === 'alerts.list') {
           if (listFails) throw new Error('the engine is busy');
-          return list as T;
+          const answer = list as T;
+          if (listTakes > 0) await new Promise((resolve) => setTimeout(resolve, listTakes));
+          return answer;
         }
         throw new Error(`the harness has no answer for ${method}`);
       },
       subscribe: (topic, handler) => hub.subscribe(topic, handler),
-      onReconnect: (callback) => {
-        reconnect = callback;
+      onOnline: (callback) => {
+        online = callback;
         return () => {};
       },
       refreshChannels: () => {
@@ -208,11 +221,13 @@ export function screenHarness(options: HarnessOptions = {}) {
     /** Starts the screen before the engine has answered which channels there are. */
     startWithoutChannels(): void {
       runtime.start({ ...prefs });
+      runtime.setChannels(undefined);
     },
-    /** What `alerts.list` answers from now on; null: it fails. */
-    setList(alerts: Alert[] | null) {
+    /** What `alerts.list` answers from now on, and how long that takes; null: it fails. */
+    setList(alerts: Alert[] | null, takes = 0) {
       listFails = alerts === null;
       list = alerts ?? [];
+      listTakes = takes;
     },
     /** What `notify.channels.list` answers from now on. */
     setChannels(rows: ChannelRow[]) {
@@ -223,7 +238,8 @@ export function screenHarness(options: HarnessOptions = {}) {
       Object.assign(prefs, patch);
       runtime.setPrefs({ ...prefs });
     },
-    reconnect: () => reconnect(),
+    /** The event stream opens again after a break. */
+    reconnect: () => online(),
     /** Somebody, or a time server, sets this screen's clock: it is now this far ahead of the engine's. */
     setSkew(ms: number) {
       skew = ms;

@@ -57,7 +57,7 @@ export function AckDialog() {
   });
   const firing = useStrip((state) => alert !== null && state.firing.has(alert.id));
   // This dialog's own answer reaches the screen as an event before the call returns.
-  const answered = alert !== null && !firing && !ack.isPending && !ack.isSuccess;
+  const answered = alert !== null && !firing && !ack.isPending;
   const now = useRpc<Alert>('alerts.get', { id: alert?.id }, { enabled: answered });
 
   const close = () => {
@@ -67,7 +67,7 @@ export function AckDialog() {
   };
 
   const acknowledge = () => {
-    if (!alert || answered) return;
+    if (!alert) return;
     const text = note.trim();
     ack.mutate(text ? { id: alert.id, note: text } : { id: alert.id }, { onSuccess: close });
   };

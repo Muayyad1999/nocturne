@@ -33,71 +33,46 @@ export interface Attention {
 }
 
 export function createAttention(apis: AttentionApis): Attention {
+  const link = apis.document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
+  const ownIcon = link?.getAttribute('href') ?? '';
   let count = 0;
   let enabled = false;
-  let marked = false;
-  let originalIcon: string | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
-  let frame = 0;
 
-  const icon = () => apis.document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
-
-  const unmark = () => {
-    clearInterval(timer);
-    timer = undefined;
-    if (!marked) return;
-    marked = false;
-    apis.setMark(null);
-    const link = icon();
-    if (link && originalIcon !== null) link.setAttribute('href', originalIcon);
-    originalIcon = null;
+  const alternate = () => {
+    let marked = false;
+    const turn = () => {
+      marked = !marked;
+      apis.setMark(marked ? titleMark(count) : null, { alone: true });
+    };
+    turn();
+    timer = setInterval(turn, ALTERNATE_MS);
   };
 
   const apply = () => {
+    clearInterval(timer);
     const active = enabled && count > 0 && apis.document.visibilityState === 'hidden';
-    if (!active) {
-      unmark();
-      return;
-    }
-    const link = icon();
-    if (!marked && link) originalIcon = link.getAttribute('href');
-    marked = true;
-    link?.setAttribute('href', ALERT_ICON);
-    if (apis.reducedMotion()) {
-      clearInterval(timer);
-      timer = undefined;
-      apis.setMark(titleMark(count));
-      return;
-    }
-    show();
-    timer ??= setInterval(() => {
-      frame += 1;
-      show();
-    }, ALTERNATE_MS);
+    link?.setAttribute('href', active ? ALERT_ICON : ownIcon);
+    if (!active) apis.setMark(null);
+    else if (apis.reducedMotion()) apis.setMark(titleMark(count));
+    else alternate();
   };
 
-  // Reads the count when it runs, so a timer started for two alerts says three once there are.
-  function show() {
-    if (frame % 2 === 0) apis.setMark(titleMark(count), { alone: true });
-    else apis.setMark(null);
-  }
-
-  const onVisibility = () => {
-    frame = 0;
+  const set = (nextCount: number, nextEnabled: boolean) => {
+    // The screen looks at everything every second; only a change starts the title over.
+    if (nextCount === count && nextEnabled === enabled) return;
+    count = nextCount;
+    enabled = nextEnabled;
     apply();
   };
-  apis.document.addEventListener('visibilitychange', onVisibility);
+
+  apis.document.addEventListener('visibilitychange', apply);
 
   return {
-    update(nextCount, nextEnabled) {
-      if (nextCount === count && nextEnabled === enabled) return;
-      count = nextCount;
-      enabled = nextEnabled;
-      apply();
-    },
+    update: set,
     dispose() {
-      apis.document.removeEventListener('visibilitychange', onVisibility);
-      unmark();
+      apis.document.removeEventListener('visibilitychange', apply);
+      set(0, false);
     },
   };
 }

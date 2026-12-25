@@ -57,6 +57,11 @@ export function listensTo(channelId: string, listen: ThisScreenPrefs['listen'], 
   return desktop || listen === 'all' || listen.includes(channelId);
 }
 
+/** The channels that can ring here now: switched on, and listened to. */
+export function listenedChannels(rows: readonly ChannelRow[] | undefined, listen: ThisScreenPrefs['listen'], desktop: boolean): ScreenChannel[] {
+  return [...screenChannels(rows).values()].filter((channel) => channel.enabled && listensTo(channel.id, listen, desktop));
+}
+
 /**
  * The channel of an alert on this screen: the first of its `screens`, in the
  * engine's order, that is a channel this screen knows, listens to and that is

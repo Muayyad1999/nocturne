@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { composeBurst, RateLimit, type BurstItem } from './burst';
+import { BURST_MS, BurstQueue, composeBurst, RateLimit, type BurstItem } from './burst';
 import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
 
 beforeEach(() => {
@@ -80,6 +80,54 @@ describe('bursts', () => {
     busy.announce(firing({ severity: 'high' }));
     await vi.advanceTimersByTimeAsync(2_000);
     expect(busy.frequencies().filter((frequency) => frequency === 880)).toHaveLength(13 * 3);
+  });
+
+  it('an alert outranks a test, and a test what is over, whatever their severities and their order', () => {
+    const low = item({ severity: 'low', sound: 'chime' });
+    const test = item({ kind: 'test', alertId: null, severity: null, slot: null, sound: 'siren' });
+    const over = item({ kind: 'resolved', severity: 'critical', slot: null, sound: 'double' });
+    for (const items of [[low, test, over], [over, test, low]]) expect(composeBurst(items).sound).toBe(low);
+    for (const items of [[test, over], [over, test]]) expect(composeBurst(items).sound).toBe(test);
+    expect(composeBurst([item({ kind: 'repeat', severity: 'medium' }), low]).sound?.severity).toBe('medium');
+  });
+
+  it('knows which alerts its sound and its line are for', () => {
+    const ids = (alerts: ReadonlySet<string> | null) => alerts && [...alerts];
+    const forWhom = (...items: BurstItem[]) => {
+      const composed = composeBurst(items);
+      return { sound: ids(composed.soundFor), line: ids(composed.lineFor) };
+    };
+    const news = item({ alertId: 'a', line: 'High alert: Interface down.' });
+    const again = item({ alertId: 'b', kind: 'repeat', slot: 3 });
+    const over = item({ alertId: 'c', kind: 'resolved', slot: null, line: 'Resolved: High CPU.' });
+    const test = item({ alertId: null, kind: 'test', severity: null, slot: null, line: 'This is a test.' });
+    expect(forWhom(news, again)).toEqual({ sound: ['a', 'b'], line: ['a'] });
+    // Nobody can answer what is over, or a test: they keep no siren going, and their words are said whole.
+    expect(forWhom(news, again, over)).toEqual({ sound: ['a', 'b'], line: null });
+    expect(forWhom(test, news)).toEqual({ sound: ['a'], line: null });
+    expect(forWhom(over, test)).toEqual({ sound: null, line: null });
+  });
+
+  it('gathers for two seconds from the first, each thing once, and not after the page is closed', async () => {
+    const bursts: string[][] = [];
+    const queue = new BurstQueue((items) => void bursts.push(items.map((each) => each.key)));
+    expect(queue.collecting).toBe(false);
+    queue.add(item({ key: 'a:0', alertId: 'a' }));
+    queue.add(item({ key: 'a:0', alertId: 'a' }));
+    await vi.advanceTimersByTimeAsync(BURST_MS - 1);
+    queue.add(item({ key: 'b:0', alertId: 'b' }));
+    expect(['a:0', 'b:0', 'b:1'].map((key) => queue.has(key))).toEqual([true, true, false]);
+    expect([bursts, queue.collecting]).toEqual([[], true]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([bursts, queue.collecting]).toEqual([[['a:0', 'b:0']], false]);
+
+    queue.add(item({ key: 'b:1', alertId: 'b' }));
+    await vi.advanceTimersByTimeAsync(BURST_MS);
+    expect(bursts.slice(1)).toEqual([['b:1']]);
+    queue.add(item({ key: 'b:2', alertId: 'b' }));
+    queue.dispose();
+    await vi.advanceTimersByTimeAsync(BURST_MS);
+    expect(bursts).toHaveLength(2);
   });
 
   it('counts an alert once, however many of its sounds the limit held back', async () => {

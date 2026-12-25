@@ -9,11 +9,11 @@
  * fifteen seconds.
  */
 
-import { soundRank, type BurstItem, type Composed } from './burst';
+import { soundRank, type Composed } from './burst';
 import type { Gate } from './gate';
 import { scoreFor } from './sounds';
-import type { Speaker } from './speech';
-import { LEAD_S, playBuffer, playScore, setVolume, type Output, type Playing } from './synth';
+import type { Said, Speaker } from './speech';
+import { LEAD_S, playBuffer, playScore, type Output, type Playing } from './synth';
 import type { ThisScreenPrefs } from './types';
 
 /**
@@ -34,12 +34,8 @@ export interface PlayerApis {
 }
 
 export interface Player {
-  /**
-   * Plays a burst's sound and says its line. `alerts` are the alerts it is
-   * for, or null when it is for something nobody can answer (a test, a
-   * resolved notice).
-   */
-  play(burst: Composed, alerts: ReadonlySet<string> | null, prefs: Pick<ThisScreenPrefs, 'volume' | 'voice'>): void;
+  /** Plays a burst's sound and says its line. */
+  play(burst: Composed, prefs: Pick<ThisScreenPrefs, 'volume' | 'voice'>): void;
   /** An alert needs no more sound here: what plays or is said only for it, and for others like it, stops. */
   answered(alertId: string): void;
   /** Stops the sound and the line. */
@@ -49,6 +45,7 @@ export interface Player {
 }
 
 interface Sound {
+  /** The alerts it is for that nobody has answered yet; null when it is for none (`Composed.soundFor`). */
   alerts: Set<string> | null;
   rank: number;
   /** Null while a person's own sound is still being read. */
@@ -56,15 +53,15 @@ interface Sound {
   stopped: boolean;
 }
 
-interface Said {
+interface Line {
   alerts: Set<string> | null;
-  takeBack: () => void;
+  said: Said;
 }
 
 export function createPlayer(apis: PlayerApis): Player {
   let sound: Sound | null = null;
   /** The line being said and the one waiting behind it. */
-  let said: Said[] = [];
+  let lines: Line[] = [];
 
   const stopSound = () => {
     if (!sound) return;
@@ -74,24 +71,28 @@ export function createPlayer(apis: PlayerApis): Player {
   };
 
   const hushSpeech = () => {
-    said = [];
+    lines = [];
     apis.speaker.stop();
   };
 
-  const start = (output: Output, item: BurstItem, alerts: ReadonlySet<string> | null): void => {
+  const start = (output: Output, item: NonNullable<Composed['sound']>, alerts: Composed['soundFor']): void => {
     const rank = soundRank(item);
     const { context } = output;
-    let after = sound?.playing?.end ?? 0;
-    if (sound && after - context.currentTime > TAIL_S) {
+    /** When the sound before this one ends; while it is still being read from this browser's database, no time soon. */
+    let before = sound?.playing?.end ?? (sound ? Infinity : 0);
+    if (sound && before - context.currentTime > TAIL_S) {
       // Only a person's own sound is long enough to be playing still when the
       // next burst is due. Two at once are a noise, and louder than either:
       // what is worse goes on and stands for both, as inside one burst;
       // otherwise the newer one takes over.
-      if (sound.rank < rank) return;
+      if (sound.rank < rank) {
+        for (const id of alerts ?? []) sound.alerts?.add(id);
+        return;
+      }
       stopSound();
-      after = 0;
+      before = 0;
     }
-    const at = () => (after > context.currentTime + LEAD_S ? after : undefined);
+    const at = () => (before > context.currentTime + LEAD_S ? before : undefined);
     const mine: Sound = { alerts: alerts && new Set(alerts), rank, playing: null, stopped: false };
     sound = mine;
     const channelSound = () => {
@@ -101,36 +102,26 @@ export function createPlayer(apis: PlayerApis): Player {
       channelSound();
       return;
     }
-    let settled = false;
-    const settle = (buffer: AudioBuffer | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
+    const tooLate = new Promise<null>((resolve) => setTimeout(() => resolve(null), OWN_SOUND_WAIT_MS));
+    void Promise.race([apis.ownSound(context).catch(() => null), tooLate]).then((buffer) => {
       if (mine.stopped) return;
       if (buffer) mine.playing = playBuffer(output, buffer, at());
       else channelSound();
-    };
-    const timer = setTimeout(() => settle(null), OWN_SOUND_WAIT_MS);
-    apis.ownSound(context).then(settle, () => settle(null));
+    });
   };
 
   return {
-    play({ sound: item, line }, alerts, prefs) {
+    play({ sound: item, soundFor, line, lineFor }, prefs) {
       const output = apis.gate.output(prefs.volume);
       if (!output) return;
-      setVolume(output, prefs.volume);
-      if (item) start(output, item, alerts);
+      if (item) start(output, item, soundFor);
       if (!line) return;
-      const takeBack = apis.speaker.say(line, { voice: prefs.voice, volume: prefs.volume });
-      said = [...said.slice(-1), { alerts: alerts && new Set(alerts), takeBack }];
+      const said = apis.speaker.say(line, { voice: prefs.voice, volume: prefs.volume });
+      lines = [...lines.filter((earlier) => earlier.said.pending()), { alerts: lineFor && new Set(lineFor), said }];
     },
     answered(alertId) {
       if (sound?.alerts?.delete(alertId) && sound.alerts.size === 0) stopSound();
-      said = said.filter((line) => {
-        if (!line.alerts?.delete(alertId) || line.alerts.size > 0) return true;
-        line.takeBack();
-        return false;
-      });
+      for (const { alerts, said } of lines) if (alerts?.delete(alertId) && alerts.size === 0) said.takeBack();
     },
     hush() {
       stopSound();

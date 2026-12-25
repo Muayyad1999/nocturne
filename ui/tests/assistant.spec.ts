@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openApp, pageLoaded, watchConsole } from './support/app';
+import { goTo, openApp, pageLoaded, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 import { rpcFor, type Rpc } from './support/seed';
 
@@ -726,6 +726,151 @@ test.describe('approvals', () => {
     expect(console.messages).toEqual([]);
   });
 
+  test('a question outlives the window it was asked in, and is answered from the next', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc, { confirmReads: true });
+    await seedDevice(rpc);
+
+    model.reply([
+      text('Let me look. '),
+      calls('run_commands', { devices: ['core-rtr1'], commands: ['show version'] }, 'call_outlives'),
+    ]);
+    model.reply([text('Then I leave it at that.'), stopped()]);
+
+    await openApp(page, '/assistant', { backend });
+    await ask(page, 'read the version off core-rtr1');
+    const card = page.getByRole('group', { name: 'Approval needed' });
+    await expect(card).toContainText('show version');
+
+    // The event that asked is gone, and the turn waits for minutes. Whoever
+    // reloads the page is asked again, and told that the rest is still to come.
+    await page.reload();
+    await pageLoaded(page);
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText('show version');
+    await expect(page.getByText(/already being written/)).toBeVisible();
+
+    // So is whoever goes to look at something else and comes back,
+    await goTo(page, '/devices');
+    await expect(page.getByRole('heading', { name: 'Devices', level: 1 })).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await goTo(page, '/assistant');
+    await expect(card).toContainText('show version');
+
+    // and whoever opens the dock on another screen.
+    await goTo(page, '/devices');
+    await expect(card).toHaveCount(0);
+    await page.keyboard.press('Control+j');
+    const dock = page.getByRole('complementary', { name: 'Assistant' });
+    await expect(dock.getByRole('group', { name: 'Approval needed' })).toContainText('show version');
+
+    // It is the question the turn is waiting on, not a picture of it.
+    await dock.getByRole('group', { name: 'Approval needed' }).getByRole('button', { name: 'Deny' }).click();
+    await expect(dock.getByText('Then I leave it at that.')).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await expect(dock.getByRole('button', { name: /Run commands/ })).toContainText('denied by the user');
+    await expect(dock.getByText(/already being written/)).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
+
+  test('a question is asked whatever becomes of the event that asked it', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc, { confirmReads: true });
+    await seedDevice(rpc);
+
+    const commands = ['show version', 'show clock', 'show users'];
+    commands.forEach((command, index) => {
+      model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: [command] }, `call_lost_${index}`)]);
+    });
+    model.reply([text('Three times no.'), stopped()]);
+
+    // What can happen to it on its way: the server drops events for a window
+    // that has fallen behind, and says so; it is gone and nobody says a word;
+    // the socket goes with it.
+    let lost = 0;
+    await page.routeWebSocket(/\/api\/events/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (typeof message !== 'string' || !message.includes('"approval_needed"')) {
+          socket.send(message);
+          return;
+        }
+        lost += 1;
+        if (lost === 1) socket.send(JSON.stringify({ topic: 'events.lagged', payload: { missed: 1 }, at: Date.now() }));
+        if (lost === 3) void socket.close({ code: 1012, reason: 'the server is starting again' });
+      });
+    });
+
+    await openApp(page, '/assistant', { backend });
+    await ask(page, 'read three things off core-rtr1');
+    const card = page.getByRole('group', { name: 'Approval needed' });
+    for (const command of commands) {
+      await expect(card).toHaveCount(1);
+      await expect(card).toContainText(command);
+      await card.getByRole('button', { name: 'Deny' }).click();
+    }
+    await expect(page.getByText('Three times no.')).toBeVisible();
+    await expect(card).toHaveCount(0);
+    expect(lost).toBe(3);
+    // Every step is there once the turn has ended, the ones with a hole too.
+    await expect(page.getByRole('button', { name: /Run commands/ })).toHaveCount(3);
+    await expect(page.getByText(/did not reach this window/)).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
+
+  test('the window that asked is not told that it came late when the chat is slow to be read', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc, { confirmReads: true });
+    await seedDevice(rpc);
+    model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: ['show version'] }, 'call_slow')]);
+    model.reply([text('Done.'), stopped()]);
+
+    // The read that opens the conversation is answered after the message was
+    // sent and the turn has begun, as a busy machine does it.
+    let release: () => void = () => {};
+    const sent = new Promise<void>((done) => (release = done));
+    let reads = 0;
+    await page.route('**/api/rpc', async (route) => {
+      const { method } = route.request().postDataJSON() as { method: string };
+      if (method === 'ai.chats.get' && (reads += 1) === 1) await sent;
+      await route.continue();
+    });
+
+    await openApp(page, '/assistant', { backend });
+    await ask(page, 'read the version off core-rtr1');
+    await expect.poll(() => model.requests.at(-1)?.messages).toBeDefined();
+    await expect
+      .poll(async () => {
+        const [chat] = await rpc<{ id: string }[]>('ai.chats.list');
+        const view = await rpc<{ approvals: unknown[] }>('ai.chats.get', { id: chat?.id });
+        return view.approvals.length;
+      })
+      .toBe(1);
+    release();
+
+    const card = page.getByRole('group', { name: 'Approval needed' });
+    await expect(card).toContainText('show version');
+    // Everything since it asked is here, the step included, and the message once.
+    await expect(page.getByRole('button', { name: /Run commands/ })).toHaveCount(1);
+    await expect(page.getByText(/already being written|did not reach this window/)).toHaveCount(0);
+    await expect(log(page).getByText('read the version off core-rtr1', { exact: true })).toHaveCount(1);
+    await card.getByRole('button', { name: 'Deny' }).click();
+    await expect(page.getByText('Done.')).toBeVisible();
+
+    expect(console.messages).toEqual([]);
+  });
+
   test('a character that would make a line read backwards is written out, on the card and on the step', async ({
     page,
     request,
@@ -1105,7 +1250,8 @@ test.describe('questions that write a record', () => {
     // characters, a scan names at most sixteen ranges), so it never asks
     // anything like these. The screen must not lean on that. The turn, its
     // calls and the answers are real; only the words of each question are
-    // replaced on their way from the engine to the page.
+    // replaced on their way from the engine to the page, on both ways there:
+    // the event that asks, and the chat, which is read again while it waits.
     const console = watchConsole(page);
     const rpc = rpcFor(request, backend);
     await reset(rpc);
@@ -1146,6 +1292,14 @@ test.describe('questions that write a record', () => {
         }
         socket.send(message);
       });
+    });
+    await page.route('**/api/rpc', async (route) => {
+      const { method } = route.request().postDataJSON() as { method: string };
+      if (method !== 'ai.chats.get') return route.fallback();
+      const response = await route.fetch();
+      const answer = (await response.json()) as { result: { approvals: { call_id: string; detail: string }[] } };
+      for (const question of answer.result.approvals) question.detail = asked.get(question.call_id) ?? question.detail;
+      await route.fulfill({ response, json: answer });
     });
 
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -1700,6 +1854,107 @@ test.describe('the dock', () => {
     });
     await expect(dock.getByRole('group', { name: 'Data the assistant read' })).toHaveCount(2);
     expect(await left()).toBeLessThan(2);
+
+    // The order one card follows another in: the last one goes, the browser
+    // moves the view up to stay inside what is left, and before a frame has
+    // reported any of it the next one is there. Here one step closes and the
+    // other opens. The view the browser moved must not pass for one the
+    // reader moved, or the next card's buttons are left under the fold.
+    await transcript.evaluate(async (element) => {
+      const header = (title: string) =>
+        [...element.querySelectorAll('button')].find((button) => button.textContent?.startsWith(title));
+      const opened = () => element.querySelectorAll('[role="group"][aria-label="Data the assistant read"]').length;
+      /** Clicks, and waits until it is drawn: in microtasks, so that no frame can come in between. */
+      const toggle = async (title: string, count: number) => {
+        header(title)?.click();
+        for (let turn = 0; turn < 200 && opened() !== count; turn += 1) await Promise.resolve();
+        if (opened() !== count) throw new Error(`${title} was not drawn before the next frame`);
+      };
+      const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+      await toggle('List devices', 1);
+      await frame();
+      await frame();
+      const before = element.scrollTop;
+      await toggle('Alerts', 0);
+      // Asking how tall it is lays it out, and moves the view.
+      if (element.scrollHeight - element.clientHeight >= before) throw new Error('the view was not moved');
+      await toggle('List devices', 1);
+      await frame();
+      await frame();
+    });
+    expect(await left()).toBeLessThan(2);
+
+    // Typing is not held back while a question is open, and every new line in
+    // the message field takes its height from the transcript.
+    const field = dock.getByRole('textbox', { name: 'Message to the assistant' });
+    const room = () => transcript.evaluate((element) => element.clientHeight);
+    const whole = await room();
+    await field.fill(Array.from({ length: 6 }, (_unused, index) => `line ${index + 1}`).join('\n'));
+    await expect.poll(room).toBeLessThan(whole - 60);
+    await expect.poll(left).toBeLessThan(2);
+
+    // Whoever has scrolled up to read stays where they are.
+    await transcript.evaluate((element) => element.scrollTo({ top: 0 }));
+    await expect.poll(left).toBeGreaterThan(60);
+    await field.fill('');
+    await expect.poll(room).toBe(whole);
+    expect(await transcript.evaluate((element) => element.scrollTop)).toBe(0);
+
+    expect(console.messages).toEqual([]);
+  });
+
+  test('tells whoever is reading further up that a question waits, and takes them to it', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc, { confirmReads: true });
+    await seedDevice(rpc);
+
+    model.reply([
+      text('The inventory and the alerts agree. '.repeat(60)),
+      calls('run_commands', { devices: ['core-rtr1'], commands: ['show version'] }, 'call_further_up_1'),
+    ]);
+    model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: ['show clock'] }, 'call_further_up_2')]);
+    model.reply([text('Twice no.'), stopped()]);
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openApp(page, '/devices', { backend, dock: true });
+    const dock = page.getByRole('complementary', { name: 'Assistant' });
+    const field = dock.getByRole('textbox', { name: 'Message to the assistant' });
+    await field.fill('do they agree?');
+    await field.press('Enter');
+    const card = dock.getByRole('group', { name: 'Approval needed' });
+    const show = dock.getByRole('button', { name: 'Show', exact: true });
+    await expect(card).toContainText('show version');
+    // The last thing to arrive on it, once the list of tools has answered.
+    await expect(card).toContainText('devices.exec');
+    await expect(card).toBeInViewport({ ratio: 0.99 });
+    await expect(show).toHaveCount(0);
+
+    // Nothing moves the view of somebody who went up to read. But the turn
+    // gives up on a question after a few minutes, so they are told of it.
+    const transcript = dock.getByRole('log', { name: 'Conversation' });
+    await transcript.evaluate((element) => element.scrollTo({ top: 0 }));
+    await expect(show).toBeVisible();
+    await expect(card).not.toBeInViewport();
+
+    // The first is answered in another window, and the next one is asked
+    // while they are still up there.
+    const [chat] = await rpc<{ id: string }[]>('ai.chats.list');
+    await rpc('ai.approve', { chat_id: chat?.id, call_id: 'call_further_up_1', allow: false });
+    await expect(card).toContainText('show clock');
+    await expect(show).toBeVisible();
+    await expect(card).not.toBeInViewport();
+    expect(await transcript.evaluate((element) => element.scrollTop)).toBe(0);
+
+    await show.click();
+    await expect(card).toBeInViewport({ ratio: 0.99 });
+    await expect(show).toHaveCount(0);
+    // The button is gone, and the keyboard is where the question is.
+    await expect(transcript).toBeFocused();
+    await card.getByRole('button', { name: 'Deny' }).click();
+    await expect(dock.getByText('Twice no.')).toBeInViewport();
+    await expect(card).toHaveCount(0);
 
     expect(console.messages).toEqual([]);
   });

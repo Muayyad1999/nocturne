@@ -34,6 +34,8 @@ export interface OwnSoundInfo {
   bytes: number;
   duration_ms: number;
   severities: Severity[];
+  /** How often a file of the same name, size and length has taken its place; the tabs of a browser could not tell them apart otherwise. */
+  again?: number;
 }
 
 export type SoundState =

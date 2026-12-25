@@ -43,7 +43,6 @@ export function alertPath(alertId: string): string {
 }
 
 function toneOf(line: StripLine) {
-  if (line.kind === 'test') return 'info';
   if (line.kind === 'resolved') return 'ok';
   return line.alert ? severityTone(line.alert.severity) : 'info';
 }
@@ -100,9 +99,7 @@ function usePressGuard(target: string, opening?: RefObject<boolean>) {
       // A click from the keyboard has no press before it (`detail` is 0).
       const began = event.detail === 0 ? target : (pressedOn.current ?? target);
       pressedOn.current = null;
-      if (performance.now() - since.current >= PRESS_GUARD_MS && began === target) return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (performance.now() - since.current < PRESS_GUARD_MS || began !== target) event.stopPropagation();
     },
   };
 }
@@ -215,7 +212,8 @@ function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; r
   const [shown, setShown] = useState(LIST_PAGE);
   const left = lines.length - shown;
   const opening = useRef(true);
-  // Runs after the rows' own layout effects, which read it.
+  // Runs after the rows' own layout effects, which read it. Given back for
+  // the second time React's strict mode mounts everything.
   useEffect(() => {
     opening.current = false;
     return () => {
