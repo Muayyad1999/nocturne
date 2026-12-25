@@ -8,7 +8,7 @@
  */
 
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Ellipsis, RefreshCw, SlidersHorizontal, Trash } from 'lucide-react';
+import { ArrowLeft, Ellipsis, SlidersHorizontal, Trash } from 'lucide-react';
 import { useState } from 'react';
 import { invalidateMethods, useEvent, useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
 import type { MonitorRadioUpdatedEvent } from '@/api/types/monitor';
@@ -44,7 +44,7 @@ import { HistoryPanel } from './History';
 import { Ladder } from './Ladder';
 import { LinkCharts } from './LinkCharts';
 import { LinkSettings } from './LinkSettings';
-import { HeldBy, Notices, Unverified } from './parts';
+import { HeldBy, Notices, ReadButton, Unverified } from './parts';
 import styles from './Radio.module.css';
 import { RecommendationPanel } from './Recommendation';
 import { airText, CONTROL, endName, ONE_SIDED, sentence, STATE, stateDetail } from './words';
@@ -175,26 +175,23 @@ function LinkView({
             {state.label}
           </StatusPill>
           {lab && <LabPill />}
-          {link.pairing.confidence === 'one_sided' && (
+          {seenFromOneEnd(detail) && (
             <Badge variant="outline" title={ONE_SIDED}>
               one end only
             </Badge>
           )}
           <div className={styles.headActions}>
             {canRead && ours.length > 0 && (
-              <Button
-                size="sm"
-                icon={RefreshCw}
-                loading={readAgain.pending}
-                onClick={() =>
+              <ReadButton
+                label="Read again…"
+                reading={readAgain}
+                onRead={() =>
                   void readAgain.run(
                     names.filter((_, side) => link.ends[side as 0 | 1].device_id != null).join(' and '),
                     ours,
                   )
                 }
-              >
-                Read again…
-              </Button>
+              />
             )}
             {canSave && (
               <Button size="sm" icon={SlidersHorizontal} onClick={() => setEditing(true)}>
@@ -279,6 +276,14 @@ function LinkView({
     </Page>
   );
 }
+
+/**
+ * A pair that a person made does not say whether both ends were ever seen.
+ * The list knows; here it shows in an end that no radio was read of.
+ */
+const seenFromOneEnd = ({ link, ends }: LinkDetail) =>
+  link.pairing.confidence === 'one_sided' ||
+  (link.pairing.confidence === 'manual' && ends.some(({ radio }) => radio == null));
 
 /**
  * A sector with one station awake looks exactly like a link, so a link whose

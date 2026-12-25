@@ -1,8 +1,9 @@
 /** The small pieces the list and a link's page share. */
 
-import { Bell, CalendarClock, CircleAlert, OctagonAlert, TriangleAlert } from 'lucide-react';
+import { Bell, CalendarClock, CircleAlert, OctagonAlert, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import type { Job } from '@/api/types/core';
 import type { RadioStatusSummary } from '@/api/types/radio';
 import { Badge } from '@/design/Badge';
 import { Button, type ButtonProps } from '@/design/Button';
@@ -10,6 +11,7 @@ import { Card } from '@/design/Card';
 import { Icon } from '@/design/Icon';
 import { TimeAgo } from '@/design/TimeAgo';
 import { cx } from '@/lib/cx';
+import { formatCount } from '@/lib/format';
 import shared from '../Monitoring.module.css';
 import { severityLabel, severityTone } from '../vocab';
 import styles from './Radio.module.css';
@@ -182,6 +184,41 @@ export function Notices({ status, linkId, nameOf }: NoticesProps) {
           </div>
         </Card>
       )}
+    </>
+  );
+}
+
+/**
+ * Asks for a reading of the radios. Sixty of them take minutes, so while it
+ * runs it says beside the button how far it is, and leads to the job, where
+ * what it met is written down and where it can be cancelled.
+ */
+export function ReadButton({
+  label,
+  reading: { pending, job },
+  onRead,
+}: {
+  label: string;
+  reading: { pending: boolean; job: Job | null };
+  onRead: () => void;
+}) {
+  return (
+    <>
+      {job && (
+        <Link className={shared.deviceLink} to={`/ops/jobs?job=${encodeURIComponent(job.id)}`}>
+          Reading…{job.total > 1 && ` ${formatCount(job.done)} of ${formatCount(job.total)} devices done`}
+        </Link>
+      )}
+      <Button
+        size="sm"
+        icon={RefreshCw}
+        loading={pending}
+        // A busy button hides its words, and its name goes with them.
+        aria-label={pending ? label : undefined}
+        onClick={onRead}
+      >
+        {label}
+      </Button>
     </>
   );
 }

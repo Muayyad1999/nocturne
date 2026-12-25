@@ -4,6 +4,7 @@
  * what a list with nothing in it tells a person to do.
  */
 
+import { act } from 'react';
 import { Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LinkSummary } from '@/api/types/radio';
@@ -264,6 +265,16 @@ describe('a list with nothing in it', () => {
     expect(document.querySelector('input[aria-label="Search radio links"]')).toBeNull();
   });
 
+  it('does not offer to read it once more while that is being done', async () => {
+    world.coverage = world.coverage.map((entry) => ({ ...entry, state: 'never' as const, at: null }));
+    await open();
+    const [, offered] = controls('Read the radios…');
+    await act(async () => offered?.click());
+    await later();
+    await press('Read now');
+    expect(controls('Read the radios…')).toHaveLength(1);
+  });
+
   it('offers no read to a build that has none', async () => {
     world.methods.delete('radio.links.refresh');
     world.coverage = world.coverage.map((entry) => ({ ...entry, state: 'never' as const, at: null }));
@@ -323,6 +334,21 @@ describe('what can be done from the list', () => {
     expect(world.asked('radio.links.refresh')).toEqual([]);
     await press('Read now');
     expect(world.asked('radio.links.refresh')).toEqual([{}]);
+  });
+
+  it('says how far a reading of every device is, for as long as it runs', async () => {
+    await open();
+    await press('Read the radios…');
+    await press('Read now');
+    Object.assign(world.reading!, { done: 3 });
+    emit('jobs.changed', world.reading);
+    await later(1_000);
+    // One of the twelve is of a type whose radios nobody can read.
+    expect(control('Reading… 3 of 11 devices done').getAttribute('href')).toBe('/ops/jobs?job=job-1');
+    // The words are hidden behind the spinner; what it is called is not.
+    expect(control('Read the radios…').getAttribute('aria-busy')).toBe('true');
+    await press('Read the radios…');
+    expect(controls('Read now'), 'a second reading while the first runs').toEqual([]);
   });
 
   it('is nothing that this build lacks', async () => {

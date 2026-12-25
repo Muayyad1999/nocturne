@@ -496,6 +496,46 @@ describe('a build that plans nothing', () => {
   });
 });
 
+describe('a build with a part of the feature missing', () => {
+  it('says that it takes no surveys, and does not ask for them', async () => {
+    world.methods.delete('radio.surveys');
+    await open();
+    expect(text(panel('Evidence'))).toContain('This copy of Nocturne takes no surveys.');
+    // Not that they failed, nor that these two ends have none: nobody here can know.
+    expect(text(panel('Evidence'))).not.toMatch(/could not be read|was never surveyed/);
+    emit('radio.survey.stored', { link_id: 'rl-tower', survey_id: 's9', ok: true });
+    await later(3_000);
+    expect([...world.unknown]).toEqual([]);
+  });
+
+  it('promises no history where nothing records one', async () => {
+    world.methods.delete('monitor.radio');
+    world.overrides['metrics.series'] = () => [];
+    await open();
+    expect(text(panel('History of the signal'))).toContain('This copy of Nocturne records no radio figures');
+    expect(text(panel('History of the signal'))).not.toContain('The charts fill');
+    expect([...world.unknown]).toEqual([]);
+  });
+});
+
+describe('a pair that a person made', () => {
+  const marked = () => [...document.querySelectorAll('[title]')].some((entry) => entry.textContent === 'one end only');
+
+  it('is seen from one end only for as long as nothing was read from the other', async () => {
+    const { detail } = world.find('rl-tower');
+    detail.link.pairing.confidence = 'manual';
+    Object.assign(detail.ends[1], { radio: null, peer: null });
+    await open();
+    expect(marked()).toBe(true);
+  });
+
+  it('is of two ends once both were read', async () => {
+    world.find('rl-tower').detail.link.pairing.confidence = 'manual';
+    await open();
+    expect(marked()).toBe(false);
+  });
+});
+
 describe('reading the two radios again', () => {
   const button = () => control('Read again…');
   const said = () => useToasts.getState().toasts.map(({ tone, title, description }) => [tone, title, description]);
@@ -517,13 +557,17 @@ describe('reading the two radios again', () => {
     expect(world.asked('radio.links.refresh')).toEqual([{ device_ids: ['d-tower-a', 'd-tower-b'] }]);
     expect(button().getAttribute('aria-busy')).toBe('true');
     // A job says how far it is, and that is not its end.
+    world.reading!.done = 1;
     emit('jobs.changed', world.reading);
     await later(1_000);
     expect(button().getAttribute('aria-busy')).toBe('true');
+    // Where it can be cancelled, and where what it met is written down.
+    expect(control('Reading… 1 of 2 devices done').getAttribute('href')).toBe('/ops/jobs?job=job-1');
 
     world.find('rl-tower').detail.ends[1].peer!.signal_dbm = -71;
     await end({ result: { asked: 2, failed: [], made: [] } });
     expect(button().getAttribute('aria-busy')).toBeNull();
+    expect(text()).not.toContain('Reading…');
     expect(text(panel('Slave: TOWER-B'))).toMatch(/Signal it receives−71\sdBm/);
     expect(said()).toEqual([['success', 'The radios were read again', undefined]]);
   });
@@ -534,7 +578,25 @@ describe('reading the two radios again', () => {
     world.find('rl-tower').detail.ends[1].read_error = why;
     await end({ result: { asked: 2, failed: [{ device_id: 'd-tower-b', name: 'TOWER-B', error: why }], made: [] } });
     expect(text(panel('Slave: TOWER-B'))).toContain(`Not read at the latest attempt: ${why}.`);
-    expect(said()).toEqual([['warning', '1 device could not be read', `TOWER-B: ${why}`]]);
+    // The reason names the device itself, so the message does not name it twice.
+    expect(said()).toEqual([['warning', '1 device could not be read', why]]);
+  });
+
+  it('names the device where the reason does not, and says how many there are', async () => {
+    const failed = [
+      { device_id: 'd-tower-a', name: 'TOWER-A', error: 'the session timed out after 10 s' },
+      { device_id: 'd-tower-b', name: 'TOWER-B', error: 'no route to it' },
+    ];
+    await end({ result: { asked: 2, failed, made: [] } });
+    expect(said()).toEqual([['warning', '2 devices could not be read', 'The first: TOWER-A: the session timed out after 10 s']]);
+  });
+
+  it('is no success when rows of an answer had to be left out', async () => {
+    const incomplete = [{ device_id: 'd-tower-b', name: 'TOWER-B', error: 'what is registered on them: 2 lines could not be read' }];
+    await end({ result: { asked: 2, failed: [], incomplete, made: [] } });
+    expect(said()).toEqual([
+      ['warning', '1 device could be read only in part', 'TOWER-B: what is registered on them: 2 lines could not be read'],
+    ]);
   });
 
   it('says why when nothing was read, and that it was cancelled', async () => {

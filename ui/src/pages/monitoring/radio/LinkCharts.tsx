@@ -4,7 +4,7 @@ import { ChartLine } from 'lucide-react';
 import { useState } from 'react';
 import type { SeriesSummary } from '@/api/types/monitor';
 import type { LinkDetail, Move } from '@/api/types/radio';
-import { useRpc } from '@/api/hooks';
+import { useHasMethod, useRpc } from '@/api/hooks';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
 import { Panel } from '@/design/Panel';
@@ -54,6 +54,8 @@ export function useRecorded(detail: LinkDetail): { recorded: Recorded; pending: 
 
 export function LinkCharts({ detail, names, moves }: { detail: LinkDetail; names: Names; moves: readonly Move[] | undefined }) {
   const [rangeId, setRangeId] = useState(FIRST);
+  // The monitor records what the radios say, and its part of it can be missing.
+  const recording = useHasMethod('monitor.radio') !== false;
   const span = range(rangeId);
   // The window starts where it did until a twenty-fourth of it has gone by:
   // a start that moved with every read would be a new question each time,
@@ -86,8 +88,12 @@ export function LinkCharts({ detail, names, moves }: { detail: LinkDetail; names
         <EmptyState
           size="compact"
           icon={ChartLine}
-          title="Nothing is recorded of this link yet"
-          description="Its figures are recorded each time its radios are read. The charts fill from the first read on."
+          title={recording ? 'Nothing is recorded of this link yet' : 'This copy of Nocturne records no radio figures'}
+          description={
+            recording
+              ? 'Its figures are recorded each time its radios are read. The charts fill from the first read on.'
+              : 'It shows what the radios said at the latest read, above, and keeps nothing of the reads before it.'
+          }
         />
       ) : (
         <div className={styles.stack}>

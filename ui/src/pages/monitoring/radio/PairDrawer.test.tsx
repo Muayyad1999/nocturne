@@ -58,6 +58,15 @@ describe('a pair made by hand', () => {
     expect(where()).toBe('/monitoring/radio?state=held&link=rl-made');
   });
 
+  it('says of a device with no radio to choose what is known of its radios', async () => {
+    world.coverage = world.coverage.map((entry) => (entry.device_id === 'd-core' ? { ...entry, state: 'no_radio' as const } : entry));
+    await open();
+    await device(0, 'CORE-SW1');
+    expect(text()).toContain('This device had no radio when it was last read.');
+    await device(0, 'FAR-HILL');
+    expect(text()).toContain('No radio has been read on this device yet. Type its interface as the device names it.');
+  });
+
   it('stays open, with the reason, when it is refused', async () => {
     world.overrides['radio.link.save'] = () => {
       throw new Refusal('conflict', 'wlan1 of TOWER-A is an end of another link already');

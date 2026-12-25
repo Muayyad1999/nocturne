@@ -56,7 +56,7 @@ import {
   useReadAgain,
 } from './data';
 import { PairDrawer } from './PairDrawer';
-import { Notices, Two, Unverified } from './parts';
+import { Notices, ReadButton, Two, Unverified } from './parts';
 import styles from './Radio.module.css';
 import {
   airText,
@@ -237,14 +237,7 @@ export function LinksTab() {
           </Button>
         )}
         {canRead && (
-          <Button
-            size="sm"
-            icon={RefreshCw}
-            loading={readAgain.pending}
-            onClick={() => void readAgain.run('every device')}
-          >
-            Read the radios…
-          </Button>
+          <ReadButton label="Read the radios…" reading={readAgain} onRead={() => void readAgain.run('every device')} />
         )}
       </Toolbar>
 
@@ -263,7 +256,7 @@ export function LinksTab() {
           <NoLinks
             coverage={coverage}
             readsRunning={settings.data?.pair_after_reads}
-            onRead={canRead ? () => void readAgain.run('every device') : undefined}
+            onRead={canRead && !readAgain.pending ? () => void readAgain.run('every device') : undefined}
             onPair={canPair ? () => setPairing(true) : undefined}
           />
         </Card>

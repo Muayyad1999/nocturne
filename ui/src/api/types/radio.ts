@@ -620,12 +620,27 @@ export interface RadioRefreshParams {
   device_ids?: string[];
 }
 
-/** The `result` of that job, as much of it as the screens read *(not in the contract)*. */
+/** One device in the `result` of a reading. */
+export interface RadioRefreshProblem {
+  device_id: string;
+  name: string;
+  error: string;
+}
+
+/** The `result` of that job *(not in the contract)*. */
 export interface RadioRefreshResult {
+  /** How many devices it was to read. */
+  asked: number;
   /** Devices whose radios could not be read, or were not because the reading was stopped. */
-  failed?: { device_id: string; name: string; error: string }[];
+  failed: RadioRefreshProblem[];
+  /** Devices that answered with rows nobody could make sense of, which were left out. */
+  incomplete: RadioRefreshProblem[];
+  /** Devices that were named and not asked, because no radio of theirs can be read. */
+  skipped: { device_id: string; name: string; why: string }[];
   /** Links that were found by it. */
-  made?: { id: string; name: string }[];
+  made: { id: string; name: string }[];
+  /** How many links there are now. */
+  links: number;
 }
 
 /** `radio.survey.request` → {@link RadioChange} */

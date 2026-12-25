@@ -26,7 +26,11 @@ function be(count: number): string {
   return `${formatCount(count)} ${count === 1 ? 'is' : 'are'}`;
 }
 
-/** Every state that occurs, each in words of its own. */
+/**
+ * Every state that occurs, each in words of its own. The list beside it goes
+ * on showing what was read before, so where a read failed or was put off this
+ * says that it speaks of the latest attempt.
+ */
 export function coverageSentence(counts: Counts): string {
   const rest = [
     counts.failed > 0 ? `${formatCount(counts.failed)} could not be read` : null,
@@ -36,9 +40,27 @@ export function coverageSentence(counts: Counts): string {
     counts.unsupported > 0 ? `${be(counts.unsupported)} of a type whose radios are not collected` : null,
   ].filter((entry) => entry !== null);
   if (rest.length === 0) return `Radios were read on ${plural(counts.ok, 'device')}.`;
+  const lately = counts.failed + counts.held > 0;
   return counts.ok === 0
-    ? `No radio was read. Of the devices, ${rest.join('; ')}.`
-    : `Radios were read on ${plural(counts.ok, 'device')}. Of the others, ${rest.join('; ')}.`;
+    ? `${lately ? 'At the latest attempt no radio' : 'No radio'} was read. Of the devices, ${rest.join('; ')}.`
+    : `${lately ? 'At the latest attempt radios' : 'Radios'} were read on ${plural(counts.ok, 'device')}. Of the others, ${rest.join('; ')}.`;
+}
+
+/** Why no radio of a device can be chosen by name when two are paired by hand. */
+export function whyNoneToChoose(state: RadioReadState | undefined): string {
+  const instead = 'Type its interface as the device names it.';
+  switch (state) {
+    case 'no_radio':
+      return 'This device had no radio when it was last read.';
+    case 'unsupported':
+      return `Radios are not collected from a device of this type. ${instead}`;
+    case 'failed':
+      return `Its radios could not be read at the latest attempt. ${instead}`;
+    case 'held':
+      return `Its radios are not read while a radio change holds the device. ${instead}`;
+    default:
+      return `No radio has been read on this device yet. ${instead}`;
+  }
 }
 
 /** The devices a person can do something about: the read failed, waits, or never ran. */

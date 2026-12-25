@@ -943,22 +943,26 @@ export class RadioWorld {
       case 'radio.link.delete':
         this.links = this.links.filter((entry) => entry !== this.find(params['id']));
         return null;
-      case 'radio.links.refresh':
+      case 'radio.links.refresh': {
+        const asked =
+          (params as RadioRefreshParams).device_ids ??
+          this.coverage.filter(({ state }) => state !== 'unsupported').map(({ device_id }) => device_id);
         this.reading = {
           id: `job-${this.asked(method).length}`,
           kind: 'radio.refresh',
           title: 'Read the radios',
           state: 'running',
           origin: 'user',
-          device_ids: (params as RadioRefreshParams).device_ids ?? [],
+          device_ids: asked,
           done: 0,
-          total: 0,
+          total: asked.length,
           message: '',
           started_at: NOW,
           log: [],
           log_dropped: 0,
         };
         return { job_id: this.reading.id };
+      }
       case 'jobs.get':
         if (params['id'] !== this.reading?.id) throw new Refusal('not_found', 'there is no such job');
         return this.reading;

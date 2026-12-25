@@ -4,6 +4,7 @@
  */
 
 import { useState } from 'react';
+import { useHasMethod } from '@/api/hooks';
 import type { LinkDetail, Survey } from '@/api/types/radio';
 import { Badge } from '@/design/Badge';
 import { ErrorState } from '@/design/ErrorState';
@@ -32,6 +33,7 @@ export function EvidencePanel({
   lab: boolean;
 }) {
   const [open, setOpen] = useState<Survey | null>(null);
+  const taken = useHasMethod('radio.surveys');
   const rows = surveys.data?.rows ?? [];
   // Which hours a survey is of is worked out against the link's own traffic,
   // by the evaluation that used it.
@@ -117,7 +119,12 @@ export function EvidencePanel({
 
         <section className={styles.stack}>
           <h4 className={styles.heading}>Surveys</h4>
-          {surveys.isError && !surveys.data ? (
+          {taken === false ? (
+            <p className={styles.text}>
+              This copy of Nocturne takes no surveys. What is on the channels this link does not use is unknown, which is
+              not the same as quiet.
+            </p>
+          ) : surveys.isError && !surveys.data ? (
             <ErrorState
               size="compact"
               title="The surveys could not be read"

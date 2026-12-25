@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RadioDeviceCoverage, RadioReadState } from '@/api/types/monitor';
-import { countStates, coverageSentence, unread, whyNoLinks } from './coverage';
+import { countStates, coverageSentence, unread, whyNoLinks, whyNoneToChoose } from './coverage';
 
 function devices(...states: RadioReadState[]): RadioDeviceCoverage[] {
   return states.map((state, index) => ({ device_id: `d${index}`, state, at: null, unverified: false, error: null }));
@@ -10,12 +10,22 @@ describe('how far the radio reads got', () => {
   it('names every state that occurs, each in its own words', () => {
     const sentence = coverageSentence(countStates(devices('ok', 'ok', 'failed', 'held', 'held', 'never', 'no_radio', 'unsupported')));
     expect(sentence).toBe(
-      'Radios were read on 2 devices. Of the others, 1 could not be read; 2 are not read while a radio change holds them; 1 has not been read yet; 1 has no radio; 1 is of a type whose radios are not collected.',
+      'At the latest attempt radios were read on 2 devices. Of the others, 1 could not be read; 2 are not read while a radio change holds them; 1 has not been read yet; 1 has no radio; 1 is of a type whose radios are not collected.',
     );
   });
 
   it('says nothing of others where there are none', () => {
     expect(coverageSentence(countStates(devices('ok')))).toBe('Radios were read on 1 device.');
+  });
+
+  it('does not deny the figures that stand beside it when the latest read of every radio failed', () => {
+    expect(coverageSentence(countStates(devices('failed', 'failed', 'held')))).toBe(
+      'At the latest attempt no radio was read. Of the devices, 2 could not be read; 1 is not read while a radio change holds it.',
+    );
+    // Nothing went wrong here, so there is no attempt to speak of.
+    expect(coverageSentence(countStates(devices('ok', 'never')))).toBe(
+      'Radios were read on 1 device. Of the others, 1 has not been read yet.',
+    );
   });
 
   it('does not count a device that was not asked as one without a radio', () => {
@@ -27,6 +37,17 @@ describe('how far the radio reads got', () => {
   it('lists the devices something can be done about, the failed ones first', () => {
     const rows = unread(devices('never', 'ok', 'failed', 'unsupported', 'held', 'no_radio'));
     expect(rows.map((row) => row.state)).toEqual(['failed', 'held', 'never']);
+  });
+});
+
+describe('a device with no radio to choose', () => {
+  it('says why for each state of its reads, and asks for a name only where there may be one', () => {
+    const states: RadioReadState[] = ['no_radio', 'unsupported', 'failed', 'held', 'never'];
+    const said = states.map(whyNoneToChoose);
+    expect(new Set(said).size).toBe(states.length);
+    expect(states.filter((_, index) => said[index]?.includes('Type its interface'))).toEqual(['unsupported', 'failed', 'held', 'never']);
+    // What the monitor says nothing of was not read.
+    expect(whyNoneToChoose(undefined)).toBe(whyNoneToChoose('never'));
   });
 });
 

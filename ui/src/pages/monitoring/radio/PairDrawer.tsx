@@ -16,6 +16,7 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import shared from '../Monitoring.module.css';
 import { useDevices } from '../data';
+import { whyNoneToChoose } from './coverage';
 import { EMPTY_END, endInput, endProblem, pairProblem, type EndForm } from './linkForm';
 import styles from './Radio.module.css';
 
@@ -119,6 +120,7 @@ function End({
     { enabled: canList && value.known && value.device_id !== null },
   );
   const found = radios.data?.rows ?? [];
+  const read = radios.data?.coverage.devices.find((device) => device.device_id === value.device_id);
   const set = (patch: Partial<EndForm>) => onChange({ ...value, ...patch });
 
   return (
@@ -153,7 +155,7 @@ function End({
             label="Radio interface"
             hint={
               value.device_id && canList && radios.isSuccess && found.length === 0
-                ? 'No radio has been read on this device yet. Type its interface as the device names it.'
+                ? whyNoneToChoose(read?.state)
                 : 'As the device names it.'
             }
             error={problem && value.device_id ? problem : undefined}

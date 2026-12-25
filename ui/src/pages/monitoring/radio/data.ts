@@ -32,6 +32,7 @@ import type {
   RadioLinksParams,
   RadioPage,
   RadioRefreshParams,
+  RadioRefreshProblem,
   RadioRefreshResult,
   RadioSettings,
   RadioStatusSummary,
@@ -229,8 +230,10 @@ export function useLinkName(id: string | null): string | undefined {
 }
 
 export function useSurveys(linkId: string) {
-  const surveys = useRpc<RadioPage<Survey>>('radio.surveys', { link_id: linkId, limit: 50 });
-  useRefetchOn(['radio.survey.stored'], (event) => names(event, linkId), surveys.refetch);
+  // A build that reads radios need not be one that surveys: a survey is a change, and has its own engine.
+  const enabled = useHasMethod('radio.surveys') === true;
+  const surveys = useRpc<RadioPage<Survey>>('radio.surveys', { link_id: linkId, limit: 50 }, { enabled });
+  useRefetchOn(['radio.survey.stored'], (event) => enabled && names(event, linkId), surveys.refetch);
   return surveys;
 }
 
@@ -320,6 +323,15 @@ export function useAsk<P>(method: string) {
   };
 }
 
+/** What a message has room for. Each device says the rest on the page and in the job. */
+function theFirst(problems: readonly RadioRefreshProblem[]): string {
+  const [first] = problems;
+  if (!first) return '';
+  // Most of the core's reasons name the device themselves.
+  const reason = first.error.includes(first.name) ? first.error : `${first.name}: ${first.error}`;
+  return `${problems.length > 1 ? 'The first: ' : ''}${airText(reason)}`;
+}
+
 /** How a reading ended. Nothing else on screen tells of a job. */
 function tell(job: Job): void {
   if (job.state === 'cancelled') {
@@ -330,12 +342,13 @@ function tell(job: Job): void {
     toast.error('The radios could not be read again', { description: job.error ? airText(job.error) : undefined });
     return;
   }
-  const { failed, made } = (job.result ?? {}) as RadioRefreshResult;
+  const { failed, incomplete, made } = (job.result ?? {}) as Partial<RadioRefreshResult>;
   if (failed?.length) {
-    const [first] = failed;
-    toast.warning(`${plural(failed.length, 'device')} could not be read`, {
-      description: `${failed.length > 1 ? 'The first: ' : ''}${airText(`${first?.name}: ${first?.error}`)}`,
-    });
+    toast.warning(`${plural(failed.length, 'device')} could not be read`, { description: theFirst(failed) });
+    return;
+  }
+  if (incomplete?.length) {
+    toast.warning(`${plural(incomplete.length, 'device')} could be read only in part`, { description: theFirst(incomplete) });
     return;
   }
   toast.success('The radios were read again', {
@@ -371,6 +384,8 @@ export function useReadAgain() {
 
   return {
     pending: refresh.isPending || jobId !== null,
+    /** The reading that is under way, as far as it is known. */
+    job: job.data?.state === 'running' ? job.data : null,
     /** `what` names the devices for the question. Without ids: every device whose radios are collected. */
     run: async (what: string, deviceIds?: readonly string[]) => {
       const ok = await confirm({
