@@ -187,13 +187,20 @@ fn another_link_reported_on_no_channel_is_named_and_never_laid_over_the_bins() {
             synchronised: false,
         }],
     }];
-    let outcome = evaluate(&input);
     let named = format!(
         "the harm to link link-2: its channel is {} MHz wide, which is no channel",
         u32::MAX
     );
-    assert!(outcome.assumed.contains(&named), "{:?}", outcome.assumed);
-    let beside = scored(&outcome, ch(5765, 20));
-    assert_eq!(beside.harm, 0.0);
-    assert!(beside.assumed.contains(&named));
+    let held = |input: &EngineInput| {
+        let outcome = evaluate(input);
+        let beside = scored(&outcome, ch(5765, 20));
+        assert_eq!(beside.harm, 0.0);
+        assert_eq!(beside.assumed, vec![named.clone()]);
+    };
+    // Its need not known, and no rate in its table for that width.
+    held(&input);
+    // Its need known: nothing but the width stands between the bins and it.
+    input.others[0].link.need.committed_down_bps = Some(20e6);
+    input.others[0].link.need.committed_up_bps = Some(20e6);
+    held(&input);
 }

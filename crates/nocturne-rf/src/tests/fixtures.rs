@@ -272,6 +272,23 @@ pub(super) fn link(current: Channel, master: Vec<Survey>, slave: Vec<Survey>) ->
     }
 }
 
+/// What Nocturne read of an end's radio, to change.
+pub(super) fn facts(end: &mut EndInput) -> &mut RadioFacts {
+    end.radio.as_mut().expect("a radio that can be asked")
+}
+
+/// The rows of an end's own list whose control frequencies are `controls`,
+/// to change.
+pub(super) fn rows<'a>(
+    end: &'a mut EndInput,
+    controls: &'a [u32],
+) -> impl Iterator<Item = &'a mut ListRow> {
+    let list = facts(end).allowed.as_mut().expect("a list that was read");
+    list.rows
+        .iter_mut()
+        .filter(|row| controls.contains(&row.control_mhz))
+}
+
 /// The candidates, with no radar detection.
 pub(super) fn candidates(channels: &[Channel]) -> Vec<Candidate> {
     channels
