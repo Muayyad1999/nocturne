@@ -198,7 +198,7 @@ async fn a_device_that_did_not_answer_writes_no_zeroes() {
     });
     let good = harness.poll(&id).await;
     assert_eq!(
-        good.measure("if.in_bps", "GigabitEthernet0/1"),
+        good.measure("if.in_bps", "Gi0/1"),
         Some(1_000_000.0),
         "7.5 MB in 60 s is 1 Mbit/s"
     );
@@ -226,7 +226,7 @@ async fn a_device_that_did_not_answer_writes_no_zeroes() {
     // And nothing landed in the series at that moment either.
     for metric in ["if.in_bps", "if.out_bps", "cpu.pct", "icmp.rtt_ms"] {
         let instance = if metric.starts_with("if.") {
-            "GigabitEthernet0/1"
+            "Gi0/1"
         } else {
             ""
         };

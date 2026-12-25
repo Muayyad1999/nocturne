@@ -374,7 +374,7 @@ snmp:
 | `ntc_platform` | Platform name in the ntc-templates index, for `parser: {ntc: auto}`. |
 | `maturity` | `verified`, `community` or `experimental`. Never inherited. |
 | `unverified` | Kinds this profile collects with a parser that has not yet met output recorded from a real device, e.g. `[qos]`. See [Maturity](#maturity-how-far-to-trust-a-profile). Each must be a kind the profile has `collect` steps for. |
-| `interface_names` | `cisco` (default: `Gi1/0/1` is expanded to `GigabitEthernet1/0/1` everywhere, so data from different commands joins up) or `verbatim` (names are kept exactly as printed — right for RouterOS, Linux, Junos). |
+| `interface_names` | `cisco` (default: `Gi1/0/1` is expanded to `GigabitEthernet1/0/1` everywhere, so data from different commands joins up) or `verbatim` (names are kept exactly as printed — right for RouterOS, Linux, Junos). The names an SNMP agent gives are treated the same way. `generic` is `verbatim`, and so is a device nobody has given a type. |
 
 ### `detect`
 

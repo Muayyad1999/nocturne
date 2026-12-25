@@ -87,7 +87,7 @@ async fn a_neighbour_is_on_its_port_with_what_it_says_it_is_and_where_to_reach_i
         stored["rows"],
         json!([
             {
-                "local_interface": "GigabitEthernet1/0/2",
+                "local_interface": "Gi1/0/2",
                 "device": "CAM-GATE-3",
                 "chassis": A_CAMERA.mac,
                 "remote_interface": "eth0",
@@ -97,7 +97,7 @@ async fn a_neighbour_is_on_its_port_with_what_it_says_it_is_and_where_to_reach_i
                 "capabilities": "Station Only, Host (LLDP-MED endpoint)",
             },
             {
-                "local_interface": "GigabitEthernet1/0/3",
+                "local_interface": "Gi1/0/3",
                 "device": "CORE1",
                 "chassis": AN_UPLINK.mac,
                 "remote_interface": "Gi2/0/24",
@@ -149,12 +149,12 @@ async fn a_neighbour_is_put_on_the_port_the_agent_means_whichever_way_it_numbers
         (&router, "lan1", "the interface of that index"),
         (
             &without_time,
-            "GigabitEthernet1/0/2",
+            "Gi1/0/2",
             "an index without its first number",
         ),
         (
             &counting,
-            "GigabitEthernet1/0/2",
+            "gigabitEthernet 1/0/2",
             "the second port there is",
         ),
         (&crossed, "", "two readings, and nothing to choose by"),
@@ -241,12 +241,8 @@ async fn what_cdp_hears_stands_beside_what_lldp_does() {
     assert_eq!(
         setup.neighbors().await,
         [
-            heard(
-                "GigabitEthernet1/0/2",
-                "AP-7.example.net",
-                "GigabitEthernet0"
-            ),
-            heard("GigabitEthernet1/0/3", "CORE1", "Gi2/0/24"),
+            heard("Gi1/0/2", "AP-7.example.net", "GigabitEthernet0"),
+            heard("Gi1/0/3", "CORE1", "Gi2/0/24"),
         ]
     );
     let row = &setup.stored("neighbors").await["rows"][0];
@@ -357,10 +353,10 @@ async fn a_neighbour_may_announce_anything_and_stays_one_row_of_text() {
     assert_eq!(
         setup.neighbors().await,
         [
-            heard("GigabitEthernet1/0/1", "CORE12WS Gi0/1 CORE9", "Gi0/1"),
+            heard("Gi1/0/1", "CORE12WS Gi0/1 CORE9", "Gi0/1"),
             // What is no text at all is not shown, and the card's address
             // still says who it is.
-            heard("GigabitEthernet1/0/2", PRINTER, PRINTER),
+            heard("Gi1/0/2", PRINTER, PRINTER),
         ]
     );
     let rows = setup.stored("neighbors").await["rows"].clone();

@@ -22,10 +22,10 @@ use super::{Answer, Reader, session, text};
 /// campus core holds.
 const MOST_ADDRESSES: usize = 65_536;
 /// Every VLAN there can be, and room for agents that list some twice.
-const MOST_VLANS: usize = 8_192;
-const MOST_PORTS: usize = 16_384;
+pub const MOST_VLANS: usize = 8_192;
+pub const MOST_PORTS: usize = 16_384;
 /// The highest VLAN number there is.
-const LAST_VLAN: u32 = 4_094;
+pub const LAST_VLAN: u32 = 4_094;
 
 // ------------------------------------------------------------------ ports
 
@@ -754,7 +754,7 @@ fn numbered_by_vlan(databases: &BTreeSet<u32>, known: &BTreeSet<u32>) -> BTreeSe
 }
 
 /// A few numbers of a list, for a message.
-fn some_of(numbers: &BTreeSet<u32>) -> String {
+pub fn some_of(numbers: &BTreeSet<u32>) -> String {
     let shown: Vec<String> = numbers.iter().take(5).map(u32::to_string).collect();
     match numbers.len().saturating_sub(shown.len()) {
         0 => shown.join(", "),

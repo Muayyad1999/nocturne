@@ -24,14 +24,17 @@
 //!   back after every page, so a poll does not wait for thirty thousand
 //!   addresses.
 
+mod addresses;
 mod arp;
 mod ask;
 mod bridge;
+mod details;
 pub mod interfaces;
 mod neighbors;
 mod poe;
 pub mod session;
 mod text;
+mod vlans;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -46,6 +49,7 @@ use tokio::time::Instant;
 
 use ask::{Agent, Asked, Trouble};
 use interfaces::Interfaces;
+use vlans::Vlans;
 
 use crate::app::App;
 use crate::error::{AppError, AppResult};
@@ -54,12 +58,14 @@ use crate::{inventory, profiles};
 pub use session::SnmpState;
 
 /// The kinds an agent can be asked for, in the order it is asked.
-pub const KINDS: [Kind; 5] = [
+pub const KINDS: [Kind; 7] = [
     Kind::MacTable,
     Kind::Arp,
+    Kind::Interfaces,
     Kind::Neighbors,
     Kind::Poe,
     Kind::PoeBudget,
+    Kind::Vlans,
 ];
 
 /// What an agent answered: the rows, or that it has no such table — which is
@@ -74,6 +80,8 @@ struct Reader {
     interfaces: Interfaces,
     /// The interface each LLDP port number is announced for, once asked for.
     announced: Option<BTreeMap<u32, u32>>,
+    /// What the agent says of its VLANs, once asked for: two kinds want it.
+    vlans: Option<Answer<Arc<Vlans>>>,
     /// What is known to be missing from the rows of the kind being read.
     missing: Vec<String>,
 }
@@ -123,12 +131,22 @@ pub async fn identify(app: &App, device: &Device) -> AppResult<Option<Arc<Platfo
     let Ok([descr, object_id]) = agent.get([oids::SYS_DESCR, oids::SYS_OBJECT_ID]).await else {
         return Ok(None);
     };
+    recognise(app, device, descr.as_ref(), object_id.as_ref())
+}
+
+/// [`identify`], for who has asked the agent for its `sysDescr` and its
+/// `sysObjectID` already.
+pub fn recognise(
+    app: &App,
+    device: &Device,
+    descr: Option<&Value>,
+    object_id: Option<&Value>,
+) -> AppResult<Option<Arc<Platform>>> {
     let registry = profiles::registry(app);
     let Some(detection) = detect::from_snmp(
         &registry,
-        &descr.as_ref().and_then(Value::as_text).unwrap_or_default(),
+        &descr.and_then(Value::as_text).unwrap_or_default(),
         &object_id
-            .as_ref()
             .and_then(Value::as_oid)
             .map(ToString::to_string)
             .unwrap_or_default(),
@@ -168,6 +186,7 @@ async fn read_from(
         spec,
         interfaces: Interfaces::default(),
         announced: None,
+        vlans: None,
         missing: Vec::new(),
     };
     // Why nothing more is asked: the interface table every other table is
@@ -202,6 +221,14 @@ async fn read_from(
             Kind::Arp => {
                 let answer = reader.arp().await;
                 snapshot.arp = settle.answer(answer, &mut reader.missing);
+            }
+            Kind::Interfaces => {
+                let answer = reader.details().await;
+                snapshot.interfaces = settle.answer(answer, &mut reader.missing);
+            }
+            Kind::Vlans => {
+                let answer = reader.vlans().await;
+                snapshot.vlans = settle.answer(answer, &mut reader.missing);
             }
             Kind::Neighbors => {
                 let answer = reader.neighbors().await;
@@ -275,6 +302,7 @@ fn unsupported(kind: Kind) -> &'static str {
             "the agent has no MAC address table: it serves neither Q-BRIDGE-MIB nor BRIDGE-MIB"
         }
         Kind::Arp => "the agent has no ARP table: it does not serve IP-MIB",
+        Kind::Vlans => "the agent has no list of VLANs: it does not serve Q-BRIDGE-MIB",
         Kind::Neighbors => {
             "the agent has no table of neighbours: it serves neither LLDP-MIB nor CISCO-CDP-MIB"
         }

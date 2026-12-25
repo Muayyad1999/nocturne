@@ -144,8 +144,8 @@ async fn an_address_is_on_the_interface_and_in_the_vlan_the_agent_says_and_not_t
     assert_eq!(
         on(&stored["rows"]),
         [
-            entry(Some(20), PHONE, "GigabitEthernet1/0/3"),
-            entry(Some(30), CAMERA, "GigabitEthernet1/0/2"),
+            entry(Some(20), PHONE, "Gi1/0/3"),
+            entry(Some(30), CAMERA, "Gi1/0/2"),
         ]
     );
     assert_eq!(stored.get("missing"), None, "nothing is missing");
@@ -161,8 +161,8 @@ async fn a_database_number_is_only_a_vlan_where_the_agent_or_the_vlans_it_has_sa
     assert_eq!(
         setup.mac_table().await,
         [
-            entry(None, CAMERA, "GigabitEthernet1/0/2"),
-            entry(Some(20), PHONE, "GigabitEthernet1/0/3"),
+            entry(None, CAMERA, "Gi1/0/2"),
+            entry(Some(20), PHONE, "Gi1/0/3"),
         ]
     );
 
@@ -207,7 +207,7 @@ async fn addresses_nobody_is_plugged_in_under_are_left_out() {
     let printer = table.iter().find(|entry| entry.1 == PRINTER).unwrap();
     assert_eq!(
         (printer.2.as_str(), printer.3.as_str()),
-        ("GigabitEthernet1/0/1", "static")
+        ("Gi1/0/1", "static")
     );
 }
 
@@ -219,8 +219,8 @@ async fn a_bridge_without_vlans_and_one_that_numbers_its_rows_are_read_as_well()
         .learned_plain(PHONE, 3);
     let setup = known_by_snmp(&mib).await;
     let expected = [
-        entry(None, PHONE, "GigabitEthernet1/0/3"),
-        entry(None, CAMERA, "GigabitEthernet1/0/2"),
+        entry(None, PHONE, "Gi1/0/3"),
+        entry(None, CAMERA, "Gi1/0/2"),
     ];
     assert_eq!(setup.mac_table().await, expected);
 
@@ -276,7 +276,7 @@ async fn an_agent_whose_port_table_is_no_use_is_taken_at_the_names_it_announces(
     .learned(30, CAMERA, 2);
     let setup = known_by_snmp(&mib).await;
     // Even without a name announced: the ports are called 1 to 4, in order.
-    let expected = [entry(None, CAMERA, "GigabitEthernet1/0/2")];
+    let expected = [entry(None, CAMERA, "gigabitEthernet 1/0/2")];
     assert_eq!(setup.mac_table().await, expected);
 
     // Two of them do not count from one, and then the names have to say it.
@@ -307,10 +307,7 @@ async fn an_agent_whose_port_table_is_no_use_is_taken_at_the_names_it_announces(
         .bridge(&[(0, 1), (1, 2), (2, 3), (3, 4)])
         .learned(1, CAMERA, 2);
     setup.host.show(&sonic);
-    assert_eq!(
-        setup.mac_table().await,
-        [entry(None, CAMERA, "Ethernet1/2")]
-    );
+    assert_eq!(setup.mac_table().await, [entry(None, CAMERA, "Eth1/2")]);
 }
 
 #[tokio::test]
@@ -415,6 +412,22 @@ async fn an_address_that_cannot_be_put_on_a_port_is_said_to_be_missing_and_none_
     );
 }
 
+#[tokio::test]
+async fn how_a_port_is_spelled_is_up_to_the_type_of_the_device_and_to_nothing_else() {
+    for (profile, port) in [
+        // Nobody has said what it is, and neither does the agent.
+        ("", "Gi1/0/2"),
+        ("generic", "Gi1/0/2"),
+        // Kept as they are, and written out.
+        ("hp_procurve", "Gi1/0/2"),
+        ("cisco_ios", "GigabitEthernet1/0/2"),
+    ] {
+        let setup = with_profile(&switch(), profile).await;
+        let table = setup.mac_table().await;
+        assert_eq!(table[1], entry(Some(30), CAMERA, port), "{profile}");
+    }
+}
+
 /// IOS's layout: the plain community sees VLAN 1, and every VLAN has an
 /// address table and a base table of its own.
 fn catalyst() -> (Mib, Mib, Mib) {
@@ -448,9 +461,9 @@ async fn a_switch_that_keeps_a_table_per_vlan_is_asked_about_each() {
     setup.host.show_as(&format!("{COMMUNITY}@1"), &one);
     setup.host.show_as(&format!("{COMMUNITY}@30"), &thirty);
     let expected = [
-        entry(Some(1), PHONE, "GigabitEthernet1/0/1"),
-        entry(Some(30), PRINTER, "GigabitEthernet1/0/3"),
-        entry(Some(30), CAMERA, "GigabitEthernet1/0/2"),
+        entry(Some(1), PHONE, "Gi1/0/1"),
+        entry(Some(30), PRINTER, "Gi1/0/3"),
+        entry(Some(30), CAMERA, "Gi1/0/2"),
     ];
     assert_eq!(setup.mac_table().await, expected);
 
@@ -522,8 +535,15 @@ async fn an_agent_without_a_table_and_a_table_with_nothing_in_it_are_two_answers
     let setup = known_by_snmp(&printer).await;
     let outcome = setup.collect(json!([])).await;
     assert_eq!(outcome["error"], Json::Null);
+    assert_eq!(outcome["collected"], json!(["interfaces"]));
     for problem in outcome["problems"].as_array().unwrap() {
-        assert_eq!(problem["code"], "unsupported", "{problem}");
+        let known = if problem["kind"] == "interfaces" {
+            // It has an address, or it could not have been asked.
+            "partial"
+        } else {
+            "unsupported"
+        };
+        assert_eq!(problem["code"], known, "{problem}");
     }
     assert_eq!(setup.stored("mac_table").await, Json::Null);
     assert_eq!(setup.stored("arp").await, Json::Null);

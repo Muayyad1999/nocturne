@@ -113,6 +113,17 @@ rather than lasting for the size of the step.)
   for as long: where one account opens every switch, a few wrong passwords
   lock it. A change of a device, a credential or the vault ends both. No
   jobs are made of these reads; what fails is in `collect.failures`.
+* **What a port is called** is one rule for the interface table, the
+  metrics, the ifIndex map and every document read over SNMP
+  (`snmp::interfaces::called` in the core): its `ifName`, or its `ifDescr`,
+  written out in Cisco's long form only on a device whose type has
+  `interface_names: cisco`. The type is the one the device was given, or
+  the one it was found to be of; a device without a type — none known, or
+  `generic` — keeps the names it gives itself, so that a server's `eth0`
+  never becomes `Ethernet0` and its charts go on when somebody says what it
+  is. As long as nobody knows, a poll begins by asking the agent
+  (`sysDescr`, `sysObjectID`): a Cisco switch is recognised before its
+  first port is written down.
 * **The ifIndex map** (`monitor.ifindex`). A trap says `ifIndex=3` and a
   flow record says "input interface 3"; the poller is what knows that 3 is
   `GigabitEthernet0/3`. After an SNMP poll the agent's interface-name
@@ -162,8 +173,8 @@ rather than lasting for the size of the step.)
 
 Metrics (series = device + metric + instance):
 `icmp.rtt_ms`, `icmp.loss_pct`, `up` (1/0), `uptime_s`, `cpu.pct`,
-`mem.pct`, `temp.c` (instance = sensor), and per interface (instance =
-canonical interface name) `if.in_bps`, `if.out_bps`, `if.util_pct`,
+`mem.pct`, `temp.c` (instance = sensor), and per interface (instance = its
+name in `monitor.interfaces`) `if.in_bps`, `if.out_bps`, `if.util_pct`,
 `if.in_err_ps`, `if.out_err_ps`, `if.in_disc_ps`, `if.out_disc_ps`,
 `if.oper` (1/0), and per QoS class (instance = the class, see QoS below)
 `qos.bps`, `qos.drop_ps`, `qos.queue_drop_ps`, `qos.drop_pct`,

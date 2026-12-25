@@ -18,15 +18,15 @@
 //! ```
 //!
 //! Covered: the system group, IF-MIB (`ifTable`, `ifXTable`, `ifStackTable`), the IP-MIB
-//! address and ARP/neighbour tables, the IP-FORWARD-MIB routing tables, HOST-RESOURCES-MIB,
-//! ENTITY-MIB and ENTITY-SENSOR-MIB, BRIDGE-MIB and Q-BRIDGE-MIB, LLDP-MIB with what
-//! LLDP-EXT-MED-MIB says of a neighbour, CISCO-CDP-MIB and the VLAN list of CISCO-VTP-MIB,
-//! POWER-ETHERNET-MIB, and the CPU / memory / temperature objects of net-snmp (UCD-SNMP-MIB,
-//! LM-SENSORS-MIB), Cisco, MikroTik, Juniper, Arista, Huawei, HPE/Aruba (ProCurve, Comware,
-//! ArubaOS-CX, ArubaOS), Fortinet, Palo Alto and Ubiquiti. Arista, Palo Alto and MikroTik
-//! report CPU load and memory through HOST-RESOURCES-MIB ([`HR_PROCESSOR_LOAD`],
-//! [`HR_STORAGE_USED`]) and temperatures through ENTITY-SENSOR-MIB
-//! ([`ENT_PHY_SENSOR_VALUE`]) or their own tables below.
+//! address and ARP/neighbour tables, the IP-FORWARD-MIB routing tables, what EtherLike-MIB and
+//! IEEE8023-LAG-MIB say of a port, HOST-RESOURCES-MIB, ENTITY-MIB and ENTITY-SENSOR-MIB,
+//! BRIDGE-MIB and Q-BRIDGE-MIB, LLDP-MIB with what LLDP-EXT-MED-MIB says of a neighbour,
+//! CISCO-CDP-MIB and the VLAN list of CISCO-VTP-MIB, POWER-ETHERNET-MIB, and the CPU / memory /
+//! temperature objects of net-snmp (UCD-SNMP-MIB, LM-SENSORS-MIB), Cisco, MikroTik, Juniper,
+//! Arista, Huawei, HPE/Aruba (ProCurve, Comware, ArubaOS-CX, ArubaOS), Fortinet, Palo Alto and
+//! Ubiquiti. Arista, Palo Alto and MikroTik report CPU load and memory through
+//! HOST-RESOURCES-MIB ([`HR_PROCESSOR_LOAD`], [`HR_STORAGE_USED`]) and temperatures through
+//! ENTITY-SENSOR-MIB ([`ENT_PHY_SENSOR_VALUE`]) or their own tables below.
 //!
 //! Every entry was taken from the defining MIB module and cross-checked with net-snmp's MIB
 //! parser. (LLDP-EXT-MED-MIB is rooted at the TIA's OUI, 4795, below `lldpExtensions`, as its
@@ -137,6 +137,7 @@ objects! {
         IP_NET_TO_MEDIA_PHYS_ADDRESS = "ipNetToMediaPhysAddress" "1.3.6.1.2.1.4.22.1.2";
         IP_NET_TO_MEDIA_NET_ADDRESS = "ipNetToMediaNetAddress" "1.3.6.1.2.1.4.22.1.3";
         IP_NET_TO_MEDIA_TYPE = "ipNetToMediaType" "1.3.6.1.2.1.4.22.1.4";
+        IP_ADDRESS_PREFIX_ORIGIN = "ipAddressPrefixOrigin" "1.3.6.1.2.1.4.32.1.5";
         IP_ADDRESS_TABLE = "ipAddressTable" "1.3.6.1.2.1.4.34";
         IP_ADDRESS_IF_INDEX = "ipAddressIfIndex" "1.3.6.1.2.1.4.34.1.3";
         IP_ADDRESS_TYPE = "ipAddressType" "1.3.6.1.2.1.4.34.1.4";
@@ -169,7 +170,14 @@ objects! {
         INET_CIDR_ROUTE_METRIC1 = "inetCidrRouteMetric1" "1.3.6.1.2.1.4.24.7.1.12";
     }
     "EtherLike-MIB" {
+        DOT3_STATS_FCS_ERRORS = "dot3StatsFCSErrors" "1.3.6.1.2.1.10.7.2.1.3";
         DOT3_STATS_DUPLEX_STATUS = "dot3StatsDuplexStatus" "1.3.6.1.2.1.10.7.2.1.19";
+    }
+    "IEEE8023-LAG-MIB" {
+        DOT3AD_AGG_PORT_ATTACHED_AGG_ID = "dot3adAggPortAttachedAggID" "1.2.840.10006.300.43.1.2.1.1.13";
+    }
+    "SNMP-FRAMEWORK-MIB" {
+        SNMP_ENGINE_TIME = "snmpEngineTime" "1.3.6.1.6.3.10.2.1.3" scalar;
     }
     "HOST-RESOURCES-MIB" {
         HR_SYSTEM_UPTIME = "hrSystemUptime" "1.3.6.1.2.1.25.1.1" scalar;

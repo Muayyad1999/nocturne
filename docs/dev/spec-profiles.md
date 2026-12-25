@@ -142,8 +142,9 @@ Semantics (write them into the module docs and `docs/profiles.md`):
 * The message of every `Problem`, and a step's `error`, is cut at 2 000
   characters with a note of how many were left out: both quote device
   output, and a device can print a line of any length.
-* Interface names are canonicalised (`ifname::long`) in every model field
-  that holds one (`Interface.name`, `Interface.parent`, `Interface.members`,
+* Interface names are canonicalised (`ifname::long`), unless the profile
+  says `interface_names: verbatim`, in every model field that holds one
+  (`Interface.name`, `Interface.parent`, `Interface.members`,
   `Neighbor.local_interface`, `MacEntry.interface`, `MacEntry.bridge`,
   `ArpEntry.interface`, `Route.interface`, `Radio.virtual_of`, …) so the
   topology builder can join them. A radio's `default_name` is kept as

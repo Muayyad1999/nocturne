@@ -602,7 +602,6 @@ pub(super) static OBJECTS: &[(&str, &str, &str)] = &[
     ("IP-MIB", "ipIfStatsRefreshRate", "1.3.6.1.2.1.4.31.3.1.47"),
     ("IP-MIB", "ipAddressPrefixTable", "1.3.6.1.2.1.4.32"),
     ("IP-MIB", "ipAddressPrefixEntry", "1.3.6.1.2.1.4.32.1"),
-    ("IP-MIB", "ipAddressPrefixOrigin", "1.3.6.1.2.1.4.32.1.5"),
     ("IP-MIB", "ipAddressPrefixOnLinkFlag", "1.3.6.1.2.1.4.32.1.6"),
     ("IP-MIB", "ipAddressPrefixAutonomousFlag", "1.3.6.1.2.1.4.32.1.7"),
     ("IP-MIB", "ipAddressPrefixAdvPreferredLifetime", "1.3.6.1.2.1.4.32.1.8"),
@@ -798,7 +797,6 @@ pub(super) static OBJECTS: &[(&str, &str, &str)] = &[
     ("EtherLike-MIB", "dot3StatsEntry", "1.3.6.1.2.1.10.7.2.1"),
     ("EtherLike-MIB", "dot3StatsIndex", "1.3.6.1.2.1.10.7.2.1.1"),
     ("EtherLike-MIB", "dot3StatsAlignmentErrors", "1.3.6.1.2.1.10.7.2.1.2"),
-    ("EtherLike-MIB", "dot3StatsFCSErrors", "1.3.6.1.2.1.10.7.2.1.3"),
     ("EtherLike-MIB", "dot3StatsSingleCollisionFrames", "1.3.6.1.2.1.10.7.2.1.4"),
     ("EtherLike-MIB", "dot3StatsMultipleCollisionFrames", "1.3.6.1.2.1.10.7.2.1.5"),
     ("EtherLike-MIB", "dot3StatsSQETestErrors", "1.3.6.1.2.1.10.7.2.1.6"),
@@ -1435,7 +1433,6 @@ pub(super) static OBJECTS: &[(&str, &str, &str)] = &[
     ("SNMP-FRAMEWORK-MIB", "snmpEngine", "1.3.6.1.6.3.10.2.1"),
     ("SNMP-FRAMEWORK-MIB", "snmpEngineID", "1.3.6.1.6.3.10.2.1.1"),
     ("SNMP-FRAMEWORK-MIB", "snmpEngineBoots", "1.3.6.1.6.3.10.2.1.2"),
-    ("SNMP-FRAMEWORK-MIB", "snmpEngineTime", "1.3.6.1.6.3.10.2.1.3"),
     ("SNMP-FRAMEWORK-MIB", "snmpEngineMaxMessageSize", "1.3.6.1.6.3.10.2.1.4"),
     // SNMP-MPD-MIB
     ("SNMP-MPD-MIB", "snmpMPDStats", "1.3.6.1.6.3.11.2.1"),

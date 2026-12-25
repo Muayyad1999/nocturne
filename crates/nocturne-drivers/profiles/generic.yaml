@@ -43,6 +43,10 @@ cli:
     - '(?i)^\w+: command not found: '
   timeout_s: 30
 
+# Ports are called what the device calls them. The long names of the default
+# are Cisco's, and by its rules the `eth0` of a server would be `Ethernet0`.
+interface_names: verbatim
+
 config:
   syntax: flat
 

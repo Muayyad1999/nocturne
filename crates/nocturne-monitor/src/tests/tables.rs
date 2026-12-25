@@ -124,7 +124,7 @@ async fn a_port_that_stops_giving_power_is_known_by_the_next_round() {
     let delivering = || {
         let stored = collect::latest(&harness.app, &id, Kind::Poe).unwrap()?;
         assert_eq!(stored.rows.len(), 1, "{:?}", stored.rows);
-        assert_eq!(stored.rows[0]["interface"], "GigabitEthernet0/1");
+        assert_eq!(stored.rows[0]["interface"], "Gi0/1");
         stored.rows[0]["delivering"].as_bool()
     };
     crate::scheduler::spawn(&harness.app);

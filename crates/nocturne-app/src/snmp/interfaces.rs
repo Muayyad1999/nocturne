@@ -10,14 +10,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nocturne_drivers::ifname;
-use nocturne_drivers::profile::InterfaceNames;
+use nocturne_drivers::profile::{InterfaceNames, Platform};
 use nocturne_snmp::{Value, oids};
 
 use super::ask::{Agent, Asked, Trouble};
 use super::text;
 use crate::app::App;
+use crate::connect;
 use crate::model::Device;
-use crate::profiles;
 
 /// The most interfaces one device may have.
 pub const MOST_INTERFACES: usize = 16_384;
@@ -61,11 +61,21 @@ pub struct Called {
 }
 
 /// Whether the names of a device's interfaces are written out in the long
-/// form (`Gi1/0/1` → `GigabitEthernet1/0/1`), as its profile says.
+/// form (`Gi1/0/1` → `GigabitEthernet1/0/1`), as its type says: the one it
+/// was given, or the one it was found to be of.
+///
+/// A device without a type keeps the names it says itself. The long form is
+/// Cisco's, and by its rules the `eth0` of a server is `Ethernet0`: every
+/// chart drawn under that name would begin anew on the day somebody says
+/// what the device is.
 pub fn long_names(app: &App, device: &Device) -> bool {
-    profiles::registry(app)
-        .get(&device.profile)
-        .is_none_or(|platform| platform.profile.interface_names == InterfaceNames::Cisco)
+    let platform = connect::which_platform(app, device).ok().flatten();
+    spelled_out(platform.as_deref())
+}
+
+/// [`long_names`] of a type.
+pub fn spelled_out(platform: Option<&Platform>) -> bool {
+    platform.is_some_and(|platform| platform.profile.interface_names == InterfaceNames::Cisco)
 }
 
 /// The name of every interface in `rows`, in their order: `ifName`, or
@@ -130,6 +140,15 @@ pub fn called(rows: &[Listed], long: bool) -> Vec<Called> {
             }
         })
         .collect()
+}
+
+/// How fast a link is, in bits a second: `ifHighSpeed`, which counts in
+/// megabits, or `ifSpeed`, which ends at 4.29 Gbit/s and says just that of
+/// everything faster.
+pub fn link_speed(high: Option<u64>, plain: Option<u64>) -> Option<u64> {
+    high.filter(|megabits| *megabits > 0)
+        .map(|megabits| megabits.saturating_mul(1_000_000))
+        .or_else(|| plain.filter(|speed| (1..u64::from(u32::MAX)).contains(speed)))
 }
 
 /// One interface, for tying a row of another table to it.
@@ -326,6 +345,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             [true, true, false]
         );
+    }
+
+    #[test]
+    fn a_speed_an_agent_cannot_write_down_is_not_one() {
+        for (high, plain, expected) in [
+            (Some(10_000), Some(4_294_967_295), Some(10_000_000_000)),
+            (Some(0), Some(100_000_000), Some(100_000_000)),
+            (None, Some(1_000_000_000), Some(1_000_000_000)),
+            (None, Some(4_294_967_295), None),
+            (Some(0), Some(0), None),
+            (None, None, None),
+        ] {
+            assert_eq!(link_speed(high, plain), expected, "{high:?}, {plain:?}");
+        }
     }
 
     #[test]

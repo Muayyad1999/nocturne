@@ -43,6 +43,9 @@ async fn the_map_is_what_the_agent_said_under_the_names_the_poller_uses() {
     let id = harness
         .snmp_device("SW1", "10.0.0.1", agent(&["Gi0/1", "Gi0/2", "", "Vlan10"]))
         .await;
+    harness
+        .rpc("devices.update", json!({"id": id, "profile": "cisco_ios"}))
+        .await;
     harness.poll(&id).await;
 
     let map = map_of(&harness, &id).await;
@@ -142,10 +145,7 @@ async fn the_map_is_read_again_when_something_says_it_moved_and_otherwise_every_
         .await;
     harness.poll(&id).await;
     let first = map_of(&harness, &id).await;
-    assert_eq!(
-        first["interfaces"][0],
-        json!({"index": 1, "name": "GigabitEthernet0/1"})
-    );
+    assert_eq!(first["interfaces"][0], json!({"index": 1, "name": "Gi0/1"}));
 
     // The agent renumbers with nothing to show for it — which a real one
     // may only do when it restarts. The next poll reads the same names and
@@ -164,8 +164,8 @@ async fn the_map_is_read_again_when_something_says_it_moved_and_otherwise_every_
     assert_eq!(
         map_of(&harness, &id).await,
         json!({"at": harness.now(), "interfaces": [
-            {"index": 1, "name": "GigabitEthernet0/2"},
-            {"index": 2, "name": "GigabitEthernet0/1"},
+            {"index": 1, "name": "Gi0/2"},
+            {"index": 2, "name": "Gi0/1"},
         ]})
     );
 
@@ -191,10 +191,81 @@ async fn the_map_is_read_again_when_something_says_it_moved_and_otherwise_every_
     harness.poll(&id).await;
     let grown = map_of(&harness, &id).await;
     assert_eq!(grown["at"], json!(harness.now()));
-    assert_eq!(
-        grown["interfaces"][2],
-        json!({"index": 3, "name": "TenGigabitEthernet1/1"})
-    );
+    assert_eq!(grown["interfaces"][2], json!({"index": 3, "name": "Te1/1"}));
+}
+
+/// The names of a device's ports on the screen, in the index map and in its
+/// charts, which have to be one and the same.
+async fn names_of(harness: &Harness, device_id: &str) -> Vec<String> {
+    let table = harness
+        .rpc("monitor.interfaces", json!({"device_id": device_id}))
+        .await;
+    let names: Vec<String> = table
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap().to_string())
+        .collect();
+    let map = map_of(harness, device_id).await;
+    let mapped = map["interfaces"].as_array().unwrap();
+    assert_eq!(mapped.len(), names.len(), "{map}");
+    for name in &names {
+        assert!(
+            mapped.iter().any(|entry| entry["name"] == **name),
+            "{name} is not in {map}"
+        );
+        assert!(
+            !harness.samples(device_id, "if.oper", name).is_empty(),
+            "{name} has no chart"
+        );
+    }
+    names
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_port_without_a_device_type_keeps_its_name() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    let says = ["eth0", "Gi0/1", "vlan10"];
+    let id = harness.snmp_device("SRV1", "10.0.0.1", agent(&says)).await;
+    harness.poll(&id).await;
+    // By the Cisco rules these would be Ethernet0, GigabitEthernet0/1 and
+    // Vlan10.
+    assert_eq!(names_of(&harness, &id).await, says);
+
+    // So the charts go on when somebody says what it is.
+    harness
+        .rpc("devices.update", json!({"id": id, "profile": "linux"}))
+        .await;
+    tokio::time::sleep(MINUTE).await;
+    harness.poll(&id).await;
+    assert_eq!(names_of(&harness, &id).await, says);
+    assert_eq!(harness.samples(&id, "if.oper", "eth0").len(), 2);
+
+    // Nor is it another thing to say that there is no type for it.
+    harness
+        .rpc("devices.update", json!({"id": id, "profile": "generic"}))
+        .await;
+    tokio::time::sleep(MINUTE).await;
+    harness.poll(&id).await;
+    assert_eq!(names_of(&harness, &id).await, says);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_says_what_it_is_has_its_ports_spelled_that_way_from_the_first_poll_on() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    let mut cisco = agent(&["Gi0/1"]);
+    // Synthetic; .9.1 is where Cisco numbers its products.
+    let object_id = nocturne_snmp::Value::Oid("1.3.6.1.4.1.9.1.1208".parse().unwrap());
+    cisco
+        .scalars
+        .push((nocturne_snmp::oids::SYS_OBJECT_ID.into(), object_id));
+    let id = harness.snmp_device("SW1", "10.0.0.1", cisco).await;
+    harness.poll(&id).await;
+    assert_eq!(names_of(&harness, &id).await, ["GigabitEthernet0/1"]);
+    let device = harness.rpc("devices.get", json!({"id": id})).await;
+    assert_eq!(device["state"]["detected_profile"], "cisco_ios");
 }
 
 /// What a test can make the agents do to the one request the index map
@@ -352,7 +423,7 @@ async fn a_map_that_cannot_be_read_stays_as_it_was_and_costs_the_poll_nothing() 
     assert_eq!(healed["at"], json!(harness.now()));
     assert_eq!(
         healed["interfaces"][2],
-        json!({"index": 3, "name": "GigabitEthernet0/3"})
+        json!({"index": 3, "name": "Gi0/3"})
     );
 }
 
@@ -370,7 +441,7 @@ async fn the_map_is_asked_for_after_the_poll_has_said_what_it_found() {
     harness.poll(&id).await;
     assert_eq!(
         map_of(&harness, &id).await["interfaces"],
-        json!([{"index": 1, "name": "GigabitEthernet0/1"}]),
+        json!([{"index": 1, "name": "Gi0/1"}]),
         "it was asked for, and answered"
     );
     assert!(
@@ -395,8 +466,8 @@ async fn a_row_the_poll_did_not_read_is_not_given_a_name_by_the_map_alone() {
     assert_eq!(
         map_of(&harness, &id).await,
         json!({"at": harness.now(), "interfaces": [
-            {"index": 1, "name": "GigabitEthernet0/1"},
-            {"index": 2, "name": "GigabitEthernet0/2"},
+            {"index": 1, "name": "Gi0/1"},
+            {"index": 2, "name": "Gi0/2"},
         ]})
     );
 }

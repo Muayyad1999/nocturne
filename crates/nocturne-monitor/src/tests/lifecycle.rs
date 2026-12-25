@@ -197,7 +197,7 @@ async fn hysteresis_keeps_an_alert_open_between_the_two_thresholds() {
     let open = harness.open_alerts();
     assert_eq!(open.len(), 1, "95 % is above the firing threshold");
     let alert = open[0].clone();
-    assert_eq!(alert.instance.as_deref(), Some("GigabitEthernet0/1"));
+    assert_eq!(alert.instance.as_deref(), Some("Gi0/1"));
 
     // 85 %: below the alarm but above the clear value, so it stays open.
     tokio::time::sleep(MINUTE).await;
@@ -255,7 +255,7 @@ async fn a_device_that_is_down_raises_one_alert_not_fifty() {
     harness.poll_and_evaluate(&id).await;
     let open = harness.open_alerts();
     assert_eq!(open.len(), 1, "{open:#?}");
-    assert_eq!(open[0].instance.as_deref(), Some("GigabitEthernet0/2"));
+    assert_eq!(open[0].instance.as_deref(), Some("Gi0/2"));
 
     // Now the whole switch goes away.
     harness.probe.down("10.0.0.1");

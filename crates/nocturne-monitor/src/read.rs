@@ -8,10 +8,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use nocturne_app::model::Device;
-use nocturne_app::snmp::interfaces::{Listed, called};
-use nocturne_app::{App, AppResult, collect, connect, profiles};
+use nocturne_app::snmp::interfaces::{Listed, called, spelled_out};
+use nocturne_app::{App, AppResult, collect, connect};
 use nocturne_drivers::model::{Health, Interface, Kind, QosClass};
-use nocturne_drivers::profile::{Combine, InterfaceNames, Platform, SnmpEntry, SnmpSpec, SnmpTest};
+use nocturne_drivers::profile::{Combine, Platform, SnmpEntry, SnmpSpec, SnmpTest};
 use nocturne_snmp::{Oid, Value, oids};
 
 use crate::rates::{Counter, TimeBase};
@@ -128,7 +128,25 @@ pub async fn over_snmp(app: &App, device: &Device) -> Result<Reading, String> {
         .state::<snmp::SnmpState>()
         .acquire(&device.id, &target, snmp::TIMEOUT)
         .await?;
-    let platform = profiles::registry(app).get(&device.profile);
+    let mut platform = connect::which_platform(app, device).ok().flatten();
+    if platform.is_none() {
+        // How the names of ports are spelled is up to the type, and what is
+        // measured of a port is kept under its name: so an agent that says
+        // what it is is asked before the first of them is written down.
+        let asked = [snmp::oid(oids::SYS_DESCR), snmp::oid(oids::SYS_OBJECT_ID)];
+        match lease.session().get_each(&asked).await {
+            Ok(said) => {
+                let [descr, object_id] = [0, 1].map(|at| said.get(at).and_then(Option::as_ref));
+                platform = nocturne_app::snmp::recognise(app, device, descr, object_id)
+                    .ok()
+                    .flatten();
+            }
+            Err(error) => {
+                lease.discard();
+                return Err(error);
+            }
+        }
+    }
     let outcome = read_snmp(lease.session(), platform.as_deref()).await;
     if outcome.is_err() {
         // Anything from a timeout to a changed engine id: start afresh next time.
@@ -158,9 +176,7 @@ async fn read_snmp(
             SNMP_TABLE_LIMIT,
         )
         .await?;
-    let long =
-        platform.is_none_or(|platform| platform.profile.interface_names == InterfaceNames::Cisco);
-    let interfaces = interfaces_of(&rows, &columns, long);
+    let interfaces = interfaces_of(&rows, &columns, spelled_out(platform));
 
     let mut reading = Reading {
         time_base: ticks.map(TimeBase::Ticks),
@@ -1231,6 +1247,6 @@ mod tests {
         assert_eq!(reading.uptime_s, Some(1_234));
         assert!(reading.interfaces_read);
         assert_eq!(reading.interfaces.len(), 1);
-        assert_eq!(reading.interfaces[0].name, "GigabitEthernet0/1");
+        assert_eq!(reading.interfaces[0].name, "Gi0/1");
     }
 }

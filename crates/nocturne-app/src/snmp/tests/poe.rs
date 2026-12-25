@@ -105,9 +105,9 @@ async fn a_port_says_whether_it_gives_power_and_watts_nobody_measures_are_unknow
     assert_eq!(
         setup.power().await,
         [
-            "GigabitEthernet1/0/1: gives, draws ?, class 3, group 1",
-            "GigabitEthernet1/0/2: waits, draws ?, group 1",
-            "GigabitEthernet1/0/3: off, draws ?, group 1",
+            "Gi1/0/1: gives, draws ?, class 3, group 1",
+            "Gi1/0/2: waits, draws ?, group 1",
+            "Gi1/0/3: off, draws ?, group 1",
         ],
         "the standard table has no watts, and a class only for what is powered"
     );
@@ -146,14 +146,14 @@ async fn ciscos_own_table_has_the_watts_of_a_port_and_why_one_is_refused() {
     }
     mib.cell(CISCO_USED, &[1], Value::Gauge32(15_400));
     // Both for the type somebody has set and for one nobody has.
-    for profile in ["cisco_ios", "generic"] {
+    for (profile, port) in [("cisco_ios", "GigabitEthernet1/0/"), ("generic", "Gi1/0/")] {
         let setup = with_profile(&mib, profile).await;
         assert_eq!(
             setup.power().await,
             [
-                "GigabitEthernet1/0/1: gives, draws 6.952 W, has 15.4 W, class 3, group 1",
-                "GigabitEthernet1/0/2: waits, draws 0 W, has 0 W, group 1, fault budget",
-                "GigabitEthernet1/0/3: off, draws 0 W, has 0 W, group 1",
+                format!("{port}1: gives, draws 6.952 W, has 15.4 W, class 3, group 1"),
+                format!("{port}2: waits, draws 0 W, has 0 W, group 1, fault budget"),
+                format!("{port}3: off, draws 0 W, has 0 W, group 1"),
             ],
             "{profile}"
         );
@@ -206,10 +206,10 @@ fn kit_switch() -> Mib {
 async fn a_port_refused_for_want_of_power_is_told_from_one_that_somebody_switched_off() {
     let mut mib = kit_switch();
     let own = [
-        "GigabitEthernet1/1: gives, draws 6.4 W, class 3",
-        "GigabitEthernet1/2: waits, draws 0 W, fault budget",
-        "GigabitEthernet1/3: off, draws 0 W",
-        "GigabitEthernet1/4: waits, draws 0 W",
+        "GigabitEthernet 1/1: gives, draws 6.4 W, class 3",
+        "GigabitEthernet 1/2: waits, draws 0 W, fault budget",
+        "GigabitEthernet 1/3: off, draws 0 W",
+        "GigabitEthernet 1/4: waits, draws 0 W",
     ];
     let setup = known_by_snmp(&mib).await;
     assert_eq!(
@@ -304,10 +304,10 @@ async fn in_a_stack_the_group_is_the_switch_the_port_is_in() {
     assert_eq!(
         setup.power().await,
         [
-            "GigabitEthernet1/0/1: gives, draws ?, class 0, group 1",
-            "GigabitEthernet1/0/2: waits, draws ?, group 1",
-            "GigabitEthernet2/0/1: waits, draws ?, group 2",
-            "GigabitEthernet2/0/2: gives, draws ?, class 0, group 2",
+            "Gi1/0/1: gives, draws ?, class 0, group 1",
+            "Gi1/0/2: waits, draws ?, group 1",
+            "Gi2/0/1: waits, draws ?, group 2",
+            "Gi2/0/2: gives, draws ?, class 0, group 2",
         ]
     );
     let budgets = setup.budget().await;
@@ -366,9 +366,9 @@ async fn a_table_numbered_by_the_port_alone_is_tied_to_the_names_on_the_front() 
     assert_eq!(
         setup.power().await,
         [
-            "GigabitEthernet1/0/1 : copper: gives, draws 4.4 W, class 0",
-            "GigabitEthernet1/0/2 : copper: waits, draws 0 W, fault short_circuit",
-            "GigabitEthernet1/0/3 : copper: off, draws 0 W",
+            "gigabitEthernet 1/0/1 : copper: gives, draws 4.4 W, class 0",
+            "gigabitEthernet 1/0/2 : copper: waits, draws 0 W, fault short_circuit",
+            "gigabitEthernet 1/0/3 : copper: off, draws 0 W",
         ]
     );
     assert_eq!(
@@ -454,9 +454,9 @@ async fn the_makers_tables_that_go_by_ifindex_are_read_in_their_own_words() {
     assert_eq!(
         setup.power().await,
         [
-            "Ethernet1/1: gives, draws 17.6 W, class 4",
-            "Ethernet1/2: off, draws 0 W",
-            "Ethernet1/3: Some(true)/None, draws 0 W",
+            "ethernet1/1: gives, draws 17.6 W, class 4",
+            "ethernet1/2: off, draws 0 W",
+            "ethernet1/3: Some(true)/None, draws 0 W",
         ]
     );
 }
@@ -476,15 +476,15 @@ async fn a_port_that_gives_power_and_draws_none_is_not_measured() {
     assert_eq!(
         setup.power().await,
         [
-            "GigabitEthernet1/0/1: gives, draws ?, class 0, group 1",
-            "GigabitEthernet1/0/2: waits, draws 0 W, group 1",
+            "gi1/0/1: gives, draws ?, class 0, group 1",
+            "gi1/0/2: waits, draws 0 W, group 1",
         ]
     );
     mib.cell(&format!("{MARVELL}.5"), &[1, 49], 3_900);
     setup.host.show(&mib);
     assert_eq!(
         setup.power().await[0],
-        "GigabitEthernet1/0/1: gives, draws 3.9 W, class 0, group 1"
+        "gi1/0/1: gives, draws 3.9 W, class 0, group 1"
     );
 }
 

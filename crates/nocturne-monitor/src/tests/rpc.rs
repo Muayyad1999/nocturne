@@ -100,7 +100,7 @@ async fn monitor_device_gathers_state_health_interfaces_and_sources() {
     assert_eq!(view["sources"]["icmp"]["ok"], true);
     assert_eq!(view["sources"]["snmp"]["ok"], true);
     assert_eq!(view["sources"]["cli"]["enabled"], false);
-    assert_eq!(view["interfaces"][0]["name"], "GigabitEthernet0/1");
+    assert_eq!(view["interfaces"][0]["name"], "Gi0/1");
     assert_eq!(view["interfaces"][0]["description"], "uplink");
     assert_eq!(
         view["interfaces"][0]["in_bps"],
@@ -787,7 +787,7 @@ async fn rules_test_says_what_a_rule_would_fire_on_without_firing_it() {
     assert_eq!(outcome["devices_in_scope"], 1);
     let matches = outcome["matches"].as_array().unwrap();
     assert_eq!(matches.len(), 1);
-    assert_eq!(matches[0]["instance"], "GigabitEthernet0/1");
+    assert_eq!(matches[0]["instance"], "Gi0/1");
     assert_eq!(matches[0]["device"], "SW1");
     assert!(harness.open_alerts().is_empty(), "a test raises nothing");
 
