@@ -4,7 +4,8 @@
 mod common;
 
 use common::{A, B, C, Net, address, change, master, peer, radio_type, rows, slave, with};
-use nocturne_app::{AppError, profiles};
+use nocturne_app::{AppError, inventory, profiles};
+use nocturne_drivers::model::Facts;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -303,6 +304,37 @@ async fn a_link_names_its_radios_where_a_device_has_several() {
 // ------------------------------------------------------------------ coverage
 
 #[tokio::test(start_paused = true)]
+async fn an_end_has_the_site_and_the_software_its_device_has_now() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let master_end = async || {
+        let link = net.link().await;
+        let of = |key: &str| link["ends"][0][key].clone();
+        [of("site"), of("software"), of("stack")]
+    };
+    assert_eq!(
+        master_end().await,
+        [json!(null), json!(null), json!("wireless")]
+    );
+    let runs = |version: &str| {
+        inventory::update_state(&net.app, &pair.master, |state| {
+            state.facts = Some(Facts {
+                os_version: version.to_string(),
+                ..Facts::default()
+            });
+        })
+        .expect("a device");
+    };
+    runs("7.14.3");
+    let moved = json!({"id": pair.master, "site": "North hill"});
+    net.call("devices.update", moved).await;
+    let [site, software, _] = master_end().await;
+    assert_eq!((site, software), (json!("North hill"), json!("7.14.3")));
+    runs("7.16");
+    assert_eq!(master_end().await[1], "7.16");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_coverage_tells_no_radio_from_not_read_and_from_not_supported() {
     let net = Net::start().await;
     let ap = net.device("1-ap").await;
@@ -369,7 +401,7 @@ async fn a_type_that_was_found_counts_only_where_nobody_chose_one() {
     let found = net.add("2-found", of_no_type).await;
     let states = async |detected: &str| {
         for device in [&chosen, &found] {
-            nocturne_app::inventory::update_state(&net.app, device, |state| {
+            inventory::update_state(&net.app, device, |state| {
                 state.detected_profile = Some(detected.to_string());
             })
             .expect("a device");
@@ -779,7 +811,7 @@ async fn a_method_another_feature_lacks_is_reported_not_assumed() {
 #[tokio::test(start_paused = true)]
 async fn a_neighbour_that_fails_costs_its_own_answer_and_no_other() {
     let net = Net::start().await;
-    net.pair("TOWER-A", "HOUSE-7").await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
     let broken = || AppError::internal("the database is locked");
     net.others.fails("changes.reach", broken());
     net.others.fails("monitor.radio", broken());
@@ -800,6 +832,28 @@ async fn a_neighbour_that_fails_costs_its_own_answer_and_no_other() {
     assert_eq!(
         detail["ladder"][2]["missing"],
         "cannot be told: `changes.proofs` failed: the database is locked"
+    );
+
+    // It fails for one of the two devices, and the other is asked about all
+    // the same.
+    net.others.works_again("changes.reach");
+    net.others.works_again("monitor.radio");
+    let of_the_house = format!("changes.reach {}", pair.slave);
+    net.others.fails(&of_the_house, broken());
+    net.others.reach(
+        &pair.master,
+        "wlan1",
+        json!({"reach": "direct", "evidence": [], "not_seen": [], "as_of": 1}),
+    );
+    let page = net.list().await;
+    let row = &page["rows"][0];
+    assert_eq!(
+        (&row["master"]["reach"], &row["slave"]["reach"]),
+        (&json!("direct"), &json!("unknown"))
+    );
+    assert_eq!(
+        sentences(&page["gaps"]),
+        ["how HOUSE-7 is reached is not known: `changes.reach` failed: the database is locked"]
     );
 }
 
@@ -909,6 +963,25 @@ async fn a_link_shows_what_was_tested_on_its_radios_and_what_a_figure_is_missing
     assert_eq!(house["not_available"], json!([]));
     assert_eq!(house["read_error"], "the change `to 5745` is running");
     assert_eq!(tower["read_error"], json!(null));
+
+    // One that does not say why is still not a read that worked.
+    let without_a_word = |device: &str, state: &str| json!({"device_id": device, "state": state, "at": null, "unverified": false, "error": null});
+    net.others.monitored(
+        vec![],
+        vec![
+            without_a_word(&pair.master, "failed"),
+            without_a_word(&pair.slave, "held"),
+        ],
+    );
+    let detail = net.detail(&net.links().await[0]).await;
+    let errors = [0, 1].map(|end| detail["ends"][end]["read_error"].clone());
+    assert_eq!(
+        errors,
+        [
+            json!("it does not say what went wrong"),
+            json!("a radio change is being applied")
+        ]
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -963,7 +1036,7 @@ async fn a_device_that_does_not_answer_is_said_and_holds_nothing() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
     // As the monitor's checks leave it.
-    nocturne_app::inventory::update_state(&net.app, &pair.slave, |state| {
+    inventory::update_state(&net.app, &pair.slave, |state| {
         state.reachable = Some(false);
     })
     .expect("a device");

@@ -265,6 +265,47 @@ async fn what_does_not_decide_who_did_it_leaves_it_unknown_and_says_why() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_a_change_did_to_another_device_explains_nothing_here() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.link().await;
+    // One change of two devices: it moved a radio of the same name on the
+    // other one, to the very channel this one is on when it is next read.
+    let with_this_one = |id: &str, mhz: u32, result: Value| {
+        let mut both = retune(id, "applied", &pair, mhz, (now_ms(), now_ms() + 50));
+        both["targets"][0]["device_id"] = json!(pair.slave);
+        let lines = json!({"type": "lines", "lines": ["/ip address ..."]});
+        let here =
+            json!({"device_id": pair.master, "intent": lines, "plan": null, "result": result});
+        both["targets"].as_array_mut().expect("targets").push(here);
+        both
+    };
+    let left_out = json!({"state": "skipped", "started_at": 0, "finished_at": null});
+    net.others.change(with_this_one("c1", 5745, left_out));
+    net.tuned(&pair, 5745, "5745").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["by"], &moved["change_id"]),
+        (&json!("outside"), &json!(null)),
+        "nothing of it was done here"
+    );
+
+    net.others.forget_changes();
+    let done = json!({"state": "applied", "started_at": now_ms(), "finished_at": now_ms() + 50});
+    net.others.change(with_this_one("c2", 5200, done));
+    net.tuned(&pair, 5200, "5200").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["by"], &moved["change_id"], &moved["note"]),
+        (
+            &json!("unknown"),
+            &json!(null),
+            &json!("another change of Nocturne's ran on this device at the time: change c2")
+        )
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_change_that_moved_a_link_is_found_among_many_or_not_denied() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
@@ -678,4 +719,38 @@ async fn a_move_while_nocturne_was_closed_is_found_when_it_starts() {
         .read_peers(&pair.master, &[peer("wlan1", B, "HOUSE")])
         .await;
     assert_eq!(again.history(&link).await.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_move_nobody_had_explained_when_nocturne_stopped_says_so() {
+    let dir = tempfile::tempdir().expect("a data directory");
+    let net = Net::on(dir.path()).await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let link = net.link().await;
+    net.others.is_stuck("changes.list");
+    let elsewhere = json!({"frequency_mhz": 5745, "configured_frequency": "5745"});
+    net.read_unseen(
+        &pair.master,
+        &[with(master("wlan1", A), elsewhere)],
+        &[peer("wlan1", B, "HOUSE")],
+    );
+    let asked = net.app.rpc("radio.links", json!({}));
+    let asked = tokio::time::timeout(Duration::from_secs(1), asked).await;
+    assert!(asked.is_err(), "it waits for the change engine");
+
+    let left = crash_copy(dir.path());
+    let again = Net::on(left.path()).await;
+    let rows = again.history(&link).await;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        (&rows[0]["from_mhz"], &rows[0]["to_mhz"]),
+        (&json!(5180), &json!(5745))
+    );
+    assert_eq!(
+        (&rows[0]["by"], &rows[0]["note"]),
+        (
+            &json!("unknown"),
+            &json!("Nocturne stopped before it had worked out who moved it")
+        )
+    );
 }

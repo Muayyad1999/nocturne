@@ -344,10 +344,9 @@ async fn an_access_point_nobody_is_on_is_not_a_radio_to_account_for() {
         let radios = page["unpaired"].as_array().expect("a list").iter();
         radios.map(|radio| radio["interface"].clone()).collect()
     };
-    let tower = peer("wlan1", A, "TOWER");
-    assert_eq!(listed(&[tower.clone()]).await, ["wlan1"]);
-    let phone = peer("guests", C, "phone");
-    assert_eq!(listed(&[tower, phone]).await, ["guests", "wlan1"]);
+    let both = [peer("wlan1", A, "TOWER"), peer("guests", C, "phone")];
+    assert_eq!(listed(&both[..1]).await, ["wlan1"]);
+    assert_eq!(listed(&both).await, ["guests", "wlan1"]);
 }
 
 // ---------------------------------------------------------------- three reads
@@ -1105,6 +1104,38 @@ async fn two_ends_that_go_on_contradicting_each_other_are_not_believed_in_turn()
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn why_only_one_end_of_a_link_speaks_for_it_is_said() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let evidence = async || net.link().await["pairing"]["evidence"].clone();
+    let registered = "HOUSE-7 wlan1 is the one station registered on TOWER-A wlan1";
+    let named = "HOUSE-7 wlan1 says it is connected to TOWER-A wlan1";
+    assert_eq!(sentences(&evidence().await)[1..], [registered, named]);
+
+    // A row that nobody can read may be about anybody.
+    let unread = [json!({"interface": "wlan1"})];
+    let silent = with(slave("wlan1", B, A), json!({"bssid": null}));
+    net.read(&pair.slave, &[silent], &unread).await;
+    assert_eq!(
+        sentences(&evidence().await)[1..],
+        [
+            registered,
+            "seen from one end only: HOUSE-7 does not say who it is connected to"
+        ]
+    );
+    net.reads_of(&pair, 1, 5180).await;
+    net.read_peers(&pair.master, &unread).await;
+    assert_eq!(
+        sentences(&evidence().await)[1..],
+        [
+            named,
+            "seen from one end only: TOWER-A: what is registered on it is not known"
+        ]
+    );
+    assert_eq!(net.link().await["state"], "observing");
+}
+
 // -------------------------------------------------------- what is no link, and why
 
 #[tokio::test(start_paused = true)]
@@ -1192,9 +1223,11 @@ async fn every_radio_that_is_in_no_link_says_why() {
                           "mode": "sniffer", "mac": D});
     let mac = |last: &str| format!("4C:5E:0C:00:01:{last}");
     let quiet = with(slave("wlan5", &mac("05"), ""), json!({"bssid": null}));
+    let of_no_mode = json!({"interface": "wlan10", "stack": "wireless", "role": "other"});
     net.read(
         &site,
         &[
+            of_no_mode,
             master("wlan1", A),
             off,
             scanning,
@@ -1225,6 +1258,7 @@ async fn every_radio_that_is_in_no_link_says_why() {
             mac("99").to_lowercase()
         )
     );
+    assert_eq!(of("wlan10").await, "it is neither a master nor a slave");
     // The peers were read and hold nothing about it, which for a slave is
     // an answer as well.
     assert_eq!(of("wlan5").await, "it is connected to no master");
@@ -1246,6 +1280,23 @@ async fn every_radio_that_is_in_no_link_says_why() {
         net.unpaired("LONE", "wlan3").await,
         "it does not say which master it is connected to"
     );
+    let page = net.list().await;
+    let listed = page["unpaired"].as_array().expect("a list").iter();
+    let listed: Vec<String> = listed
+        .map(|it| {
+            let of = |key: &str| it[key].as_str().expect("a name");
+            format!("{} {}", of("device_name"), of("interface"))
+        })
+        .collect();
+    let in_order = [
+        ("LONE", vec![1, 2, 3]),
+        ("SITE", vec![1, 2, 3, 4, 5, 6, 10]),
+    ];
+    let in_order: Vec<String> = in_order
+        .into_iter()
+        .flat_map(|(device, radios)| radios.into_iter().map(move |n| format!("{device} wlan{n}")))
+        .collect();
+    assert_eq!(listed, in_order, "each of them once");
 }
 
 #[tokio::test(start_paused = true)]

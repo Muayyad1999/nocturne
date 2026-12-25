@@ -12,7 +12,8 @@ use nocturne_app::connect::{ConnectState, SimConnector};
 use nocturne_app::jobs::{self, Job, JobState};
 use nocturne_app::model::LabRef;
 use nocturne_app::testing::{self, FakeSim, Lab};
-use nocturne_app::{App, AppResult, profiles};
+use nocturne_app::{App, AppResult, collect, profiles};
+use nocturne_drivers::model::Kind;
 use nocturne_transport::Connection;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -135,7 +136,10 @@ async fn a_read_that_failed_is_kept_as_one_until_a_read_answers_it() {
         JobState::Succeeded,
         "one device is not the round"
     );
-    let failed = &job.result.expect("a result")["failed"];
+    let house = lab.id("HOUSE");
+    let told = job.log.iter().filter(|line| line.level == "warn");
+    let told: Vec<_> = told.map(|line| (&line.device_id, &line.message)).collect();
+    let failed = &job.result.as_ref().expect("a result")["failed"];
     assert_eq!(failed.as_array().map(Vec::len), Some(1), "{failed:#}");
     assert_eq!(
         (&failed[0]["device_id"], &failed[0]["name"]),
@@ -146,6 +150,7 @@ async fn a_read_that_failed_is_kept_as_one_until_a_read_answers_it() {
         why.starts_with("what is registered on them: ") && why.contains("show radio peers"),
         "{why}"
     );
+    assert_eq!(told, [(&Some(house), &why.to_string())], "it is in its log");
 
     let page = list(&lab.app).await;
     let covered = page["coverage"]["devices"].as_array().expect("devices");
@@ -206,6 +211,22 @@ async fn a_device_that_cannot_be_reached_is_said_to_have_failed_and_not_to_have_
     let entry = entry.expect("it is covered");
     assert_eq!(entry["state"], "failed");
     assert_eq!(entry["error"], result["failed"][0]["error"]);
+
+    // Nor is it said to be unknown where another radio names it: its
+    // interfaces were read once, and one has the address of that master.
+    let interfaces = vec![json!({"name": "radio1", "mac": C})];
+    let id = gone["id"].as_str().expect("an id");
+    collect::store_many(&lab.app, id, vec![(Kind::Interfaces, interfaces)], "test")
+        .expect("stored");
+    answers(&lab, "HOUSE", &[slave("wlan1", B, C)], &[]);
+    refresh(&lab.app, json!({"device_ids": ["HOUSE"]})).await;
+    let page = list(&lab.app).await;
+    let unpaired = page["unpaired"].as_array().expect("a list");
+    let house = unpaired.iter().find(|it| it["device_name"] == "HOUSE");
+    assert_eq!(
+        house.expect("it is listed")["why"],
+        "it is connected to GONE radio1: the last read of its radios did not work"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -272,7 +293,13 @@ async fn only_devices_whose_radios_can_be_read_are_asked() {
         call(&lab.app, "devices.delete", json!({"ids": [lab.id(name)]})).await;
     }
     let nothing = refused(json!({})).await;
-    assert_eq!(nothing.code, "invalid");
+    assert_eq!(
+        (nothing.code, nothing.message.as_str()),
+        (
+            "invalid",
+            "no device of the inventory is of a type whose radios can be read"
+        )
+    );
 }
 
 #[tokio::test(start_paused = true)]

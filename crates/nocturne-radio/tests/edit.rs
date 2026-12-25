@@ -274,6 +274,11 @@ async fn what_could_only_be_a_slip_is_refused_with_what_to_do() {
             "SWITCH had no radio when it was last read",
         ),
         (
+            json!([{"device_id": empty}, far]),
+            "invalid",
+            "SWITCH had no radio when it was last read",
+        ),
+        (
             json!([{"device_id": unread}, far]),
             "invalid",
             "name the radio interface of UNREAD: its radios have not been read",
@@ -372,7 +377,15 @@ async fn a_radio_whose_row_was_not_understood_can_be_named_all_the_same() {
     // Its second radio came in a form that says less than a radio is.
     let radios = [master("wlan1", A), json!({"interface": "wlan2"})];
     net.read_radios(&tower, &radios).await;
-    let ends = json!([at(&tower, "wlan2"), {"mac": B, "seen_as": "house"}]);
+    let house = json!({"mac": B, "seen_as": "house"});
+    // Nor is the one that was understood taken for the only one there is.
+    let ends = json!([{"device_id": tower}, house]);
+    let refused = net.refused("radio.link.save", json!({"ends": ends})).await;
+    assert_eq!(
+        refused.message,
+        "name the radio interface of TOWER-A: it has wlan1, 1 that could not be understood"
+    );
+    let ends = json!([at(&tower, "wlan2"), house]);
     let saved = net.call("radio.link.save", json!({"ends": ends})).await;
     assert_eq!(saved["ends"][0]["interface"], "wlan2");
     assert_eq!(saved["held_by"], json!([]), "it is not said to be gone");

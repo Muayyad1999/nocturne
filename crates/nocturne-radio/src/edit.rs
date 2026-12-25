@@ -14,7 +14,7 @@ use nocturne_drivers::model::{Radio, RadioRole};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
-use crate::air::{self, Air, Device, Found, Index, Spot, World, physical};
+use crate::air::{self, Air, Device, Found, Index, Spot, Table, World, physical};
 use crate::calls;
 use crate::links::{EndRecord, LinkRecord, MASTER, SLAVE};
 use crate::mac::Mac;
@@ -369,20 +369,24 @@ fn radio_of(air: &Air, device: &Device, given: Option<&str>) -> AppResult<String
             ))
         });
     };
-    let radios = || table.rows.iter().map(|radio| radio.interface.as_str());
+    if table.rows.is_empty() && table.unreadable == 0 {
+        return Err(AppError::invalid(format!(
+            "{name} had no radio when it was last read"
+        )));
+    }
     match given {
-        Some(given) => match air::named(radios(), &given) {
-            Some(interface) => Ok(interface.to_string()),
-            // The very one may be the one that could not be understood.
-            None if table.unreadable > 0 => Ok(given),
-            None if table.rows.is_empty() => Err(AppError::invalid(format!(
-                "{name} had no radio when it was last read"
-            ))),
-            None => Err(AppError::invalid(format!(
-                "{name} has no radio `{given}`: it has {}",
-                listed(radios())
-            ))),
-        },
+        Some(given) => {
+            let radios = table.rows.iter().map(|radio| radio.interface.as_str());
+            match air::named(radios, &given) {
+                Some(interface) => Ok(interface.to_string()),
+                // The very one may be the one that could not be understood.
+                None if table.unreadable > 0 => Ok(given),
+                None => Err(AppError::invalid(format!(
+                    "{name} has no radio `{given}`: it has {}",
+                    listed(table)
+                ))),
+            }
+        }
         None => {
             let own: Vec<&Radio> = table
                 .rows
@@ -390,22 +394,23 @@ fn radio_of(air: &Air, device: &Device, given: Option<&str>) -> AppResult<String
                 .filter(|radio| physical(radio) == radio.interface)
                 .collect();
             match own.as_slice() {
-                [only] => Ok(only.interface.clone()),
+                [only] if table.unreadable == 0 => Ok(only.interface.clone()),
                 _ => Err(AppError::invalid(format!(
                     "name the radio interface of {name}: it has {}",
-                    listed(radios())
+                    listed(table)
                 ))),
             }
         }
     }
 }
 
-fn listed<'a>(names: impl Iterator<Item = &'a str>) -> String {
-    let names: Vec<&str> = names.collect();
-    match names.as_slice() {
-        [] => "none that was read".to_string(),
-        names => names.join(", "),
-    }
+/// The radios a device was read with, those among them that nobody
+/// understood counted.
+fn listed(table: &Table<Radio>) -> String {
+    let radios = table.rows.iter().map(|radio| radio.interface.clone());
+    let unread = (table.unreadable > 0)
+        .then(|| format!("{} that could not be understood", table.unreadable));
+    radios.chain(unread).collect::<Vec<_>>().join(", ")
 }
 
 fn address(given: &EndInput) -> AppResult<Option<Mac>> {
