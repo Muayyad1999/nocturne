@@ -12,6 +12,9 @@
 //! |---|---|---|
 //! | `alerts.list` | `{state?: "open", since?, limit}` | `[Alert]` (or `{alerts: [..]}`) |
 //! | `alerts.get` | `{id}` | `Alert`; `not_found` or `null` = no such alert |
+//! | `alerts.summary` | `{}` | `{open, by_severity?, newest?}` |
+//! | `maintenance.list` | `{}` | `[Window]` (or `{windows: [..]}`) |
+//! | `topology.get` | `{layer: "physical", filter: {}}` | `{nodes, links}`, read by [`crate::happened::Map`] |
 //! | `changes.list` | `{state?, limit}` | `[ChangeSummary]` (or `{changes: [..]}`), newest first |
 //! | `changes.get` | `{id}` | `ChangeDetail` |
 //! | `config.devices` | `{filter?}` | `[ConfigDevice]` (or `{devices: [..]}`) |
@@ -109,6 +112,15 @@ impl Gap {
     pub fn no_data(message: impl Into<String>) -> Gap {
         Gap {
             reason: Reason::NoData,
+            message: message.into(),
+            code: None,
+        }
+    }
+
+    /// A read of this feature's own, from the core store, that did not work.
+    pub fn failed(message: impl Into<String>) -> Gap {
+        Gap {
+            reason: Reason::Failed,
             message: message.into(),
             code: None,
         }
@@ -248,6 +260,12 @@ pub struct Alert {
     pub acked_at: Option<i64>,
     #[serde(default)]
     pub resolved_at: Option<i64>,
+    /// What the last person to take it wrote.
+    #[serde(default, deserialize_with = "name")]
+    pub ack_note: Option<String>,
+    /// Quiet until then.
+    #[serde(default)]
+    pub snoozed_until: Option<i64>,
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
@@ -377,6 +395,79 @@ pub async fn alert(app: &App, id: &str) -> Result<Option<Alert>, Gap> {
         Err(gap) if gap.is_not_found() => Ok(None),
         Err(gap) => Err(gap),
     }
+}
+
+// ------------------------------------------------------------- maintenance
+
+/// Which devices a maintenance window covers. An empty list says nothing
+/// about that facet; every facet that says something has to agree.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WindowScope {
+    pub sites: Vec<String>,
+    pub roles: Vec<String>,
+    pub tags: Vec<String>,
+    pub device_ids: Vec<String>,
+}
+
+/// What ops reads of a maintenance window (`docs/dev/features/monitor.md`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Window {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub scope: WindowScope,
+    pub starts_at: i64,
+    /// As it is now: moving the end overwrites it.
+    pub ends_at: i64,
+    #[serde(default, deserialize_with = "name")]
+    pub recurring: Option<String>,
+    #[serde(default)]
+    pub note: String,
+}
+
+impl Window {
+    /// The same slot every week.
+    pub fn weekly(&self) -> bool {
+        self.recurring.as_deref() == Some("weekly")
+    }
+
+    /// The rule the monitor mutes by. Features do not link, so it is written
+    /// here a second time: sites, roles and tags are compared without regard
+    /// to case or surrounding blanks, and a simulated device is covered like
+    /// a real one.
+    pub fn covers(&self, device: &nocturne_app::model::Device) -> bool {
+        let named = |wanted: &[String], value: &str| {
+            wanted.is_empty()
+                || wanted
+                    .iter()
+                    .any(|wanted| wanted.trim().eq_ignore_ascii_case(value.trim()))
+        };
+        (self.scope.device_ids.is_empty() || self.scope.device_ids.contains(&device.id))
+            && named(&self.scope.sites, &device.site)
+            && named(&self.scope.roles, &device.role)
+            && (self.scope.tags.is_empty()
+                || device.tags.iter().any(|tag| named(&self.scope.tags, tag)))
+    }
+}
+
+pub async fn windows(app: &App) -> Result<Vec<Window>, Gap> {
+    let value = call(app, "maintenance.list", json!({}), BUDGET).await?;
+    rows("maintenance.list", value, "windows")
+}
+
+// ---------------------------------------------------------------- topology
+
+/// What is plugged into what, over the whole inventory.
+pub async fn physical_map(app: &App) -> Result<crate::happened::Map, Gap> {
+    let value = call(
+        app,
+        "topology.get",
+        json!({"layer": "physical", "filter": {}}),
+        BUDGET,
+    )
+    .await?;
+    Ok(crate::happened::Map::read(&value))
 }
 
 // ----------------------------------------------------------------- changes
@@ -872,6 +963,31 @@ mod tests {
     }
 
     #[test]
+    fn a_window_covers_what_the_monitor_mutes_by_it() {
+        let device = nocturne_app::model::Device {
+            id: "d1".into(),
+            site: "HQ ".into(),
+            role: "access".into(),
+            tags: vec!["Floor-2".into()],
+            ..nocturne_app::model::Device::default()
+        };
+        let covers = |scope: Value| -> bool {
+            serde_json::from_value::<Window>(json!({
+                "id": "w", "name": "n", "starts_at": 0, "ends_at": 1, "scope": scope,
+                "recurring": null, "note": "", "created_at": 0, "updated_at": 0,
+            }))
+            .unwrap()
+            .covers(&device)
+        };
+        assert!(covers(json!({})), "an empty scope covers everything");
+        assert!(covers(json!({"sites": ["hq"], "tags": [" floor-2"]})));
+        assert!(!covers(json!({"sites": ["hq"], "roles": ["core"]})));
+        assert!(!covers(json!({"tags": ["floor-3"]})));
+        assert!(!covers(json!({"device_ids": ["d2"]})));
+        assert!(covers(json!({"device_ids": ["d1"], "include_lab": false})));
+    }
+
+    #[test]
     fn alert_activity_windows_are_half_open() {
         let alert = |started_at, resolved_at| Alert {
             id: "a".into(),
@@ -880,6 +996,8 @@ mod tests {
             started_at,
             acked_at: None,
             resolved_at,
+            ack_note: None,
+            snoozed_until: None,
             state: None,
             device_id: None,
             device: None,

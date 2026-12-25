@@ -46,6 +46,8 @@ pub enum Kind {
     /// What an evidence item is and where it came from. Its text is not
     /// here: see `evidence.rs`.
     Evidence,
+    /// A line of the shift log (`shiftlog.rs`), sorted by when it happened.
+    ShiftLog,
 }
 
 impl Kind {
@@ -56,6 +58,7 @@ impl Kind {
             Kind::Report => "report",
             Kind::Note => "note",
             Kind::Evidence => "evidence",
+            Kind::ShiftLog => "shift_log",
         }
     }
 }
@@ -87,6 +90,10 @@ pub struct Query {
     pub words: Vec<String>,
     /// Every one of these links must be present.
     pub links: Vec<String>,
+    /// Keep records whose sort key lies in `[since, until)`. For what is
+    /// sorted by the time it happened, that is a period.
+    pub since: Option<i64>,
+    pub until: Option<i64>,
     /// Continue after this position, as returned in [`Page::next_cursor`].
     pub cursor: Option<String>,
     pub limit: usize,
@@ -308,6 +315,14 @@ pub fn page(store: &Store, kind: Kind, query: &Query) -> AppResult<Page> {
         sql.push_str(" AND id IN (SELECT id FROM ops_links WHERE kind = ? AND target = ?)");
         args.push(kind.as_str().to_string().into());
         args.push(link.clone().into());
+    }
+    if let Some(since) = query.since {
+        sql.push_str(" AND sort >= ?");
+        args.push(since.into());
+    }
+    if let Some(until) = query.until {
+        sql.push_str(" AND sort < ?");
+        args.push(until.into());
     }
     if let Some(cursor) = &query.cursor {
         let (sort, id) = parse_cursor(cursor)?;

@@ -14,12 +14,15 @@
 
 pub mod audit;
 pub mod configs;
+pub mod coverage;
 pub mod evidence;
 pub mod handover;
+pub mod happened;
 pub mod incidents;
 pub mod model;
 pub mod notes;
 pub mod overview;
+pub mod planned;
 pub mod reach;
 pub mod records;
 pub mod redact;
@@ -28,10 +31,13 @@ pub mod render;
 pub mod reports;
 pub mod search;
 pub mod settings;
+pub mod sheet;
+pub mod shiftlog;
 pub mod sources;
 pub mod text;
 pub mod timefmt;
 pub mod timeline;
+pub mod trail;
 
 use std::sync::OnceLock;
 
@@ -66,6 +72,7 @@ pub fn init(builder: &mut AppBuilder) {
     reports::register(builder);
     notes::register(builder);
     evidence::register(builder);
+    shiftlog::register(builder);
     search::register(builder);
     audit::register(builder);
 }

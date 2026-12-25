@@ -23,6 +23,10 @@ pub struct ConfigChange {
     /// The version it replaced; absent for a device's first backup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_version_id: Option<i64>,
+    /// When that one was stored. A change that was over by then did not make
+    /// this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_at: Option<i64>,
     pub at: i64,
     /// `None` when the diff was not computed (the first backup, or the
     /// snapshot could not be read).
@@ -98,6 +102,7 @@ pub fn changes_of(
             device_id: device_id.to_string(),
             version_id: version.id,
             previous_version_id: previous.map(|version| version.id),
+            previous_at: previous.map(|version| version.taken_at),
             at: version.taken_at,
             lines_added: added,
             lines_removed: removed,

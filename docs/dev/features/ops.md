@@ -86,26 +86,135 @@ overwritten by a stale copy.
 
 ## Shift handover (contract)
 
-`handover.generate {since, until?: now}` → a structured summary of the
-period, every item a real record with its id:
+A handover belongs to whoever wrote it. It is read by somebody who has just
+come in, on one sheet of paper or on the page, in two minutes; and it is
+there until that person has said *I have taken over*.
+
+| Method | Params → Result |
+|---|---|
+| `handover.generate` | `{since, until?: now}` → `Handover`: the summary of a period, not stored |
+| `handover.save` | a new one: `{since, until, notes, author, utc_offset_minutes?}` (or `{handover, notes, author}`, of which only `period` is read) → `SavedHandover`. A change to one: `{id, seen_at, notes, author, since?, until?}`; see "Two hands" |
+| `handover.list` | `{query?, limit?: 50, cursor?}` → `{handovers: [HandoverHead], next_cursor?}`, the latest period first |
+| `handover.get` | `{id}` → `SavedHandover` as it was that night |
+| `handover.take_over` | `{id, author}` → `SavedHandover` with `taken_over: {by, at}`. A name is required. The same name again changes nothing; another name is a `conflict` that says who has it and since when, with the record in `details.handover` |
+| `handover.give_back` | `{id}` → `SavedHandover` without `taken_over`: pressed by mistake |
+| `handover.delete` | `{id}` → `{deleted}` |
+| `handover.export` | `{id, …}` or `{since, until, notes?, author?, …}`, with `format: markdown\|csv\|html\|json` and `utc_offset_minutes?` → `{title, format, filename, content, rows, generated_at}` |
 
 ```rust
-{ period: {since, until},
-  alerts: { fired, resolved, still_open: [..] }?,
+struct Handover {
+  period: {since, until},                                  // half-open: two in a row neither overlap nor leave a minute out
+  alerts: { fired, resolved,
+            still_open: [AlertRef + {ack_note?, snoozed_until?, known?}],   // open at the end, whenever they fired
+            taken: [{alert, at, note}],                    // every acknowledgement of the period, one that was overwritten since included
+            truncated }?,
   incidents: { opened: [..], resolved: [..], open: [..] },
-  changes: { applied: [..], failed_or_rolled_back: [..], awaiting_approval: [..] }?,
-  config_changes: [ {device, at, lines_added, lines_removed} ]?,          // changes nobody made through Nocturne are the interesting ones: mark `unplanned` when no applied change covers the device at that time
-  devices: { added: [..], removed: [..], went_down: [..], unreachable_now: [..] },
-  backups: { failed: [..] }?,
-  jobs_failed: [..],
-  evidence: { captured: [Evidence without body ..] },                     // what was captured in the period, oldest first: real records with ids and hashes, never their content
-  notes: "" }
+  changes: { applied: [..], failed_or_rolled_back: [..], awaiting_approval: [..], truncated }?,
+  config_changes: [ {device, at, lines_added, lines_removed, first, .., made_by?, unplanned, checked, why?, known?} ]?,
+  devices: { added, removed, went_down: [..], unreachable_now, without_reachability_samples, not_measured },
+  happened: [Event],                                       // `went_down`, one entry for one event
+  planned: [PlannedWork]?,                                 // maintenance windows
+  log: [LogLine],                                          // the shift log, oldest first
+  backups: { failed: [..] }?, jobs_failed: [..],
+  evidence: { captured: [Evidence without body ..] },      // what was captured in the period, oldest first: real records with ids and hashes, never their content
+  last: {id, author, period, saved_at}?,                   // the handover saved before this one
+  notes: "", unavailable: [..], generated_at,
+  sheet: Sheet }                                           // all of the above as the page and the paper say it
+
+struct SavedHandover { id, period, data: Handover, notes, author, taken_over?: {by, at},
+                       changed_by?, created_at, updated_at }
+struct HandoverHead  { id, period, author, taken_over?, changed_by?, has_notes, incidents_opened?, incidents_open?,
+                       alerts_fired?, changes_applied?, unavailable, created_at, updated_at }
+
+struct Event { from, to?, ongoing, times, longest_ms, devices: [{id, name, site, lab, at, to?, down_ms, ongoing}],
+               head?, behind?, site, lab, incident?: {id, title}, planned?: {id, name}, partly_planned?, notes: [..], known }
+struct PlannedWork { id, name, note, agreed_from, agreed_until, until, extended_at?, deleted_at?, devices, down?: {from, to?} }
+
+struct Sheet { sections: [{ id, heading, lines: [Line], missing?: {reason, message} }] }
+struct Line  { parts: [Part], tone?: bad|warn|good, lab?, more?: [Line] }
+// Part: words, words that open a record, or a moment the reader's clock shows (`day`: with its date)
+type Part = {text, ref?: {type, id, device_id?}} | {at, day?}
 ```
 
-`handover.save {handover, notes}` / `handover.list` / `handover.get` /
-`handover.export {id, format: markdown}`. The assistant may be asked to
-polish the prose of `notes`; the data sections are never model-written.
+**One composition.** `sheet` is made by the engine from the stored `data` and
+is what the page shows *and* what `handover.export` prints: a line cannot be
+on one and missing on the other. It is not stored: a handover saved by an
+earlier version gets its sheet when it is read. Times are moments, shown in
+the reader's clock — the browser's on the page, `utc_offset_minutes` on
+paper, named in the header; inside a period of a day or less without their
+date. No sentence holds an id, a method's name or milliseconds.
+
+* **One line for one event** (`happened.rs`, on its own because the report of
+  a night groups the same way). What stopped answering in the same minutes at
+  the same site, or behind the same device on the physical map
+  (`topology.get`; without it, by site alone), is one event: from, to, how
+  many, the device the others hang behind, who came back last or is still
+  down, its incident and what was written when its alerts were taken. The
+  same devices going down three times or more are one line with a count.
+  (Causes from the monitor will replace this rule when it has them.)
+* **Planned work** has its agreed end — the one in force when the work began,
+  from the trail of `maintenance.save` — and its real end: when the last
+  device it covered answered again. What went down inside a window that covers
+  it is told there and not among the events.
+* **Alerts**: those nobody has, one line per kind; those somebody took, one
+  line per note, with the note; those that are quiet until a time in the next
+  shift, with that time.
+* **What the last handover already told**, unchanged since, is one line that
+  names it. An open incident and a change that waits for approval are always
+  told in full.
+* **The first capture of a configuration is no change**: "18 devices were
+  backed up for the first time" is one line.
+* **Who made a configuration change** (`coverage.rs`) is decided by the ids
+  of the versions a change wrote down before and after it (`changes.get`,
+  `targets[].result`), for that device: a version later than `before` and not
+  later than `after` was made by that change, and `made_by` names it. When
+  the change was undone since, `made_by.undone` says so. A version no change
+  wrote is `unplanned`. A change that did not write down what it left, or a
+  list of changes that could not be read or was cut, leaves it open:
+  `checked: false`, with `why`. Time decides nothing.
+* **Empty is a fact, missing is another.** What was looked at and empty is one
+  closing line ("Also looked at, and nothing there: …"); what could not be
+  read has its section, with the reason.
+
+**Two hands.** Saving without `id` always makes a new record. With `id`,
+`seen_at` is the `updated_at` the form was opened with: when the record has
+moved since, the answer is a `conflict` with the record as it is in
+`details.handover`, and nothing is stored. A change to the notes leaves
+`data` as it was that night; only a change of the period makes it again.
+`author` stays who wrote it; whoever changes it is `changed_by`. Reading one
+changes nothing in it.
+
+The data sections are generated here and never taken from the caller: a
+client or a model asked to polish the prose writes `notes` and nothing else.
 `notes` is at most 64 KiB, in `handover.save` and in `handover.export`.
+
+Event: `handover.changed` — a `HandoverHead`, or `{id, deleted: true}`.
+Audit: `handover.save`, `.take_over`, `.give_back`, `.delete`, each with
+`handover_id`.
+
+## Shift log (contract)
+
+One line, written the moment something happens. It is in the handover of the
+shift, in the incident it belongs to and in the search.
+
+| Method | Params → Result |
+|---|---|
+| `ops.log.add` | `{text, at?: now, called?, author?, device_id?, alert_id?, incident_id?}` → `LogLine`. `called` is whom somebody rang, and `text` what they said; one of the two is required. At most 2,000 characters; `at` not in the future |
+| `ops.log.list` | `{since?, until?, device_id?, alert_id?, incident_id?, query?, limit?: 100, cursor?}` → `{lines: [LogLine], next_cursor?}`, newest first |
+| `ops.log.delete` | `{id}` → `{deleted}`: the way back from a slip. The line leaves the incidents it went into as well |
+
+```rust
+struct LogLine { id, at, text, called?, author, device?: DeviceRef, alert?: {id, title}, incident_ids, created_at }
+```
+
+A line about an alert or a device goes into every incident that has that
+alert or that device and was open at `at` — as a `note` entry `log:<id>` at
+its own time — and into the ones it names. An incident that gains the alert
+or the device later takes the line up when it gathers its events
+(`incidents.link`, `incidents.sync`).
+
+Event: `ops.log.changed` — the `LogLine`, or `{id, deleted: true}`. Audit:
+`ops.log.add`, `ops.log.delete`.
 
 ## Reports (contract)
 

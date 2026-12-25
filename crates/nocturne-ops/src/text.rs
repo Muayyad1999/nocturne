@@ -170,6 +170,93 @@ pub fn prose(what: &str, text: &str) -> nocturne_app::AppResult<()> {
     })))
 }
 
+/// A list of names as a sentence takes it: `SW1, SW2 and SW5`, a run of
+/// numbered ones by its ends (`SW1 to SW10`), and past `max` pieces how many
+/// more there are. The names come in the order they are to be read in.
+pub fn names(names: &[&str], max: usize) -> String {
+    let pieces = runs(names);
+    let shown = pieces.len().min(max.max(1));
+    let left: usize = pieces[shown..].iter().map(|(_, count)| count).sum();
+    let mut words: Vec<String> = pieces[..shown]
+        .iter()
+        .map(|(piece, _)| piece.clone())
+        .collect();
+    if left > 0 {
+        words.push(format!("{left} more"));
+    }
+    match words.split_last() {
+        None => String::new(),
+        Some((only, [])) => only.clone(),
+        Some((last, before)) => format!("{} and {last}", before.join(", ")),
+    }
+}
+
+/// Three or more names that only count on (`SW1`, `SW2`, `SW3`) as one piece,
+/// everything else by itself; each piece with how many names it stands for.
+fn runs(names: &[&str]) -> Vec<(String, usize)> {
+    fn numbered(name: &str) -> Option<(&str, &str)> {
+        let stem = name.trim_end_matches(|ch: char| ch.is_ascii_digit());
+        let digits = &name[stem.len()..];
+        (!digits.is_empty() && digits.len() <= 9).then_some((stem, digits))
+    }
+    fn follows(name: &str, after: &str) -> bool {
+        match (numbered(name), numbered(after)) {
+            (Some((stem, digits)), Some((stem_before, digits_before))) => {
+                let value = |digits: &str| digits.parse::<u64>().unwrap_or_default();
+                stem == stem_before
+                    && value(digits) == value(digits_before) + 1
+                    // `SW09` is followed by `SW10`, never by `SW010`.
+                    && (digits.len() == digits_before.len()
+                        || (!digits.starts_with('0') && !digits_before.starts_with('0')))
+            }
+            _ => false,
+        }
+    }
+    let mut pieces: Vec<(String, usize)> = Vec::new();
+    let mut from = 0;
+    while from < names.len() {
+        let mut to = from;
+        while to + 1 < names.len() && follows(names[to + 1], names[to]) {
+            to += 1;
+        }
+        if to - from >= 2 {
+            // The lab or the building in front of a name is said once.
+            let last = names[to];
+            let short = last
+                .rsplit_once('/')
+                .filter(|(before, _)| names[from].starts_with(&format!("{before}/")))
+                .map_or(last, |(_, name)| name);
+            pieces.push((format!("{} to {short}", names[from]), to - from + 1));
+            from = to + 1;
+        } else {
+            pieces.push((names[from].to_string(), 1));
+            from += 1;
+        }
+    }
+    pieces
+}
+
+/// `count` things in words: `1 device`, `3 devices`.
+pub fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// The first `max` characters of a text on one line, cut at a word.
+pub fn cut(text: &str, max: usize) -> String {
+    let line = one_line(text);
+    if line.chars().count() <= max {
+        return line;
+    }
+    let head: String = line.chars().take(max.saturating_sub(1)).collect();
+    // A word is only given up for its beginning when it is the whole of it.
+    let whole = head
+        .rsplit_once(' ')
+        .map(|(before, _)| before)
+        .filter(|before| before.chars().count() * 2 > max)
+        .unwrap_or(&head);
+    format!("{}…", whole.trim_end_matches([',', ';', ':', ' ']))
+}
+
 /// A file-name-safe rendering of a title: lower-case ASCII letters and
 /// digits, words joined by dashes, at most `max` characters.
 pub fn slug(text: &str, max: usize) -> String {
@@ -228,6 +315,34 @@ pub fn excerpt(text: &str, words: &[String], max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_of_names_reads_like_a_sentence() {
+        assert_eq!(names(&[], 4), "");
+        assert_eq!(names(&["SW1"], 4), "SW1");
+        assert_eq!(names(&["SW1", "SW2"], 4), "SW1 and SW2");
+        assert_eq!(names(&["AGG", "SW1", "SW2", "SW3", "SW4"], 4), "AGG and SW1 to SW4");
+        assert_eq!(
+            names(&["BldB/B-SW01", "BldB/B-SW02", "BldB/B-SW03", "Campus/AS2"], 4),
+            "BldB/B-SW01 to B-SW03 and Campus/AS2"
+        );
+        // Nine and ten follow each other, nine and "010" do not.
+        assert_eq!(names(&["SW8", "SW9", "SW10"], 4), "SW8 to SW10");
+        assert_eq!(names(&["SW08", "SW09", "SW010"], 4), "SW08, SW09 and SW010");
+        // What is left over is counted in names, not in pieces.
+        assert_eq!(
+            names(&["A", "B", "C1", "C2", "C3", "D"], 2),
+            "A, B and 4 more"
+        );
+    }
+
+    #[test]
+    fn a_long_text_is_cut_at_a_word_and_says_so() {
+        assert_eq!(cut("The breaker  had\ntripped.", 40), "The breaker had tripped.");
+        assert_eq!(cut("The breaker of floor 2 had tripped", 24), "The breaker of floor 2…");
+        // One word that is longer than all there is room for.
+        assert_eq!(cut("aaaaaaaaaaaaaaaaaaaa", 8), "aaaaaaa…");
+    }
     use pretty_assertions::assert_eq;
 
     #[test]

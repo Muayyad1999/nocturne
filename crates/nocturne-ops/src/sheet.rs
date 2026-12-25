@@ -1,0 +1,1787 @@
+//! A shift on one sheet.
+//!
+//! The data of a handover is everything that happened, record by record. The
+//! sheet is what a person who comes in at four in the morning needs of it, in
+//! the order in which they need it, one line to a thing. It is composed here,
+//! once: the page shows these lines and the export prints them, so a line
+//! cannot be on one and missing on the other.
+//!
+//! It is composed from the stored data each time it is read and never stored
+//! itself. That is why it takes the data apart section by section and copes
+//! with one that is not there: a handover saved by an earlier version has
+//! fewer of them, and it is read as it was that night.
+//!
+//! No line holds a record's id, a method's name or a number of milliseconds.
+//! What a line is about is reachable through its [`Target`]s; when it
+//! happened is a moment, and the reader's clock says what time that is.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::coverage::MadeBy;
+use crate::evidence::Evidence;
+use crate::handover::{
+    Alerts, Backups, ChangesMade, ConfigMoved, DevicesMoved, HandedIncident, Incidents, Kept, Last,
+    Told,
+};
+use crate::happened::{self, Event, Map, SAME_MINUTES_MS, natural};
+use crate::model::State;
+use crate::planned::PlannedWork;
+use crate::refs::{AlertRef, ChangeRef, DeviceRef, JobRef, Period, is_false};
+use crate::render::{Body, Document, PrintedLine};
+use crate::shiftlog::LogLine;
+use crate::sources::{Reason, Severity, Unavailable};
+use crate::text::{self, counted};
+use crate::timefmt::{Zone, duration};
+
+const DAY_MS: i64 = 86_400_000;
+
+/// How many names a sentence spells out before it counts the rest.
+const NAMES: usize = 4;
+
+/// How much of somebody's words a line repeats: enough to know what they
+/// meant, with the record one step away.
+const WORDS: usize = 200;
+
+/// Coming back this much later than the first is worth a word.
+const LATE_MS: i64 = 300_000;
+
+/// A record that a line opens.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Target {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+    /// Where the record is only reached through its device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+}
+
+impl Target {
+    fn new(kind: &str, id: &str) -> Target {
+        Target {
+            kind: kind.into(),
+            id: id.into(),
+            device_id: None,
+        }
+    }
+}
+
+/// A moment, for the reader's clock.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Moment {
+    pub at: i64,
+    /// Say the date as well: the time alone would not say which day.
+    #[serde(skip_serializing_if = "is_false")]
+    pub day: bool,
+}
+
+impl Moment {
+    fn on(&self, zone: &Zone) -> String {
+        if self.day {
+            zone.datetime(self.at)
+        } else {
+            zone.time(self.at)
+        }
+    }
+}
+
+/// A piece of a sentence.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Part {
+    Words {
+        text: String,
+        #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+        to: Option<Target>,
+    },
+    Moment(Moment),
+}
+
+/// When a line's thing happened: at a moment, from one to another, or since
+/// one and still.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct When {
+    pub from: Moment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<Moment>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub since: bool,
+}
+
+impl When {
+    pub fn on(&self, zone: &Zone) -> String {
+        let from = self.from.on(zone);
+        match (self.to.map(|to| to.on(zone)), self.since) {
+            (_, true) => format!("since {from}"),
+            // Over within the minute it began in.
+            (Some(to), _) if to != from => format!("{from}–{to}"),
+            _ => from,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    /// Broken, now.
+    Bad,
+    /// Somebody has to look at it.
+    Warn,
+    /// It was, and it is over.
+    Good,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Line {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+    pub parts: Vec<Part>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub lab: bool,
+    /// What the line puts together, one by one. The page opens it on demand;
+    /// the paper has the line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<Line>,
+}
+
+impl Line {
+    /// The sentence as it is printed.
+    pub fn words(&self, zone: &Zone) -> String {
+        let mut words = String::new();
+        for part in &self.parts {
+            match part {
+                Part::Words { text, .. } => words.push_str(text),
+                Part::Moment(moment) => words.push_str(&moment.on(zone)),
+            }
+        }
+        if self.lab {
+            words.push_str(" (lab)");
+        }
+        words
+    }
+
+    fn toned(mut self, tone: Tone) -> Line {
+        self.tone = Some(tone);
+        self
+    }
+
+    fn lab(mut self, lab: bool) -> Line {
+        self.lab = lab;
+        self
+    }
+
+    fn with(mut self, more: Vec<Line>) -> Line {
+        self.more = more;
+        self
+    }
+}
+
+/// Why a section is not there.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Missing {
+    pub reason: Reason,
+    /// For a person: what could not be read, and why.
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Section {
+    /// `log`, `happened`, `planned`, `incidents`, `open`, `taken`, `changes`,
+    /// `devices`, `failed`, `evidence`, `known`, `nothing`.
+    pub id: &'static str,
+    pub heading: String,
+    pub lines: Vec<Line>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Missing>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Sheet {
+    pub sections: Vec<Section>,
+}
+
+impl Sheet {
+    /// Put the sheet into a document, in the reader's clock.
+    pub fn print(&self, document: &mut Document, zone: &Zone) {
+        for section in &self.sections {
+            let body = match &section.missing {
+                Some(missing) => Body::Missing(Unavailable {
+                    section: section.id.into(),
+                    reason: missing.reason,
+                    message: missing.message.clone(),
+                }),
+                None => Body::Lines(
+                    section
+                        .lines
+                        .iter()
+                        .map(|line| PrintedLine {
+                            when: line
+                                .when
+                                .map(|when| when.on(zone))
+                                .unwrap_or_default(),
+                            text: line.words(zone),
+                            from: line.when.map(|when| when.from.at),
+                            to: line.when.and_then(|when| when.to).map(|to| to.at),
+                        })
+                        .collect(),
+                ),
+            };
+            document.section(crate::render::Section {
+                heading: section.heading.clone(),
+                note: None,
+                body,
+            });
+        }
+    }
+}
+
+/// A sentence while it is being put together.
+#[derive(Default)]
+struct Say(Vec<Part>);
+
+impl Say {
+    fn words(mut self, words: impl AsRef<str>) -> Say {
+        let words = words.as_ref();
+        if words.is_empty() {
+            return self;
+        }
+        match self.0.last_mut() {
+            Some(Part::Words { text, to: None }) => text.push_str(words),
+            _ => self.0.push(Part::Words {
+                text: words.to_string(),
+                to: None,
+            }),
+        }
+        self
+    }
+
+    fn link(mut self, words: &str, to: Target) -> Say {
+        self.0.push(Part::Words {
+            text: text::one_line(words),
+            to: Some(to),
+        });
+        self
+    }
+
+    fn device(self, device: &DeviceRef) -> Say {
+        if device.deleted {
+            return self.words(&device.name);
+        }
+        self.link(&device.name, Target::new("device", &device.id))
+    }
+
+    fn moment(mut self, moment: Moment) -> Say {
+        self.0.push(Part::Moment(moment));
+        self
+    }
+
+    fn line(self) -> Line {
+        Line {
+            parts: self.0,
+            ..Line::default()
+        }
+    }
+}
+
+/// One section of stored data.
+enum Read<T> {
+    Here(T),
+    /// It was looked for and could not be read.
+    Missing(Missing),
+    /// The version that wrote this handover did not look for it.
+    Never,
+}
+
+impl<T> Read<T> {
+    fn here(&self) -> Option<&T> {
+        match self {
+            Read::Here(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+fn read<T: DeserializeOwned>(data: &Value, section: &str) -> Read<T> {
+    match data.get(section) {
+        None => Read::Never,
+        Some(Value::Null) => {
+            let told: Vec<Unavailable> = data
+                .get("unavailable")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
+            Read::Missing(
+                told.iter()
+                    .find(|entry| entry.section == section)
+                    .map(why)
+                    .unwrap_or_else(|| Missing {
+                        reason: Reason::Failed,
+                        message: "It was not recorded why.".into(),
+                    }),
+            )
+        }
+        Some(value) => match serde_json::from_value(value.clone()) {
+            Ok(value) => Read::Here(value),
+            Err(_) => Read::Missing(Missing {
+                reason: Reason::Malformed,
+                message: "This version of Nocturne cannot read what was stored.".into(),
+            }),
+        },
+    }
+}
+
+/// A gap as a person would put it. The record keeps the full message; what
+/// it is called in the program helps nobody on a night shift.
+fn why(entry: &Unavailable) -> Missing {
+    let said = entry
+        .message
+        .split_once("` failed: ")
+        .map_or(entry.message.as_str(), |(_, said)| said);
+    Missing {
+        reason: entry.reason,
+        message: match entry.reason {
+            Reason::NotInstalled => "This build of Nocturne has no such part.".into(),
+            Reason::Timeout => "It did not answer in time.".into(),
+            Reason::Malformed => "It answered with something this version cannot read.".into(),
+            Reason::Failed | Reason::NoData => format!("It could not be read: {said}"),
+        },
+    }
+}
+
+struct Composer {
+    period: Period,
+    sections: Vec<Section>,
+    /// What was looked at and is empty.
+    nothing: Vec<&'static str>,
+    /// What the last handover told already: what it is, how many, the lines.
+    folded: Vec<(String, Vec<Line>)>,
+}
+
+/// The sheet of a handover from its stored data.
+pub fn compose(data: &Value, period: Period) -> Sheet {
+    let mut sheet = Composer {
+        period,
+        sections: Vec::new(),
+        nothing: Vec::new(),
+        folded: Vec::new(),
+    };
+    let incidents: Read<Incidents> = read(data, "incidents");
+    let devices: Read<DevicesMoved> = read(data, "devices");
+    let happened = match read::<Vec<Event>>(data, "happened") {
+        Read::Here(events) => events,
+        // An earlier version stored the outages and nothing that puts them
+        // together. Time and site are enough to do that now.
+        _ => devices
+            .here()
+            .map(|devices| {
+                let mut events =
+                    happened::events(&devices.went_down, &Map::default(), SAME_MINUTES_MS);
+                if let Some(incidents) = incidents.here() {
+                    happened::name_incidents(&mut events, &incidents.heads());
+                }
+                happened::fold_repeats(events)
+            })
+            .unwrap_or_default(),
+    };
+    let alerts: Read<Alerts> = read(data, "alerts");
+
+    sheet.log(read(data, "log"));
+    sheet.happened(&devices, &happened);
+    sheet.planned(read(data, "planned"), &happened);
+    sheet.incidents(incidents);
+    sheet.alerts(alerts, &happened);
+    sheet.changes(read(data, "changes"), read(data, "config_changes"));
+    sheet.devices(devices, &happened);
+    sheet.failed(read(data, "backups"), read(data, "jobs_failed"));
+    sheet.evidence(read(data, "evidence"));
+    sheet.closing(read(data, "last"));
+    Sheet {
+        sections: sheet.sections,
+    }
+}
+
+impl Composer {
+    // ---------------------------------------------------------- the tools
+
+    /// Inside a shift of a day or less "04:20" is one moment. Anywhere else
+    /// it needs its date.
+    fn moment(&self, at: i64) -> Moment {
+        let one_day = self.period.until - self.period.since <= DAY_MS;
+        let within = at >= self.period.since && at < self.period.since + DAY_MS;
+        Moment {
+            at,
+            day: !(one_day && within),
+        }
+    }
+
+    fn at(&self, at: i64) -> Option<When> {
+        Some(When {
+            from: self.moment(at),
+            to: None,
+            since: false,
+        })
+    }
+
+    fn span(&self, from: i64, to: i64) -> Option<When> {
+        Some(When {
+            from: self.moment(from),
+            to: Some(self.moment(to)),
+            since: false,
+        })
+    }
+
+    fn since(&self, from: i64) -> Option<When> {
+        Some(When {
+            from: self.moment(from),
+            to: None,
+            since: true,
+        })
+    }
+
+    fn section(&mut self, id: &'static str, heading: impl Into<String>, lines: Vec<Line>) {
+        self.sections.push(Section {
+            id,
+            heading: heading.into(),
+            lines,
+            missing: None,
+        });
+    }
+
+    fn missing(&mut self, id: &'static str, heading: &str, missing: Missing) {
+        self.sections.push(Section {
+            id,
+            heading: heading.into(),
+            lines: Vec::new(),
+            missing: Some(missing),
+        });
+    }
+
+    fn fold(&mut self, count: usize, one: &str, many: &str, lines: Vec<Line>) {
+        if count > 0 {
+            self.folded.push((counted(count, one, many), lines));
+        }
+    }
+
+    // ------------------------------------------------------- the shift log
+
+    fn log(&mut self, log: Read<Vec<Told<LogLine>>>) {
+        let lines = match log {
+            Read::Here(lines) => lines,
+            Read::Missing(why) => return self.missing("log", "Shift log", why),
+            Read::Never => return,
+        };
+        let line = |line: &LogLine| {
+            let mut say = Say::default().words(line.words());
+            if let Some(device) = &line.device {
+                say = say.words(" (").device(device).words(")");
+            }
+            if !line.author.is_empty() {
+                say = say.words(format!(" — {}", line.author));
+            }
+            Line {
+                when: self.at(line.at),
+                ..say.line()
+            }
+            .lab(line.device.as_ref().is_some_and(|device| device.lab))
+        };
+        let (known, new): (Vec<_>, Vec<_>) = lines.iter().partition(|line| line.known);
+        let known: Vec<Line> = known.iter().map(|told| line(&told.item)).collect();
+        let new: Vec<Line> = new.iter().map(|told| line(&told.item)).collect();
+        self.fold(known.len(), "line of the log", "lines of the log", known);
+        // An empty log is not news: nobody has to have written one.
+        if !new.is_empty() {
+            self.section("log", "Shift log", new);
+        }
+    }
+
+    // ------------------------------------------------------- what happened
+
+    fn happened(&mut self, devices: &Read<DevicesMoved>, events: &[Event]) {
+        if let Read::Missing(why) = devices {
+            return self.missing("happened", "What happened", why.clone());
+        }
+        let mine: Vec<&Event> = events
+            .iter()
+            .filter(|event| event.planned.is_none())
+            .collect();
+        let (known, new): (Vec<&Event>, Vec<&Event>) =
+            mine.into_iter().partition(|event| event.known);
+        let known: Vec<Line> = known.iter().map(|event| self.event(event)).collect();
+        let new: Vec<Line> = new.iter().map(|event| self.event(event)).collect();
+        self.fold(known.len(), "outage", "outages", known);
+        if new.is_empty() {
+            self.nothing.push("outages");
+        } else {
+            self.section("happened", "What happened", new);
+        }
+    }
+
+    /// Who an event took down, as the subject of a sentence.
+    fn who(&self, say: Say, event: &Event) -> Say {
+        let count = event.devices.len();
+        let mut say = match (&event.head, event.devices.as_slice()) {
+            (_, [only]) => say.device(&only.device),
+            (Some(head), _) => say
+                .device(head)
+                .words(format!(" and {} more", count - 1)),
+            (None, [first, second]) => say
+                .device(&first.device)
+                .words(" and ")
+                .device(&second.device),
+            (None, devices) => {
+                let names: Vec<&str> = devices
+                    .iter()
+                    .map(|part| part.device.name.as_str())
+                    .collect();
+                say.words(format!(
+                    "{count} devices ({})",
+                    text::names(&names, NAMES)
+                ))
+            }
+        };
+        if !event.site.is_empty() {
+            say = say.words(format!(" at {}", text::one_line(&event.site)));
+        }
+        if let Some(behind) = &event.behind {
+            say = say.words(", plugged into ").device(behind).words(",");
+        }
+        say
+    }
+
+    fn event(&self, event: &Event) -> Line {
+        let many = event.devices.len() > 1;
+        let was = if many { "were" } else { "was" };
+        let mut say = self.who(Say::default(), event);
+        let down: Vec<&happened::Part> =
+            event.devices.iter().filter(|part| part.ongoing).collect();
+        if event.times > 1 {
+            say = say.words(format!(
+                " {was} down {} times, {} at the longest{}",
+                event.times,
+                duration(event.longest_ms),
+                if event.ongoing { ", and is down now" } else { "" }
+            ));
+        } else if event.ongoing && down.len() == event.devices.len() {
+            say = say.words(if many { " are down" } else { " is down" });
+        } else if event.ongoing {
+            let names: Vec<&str> = down.iter().map(|part| part.device.name.as_str()).collect();
+            say = say.words(format!(
+                " were down, and {} still {}",
+                text::names(&names, NAMES),
+                if down.len() == 1 { "is" } else { "are" }
+            ));
+        } else {
+            say = say.words(format!(" {was} down for {}", duration(event.down_ms())));
+            say = self.last_back(say, event);
+        }
+        if let Some(planned) = &event.partly_planned {
+            say = say.words(format!(
+                ", during the planned work “{}”, which does not cover all of them",
+                text::one_line(&planned.name)
+            ));
+        }
+        if let Some(incident) = &event.incident {
+            say = say
+                .words(". Incident: ")
+                .link(&incident.name, Target::new("incident", &incident.id));
+        }
+        let mut said: Vec<&str> = Vec::new();
+        for note in &event.notes {
+            let note = note.text.trim();
+            if !note.is_empty() && !said.contains(&note) {
+                said.push(note);
+            }
+        }
+        for note in said {
+            say = say.words(format!(". “{}”", text::cut(note, WORDS)));
+        }
+        let more = if many {
+            event
+                .devices
+                .iter()
+                .map(|part| {
+                    Line {
+                        when: match part.to {
+                            Some(to) => self.span(part.at, to),
+                            None => self.since(part.at),
+                        },
+                        ..Say::default().device(&part.device).line()
+                    }
+                    .lab(part.device.lab)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Line {
+            when: match (event.to, event.ongoing) {
+                (Some(to), false) => self.span(event.from, to),
+                _ => self.since(event.from),
+            },
+            ..say.line()
+        }
+        .toned(if event.ongoing { Tone::Bad } else { Tone::Good })
+        .lab(event.lab)
+        .with(more)
+    }
+
+    /// Who came back well after the others: a building that is up again
+    /// except for one switch is not up again.
+    fn last_back(&self, say: Say, event: &Event) -> Say {
+        let mut backs: Vec<(i64, &str)> = event
+            .devices
+            .iter()
+            .filter_map(|part| Some((part.to?, part.device.name.as_str())))
+            .collect();
+        backs.sort();
+        let (Some((first, _)), Some((last, _))) = (backs.first(), backs.last()) else {
+            return say;
+        };
+        let (first, last) = (*first, *last);
+        if last - first < LATE_MS {
+            return say;
+        }
+        let late: Vec<&str> = backs
+            .iter()
+            .filter(|(to, _)| last - to < LATE_MS)
+            .map(|(_, name)| *name)
+            .collect();
+        say.words(format!(", {} not before ", text::names(&late, NAMES)))
+            .moment(self.moment(last))
+    }
+
+    // -------------------------------------------------------- planned work
+
+    fn planned(&mut self, planned: Read<Vec<PlannedWork>>, events: &[Event]) {
+        let work = match planned {
+            Read::Here(work) => work,
+            Read::Missing(why) => return self.missing("planned", "Planned work", why),
+            Read::Never => return,
+        };
+        let line = |work: &PlannedWork| self.work(work, events);
+        let (known, new): (Vec<&PlannedWork>, Vec<&PlannedWork>) =
+            work.iter().partition(|work| work.known);
+        let known: Vec<Line> = known.into_iter().map(line).collect();
+        let new: Vec<Line> = new.into_iter().map(line).collect();
+        self.fold(known.len(), "planned work", "pieces of planned work", known);
+        if new.is_empty() {
+            self.nothing.push("planned work");
+        } else {
+            self.section("planned", "Planned work", new);
+        }
+    }
+
+    fn work(&self, work: &PlannedWork, events: &[Event]) -> Line {
+        let mine: Vec<&Event> = events
+            .iter()
+            .filter(|event| {
+                event
+                    .planned
+                    .as_ref()
+                    .is_some_and(|planned| planned.id == work.id && planned.from == work.agreed_from)
+            })
+            .collect();
+        let mut say = Say::default()
+            .link(&work.name, Target::new("maintenance", &work.id))
+            .words(", agreed ")
+            .moment(self.moment(work.agreed_from))
+            .words(" to ")
+            .moment(self.moment(work.agreed_until));
+        if let Some(at) = work.extended_at {
+            say = say
+                .words(", moved at ")
+                .moment(self.moment(at))
+                .words(" to ")
+                .moment(self.moment(work.until));
+        }
+        let mut tone = Tone::Good;
+        let mut end = Some(work.until);
+        match (&work.down, work.deleted_at) {
+            (Some(down), _) => {
+                say = say.words(". ");
+                for (index, event) in mine.iter().enumerate() {
+                    if index > 0 {
+                        say = say.words(", ");
+                    }
+                    say = self.who(say, event);
+                }
+                end = down.to;
+                let many = mine.iter().map(|event| event.devices.len()).sum::<usize>() != 1;
+                match down.to {
+                    None => {
+                        tone = Tone::Bad;
+                        say = say.words(if many {
+                            " are not back"
+                        } else {
+                            " is not back"
+                        });
+                    }
+                    Some(to) => {
+                        let late = to - work.agreed_until;
+                        say = say
+                            .words(if many { " were" } else { " was" })
+                            .words(" down until ")
+                            .moment(self.moment(to));
+                        if late >= 60_000 {
+                            tone = Tone::Warn;
+                            say = say.words(format!(
+                                ", {} after the agreed end",
+                                duration(late / 60_000 * 60_000)
+                            ));
+                        }
+                    }
+                }
+            }
+            (None, Some(at)) => {
+                say = say
+                    .words(". It was removed at ")
+                    .moment(self.moment(at))
+                    .words(", and what it covered with it");
+            }
+            (None, None) if work.until > self.period.until => {
+                end = None;
+                say = say.words(". It is still going on; nothing it covers is down");
+            }
+            (None, None) => {
+                say = say.words(match work.devices {
+                    0 => ". It covers no device".to_string(),
+                    count => format!(
+                        ". None of the {} it covers went down",
+                        counted(count, "device", "devices")
+                    ),
+                });
+            }
+        }
+        if !work.note.trim().is_empty() {
+            say = say.words(format!(". “{}”", text::cut(&work.note, WORDS)));
+        }
+        let from = work
+            .down
+            .as_ref()
+            .map_or(work.agreed_from, |down| down.from.min(work.agreed_from));
+        Line {
+            when: match end {
+                Some(end) => self.span(from, end),
+                None => self.since(from),
+            },
+            ..say.line()
+        }
+        .toned(tone)
+        .lab(!mine.is_empty() && mine.iter().all(|event| event.lab))
+        .with(mine.iter().flat_map(|event| self.event(event).more).collect())
+    }
+
+    // ----------------------------------------------------------- incidents
+
+    fn incidents(&mut self, incidents: Read<Incidents>) {
+        let incidents = match incidents {
+            Read::Here(incidents) => incidents,
+            Read::Missing(why) => return self.missing("incidents", "Incidents", why),
+            Read::Never => return,
+        };
+        // What is open comes first, the worst of it at the top.
+        let mut open: Vec<&Told<HandedIncident>> = incidents.open.iter().collect();
+        open.sort_by_key(|told| (told.item.head.severity, told.item.head.started_at));
+        let mut lines: Vec<Line> = open
+            .iter()
+            .map(|told| self.incident(&told.item))
+            .collect();
+        let (known, new): (Vec<_>, Vec<_>) =
+            incidents.resolved.iter().partition(|told| told.known);
+        lines.extend(new.iter().map(|told| self.incident(&told.item)));
+        // One that was opened in the shift and is in neither list: reopened
+        // and resolved again after the period, by whoever saved it late.
+        for told in &incidents.opened {
+            let listed = |list: &[Told<HandedIncident>]| {
+                list.iter()
+                    .any(|other| other.item.head.id == told.item.head.id)
+            };
+            if !listed(&incidents.open) && !listed(&incidents.resolved) {
+                lines.push(self.incident(&told.item));
+            }
+        }
+        let known: Vec<Line> = known
+            .iter()
+            .map(|told| self.incident(&told.item))
+            .collect();
+        self.fold(known.len(), "resolved incident", "resolved incidents", known);
+        if lines.is_empty() {
+            self.nothing.push("incidents");
+        } else {
+            self.section("incidents", "Incidents", lines);
+        }
+    }
+
+    fn incident(&self, incident: &HandedIncident) -> Line {
+        let head = &incident.head;
+        let severity = match head.severity {
+            crate::model::Severity::Sev1 => "Sev 1",
+            crate::model::Severity::Sev2 => "Sev 2",
+            crate::model::Severity::Sev3 => "Sev 3",
+            crate::model::Severity::Sev4 => "Sev 4",
+        };
+        let state = match head.state {
+            State::Open => "open",
+            State::Mitigated => "mitigated",
+            State::Resolved => "resolved",
+        };
+        let mut say = Say::default()
+            .link(&head.title, Target::new("incident", &head.id))
+            .words(format!(" ({severity}, {state})"));
+        if head.state.is_open() {
+            say = say.words(match head.assignee.trim() {
+                "" => ", nobody has it".to_string(),
+                who => format!(", {} has it", text::one_line(who)),
+            });
+        }
+        // What was found out, once it was; until then what is known.
+        let account = match (head.state.is_open(), incident.cause.trim()) {
+            (_, cause) if !cause.is_empty() => cause,
+            _ => head.summary.trim(),
+        };
+        if !account.is_empty() {
+            say = say.words(format!(". {}", text::cut(account, WORDS)));
+        }
+        Line {
+            when: match head.resolved_at {
+                Some(at) => self.span(head.started_at, at),
+                None => self.since(head.started_at),
+            },
+            ..say.line()
+        }
+        .toned(match (head.state, head.severity) {
+            (State::Resolved, _) => Tone::Good,
+            (_, crate::model::Severity::Sev1 | crate::model::Severity::Sev2) => Tone::Bad,
+            _ => Tone::Warn,
+        })
+        .lab(!head.devices.is_empty() && head.devices.iter().all(|device| device.lab))
+    }
+
+    // -------------------------------------------------------------- alerts
+
+    fn alerts(&mut self, alerts: Read<Alerts>, events: &[Event]) {
+        let alerts = match alerts {
+            Read::Here(alerts) => alerts,
+            Read::Missing(why) => return self.missing("open", "Alerts", why),
+            Read::Never => return,
+        };
+        let quiet = |alert: &AlertRef| {
+            alert
+                .snoozed_until
+                .is_some_and(|until| until > self.period.until)
+        };
+        let is_taken = |alert: &AlertRef| alert.state == "acknowledged";
+        let open = |known: bool| {
+            alerts
+                .still_open
+                .iter()
+                .filter(move |told| told.known == known)
+                .map(|told| &told.item)
+        };
+
+        // ---- nobody has them
+        let mut lines = self.kinds(open(false).filter(|alert| !quiet(alert) && !is_taken(alert)));
+        let untaken = open(false)
+            .filter(|alert| !quiet(alert) && !is_taken(alert))
+            .count();
+        if alerts.truncated {
+            lines.push(
+                Say::default()
+                    .words("There are more alerts than one handover reads; the oldest are not here")
+                    .line()
+                    .toned(Tone::Warn),
+            );
+        }
+        let old: Vec<&AlertRef> = open(true)
+            .filter(|alert| !quiet(alert) && !is_taken(alert))
+            .collect();
+        let old_lines = self.kinds(old.iter().copied());
+        self.fold(
+            old.len(),
+            "alert nobody has",
+            "alerts nobody has",
+            old_lines,
+        );
+        if untaken > 0 || !lines.is_empty() {
+            self.section(
+                "open",
+                format!("Open, and nobody has it ({untaken})"),
+                lines,
+            );
+        } else {
+            self.nothing.push("open alerts");
+        }
+
+        // ---- somebody has them, or they are quiet for a while
+        let told_there: BTreeSet<&str> = events
+            .iter()
+            .flat_map(|event| &event.notes)
+            .map(|note| note.alert_id.as_str())
+            .collect();
+        let mut taken = self.taken(&alerts, &told_there, false);
+        for told in alerts.still_open.iter().filter(|told| quiet(&told.item)) {
+            let alert = &told.item;
+            let mut say = Say::default().words("Quiet until ");
+            if let Some(until) = alert.snoozed_until {
+                say = say.moment(self.moment(until));
+            }
+            say = say.words(": ").link(&alert.title, Target::new("alert", &alert.id));
+            say = self.on_device(say, alert);
+            taken.push(
+                Line {
+                    when: self.since(alert.started_at),
+                    ..say.line()
+                }
+                .toned(Tone::Warn)
+                .lab(alert.lab),
+            );
+        }
+        let known_count = open(true)
+            .filter(|alert| !quiet(alert) && is_taken(alert))
+            .count();
+        let known_lines = self.taken(&alerts, &told_there, true);
+        self.fold(
+            known_count,
+            "alert somebody has",
+            "alerts somebody has",
+            known_lines,
+        );
+        if !taken.is_empty() {
+            self.section("taken", "Taken", taken);
+        }
+    }
+
+    fn on_device(&self, say: Say, alert: &AlertRef) -> Say {
+        match (&alert.device_id, &alert.device) {
+            // Most titles name the device themselves.
+            (Some(id), Some(name)) if !alert.title.contains(name.as_str()) => say
+                .words(" on ")
+                .link(name, Target::new("device", id)),
+            _ => say,
+        }
+    }
+
+    fn alert(&self, alert: &AlertRef) -> Line {
+        let say = Say::default().link(&alert.title, Target::new("alert", &alert.id));
+        Line {
+            when: self.since(alert.started_at),
+            ..self.on_device(say, alert).line()
+        }
+        .lab(alert.lab)
+    }
+
+    /// Alerts put together by what they are about: thirty rows of one kind
+    /// are one thing to look at.
+    fn kinds<'a>(&self, alerts: impl Iterator<Item = &'a AlertRef>) -> Vec<Line> {
+        let mut kinds: BTreeMap<(std::cmp::Reverse<Severity>, String), Vec<&AlertRef>> =
+            BTreeMap::new();
+        for alert in alerts {
+            kinds
+                .entry((std::cmp::Reverse(alert.severity), kind_of(alert)))
+                .or_default()
+                .push(alert);
+        }
+        let mut lines: Vec<(std::cmp::Reverse<Severity>, usize, i64, Line)> = Vec::new();
+        for ((severity, kind), mut alerts) in kinds {
+            alerts.sort_by_key(|alert| alert.started_at);
+            let first = alerts[0].started_at;
+            let count = alerts.len();
+            let line = if let [only] = alerts.as_slice() {
+                let mut line = self.alert(only);
+                line.parts.push(Part::Words {
+                    text: format!(" ({})", severity.0.as_str()),
+                    to: None,
+                });
+                line
+            } else {
+                Line {
+                    when: self.since(first),
+                    ..Say::default()
+                        .words(format!(
+                            "{count} × {kind} ({}){}",
+                            severity.0.as_str(),
+                            on_which(&alerts)
+                        ))
+                        .line()
+                }
+                .lab(alerts.iter().all(|alert| alert.lab))
+                .with(alerts.iter().map(|alert| self.alert(alert)).collect())
+            };
+            let line = match severity.0 {
+                Severity::Critical | Severity::High => line.toned(Tone::Bad),
+                Severity::Medium => line.toned(Tone::Warn),
+                Severity::Low | Severity::Info => line,
+            };
+            lines.push((severity, usize::MAX - count, first, line));
+        }
+        lines.sort_by_key(|(severity, fewer, first, _)| (*severity, *fewer, *first));
+        lines.into_iter().map(|(_, _, _, line)| line).collect()
+    }
+
+    /// What people wrote when they took an alert, one line for one thing
+    /// written: the same note on twenty-four alerts was one decision.
+    fn taken(&self, alerts: &Alerts, told_there: &BTreeSet<&str>, known: bool) -> Vec<Line> {
+        struct Word<'a> {
+            title: &'a str,
+            alert_id: &'a str,
+            device: Option<(&'a str, &'a str)>,
+            kind: String,
+            lab: bool,
+            resolved: bool,
+            said: Vec<(i64, &'a str)>,
+        }
+        let mut words: BTreeMap<&str, Word> = BTreeMap::new();
+        let quiet = |alert: &AlertRef| {
+            alert
+                .snoozed_until
+                .is_some_and(|until| until > self.period.until)
+        };
+        for told in &alerts.still_open {
+            let alert = &told.item;
+            if told.known != known || alert.state != "acknowledged" || quiet(alert) {
+                continue;
+            }
+            words.insert(
+                &alert.id,
+                Word {
+                    title: &alert.title,
+                    alert_id: &alert.id,
+                    device: alert.device_id.as_deref().zip(alert.device.as_deref()),
+                    kind: kind_of(alert),
+                    lab: alert.lab,
+                    resolved: false,
+                    said: Vec::new(),
+                },
+            );
+        }
+        for told in &alerts.taken {
+            let taken = &told.item;
+            if told.known != known {
+                continue;
+            }
+            let open = words.contains_key(taken.alert_id.as_str());
+            // One that is over is told with its event, if it has one; one
+            // that is over and about which nobody said a word is not news.
+            if !open
+                && (taken.open
+                    || taken.note.trim().is_empty()
+                    || told_there.contains(taken.alert_id.as_str()))
+            {
+                continue;
+            }
+            let word = words.entry(&taken.alert_id).or_insert_with(|| Word {
+                title: &taken.title,
+                alert_id: &taken.alert_id,
+                device: taken
+                    .device
+                    .as_ref()
+                    .map(|device| (device.id.as_str(), device.name.as_str())),
+                kind: taken.title.clone(),
+                lab: taken.device.as_ref().is_some_and(|device| device.lab),
+                resolved: true,
+                said: Vec::new(),
+            });
+            word.said.push((taken.at, taken.note.trim()));
+        }
+        // The last note of an alert taken before this period, or by a
+        // version that kept no more than that.
+        for told in &alerts.still_open {
+            let alert = &told.item;
+            if let Some(word) = words.get_mut(alert.id.as_str())
+                && word.said.is_empty()
+            {
+                word.said.push((
+                    alert.acked_at.unwrap_or(alert.started_at),
+                    alert.ack_note.as_deref().unwrap_or_default().trim(),
+                ));
+            }
+        }
+        let mut groups: BTreeMap<(bool, Vec<String>), Vec<Word>> = BTreeMap::new();
+        for mut word in words.into_values() {
+            word.said.sort_by_key(|(at, _)| *at);
+            let mut said: Vec<String> = Vec::new();
+            for (_, note) in &word.said {
+                if !note.is_empty() && !said.iter().any(|known| known == note) {
+                    said.push(note.to_string());
+                }
+            }
+            groups.entry((word.resolved, said)).or_default().push(word);
+        }
+        let mut lines: Vec<(i64, Line)> = groups
+            .into_iter()
+            .map(|((resolved, said), mut words)| {
+                words.sort_by(|a, b| {
+                    natural(
+                        a.device.map(|(_, name)| name).unwrap_or_default(),
+                        b.device.map(|(_, name)| name).unwrap_or_default(),
+                    )
+                });
+                let times: Vec<i64> = words
+                    .iter()
+                    .flat_map(|word| word.said.iter().map(|(at, _)| *at))
+                    .collect();
+                let first = times.iter().copied().min().unwrap_or_default();
+                let last = times.iter().copied().max().unwrap_or_default();
+                let single = |word: &Word| {
+                    let mut say = Say::default()
+                        .link(word.title, Target::new("alert", word.alert_id));
+                    if let Some((id, name)) = word.device
+                        && !word.title.contains(name)
+                    {
+                        say = say.words(" on ").link(name, Target::new("device", id));
+                    }
+                    say
+                };
+                let mut say = match words.as_slice() {
+                    [only] => single(only),
+                    many => {
+                        let kinds: BTreeSet<&str> =
+                            many.iter().map(|word| word.kind.as_str()).collect();
+                        let mut names: Vec<&str> = many
+                            .iter()
+                            .filter_map(|word| word.device.map(|(_, name)| name))
+                            .collect();
+                        names.dedup();
+                        let what = match kinds.iter().next() {
+                            Some(kind) if kinds.len() == 1 => {
+                                format!("{} × {kind}", many.len())
+                            }
+                            _ => format!("{} alerts", many.len()),
+                        };
+                        Say::default().words(match names.len() {
+                            0 => what,
+                            count if count <= NAMES => {
+                                format!("{what} on {}", text::names(&names, NAMES))
+                            }
+                            count => format!("{what} on {count} devices"),
+                        })
+                    }
+                };
+                if resolved {
+                    say = say.words(", over since");
+                }
+                say = match said.is_empty() {
+                    true => say.words(", without a word"),
+                    false => {
+                        let quoted: Vec<String> = said
+                            .iter()
+                            .map(|note| format!("“{}”", text::cut(note, WORDS)))
+                            .collect();
+                        say.words(format!(": {}", quoted.join(", then ")))
+                    }
+                };
+                let more = if words.len() > 1 {
+                    words.iter().map(|word| single(word).line()).collect()
+                } else {
+                    Vec::new()
+                };
+                let line = Line {
+                    when: self.span(first, last),
+                    ..say.line()
+                }
+                .lab(words.iter().all(|word| word.lab))
+                .with(more);
+                (first, line)
+            })
+            .collect();
+        lines.sort_by_key(|(first, _)| *first);
+        lines.into_iter().map(|(_, line)| line).collect()
+    }
+
+    // --------------------------------------------- changes, configuration
+
+    fn changes(&mut self, changes: Read<ChangesMade>, moved: Read<Vec<Told<ConfigMoved>>>) {
+        let mut lines: Vec<Line> = Vec::new();
+        let mut missing: Vec<(&str, Missing)> = Vec::new();
+        let mut listed: BTreeSet<String> = BTreeSet::new();
+        match changes {
+            Read::Here(changes) => {
+                for change in &changes.awaiting_approval {
+                    lines.push(self.change(change, "waits for approval", Tone::Warn));
+                }
+                for (told, tone) in changes
+                    .failed_or_rolled_back
+                    .iter()
+                    .map(|told| (told, Tone::Bad))
+                    .chain(changes.applied.iter().map(|told| (told, Tone::Good)))
+                {
+                    listed.insert(told.item.id.clone());
+                    let line = self.change(&told.item, state_words(&told.item.state), tone);
+                    if told.known {
+                        self.fold(1, "change", "changes", vec![line]);
+                    } else {
+                        lines.push(line);
+                    }
+                }
+                if changes.applied.is_empty()
+                    && changes.failed_or_rolled_back.is_empty()
+                    && changes.awaiting_approval.is_empty()
+                {
+                    self.nothing.push("changes");
+                }
+                if changes.truncated {
+                    lines.push(
+                        Say::default()
+                            .words("There are more changes than one handover reads; the oldest are not here")
+                            .line()
+                            .toned(Tone::Warn),
+                    );
+                }
+            }
+            Read::Missing(why) => missing.push(("Changes", why)),
+            Read::Never => {}
+        }
+        match moved {
+            Read::Here(moved) => {
+                let moves: Vec<&Told<ConfigMoved>> =
+                    moved.iter().filter(|told| !told.item.change.first).collect();
+                if moves.iter().all(|told| told.known) {
+                    self.nothing.push("configuration changes");
+                }
+                lines.extend(self.moved(&moves, &listed, false));
+                let known = self.moved(&moves, &listed, true);
+                self.fold(
+                    known.len(),
+                    "configuration change",
+                    "configuration changes",
+                    known,
+                );
+                for known in [false, true] {
+                    let first: Vec<&ConfigMoved> = moved
+                        .iter()
+                        .filter(|told| told.item.change.first && told.known == known)
+                        .map(|told| &told.item)
+                        .collect();
+                    if first.is_empty() {
+                        continue;
+                    }
+                    let line = self.first_backups(&first);
+                    if known {
+                        self.fold(first.len(), "first backup", "first backups", vec![line]);
+                    } else {
+                        lines.push(line);
+                    }
+                }
+            }
+            Read::Missing(why) => missing.push(("Configuration changes", why)),
+            Read::Never => {}
+        }
+        if !lines.is_empty() {
+            self.section("changes", "Changes and configuration", lines);
+        }
+        for (heading, why) in missing {
+            self.missing("changes", heading, why);
+        }
+    }
+
+    fn change(&self, change: &ChangeRef, what: &str, tone: Tone) -> Line {
+        let mut say = Say::default()
+            .link(&change.title, Target::new("change", &change.id))
+            .words(format!(" {what}"));
+        if let Some(ticket) = change.ticket.as_deref().filter(|ticket| !ticket.is_empty()) {
+            say = say.words(format!(" ({})", text::one_line(ticket)));
+        }
+        Line {
+            when: if tone == Tone::Warn {
+                self.since(change.created_at)
+            } else {
+                self.at(change.updated_at)
+            },
+            ..say.line()
+        }
+        .toned(tone)
+    }
+
+    /// Configurations that moved, one line per device and per hand: what no
+    /// change of ours did, what is not known, and what a change did that is
+    /// not in the list above.
+    fn moved(
+        &self,
+        moved: &[&Told<ConfigMoved>],
+        listed: &BTreeSet<String>,
+        known: bool,
+    ) -> Vec<Line> {
+        #[derive(PartialEq, Eq, PartialOrd, Ord, Clone)]
+        enum Hand {
+            Outside,
+            Unknown(String),
+            Change(String, String, bool),
+        }
+        let mut hands: BTreeMap<(Hand, String), Vec<&ConfigMoved>> = BTreeMap::new();
+        for told in moved.iter().filter(|told| told.known == known) {
+            let moved = &told.item;
+            let hand = match (&moved.made_by, moved.unplanned) {
+                // The change's own line is the place to read about it.
+                (Some(MadeBy { id, undone, .. }), _) if listed.contains(id) && !undone => continue,
+                (Some(MadeBy { id, title, undone }), _) => {
+                    Hand::Change(id.clone(), title.clone(), *undone)
+                }
+                (None, true) => Hand::Outside,
+                (None, false) => Hand::Unknown(moved.why.clone().unwrap_or_default()),
+            };
+            hands
+                .entry((hand, moved.change.device_id.clone()))
+                .or_default()
+                .push(moved);
+        }
+        hands
+            .into_iter()
+            .map(|((hand, device_id), mut moved)| {
+                moved.sort_by_key(|moved| moved.change.at);
+                let newest = moved[moved.len() - 1];
+                let first = moved[0].change.at;
+                let last = newest.change.at;
+                // To the history of that very device, where the difference
+                // of that night is.
+                let mut say = Say::default().link(
+                    &newest.device,
+                    Target {
+                        device_id: Some(device_id),
+                        ..Target::new("config_version", &newest.change.version_id.to_string())
+                    },
+                );
+                let sum = |lines: fn(&ConfigMoved) -> Option<usize>| -> Option<usize> {
+                    moved.iter().map(|moved| lines(moved)).sum()
+                };
+                let size = match (
+                    sum(|moved| moved.change.lines_added),
+                    sum(|moved| moved.change.lines_removed),
+                ) {
+                    (Some(added), Some(removed)) => format!(" (+{added} −{removed} lines)"),
+                    _ => String::new(),
+                };
+                let times = match moved.len() {
+                    1 => String::new(),
+                    count => format!(" {count} times"),
+                };
+                let mut tone = Tone::Warn;
+                say = match &hand {
+                    Hand::Outside => say.words(format!(
+                        " was changed{times} outside Nocturne{size}: no change made here did it"
+                    )),
+                    Hand::Unknown(why) => say.words(format!(
+                        " was changed{times}{size}; whether a change made here did it is not known{}",
+                        match why.as_str() {
+                            "" => String::new(),
+                            why => format!(" ({why})"),
+                        }
+                    )),
+                    Hand::Change(id, title, undone) => {
+                        tone = Tone::Good;
+                        say.words(format!(" was changed{times}{size} by "))
+                            .link(title, Target::new("change", id))
+                            .words(if *undone {
+                                ", which was taken back since"
+                            } else {
+                                ""
+                            })
+                    }
+                };
+                Line {
+                    when: self.span(first, last),
+                    ..say.line()
+                }
+                .toned(tone)
+                .lab(newest.lab)
+            })
+            .collect()
+    }
+
+    fn first_backups(&self, first: &[&ConfigMoved]) -> Line {
+        let mut named: Vec<(&str, &str, i64)> = first
+            .iter()
+            .map(|moved| {
+                (
+                    moved.device.as_str(),
+                    moved.change.device_id.as_str(),
+                    moved.change.at,
+                )
+            })
+            .collect();
+        named.sort_by(|a, b| natural(a.0, b.0));
+        let names: Vec<&str> = named.iter().map(|(name, _, _)| *name).collect();
+        let times = || first.iter().map(|moved| moved.change.at);
+        Line {
+            when: self.span(
+                times().min().unwrap_or_default(),
+                times().max().unwrap_or_default(),
+            ),
+            ..Say::default()
+                .words(match names.as_slice() {
+                    [only] => format!("{only} was backed up for the first time"),
+                    names if names.len() <= NAMES => format!(
+                        "{} were backed up for the first time",
+                        text::names(names, NAMES)
+                    ),
+                    names => format!("{} devices were backed up for the first time", names.len()),
+                })
+                .line()
+        }
+        .lab(first.iter().all(|moved| moved.lab))
+        .with(if names.len() > 1 {
+            named
+                .iter()
+                .map(|(name, id, at)| Line {
+                    when: self.at(*at),
+                    ..Say::default().link(name, Target::new("device", id)).line()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        })
+    }
+
+    // ------------------------------------------------------------- devices
+
+    fn devices(&mut self, devices: Read<DevicesMoved>, events: &[Event]) {
+        // Missing was said where the outages would have been.
+        let Read::Here(devices) = devices else {
+            return;
+        };
+        let mut lines = Vec::new();
+        let down: BTreeSet<&str> = events
+            .iter()
+            .filter(|event| event.ongoing)
+            .flat_map(|event| &event.devices)
+            .filter(|part| part.ongoing)
+            .map(|part| part.device.id.as_str())
+            .collect();
+        let silent: Vec<&DeviceRef> = devices
+            .unreachable_now
+            .iter()
+            .filter(|device| !down.contains(device.id.as_str()))
+            .collect();
+        if !silent.is_empty() {
+            let names: Vec<&str> = silent.iter().map(|device| device.name.as_str()).collect();
+            lines.push(
+                Say::default()
+                    .words(format!(
+                        "{} {} not answer now",
+                        text::names(&names, NAMES),
+                        if names.len() == 1 { "does" } else { "do" }
+                    ))
+                    .line()
+                    .toned(Tone::Bad)
+                    .with(self.each(&silent)),
+            );
+        }
+        for known in [false, true] {
+            let added: Vec<&DeviceRef> = devices
+                .added
+                .iter()
+                .filter(|told| told.known == known)
+                .map(|told| &told.item)
+                .collect();
+            if added.is_empty() {
+                continue;
+            }
+            let mut names: Vec<&str> = added.iter().map(|device| device.name.as_str()).collect();
+            names.sort_by(|a, b| natural(a, b));
+            let line = Say::default()
+                .words(match names.len() {
+                    1 => format!("{} is new in the inventory", names[0]),
+                    count => format!(
+                        "{count} devices are new in the inventory: {}",
+                        text::names(&names, NAMES)
+                    ),
+                })
+                .line()
+                .lab(added.iter().all(|device| device.lab))
+                .with(if added.len() > 1 {
+                    self.each(&added)
+                } else {
+                    Vec::new()
+                });
+            if known {
+                self.fold(added.len(), "new device", "new devices", vec![line]);
+            } else {
+                lines.push(line);
+            }
+        }
+        for removed in &devices.removed {
+            let line = Line {
+                when: self.at(removed.item.at),
+                ..Say::default()
+                    .words(format!(
+                        "{} was deleted from the inventory",
+                        text::one_line(&removed.item.name)
+                    ))
+                    .line()
+            };
+            if removed.known {
+                self.fold(1, "deleted device", "deleted devices", vec![line]);
+            } else {
+                lines.push(line);
+            }
+        }
+        let unwatched = devices.without_reachability_samples + devices.not_measured;
+        if unwatched > 0 {
+            lines.push(
+                Say::default()
+                    .words(format!(
+                        "{} never been watched, so whether {} went down is not known",
+                        counted(unwatched, "device has", "devices have"),
+                        if unwatched == 1 { "it" } else { "they" }
+                    ))
+                    .line(),
+            );
+        }
+        if !lines.is_empty() {
+            self.section("devices", "Devices", lines);
+        }
+    }
+
+    fn each(&self, devices: &[&DeviceRef]) -> Vec<Line> {
+        let mut devices = devices.to_vec();
+        devices.sort_by(|a, b| natural(&a.name, &b.name));
+        devices
+            .into_iter()
+            .map(|device| Say::default().device(device).line().lab(device.lab))
+            .collect()
+    }
+
+    // --------------------------------------------------------- what failed
+
+    fn failed(&mut self, backups: Read<Backups>, jobs: Read<Vec<Told<JobRef>>>) {
+        let mut lines = Vec::new();
+        let mut missing: Vec<(&str, Missing)> = Vec::new();
+        match backups {
+            Read::Here(backups) => {
+                if backups.failed.iter().all(|told| told.known) {
+                    self.nothing.push("failed backups");
+                }
+                for known in [false, true] {
+                    // Thirty devices that refuse the same login are one line.
+                    let mut errors: BTreeMap<String, Vec<(&str, &str)>> = BTreeMap::new();
+                    for told in backups.failed.iter().filter(|told| told.known == known) {
+                        errors
+                            .entry(text::cut(&told.item.error, WORDS))
+                            .or_default()
+                            .push((told.item.device.as_str(), told.item.device_id.as_str()));
+                    }
+                    for (error, mut devices) in errors {
+                        devices.sort_by(|a, b| natural(a.0, b.0));
+                        let names: Vec<&str> = devices.iter().map(|(name, _)| *name).collect();
+                        let line = Say::default()
+                            .words(format!(
+                                "The backup of {} failed: {error}",
+                                text::names(&names, NAMES)
+                            ))
+                            .line()
+                            .toned(Tone::Bad)
+                            .with(
+                                devices
+                                    .iter()
+                                    .map(|(name, id)| {
+                                        Say::default()
+                                            .link(name, Target::new("device", id))
+                                            .line()
+                                    })
+                                    .collect(),
+                            );
+                        if known {
+                            self.fold(names.len(), "failed backup", "failed backups", vec![line]);
+                        } else {
+                            lines.push(line);
+                        }
+                    }
+                }
+            }
+            Read::Missing(why) => missing.push(("Backups", why)),
+            Read::Never => {}
+        }
+        match jobs {
+            Read::Here(jobs) => {
+                if jobs.iter().all(|told| told.known) {
+                    self.nothing.push("failed jobs");
+                }
+                for told in &jobs {
+                    let job = &told.item;
+                    let mut say =
+                        Say::default().link(&job.title, Target::new("job", &job.id)).words(" failed");
+                    if let Some(error) = job.error.as_deref().filter(|error| !error.is_empty()) {
+                        say = say.words(format!(": {}", text::cut(error, WORDS)));
+                    }
+                    let line = Line {
+                        when: job.finished_at.and_then(|at| self.at(at)),
+                        ..say.line()
+                    }
+                    .toned(Tone::Bad);
+                    if told.known {
+                        self.fold(1, "failed job", "failed jobs", vec![line]);
+                    } else {
+                        lines.push(line);
+                    }
+                }
+            }
+            Read::Missing(why) => missing.push(("Jobs", why)),
+            Read::Never => {}
+        }
+        if !lines.is_empty() {
+            self.section("failed", "What failed", lines);
+        }
+        for (heading, why) in missing {
+            self.missing("failed", heading, why);
+        }
+    }
+
+    // ------------------------------------------------------------ evidence
+
+    fn evidence(&mut self, evidence: Read<Kept>) {
+        let kept = match evidence {
+            Read::Here(kept) => kept,
+            Read::Missing(why) => return self.missing("evidence", "Kept as evidence", why),
+            Read::Never => return,
+        };
+        let line = |item: &Evidence| {
+            let mut say = Say::default().link(&item.title, Target::new("evidence", &item.id));
+            if let Some(device) = &item.source.device {
+                say = say.words(format!(" ({})", text::one_line(device)));
+            }
+            Line {
+                when: self.at(item.captured_at),
+                ..say.line()
+            }
+            .lab(item.source.lab)
+        };
+        let (known, new): (Vec<_>, Vec<_>) = kept.captured.iter().partition(|told| told.known);
+        let known: Vec<Line> = known.iter().map(|told| line(&told.item)).collect();
+        let new: Vec<Line> = new.iter().map(|told| line(&told.item)).collect();
+        self.fold(
+            known.len(),
+            "piece of evidence",
+            "pieces of evidence",
+            known,
+        );
+        if new.is_empty() {
+            self.nothing.push("evidence");
+            return;
+        }
+        // Past a handful it is a pile, and the pile has a page of its own.
+        let lines = if new.len() <= 5 {
+            new
+        } else {
+            vec![
+                Say::default()
+                    .words(format!("{} pieces of evidence were kept", new.len()))
+                    .line()
+                    .with(new),
+            ]
+        };
+        self.section("evidence", "Kept as evidence", lines);
+    }
+
+    // --------------------------------------------------------- the last lines
+
+    fn closing(&mut self, last: Read<Last>) {
+        let folded = std::mem::take(&mut self.folded);
+        if let Read::Here(last) = last
+            && !folded.is_empty()
+        {
+            let mut counts: Vec<String> = Vec::new();
+            let mut more: Vec<Line> = Vec::new();
+            for (count, lines) in merged(folded) {
+                counts.push(count);
+                more.extend(lines);
+            }
+            let from = match last.author.trim() {
+                "" => "The handover of ".to_string(),
+                author => format!("The handover from {} of ", text::one_line(author)),
+            };
+            let line = Say::default()
+                .link(from.trim_end(), Target::new("handover", &last.id))
+                .words(" ")
+                .moment(self.moment(last.period.until))
+                .words(format!(
+                    " has it already, and it has not changed since: {}",
+                    counts.join(", ")
+                ))
+                .line()
+                .with(more);
+            self.section("known", "Known from the last handover", vec![line]);
+        }
+        let nothing = std::mem::take(&mut self.nothing);
+        if !nothing.is_empty() {
+            let line = Say::default()
+                .words(format!(
+                    "Also looked at, and nothing there: {}",
+                    nothing.join(", ")
+                ))
+                .line();
+            self.section("nothing", "Nothing else", vec![line]);
+        }
+    }
+}
+
+/// The same thing told one by one, counted once: `1 change`, `1 change` is
+/// `2 changes`.
+fn merged(folded: Vec<(String, Vec<Line>)>) -> Vec<(String, Vec<Line>)> {
+    let mut out: Vec<(usize, String, Vec<Line>)> = Vec::new();
+    for (count, lines) in folded {
+        let (number, what) = count.split_once(' ').unwrap_or(("1", &count));
+        let number: usize = number.parse().unwrap_or(1);
+        let singular = |what: &str| what.trim_end_matches('s').to_string();
+        match out
+            .iter_mut()
+            .find(|(_, known, _)| singular(known) == singular(what))
+        {
+            Some((total, known, all)) => {
+                *total += number;
+                if !known.ends_with('s') && !known.contains(' ') {
+                    known.push('s');
+                }
+                all.extend(lines);
+            }
+            None => out.push((number, what.to_string(), lines)),
+        }
+    }
+    out.into_iter()
+        .map(|(number, what, lines)| (format!("{number} {what}"), lines))
+        .collect()
+}
+
+fn state_words(state: &str) -> &'static str {
+    match state {
+        "applied" => "was applied",
+        "rolled_back" => "was rolled back",
+        "partially_applied" => "was applied to some of its devices only",
+        _ => "failed",
+    }
+}
+
+/// What an alert is about, in a word or two: its rule, without the words the
+/// program files rules under.
+fn kind_of(alert: &AlertRef) -> String {
+    let Some(rule) = alert.rule.as_deref() else {
+        return text::one_line(&alert.title);
+    };
+    let bare = rule
+        .strip_prefix("insight: ")
+        .or_else(|| rule.strip_prefix("Detection: "))
+        .unwrap_or(rule);
+    let words = text::one_line(&bare.replace('_', " "));
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => text::one_line(&alert.title),
+    }
+}
+
+/// The devices a group of alerts is on, once each.
+fn on_which(alerts: &[&AlertRef]) -> String {
+    let mut names: Vec<&str> = alerts
+        .iter()
+        .filter_map(|alert| alert.device.as_deref())
+        .collect();
+    names.sort_by(|a, b| natural(a, b));
+    names.dedup();
+    match names.len() {
+        0 => String::new(),
+        _ => format!(": {}", text::names(&names, NAMES)),
+    }
+}

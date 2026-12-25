@@ -724,6 +724,8 @@ mod tests {
             started_at: 1_000,
             acked_at: Some(2_000),
             resolved_at: Some(5_000),
+            ack_note: None,
+            snoozed_until: None,
             state: Some("resolved".into()),
             device_id: Some("d1".into()),
             device: Some("SW1".into()),
