@@ -29,8 +29,19 @@
  *   page is the business's month, and a due date of today is today;
  * * a link whose cost and capacity are emptied in the dialog, which then has
  *   neither — and a margin that stops subtracting the cost;
- * * a rate typed for a conversion, read back with the point where the
- *   currency puts it;
+ * * a rate typed for a conversion the way it was quoted, and read back;
+ * * one customer billed from their own page: for the quarter their plan is
+ *   sold by, for a month that is on a bill already — which is refused in
+ *   words, with the way to that bill beside them — and for a single charge;
+ * * a plan given its last day and an account closed, each with the final bill
+ *   offered at once, and a plan moved to another tariff;
+ * * a run that names a suspended customer who had a plan and bills them only
+ *   when somebody ticks them, and its drafts issued together after the word
+ *   is typed, with one of them left out;
+ * * a bill rounded to a note there is, on a line of its own, only while the
+ *   setting is on;
+ * * a customer with an Arabic name, whose bill's dates are still drawn in
+ *   their own order;
  * * a list filtered to a month, which shows that month however many invoices
  *   the month after it holds;
  * * a credit note, a payment and an edit saved while one of the lists behind
@@ -56,7 +67,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import type {
   Arrears,
   CreditNote,
@@ -165,6 +176,31 @@ async function pageIn(
   });
   const page = await context.newPage();
   return { page, close: () => context.close() };
+}
+
+/**
+ * Where a piece of text is drawn, as the left edge of it. What an element's
+ * text says and the order it is drawn in are two things once a name in it is
+ * written from right to left, and only one of them can be read from the page.
+ */
+function leftEdge(scope: Locator, text: string): Promise<number> {
+  return scope.evaluate((element, wanted) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = (node.nodeValue ?? '').indexOf(wanted);
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + wanted.length);
+      return range.getBoundingClientRect().left;
+    }
+    throw new Error(`"${wanted}" is not drawn here`);
+  }, text);
+}
+
+/** Days as the screens write a stretch of them: one day is one day. */
+function stretch(first: string, last: string): string {
+  return first === last ? first : `${first} → ${last}`;
 }
 
 /**
@@ -293,7 +329,7 @@ test('a billing run is previewed, and writes nothing until it is told to', async
 
   // The first thing it says is that this is a preview.
   await expect(dialog.getByText('Preview — nothing has been written')).toBeVisible();
-  await expect(dialog).toContainText('nothing was written: this is what would be billed');
+  await expect(dialog).toContainText('Nothing was written: this is what would be billed');
   // What it comes to, per currency, with no total across them.
   await expect(dialog).toContainText(/150\s*000\s*IQD/);
   await expect(dialog).toContainText(/250\.00\s*USD/);
@@ -301,10 +337,17 @@ test('a billing run is previewed, and writes nothing until it is told to', async
   expect(text).not.toMatch(/175\s*000/);
 
   // The two customers with a plan in force are billed; everybody else is
-  // left out with a reason, and a suspended account is not in a run at all.
+  // left out with a reason.
   await expect(dialog).toContainText('2 customers would be billed');
   await expect(dialog).toContainText('Zagros Net');
   await expect(dialog).toContainText('has nothing to bill for that period');
+  // The suspended account has a plan too. A run that says nothing about it
+  // loses its month: it is named, with since when, and a box to bill it.
+  const suspended = dialog.getByRole('row').filter({ hasText: 'Dohuk Dates' });
+  await expect(suspended).toContainText(/suspended since \d{4}-\d{2}-\d{2}/i);
+  await expect(
+    suspended.getByRole('checkbox', { name: /Bill them all the same: 150\s*000\s*IQD/ }),
+  ).not.toBeChecked();
 
   // Nothing was written: the engine has exactly the invoices it had.
   const after = await rpc<InvoiceView[]>('isp.invoices', { limit: 100 });
@@ -437,6 +480,16 @@ test('an issued invoice offers no edit, and a wrong one is voided and reissued',
   expect(voided.replaced_by).not.toBeNull();
   replacementDraft = voided.replaced_by ?? '';
 
+  // The two are a link apart, in both directions, and neither is named by
+  // the id the ledger knows it by.
+  await expect(reissuing).toContainText(/Replaced by\s*a draft/);
+  expect(await bodyText(page)).not.toContain(replacementDraft);
+  await reissuing.getByRole('button', { name: 'a draft' }).click();
+  const replacement = page.getByRole('dialog', { name: 'Draft invoice' });
+  await expect(replacement).toContainText(`Replaces`);
+  await replacement.getByRole('button', { name: issued.number ?? '' }).click();
+  await expect(reissuing).toContainText('The megabits were wrong');
+
   expect(console.messages).toEqual([]);
 });
 
@@ -458,7 +511,7 @@ test('a payment taken in another currency keeps the rate it was taken at', async
   expect(console.messages).toEqual([]);
 });
 
-test('an amount is entered as whole minor units, and a dinar has no halves', async ({ page }) => {
+test('an amount is entered as people write it, and a dinar has no halves', async ({ page }) => {
   const console = watchConsole(page);
   await openIsp(page, 'payments');
 
@@ -476,8 +529,10 @@ test('an amount is entered as whole minor units, and a dinar has no halves', asy
   await expect(dialog.getByRole('button', { name: 'Record it' })).toBeDisabled();
 
   await amount.fill('5000');
-  // What will be sent, in that currency's own terms.
-  await expect(dialog).toContainText('Sent as 5 000 minor units of IQD');
+  // What was understood, as an amount: whoever takes the money thinks in
+  // dinars, and "minor units" is a word of the ledger's.
+  await expect(dialog).toContainText(/That is 5\s*000\s*IQD/);
+  await expect(dialog).not.toContainText('minor units');
   await dialog.getByLabel('How it came in').fill('cash');
   await dialog.getByRole('button', { name: 'Record it' }).click();
   await expect(page.getByText(/5\s*000\s*IQD received, on account/)).toBeVisible();
@@ -533,7 +588,7 @@ test('a customer page shows what they were sold, what they owe and what they are
   await expect(page.getByRole('region', { name: 'Payments' })).toContainText(/33\s*000\s*IQD/);
 
   // Marking an account says what it does, which is to record a decision.
-  await page.getByRole('button', { name: 'Mark suspended' }).click();
+  await page.getByRole('button', { name: 'Mark suspended…' }).click();
   const confirm = page.getByRole('dialog', { name: /Mark Tigris Trading suspended\?/ });
   await expect(confirm).toContainText('records a decision about the account');
   await expect(confirm).toContainText('somebody changes the router');
@@ -1036,29 +1091,27 @@ test('a cost and a capacity emptied in the link dialog are taken off the link, a
   expect(console.messages).toEqual([]);
 });
 
-test('a rate typed for a conversion is read back with the point where the currency puts it', async ({
-  page,
-}) => {
+test('a rate is typed the way it was quoted, and read back the same', async ({ page }) => {
   const console = watchConsole(page);
   await openIsp(page, 'reports');
   const revenue = page.getByRole('region', { name: 'Revenue' });
   // Dinars and dollars both came in over the last thirty days, so one figure
-  // needs a rate — which is typed in minor units, because that is what fits
-  // in a whole number.
+  // needs a rate.
   await revenue.getByLabel('One figure, at rates you supply').selectOption('IQD');
-  const quoted = revenue.getByLabel('1 IQD = ? minor units of USD');
-  await expect(revenue).toContainText('a whole number, as it was quoted to you');
-  // The figure is only there for where its point goes: 108 minor units of a
-  // currency with two decimals is 1.08, and echoing it as "108 USD" would
-  // state the rate a hundredfold.
-  await quoted.fill('108');
+  const quoted = revenue.getByLabel('1 IQD = ? USD');
+  await expect(revenue).toContainText('as it was quoted to you');
+  // The figure is only there for where its point goes. The engine counts a
+  // rate in cents; a person quotes 1.08, types 1.08 and reads 1.08 — and
+  // "108 USD" would state the rate a hundredfold.
+  await quoted.fill('1.08');
   await expect(revenue).toContainText(/as quoted: 1 IQD = 1\.08\s*USD/);
   await expect(revenue).not.toContainText(/= 108\s*USD/);
+  await expect(revenue).not.toContainText('minor units');
 
   // The way a dinar rate is really quoted is the other way round, and a
   // dinar has no minor unit: 1 320 is 1 320.
   await revenue.getByRole('button', { name: 'Swap the direction of the USD rate' }).click();
-  const swapped = revenue.getByLabel('1 USD = ? minor units of IQD');
+  const swapped = revenue.getByLabel('1 USD = ? IQD');
   await swapped.fill('1320');
   await expect(revenue).toContainText(/as quoted: 1 USD = 1\s*320\s*IQD/);
   await revenue.getByRole('button', { name: 'Convert' }).click();
@@ -1149,7 +1202,7 @@ test('the business’s calendar is set in one click, and a typed date is a day o
   const selling = auckland.page.getByRole('dialog', { name: 'Sell a plan' });
   await selling.getByLabel('Tariff').selectOption(seeded.homeTariff);
   // The field says whose day it is: the business's, in Baghdad.
-  await expect(selling).toContainText(`(UTC+03:00), from its first moment; today is ${dayIn(now, offset)}`);
+  await expect(selling).toContainText(`(UTC+03:00); today is ${dayIn(now, offset)}`);
   await selling.getByLabel('Starts', { exact: true }).fill(firstOfNext);
   await selling.getByRole('button', { name: 'Sell it' }).click();
   await expect(auckland.page.getByText(/Home 10: 150\s*000\s*IQD a month/)).toBeVisible();
@@ -1161,9 +1214,9 @@ test('the business’s calendar is set in one click, and a typed date is a day o
   expect(plans).toHaveLength(1);
   expect(plans[0]?.started_at).toBe(Date.UTC(next.year, next.month - 1, 1) - offset * 60_000);
   // And the page shows the day that was typed, to the person in Auckland too.
-  await expect(auckland.page.getByRole('region', { name: 'What they were sold' })).toContainText(
-    `since ${firstOfNext}`,
-  );
+  const sold = auckland.page.getByRole('region', { name: 'What they were sold' });
+  await expect(sold).toContainText(`from ${firstOfNext}`);
+  await expect(sold).toContainText('not begun yet');
 
   // So this month's run does not bill them for a month their service is not
   // in: the plan is in force for none of it.
@@ -1212,11 +1265,21 @@ test('a month billed from the screens is the business’s month, from a browser 
   const { page, close } = await pageIn(browser, 'Pacific/Auckland');
   const console = watchConsole(page);
 
-  // From their own page: "last month" is named, and the engine works out
-  // where it begins. The draft covers the business's month to the instant —
-  // not UTC's, which would begin three hours into it, and not Auckland's.
+  // From their own page: "last month" is offered first, as they are on no
+  // bill for it, and the engine works out where it begins. The draft covers
+  // the business's month to the instant — not UTC's, which would begin three
+  // hours into it, and not Auckland's.
   await openApp(page, `/isp/customer/${subscriber?.id}`, { backend });
-  await page.getByRole('button', { name: "Draft last month's invoice" }).click();
+  await page.getByRole('button', { name: 'Draft an invoice…' }).click();
+  const drafting = page.getByRole('dialog', { name: 'Draft an invoice for Subscriber 0006' });
+  await expect(drafting.getByRole('radio', { name: /^Last month/ })).toBeChecked();
+  const wouldSay = drafting.getByRole('status', { name: 'What it would say' });
+  await expect(wouldSay).toContainText(`${last.first} → ${last.last}`);
+  await expect(wouldSay).toContainText(/Total\s*150\s*000\s*IQD/);
+  // What it would say is only what it would say.
+  expect(await rpc<InvoiceView[]>('isp.invoices', { customer_id: subscriber?.id })).toEqual([]);
+  await drafting.getByRole('button', { name: 'Create the draft' }).click();
+  await expect(page.getByText(/A draft for 150\s*000\s*IQD is ready/)).toBeVisible();
   const drawer = page.getByRole('dialog', { name: 'Draft invoice' });
   await expect(drawer).toContainText(`${last.first} → ${last.last}`);
   const drafted = await rpc<InvoiceView[]>('isp.invoices', { customer_id: subscriber?.id });
@@ -1271,6 +1334,365 @@ test('a month billed from the screens is the business’s month, from a browser 
 
   expect(console.messages).toEqual([]);
   await close();
+});
+
+/** Chooses one of the things a draft can be for, by the words beside its dot. */
+async function choose(dialog: Locator, name: RegExp): Promise<void> {
+  const option = dialog.getByRole('radio', { name });
+  await option.locator('..').click();
+  await expect(option).toBeChecked();
+}
+
+/** The business's calendar, today in it, and the months around today. */
+async function businessMonths() {
+  const offset = (await rpc<IspSettings>('settings.get', { section: 'isp' })).utc_offset_minutes;
+  const today = dayIn(Date.now(), offset);
+  const name = today.slice(0, 7);
+  const last = monthsBefore(name, 1);
+  return {
+    today,
+    dayOfMonth: Number(today.slice(8)),
+    current: { name, ...monthIn(name, offset) },
+    last: { name: last, ...monthIn(last, offset) },
+    next: monthIn(monthsBefore(name, -1), offset),
+  };
+}
+
+test('a plan sold by the quarter is billed for its own quarter, from the customer’s page', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const { last, next } = await businessMonths();
+  const name = 'مدرسة النور';
+  const tariff = await rpc<{ tariff: { id: string } }>('isp.tariff.save', {
+    name: 'School 30',
+    mbit: 30,
+    unit: 'flat',
+    price: { currency: 'IQD', minor: 450_000 },
+    period: 'quarterly',
+  });
+  const school = await rpc<{ customer: { id: string } }>('isp.customer.save', {
+    name,
+    code: 'Q-001',
+    currency: 'IQD',
+  });
+  await rpc('isp.subscription.create', {
+    customer_id: school.customer.id,
+    tariff_id: tariff.tariff.id,
+    first_day: last.first,
+  });
+
+  await openApp(page, `/isp/customer/${school.customer.id}`, { backend });
+  await page.getByRole('button', { name: 'Draft an invoice…' }).click();
+  const drafting = page.getByRole('dialog', { name: /Draft an invoice for/ });
+  const wouldSay = drafting.getByRole('status', { name: 'What it would say' });
+
+  // A month is no quarter, and the refusal is a sentence beside the button
+  // that was meant to make the bill, with the quarter to press instead.
+  await choose(drafting, /^Last month/);
+  await expect(wouldSay.getByRole('alert')).toContainText(/quarter/);
+  await expect(drafting.getByRole('button', { name: 'Create the draft' })).toBeDisabled();
+  await wouldSay.getByRole('button', { name: /^Bill School 30 for/ }).click();
+  await expect(drafting.getByRole('radio', { name: /^School 30, its quarter/ })).toBeChecked();
+  await expect(wouldSay).toContainText(`${last.first} → ${next.last}`);
+  await expect(wouldSay).toContainText(/Total\s*450\s*000\s*IQD/);
+  await drafting.getByRole('button', { name: 'Create the draft' }).click();
+  await expect(page.getByText(/A draft for 450\s*000\s*IQD is ready/)).toBeVisible();
+
+  // The drawer names the customer and then the days. After a name written
+  // from right to left the browser would draw the last day first, and each
+  // date backwards; the text would still read right, and only the eye be
+  // misled — so what is looked at is where the days are drawn.
+  const drawer = page.getByRole('dialog', { name: 'Draft invoice' });
+  const line = drawer.getByText(new RegExp(`${name}.*${last.first} → ${next.last}`));
+  await expect(line).toBeVisible();
+  const [who, first, end] = [
+    await leftEdge(line, name),
+    await leftEdge(line, last.first),
+    await leftEdge(line, next.last),
+  ];
+  expect(who).toBeLessThan(first);
+  expect(first).toBeLessThan(end);
+  await page.getByRole('button', { name: 'Close' }).click();
+
+  // The quarter is on a bill now. What comes next is the quarter after it.
+  await page.getByRole('button', { name: 'Draft an invoice…' }).click();
+  await expect(drafting.getByRole('radio', { name: /its quarter/ })).toHaveAccessibleName(
+    /not begun yet/,
+  );
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a bill for a month that is on a bill already is refused in words, with the way to that bill', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const subscriber = (await rpc<CustomerPage>('isp.customers', { query: 'Subscriber 0006' }))
+    .customers[0];
+  await openApp(page, `/isp/customer/${subscriber?.id}`, { backend });
+  await page.getByRole('button', { name: 'Draft an invoice…' }).click();
+  const drafting = page.getByRole('dialog', { name: /Draft an invoice for Subscriber 0006/ });
+  await choose(drafting, /^Last month/);
+  const wouldSay = drafting.getByRole('status', { name: 'What it would say' });
+  await expect(wouldSay.getByRole('alert')).toContainText('already has a draft for that period');
+  await expect(drafting.getByRole('button', { name: 'Create the draft' })).toBeDisabled();
+
+  await wouldSay.getByRole('button', { name: 'Open a draft' }).click();
+  await expect(drafting).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Draft invoice' })).toContainText(
+    'Subscriber 0006',
+  );
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a bill in dinars is rounded to a note there is, on a line of its own, while that is switched on', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  await openIsp(page, 'settings');
+  const panel = page.getByRole('region', { name: 'Rounding a bill' });
+  const dinars = panel.getByLabel('Bills in IQD');
+  // Off until somebody switches it on, and what is offered is a note.
+  await expect(dinars.locator('option:checked')).toHaveText(/^Off/);
+  await dinars.selectOption({ label: 'To the nearest 250 IQD, the smallest note' });
+  await expect(page.getByText(/Bills in IQD are rounded to the nearest 250\s*IQD/)).toBeVisible();
+
+  // One charge, for no period: the other thing a bill can be for.
+  const subscriber = (await rpc<CustomerPage>('isp.customers', { query: 'Subscriber 0009' }))
+    .customers[0];
+  expect(subscriber?.currency).toBe('IQD');
+  await openApp(page, `/isp/customer/${subscriber?.id}`, { backend });
+  await page.getByRole('button', { name: 'Draft an invoice…' }).click();
+  const drafting = page.getByRole('dialog', { name: /Draft an invoice for Subscriber 0009/ });
+  await choose(drafting, /^One charge, for no period/);
+  await drafting.getByLabel('Description').fill('Installation');
+  await drafting.getByLabel('Amount').fill('25100');
+  const wouldSay = drafting.getByRole('status', { name: 'What it would say' });
+  await expect(wouldSay).toContainText(/Installation\s*25\s*100\s*IQD/);
+  await expect(wouldSay).toContainText(/Rounded to the nearest 250\s*IQD\s*−100\s*IQD/);
+  await expect(wouldSay).toContainText(/Total\s*25\s*000\s*IQD/);
+  await drafting.getByRole('button', { name: 'Create the draft' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Draft invoice' });
+  await expect(drawer).toContainText(/Rounded to the nearest 250\s*IQD/);
+  // The charge is what was agreed; only the sum is a round one.
+  const [drafted] = await rpc<InvoiceView[]>('isp.invoices', { customer_id: subscriber?.id });
+  expect(drafted?.lines.map((entry) => entry.amount.minor)).toEqual([25_100, -100]);
+  expect(drafted?.total.minor).toBe(25_000);
+
+  // Switched off again it stops, and the draft that exists stays as it is.
+  await openIsp(page, 'settings');
+  await dinars.selectOption({ label: 'Off: the exact sum' });
+  await expect(page.getByText(/Bills in IQD are not rounded/)).toBeVisible();
+  const exact = await rpc<{ invoice: InvoiceView }>('isp.invoice.draft', {
+    customer_id: subscriber?.id,
+    charge: { description: 'A router', amount: { currency: 'IQD', minor: 25_100 } },
+    dry_run: true,
+  });
+  expect(exact.invoice.total.minor).toBe(25_100);
+  expect((await rpc<InvoiceView>('isp.invoice.get', { id: drafted?.id })).total.minor).toBe(25_000);
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a plan is given its last day, and the bill for the days up to it is offered at once', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const { today, dayOfMonth, current } = await businessMonths();
+  const daysLong = Number(current.last.slice(8));
+  const subscriber = (await rpc<CustomerPage>('isp.customers', { query: 'Subscriber 0006' }))
+    .customers[0];
+  await openApp(page, `/isp/customer/${subscriber?.id}`, { backend });
+  const sold = page.getByRole('region', { name: 'What they were sold' });
+  await sold.getByRole('button', { name: 'End…', exact: true }).click();
+  const ending = page.getByRole('dialog', { name: 'End the Home 10 plan' });
+  await expect(ending.getByLabel('Last day')).toHaveValue(today);
+  // What it leaves is said before it is done.
+  await expect(ending).toContainText(
+    `${stretch(current.first, today)} is on no bill yet: the final bill is offered next.`,
+  );
+  await ending.getByLabel('Reason').fill('Moved to another town');
+  await ending.getByRole('button', { name: 'End it' }).click();
+
+  const ended = page.getByRole('dialog', { name: `The Home 10 plan ended on ${today}` });
+  await ended.getByRole('button', { name: 'Draft the final bill…' }).click();
+  const drafting = page.getByRole('dialog', { name: /Draft an invoice for Subscriber 0006/ });
+  await expect(drafting.getByRole('status', { name: 'What it would say' })).toContainText(
+    stretch(current.first, today),
+  );
+  await drafting.getByRole('button', { name: 'Create the draft' }).click();
+  await expect(page.getByRole('dialog', { name: 'Draft invoice' })).toContainText('Subscriber 0006');
+
+  // Whole days of the month, at the month's price: it can be done on paper.
+  const invoices = await rpc<InvoiceView[]>('isp.invoices', { customer_id: subscriber?.id });
+  const final = invoices.find((invoice) => invoice.period_start === current.start);
+  expect(final?.total.minor).toBe(Math.round((150_000 * dayOfMonth) / daysLong));
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(sold).toContainText(`ended ${today}`);
+  await expect(sold).toContainText('Moved to another town');
+
+  expect(console.messages).toEqual([]);
+});
+
+test('an account is closed with the last day they had the service, and its plan ends on it', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const { last } = await businessMonths();
+  const name = 'هەوار کەریم';
+  const customer = await rpc<{ customer: { id: string } }>('isp.customer.save', {
+    name,
+    code: 'Q-002',
+    currency: 'IQD',
+  });
+  const id = customer.customer.id;
+  await rpc('isp.subscription.create', {
+    customer_id: id,
+    tariff_id: seeded.homeTariff,
+    first_day: last.first,
+  });
+  await openApp(page, `/isp/customer/${id}`, { backend });
+  await page.getByRole('button', { name: 'Mark cancelled…' }).click();
+  const closing = page.getByRole('dialog', { name: `Mark ${name} cancelled?` });
+  await closing.getByLabel('The last day they had the service').fill(last.last);
+  await expect(closing).toContainText(/Home 10 ends/);
+  await closing.getByLabel('Reason').fill('Moved away');
+  await closing.getByRole('button', { name: 'Mark cancelled' }).click();
+
+  const closed = page.getByRole('dialog', { name: `${name} is cancelled` });
+  await closed.getByRole('button', { name: 'Draft the final bill…' }).click();
+  const drafting = page.getByRole('dialog', { name: /Draft an invoice for/ });
+  const wouldSay = drafting.getByRole('status', { name: 'What it would say' });
+  await expect(wouldSay).toContainText(`${last.first} → ${last.last}`);
+  await expect(wouldSay).toContainText(/Total\s*150\s*000\s*IQD/);
+  await drafting.getByRole('button', { name: 'Create the draft' }).click();
+  await expect(page.getByRole('dialog', { name: 'Draft invoice' })).toContainText(name);
+  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByText('Cancelled', { exact: true })).toBeVisible();
+
+  const [plan] = await rpc<SubscriptionRow[]>('isp.subscriptions', { customer_id: id });
+  expect(plan?.last_day).toBe(last.last);
+  const detail = await rpc<CustomerDetail>('isp.customer.get', { id });
+  expect(detail.customer.state).toBe('cancelled');
+  expect(detail.billing.unbilled).toBeNull();
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a plan is moved to another tariff, which fills in the megabits and the price', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const { last, current, next } = await businessMonths();
+  const faster = await rpc<{ tariff: { id: string } }>('isp.tariff.save', {
+    name: 'Home 20',
+    mbit: 20,
+    unit: 'flat',
+    price: { currency: 'IQD', minor: 240_000 },
+    period: 'monthly',
+  });
+  const subscriber = (await rpc<CustomerPage>('isp.customers', { query: 'Subscriber 0008' }))
+    .customers[0];
+  expect(subscriber?.currency).toBe('IQD');
+  await rpc('isp.subscription.create', {
+    customer_id: subscriber?.id,
+    tariff_id: seeded.homeTariff,
+    first_day: last.first,
+  });
+
+  await openApp(page, `/isp/customer/${subscriber?.id}`, { backend });
+  const sold = page.getByRole('region', { name: 'What they were sold' });
+  await sold.getByRole('button', { name: 'Amend…' }).click();
+  const amending = page.getByRole('dialog', { name: 'Amend the Home 10 plan' });
+  await amending.getByLabel('Tariff').selectOption(faster.tariff.id);
+  await expect(amending.getByLabel('Megabits per second')).toHaveValue('20');
+  const price = amending.getByLabel('Price of the plan');
+  await expect(price).toHaveValue('240000');
+  // A figure agreed with this one customer is typed over it.
+  await price.fill('200000');
+  await amending.getByLabel('The new terms start').fill(next.first);
+  const preview = amending.getByRole('status');
+  await expect(preview).toContainText(`Until ${current.last}, Home 10`);
+  await expect(preview).toContainText(`From ${next.first}, Home 20`);
+  await amending.getByRole('button', { name: 'Amend the terms' }).click();
+  await expect(amending).toHaveCount(0);
+
+  const rows = sold.getByRole('row');
+  await expect(rows.filter({ hasText: 'Home 20' })).toContainText(/200\s*000\s*IQD/);
+  await expect(rows.filter({ hasText: 'Home 20' })).toContainText(`from ${next.first}`);
+  await expect(rows.filter({ hasText: 'Home 10' })).toContainText(`until ${current.last}`);
+  const plans = await rpc<SubscriptionRow[]>('isp.subscriptions', { customer_id: subscriber?.id });
+  expect(
+    plans.map((plan) => [plan.tariff_name, plan.mbit, plan.first_day, plan.last_day]).sort(),
+  ).toEqual([
+    ['Home 10', 10, last.first, current.last],
+    ['Home 20', 20, next.first, null],
+  ]);
+
+  expect(console.messages).toEqual([]);
+});
+
+test('a run names a suspended customer and bills them when they are ticked, and its drafts are issued together', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const { current } = await businessMonths();
+  const asked = { month: current.name, dry_run: true };
+  const without = await rpc<RunResult>('isp.invoice.run', asked);
+  const bills = without.invoices.length + 1;
+  expect(without.considered).toBe(without.invoices.length + without.skipped.length);
+
+  await openApp(page, '/isp/invoices?run=1', { backend });
+  const dialog = page.getByRole('dialog', { name: 'Bill a period' });
+  await dialog.getByLabel('Period').selectOption(current.name);
+  await dialog.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(dialog).toContainText(`${bills - 1} customers would be billed`);
+
+  // Named, with the sum it is about, and in the run once somebody says so.
+  const dohuk = dialog.getByRole('row').filter({ hasText: 'Dohuk Dates' });
+  await dohuk.getByRole('checkbox', { name: /Bill them all the same/ }).click();
+  await expect(dialog).toContainText(`${bills} customers would be billed`);
+  await expect(dohuk).toContainText(/150\s*000\s*IQD/);
+  // The row has moved from one list to the other, and the hand is still on it.
+  await expect(dohuk.getByRole('checkbox')).toBeFocused();
+  await expect(dohuk.getByRole('checkbox')).toBeChecked();
+
+  await dialog.getByRole('button', { name: 'Create drafts' }).click();
+  await page
+    .getByRole('dialog', { name: `Create ${bills} drafts?` })
+    .getByRole('button', { name: 'Create the drafts' })
+    .click();
+  await dialog.getByRole('button', { name: `Issue these ${bills} drafts…` }).click();
+
+  // Every one of them, with what they come to per currency — less the one
+  // that is left out, which the sum follows.
+  const issuing = page.getByRole('dialog', { name: `Issue these ${bills} drafts` });
+  await expect(issuing).toContainText(`${bills} ticked, together`);
+  await expect(issuing).toContainText(/250\.00\s*USD/);
+  await issuing.getByRole('checkbox', { name: 'Issue the draft for Dohuk Dates' }).click();
+  await expect(issuing).toContainText(`${bills - 1} ticked, together`);
+  await issuing.getByRole('button', { name: `Issue ${bills - 1}…` }).click();
+  const confirm = page.getByRole('dialog', { name: `Issue ${bills - 1} invoices?` });
+  await expect(confirm.getByRole('button', { name: 'Issue them' })).toBeDisabled();
+  await confirm.getByRole('textbox').fill('issue');
+  await confirm.getByRole('button', { name: 'Issue them' }).click();
+  const issued = page.getByRole('dialog', { name: `${bills - 1} invoices issued` });
+  await expect(issued.getByRole('row')).toHaveCount(bills);
+  await issued.getByRole('button', { name: 'Done' }).click();
+
+  // Back at the run, each row says what became of it, and one draft is left.
+  await expect(dialog.getByRole('row').filter({ hasText: 'Tigris Trading' })).toContainText(
+    /Invoice \d{4}-\d{4}/,
+  );
+  await expect(dohuk).toContainText('Open the draft');
+  await expect(dialog.getByRole('button', { name: 'Issue this draft…' })).toBeVisible();
+  const [theirs] = await rpc<InvoiceView[]>('isp.invoices', { customer_id: seeded.dohuk });
+  expect(theirs?.state).toBe('draft');
+  expect(theirs?.period_start).toBe(current.start);
+
+  expect(console.messages).toEqual([]);
 });
 
 test('a list filtered to a month shows that month, however many invoices the month after it holds', async ({
