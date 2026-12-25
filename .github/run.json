@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo fmt -p nocturne-ops --check", "cargo clippy -p nocturne-ops --all-targets -- -D warnings", "cargo test -p nocturne-ops --no-fail-fast", "cargo test -p nocturne-assistant --test reach", "cargo test -p nocturne-suite --test assistant_tools"], "tests": [], "keep": ["target/tmp"]}
