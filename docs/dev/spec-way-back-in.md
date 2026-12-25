@@ -170,7 +170,8 @@ What the shell cannot do:
 
 * **It cannot start in the tray or minimised by itself.** Nocturne has no such
   setting and always shows its window at start. The notification is for a window
-  that was put away, and for a shortcut that Windows itself starts minimised.
+  that was put away. A shortcut can have Windows start any program minimised
+  ("Run: Minimized"), and then it is for that one too; nobody has tried that.
 * **On Windows a click counts only while the notification is on the screen.** Once
   it has moved to the notification centre, the program is not told of a click there.
   The tray icon, starting Nocturne again and the band's [Unlock…] lead to the same

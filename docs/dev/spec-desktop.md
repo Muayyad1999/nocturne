@@ -240,7 +240,7 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   own [Unlock…] are the other ways. And Nocturne has **no setting to start in
   the tray or minimised**: it always shows its window at start, so the
   notification is for a window that was put away since, or one that a shortcut
-  starts minimised ("Run: Minimized").
+  has Windows start minimised ("Run: Minimized"; nobody has tried that).
 
 ## Starting, in order
 
