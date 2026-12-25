@@ -14,6 +14,7 @@
  */
 
 import type {
+  CurrencyRow,
   CustomerState,
   Link,
   LinkInput,
@@ -24,6 +25,7 @@ import type {
 } from '@/api/types/isp';
 import type { StatusTone } from '@/design/tone';
 import { formatCount } from '@/lib/format';
+import { formatMoney, plainAmount } from './money';
 
 export interface StateWords {
   label: string;
@@ -106,6 +108,48 @@ export function agreedText(
   return `${formatCount(terms.mbit)} Mbit/s ${
     terms.unit === 'flat' ? `for ${price}` : `at ${price} per megabit`
   } ${PERIOD_WORDS[terms.period]}`;
+}
+
+/** So many minor units of a currency, written out: "250 IQD", "0.05 USD". */
+export function minorText(row: Pick<CurrencyRow, 'code' | 'digits'>, minor: number): string {
+  return formatMoney({
+    currency: row.code,
+    minor,
+    digits: row.digits,
+    text: plainAmount(minor, row.digits),
+  });
+}
+
+/**
+ * What a bill in a currency can be rounded to, in its minor units: what
+ * people have in their pockets. For the dinar that is its notes, of which 250
+ * is the smallest; elsewhere the small coins, and round sums above them. A
+ * step some script stored is in the list too, or it could not be shown.
+ */
+export function roundingChoices(
+  row: Pick<CurrencyRow, 'code' | 'digits'>,
+  stored = 0,
+): { value: number; label: string }[] {
+  const steps =
+    row.code === 'IQD'
+      ? [250, 500, 1000]
+      : row.digits === 0
+        ? [10, 50, 100, 500, 1000]
+        : row.digits >= 3
+          ? [5, 10, 50, 100, 250, 500, 1000]
+          : [5, 10, 25, 50, 100];
+  const all = stored > 0 && !steps.includes(stored) ? [...steps, stored] : steps;
+  return [
+    { value: 0, label: 'Off: the exact sum' },
+    ...all
+      .sort((one, other) => one - other)
+      .map((step) => ({
+        value: step,
+        label: `To the nearest ${minorText(row, step)}${
+          row.code === 'IQD' && step === 250 ? ', the smallest note' : ''
+        }`,
+      })),
+  ];
 }
 
 /** Why a subscription's figures do not move when the tariff does. */

@@ -40,6 +40,7 @@ import { dayText } from './calendar';
 import { useCurrencies, useCustomer, useDraftInvoice, useDraftPreview } from './data';
 import {
   CHARGE,
+  choiceFor,
   DAYS,
   daysProblem,
   draftChoices,
@@ -49,6 +50,7 @@ import {
   firstChoice,
   planChoice,
   takesPlans,
+  type DraftStart,
 } from './drafting';
 import { Amount, Words } from './Figures';
 import { digitsOf, formatMoney, parseAmount } from './money';
@@ -59,14 +61,6 @@ import styles from './isp.module.css';
 /** How long the typing of a charge rests before the engine is asked. */
 const TYPING_MS = 350;
 
-/** The days a bill is wanted for, when whoever opens the dialog knows them. */
-export interface DraftStart {
-  firstDay: string;
-  lastDay: string;
-  /** Bill this plan alone, by the terms it is on. */
-  plan?: string;
-}
-
 export interface DraftDialogProps {
   open: boolean;
   onClose: () => void;
@@ -75,6 +69,11 @@ export interface DraftDialogProps {
   start?: DraftStart | null;
   /** Shows an invoice: the draft that was made, or the bill that is in the way. */
   onOpenInvoice: (id: string) => void;
+  /**
+   * Called when the draft is made, by whoever has something else on screen to
+   * go on with: the draft is then offered, and not opened over it.
+   */
+  onDrafted?: () => void;
 }
 
 /** A dialog of its own each time it opens: a new choice, and no old refusal. */
@@ -87,6 +86,7 @@ function Draft({
   customerId,
   start = null,
   onOpenInvoice,
+  onDrafted,
 }: Omit<DraftDialogProps, 'open' | 'customerId'> & { customerId: string }) {
   // The customer page reads the same thing, so this is usually there already.
   const detail = useCustomer(customerId, 50);
@@ -94,8 +94,11 @@ function Draft({
   const create = useDraftInvoice();
   const reset = create.reset;
 
-  /** Null until somebody chooses: until then it is what the ledger suggests. */
-  const [picked, setPicked] = useState<string | null>(start ? DAYS : null);
+  /**
+   * Null until somebody chooses: until then it is what the dialog was opened
+   * for, or what the ledger suggests.
+   */
+  const [picked, setPicked] = useState<string | null>(null);
   const [firstDay, setFirstDay] = useState(start?.firstDay ?? '');
   const [lastDay, setLastDay] = useState(start?.lastDay ?? '');
   const [plan, setPlan] = useState(start?.plan ?? '');
@@ -105,7 +108,8 @@ function Draft({
   const customer = detail.data?.customer;
   const billing = detail.data?.billing;
   const choices = useMemo(() => (billing ? draftChoices(billing) : []), [billing]);
-  const choice = picked ?? (billing ? firstChoice(billing) : '');
+  const choice =
+    picked ?? (billing ? (start ? choiceFor(start, billing) : firstChoice(billing)) : '');
 
   const digits = customer ? digitsOf(currencies.data ?? [], customer.currency) : undefined;
   const parsed =
@@ -151,11 +155,18 @@ function Draft({
   const submit = () => {
     if (!params) return;
     create.mutate(params, {
-      onSuccess: (drafted) => {
-        toast.success(`A draft for ${formatMoney(drafted.invoice.total)} is ready`, {
+      onSuccess: ({ invoice }) => {
+        const open = () => openInvoice(invoice.id);
+        toast.success(`A draft for ${formatMoney(invoice.total)} is ready`, {
           description: 'Nothing has been issued. Read it, then issue it.',
+          ...(onDrafted ? { action: { label: 'Open it', onSelect: open } } : {}),
         });
-        openInvoice(drafted.invoice.id);
+        if (!onDrafted) {
+          open();
+          return;
+        }
+        onClose();
+        onDrafted();
       },
     });
   };

@@ -42,7 +42,7 @@ import { Select } from '@/design/Select';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
-import { dayStart, dayText, offsetName } from './calendar';
+import { dayBefore, dayStart, dayText, offsetName } from './calendar';
 import { sentence } from './closing';
 import {
   useAmendSubscription,
@@ -51,6 +51,7 @@ import {
   useCurrencies,
   useTariffs,
 } from './data';
+import { Dated } from './Figures';
 import { digitsOf, formatMoney, moneyLike, parseAmount } from './money';
 import {
   AGREED_NOTE,
@@ -108,6 +109,9 @@ function Terms({
   // Terms that have not begun are amended from their own first day.
   const from =
     typedFrom ?? (subscription && subscription.first_day > today ? subscription.first_day : today);
+
+  /** The first day that will count, which is today when the field is emptied. */
+  const starts = from.trim() === '' ? today : from;
 
   const chosen: TariffRow | undefined = (tariffs.data ?? []).find((row) => row.id === tariffId);
   const digits = digitsOf(currencies.data ?? [], currency);
@@ -312,15 +316,19 @@ function Terms({
         <Field
           label={amending ? 'The new terms start' : 'Starts'}
           error={fromProblem ?? undefined}
-          hint={`${
-            amending
-              ? 'The first day at the new terms, charged whole; the day before is the last at the old ones.'
-              : 'Its first day, charged whole. A plan that starts part way through a month is charged for the days that are left of it, with the sum on the bill.'
-          }${
-            calendar === null
-              ? ' The business’s calendar is not known here: leave it empty for today.'
-              : ` A day of the business’s calendar (${offsetName(calendar)}); today is ${today}.`
-          }`}
+          hint={
+            <Dated>
+              {`${
+                amending
+                  ? 'The first day at the new terms, charged whole; the day before is the last at the old ones.'
+                  : 'Its first day, charged whole. A plan that starts part way through a month is charged for the days that are left of it, with the sum on the bill.'
+              }${
+                calendar === null
+                  ? ' The business’s calendar is not known here: leave it empty for today.'
+                  : ` A day of the business’s calendar (${offsetName(calendar)}); today is ${today}.`
+              }`}
+            </Dated>
+          }
         >
           <Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
         </Field>
@@ -328,12 +336,20 @@ function Terms({
         {subscription && ready && parsedPrice?.ok && (
           <div className={styles.preview} role="status">
             <p className={styles.note}>
-              Until the day before: {agreedText(subscription, formatMoney(subscription.unit_price))}
+              {starts === subscription.first_day ? (
+                <>The terms it began with are taken back whole: </>
+              ) : (
+                <>
+                  Until <span className={styles.day}>{dayBefore(starts)}</span>,{' '}
+                  {subscription.tariff_name}:{' '}
+                </>
+              )}
+              {agreedText(subscription, formatMoney(subscription.unit_price))}
             </p>
             <p className={styles.note}>
               <strong>
-                From {from === '' ? 'today' : from}
-                {chosen ? `, ${chosen.name}` : ''}:
+                From <span className={styles.day}>{starts}</span>,{' '}
+                {chosen?.name ?? subscription.tariff_name}:
               </strong>{' '}
               {agreedText(
                 { mbit: Number(mbit.trim()), unit: quoted, period: charged },
@@ -342,10 +358,11 @@ function Terms({
             </p>
           </div>
         )}
-        {subscription && billedTo !== null && from !== '' && from <= billedTo && (
+        {subscription && billedTo !== null && starts !== '' && starts <= billedTo && (
           <p className={styles.warning}>
-            They are billed to {billedTo} already, at the old terms. The new ones are charged for
-            the days after that. To charge them from {from}, void that bill and draft it again.
+            <Dated>
+              {`They are billed to ${billedTo} already, at the old terms. The new ones are charged for the days after that. To charge them from ${starts}, void that bill and draft it again.`}
+            </Dated>
           </p>
         )}
 

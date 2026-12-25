@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlanStanding, Standing } from '@/api/types/isp';
 import {
   CHARGE,
+  choiceFor,
   DAYS,
   daysProblem,
   draftChoices,
@@ -182,6 +183,19 @@ describe('what is chosen when the dialog opens', () => {
   it('is one charge when nothing is left to bill, because the rest would be refused', () => {
     expect(firstChoice(billing([]))).toBe(CHARGE);
     expect(firstChoice(billing([plan({ unbilled: null })]))).toBe(CHARGE);
+  });
+
+  it('is a plan’s own year by its name when the dialog is opened for just those days', () => {
+    const standing = billing([plan(), year()]);
+    const days = { firstDay: '2026-12-25', lastDay: '2027-12-24' };
+    expect(choiceFor({ ...days, plan: 'y1' }, standing)).toBe(planChoice('y1'));
+    // Other days, no plan named, or a plan sold by the month: the two days.
+    expect(choiceFor({ ...days, lastDay: '2027-06-30', plan: 'y1' }, standing)).toBe(DAYS);
+    expect(choiceFor(days, standing)).toBe(DAYS);
+    expect(
+      choiceFor({ firstDay: '2026-12-01', lastDay: '2026-12-31', plan: 's1' }, standing),
+    ).toBe(DAYS);
+    expect(choiceFor({ ...days, plan: 'gone' }, standing)).toBe(DAYS);
   });
 
   it('is always one of the choices', () => {

@@ -18,7 +18,8 @@ import { plural } from '@/lib/format';
 import { invoiceName, stretchText } from './billing-rows';
 import { finalBill } from './closing';
 import { CreditDialog, type CreditSuggestion } from './CreditDialogs';
-import { DraftDialog, type DraftStart } from './DraftDialog';
+import { DraftDialog } from './DraftDialog';
+import type { DraftStart } from './drafting';
 import { formatMoney } from './money';
 import styles from './isp.module.css';
 

@@ -137,7 +137,7 @@ export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerD
       title={editing ? `Edit ${customer.name}` : 'Add a customer'}
       description={
         editing
-          ? 'Their details and the service that reaches them. The account state is set from the list, so the reason is recorded with it.'
+          ? 'Their details and the service that reaches them. Whether the account is active, suspended or cancelled is set from the list or on their page, where the reason is asked for.'
           : 'Who they are, the currency they are billed in, and the device and interface that serve them.'
       }
       footer={

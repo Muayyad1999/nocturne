@@ -108,6 +108,12 @@ export function dayStart(text: string, offset: Offset): number | null {
   return utc.getTime() - offset * MINUTE_MS;
 }
 
+/** The day before a `YYYY-MM-DD`. What is no date comes back as it is. */
+export function dayBefore(day: string): string {
+  const start = dayStart(day, 0);
+  return start === null ? day : dayText(start - DAY_MS, 0);
+}
+
 /**
  * Which day an instant falls on, counted in whole days from 1 January 1970
  * in the calendar. Two instants are on the same day exactly when this is

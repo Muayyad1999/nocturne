@@ -186,8 +186,13 @@ describe('the final bill', () => {
 });
 
 describe('a sentence of the engine on its own', () => {
-  it('begins with a capital', () => {
-    expect(sentence('this records a decision')).toBe('This records a decision');
+  it('begins with a capital and ends', () => {
+    expect(sentence('this records a decision')).toBe('This records a decision.');
+    // One that ends already is left as it ends.
+    expect(sentence('nothing was sent to a device. Their port may be open.')).toBe(
+      'Nothing was sent to a device. Their port may be open.',
+    );
+    expect(sentence('are you sure?')).toBe('Are you sure?');
     expect(sentence('')).toBe('');
   });
 });

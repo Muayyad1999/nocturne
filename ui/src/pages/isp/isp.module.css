@@ -521,6 +521,18 @@
   text-decoration: underline;
 }
 
+/* Whom a run left out, under the line that says so. */
+.leftOut {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+/* A date inside a sentence. */
+.day {
+  white-space: nowrap;
+}
+
 /* A way on inside a sentence: the bill in the way, the days left behind. */
 .linkButton {
   padding: 0;

@@ -205,6 +205,30 @@ export function firstChoice(billing: Standing): string {
   return monthly.length > 0 ? MONTH_SO_FAR : CHARGE;
 }
 
+/** The days a bill is wanted for, when whoever opens the dialog knows them. */
+export interface DraftStart {
+  firstDay: string;
+  lastDay: string;
+  /** Bill this plan alone, by the terms it is on. */
+  plan?: string;
+}
+
+/**
+ * What is chosen when the dialog is opened for certain days: a plan's own
+ * quarter or year by its name, when that is what they are, and otherwise the
+ * two days.
+ */
+export function choiceFor(start: DraftStart, billing: Standing): string {
+  const own = billing.plans.find(
+    ({ subscription_id, period, next }) =>
+      subscription_id === start.plan &&
+      period !== 'monthly' &&
+      next?.first_day === start.firstDay &&
+      next.last_day === start.lastDay,
+  );
+  return own ? planChoice(own.subscription_id) : DAYS;
+}
+
 /** What the dialog holds. */
 export interface DraftForm {
   choice: string;

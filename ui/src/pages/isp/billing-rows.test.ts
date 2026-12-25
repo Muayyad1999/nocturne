@@ -16,6 +16,7 @@ import {
   invoiceName,
   invoicePeriod,
   issueHeadline,
+  leftOutOfRun,
   lineSubtitle,
   pageText,
   prorationText,
@@ -23,7 +24,6 @@ import {
   runHasWork,
   runOutcome,
   settlement,
-  skipsInOrder,
   statusWords,
   stretchText,
   voidBlockedReason,
@@ -728,7 +728,7 @@ describe('a billing run', () => {
     expect(runOutcome(run({ skipped: [] })).suspended).toBe(0);
   });
 
-  it('lists first whom somebody has to do something about', () => {
+  it('keeps apart, and in order, whom somebody has to decide about', () => {
     const [skip] = run().skipped;
     if (!skip) throw new Error('the sample has a customer left out');
     const left = [
@@ -739,16 +739,14 @@ describe('a billing run', () => {
       { ...skip, customer_name: 'Hana', code: 'suspended' as const },
       { ...skip, customer_name: 'Yusuf', code: 'own_period' as const },
     ];
-    expect(skipsInOrder(left).map((row) => row.customer_name)).toEqual([
-      'Hana',
-      'Omar',
-      'Sara',
-      'Yusuf',
-      'Amal',
-      'Ziad',
-    ]);
-    // Everybody is still in it: the order leaves nobody out.
-    expect(skipsInOrder(left)).toHaveLength(left.length);
+    const { decide, settled } = leftOutOfRun(left);
+    expect(decide.map((row) => row.customer_name)).toEqual(['Hana', 'Omar', 'Sara', 'Yusuf']);
+    expect(settled.map((row) => row.customer_name)).toEqual(['Amal', 'Ziad']);
+    // Nobody is in neither list, whatever a later engine calls the reason.
+    const unknown = { ...skip, customer_name: 'Late', code: 'something_new' as never };
+    const all = leftOutOfRun([...left, unknown]);
+    expect(all.decide.length + all.settled.length).toBe(left.length + 1);
+    expect(all.decide.map((row) => row.customer_name)).toContain('Late');
   });
 
   it('names each plan it charges with its days, and how many of how many', () => {

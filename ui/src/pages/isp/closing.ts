@@ -130,7 +130,12 @@ export function leftToSettle(closings: readonly Closing[]): boolean {
   return closings.some((closing) => closing.unbilled !== null || closing.beyond.length > 0);
 }
 
-/** The engine's sentences begin in the middle of a line; on their own they begin one. */
+/**
+ * The engine's sentences are made to stand inside a line, so they begin small
+ * and end open. On their own they are sentences.
+ */
 export function sentence(text: string): string {
-  return text === '' ? text : `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+  if (text === '') return text;
+  const whole = `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+  return /[.!?…:]$/.test(whole) ? whole : `${whole}.`;
 }

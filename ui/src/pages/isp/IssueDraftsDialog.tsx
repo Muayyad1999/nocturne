@@ -33,8 +33,9 @@ import { toast } from '@/design/Toast';
 import { formatCount, plural } from '@/lib/format';
 import { issueHeadline } from './billing-rows';
 import { DAY_MS, dayStart, dayText, periodText } from './calendar';
+import { sentence } from './closing';
 import { useCalendar, useIssueInvoices, useIssuePreview } from './data';
-import { Amount, Figures } from './Figures';
+import { Amount, Dated, Figures } from './Figures';
 import { totalsLine } from './money';
 import styles from './isp.module.css';
 
@@ -44,6 +45,8 @@ export interface IssueDraftsDialogProps {
   ids: readonly string[];
   onClose: () => void;
   onOpenInvoice: (id: string) => void;
+  /** What was issued, for a screen behind this one that names the drafts. */
+  onIssued?: (result: IssueResult) => void;
 }
 
 /** A dialog of its own each time it opens: every draft ticked, and no old answer. */
@@ -53,7 +56,12 @@ export function IssueDraftsDialog({ open, ids, ...rest }: IssueDraftsDialogProps
   return open && ids.length > 0 ? <IssueDrafts ids={ids} {...rest} /> : null;
 }
 
-function IssueDrafts({ ids: given, onClose, onOpenInvoice }: Omit<IssueDraftsDialogProps, 'open'>) {
+function IssueDrafts({
+  ids: given,
+  onClose,
+  onOpenInvoice,
+  onIssued,
+}: Omit<IssueDraftsDialogProps, 'open'>) {
   const [ids] = useState(given);
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [due, setDue] = useState('');
@@ -106,7 +114,8 @@ function IssueDrafts({ ids: given, onClose, onOpenInvoice }: Omit<IssueDraftsDia
         {
           onSuccess: (result) => {
             setIssued(result);
-            toast.success(issueHeadline(result), { description: result.note });
+            onIssued?.(result);
+            toast.success(issueHeadline(result), { description: sentence(result.note) });
           },
         },
       );
@@ -125,7 +134,7 @@ function IssueDrafts({ ids: given, onClose, onOpenInvoice }: Omit<IssueDraftsDia
         onClose={onClose}
         size="lg"
         title={issueHeadline(issued)}
-        description={issued.note}
+        description={sentence(issued.note)}
         footer={
           <Button autoFocus onClick={onClose}>
             Done
@@ -233,7 +242,7 @@ function IssueDrafts({ ids: given, onClose, onOpenInvoice }: Omit<IssueDraftsDia
               <p className={styles.previewTitle}>{issueHeadline(preview.data)}</p>
               <div className={styles.inlineGroup}>
                 <span className={styles.statLabel}>
-                  {plural(ticked.length, 'invoice')}, together
+                  {formatCount(ticked.length)} ticked, together
                 </span>
                 {totals ? (
                   <Figures totals={totals} layout="inline" empty="nothing is ticked" />
@@ -314,7 +323,7 @@ function IssueDrafts({ ids: given, onClose, onOpenInvoice }: Omit<IssueDraftsDia
 function Warnings({ warnings }: { warnings: readonly string[] }) {
   return warnings.map((warning) => (
     <p key={warning} className={styles.warning}>
-      {warning}
+      {sentence(warning)}
     </p>
   ));
 }
@@ -344,7 +353,7 @@ function NotIssued({
             >
               {row.number ?? row.customer_name}
             </button>
-            : {row.reason}
+            : <Dated>{sentence(row.reason)}</Dated>
           </li>
         ))}
       </ul>

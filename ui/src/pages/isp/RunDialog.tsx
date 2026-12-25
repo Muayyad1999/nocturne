@@ -42,22 +42,24 @@ import { confirm, Dialog } from '@/design/Dialog';
 import { Field } from '@/design/Field';
 import { Select } from '@/design/Select';
 import { toast } from '@/design/Toast';
+import { cx } from '@/lib/cx';
 import { formatCount, plural } from '@/lib/format';
 import {
   chargeText,
   draftsOfRun,
   invoiceName,
+  leftOutOfRun,
   runCountsText,
   runHasWork,
   runOutcome,
-  skipsInOrder,
   stretchText,
 } from './billing-rows';
 import { monthWindow, offsetName, periodText, recentMonths } from './calendar';
 import { sentence } from './closing';
 import { useCalendar, usePreviewRun, useRunBilling } from './data';
-import { DraftDialog, type DraftStart } from './DraftDialog';
-import { Amount, Figures, Words } from './Figures';
+import { DraftDialog } from './DraftDialog';
+import type { DraftStart } from './drafting';
+import { Amount, Dated, Figures, Words } from './Figures';
 import { IssueDraftsDialog } from './IssueDraftsDialog';
 import { formatMoney, totalsLine } from './money';
 import { STATE_WORDS } from './records';
@@ -82,9 +84,13 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
   const month = chosen !== '' ? chosen : (months[1]?.value ?? months[0]?.value ?? '');
   /** The suspended accounts somebody ticked, for this month's bill only. */
   const [ticked, setTicked] = useState<readonly string[]>([]);
+  /** Whose tick was changed last: the row moves to the other list, and the focus with it. */
+  const [moved, setMoved] = useState<string | null>(null);
   const [result, setResult] = useState<RunResult | null>(null);
   const [drafting, setDrafting] = useState<{ customerId: string; start: DraftStart } | null>(null);
   const [issuing, setIssuing] = useState<readonly string[]>([]);
+  /** The numbers this run's drafts were given since it was written. */
+  const [numbers, setNumbers] = useState<ReadonlyMap<string, string | null>>(new Map());
 
   const preview = usePreviewRun();
   const run = useRunBilling();
@@ -93,7 +99,8 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
   const window = monthWindow(month, calendar);
   const outcome = result ? runOutcome(result) : null;
   const error = preview.error ?? run.error;
-  const drafts = result ? draftsOfRun(result) : [];
+  const drafts = result ? draftsOfRun(result).filter((id) => !numbers.has(id)) : [];
+  const left = leftOutOfRun(result?.skipped ?? []);
 
   const askPreview = (suspended: readonly string[]) => {
     if (month === '') return;
@@ -108,6 +115,7 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
   const tick = (id: string, on: boolean) => {
     const next = on ? [...ticked, id] : ticked.filter((known) => known !== id);
     setTicked(next);
+    setMoved(id);
     askPreview(next);
   };
 
@@ -157,7 +165,12 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
     });
   const rowTools: RowTools = {
     ticked,
-    busy: preview.isPending || run.isPending,
+    moved,
+    numbers,
+    // Not while a preview is on its way: of two ticks in a row the answer to
+    // the second is the one shown, and a box that is switched off under the
+    // hand loses the keyboard.
+    busy: run.isPending,
     onTick: tick,
     onDraft: draft,
     onOpenInvoice: openInvoice,
@@ -175,14 +188,16 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
       footer={
         <>
           <Button onClick={onClose}>Close</Button>
-          <Button
-            icon={Play}
-            loading={preview.isPending}
-            disabled={month === ''}
-            onClick={() => askPreview(ticked)}
-          >
-            {result === null ? 'Preview' : 'Preview again'}
-          </Button>
+          {!written && (
+            <Button
+              icon={Play}
+              loading={preview.isPending}
+              disabled={month === ''}
+              onClick={() => askPreview(ticked)}
+            >
+              {result === null ? 'Preview' : 'Preview again'}
+            </Button>
+          )}
           {written ? (
             drafts.length > 0 && (
               <Button variant="primary" icon={Send} autoFocus onClick={() => setIssuing(drafts)}>
@@ -244,14 +259,32 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
               <Figures totals={outcome.totals} layout="inline" empty="nothing at all" />
             </div>
             <p className={styles.quiet}>
-              {outcome.period} in {offsetName(result.utc_offset_minutes)}. {runCountsText(outcome)}
+              <Dated>
+                {`${outcome.period} in ${offsetName(result.utc_offset_minutes)}. ${runCountsText(outcome)}`}
+              </Dated>
             </p>
+            {numbers.size > 0 && (
+              <p className={styles.note}>
+                {drafts.length === 0
+                  ? 'All of them are issued now.'
+                  : `${formatCount(numbers.size)} of them are issued now, and ${plural(drafts.length, 'draft')} left.`}
+              </p>
+            )}
             {outcome.warnings.map((warning) => (
               <p key={warning} className={styles.warning}>
                 {warning}
               </p>
             ))}
           </div>
+        )}
+
+        {result && left.decide.length > 0 && (
+          <LeftOut
+            title={`${plural(left.decide.length, 'customer')} left out, and somebody has to decide:`}
+            skips={left.decide}
+            preview={result.dry_run}
+            tools={rowTools}
+          />
         )}
 
         {result && result.invoices.length > 0 && (
@@ -273,27 +306,13 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
           </div>
         )}
 
-        {result && result.skipped.length > 0 && (
-          <div>
-            <p className={styles.note}>
-              Left out of this run. These are not zeroes — nothing was billed for them, and each
-              says why:
-            </p>
-            <div className={styles.scroll}>
-              <table className={`${styles.lines} ${styles.reasons}`}>
-                <tbody>
-                  {skipsInOrder(result.skipped).map((skip) => (
-                    <LeftOut
-                      key={skip.customer_id}
-                      skip={skip}
-                      preview={result.dry_run}
-                      tools={rowTools}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+        {result && left.settled.length > 0 && (
+          <LeftOut
+            title="Left out, with nothing to do about it. These are not zeroes: nothing was billed for them, and each says why:"
+            skips={left.settled}
+            preview={result.dry_run}
+            tools={rowTools}
+          />
         )}
 
         {result === null && (
@@ -309,20 +328,40 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
         start={drafting?.start}
         onClose={() => setDrafting(null)}
         onOpenInvoice={openInvoice}
+        // The run is still on screen, and still to be decided about: it is
+        // read again, with that customer billed.
+        onDrafted={() => {
+          if (!written) askPreview(ticked);
+        }}
       />
       <IssueDraftsDialog
         open={issuing.length > 0}
         ids={issuing}
         onClose={() => setIssuing([])}
         onOpenInvoice={openInvoice}
+        onIssued={(issued) =>
+          setNumbers(
+            new Map([
+              ...numbers,
+              ...issued.invoices.map((row) => [row.invoice_id, row.number] as const),
+            ]),
+          )
+        }
       />
     </Dialog>
   );
 }
 
+/** A reason that follows a colon: it begins small, and ends. */
+function ended(reason: string): string {
+  return `${reason.charAt(0)}${sentence(reason).slice(1)}`;
+}
+
 /** What a row of the run can do. */
 interface RowTools {
   ticked: readonly string[];
+  moved: string | null;
+  numbers: ReadonlyMap<string, string | null>;
   busy: boolean;
   onTick: (customerId: string, on: boolean) => void;
   onDraft: (
@@ -345,10 +384,11 @@ function CustomerName({ id, name, onLeave }: { id: string; name: string; onLeave
 
 function Billed({ row, preview, tools }: { row: RunRow; preview: boolean; tools: RowTools }) {
   const { invoice_id: invoice, customer_id: customer } = row;
+  const number = row.number ?? (invoice === null ? null : (tools.numbers.get(invoice) ?? null));
   return (
     <tr>
       <td>
-        <CustomerName id={customer} name={row.customer_name} onLeave={tools.onLeave} />
+        <CustomerName id={customer} name={row.customer_name} onLeave={tools.onLeave} />{' '}
         {row.state !== 'active' && (
           <Badge tone={STATE_WORDS[row.state].tone} variant="outline">
             {STATE_WORDS[row.state].label}
@@ -358,39 +398,48 @@ function Billed({ row, preview, tools }: { row: RunRow; preview: boolean; tools:
           <span className={styles.lineSubtitle}>
             <button
               type="button"
-              className={styles.rowLink}
+              className={styles.linkButton}
               onClick={() => tools.onOpenInvoice(invoice)}
             >
-              {row.number === null ? 'a draft' : `invoice ${invoiceName(row)}`}
+              {number === null ? 'Open the draft' : `Invoice ${number}`}
             </button>
           </span>
         )}
-        {row.not_issued !== null && (
+        {row.not_issued !== null && number === null && (
           <span className={styles.lineSubtitle}>
             still a draft, not issued: {row.not_issued}
           </span>
         )}
         {preview && tools.ticked.includes(customer) && (
           <Checkbox
+            autoFocus={tools.moved === customer}
             checked
             disabled={tools.busy}
             onChange={() => tools.onTick(customer, false)}
           >
-            Bill them although they are suspended
+            Bill them, though suspended
           </Checkbox>
         )}
       </td>
       <td>
         {row.charges.map((charge, index) => (
           <span key={index} className={styles.lineSubtitle}>
-            {chargeText(charge)}
-            {row.lines > 1 && ` — ${formatMoney(charge.amount)}`}
+            <Dated>
+              {row.lines > 1
+                ? `${chargeText(charge)} — ${formatMoney(charge.amount)}`
+                : chargeText(charge)}
+            </Dated>
           </span>
         ))}
-        <NotCharged customerId={customer} skipped={row.skipped_subscriptions} tools={tools} />
+        <NotCharged
+          customerId={customer}
+          skipped={row.skipped_subscriptions}
+          tools={tools}
+          said="is not on it"
+        />
         {row.earlier && (
           <span className={styles.lineSubtitle}>
-            {stretchText(row.earlier)} is on no bill either.{' '}
+            <Dated>{`${stretchText(row.earlier)} is on no bill either.`}</Dated>{' '}
             <button
               type="button"
               className={styles.linkButton}
@@ -402,7 +451,7 @@ function Billed({ row, preview, tools }: { row: RunRow; preview: boolean; tools:
         )}
         {row.warnings.map((warning) => (
           <span key={warning} className={styles.lineSubtitle}>
-            {sentence(warning)}
+            <Dated>{sentence(warning)}</Dated>
           </span>
         ))}
       </td>
@@ -413,15 +462,60 @@ function Billed({ row, preview, tools }: { row: RunRow; preview: boolean; tools:
   );
 }
 
-function LeftOut({ skip, preview, tools }: { skip: RunSkip; preview: boolean; tools: RowTools }) {
+function LeftOut({
+  title,
+  skips,
+  preview,
+  tools,
+}: {
+  title: string;
+  skips: readonly RunSkip[];
+  preview: boolean;
+  tools: RowTools;
+}) {
+  return (
+    <div className={styles.leftOut}>
+      <p className={styles.note}>{title}</p>
+      <div className={styles.scroll}>
+        <table className={cx(styles.lines, styles.reasons)}>
+          <tbody>
+            {skips.map((skip) => (
+              <LeftOutRow key={skip.customer_id} skip={skip} preview={preview} tools={tools} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function LeftOutRow({
+  skip,
+  preview,
+  tools,
+}: {
+  skip: RunSkip;
+  preview: boolean;
+  tools: RowTools;
+}) {
   const { invoice_id: invoice, customer_id: customer } = skip;
+  // Where it is the plans that cannot be charged, each says so for itself,
+  // with the way on beside it: the reason for the customer is those same
+  // sentences in a row.
+  const plansSaySo =
+    skip.skipped_subscriptions.length > 0 && skip.code !== 'suspended' && skip.code !== 'refused';
   return (
     <tr>
       <td>
         <CustomerName id={customer} name={skip.customer_name} onLeave={tools.onLeave} />
-        <span className={styles.lineSubtitle}>{sentence(skip.reason)}</span>
+        {!plansSaySo && (
+          <span className={styles.lineSubtitle}>
+            <Dated>{sentence(skip.reason)}</Dated>
+          </span>
+        )}
         {preview && skip.code === 'suspended' && skip.would_be && (
           <Checkbox
+            autoFocus={tools.moved === customer}
             checked={tools.ticked.includes(customer)}
             disabled={tools.busy}
             onChange={(event) => tools.onTick(customer, event.target.checked)}
@@ -429,7 +523,7 @@ function LeftOut({ skip, preview, tools }: { skip: RunSkip; preview: boolean; to
             Bill them all the same: {formatMoney(skip.would_be)}
           </Checkbox>
         )}
-        {invoice !== null && (
+        {invoice !== null && !plansSaySo && (
           <button
             type="button"
             className={styles.linkButton}
@@ -449,16 +543,20 @@ function NotCharged({
   customerId,
   skipped,
   tools,
+  said = '',
 }: {
   customerId: string;
   skipped: readonly Skipped[];
   tools: RowTools;
+  /** What goes between the plan and the reason, on the row of a bill. */
+  said?: string;
 }) {
   return skipped.map((plan) => {
     const { own_period: own, on } = plan;
     return (
       <span key={plan.subscription_id} className={styles.lineSubtitle}>
-        {plan.tariff_name} was not charged: {plan.reason}{' '}
+        {plan.tariff_name}
+        {said === '' ? '' : ` ${said}`}: <Dated>{ended(plan.reason)}</Dated>{' '}
         {own ? (
           <button
             type="button"

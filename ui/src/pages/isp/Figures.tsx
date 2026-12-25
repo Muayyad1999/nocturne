@@ -62,6 +62,19 @@ export interface WordsProps {
   className?: string;
 }
 
+/** A sentence whose dates stay whole: a line breaks at a hyphen, and `2026-` is no date. */
+export function Dated({ children }: { children: string }) {
+  return children.split(/(\d{4}-\d{2}-\d{2})/).map((part, index) =>
+    index % 2 === 1 ? (
+      <span key={index} className={styles.day}>
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
+
 /** A sentence where a figure would be. */
 export function Words({ children, title, className }: WordsProps) {
   const words = <span className={cx(styles.words, className)}>{children}</span>;
