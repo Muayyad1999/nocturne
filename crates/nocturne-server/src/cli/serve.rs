@@ -5,7 +5,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::Context;
-use nocturne_server::{ServerOptions, Tls, check_exposure, data_dir, instance, tls, token};
+use nocturne_server::{
+    ServerOptions, Tls, check_exposure, data_dir, instance, tls, token, vault_password,
+};
 use nocturne_suite::AppConfig;
 use tracing_subscriber::EnvFilter;
 
@@ -75,6 +77,13 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     if let Some(token) = &supplied_token {
         token::validate(token).context("the access token cannot be used")?;
     }
+    // A password lying open is such a configuration too, and whoever wrote
+    // the command line is still there to read why.
+    let vault_password = args
+        .vault_password_file
+        .as_deref()
+        .map(vault_password::Password::read)
+        .transpose()?;
 
     // `remote_users`: whoever calls this server may sit anywhere (a loopback
     // port is one SSH tunnel away from the network), so the application
@@ -88,6 +97,11 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     // next restart under a fingerprint nobody had trusted.
     let app = nocturne_suite::start(AppConfig::at(&data_dir).remote_users())
         .context("could not start Nocturne")?;
+    // Before the address is printed: whoever waits for that line finds the
+    // vault open.
+    if let Some(password) = vault_password {
+        password.unlock(&app).await;
+    }
     let prepared = (|| -> anyhow::Result<ServerOptions> {
         let token = match supplied_token.clone() {
             Some(token) => token,

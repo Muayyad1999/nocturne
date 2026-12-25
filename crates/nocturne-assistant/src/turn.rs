@@ -325,6 +325,14 @@ async fn send(app: &App, params: SendParams) -> AppResult<Value> {
         return Err(AppError::invalid("there is no message to send"));
     }
     let mut chat = chats::get(app, &params.chat_id)?;
+    // The passwords Nocturne knows are hidden from the model by their value,
+    // and the stand-ins this chat has handed out are kept in the vault with
+    // them. Behind the lock neither can be read: a password on a screen would
+    // go out as it stands, and `<secret:1>` would come to mean something else
+    // than it does further up in the chat.
+    if app.vault().is_locked() {
+        return Err(AppError::vault_locked());
+    }
     let record = match providers::get(app, &chat.provider_id) {
         Ok(record) if record.enabled => record,
         // The chat's provider was deleted or switched off: fall back to the

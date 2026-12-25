@@ -11,10 +11,11 @@
 //!   success; each crossing is recorded once, in the `event` log and on the
 //!   device's state.
 //! * **Not asked is not silent.** A device whose login is in a locked vault
-//!   was not asked, and a poll nothing was due in asked nothing. Neither is
-//!   a device that did not answer ([`Poll::unknown`]): counted as one, a
-//!   start with a locked vault would put every switch that is only read over
-//!   SNMP on the board as down, and wake somebody for it.
+//!   was not asked, and a poll nothing was due in asked nobody. Neither is a
+//!   device that did not answer ([`Poll::unknown`]): counted as one, a start
+//!   with a locked vault would put every switch that is only read over SNMP
+//!   on the board as down, and a healthy one that is only logged in to every
+//!   five minutes was down for three of them, over and over.
 
 use std::time::Duration;
 
@@ -26,7 +27,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::db::collections;
-use crate::model::{DeviceHealth, DeviceRecord, IfStatus, QosStatus, Sources};
+use crate::model::{DeviceHealth, DeviceRecord, IfStatus, QosStatus, SourceStatus, Sources};
 use crate::qos::{self, QosReading};
 use crate::rates::{self, Interval, TimeBase};
 use crate::read::{self, QosRead, Reading};
@@ -138,6 +139,11 @@ impl Plan {
     pub fn reads_cli(&self) -> bool {
         self.cli && (self.lab || !self.snmp)
     }
+
+    /// Whether a login is the only way to find out that the device is there.
+    fn only_cli(&self) -> bool {
+        self.cli && !self.icmp && !self.snmp && !self.lab
+    }
 }
 
 /// The TCP port a device is managed on, for the reachability fallback.
@@ -173,8 +179,19 @@ fn echoes_would_tell(plan: &Plan, record: &DeviceRecord) -> bool {
     plan.icmp && (record.sources.icmp.ok == Some(true) || record.failures > 0 || record.down)
 }
 
-/// Poll one device once.
+/// Poll one device once, in its turn.
 pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
+    poll_once(app, device_id, false).await
+}
+
+/// Poll one device because somebody asked for it. The difference is to a
+/// device that is only ever logged in to: in its turn that is done every few
+/// minutes, and "nothing was due" is no answer to a person.
+async fn poll_on_request(app: &App, device_id: &str) -> AppResult<Poll> {
+    poll_once(app, device_id, true).await
+}
+
+async fn poll_once(app: &App, device_id: &str, on_request: bool) -> AppResult<Poll> {
     let device = inventory::get(app, device_id)?;
     let state = app.state::<MonitorState>();
     let settings = MonitorSettings::load(app);
@@ -303,7 +320,8 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
         }
     }
 
-    let cli_due = cli_due(&state, &device, &plan, &settings, reading.is_some(), tick);
+    let cli_due = cli_due(&state, &device, &plan, &settings, reading.is_some(), tick)
+        || (plan.only_cli() && (on_request || in_doubt(app, &device.id)?));
     poll.sources.cli.enabled = plan.reads_cli();
     // QoS is read over the command line whatever the interfaces are read
     // over, on its own cadence, from devices whose profile has the read.
@@ -398,13 +416,24 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
             device_id: device.id.clone(),
             ..DeviceRecord::default()
         });
-    // Between two reads of a device that has only a command line nothing is
+    // Between two logins to a device that has only a command line nobody is
     // asked at all: the poll comes round every minute, the login every five.
+    // What the last one found stands until the next, whichever it was: up,
+    // or down. In between it is never open for long, because a login that
+    // failed is tried again at once ([`in_doubt`]).
     let asked = poll.sources.icmp.enabled || plan.snmp || want.interfaces || want.qos;
     poll.unknown = !poll.ok && (!asked || (locked_out && !echoes_would_tell(&plan, &record)));
     if poll.unknown && locked_out {
         // Not "no reply to ICMP echo", which this device never sends one of.
         poll.error = Some(AppError::vault_locked().message);
+    }
+    if poll.sources.cli.enabled && !want.interfaces {
+        // Not due is no reason to forget what the last login came to. It
+        // carries its own time.
+        poll.sources.cli = SourceStatus {
+            enabled: true,
+            ..record.sources.cli.clone()
+        };
     }
 
     // ------------------------------------------------------- rates and gaps
@@ -635,7 +664,12 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
     }
     app.publish(
         "monitor.polled",
-        &json!({"device_id": device.id, "at": at, "ok": poll.ok}),
+        &json!({
+            "device_id": device.id,
+            "at": at,
+            // `null` for a poll that says nothing about the device.
+            "ok": (!poll.unknown).then_some(poll.ok),
+        }),
     );
     // Last, after everything this poll found is stored and said: the map is
     // for other features, and it is one more request to an agent that can
@@ -687,6 +721,21 @@ fn cli_due(
     };
     let last = state.device(&device.id, |runtime| runtime.last_cli_mono);
     last.is_none_or(|last| tick - last >= i64::from(cadence) * 1_000)
+}
+
+/// Whether the last login to a device failed and it is not yet called down.
+///
+/// One login that failed is not an outage: somebody may have held the last
+/// free line, or a change may have kept the device busy. For a device that
+/// nothing else is asked of, the minutes after it are no second opinion
+/// either, since nobody asks in them. So it is asked again at the very next
+/// poll, until the damping has its answer. After that the ordinary cadence
+/// holds: every try is a login on somebody's device.
+fn in_doubt(app: &App, device_id: &str) -> AppResult<bool> {
+    Ok(app
+        .store()
+        .get::<DeviceRecord>(collections::DEVICES, device_id)?
+        .is_some_and(|record| record.failures > 0 && !record.down))
 }
 
 /// The rates of one interface, next to the status row they belong to.
@@ -927,7 +976,7 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
             let concurrency = settings.concurrency as usize;
             let results = ctx
                 .for_each(ids.clone(), concurrency, |ctx, id| async move {
-                    let poll = poll_device(ctx.app(), &id).await?;
+                    let poll = poll_on_request(ctx.app(), &id).await?;
                     crate::rules::evaluate(ctx.app(), &poll).await;
                     Ok(poll)
                 })
@@ -952,7 +1001,7 @@ pub fn poll_now(app: &App, params: PollNowParams) -> AppResult<serde_json::Value
                                 poll.device,
                                 poll.error
                                     .as_deref()
-                                    .unwrap_or("nothing was due to be asked of it")
+                                    .unwrap_or("nothing could be asked of it")
                             ),
                         );
                     }

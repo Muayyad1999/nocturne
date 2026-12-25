@@ -197,8 +197,11 @@ pub fn build(app: &App, record: &ProviderRecord) -> AppResult<Arc<dyn Provider>>
         .vault()
         .get(&key_id(&record.id))
         .map_err(|err| {
+            if err.is_vault_locked() {
+                return err;
+            }
             AppError::unauthorized(format!(
-                "the API key of `{}` could not be read ({err}). Unlock the vault, or add the key again under Settings → AI.",
+                "the API key of `{}` could not be read ({err}). Add it again under Settings → AI.",
                 record.name
             ))
         })?

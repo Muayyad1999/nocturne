@@ -891,6 +891,69 @@ mod tests {
         (lab, id)
     }
 
+    #[tokio::test]
+    async fn only_what_a_login_needs_from_the_vault_has_to_wait_for_it() {
+        let lab = lab(builder(), &[]).await;
+        let app = &lab.app;
+        let credential = |name: &str, secret: Value| {
+            let mut params = json!({"name": name, "username": "admin"});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(secret.as_object().unwrap().clone());
+            params
+        };
+        let mut credentials = Vec::new();
+        for params in [
+            credential("with a password", json!({"password": "secret"})),
+            // Somebody types this one in at every login; nothing is stored.
+            credential("a name only", json!({})),
+        ] {
+            let stored = app.rpc("credentials.create", params).await.unwrap();
+            credentials.push(stored["id"].as_str().unwrap().to_string());
+        }
+        let mut made = Vec::new();
+        for (name, credential, jump) in [
+            ("EDGE-1", Some(0), None),
+            ("EDGE-2", Some(1), None),
+            ("EDGE-3", None, None),
+            // Nothing of its own is behind the lock, but the way to it is.
+            ("BEHIND-1", None, Some(0)),
+            ("BEHIND-2", None, Some(1)),
+        ] {
+            let device = app
+                .rpc(
+                    "devices.create",
+                    json!({
+                        "name": name, "address": "192.0.2.1", "profile": "test_ios",
+                        "credential_id": credential.map(|at: usize| credentials[at].clone()),
+                        "jump_device_id": jump.map(|at: usize| made[at].clone()),
+                    }),
+                )
+                .await
+                .unwrap();
+            made.push(device["id"].as_str().unwrap().to_string());
+        }
+        let waiting = || -> Vec<String> {
+            made.iter()
+                .map(|id| inventory::get(app, id).unwrap())
+                .filter(|device| waits_for_the_vault(app, device))
+                .map(|device| device.name)
+                .collect()
+        };
+
+        assert!(waiting().is_empty(), "the vault is open");
+        app.rpc("vault.set_password", json!({"new": "master password"}))
+            .await
+            .unwrap();
+        assert!(waiting().is_empty(), "and still is after it has a password");
+        app.rpc("vault.lock", json!({})).await.unwrap();
+        assert_eq!(waiting(), ["EDGE-1", "BEHIND-1"]);
+        // A credential that is gone is a fault to be told about at once, not
+        // something the master password could mend.
+        assert!(!credentials::behind_the_lock(app, "gone"));
+    }
+
     /// A feature that plugs the simulator in holds on to what it needs to
     /// answer. If that includes the application itself, the application can
     /// never be dropped — and the data directory it holds a lock on is never

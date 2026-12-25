@@ -896,8 +896,7 @@ mod tests {
 
         let err = cli(app, &behind, CliOptions::default())
             .await
-            .err()
-            .expect("the jump host is not the one it was");
+            .expect_err("the jump host is not the one it was");
         assert_eq!(err.code, "host_key", "{err:?}");
         let details = err.details.expect("both keys");
         assert_eq!(details["host"], "127.0.0.1");

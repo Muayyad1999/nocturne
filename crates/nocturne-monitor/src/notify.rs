@@ -874,7 +874,7 @@ pub fn register(router: &mut Router) {
         |app: App, _: nocturne_app::NoParams| async move {
             let mut channels: Vec<Channel> = app.store().list(CHANNELS)?;
             channels.sort_by_key(|channel| channel.name.to_lowercase());
-            let waiting = held::waiting(&app)?;
+            let waiting = held::waiting(&app, &channels)?;
             channels
                 .into_iter()
                 .map(|channel| {

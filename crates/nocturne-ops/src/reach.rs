@@ -8,7 +8,7 @@
 use nocturne_app::model::Device;
 use nocturne_app::store::{Point, Store};
 use nocturne_app::util::now_ms;
-use nocturne_app::{AppError, AppResult};
+use nocturne_app::{App, AppError, AppResult, settings};
 use serde::Serialize;
 
 /// The series the monitor writes per poll: 1 = the device answered, 0 = it
@@ -153,12 +153,14 @@ fn resolution_of(
         })
 }
 
-/// Coverage, availability and outages of `[since, until)` for a device polled
+/// Coverage, availability and outages of `[since, until)` for a device asked
 /// every `interval_ms`.
 ///
-/// One observation is expected per slot, a slot being the longer of the poll
+/// One observation is expected per slot, a slot being the longer of that
 /// interval and the bucket width. A point counts as one observation; the
-/// share of its polls that failed is downtime of that share of a slot.
+/// share of its polls that failed is downtime of that share of a slot, or of
+/// the time until the next observation when that came sooner (a device that
+/// is only logged in to is tried again at once after a failure).
 /// Consecutive observations with failed polls form one outage; a hole in the
 /// observations of more than two and a half slots ends it, because nothing is
 /// known about the device while nobody was looking.
@@ -176,7 +178,7 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
     let mut outages: Vec<Outage> = Vec::new();
     // The outage in progress and the time of its latest observation.
     let mut open: Option<(Outage, i64)> = None;
-    for point in &series.points {
+    for (index, point) in series.points.iter().enumerate() {
         if let Some((_, last)) = &open
             && point.ts - last > hole
         {
@@ -187,7 +189,11 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
             outages.extend(open.take().map(|(outage, _)| outage));
             continue;
         }
-        let down_ms = (slot as f64 * (1.0 - point.avg.clamp(0.0, 1.0))).round() as i64;
+        let stands_for = series
+            .points
+            .get(index + 1)
+            .map_or(slot, |next| slot.min((next.ts - point.ts).max(0)));
+        let down_ms = (stands_for as f64 * (1.0 - point.avg.clamp(0.0, 1.0))).round() as i64;
         match &mut open {
             Some((outage, last)) => {
                 outage.down_ms += down_ms;
@@ -219,22 +225,45 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
     }
 }
 
+/// How often a device is asked whether it answers.
+///
+/// Echoes and SNMP go out at every poll, and a simulated device is asked of
+/// the simulator at every poll. A device with neither is only ever logged in
+/// to, which is done far less often (`monitoring.cli_interval_s`,
+/// `docs/dev/features/monitor.md`). Between two logins nothing is recorded
+/// and nothing was missed: measured against its poll interval, a switch that
+/// was up all day would be "observed for 20 % of the period" and given no
+/// figure.
+fn asked_every_ms(app: &App, device: &Device) -> i64 {
+    let poll_ms = i64::from(device.monitor.interval_s) * 1000;
+    if device.monitor.icmp || device.monitor.snmp || device.lab.is_some() {
+        return poll_ms;
+    }
+    // The section is the monitor's. Without one there is no monitor in this
+    // build, and nobody logs in to anything.
+    let login_ms = settings::get_value(app, "monitoring")
+        .ok()
+        .and_then(|monitoring| monitoring["cli_interval_s"].as_i64())
+        .map_or(0, |seconds| seconds.saturating_mul(1000));
+    poll_ms.max(login_ms)
+}
+
 /// A device's reachability in `[since, until)`; `None` when the device has no
 /// reachability series at all. The period starts when the device was added if
 /// that is later, so a new device is not blamed for the time before it existed.
 pub fn of_device(
-    store: &Store,
+    app: &App,
     device: &Device,
     since: i64,
     until: i64,
 ) -> AppResult<Option<(Series, Analysis)>> {
+    let store = app.store();
     let Some(series) = series_id(store, &device.id)? else {
         return Ok(None);
     };
     let since = since.max(device.created_at).min(until);
     let samples = read(store, series, since, until)?;
-    let interval_ms = i64::from(device.monitor.interval_s) * 1000;
-    let analysis = analyse(&samples, since, until, interval_ms);
+    let analysis = analyse(&samples, since, until, asked_every_ms(app, device));
     Ok(Some((samples, analysis)))
 }
 
@@ -408,6 +437,29 @@ mod tests {
         let analysis = analyse(&series, 0, 60 * MINUTE, 10 * MINUTE);
         assert_eq!((analysis.observations, analysis.expected), (6, 6));
         assert_eq!(analysis.outages[0].down_ms, 10 * MINUTE);
+    }
+
+    #[test]
+    fn a_device_asked_again_at_once_after_a_failure_is_not_down_for_longer_than_it_was() {
+        // Logged in to every 5 minutes. The login at 10 min failed, and so
+        // did the one tried a minute later; the next, at 16 min, worked.
+        let series = Series {
+            points: [(0, true), (5, true), (10, false), (11, false), (16, true)]
+                .map(|(minute, up)| sample(minute * MINUTE, up))
+                .to_vec(),
+            bucket_ms: 200,
+            resolution: Resolution::Raw,
+        };
+        let analysis = analyse(&series, 0, 20 * MINUTE, 5 * MINUTE);
+        assert_eq!(
+            analysis.outages,
+            [Outage {
+                start: 10 * MINUTE,
+                down_ms: 6 * MINUTE,
+                ongoing: false
+            }]
+        );
+        assert_eq!(analysis.coverage, 1.0);
     }
 
     #[test]

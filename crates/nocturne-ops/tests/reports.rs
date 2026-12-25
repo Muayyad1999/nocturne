@@ -193,6 +193,54 @@ async fn availability_is_measured_from_the_samples_and_refuses_to_guess() {
 }
 
 #[tokio::test]
+async fn a_device_that_is_only_logged_in_to_is_measured_against_its_logins() {
+    // Neither pinged nor read over SNMP: polled every minute, logged in to
+    // every five. In between nothing is recorded, and nothing was missed.
+    let lab = lab(&[], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - 100 * 60_000;
+    let mut ids = Vec::new();
+    for (name, icmp) in [("ACCESS1", false), ("ACCESS2", true)] {
+        let device = rpc(
+            app,
+            "devices.create",
+            json!({"name": name, "address": "10.0.0.1", "transport": "ssh",
+                   "monitor": {"enabled": true, "icmp": icmp, "snmp": false, "interval_s": 60}}),
+        )
+        .await;
+        let id = device["id"].as_str().unwrap().to_string();
+        backdate(app, &id, since - 60_000);
+        ids.push(id);
+    }
+    // Twenty logins, and the second to last of them failed. The other
+    // switch is pinged every minute, so of its 100 answers 80 are missing.
+    let every_five = "1....".repeat(18) + "0....1....";
+    for id in &ids {
+        reachability(app, id, since, &every_five);
+    }
+
+    let report = generate(
+        app,
+        "availability",
+        "json",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let content = report["content"].as_str().unwrap();
+    let measured = rows(content, "Measured devices");
+    assert_eq!(measured.len(), 1, "{measured:#?}");
+    assert_eq!(measured[0]["device"], "ACCESS1");
+    assert_eq!(measured[0]["coverage_pct"], 100.0);
+    assert_eq!(measured[0]["availability_pct"], 95.0);
+    assert_eq!(measured[0]["outages"], 1);
+    assert_eq!(measured[0]["longest_outage"], 5 * 60_000);
+    let thin = rows(content, "Too little data to measure");
+    assert_eq!(thin.len(), 1, "{thin:#?}");
+    assert_eq!(thin[0]["device"], "ACCESS2");
+}
+
+#[tokio::test]
 async fn hostile_text_comes_out_inert_in_every_format() {
     let lab = lab(&["SW1"], With::all()).await;
     let app = &lab.app;

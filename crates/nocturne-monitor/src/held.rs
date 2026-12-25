@@ -71,13 +71,51 @@ pub fn behind_the_lock(app: &App, channel: &Channel) -> AppResult<bool> {
     Ok(app.vault().is_locked() && app.vault().exists(&channel_secret_id(&channel.id))?)
 }
 
-/// How many notices wait for the vault, by channel.
-pub fn waiting(app: &App) -> AppResult<BTreeMap<String, usize>> {
+/// How many notices would be sent to each of these channels if the vault
+/// were opened now. Not how many are kept: an alert that somebody has taken
+/// on since is not announced any more, and a number that counted it would
+/// promise a message nobody gets.
+pub fn waiting(app: &App, channels: &[Channel]) -> AppResult<BTreeMap<String, usize>> {
+    let now = app.state::<MonitorState>().now();
     let mut waiting = BTreeMap::new();
     for held in app.store().list::<Held>(HELD)? {
-        *waiting.entry(held.channel_id).or_default() += 1;
+        if let Some(channel) = channels.iter().find(|it| it.id == held.channel_id)
+            && !matches!(look(app, &held, channel, now)?, Fate::Moot)
+        {
+            *waiting.entry(held.channel_id).or_default() += 1;
+        }
     }
     Ok(waiting)
+}
+
+/// What has become of a notice that has waited.
+enum Fate {
+    /// It is still to be sent, as this.
+    Due(Box<Alert>, Stage),
+    /// A window or a snooze has come in between: not now.
+    Later,
+    /// The channel was switched off, the alert is gone, or somebody has it:
+    /// there is nobody left to tell, or nothing to say.
+    Moot,
+}
+
+fn look(app: &App, held: &Held, channel: &Channel, now: i64) -> AppResult<Fate> {
+    if !channel.enabled {
+        return Ok(Fate::Moot);
+    }
+    let Some(alert) = alerts::find(app, &held.alert_id)? else {
+        return Ok(Fate::Moot);
+    };
+    if held.closes {
+        return Ok(Fate::Due(Box::new(alert), Stage::Resolved));
+    }
+    Ok(match alerts::late_notice(app, &alert, now)? {
+        Late::Send if alert.severity >= channel.min_severity => {
+            Fate::Due(Box::new(alert), Stage::Firing)
+        }
+        Late::Wait => Fate::Later,
+        Late::Send | Late::Drop => Fate::Moot,
+    })
 }
 
 /// Keep a notice that cannot be sent for want of an open vault. `false`
@@ -174,26 +212,16 @@ async fn serve(app: &App, channel_id: &str, notices: Vec<Held>) -> AppResult<()>
             // Locked again: the rest waits for the next time.
             break;
         }
-        let channel = app
-            .store()
-            .get::<Channel>(CHANNELS, channel_id)?
-            .filter(|channel| channel.enabled);
-        let (Some(channel), Some(alert)) = (channel, alerts::find(app, &held.alert_id)?) else {
-            // Switched off or deleted meanwhile, or the alert is: there is
-            // nobody left to tell, or nothing to say.
+        let Some(channel) = app.store().get::<Channel>(CHANNELS, channel_id)? else {
             app.store().delete(HELD, &held.key())?;
             continue;
         };
-        let stage = if held.closes {
-            Stage::Resolved
-        } else {
-            match alerts::late_notice(app, &alert, state.now())? {
-                Late::Send if alert.severity >= channel.min_severity => Stage::Firing,
-                Late::Send | Late::Drop => {
-                    app.store().delete(HELD, &held.key())?;
-                    continue;
-                }
-                Late::Wait => continue,
+        let (alert, stage) = match look(app, &held, &channel, state.now())? {
+            Fate::Due(alert, stage) => (alert, stage),
+            Fate::Later => continue,
+            Fate::Moot => {
+                app.store().delete(HELD, &held.key())?;
+                continue;
             }
         };
         // Taken before it is sent, not after: an alert that resolves while

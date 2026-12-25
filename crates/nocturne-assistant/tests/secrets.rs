@@ -342,6 +342,45 @@ async fn a_placeholder_the_model_invented_is_not_quietly_sent_to_a_device() {
     );
 }
 
+/// A start with a master password: the redactor knows no password by its
+/// value then, and not what the chat's own stand-ins stand for.
+#[tokio::test]
+async fn no_message_goes_to_the_model_while_the_vault_is_locked() {
+    let harness = harness_with_secrets().await;
+    harness.script(vec![Step::text("Hello."), Step::text("Still here.")]);
+    harness.send("hello").await;
+    let before = harness.messages().await;
+    let sent = harness.sent_to_model();
+
+    for (method, params) in [
+        (
+            "vault.set_password",
+            json!({"new": "correct horse battery"}),
+        ),
+        ("vault.lock", json!({})),
+    ] {
+        harness.app().rpc(method, params).await.expect(method);
+    }
+    let typed = format!("the switch says {} is wrong", VAULT_SECRETS[0]);
+    let refused = harness
+        .start(&harness.chat_id, &typed)
+        .await
+        .expect_err("nothing could be hidden from the model");
+    assert!(refused.is_vault_locked(), "{refused:?}");
+    assert_eq!(harness.messages().await, before, "and nothing was kept");
+    assert_eq!(harness.sent_to_model(), sent, "nothing went out");
+
+    harness
+        .app()
+        .rpc("vault.unlock", json!({"password": "correct horse battery"}))
+        .await
+        .expect("vault.unlock");
+    harness.send(&typed).await;
+    let sent = harness.sent_to_model();
+    assert!(sent.contains("the switch says <secret:"), "{sent}");
+    assert!(!sent.contains(VAULT_SECRETS[0]), "{sent}");
+}
+
 #[tokio::test]
 async fn the_placeholder_table_lives_in_the_vault_and_nowhere_else() {
     let harness = harness_with_secrets().await;

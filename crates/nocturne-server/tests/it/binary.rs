@@ -421,3 +421,187 @@ fn a_token_the_operator_supplied_is_not_printed_back() {
         assert!(url.ends_with('/'), "{line}");
     }
 }
+
+// ------------------------------------------------- the master password at start
+
+const MASTER: &str = "correct horse battery";
+
+/// A server that writes its log where a test can read it.
+struct Logged {
+    child: Child,
+    log: std::path::PathBuf,
+}
+
+impl Logged {
+    fn start(data_dir: &Path, more: &[&str]) -> Logged {
+        let log = data_dir.join("server.log");
+        let mut child = Command::new(BINARY)
+            .args(["--data-dir", &data_dir.display().to_string(), "--port", "0"])
+            .args(more)
+            .stdout(Stdio::piped())
+            .stderr(std::fs::File::create(&log).expect("a log file"))
+            .spawn()
+            .expect("the server binary runs");
+        let mut stdout = child.stdout.take().expect("stdout");
+        let line = read_line(&mut stdout, Duration::from_secs(60));
+        let server = Logged { child, log };
+        assert!(line.is_some(), "it did not start: {}", server.log());
+        server
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+}
+
+impl Drop for Logged {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Call a method of the server running on `data_dir`, as a script would.
+fn call(data_dir: &Path, method: &str, params: &str) -> Value {
+    let data = data_dir.display().to_string();
+    let (code, out, err) = run(&["call", method, params, "--data-dir", &data]);
+    assert_eq!(code, 0, "{method}: {err}");
+    serde_json::from_str(&out).expect("the result is JSON")
+}
+
+/// A data directory whose vault has a master password, with nobody on it.
+fn with_a_master_password() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let _server = Running::start(dir.path());
+    call(
+        dir.path(),
+        "vault.set_password",
+        &serde_json::json!({"new": MASTER}).to_string(),
+    );
+    dir
+}
+
+/// A file beside it that nobody but this account can read. On Windows the
+/// folder of the account's own sees to that; elsewhere the mode does.
+fn password_file(dir: &Path, content: &str) -> String {
+    let file = dir.join("vault password.txt");
+    std::fs::write(&file, content).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    file.display().to_string()
+}
+
+fn audited(data_dir: &Path) -> String {
+    call(data_dir, "audit.list", "{}").to_string()
+}
+
+#[test]
+fn a_server_given_the_master_password_in_a_file_starts_with_an_open_vault() {
+    let dir = with_a_master_password();
+    {
+        let _server = Logged::start(dir.path(), &[]);
+        assert_eq!(
+            call(dir.path(), "vault.state", "{}")["state"],
+            "locked",
+            "without the file it waits for somebody"
+        );
+    }
+    let file = password_file(dir.path(), &format!("{MASTER}\r\n"));
+    let server = Logged::start(dir.path(), &["--vault-password-file", &file]);
+    assert_eq!(call(dir.path(), "vault.state", "{}")["state"], "unlocked");
+
+    // The log says that it was used, how the file was looked at, and never
+    // what it held. Neither does the audit trail.
+    let log = server.log();
+    assert!(
+        log.contains("the vault was unlocked with the master password in this file"),
+        "{log}"
+    );
+    assert!(log.contains("checked="), "{log}");
+    let trail = audited(dir.path());
+    assert!(trail.contains("vault.password_file"), "{trail}");
+    for said in [&log, &trail] {
+        assert!(!said.contains(MASTER), "{said}");
+    }
+}
+
+#[test]
+fn a_password_file_others_can_read_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = password_file(dir.path(), MASTER);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let granted = Command::new("icacls")
+            .args([&file, "/grant", "*S-1-1-0:R"])
+            .output()
+            .unwrap();
+        assert!(granted.status.success(), "{granted:?}");
+    }
+
+    let data = dir.path().join("data");
+    let (code, out, err) = run(&[
+        "--data-dir",
+        &data.display().to_string(),
+        "--port",
+        "0",
+        "--vault-password-file",
+        &file,
+    ]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(out, "", "nothing is served");
+    assert!(err.contains(&file), "it names the file: {err}");
+    // What is wrong with it, and the command that puts it right.
+    #[cfg(unix)]
+    assert!(err.contains("0644") && err.contains("chmod 600"), "{err}");
+    #[cfg(windows)]
+    assert!(err.contains("Everyone") && err.contains("icacls"), "{err}");
+    assert!(!err.contains(MASTER), "{err}");
+    assert!(
+        !data.join("nocturne.db").exists(),
+        "refused before anything is opened"
+    );
+}
+
+#[test]
+fn a_password_file_that_no_longer_fits_does_not_keep_anybody_out() {
+    let dir = with_a_master_password();
+    let file = password_file(dir.path(), "changed since\n");
+    let server = Logged::start(dir.path(), &["--vault-password-file", &file]);
+    assert_eq!(call(dir.path(), "vault.state", "{}")["state"], "locked");
+    let log = server.log();
+    assert!(
+        log.contains("did not open the vault") && log.contains("in the interface"),
+        "{log}"
+    );
+    assert!(!log.contains("changed since"), "{log}");
+    let trail = audited(dir.path());
+    assert!(trail.contains("vault.wrong_password"), "{trail}");
+    assert!(!trail.contains("changed since"), "{trail}");
+
+    // The way in that is left is the one everybody else has.
+    let opened = call(
+        dir.path(),
+        "vault.unlock",
+        &serde_json::json!({"password": MASTER}).to_string(),
+    );
+    assert_eq!(opened["state"], "unlocked");
+}
+
+#[test]
+fn a_password_file_for_a_vault_without_a_password_is_said_to_be_of_no_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = password_file(dir.path(), MASTER);
+    let server = Logged::start(dir.path(), &["--vault-password-file", &file]);
+    assert_eq!(call(dir.path(), "vault.state", "{}")["state"], "open");
+    let log = server.log();
+    assert!(log.contains("the vault has no master password"), "{log}");
+    assert!(!log.contains(MASTER), "{log}");
+}

@@ -258,7 +258,7 @@ async fn a_device_whose_address_is_a_name_says_so_instead_of_blocking_the_poller
 // ------------------------------------------------------------ CLI fallback
 
 /// A profile that reads counters and health out of canned `show` output.
-const CLI_PROFILE: &str = r#"
+pub(super) const CLI_PROFILE: &str = r#"
 id: test_cli_counters
 name: Test IOS with counters
 vendor: Test
@@ -296,7 +296,7 @@ collect:
       map: {uptime_s: uptime}
 "#;
 
-fn summary(in_octets: u64) -> String {
+pub(super) fn summary(in_octets: u64) -> String {
     format!(
         "Interface              Admin Oper  Speed       InOctets   OutOctets  InErrors\n\
          GigabitEthernet0/1     up    up    1000000000  {in_octets}      {}        0\n\

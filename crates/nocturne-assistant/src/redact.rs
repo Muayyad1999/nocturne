@@ -126,7 +126,9 @@ impl ChatRedactor {
             return;
         };
         for credential in credentials {
-            // A locked vault is not an error here: there is simply nothing to learn.
+            // One that cannot be read teaches nothing. Behind a locked vault
+            // that would be all of them, which is why no turn starts there
+            // (`turn::send`).
             let Ok(resolved) = credentials::resolve(app, &credential.id) else {
                 continue;
             };
@@ -264,8 +266,25 @@ impl ChatRedactor {
         if table.entries.is_empty() {
             return;
         }
-        if let Err(err) = store_table(app, chat_id, &table) {
-            tracing::debug!(%err, "the chat's redaction table could not be stored");
+        match store_table(app, chat_id, &table) {
+            Ok(()) => {}
+            // Locked while the turn was running. Its stand-ins are in the
+            // chat by now; with the table lost, the next turn would hand the
+            // same numbers out for other secrets, and an old `<secret:7>`
+            // would be put back as the wrong one.
+            Err(err) if err.is_vault_locked() => {
+                let (waiting, chat_id) = (app.clone(), chat_id.to_string());
+                app.spawn("ai.stand_ins", async move {
+                    waiting.vault().opened().await;
+                    if crate::chats::get(&waiting, &chat_id).is_err() {
+                        return;
+                    }
+                    if let Err(err) = store_table(&waiting, &chat_id, &table) {
+                        tracing::warn!(%err, "a chat's redaction table could not be stored");
+                    }
+                });
+            }
+            Err(err) => tracing::warn!(%err, "a chat's redaction table could not be stored"),
         }
     }
 

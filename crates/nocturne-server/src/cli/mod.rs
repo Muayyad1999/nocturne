@@ -99,6 +99,12 @@ struct ServeArgs {
     #[arg(long)]
     allow_insecure_http: bool,
 
+    /// Unlock the vault at start with the master password in this file: one line of text that
+    /// nobody but the file's owner can read, or the server does not start. Without it the vault
+    /// waits, after every start, for somebody to enter the password in the web UI
+    #[arg(long, value_name = "FILE")]
+    vault_password_file: Option<PathBuf>,
+
     /// Serve the web UI from this directory instead of the built-in one (for UI development)
     #[arg(long, value_name = "DIR")]
     ui_dir: Option<PathBuf>,

@@ -4009,6 +4009,7 @@ dependencies = [
  "nocturne-netprobe",
  "nocturne-netsim",
  "nocturne-snmp",
+ "nocturne-transport",
  "parking_lot",
  "pretty_assertions",
  "rcgen",

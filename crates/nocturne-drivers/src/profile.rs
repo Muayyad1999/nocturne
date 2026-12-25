@@ -2076,7 +2076,7 @@ config:
         registry.add(BASE, Origin::Builtin).unwrap();
         registry
             .add(
-                "id: keyed\nextends: _base\noperations: {host_key: show ip ssh}\n",
+                "id: keyed\nextends: _switch_base\noperations: {host_key: show ip ssh}\n",
                 Origin::User,
             )
             .unwrap();
@@ -2103,7 +2103,9 @@ config:
         for host_key in ["''", "'  '", "\"show ip ssh\\nreload\""] {
             let refused = registry
                 .add(
-                    &format!("id: bad\nextends: _base\noperations: {{host_key: {host_key}}}\n"),
+                    &format!(
+                        "id: bad\nextends: _switch_base\noperations: {{host_key: {host_key}}}\n"
+                    ),
                     Origin::User,
                 )
                 .unwrap_err()

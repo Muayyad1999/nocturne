@@ -1,0 +1,528 @@
+//! A start with a master password. Until somebody has typed it, nothing can
+//! be asked over SNMP and nothing sent to a webhook. What must not happen in
+//! those hours — a false alarm, a lost one — and what has to happen by
+//! itself as soon as the vault is open.
+
+use std::time::Duration;
+
+use nocturne_app::inventory;
+use serde_json::{Value, json};
+
+use super::notifications::{MINUTES, harness_with_a_channel, window};
+use crate::checks::model::CheckStatus;
+use crate::db::collections;
+use crate::held;
+use crate::model::{AlertState, DeviceRecord};
+use crate::scheduler;
+use crate::state::MonitorState;
+use crate::testing::{AgentData, AgentIf, Harness};
+
+const MASTER: &str = "correct horse battery";
+
+/// What a start with a master password finds.
+async fn lock(harness: &Harness) {
+    harness
+        .rpc("vault.set_password", json!({"new": MASTER}))
+        .await;
+    harness.rpc("vault.lock", json!({})).await;
+}
+
+async fn open(harness: &Harness) {
+    harness
+        .rpc("vault.unlock", json!({"password": MASTER}))
+        .await;
+}
+
+fn agent() -> AgentData {
+    AgentData {
+        uptime_ticks: Some(100_000),
+        counter64: true,
+        interfaces: vec![AgentIf::up("Gi0/1", 1_000)],
+        ..AgentData::default()
+    }
+}
+
+fn record(harness: &Harness, device_id: &str) -> DeviceRecord {
+    harness
+        .app
+        .store()
+        .get(collections::DEVICES, device_id)
+        .expect("the store answers")
+        .expect("the device has been polled")
+}
+
+fn reachable(harness: &Harness, device_id: &str) -> Option<bool> {
+    inventory::state_of(&harness.app, device_id)
+        .expect("the device's state")
+        .reachable
+}
+
+/// Let paused time pass in small steps, so that the scheduler's own tick is
+/// seen.
+async fn run_for(seconds: u64) {
+    for _ in 0..(seconds * 4) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::task::yield_now().await;
+    }
+}
+
+// ----------------------------------------------------------------- devices
+
+#[tokio::test(start_paused = true)]
+async fn a_device_only_snmp_can_prove_is_not_down_because_the_vault_is_locked() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    harness.only_rule("builtin.device_down").await;
+    // It drops echoes, and nothing but SNMP is open on it.
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    harness.probe.down("10.0.0.1");
+    assert!(harness.poll_and_evaluate(&id).await.ok, "SNMP proves it");
+
+    lock(&harness).await;
+    for _ in 0..5 {
+        tokio::time::sleep(MINUTES).await;
+        let poll = harness.poll_and_evaluate(&id).await;
+        assert!(poll.unknown && !poll.ok && !poll.down, "{poll:?}");
+        assert!(
+            poll.error
+                .as_deref()
+                .is_some_and(|error| error.contains("vault is locked")),
+            "it says why, not that an echo got no reply: {:?}",
+            poll.error
+        );
+        assert_eq!(poll.measure("up", ""), None, "neither was seen");
+    }
+    assert_eq!(record(&harness, &id).failures, 0);
+    assert_eq!(reachable(&harness, &id), None, "not known, and shown so");
+    assert!(harness.all_alerts().is_empty(), "nobody is woken for it");
+
+    open(&harness).await;
+    tokio::time::sleep(MINUTES).await;
+    let poll = harness.poll_and_evaluate(&id).await;
+    assert!(poll.ok && !poll.unknown, "{poll:?}");
+    assert_eq!(reachable(&harness, &id), Some(true));
+    assert!(harness.all_alerts().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_stops_answering_echoes_is_down_although_the_vault_is_locked() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    harness.only_rule("builtin.device_down").await;
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    lock(&harness).await;
+    let poll = harness.poll_and_evaluate(&id).await;
+    assert!(
+        poll.ok && !poll.unknown,
+        "an echo is answered without the vault: {poll:?}"
+    );
+    assert_eq!(
+        poll.sources.snmp.ok,
+        Some(false),
+        "and the rest is not read"
+    );
+
+    harness.probe.down("10.0.0.1");
+    for expected in [false, true] {
+        tokio::time::sleep(MINUTES).await;
+        let poll = harness.poll_and_evaluate(&id).await;
+        assert!(!poll.unknown, "it answered them a minute ago: {poll:?}");
+        assert_eq!(poll.down, expected);
+    }
+    assert_eq!(reachable(&harness, &id), Some(false));
+    assert_eq!(harness.open_alerts().len(), 1, "an outage is an outage");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_was_down_before_the_vault_was_locked_stays_down() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    harness.only_rule("builtin.device_down").await;
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    harness.probe.down("10.0.0.1");
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.fail = Some("timed out".into());
+    });
+    for _ in 0..2 {
+        harness.poll_and_evaluate(&id).await;
+        tokio::time::sleep(MINUTES).await;
+    }
+    assert_eq!(harness.open_alerts().len(), 1);
+
+    lock(&harness).await;
+    let poll = harness.poll_and_evaluate(&id).await;
+    assert!(poll.down, "nothing says that it is back: {poll:?}");
+    assert_eq!(reachable(&harness, &id), Some(false));
+    assert_eq!(harness.open_alerts().len(), 1);
+}
+
+/// It is polled every minute and logged in to every five. In four of the
+/// five nothing is asked of it at all.
+#[tokio::test(start_paused = true)]
+async fn a_device_with_only_a_command_line_is_not_down_between_two_logins() {
+    let harness = Harness::new().await;
+    harness.only_rule("builtin.device_down").await;
+    let id = harness
+        .device(
+            "SW1",
+            "10.0.0.1",
+            json!({"transport": "ssh", "monitor": {"icmp": false}}),
+        )
+        .await;
+    // The login a moment ago found it well.
+    let state = harness.app.state::<MonitorState>();
+    let just_now = state.monotonic();
+    state.device(&id, |runtime| runtime.last_cli_mono = Some(just_now));
+    inventory::update_state(&harness.app, &id, |state| state.reachable = Some(true))
+        .expect("the state is written");
+
+    for _ in 0..4 {
+        tokio::time::sleep(MINUTES).await;
+        let poll = harness.poll_and_evaluate(&id).await;
+        assert!(poll.unknown && !poll.down, "{poll:?}");
+    }
+    assert_eq!(record(&harness, &id).failures, 0);
+    assert_eq!(
+        reachable(&harness, &id),
+        Some(true),
+        "what the login found stands until the next one"
+    );
+    assert!(harness.samples(&id, "up", "").is_empty());
+    assert!(harness.all_alerts().is_empty());
+}
+
+/// Every device and check with an interval of an hour, so that only the
+/// opening can be what brings them back in seconds.
+#[tokio::test(start_paused = true)]
+async fn what_was_not_asked_is_asked_as_soon_as_the_vault_is_open() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    harness.with_snmp_credential("public").await;
+    let mut devices = Vec::new();
+    for host in 1..=3 {
+        let address = format!("10.0.0.{host}");
+        harness.snmp.set(&format!("{address}:161"), agent());
+        harness.probe.down(&address);
+        let id = harness
+            .device(
+                &format!("SW{host}"),
+                &address,
+                json!({"credential_id": harness.credential_id,
+                       "monitor": {"snmp": true, "interval_s": 3_600}}),
+            )
+            .await;
+        harness.due_now(&id, 3_600);
+        devices.push(id);
+    }
+    let check = harness
+        .check_on(
+            &devices[0],
+            "agent",
+            json!({"kind": "snmp"}),
+            json!({"interval_s": 3_600}),
+        )
+        .await;
+    harness.check_due_now(&check, 3_600);
+    lock(&harness).await;
+    scheduler::spawn(&harness.app);
+
+    run_for(120).await;
+    assert!(
+        harness.snmp.opened.lock().is_empty(),
+        "nothing can be asked"
+    );
+    let found = harness.check_state(&check);
+    assert_eq!(found.status, CheckStatus::CannotRun);
+    assert_eq!(found.code, "vault_locked");
+
+    open(&harness).await;
+    run_for(8).await;
+    for (id, host) in devices.iter().zip(1..) {
+        assert_eq!(
+            reachable(&harness, id),
+            Some(true),
+            "SW{host} waits for the hour to end"
+        );
+    }
+    assert_eq!(harness.check_state(&check).status, CheckStatus::Up);
+    // And then it is the hour again, not the next second.
+    let asked = harness.snmp.opened.lock().len();
+    run_for(60).await;
+    assert_eq!(harness.snmp.opened.lock().len(), asked);
+    harness.app.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_behind_the_lock_is_not_an_alert_of_its_own() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    harness.only_rule("builtin.service_check_cannot_run").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"id": "builtin.service_check_cannot_run", "enabled": true, "for_s": 0}),
+        )
+        .await;
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent()).await;
+    let check = harness
+        .check_on(&id, "agent", json!({"kind": "snmp"}), json!({}))
+        .await;
+    lock(&harness).await;
+    let recorded = harness.run_check(&check).await;
+    assert_eq!(recorded.state.status, CheckStatus::CannotRun);
+    assert_eq!(recorded.state.code, "vault_locked");
+    assert!(
+        harness.open_alerts().is_empty(),
+        "the locked vault is one alert, not one for each check"
+    );
+}
+
+// ----------------------------------------------------------------- notices
+
+async fn raise(harness: &Harness, key: &str) -> Value {
+    harness
+        .rpc(
+            "alerts.raise",
+            json!({"severity": "critical", "title": key, "dedup_key": key}),
+        )
+        .await
+}
+
+async fn the_channel(harness: &Harness) -> Value {
+    harness.rpc("notify.channels.list", json!({})).await[0].clone()
+}
+
+/// What the channel was sent: the stage and the alert, in order.
+async fn sent(listener: &super::notifications::Listener, count: usize) -> Vec<(String, String)> {
+    let events = listener.events(count).await;
+    listener
+        .requests()
+        .iter()
+        .zip(events)
+        .map(|((_, body), event)| {
+            (
+                event,
+                body["alert"]["title"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+fn told(stage: &str, title: &str) -> (String, String) {
+    (stage.to_string(), title.to_string())
+}
+
+#[tokio::test]
+async fn a_notice_for_a_channel_behind_the_lock_is_sent_once_the_vault_is_opened() {
+    let (harness, clock, listener) = harness_with_a_channel().await;
+    scheduler::spawn(&harness.app);
+    lock(&harness).await;
+    raise(&harness, "first").await;
+    clock.advance(MINUTES);
+    raise(&harness, "second").await;
+    assert!(listener.events_after_a_pause().await.is_empty());
+
+    let channel = the_channel(&harness).await;
+    assert_eq!(channel["locked"], json!(true), "{channel:#}");
+    assert_eq!(channel["held"], json!(2));
+    assert!(
+        channel["last_error"].is_null(),
+        "the channel has not failed, nobody tried it: {channel:#}"
+    );
+
+    // Nobody presses anything but Unlock.
+    open(&harness).await;
+    assert_eq!(
+        sent(&listener, 2).await,
+        [told("firing", "first"), told("firing", "second")],
+        "the oldest first"
+    );
+    assert_eq!(listener.events_after_a_pause().await.len(), 2, "once each");
+    let channel = the_channel(&harness).await;
+    assert_eq!(channel["locked"], json!(false), "{channel:#}");
+    assert_eq!(channel["held"], json!(0));
+
+    // Announced, so its end is announced too.
+    harness
+        .rpc("alerts.clear", json!({"dedup_key": "first"}))
+        .await;
+    assert_eq!(sent(&listener, 3).await[2], told("resolved", "first"));
+    harness.app.shutdown();
+}
+
+#[tokio::test]
+async fn what_was_over_or_taken_on_before_the_vault_was_opened_is_not_announced() {
+    let (harness, _clock, listener) = harness_with_a_channel().await;
+    raise(&harness, "told before").await;
+    assert_eq!(sent(&listener, 1).await, [told("firing", "told before")]);
+
+    lock(&harness).await;
+    let taken = raise(&harness, "taken on").await;
+    raise(&harness, "over").await;
+    raise(&harness, "still true").await;
+    assert_eq!(the_channel(&harness).await["held"], json!(3));
+    harness
+        .rpc("alerts.ack", json!({"id": taken["id"], "note": "on it"}))
+        .await;
+    for key in ["over", "told before"] {
+        harness.rpc("alerts.clear", json!({"dedup_key": key})).await;
+    }
+    assert_eq!(
+        the_channel(&harness).await["held"],
+        json!(2),
+        "the end of what it was told of, and what is still true"
+    );
+
+    open(&harness).await;
+    held::release(&harness.app).expect("what waits is read");
+    let mut after = sent(&listener, 3).await.split_off(1);
+    after.sort();
+    assert_eq!(
+        after,
+        [
+            told("firing", "still true"),
+            told("resolved", "told before"),
+        ]
+    );
+    assert_eq!(listener.events_after_a_pause().await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_notice_that_waited_for_the_vault_waits_for_a_maintenance_window_too() {
+    let (harness, clock, listener) = harness_with_a_channel().await;
+    lock(&harness).await;
+    raise(&harness, "during the night").await;
+    window(&harness, Duration::ZERO, 60 * MINUTES).await;
+    open(&harness).await;
+    held::release(&harness.app).expect("what waits is read");
+    assert!(listener.events_after_a_pause().await.is_empty());
+
+    clock.advance(61 * MINUTES);
+    held::release(&harness.app).expect("what waits is read");
+    assert_eq!(
+        sent(&listener, 1).await,
+        [told("firing", "during the night")]
+    );
+}
+
+#[tokio::test]
+async fn a_test_of_a_channel_behind_the_lock_says_so_at_once() {
+    let (harness, _clock, listener) = harness_with_a_channel().await;
+    lock(&harness).await;
+    let channel = the_channel(&harness).await;
+    let refused = harness
+        .app
+        .rpc("notify.channels.test", json!({"id": channel["id"]}))
+        .await
+        .expect_err("its URL cannot be read");
+    assert!(refused.is_vault_locked(), "{refused:?}");
+    assert!(listener.events_after_a_pause().await.is_empty());
+    assert!(
+        the_channel(&harness).await["last_error"].is_null(),
+        "nothing is written down against a channel nobody tried"
+    );
+}
+
+// ------------------------------------------------------------ the one alert
+
+#[tokio::test(start_paused = true)]
+async fn a_vault_left_locked_is_one_alert_and_its_opening_ends_it() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    harness.with_snmp_credential("public").await;
+    for host in 1..=2 {
+        let address = format!("10.0.0.{host}");
+        harness
+            .snmp_device(&format!("SW{host}"), &address, agent())
+            .await;
+    }
+    lock(&harness).await;
+    held::watch(&harness.app).expect("looked at");
+    tokio::time::sleep(9 * MINUTES).await;
+    held::watch(&harness.app).expect("looked at");
+    assert!(
+        harness.open_alerts().is_empty(),
+        "the minutes before the password wake nobody"
+    );
+
+    for _ in 0..4 {
+        tokio::time::sleep(2 * MINUTES).await;
+        held::watch(&harness.app).expect("looked at");
+    }
+    let alerts = harness.open_alerts();
+    assert_eq!(alerts.len(), 1, "{alerts:#?}");
+    assert_eq!(alerts[0].title, "The vault is locked");
+    assert_eq!(alerts[0].count, 1, "one locking, seen once");
+    assert!(
+        alerts[0].detail.contains("2 devices are not read"),
+        "{}",
+        alerts[0].detail
+    );
+
+    // Somebody who knows closes it. It is not raised again every 15 s.
+    harness
+        .rpc("alerts.resolve", json!({"id": alerts[0].id}))
+        .await;
+    tokio::time::sleep(MINUTES).await;
+    held::watch(&harness.app).expect("looked at");
+    assert!(harness.open_alerts().is_empty(), "they have been told");
+
+    // The next locking is another matter, and the opening ends it.
+    open(&harness).await;
+    held::watch(&harness.app).expect("looked at");
+    harness.rpc("vault.lock", json!({})).await;
+    held::watch(&harness.app).expect("looked at");
+    tokio::time::sleep(11 * MINUTES).await;
+    held::watch(&harness.app).expect("looked at");
+    assert_eq!(harness.open_alerts().len(), 1);
+    open(&harness).await;
+    held::watch(&harness.app).expect("looked at");
+    assert!(harness.open_alerts().is_empty());
+    assert!(
+        harness
+            .all_alerts()
+            .iter()
+            .all(|alert| alert.state == AlertState::Resolved)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_said_of_a_locked_vault_that_nothing_waits_for() {
+    let harness = Harness::new().await;
+    // Only echoes, and those need no password.
+    harness.device("SW1", "10.0.0.1", json!({})).await;
+    lock(&harness).await;
+    held::watch(&harness.app).expect("looked at");
+    tokio::time::sleep(30 * MINUTES).await;
+    held::watch(&harness.app).expect("looked at");
+    assert!(harness.all_alerts().is_empty());
+    let status = harness.rpc("monitor.status", json!({})).await;
+    assert_eq!(status["problems"], json!([]), "{status:#}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_status_names_the_one_cause_and_not_every_device_it_is_the_cause_for() {
+    let harness = Harness::new().await;
+    harness.with_snmp_credential("public").await;
+    for host in 1..=3 {
+        let address = format!("10.0.0.{host}");
+        harness
+            .snmp_device(&format!("SW{host}"), &address, agent())
+            .await;
+    }
+    lock(&harness).await;
+    let status = harness.rpc("monitor.status", json!({})).await;
+    let problems = status["problems"].as_array().expect("problems");
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert_eq!(problems[0]["kind"], json!("vault_locked"));
+    assert_eq!(problems[0]["count"], json!(3));
+    assert!(
+        problems[0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("3 devices are not read")),
+        "{problems:#?}"
+    );
+}
