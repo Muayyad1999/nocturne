@@ -253,7 +253,7 @@ async fn all(target: &str, ttl: u8, size: usize) {
 
 const ROUTER: &str = r#"
 exec 2>&1
-apk add --no-cache iproute2 iptables tcpdump > /tmp/apk.log || tail -3 /tmp/apk.log
+apk add --no-cache iproute2 iproute2-tc iptables tcpdump > /tmp/apk.log || tail -3 /tmp/apk.log
 sysctl -qw net.ipv4.ip_forward=1 net.ipv4.icmp_ratelimit=0 net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.eth0.send_redirects=0 net.ipv6.conf.all.forwarding=1 net.ipv6.icmp.ratelimit=0
 sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.eth0.rp_filter=0
 ip link add d0 type dummy; ip link set d0 up
@@ -280,135 +280,35 @@ n=0
 for kind in icmp6-no-route icmp6-adm-prohibited icmp6-addr-unreachable icmp6-port-unreachable icmp6-policy-fail icmp6-reject-route; do
   n=$((n+1)); ip6tables -A FORWARD -d fd77:0:0:7::$n -j REJECT --reject-with $kind || echo "no $kind"
 done
-uname -r; ip -br addr; ip route; ip -6 route | grep fd77
+modprobe sch_netem; uname -r; ip -br addr; ip route; ip -6 route | grep fd77
 "#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn look() {
-    say("==== small questions");
-    for address in [
-        "0.0.0.0",
-        "255.255.255.255",
-        "240.0.0.1",
-        "192.0.2.1",
-        "127.0.0.1",
-        "224.0.0.1",
-        "::",
-        "::1",
-        "2001:db8::1",
-        "fe80::1",
-        "ff02::1",
-    ] {
-        let target: IpAddr = address.parse().unwrap();
-        let started = Instant::now();
-        let outcome = UdpSocket::bind(if target.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        })
-        .and_then(|socket| socket.connect(SocketAddr::new(target, 9)));
-        say(format!(
-            "UDP connect {address}: {outcome:?} in {:?}",
-            started.elapsed()
-        ));
-    }
-    let started = Instant::now();
-    let interfaces = if_addrs::get_if_addrs().unwrap();
-    say(format!("get_if_addrs in {:?}", started.elapsed()));
-    for interface in &interfaces {
-        if let if_addrs::IfAddr::V4(v4) = &interface.addr {
-            say(format!(
-                "{} {} broadcast {:?}",
-                interface.name, v4.ip, v4.broadcast
-            ));
-            if let (Some(broadcast), false) = (v4.broadcast, v4.ip.is_loopback()) {
-                let outcome = UdpSocket::bind("0.0.0.0:0")
-                    .and_then(|socket| socket.connect(SocketAddr::new(broadcast.into(), 9)));
-                say(format!("UDP connect {broadcast}: {outcome:?}"));
-                helper(ask(&broadcast.to_string())).await;
-                raw(&broadcast.to_string(), 128, 32);
-                ping_exe(&["-n", "1", "-w", "1500", &broadcast.to_string()]).await;
-            }
-        }
-    }
-    let own: Ipv4Addr = interfaces
-        .iter()
-        .find_map(|interface| match interface.ip() {
-            IpAddr::V4(v4) if !v4.is_loopback() => Some(v4),
-            _ => None,
-        })
-        .unwrap();
-    for (source, target) in [
-        ("192.0.2.77".to_owned(), "127.0.0.1"),
-        ("127.0.0.9".to_owned(), "127.0.0.1"),
-        (own.to_string(), "127.0.0.1"),
-        ("127.0.0.1".to_owned(), "192.0.2.1"),
-        (own.to_string(), "192.0.2.1"),
-    ] {
-        let outcome = || -> std::io::Result<()> {
-            let source: Ipv4Addr = source.parse().unwrap();
-            let target: Ipv4Addr = target.parse().unwrap();
-            let udp = UdpSocket::bind(SocketAddr::from((source, 0)));
-            say(format!(
-                "source {source}: UDP bind {:?}",
-                udp.as_ref().map(|_| ())
-            ));
-            if let Ok(udp) = udp {
-                say(format!(
-                    "   UDP connect to {target}: {:?}",
-                    udp.connect(SocketAddr::from((target, 9)))
-                ));
-            }
-            let socket = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4))?;
-            say(format!(
-                "   raw bind {:?}",
-                socket.bind(&SocketAddr::from((source, 0)).into())
-            ));
-            let socket: UdpSocket = socket.into();
-            say(format!(
-                "   raw send {:?}",
-                socket.send_to(
-                    &[8, 0, 0xf7, 0xff, 0, 0, 0, 0],
-                    SocketAddr::from((target, 0))
-                )
-            ));
-            Ok(())
-        };
-        if let Err(error) = outcome() {
-            say(format!("   {error:?}"));
-        }
-    }
-    let started = Instant::now();
-    let probe = winping::Pinger::new().map(|_| ());
-    say(format!(
-        "opening and closing both handles: {probe:?} in {:?}",
-        started.elapsed()
-    ));
-    {
-        let mut pinger = AsyncPinger::new();
-        pinger.set_timeout(1500);
-        let started = Instant::now();
-        let mut set = tokio::task::JoinSet::new();
-        for _ in 0..200 {
-            let future = pinger.send("192.0.2.1".parse().unwrap(), Buffer::with_data(vec![7; 56]));
-            set.spawn(tokio::time::timeout(Duration::from_secs(1), future));
-        }
-        let mut late = 0;
-        while let Some(done) = set.join_next().await {
-            late += usize::from(done.unwrap().is_err());
-        }
-        say(format!(
-            "200 to an address nobody has, one second each: {late} silent, all done in {:?}",
-            started.elapsed()
-        ));
-    }
-
     say("==== without an administrator's rights");
-    let file = std::env::temp_dir().join("nocturne-echo-child.txt");
-    let _ = std::fs::remove_file(&file);
     let exe = std::env::current_exe().unwrap();
-    let line = format!("\"{}\" --exact child --ignored --nocapture", exe.display());
-    run("runas", &["/trustlevel:0x20000", &line]).await;
+    let public = std::path::PathBuf::from(r"C:\Users\Public\nocturne-echo");
+    let _ = std::fs::create_dir_all(&public);
+    let copy = public.join("child.exe");
+    say(format!(
+        "copied: {:?}",
+        std::fs::copy(&exe, &copy).map(|_| ())
+    ));
+    let file = public.join("child.txt");
+    let _ = std::fs::remove_file(&file);
+    // The account lives as long as this machine, which is thrown away in a few minutes.
+    say(shell(&format!(
+        "$plain = -join ((48..57)+(65..90)+(97..122) | Get-Random -Count 20 | % {{[char]$_}}) + 'aA1!'; \
+         $secret = ConvertTo-SecureString $plain -AsPlainText -Force; \
+         New-LocalUser -Name echotest -Password $secret | Out-String; \
+         Add-LocalGroupMember -SID S-1-5-32-545 -Member echotest; \
+         icacls '{dir}' /grant 'echotest:(OI)(CI)M' | Out-String; \
+         $credential = New-Object PSCredential('echotest', $secret); \
+         Start-Process -FilePath '{exe}' -ArgumentList '--exact','child','--ignored','--nocapture' \
+           -Credential $credential -WorkingDirectory '{dir}' -Wait -PassThru | Format-List ExitCode | Out-String",
+        dir = public.display(),
+        exe = copy.display(),
+    )).await);
     for _ in 0..100 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         if std::fs::read_to_string(&file).is_ok_and(|text| text.contains("the end")) {
@@ -472,22 +372,15 @@ async fn look() {
     let address = output_of(
         "wsl",
         &[
-            "-d",
-            "router",
-            "-u",
-            "root",
-            "--",
-            "sh",
-            "-c",
-            "ip -4 -o addr show eth0 | awk '{print $4}'",
+            "-d", "router", "-u", "root", "--", "ip", "-4", "-o", "addr", "show", "eth0",
         ],
     )
     .await;
     say(format!("router's address: {address}"));
     let router = address
-        .lines()
+        .split("inet ")
         .nth(1)
-        .and_then(|line| line.split('/').next())
+        .and_then(|rest| rest.split('/').next())
         .unwrap_or("")
         .trim()
         .to_owned();
@@ -558,10 +451,24 @@ async fn look() {
         }
         all("fd77:0:0:6::9", 128, 1400).await;
         all("fd77:0:0:6::9", 128, 1400).await;
+        for delay in ["5200us", "5800us", "20900us"] {
+            say(output_of(
+                "wsl",
+                &[
+                    "-d", "router", "-u", "root", "--", "tc", "qdisc", "replace", "dev", "eth0",
+                    "root", "netem", "delay", delay,
+                ],
+            )
+            .await);
+            for _ in 0..6 {
+                helper(ask("10.77.0.1")).await;
+            }
+            ping_exe(&["-n", "4", "-w", "1000", "10.77.0.1"]).await;
+        }
         let _ = dump.kill();
         say("==== what the router saw");
         let text = std::fs::read_to_string(dir.join("dump.txt")).unwrap_or_default();
-        for line in text.lines().take(160) {
+        for line in text.lines().take(420) {
             say(line);
         }
     }
@@ -574,11 +481,15 @@ async fn look() {
 #[tokio::test]
 #[ignore = "started by look"]
 async fn child() {
-    let file = std::env::temp_dir().join("nocturne-echo-child.txt");
+    let file = r"C:\Users\Public\nocturne-echo\child.txt";
     let pinger = Pinger::new();
+    let whoami = output_of("whoami", &["/groups"]).await;
     let mut text = format!("Pinger::new() takes {:?}\n", pinger.method());
     let raw = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4)).map(|_| ());
     let _ = writeln!(text, "raw socket: {raw:?}");
+    let datagram = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::ICMPV4)).map(|_| ());
+    let _ = writeln!(text, "datagram socket: {datagram:?}");
+    let _ = writeln!(text, "handles: {:?}", winping::Pinger::new().map(|_| ()));
     let helper = AsyncPinger::new();
     for target in ["127.0.0.1", "::1", "192.0.2.1"] {
         let outcome = helper
@@ -595,6 +506,6 @@ async fn child() {
             .await;
         let _ = writeln!(text, "{:?} {target}: {outcome:?}", pinger.method());
     }
-    let _ = writeln!(text, "the end");
+    let _ = writeln!(text, "{whoami}\nthe end");
     let _ = std::fs::write(file, text);
 }
