@@ -1055,7 +1055,8 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
   const { problem } = useOwnSoundProblem();
   const input = useRef<HTMLInputElement>(null);
   const own = prefs.own_sound;
-  const [heard, play] = useSample(prefs, desktop, own ? `${own.name} ${own.bytes} ${own.duration_ms}` : '');
+  // All but the ticks tells one file from the next, also from one that only looks the same.
+  const [heard, play] = useSample(prefs, desktop, own ? JSON.stringify({ ...own, severities: null }) : '');
   const keeper = desktop ? 'installation' : 'browser';
 
   /** Both of these reject with the sentence to show. */
@@ -1120,7 +1121,6 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
             type="file"
             // By name as well: some systems call an Ogg file a video, or nothing at all.
             accept="audio/*,.ogg,.oga,.opus,.mp3,.wav,.flac,.m4a,.aac"
-            aria-label="Sound file"
             onChange={(event) => {
               const file = event.target.files?.[0];
               // Emptied, or the same file chosen again would be no change.
