@@ -414,9 +414,9 @@ fn a_reading_that_contradicts_itself_measures_nothing() {
 #[test]
 fn a_width_no_radio_has_is_not_laid_over_the_bins() {
     // A scan row claiming a network 20 GHz wide with no offset. Taken as
-    // written it is a thousand placements of four thousand bins each, and at
-    // u32::MAX MHz gigabytes and hours. It was decoded on its control
-    // channel, and is heard there, as a 20 MHz network would be.
+    // written it would be heard on every channel of the band. It was decoded
+    // on its control channel, and is heard there, as a 20 MHz network would
+    // be.
     let mut wide = network("02:00:00:00:00:07", 5745, 20_000, 0, -61);
     wide.offset_mhz = None;
     let heard = bins(&scan("wide", End::Master, &[], vec![wide.clone()]), false);

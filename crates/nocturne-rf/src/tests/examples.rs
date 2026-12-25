@@ -248,8 +248,8 @@ fn a_neighbours_survey_that_heard_this_link_counts_it_once_and_where_it_goes() {
 fn another_link_reported_on_no_channel_is_named_and_never_laid_over_the_bins() {
     // T6's mast, L2 read as on a channel wider than any radio's: a device's
     // read says so, and the harm L1 would do it cannot be computed. Laid
-    // over 5 MHz bins, its span would be some 860 million of them; it is
-    // named instead, and L1 is scored without it.
+    // over the bins, L2 would be on every channel there is; it is named
+    // instead, and L1 is scored without it.
     let mut input = link(
         ch(5745, 20),
         vec![usage("m", End::Master, &[(5745, 20, -73.0, 70.0)])],

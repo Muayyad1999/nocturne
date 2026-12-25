@@ -28,14 +28,15 @@ pub const BIN_MHZ: u32 = 5;
 
 /// The widest channel any radio standard defines: 802.11ay bonds four
 /// 2.16 GHz channels. A width a device reports beyond it describes no
-/// channel, and a survey does not lay it over 5 MHz bins one by one: near
-/// `u32::MAX` that is gigabytes, and hours.
+/// channel, and a survey does not lay it over the bins: one row misread that
+/// way would be heard on every channel of the band.
 pub const MAX_WIDTH_MHZ: u32 = 8_640;
 
 /// Above every band a radio link uses: the highest, the D band, ends at
-/// 174.8 GHz. Spectrum past it is in no bin, whatever a device printed. A
-/// scan of three thousand wide networks, each at a frequency of its own
-/// between here and `u32::MAX`, took two gigabytes of bins.
+/// 174.8 GHz. Spectrum past it is in no bin, whatever a device printed. With
+/// no such end, two scans of three thousand wide networks, each network at a
+/// frequency of its own somewhere under `u32::MAX`, took two gigabytes of
+/// bins.
 pub const MAX_FREQUENCY_MHZ: u32 = 200_000;
 
 /// A channel: written `5795/40`, centre and width.
