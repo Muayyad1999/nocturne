@@ -1728,14 +1728,15 @@ fn a_neighbour_nobody_surveyed_is_harmed_all_the_same() {
 
 #[test]
 fn an_operators_radio_wider_than_the_channel_adds_the_share_of_it_that_falls_there() {
-    // A radio on 5775/40, -80 dBm in the master's receiver: half of it lies
-    // under 5765/20, so half of its power does.
+    // A radio on 5785/40, -80 dBm in the master's receiver, is on 5765 to
+    // 5805, and 5765/20 is 5755 to 5775: a quarter of it falls there, and so
+    // a quarter of its power.
     let mut input = link(
         ch(5745, 20),
         vec![usage("m", End::Master, &[])],
         vec![usage("s", End::Slave, &[])],
     );
-    input.candidates = candidates(&[ch(5765, 20), ch(5795, 40)]);
+    input.candidates = candidates(&[ch(5765, 20)]);
     input.link.master.own = vec![OwnRadio {
         name: "MAST/L2".to_string(),
         addresses: Vec::new(),
@@ -1743,7 +1744,6 @@ fn an_operators_radio_wider_than_the_channel_adds_the_share_of_it_that_falls_the
         coupled_dbm: Some(-80.0),
         synchronised: false,
     }];
-    // A quarter: 5765/20 is 5755 to 5775, and the radio is on 5765 to 5805.
     let outcome = evaluate(&input);
     figure(
         scored(&outcome, ch(5765, 20)).ends.master.quiet_snr_db,

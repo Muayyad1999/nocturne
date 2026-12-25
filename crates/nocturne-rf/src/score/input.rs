@@ -81,7 +81,11 @@ impl LinkInput {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EndInput {
     /// The signal this end receives from its peer, total over its chains: the
-    /// median over the evidence window, dBm. `None`: not read.
+    /// median over the evidence window, dBm. `None`: not read, and then an end
+    /// with a survey can score no channel. A blind end needs it only for a
+    /// channel on which the operator's radios would add to its noise: their
+    /// level can be held against its present figures only through the signal,
+    /// and without one that channel cannot be scored.
     pub signal_dbm: Option<f64>,
     /// The surveys of this end in the evidence window. An end with at least
     /// one survey that did not fail is observed; any other end is blind.
@@ -91,7 +95,13 @@ pub struct EndInput {
     /// this end.
     #[serde(default)]
     pub peer: Vec<String>,
-    /// The operator's other radios at this end's site.
+    /// The operator's other radios at this end's site, one entry for each
+    /// radio however many virtual interfaces it has. Never the link's own two,
+    /// also where both its ends stand at one site: counted as an interferer,
+    /// either would drown the channel in use, and any other could read as a
+    /// gain. The engine cannot leave them out itself, because a second radio of
+    /// the same device on the same channel does interfere, and `peer` holds
+    /// its address too.
     #[serde(default)]
     pub own: Vec<OwnRadio>,
     /// A blind end's figures on the current channel now, which stand in for

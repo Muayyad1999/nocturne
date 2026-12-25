@@ -14,8 +14,11 @@ pub struct Ends<T> {
     pub slave: T,
 }
 
-/// How far the evidence for a candidate at one end goes: the weakest state
-/// among the bins that count for it.
+/// How far the evidence for a candidate at one end goes, over the bins that
+/// count for it: `Measured` only where every one of them was measured;
+/// otherwise `Heard` where a network was decoded on any of them, because the
+/// figure then stands on that network; and `NothingDecoded` only where nothing
+/// was, because that is all "not ruled out" may say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Class {

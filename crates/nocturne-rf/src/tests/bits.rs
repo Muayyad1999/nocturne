@@ -386,9 +386,8 @@ fn the_answer_does_not_depend_on_the_order_of_a_surveys_rows_and_networks() {
         synchronised: false,
     });
     input.others[0].link.master.own = vec![own("MAST/L9", 5825, -61.2)];
-    // Two more neighbours that nothing tells apart by name or channel, each
-    // harmed by another amount: three losses, whose sum's last digit is the
-    // order's.
+    // Two more neighbours with the same id on the same channel, each harmed
+    // by another amount: nothing in them says which of the three comes first.
     for coupled_dbm in [-57.3, -61.9] {
         let mut twin = input.others[0].clone();
         twin.couplings[0].coupled_dbm = Some(coupled_dbm);
