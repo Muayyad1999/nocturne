@@ -208,6 +208,90 @@ async fn a_number_is_never_given_to_another_version() {
     );
 }
 
+#[tokio::test]
+async fn a_version_that_retention_takes_unseen_has_had_its_number() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    for n in 1..=4 {
+        store(&lab.app, &device, "running", &format!("{CONFIG}vlan {n}\n"));
+    }
+    let kept = || -> i64 {
+        lab.app
+            .store()
+            .with(|conn| conn.query_row("SELECT COUNT(*) FROM configs", [], |row| row.get(0)))
+            .expect("the versions are counted")
+    };
+    assert_eq!(kept(), 4);
+    let fewer = json!({"section": "config", "value": {"keep_versions": 2}});
+    rpc(&lab.app, "settings.set", fewer).await;
+    // Retention follows the setting by itself. Asking for the history would number the
+    // versions, so the table is looked at instead.
+    for _ in 0..500 {
+        if kept() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let rows = history(&lab.app, &device, "running").await;
+    assert_eq!(column(&rows, "number"), [json!(4), json!(3)]);
+}
+
+#[tokio::test]
+async fn whatever_names_a_version_says_its_number_in_its_own_history() {
+    let (lab, changes) = lab_with_changes(&["SW1", "SW2"]).await;
+    let device = lab.id("SW2");
+    backup_device(&lab, "SW1").await;
+    backup_device(&lab, "SW2").await;
+    configure(&lab, "SW2", &["ntp server 192.0.2.77"], false).await;
+    backup_device(&lab, "SW2").await;
+    let rows = history(&lab.app, &device, "running").await;
+    let id = |index: usize| rows[index]["id"].as_i64().expect("an id");
+    let (first, second) = (id(1), id(0));
+    assert!(first > 2 && second > 4, "nobody should ever read these");
+    let latest = (&json!(second), &json!(2));
+
+    let found = rpc(
+        &lab.app,
+        "config.search",
+        json!({"query": "ntp server 192.0.2.77"}),
+    )
+    .await;
+    let hit = &found["matches"][0];
+    assert_eq!((&hit["version_id"], &hit["version_number"]), latest);
+
+    let without = rpc(&lab.app, "config.missing", json!({"query": "hostname SW1"})).await;
+    let judged = &without["devices"][0];
+    assert_eq!((&judged["version_id"], &judged["version_number"]), latest);
+
+    rpc(
+        &lab.app,
+        "config.intended.set",
+        json!({"device_id": device, "text": "ntp server 192.0.2.78"}),
+    )
+    .await;
+    let drift = rpc(&lab.app, "config.drift", json!({"device_id": device})).await;
+    assert_eq!((&drift["version_id"], &drift["version_number"]), latest);
+
+    rpc(&lab.app, "config.restore", json!({"version_id": first})).await;
+    let call = changes.last();
+    let title = call["title"].as_str().expect("a title");
+    assert!(title.ends_with("(version 1)"), "{title}");
+    assert_eq!(
+        audits(&lab.app, "config.restore")[0].message,
+        "Created change change-1 to restore `SW2` to version 1 of the running-config"
+    );
+    rpc(
+        &lab.app,
+        "config.pin",
+        json!({"version_id": second, "reason": "acceptance"}),
+    )
+    .await;
+    assert_eq!(
+        audits(&lab.app, "config.pin")[0].message,
+        "Pinned version 2 of the running-config of `SW2`: acceptance"
+    );
+}
+
 // ------------------------------------------------------------ what it changed
 
 #[tokio::test]
