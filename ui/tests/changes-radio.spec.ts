@@ -686,15 +686,21 @@ test.describe('while a radio change is being applied', () => {
 
   test('stopping it says what Nocturne does instead of stopping where it is', async ({ page }) => {
     await open(page, { changes: [applying('backup', 'arm', 'armed', 'set')] });
-    await page.getByRole('region', { name: 'Applying' }).getByRole('button', { name: 'Stop' }).click();
-    await expect(question(page)).toContainText('Stop applying this change?');
-    await expect(question(page)).toContainText(
-      'it sets 5755/40 again and waits for the link to come home, for up to 360 s (6m)',
-    );
-    await question(page).getByRole('button', { name: 'Keep going' }).click();
+    // It is offered twice: at the top of the page, and beside the progress.
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    await expect(stop).toHaveCount(2);
+    for (const place of [0, 1]) {
+      await stop.nth(place).click();
+      await expect(question(page)).toContainText('Stop applying this change?');
+      await expect(question(page)).toContainText(
+        'it sets 5755/40 again and waits for the link to come home, for up to 360 s (6m)',
+      );
+      await question(page).getByRole('button', { name: 'Keep going' }).click();
+      await expect(question(page)).toHaveCount(0);
+    }
     expect(await callsTo(page, 'changes.cancel')).toEqual([]);
 
-    await page.getByRole('region', { name: 'Applying' }).getByRole('button', { name: 'Stop' }).click();
+    await stop.first().click();
     await question(page).getByRole('button', { name: 'Stop', exact: true }).click();
     await expect.poll(() => callsTo(page, 'changes.cancel')).toEqual([{ id: radio.RETUNE }]);
   });
