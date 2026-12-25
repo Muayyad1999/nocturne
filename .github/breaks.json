@@ -1,0 +1,58 @@
+[
+ {
+  "name": "G1 what stands behind a key press is not judged",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "for typed in part.split(is_key_press).map(str::trim) {",
+  "new": "for typed in part.split(|_: char| false).map(str::trim) {",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G2 a line with a key press can be a read",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "if worst.class == CommandClass::ReadOnly\n                && let Some(key)",
+  "new": "if worst.class == CommandClass::Dangerous\n                && let Some(key)",
+  "test": "cargo test -p nocturne-automation --test runner a_command_hidden_behind_a_key_press_is_not_sent"
+ },
+ {
+  "name": "G3 a tab is a key press too",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "ch.is_control() && ch != '\\t'",
+  "new": "ch.is_control()",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G4 a second blank takes a command off its list",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "pattern.is_match(command) || pattern.is_match(&spaced_once)",
+  "new": "pattern.is_match(command) || pattern.is_match(&spaced_once) && command.is_empty()",
+  "test": "cargo test -p nocturne-automation --test runner the_runner_refuses_a_survey_with_the_survey_words"
+ },
+ {
+  "name": "G5 a read is helped over its blanks as well",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "if !self.read_only.iter().any(|pattern| pattern.is_match(head)) {",
+  "new": "let head = &head.split_whitespace().collect::<Vec<_>>().join(\" \");\n        if !self.read_only.iter().any(|pattern| pattern.is_match(head)) {",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G6 only the disruptive list is tried with one blank",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "if on(&self.dangerous) {",
+  "new": "if self.dangerous.iter().any(|pattern| pattern.is_match(command)) {",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G7 the key cannot be seen in the reason",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "with_keys_shown(part),",
+  "new": "with_keys_shown(&part.replace(is_key_press, \"\")),",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G8 a key press makes a dangerous line a mere change",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "if worst.class == CommandClass::ReadOnly\n                && let Some(key)",
+  "new": "if worst.class <= CommandClass::Dangerous\n                && let Some(key)",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ }
+]
