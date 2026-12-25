@@ -934,10 +934,12 @@ by itself.
   two in silence. The tile shows theirs small beside ours from 2 s on.
 * **The time line**, one for each lens, all sources in one:
 
-  | Look | Means | |---|---| | filled · filled light | recorded · recorded on
-  the camera's card only | | empty, thin line | **not recorded**: every source
-  known was asked and has nothing; "asked NVR-1 at 10:44" | | hatched | **could
-  not ask** at least one, and no other has it | | dotted | still asking |
+  | Look | Means |
+  |---|---|
+  | filled · filled light | recorded · recorded on the camera's card only |
+  | empty, thin line | **not recorded**: every source known was asked and has nothing; "asked NVR-1 at 10:44" |
+  | hatched | **could not ask** at least one, and no other has it |
+  | dotted | still asking |
 
   Above it marks, events, clips, and the **network's story** of this camera:
   port down, power refused, switch restarted, moved, changed. A hole with
