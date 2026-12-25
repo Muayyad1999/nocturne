@@ -276,6 +276,8 @@ pub struct Line {
     answers_left: Mutex<Option<usize>>,
     /// Hold back every answer this long, in milliseconds.
     delay_ms: AtomicU64,
+    /// Lose every answer longer than this, in octets.
+    longest: Mutex<Option<usize>>,
     /// Give every answer as if the agent had come to the end of what it has.
     unplugged: AtomicBool,
 }
@@ -293,6 +295,12 @@ impl Line {
     pub fn delay(&self, delay: Duration) {
         self.delay_ms
             .store(delay.as_millis() as u64, Ordering::SeqCst);
+    }
+
+    /// Lose every answer longer than `octets`: what happens to datagrams that
+    /// do not fit into one packet where something on the way drops the pieces.
+    pub fn lose_longer_than(&self, octets: usize) {
+        *self.longest.lock() = Some(octets);
     }
 
     /// Lose everything from now on, or nothing any more.
@@ -416,6 +424,9 @@ async fn carry(front: UdpSocket, agent: SocketAddr, line: Arc<Line>) {
         let Ok(Ok((length, _))) = answer else {
             continue;
         };
+        if line.longest.lock().is_some_and(|longest| length > longest) {
+            continue;
+        }
         let delay = line.delay_ms.load(Ordering::SeqCst);
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;

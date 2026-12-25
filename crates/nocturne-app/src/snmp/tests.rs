@@ -351,6 +351,27 @@ async fn numbers_that_are_interface_indexes_are_not_looked_up_as_ports() {
 }
 
 #[tokio::test]
+async fn numbers_that_may_be_ports_and_may_be_interfaces_place_nobody() {
+    // Port 2 is Ethernet11 if 2 is a bridge port, and Ethernet2 if it is an
+    // ifIndex. That 13 is an interface and no bridge port says it may well be
+    // the second, and then the camera is not where the first would have it.
+    let mut mib = Mib::named("SW1", "Synthetic, two ways to read one number");
+    for index in [2, 11, 12, 13] {
+        let name = format!("Eth{index}");
+        mib.port(index, &name, &name);
+    }
+    mib.bridge(&[(1, 12), (2, 11)])
+        .learned(1, CAMERA, 2)
+        .learned(1, PHONE, 13);
+    let setup = known_by_snmp(&mib).await;
+    let reason = setup.refused().await;
+    assert!(
+        reason.contains("2 addresses on bridge ports 2, 13 and does not say which"),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
 async fn an_address_that_cannot_be_put_on_a_port_is_said_to_be_missing_and_none_is_guessed() {
     // Port 57 is the CPU's, or a tunnel, or a mistake.
     let mut mib = switch();
@@ -465,17 +486,20 @@ async fn an_arp_entry_says_the_address_the_mac_and_the_interface_by_its_name() {
     );
 
     // The newer table has the IPv6 neighbours and none of the others, as on
-    // IOS XR: both are read.
-    let mut six = vec![30, 2, 16, 0x20, 0x01, 0x0d, 0xb8];
-    six.extend([0; 11]);
-    six.push(7);
-    mib.cell(
-        oids::IP_NET_TO_PHYSICAL_PHYS_ADDRESS,
-        &six,
-        Value::OctetString(vec![0x3c, 0xef, 0x8c, 0x10, 0x20, 0x30]),
-    )
-    .cell(oids::IP_NET_TO_PHYSICAL_TYPE, &six, 3)
-    .cell(oids::IP_NET_TO_PHYSICAL_STATE, &six, 1);
+    // IOS XR: both are read. Of its four entries one was taken back, one is no
+    // longer valid, and one is a question nobody has answered.
+    for (last, kind, state) in [(7, 3, 1), (8, 2, 1), (9, 3, 5), (10, 3, 7)] {
+        let mut six = vec![30, 2, 16, 0x20, 0x01, 0x0d, 0xb8];
+        six.extend([0; 11]);
+        six.push(last);
+        mib.cell(
+            oids::IP_NET_TO_PHYSICAL_PHYS_ADDRESS,
+            &six,
+            Value::OctetString(vec![0x3c, 0xef, 0x8c, 0x10, 0x20, 0x30]),
+        )
+        .cell(oids::IP_NET_TO_PHYSICAL_TYPE, &six, kind)
+        .cell(oids::IP_NET_TO_PHYSICAL_STATE, &six, state);
+    }
     setup.host.show(&mib);
     setup.collect(json!(["arp"])).await;
     let rows = setup.stored("arp").await["rows"].clone();
@@ -588,6 +612,18 @@ async fn a_table_that_is_longer_than_one_read_takes_or_never_ends_is_a_failure()
         panic!("three pages at 30 ms each are not read in 40 ms");
     };
     assert!(reason.contains("longer than it is waited for"), "{reason}");
+}
+
+#[tokio::test]
+async fn an_answer_too_long_for_the_way_back_is_asked_for_in_smaller_pieces() {
+    let setup = known_by_snmp(&crowded(60)).await;
+    // A page of this table is some two thousand octets.
+    setup.host.line.lose_longer_than(700);
+    setup
+        .app
+        .state::<SnmpState>()
+        .set_timeout(Duration::from_millis(150));
+    assert_eq!(setup.mac_table().await.len(), 62);
 }
 
 #[tokio::test]

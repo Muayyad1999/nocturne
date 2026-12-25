@@ -1,0 +1,25 @@
+origin: synthetic
+kinds:
+  poe:
+    count: 3
+    rows:
+      - interface: GigabitEthernet1/0/1
+        enabled: true
+        delivering: true
+        fault: ""
+      - interface: GigabitEthernet1/0/2
+        enabled: true
+        delivering: false
+        allotted_w: 0.0
+        fault: budget
+      # Somebody switched it off: nothing was refused.
+      - interface: GigabitEthernet1/0/3
+        enabled: false
+        delivering: false
+        fault: ""
+  poe_budget:
+    count: 1
+    rows:
+      - group: "1"
+        capacity_w: 370.0
+        allotted_w: 355.4

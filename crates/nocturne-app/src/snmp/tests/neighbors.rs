@@ -260,6 +260,37 @@ async fn what_cdp_hears_stands_beside_what_lldp_does() {
 }
 
 #[tokio::test]
+async fn an_address_nothing_can_be_reached_at_is_not_given_for_a_neighbours() {
+    let mut mib = switch();
+    // Before it has one from DHCP, a camera announces 0.0.0.0; and a switch
+    // may announce the address it has inside itself beside the real one.
+    for (port, address) in [(1, "0.0.0.0"), (2, "255.255.255.255"), (3, "127.0.0.1")] {
+        mib.neighbour(
+            &[0, port, 1],
+            &Announces {
+                address,
+                ..A_CAMERA
+            },
+        );
+    }
+    mib.cell(
+        oids::LLDP_REM_MAN_ADDR_IF_SUBTYPE,
+        &[0, 3, 1, 1, 4, 10, 0, 0, 9],
+        2,
+    );
+    let setup = known_by_snmp(&mib).await;
+    setup.neighbors().await;
+    let rows = setup.stored("neighbors").await["rows"].clone();
+    let addresses: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(addresses, ["", "", "10.0.0.9"]);
+}
+
+#[tokio::test]
 async fn nobody_there_nobody_listening_and_no_such_table_are_three_answers() {
     let without = known_by_snmp(&switch()).await;
     let outcome = without.collect(json!(["neighbors"])).await;
