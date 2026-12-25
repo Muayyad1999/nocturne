@@ -533,13 +533,12 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     apis.attention?.update(ringing.length, prefs.title_mark);
     lookElsewhere();
 
-    if (watch && ticker === undefined) {
-      tickedAt = local;
-      ticker = setInterval(tick, TICK_MS);
-    }
-    if (!watch && ticker !== undefined) {
+    if (!watch) {
       clearInterval(ticker);
       ticker = undefined;
+    } else if (ticker === undefined) {
+      tickedAt = local;
+      ticker = setInterval(tick, TICK_MS);
     }
 
     if (late.length === 0) return;

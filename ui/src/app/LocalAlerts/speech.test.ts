@@ -66,6 +66,8 @@ describe('speech', () => {
     expect(spokenLine(alert({ severity: 'high', rule_name: 'Interface down' }), PLAIN, 'firing')).toBe(
       'High alert: Interface down.',
     );
+    // A name that ends its own sentence is not given another end.
+    expect(spokenLine(alert({ rule_name: 'Is the core down?' }), PLAIN, 'firing')).toBe('Critical alert: Is the core down?');
     // The table's other rows.
     expect(burstLine(['critical', 'high', 'critical', 'medium', 'low'])).toBe('5 new alerts, 2 critical.');
     expect(testSpokenLine('Nocturne screens')).toBe(

@@ -14,7 +14,7 @@ import { useConnection } from '@/api/connection';
 import { useRpc } from '@/api/hooks';
 import type { ChannelRow, ScreenSound } from '@/api/types/monitor';
 import { useNow } from '@/lib/useNow';
-import { listensTo, screenChannels } from './decide';
+import { listenedChannels } from './decide';
 import { pageGate, type GateSnapshot } from './gate';
 import { ownSoundBuffer } from './ownSound';
 import { getThisScreen, LONGEST_MUTE_MS, mutedNow, setThisScreen, usePrefsStore, type PrefsChange } from './prefs';
@@ -93,9 +93,7 @@ export interface SoundStateInput {
  * channel to listen to — or none known yet — nothing would ring here.
  */
 export function soundState({ prefs, desktop, gate, channels, now }: SoundStateInput): SoundState {
-  const listened = [...screenChannels(channels).values()].filter(
-    (channel) => channel.enabled && listensTo(channel.id, prefs.listen, desktop),
-  );
+  const listened = listenedChannels(channels, prefs.listen, desktop);
   if (listened.length === 0) return 'no_channel';
   if (gate.state === 'unavailable') return 'unavailable';
   if (!prefs.sound || prefs.volume === 0) return 'off_here';

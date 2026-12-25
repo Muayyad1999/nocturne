@@ -7,11 +7,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { QuietHours } from '@/api/types/monitor';
 import { createElection } from './election';
 import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
 import { SETTLE_MS } from './gate';
-import { firing, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
+import { firing, quietAroundT0, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
 import { HEARD_KEY, SILENCED_KEY } from './memory';
 import { agoText, RETRY_MIN_MS } from './runtime';
 
@@ -40,17 +39,8 @@ async function started(screen: Harness): Promise<Harness> {
 const cut = (screen: Harness) => screen.audio.notes.filter((note) => note.until < note.at + 0.2499);
 
 describe('quiet hours, mute and silence here', () => {
-  /** An hour around now on this screen's own clock, whatever its time zone. */
-  function anHourAroundNow(keep: QuietHours['keep']): QuietHours {
-    const clock = (at: number) => {
-      const date = new Date(at);
-      return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-    };
-    return { from: clock(T0 - 30 * MINUTE), to: clock(T0 + 30 * MINUTE), days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], keep };
-  }
-
   it("the channel's quiet hours keep every alert on the strip and hold back its sound and its line, but critical when asked", async () => {
-    const quiet = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: anHourAroundNow('none') })] }));
+    const quiet = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: quietAroundT0('none') })] }));
     const critical = firing({ severity: 'critical' });
     const high = firing({ severity: 'high' });
     quiet.announce(critical);
@@ -63,7 +53,7 @@ describe('quiet hours, mute and silence here', () => {
       [high.id, 'Quiet hours'],
     ]);
 
-    const kept = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: anHourAroundNow('critical') })] }));
+    const kept = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: quietAroundT0('critical') })] }));
     kept.announce(high);
     await pass(5_000);
     expect(kept.frequencies()).toEqual([]);
