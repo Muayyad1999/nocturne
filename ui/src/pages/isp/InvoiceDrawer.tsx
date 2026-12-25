@@ -23,6 +23,10 @@
  * an amount written off with its reason. The four figures are shown together
  * so that they can be seen to add up, and the two kinds are never merged.
  *
+ * An invoice that replaces another, or was replaced, says so with a link and
+ * the other's number. The record holds an id for each, which is nothing
+ * anybody can read out over the telephone, so it is never written here.
+ *
  * The dates on an invoice — its period, when it was issued, when it falls
  * due — are days of the calendar the invoice was **written in**
  * (`utc_offset_minutes` on the invoice), not of the browser's zone and not
@@ -32,7 +36,7 @@
 import { Ban, Plus, ReceiptText, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import type { CreditNote, InvoiceView } from '@/api/types/isp';
+import type { CreditNote, InvoiceRef, InvoiceView } from '@/api/types/isp';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
@@ -48,6 +52,7 @@ import { AmountField } from './AmountField';
 import {
   dueText,
   invoiceActions,
+  invoiceName,
   invoicePeriod,
   lineSubtitle,
   settlement,
@@ -75,9 +80,11 @@ import styles from './isp.module.css';
 export interface InvoiceDrawerProps {
   invoiceId: string | null;
   onClose: () => void;
+  /** Shows another invoice in this one's place: the one it replaces, or its replacement. */
+  onOpenInvoice: (id: string) => void;
 }
 
-export function InvoiceDrawer({ invoiceId, onClose }: InvoiceDrawerProps) {
+export function InvoiceDrawer({ invoiceId, onClose, onOpenInvoice }: InvoiceDrawerProps) {
   const invoice = useInvoice(invoiceId);
   const [paying, setPaying] = useState(false);
 
@@ -101,7 +108,15 @@ export function InvoiceDrawer({ invoiceId, onClose }: InvoiceDrawerProps) {
       )}
       {invoice.isPending && <Skeleton shape="block" height={280} />}
       {invoice.data && (
-        <Body invoice={invoice.data} onClose={onClose} onPay={() => setPaying(true)} />
+        // One body per invoice: a question asked of the last one is not
+        // still open when the link to its replacement is followed.
+        <Body
+          key={invoice.data.id}
+          invoice={invoice.data}
+          onClose={onClose}
+          onPay={() => setPaying(true)}
+          onOpenInvoice={onOpenInvoice}
+        />
       )}
       {invoice.data && (
         <PaymentDialog
@@ -121,10 +136,12 @@ function Body({
   invoice,
   onClose,
   onPay,
+  onOpenInvoice,
 }: {
   invoice: InvoiceView;
   onClose: () => void;
   onPay: () => void;
+  onOpenInvoice: (id: string) => void;
 }) {
   const [asking, setAsking] = useState<Asking>('none');
   const [voidingCredit, setVoidingCredit] = useState<CreditNote | null>(null);
@@ -136,6 +153,23 @@ function Body({
   // own offset, for the dates it was written with.
   const calendar = useCalendar();
   const own = invoice.utc_offset_minutes;
+  const link = (label: string, other: InvoiceRef | null) =>
+    other === null
+      ? []
+      : [
+          {
+            label,
+            value: (
+              <button
+                type="button"
+                className={styles.rowLink}
+                onClick={() => onOpenInvoice(other.id)}
+              >
+                {invoiceName(other)}
+              </button>
+            ),
+          },
+        ];
 
   return (
     <div className={styles.sections}>
@@ -161,6 +195,17 @@ function Body({
             value: invoicePeriod(invoice),
             mono: true,
           },
+          ...(invoice.for_subscription === null
+            ? []
+            : [
+                {
+                  label: 'Made for',
+                  value: `${
+                    invoice.lines.find((line) => line.kind === 'subscription')?.tariff_name ??
+                    'one plan'
+                  } alone. Any other plan of theirs is billed apart.`,
+                },
+              ]),
           {
             label: 'Issued',
             value:
@@ -201,22 +246,8 @@ function Body({
                 },
               ]
             : []),
-          ...(invoice.replaces
-            ? [
-                {
-                  label: 'Replaces',
-                  value: <code>{invoice.replaces}</code>,
-                },
-              ]
-            : []),
-          ...(invoice.replaced_by
-            ? [
-                {
-                  label: 'Replaced by',
-                  value: <code>{invoice.replaced_by}</code>,
-                },
-              ]
-            : []),
+          ...link('Replaces', invoice.replaces_invoice),
+          ...link('Replaced by', invoice.replaced_by_invoice),
         ]}
       />
 
@@ -354,6 +385,7 @@ function Body({
         reissue={asking === 'reissue'}
         invoice={invoice}
         onClose={() => setAsking('none')}
+        onOpenInvoice={onOpenInvoice}
       />
       <LineDialog open={asking === 'line'} invoice={invoice} onClose={() => setAsking('none')} />
       <CreditDialog
@@ -524,11 +556,13 @@ function VoidDialog({
   reissue,
   invoice,
   onClose,
+  onOpenInvoice,
 }: {
   open: boolean;
   reissue: boolean;
   invoice: InvoiceView;
   onClose: () => void;
+  onOpenInvoice: (id: string) => void;
 }) {
   const voidIt = useVoidInvoice();
   const reissueIt = useReissueInvoice();
@@ -548,7 +582,10 @@ function VoidDialog({
     if (reissue) {
       reissueIt.mutate(params, {
         onSuccess: (result) => {
-          toast.success('Voided, and a draft replacement is ready', { description: result.note });
+          toast.success('Voided, and a draft replacement is ready', {
+            description: result.note,
+            action: { label: 'Open the draft', onSelect: () => onOpenInvoice(result.draft.id) },
+          });
           onClose();
         },
       });

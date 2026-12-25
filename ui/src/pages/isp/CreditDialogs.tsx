@@ -54,9 +54,21 @@ import styles from './isp.module.css';
 /** How many customers the picker holds. Beyond this, use the customer's own page. */
 const PICKER = 500;
 
+/** What a credit note would say, when whoever opens the dialog knows it. */
+export interface CreditSuggestion {
+  invoiceId: string;
+  /** The amount as it is typed, in the invoice's currency. */
+  amount: string;
+  reason: string;
+}
+
 export interface CreditDialogProps {
   open: boolean;
   onClose: () => void;
+  /** Filled in when the dialog opens, and still theirs to change. */
+  suggest?: CreditSuggestion | null;
+  /** Told of the note once it is written. */
+  onIssued?: (credit: CreditNote) => void;
   /** Fixed when the dialog is opened from a customer or an invoice. */
   customerId?: string;
   /** The customer's currency, when it is known without asking. */
@@ -66,7 +78,15 @@ export interface CreditDialogProps {
 }
 
 /** Issue a credit note: against an invoice, or on the account. */
-export function CreditDialog({ open, onClose, customerId, currency, invoice }: CreditDialogProps) {
+export function CreditDialog({
+  open,
+  onClose,
+  customerId,
+  currency,
+  invoice,
+  suggest = null,
+  onIssued,
+}: CreditDialogProps) {
   const currencies = useCurrencies();
   const calendar = useCalendar();
   const issue = useIssueCredit();
@@ -91,9 +111,9 @@ export function CreditDialog({ open, onClose, customerId, currency, invoice }: C
   // before the answer does.
   useOnOpen(open, () => {
     setCustomer(customerId ?? null);
-    setInvoiceId(invoice?.id ?? '');
-    setAmount('');
-    setReason('');
+    setInvoiceId(invoice?.id ?? suggest?.invoiceId ?? '');
+    setAmount(suggest?.amount ?? '');
+    setReason(suggest?.reason ?? '');
     setNote('');
     setAt('');
     reset();
@@ -154,6 +174,7 @@ export function CreditDialog({ open, onClose, customerId, currency, invoice }: C
                   : undefined,
           },
         );
+        onIssued?.(issued.credit);
         onClose();
       },
     });

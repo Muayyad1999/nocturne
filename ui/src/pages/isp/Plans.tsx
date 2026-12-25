@@ -24,7 +24,7 @@ import { Panel } from '@/design/Panel';
 import { Table, type TableColumn } from '@/design/Table';
 import { toast } from '@/design/Toast';
 import { formatCount, plural } from '@/lib/format';
-import { useDeleteLink, useDeleteTariff, useDeviceNames, useLinks, useTariffs } from './data';
+import { useDeleteLink, useDeleteTariff, useDeviceNamer, useLinks, useTariffs } from './data';
 import { Amount, Words } from './Figures';
 import { LinkDialog } from './LinkDialog';
 import { moneySortKey } from './money';
@@ -36,7 +36,7 @@ import styles from './isp.module.css';
 export function Plans() {
   const tariffs = useTariffs();
   const links = useLinks();
-  const devices = useDeviceNames();
+  const deviceName = useDeviceNamer();
   const deleteTariff = useDeleteTariff();
   const deleteLink = useDeleteLink();
   const [tariffDialog, setTariffDialog] = useState<{ open: boolean; tariff: TariffRow | null }>({
@@ -47,9 +47,6 @@ export function Plans() {
     open: false,
     link: null,
   });
-
-  const deviceName = (id: string | null) =>
-    id === null ? null : (devices.find((device) => device.id === id)?.name ?? id);
 
   const tariffColumns: readonly TableColumn<TariffRow>[] = [
     {

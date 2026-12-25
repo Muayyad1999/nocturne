@@ -44,6 +44,8 @@ import type {
   Proration,
   RunCharge,
   RunResult,
+  RunSkip,
+  RunSkipCode,
   Stretch,
   Totals,
 } from '@/api/types/isp';
@@ -472,6 +474,29 @@ export function runCountsText(outcome: RunOutcome): string {
  */
 export function runHasWork(result: RunResult | null): boolean {
   return result !== null && result.invoices.length > 0;
+}
+
+/**
+ * Whom a run left out, those first about whom there is something to do: a
+ * suspended account has a tick, a cancelled one needs the day they left, and
+ * whatever the engine refused needs looking at. Who was billed already, or
+ * has nothing to be billed for, comes last, by name like the rest.
+ */
+export function skipsInOrder(skips: readonly RunSkip[]): RunSkip[] {
+  const order: Record<RunSkipCode, number> = {
+    suspended: 0,
+    open_plan: 1,
+    refused: 2,
+    currency: 3,
+    own_period: 4,
+    billed: 5,
+    nothing: 6,
+  };
+  return [...skips].sort(
+    (one, other) =>
+      order[one.code] - order[other.code] ||
+      one.customer_name.localeCompare(other.customer_name),
+  );
 }
 
 /** One plan on a run's row: which days, and how many of how many. */

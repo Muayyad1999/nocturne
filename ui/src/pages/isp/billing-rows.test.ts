@@ -23,6 +23,7 @@ import {
   runHasWork,
   runOutcome,
   settlement,
+  skipsInOrder,
   statusWords,
   stretchText,
   voidBlockedReason,
@@ -725,6 +726,29 @@ describe('a billing run', () => {
   it('counts the suspended accounts it left out apart, because they have a tick', () => {
     expect(runOutcome(run()).suspended).toBe(1);
     expect(runOutcome(run({ skipped: [] })).suspended).toBe(0);
+  });
+
+  it('lists first whom somebody has to do something about', () => {
+    const [skip] = run().skipped;
+    if (!skip) throw new Error('the sample has a customer left out');
+    const left = [
+      { ...skip, customer_name: 'Ziad', code: 'nothing' as const },
+      { ...skip, customer_name: 'Amal', code: 'billed' as const },
+      { ...skip, customer_name: 'Sara', code: 'open_plan' as const },
+      { ...skip, customer_name: 'Omar', code: 'suspended' as const },
+      { ...skip, customer_name: 'Hana', code: 'suspended' as const },
+      { ...skip, customer_name: 'Yusuf', code: 'own_period' as const },
+    ];
+    expect(skipsInOrder(left).map((row) => row.customer_name)).toEqual([
+      'Hana',
+      'Omar',
+      'Sara',
+      'Yusuf',
+      'Amal',
+      'Ziad',
+    ]);
+    // Everybody is still in it: the order leaves nobody out.
+    expect(skipsInOrder(left)).toHaveLength(left.length);
   });
 
   it('names each plan it charges with its days, and how many of how many', () => {

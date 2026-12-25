@@ -1,30 +1,39 @@
 /**
  * Selling a plan, and changing one.
  *
- * A subscription takes its figures from a tariff and then **keeps its own
- * copy** of them. That is why this dialog offers the tariff's megabits and
- * price as the starting point and lets either be overridden for this
- * customer: a negotiated figure is a property of the agreement, not of the
- * tariff.
+ * Both begin with the **tariff**. Choosing one fills in its megabits and its
+ * price, and either can still be changed for this customer: a negotiated
+ * figure is a property of the agreement, not of the tariff. What was agreed
+ * is then the subscription's **own copy**, which no change of the tariff ever
+ * moves.
  *
- * Changing what somebody pays is an **amendment**, not an edit: the old
- * subscription ends on the date given and a new one starts, so invoices
- * already issued on the old terms stay exactly as they were. The dialog says
- * so before it is done, because "edit" would be the wrong word and the wrong
- * thing.
+ * Changing what somebody pays is an **amendment**, not an edit: the old terms
+ * count up to the day before the date given and new ones start on it, so
+ * invoices already issued on the old terms stay exactly as they were. It used
+ * to ask for megabits and a price and leave the name: a customer moved from
+ * Home 20 to Home 50 paid for the second and was called the first, on every
+ * bill. So the tariff comes first there too, and its name comes with it. The
+ * tariff they are on may be chosen again, which takes over its figures as
+ * they are today.
  *
  * The price must be in the customer's own currency — the engine refuses
- * anything else, since every invoice of theirs is in it.
+ * anything else, since every invoice of theirs is in it — so a tariff in
+ * another currency is in the list and cannot be chosen.
  *
  * The date a plan starts, or new terms take over, is a day of the business's
- * calendar and is sent as that day's first moment there (`calendar.ts`). A
- * billing month begins at the same midnight, so a plan that "starts on the
- * 1st" is in force for the whole of that month and for none of the one
- * before — which it was not while the date was read in the browser's zone.
+ * calendar and is sent as that day (`first_day`), so that no browser works
+ * out where its midnight is. The day is charged whole, at the new terms.
  */
 
-import { useEffect, useState } from 'react';
-import type { Period, SubscriptionRow, TariffRow, Unit } from '@/api/types/isp';
+import { useState } from 'react';
+import type {
+  Day,
+  Period,
+  SavedSubscription,
+  SubscriptionRow,
+  TariffRow,
+  Unit,
+} from '@/api/types/isp';
 import { Button } from '@/design/Button';
 import { Dialog } from '@/design/Dialog';
 import { Field } from '@/design/Field';
@@ -34,6 +43,7 @@ import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
 import { dayStart, dayText, offsetName } from './calendar';
+import { sentence } from './closing';
 import {
   useAmendSubscription,
   useCalendar,
@@ -41,8 +51,15 @@ import {
   useCurrencies,
   useTariffs,
 } from './data';
-import { digitsOf, formatMoney, parseAmount } from './money';
-import { AGREED_NOTE, AMEND_NOTE, PERIOD_WORDS } from './records';
+import { digitsOf, formatMoney, moneyLike, parseAmount } from './money';
+import {
+  AGREED_NOTE,
+  agreedText,
+  AMEND_NOTE,
+  PERIOD_WORDS,
+  UNIT_PRICE_WORDS,
+  UNIT_WORDS,
+} from './records';
 import styles from './isp.module.css';
 
 export interface SubscriptionDialogProps {
@@ -52,16 +69,23 @@ export interface SubscriptionDialogProps {
   customerId: string;
   /** The customer's currency: every figure of theirs is in it. */
   currency: string;
+  /** The latest day of the plan being amended that is on a bill. */
+  billedTo?: Day | null;
   onClose: () => void;
 }
 
-export function SubscriptionDialog({
-  open,
+/** A dialog of its own each time it opens, filled in from the plan it is opened on. */
+export function SubscriptionDialog({ open, ...rest }: SubscriptionDialogProps) {
+  return open ? <Terms key={rest.subscription?.id ?? ''} {...rest} /> : null;
+}
+
+function Terms({
   subscription,
   customerId,
   currency,
+  billedTo = null,
   onClose,
-}: SubscriptionDialogProps) {
+}: Omit<SubscriptionDialogProps, 'open'>) {
   const tariffs = useTariffs();
   const currencies = useCurrencies();
   const calendar = useCalendar();
@@ -69,62 +93,100 @@ export function SubscriptionDialog({
   const amend = useAmendSubscription();
   const amending = subscription !== null;
   const mutation = amending ? amend : create;
-  const reset = mutation.reset;
 
+  /** Empty: none chosen yet, or, for an amendment, the terms as agreed. */
   const [tariffId, setTariffId] = useState('');
-  const [mbit, setMbit] = useState('');
-  const [price, setPrice] = useState('');
+  const [mbit, setMbit] = useState(subscription === null ? '' : String(subscription.mbit));
+  const [price, setPrice] = useState(subscription?.unit_price.text ?? '');
   const [unit, setUnit] = useState<Unit | ''>('');
   const [period, setPeriod] = useState<Period | ''>('');
-  const [from, setFrom] = useState('');
+  const [typedFrom, setFrom] = useState<string | null>(null);
   const [note, setNote] = useState('');
 
-  useEffect(() => {
-    if (!open) return;
-    setTariffId(subscription?.tariff_id ?? '');
-    setMbit(subscription === null ? '' : String(subscription.mbit));
-    setPrice(subscription?.unit_price.text ?? '');
-    setUnit('');
-    setPeriod('');
-    setFrom('');
-    setNote('');
-    reset();
-  }, [open, subscription, reset]);
+  const today = calendar === null ? '' : dayText(Date.now(), calendar);
+  // Today, in the field and not only in a hint: what is sent is what is seen.
+  // Terms that have not begun are amended from their own first day.
+  const from =
+    typedFrom ?? (subscription && subscription.first_day > today ? subscription.first_day : today);
 
   const chosen: TariffRow | undefined = (tariffs.data ?? []).find((row) => row.id === tariffId);
   const digits = digitsOf(currencies.data ?? [], currency);
-  const parsedPrice = price.trim() === '' || digits === undefined ? null : parseAmount(price, currency, digits);
-  const mbitValid = mbit.trim() === '' || /^[1-9]\d*$/.test(mbit.trim());
-  const at = dayStart(from, calendar);
-  // A date that was typed and cannot be read is not "now": without the
-  // business's calendar there is no telling which instant the day begins at.
-  const dateUnread = from.trim() !== '' && at === null;
+  const parsedPrice =
+    price.trim() === '' || digits === undefined ? null : parseAmount(price, currency, digits);
+  const mbitValid = /^[1-9]\d*$/.test(mbit.trim());
+
+  /** How the price that stands in the field is quoted, and for how long. */
+  const quoted: Unit = unit !== '' ? unit : (chosen?.unit ?? subscription?.unit ?? 'flat');
+  const charged: Period =
+    period !== '' ? period : (chosen?.period ?? subscription?.period ?? 'monthly');
+
+  const fromProblem =
+    from.trim() === ''
+      ? null
+      : dayStart(from, 0) === null
+        ? 'That is not a date.'
+        : subscription && from < subscription.first_day
+          ? `These terms began on ${subscription.first_day}. To correct them from the very start, choose that day.`
+          : subscription?.last_day && from > subscription.last_day
+            ? `The plan ends on ${subscription.last_day}, so new terms cannot begin after it.`
+            : null;
+
+  const changed =
+    subscription === null ||
+    tariffId !== '' ||
+    mbit.trim() !== String(subscription.mbit) ||
+    (parsedPrice?.ok === true && parsedPrice.amount.minor !== subscription.unit_price.minor);
   const ready =
     mbitValid &&
-    parsedPrice?.ok !== false &&
-    !dateUnread &&
-    (amending ? mbit.trim() !== '' || price.trim() !== '' : tariffId !== '');
+    parsedPrice?.ok === true &&
+    fromProblem === null &&
+    changed &&
+    (amending || tariffId !== '');
+
+  const chooseTariff = (id: string) => {
+    setTariffId(id);
+    const row = (tariffs.data ?? []).find((known) => known.id === id);
+    if (row) {
+      setMbit(String(row.mbit));
+      setPrice(row.price.text);
+    } else if (subscription) {
+      setMbit(String(subscription.mbit));
+      setPrice(subscription.unit_price.text);
+    }
+  };
+
+  const done = (saved: SavedSubscription) => {
+    const agreed = `${formatMoney(saved.subscription.price)} ${
+      PERIOD_WORDS[saved.subscription.period]
+    }`;
+    const title = amending
+      ? `${today !== '' && from > today ? `From ${from}` : 'Now'} ${agreed}`
+      : `${saved.subscription.tariff_name}: ${agreed}`;
+    if (saved.warnings.length > 0) {
+      // Kept until it is read: it is about money somebody would be charged
+      // twice, or at the wrong price.
+      toast.warning(title, {
+        description: saved.warnings.map(sentence).join(' '),
+        duration: null,
+      });
+    } else {
+      toast.success(title, { description: sentence(saved.note) });
+    }
+    onClose();
+  };
 
   const submit = () => {
-    if (dateUnread) return;
-    if (amending) {
+    if (!ready || parsedPrice?.ok !== true) return;
+    const terms = {
+      mbit: Number(mbit.trim()),
+      price: parsedPrice.amount.input,
+      ...(from.trim() === '' ? {} : { first_day: from.trim() }),
+      ...(note.trim() === '' ? {} : { note: note.trim() }),
+    };
+    if (subscription) {
       amend.mutate(
-        {
-          id: subscription.id,
-          ...(mbit.trim() === '' ? {} : { mbit: Number(mbit.trim()) }),
-          ...(parsedPrice?.ok ? { price: parsedPrice.amount.input } : {}),
-          ...(at === null ? {} : { from_at: at }),
-          ...(note.trim() === '' ? {} : { note: note.trim() }),
-        },
-        {
-          onSuccess: (saved) => {
-            toast.success(
-              `Now ${formatMoney(saved.subscription.price)} ${PERIOD_WORDS[saved.subscription.period]}`,
-              { description: saved.note },
-            );
-            onClose();
-          },
-        },
+        { id: subscription.id, ...(tariffId === '' ? {} : { tariff_id: tariffId }), ...terms },
+        { onSuccess: done },
       );
       return;
     }
@@ -132,30 +194,25 @@ export function SubscriptionDialog({
       {
         customer_id: customerId,
         tariff_id: tariffId,
-        ...(mbit.trim() === '' ? {} : { mbit: Number(mbit.trim()) }),
-        ...(parsedPrice?.ok ? { price: parsedPrice.amount.input } : {}),
         ...(unit === '' ? {} : { unit }),
         ...(period === '' ? {} : { period }),
-        ...(at === null ? {} : { started_at: at }),
-        ...(note.trim() === '' ? {} : { note: note.trim() }),
+        ...terms,
       },
-      {
-        onSuccess: (saved) => {
-          toast.success(
-            `${saved.subscription.tariff_name}: ${formatMoney(saved.subscription.price)} ${
-              PERIOD_WORDS[saved.subscription.period]
-            }`,
-            { description: saved.note },
-          );
-          onClose();
-        },
-      },
+      { onSuccess: done },
     );
   };
 
+  const tariffHint = amending
+    ? chosen
+      ? 'Its name, its megabits and its price become theirs. Both figures can still be changed here.'
+      : 'Choosing one fills in its megabits and its price, and the plan takes its name.'
+    : chosen
+      ? `${formatMoney(chosen.period_price)} ${PERIOD_WORDS[chosen.period]} at the tariff's own figures.`
+      : 'Choosing one fills in its megabits and its price.';
+
   return (
     <Dialog
-      open={open}
+      open
       onClose={onClose}
       size="md"
       title={amending ? `Amend the ${subscription.tariff_name} plan` : 'Sell a plan'}
@@ -171,70 +228,53 @@ export function SubscriptionDialog({
     >
       <div className={styles.form}>
         {mutation.error && <p className={styles.error}>{mutation.error.message}</p>}
-
-        {!amending && (
-          <Field
-            label="Tariff"
-            required
-            hint={
-              chosen
-                ? `${formatMoney(chosen.period_price)} ${PERIOD_WORDS[chosen.period]} at the tariff's own figures.`
-                : 'Where the terms come from. The figures are copied into the subscription.'
-            }
-          >
-            <Select
-              value={tariffId}
-              onChange={(event) => {
-                setTariffId(event.target.value);
-                setMbit('');
-                setPrice('');
-              }}
-              options={[
-                { value: '', label: 'Choose a tariff', disabled: true },
-                ...(tariffs.data ?? []).map((row) => ({
-                  value: row.id,
-                  label: `${row.name} — ${row.mbit} Mbit/s, ${formatMoney(row.period_price)} ${
-                    PERIOD_WORDS[row.period]
-                  }`,
-                  // A tariff priced in another currency cannot be sold to
-                  // this customer: every figure of theirs is in theirs.
-                  disabled: row.price.currency !== currency,
-                })),
-              ]}
-            />
-          </Field>
+        {tariffs.isError && (
+          <p className={styles.error}>The tariffs could not be read: {tariffs.error.message}</p>
         )}
+
+        <Field label="Tariff" required={!amending} hint={tariffHint}>
+          <Select
+            value={tariffId}
+            onChange={(event) => chooseTariff(event.target.value)}
+            options={[
+              amending
+                ? { value: '', label: `${subscription.tariff_name}, as it was agreed` }
+                : { value: '', label: 'Choose a tariff', disabled: true },
+              ...(tariffs.data ?? []).map((row) => ({
+                value: row.id,
+                label: `${row.name}${
+                  row.id === subscription?.tariff_id ? ', as it is sold today' : ''
+                } — ${row.mbit} Mbit/s, ${formatMoney(row.period_price)} ${PERIOD_WORDS[row.period]}`,
+                // A tariff priced in another currency cannot be sold to
+                // this customer: every figure of theirs is in theirs.
+                disabled: row.price.currency !== currency,
+              })),
+            ]}
+          />
+        </Field>
 
         <div className={styles.pair}>
           <Field
             label="Megabits per second"
-            hint={
-              amending
-                ? 'Leave it empty to keep the agreed megabits.'
-                : "Leave it empty to take the tariff's."
-            }
-            error={mbitValid ? undefined : 'A whole number, greater than zero.'}
+            required
+            error={mbit.trim() === '' || mbitValid ? undefined : 'A whole number, greater than zero.'}
           >
             <Input
               mono
               inputMode="numeric"
               value={mbit}
-              invalid={!mbitValid}
-              placeholder={chosen ? String(chosen.mbit) : subscription ? String(subscription.mbit) : ''}
+              invalid={mbit.trim() !== '' && !mbitValid}
               onChange={(event) => setMbit(event.target.value)}
             />
           </Field>
           <AmountField
-            label="Agreed unit price"
+            label={UNIT_PRICE_WORDS[quoted]}
+            required
             value={price}
             onChange={setPrice}
             currency={currency}
             currencies={currencies.data ?? []}
-            hint={
-              amending
-                ? 'Leave it empty to keep the agreed price.'
-                : "Leave it empty to take the tariff's. A negotiated figure belongs here, not on the tariff."
-            }
+            hint="A figure agreed with this customer belongs here, not on the tariff."
           />
         </div>
 
@@ -245,7 +285,10 @@ export function SubscriptionDialog({
                 value={unit}
                 onChange={(event) => setUnit(event.target.value as Unit | '')}
                 options={[
-                  { value: '', label: `As the tariff (${chosen ? chosen.unit : 'per megabit or flat'})` },
+                  {
+                    value: '',
+                    label: chosen ? `As the tariff, ${UNIT_WORDS[chosen.unit]}` : 'As the tariff',
+                  },
                   { value: 'per_mbit', label: 'Per megabit' },
                   { value: 'flat', label: 'Flat, for the whole plan' },
                 ]}
@@ -256,7 +299,7 @@ export function SubscriptionDialog({
                 value={period}
                 onChange={(event) => setPeriod(event.target.value as Period | '')}
                 options={[
-                  { value: '', label: `As the tariff (${chosen ? chosen.period : 'monthly'})` },
+                  { value: '', label: chosen ? `As the tariff, ${chosen.period}` : 'As the tariff' },
                   { value: 'monthly', label: 'Monthly' },
                   { value: 'quarterly', label: 'Quarterly' },
                   { value: 'yearly', label: 'Yearly' },
@@ -268,25 +311,43 @@ export function SubscriptionDialog({
 
         <Field
           label={amending ? 'The new terms start' : 'Starts'}
-          error={
-            dateUnread
-              ? calendar === null
-                ? 'The business’s calendar is not known, so a date cannot be read. Leave it empty for now.'
-                : 'That is not a date.'
-              : undefined
-          }
+          error={fromProblem ?? undefined}
           hint={`${
             amending
-              ? 'The old terms end on this date and the new ones start. Leave it empty for now.'
-              : 'Leave it empty for now. A plan that started mid-month is pro-rated on the invoice, with the arithmetic on the line.'
+              ? 'The first day at the new terms, charged whole; the day before is the last at the old ones.'
+              : 'Its first day, charged whole. A plan that starts part way through a month is charged for the days that are left of it, with the sum on the bill.'
           }${
             calendar === null
-              ? ''
-              : ` A day of the business’s calendar (${offsetName(calendar)}), from its first moment; today is ${dayText(Date.now(), calendar)}.`
+              ? ' The business’s calendar is not known here: leave it empty for today.'
+              : ` A day of the business’s calendar (${offsetName(calendar)}); today is ${today}.`
           }`}
         >
           <Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
         </Field>
+
+        {subscription && ready && parsedPrice?.ok && (
+          <div className={styles.preview} role="status">
+            <p className={styles.note}>
+              Until the day before: {agreedText(subscription, formatMoney(subscription.unit_price))}
+            </p>
+            <p className={styles.note}>
+              <strong>
+                From {from === '' ? 'today' : from}
+                {chosen ? `, ${chosen.name}` : ''}:
+              </strong>{' '}
+              {agreedText(
+                { mbit: Number(mbit.trim()), unit: quoted, period: charged },
+                formatMoney(moneyLike(subscription.unit_price, parsedPrice.amount.minor)),
+              )}
+            </p>
+          </div>
+        )}
+        {subscription && billedTo !== null && from !== '' && from <= billedTo && (
+          <p className={styles.warning}>
+            They are billed to {billedTo} already, at the old terms. The new ones are charged for
+            the days after that. To charge them from {from}, void that bill and draft it again.
+          </p>
+        )}
 
         <Field label="Note">
           <Textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />

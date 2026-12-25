@@ -18,6 +18,10 @@
  * Every date here is a day of the business's calendar (`calendar.ts`), and a
  * date on an invoice is a day of the calendar that invoice was written in.
  *
+ * What there is to bill is the engine's answer too (`billing`): how far each
+ * plan is billed, and which days of it are on no bill. "Draft an invoice…"
+ * starts from it, and so does everything that ends a plan.
+ *
  * The account state is changed from here, and what that does is said plainly
  * before it is done: it records a decision and sends nothing to a device.
  * There is no control on this page that offers to suspend the service itself,
@@ -28,24 +32,23 @@
 import { ArrowLeft, FilePlus2, HandCoins, Pencil, Plus, ReceiptText } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import type { CreditNote, Payment, SubscriptionRow } from '@/api/types/isp';
+import type { CreditNote, CustomerState, Payment, SubscriptionRow } from '@/api/types/isp';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
-import { confirm } from '@/design/Dialog';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
 import { KeyValue } from '@/design/KeyValue';
 import { Panel } from '@/design/Panel';
 import { Skeleton } from '@/design/Skeleton';
-import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { destination } from '@/app/destinations';
 import { usePageHeader } from '@/app/Header';
 import { Page } from '@/app/Page';
 import { formatCount, plural } from '@/lib/format';
 import { Arrears } from './Arrears';
-import { dueText, invoicePeriod, statusWords } from './billing-rows';
-import { dayText, dayTimeText, monthOf, previousMonth } from './calendar';
+import { dueText, invoiceName, invoicePeriod, statusWords } from './billing-rows';
+import { dayText, dayTimeText } from './calendar';
+import { billedText, runningWords } from './closing';
 import {
   basisText,
   coverageWords,
@@ -62,21 +65,22 @@ import { CustomerDialog } from './CustomerDialog';
 import {
   useCalendar,
   useCredits,
+  useCurrencies,
   useCustomer,
-  useDeviceNames,
-  useDraftInvoice,
-  useEndSubscription,
+  useDeviceNamer,
   useIspInstalled,
   usePayments,
-  useSetCustomerState,
   useSettingsWatch,
 } from './data';
+import { DraftDialog } from './DraftDialog';
+import { EndPlanDialog } from './EndPlanDialog';
 import { Amount, Figures, Words } from './Figures';
 import { InvoiceDrawer } from './InvoiceDrawer';
-import { formatMoney } from './money';
+import { formatMoney, rateText as conversionText } from './money';
 import { PaymentDialog } from './PaymentDialog';
 import { VoidPaymentDialog } from './Payments';
 import { AGREED_NOTE, PERIOD_WORDS, STATE_WORDS, termsText } from './records';
+import { StateDialog } from './StateDialog';
 import { SubscriptionDialog } from './SubscriptionDialog';
 import styles from './isp.module.css';
 
@@ -106,10 +110,8 @@ function Customer({ id }: { id: string }) {
   const credits = useCredits({ customer_id: id, limit: 200 }, id !== '');
   const calendar = useCalendar();
   useSettingsWatch();
-  const devices = useDeviceNames();
-  const setState = useSetCustomerState();
-  const draft = useDraftInvoice();
-  const endPlan = useEndSubscription();
+  const currencies = useCurrencies();
+  const deviceName = useDeviceNamer();
 
   const [editing, setEditing] = useState(false);
   const [selling, setSelling] = useState<{ open: boolean; row: SubscriptionRow | null }>({
@@ -122,6 +124,9 @@ function Customer({ id }: { id: string }) {
   const [voidingCredit, setVoidingCredit] = useState<CreditNote | null>(null);
   const [allocating, setAllocating] = useState<CreditNote | null>(null);
   const [openInvoice, setOpenInvoice] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [ending, setEnding] = useState<SubscriptionRow | null>(null);
+  const [marking, setMarking] = useState<CustomerState | null>(null);
 
   const customer = detail.data?.customer;
   usePageHeader({
@@ -156,32 +161,9 @@ function Customer({ id }: { id: string }) {
     );
   }
 
-  const { balance, subscriptions, invoices, usage } = detail.data;
+  const { balance, billing, subscriptions, invoices, usage } = detail.data;
   const state = STATE_WORDS[customer.state];
-
-  // Last whole month of the business's calendar: a window has to be one
-  // whole period of a subscription's kind or nothing is charged for it. The
-  // month is named and the engine works out where it begins and ends.
-  const lastMonth = calendar === null ? null : previousMonth(monthOf(Date.now(), calendar));
   const today = { now: Date.now(), offset: calendar };
-
-  const draftLastMonth = () => {
-    if (lastMonth === null) return;
-    draft.mutate(
-      { customer_id: customer.id, month: lastMonth },
-      {
-        onSuccess: (drafted) => {
-          setOpenInvoice(drafted.invoice.id);
-          toast.success(`A draft for ${formatMoney(drafted.invoice.total)} is ready`, {
-            description:
-              drafted.skipped.length > 0
-                ? `${plural(drafted.skipped.length, 'subscription')} not charged; the draft says why.`
-                : undefined,
-          });
-        },
-      },
-    );
-  };
 
   return (
     <Page flush>
@@ -196,13 +178,8 @@ function Customer({ id }: { id: string }) {
         <Button icon={Plus} onClick={() => setSelling({ open: true, row: null })}>
           Sell a plan…
         </Button>
-        <Button
-          icon={FilePlus2}
-          loading={draft.isPending}
-          disabled={lastMonth === null}
-          onClick={draftLastMonth}
-        >
-          Draft last month's invoice
+        <Button icon={FilePlus2} onClick={() => setDrafting(true)}>
+          Draft an invoice…
         </Button>
         <Button icon={ReceiptText} onClick={() => setCrediting(true)}>
           Issue a credit note…
@@ -253,11 +230,8 @@ function Customer({ id }: { id: string }) {
                           no device recorded
                         </Words>
                       ) : (
-                        // The inventory's name for it, when this build has the
-                        // inventory; the id is what the record holds.
                         <Link to={`/devices/${customer.service.device_id}`}>
-                          {devices.find((device) => device.id === customer.service.device_id)
-                            ?.name ?? customer.service.device_id}
+                          {deviceName(customer.service.device_id)}
                         </Link>
                       ),
                     mono: true,
@@ -294,26 +268,8 @@ function Customer({ id }: { id: string }) {
                 {(['active', 'suspended', 'cancelled'] as const)
                   .filter((next) => next !== customer.state)
                   .map((next) => (
-                    <Button
-                      key={next}
-                      size="sm"
-                      loading={setState.isPending && setState.variables?.state === next}
-                      onClick={() => {
-                        void (async () => {
-                          const ok = await confirm({
-                            title: `Mark ${customer.name} ${STATE_WORDS[next].label.toLowerCase()}?`,
-                            description: STATE_WORDS[next].consequence,
-                            confirmLabel: `Mark ${STATE_WORDS[next].label.toLowerCase()}`,
-                          });
-                          if (!ok) return;
-                          setState.mutate(
-                            { id: customer.id, state: next },
-                            { onSuccess: (change) => toast.success(change.note) },
-                          );
-                        })();
-                      }}
-                    >
-                      Mark {STATE_WORDS[next].label.toLowerCase()}
+                    <Button key={next} size="sm" onClick={() => setMarking(next)}>
+                      Mark {STATE_WORDS[next].label.toLowerCase()}…
                     </Button>
                   ))}
               </div>
@@ -401,7 +357,13 @@ function Customer({ id }: { id: string }) {
                     </td>
                   </tr>
                 )}
-                {subscriptions.map((row) => (
+                {subscriptions.map((row) => {
+                  // Only the terms a plan is on now, or was on last, say how
+                  // far it is billed and can have their end taken back.
+                  const plan = billing.plans.find((known) => known.subscription_id === row.id);
+                  const running = runningWords(row, billing.today);
+                  const billed = billedText(plan);
+                  return (
                   <tr key={row.id}>
                     <td>
                       <span className={styles.lineDescription}>{row.tariff_name}</span>
@@ -431,52 +393,42 @@ function Customer({ id }: { id: string }) {
                       )}
                     </td>
                     <td>
-                      {row.state === 'active' ? (
-                        <Badge tone="ok" variant="outline">
-                          since {dayText(row.started_at, calendar)}
-                        </Badge>
-                      ) : (
-                        <Badge tone="idle" variant="outline">
-                          ended {dayText(row.ended_at, calendar)}
-                        </Badge>
+                      <Badge tone={running.tone} variant="outline">
+                        {running.label}
+                      </Badge>
+                      {running.note !== null && (
+                        <span className={styles.lineSubtitle}>{running.note}</span>
                       )}
+                      {billed !== null && <span className={styles.lineSubtitle}>{billed}</span>}
                     </td>
                     <td>
                       {row.state === 'active' && (
-                        <span className={styles.inlineGroup}>
+                        <span className={styles.rowButtons}>
                           <Button size="sm" onClick={() => setSelling({ open: true, row })}>
                             Amend…
                           </Button>
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              void (async () => {
-                                const ok = await confirm({
-                                  title: `End the ${row.tariff_name} plan?`,
-                                  description:
-                                    'The subscription stops being billed from the date it ends. Invoices already issued on it are untouched, and nothing is sent to a device.',
-                                  confirmLabel: 'End it',
-                                });
-                                if (!ok) return;
-                                endPlan.mutate(
-                                  { id: row.id },
-                                  {
-                                    onSuccess: () =>
-                                      toast.success(`The ${row.tariff_name} plan has ended`),
-                                  },
-                                );
-                              })();
-                            }}
-                          >
+                          <Button size="sm" onClick={() => setEnding(row)}>
                             End…
                           </Button>
                         </span>
                       )}
+                      {row.state === 'ended' && plan && customer.state !== 'cancelled' && (
+                        <Button size="sm" onClick={() => setEnding(row)}>
+                          Take its end back…
+                        </Button>
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
+            {customer.state === 'cancelled' && (
+              <p className={styles.note}>
+                The account is cancelled. Mark it active to sell them a plan, or to let one of
+                these go on.
+              </p>
+            )}
             <p className={styles.quiet}>{AGREED_NOTE}</p>
           </div>
         </Panel>
@@ -554,7 +506,7 @@ function Customer({ id }: { id: string }) {
                         className={styles.rowLink}
                         onClick={() => setOpenInvoice(invoice.id)}
                       >
-                        {invoice.number ?? 'a draft'}
+                        {invoiceName(invoice)}
                       </button>
                       <span className={styles.lineSubtitle}>
                         {plural(invoice.lines.length, 'line')} ·{' '}
@@ -668,8 +620,8 @@ function Customer({ id }: { id: string }) {
                       )}
                       {payment.conversion && (
                         <span className={styles.lineSubtitle}>
-                          at 1 {payment.conversion.from} = {payment.conversion.rate} minor units of{' '}
-                          {payment.conversion.to}, as it was quoted
+                          at {conversionText(payment.conversion, currencies.data ?? [])}, as it
+                          was quoted
                         </span>
                       )}
                     </td>
@@ -694,7 +646,28 @@ function Customer({ id }: { id: string }) {
         subscription={selling.row}
         customerId={customer.id}
         currency={customer.currency}
+        billedTo={
+          billing.plans.find((plan) => plan.subscription_id === selling.row?.id)?.billed_to ?? null
+        }
         onClose={() => setSelling({ open: false, row: null })}
+      />
+      <DraftDialog
+        open={drafting}
+        onClose={() => setDrafting(false)}
+        customerId={customer.id}
+        onOpenInvoice={setOpenInvoice}
+      />
+      <EndPlanDialog
+        plan={ending}
+        customer={customer}
+        billing={billing}
+        onClose={() => setEnding(null)}
+        onOpenInvoice={setOpenInvoice}
+      />
+      <StateDialog
+        change={marking === null ? null : { customer, to: marking }}
+        onClose={() => setMarking(null)}
+        onOpenInvoice={setOpenInvoice}
       />
       <PaymentDialog
         open={paying}
@@ -711,7 +684,11 @@ function Customer({ id }: { id: string }) {
       />
       <VoidCreditDialog credit={voidingCredit} onClose={() => setVoidingCredit(null)} />
       <AllocateCreditDialog credit={allocating} onClose={() => setAllocating(null)} />
-      <InvoiceDrawer invoiceId={openInvoice} onClose={() => setOpenInvoice(null)} />
+      <InvoiceDrawer
+        invoiceId={openInvoice}
+        onClose={() => setOpenInvoice(null)}
+        onOpenInvoice={setOpenInvoice}
+      />
     </Page>
   );
 }

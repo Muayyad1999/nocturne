@@ -93,6 +93,21 @@ export function termsText(row: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'>
   return `${formatCount(row.mbit)} Mbit/s, ${UNIT_WORDS[row.unit]}, ${PERIOD_WORDS[row.period]}`;
 }
 
+/**
+ * Terms with their price, for the line that says what they were and what they
+ * become. The price is said the way it was quoted: a figure for each megabit
+ * is not multiplied out here, because what the whole plan comes to is the
+ * engine's to work out.
+ */
+export function agreedText(
+  terms: Pick<SubscriptionRow, 'mbit' | 'unit' | 'period'>,
+  price: string,
+): string {
+  return `${formatCount(terms.mbit)} Mbit/s ${
+    terms.unit === 'flat' ? `for ${price}` : `at ${price} per megabit`
+  } ${PERIOD_WORDS[terms.period]}`;
+}
+
 /** Why a subscription's figures do not move when the tariff does. */
 export const AGREED_NOTE =
   'A subscription keeps its own copy of the megabits and the price that were agreed. ' +
@@ -100,9 +115,9 @@ export const AGREED_NOTE =
 
 /** What amending does, which is not editing: the old terms end, the new ones start. */
 export const AMEND_NOTE =
-  'Amending ends these terms and starts new ones: the old ones count up to the day before, and ' +
-  'the new ones from their first day. Invoices already issued on the old terms are untouched and ' +
-  'still say what they said.';
+  'Move them to another tariff, or change the megabits and the price they agreed to. The old ' +
+  'terms count up to the day before, and the new ones from their first day. Invoices already ' +
+  'issued on the old terms are untouched and still say what they said.';
 
 /** What the link dialog holds when it is saved. */
 export interface LinkForm {

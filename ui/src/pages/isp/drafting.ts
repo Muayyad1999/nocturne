@@ -22,6 +22,7 @@
 
 import type {
   DraftParams,
+  DraftRefusal,
   MoneyInput,
   NoPeriod,
   PeriodParams,
@@ -215,6 +216,18 @@ export interface DraftForm {
   /** For {@link CHARGE}: what it is for, and the amount once it can be read. */
   description: string;
   amount: MoneyInput | null;
+}
+
+/**
+ * What a refused draft said besides its sentence, so that the way on can be
+ * offered beside it: the bill that is in the way, or the plans and periods
+ * that are on none. Null for a refusal of another kind.
+ */
+export function draftRefusal(error: { details?: unknown }): DraftRefusal | null {
+  const details = error.details;
+  return typeof details === 'object' && details !== null && 'reason' in details
+    ? (details as DraftRefusal)
+    : null;
 }
 
 /** Is this a day that exists? A date's calendar does not decide that. */

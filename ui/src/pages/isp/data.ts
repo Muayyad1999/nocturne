@@ -49,6 +49,7 @@
  */
 
 import { useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import {
   invalidateMethods,
   useEvent,
@@ -332,15 +333,17 @@ export function useDraftInvoice() {
 
 /**
  * What a draft would say, before there is one. `null` asks nothing: the
- * choice is not complete yet, or the draft is just being written — a preview
- * read again at that moment would be refused as already billed, by the very
- * draft that was asked for.
+ * choice is not complete yet.
+ *
+ * `reading: false` keeps what was read on screen and asks nothing more. It is
+ * for the moment the draft itself is being written: a preview read again then
+ * would be refused as already billed, by the very draft that was asked for.
  */
-export function useDraftPreview(params: DraftParams | null) {
+export function useDraftPreview(params: DraftParams | null, reading = true) {
   return useRpc<DraftedInvoice>(
     'isp.invoice.draft',
     params ? { ...params, dry_run: true } : undefined,
-    { ...live, enabled: params !== null },
+    { ...live, enabled: params !== null && reading },
   );
 }
 
@@ -381,12 +384,19 @@ export function useIssueInvoice() {
   });
 }
 
-/** What issuing these drafts would come to. Writes nothing; `null` asks nothing. */
-export function useIssuePreview(params: Omit<IssueManyParams, 'dry_run'> | null) {
+/**
+ * What issuing these drafts would come to. Writes nothing; `null` asks
+ * nothing, and `reading: false` stops reading while they are being issued
+ * (see {@link useDraftPreview}).
+ */
+export function useIssuePreview(
+  params: Omit<IssueManyParams, 'dry_run'> | null,
+  reading = true,
+) {
   return useRpc<IssueResult>(
     'isp.invoice.issue',
     params ? { ...params, dry_run: true } : undefined,
-    { ...live, enabled: params !== null },
+    { ...live, enabled: params !== null && reading },
   );
 }
 
@@ -493,7 +503,39 @@ export function useMargin(params: MarginParams) {
  * takes the device id as text, which is what the backend stores anyway.
  */
 export function useDeviceNames(): DeviceRow[] {
+  return useDeviceList().data ?? [];
+}
+
+function useDeviceList() {
   const present = useHasMethod('devices.list') === true;
-  const devices = useRpc<DeviceRow[]>('devices.list', undefined, { enabled: present });
-  return devices.data ?? [];
+  return useRpc<DeviceRow[]>('devices.list', undefined, { enabled: present });
+}
+
+/**
+ * A device's name by its id, for the places that link to it. Never the id: it
+ * is nothing anybody can read, and it says "no such device" and "not looked
+ * yet" in the same way. Those two are different words here.
+ */
+export function useDeviceNamer(): (id: string) => string {
+  const devices = useDeviceList().data;
+  return (id) =>
+    devices?.find((device) => device.id === id)?.name ??
+    (devices ? 'a device that is not in the inventory any more' : 'the device on record');
+}
+
+/** How many customers are read to put names on rows that carry only an id. */
+const NAMES = 2_000;
+
+/**
+ * A customer's name by its id, for the lists whose rows carry only that. One
+ * who is not among the customers read is `a customer`, which is still the
+ * link to their page; the id is never written out.
+ */
+export function useCustomerNamer(): (id: string) => string {
+  const customers = useCustomers({ limit: NAMES }).data?.customers;
+  const names = useMemo(
+    () => new Map((customers ?? []).map((customer) => [customer.id, customer.name])),
+    [customers],
+  );
+  return (id) => names.get(id) ?? 'a customer';
 }

@@ -13,8 +13,8 @@
  * worked out once, when it was taken, and never recomputed.
  *
  * `isp.payments` carries the customer's id and not their name, so the names
- * come from a page of customers and a row shows the id when the name is not
- * in it (see `NOTES.md`).
+ * come from a page of customers (`data.ts: useCustomerNamer`), and a row
+ * whose customer is not in it still links to their page (see `NOTES.md`).
  *
  * The list mixes currencies, so "Received" sorts within a currency and never
  * across them, and the day a payment is listed under is a day of the
@@ -44,7 +44,7 @@ import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { formatCount } from '@/lib/format';
 import { dayText } from './calendar';
-import { useCalendar, useCurrencies, useCustomers, usePayments, useVoidPayment } from './data';
+import { useCalendar, useCurrencies, useCustomerNamer, usePayments, useVoidPayment } from './data';
 import { Amount, Words } from './Figures';
 import { moneySortKey, rateText } from './money';
 import { cursorAfter, cursorParam, usePages } from './paging';
@@ -52,8 +52,6 @@ import { PaymentDialog } from './PaymentDialog';
 import styles from './isp.module.css';
 
 const PAGE = 50;
-/** How many customers are read to put names on the rows. */
-const NAMES = 2_000;
 
 export function Payments() {
   const [state, setState] = useState('');
@@ -71,17 +69,11 @@ export function Payments() {
   );
 
   const payments = usePayments(params);
-  const customers = useCustomers({ limit: NAMES });
+  const nameOf = useCustomerNamer();
   const currencies = useCurrencies();
   const calendar = useCalendar();
   const rows = payments.data ?? [];
   const after = cursorAfter(rows, PAGE);
-
-  const names = useMemo(() => {
-    const index = new Map<string, string>();
-    for (const customer of customers.data?.customers ?? []) index.set(customer.id, customer.name);
-    return index;
-  }, [customers.data]);
 
   const columns: readonly TableColumn<Payment>[] = [
     {
@@ -96,11 +88,9 @@ export function Payments() {
       id: 'customer',
       header: 'Customer',
       width: 160,
-      sortValue: (row) => names.get(row.customer_id) ?? row.customer_id,
+      sortValue: (row) => nameOf(row.customer_id).toLowerCase(),
       cell: (row) => (
-        <Link to={`/isp/customer/${row.customer_id}`}>
-          {names.get(row.customer_id) ?? row.customer_id}
-        </Link>
+        <Link to={`/isp/customer/${row.customer_id}`}>{nameOf(row.customer_id)}</Link>
       ),
     },
     {

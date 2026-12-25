@@ -30,6 +30,7 @@ import { Plus, UserPlus } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Customer, CustomerState, UsedAgainstSold } from '@/api/types/isp';
+import { destination } from '@/app/destinations';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { confirm } from '@/design/Dialog';
@@ -43,13 +44,13 @@ import { toast } from '@/design/Toast';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { formatCount } from '@/lib/format';
 import { CustomerDialog } from './CustomerDialog';
+import { DraftDialog } from './DraftDialog';
 import {
   useArrears,
   useCalendar,
   useCustomers,
   useDeleteCustomer,
   useLinks,
-  useSetCustomerState,
   useSummary,
   useUsage,
 } from './data';
@@ -65,6 +66,7 @@ import {
 import { owedById, owedCell } from './ageing';
 import { cursorParam, usePages } from './paging';
 import { STATE_WORDS } from './records';
+import { StateDialog } from './StateDialog';
 import styles from './isp.module.css';
 
 const PAGE = 50;
@@ -118,8 +120,12 @@ export function Customers() {
   const arrears = useArrears();
   const summary = useSummary();
   const links = useLinks();
-  const setState = useSetCustomerState();
   const remove = useDeleteCustomer();
+  const [marking, setMarking] = useState<{ customer: Customer; to: CustomerState } | null>(null);
+  const [drafting, setDrafting] = useState<string | null>(null);
+  // An invoice is read on the invoices' tab, which the address can open.
+  const openInvoice = (id: string) =>
+    void navigate(`${destination('isp').path}/invoices?invoice=${encodeURIComponent(id)}`);
 
   const usageById = useMemo(() => {
     const index = new Map<string, UsedAgainstSold>();
@@ -341,27 +347,13 @@ export function Customers() {
           rowActions={(row) => [
             { label: 'Open', onSelect: () => void navigate(`/isp/customer/${row.id}`) },
             { label: 'Edit details…', onSelect: () => setEditing({ open: true, customer: row }) },
+            { label: 'Draft an invoice…', onSelect: () => setDrafting(row.id) },
             { type: 'separator' },
             ...(['active', 'suspended', 'cancelled'] as CustomerState[])
               .filter((state) => state !== row.state)
               .map((state) => ({
-                label: `Mark ${STATE_WORDS[state].label.toLowerCase()}`,
-                onSelect: () => {
-                  void (async () => {
-                    const ok = await confirm({
-                      title: `Mark ${row.name} ${STATE_WORDS[state].label.toLowerCase()}?`,
-                      description: STATE_WORDS[state].consequence,
-                      confirmLabel: `Mark ${STATE_WORDS[state].label.toLowerCase()}`,
-                    });
-                    if (!ok) return;
-                    setState.mutate(
-                      { id: row.id, state },
-                      {
-                        onSuccess: (change) => toast.success(change.note),
-                      },
-                    );
-                  })();
-                },
+                label: `Mark ${STATE_WORDS[state].label.toLowerCase()}…`,
+                onSelect: () => setMarking({ customer: row, to: state }),
               })),
             { type: 'separator' },
             {
@@ -438,6 +430,17 @@ export function Customers() {
         open={editing.open}
         customer={editing.customer}
         onClose={() => setEditing({ open: false, customer: null })}
+      />
+      <StateDialog
+        change={marking}
+        onClose={() => setMarking(null)}
+        onOpenInvoice={openInvoice}
+      />
+      <DraftDialog
+        open={drafting !== null}
+        customerId={drafting}
+        onClose={() => setDrafting(null)}
+        onOpenInvoice={openInvoice}
       />
     </div>
   );

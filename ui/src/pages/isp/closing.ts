@@ -1,0 +1,136 @@
+/**
+ * A plan's last day: how the days a plan runs are written, what ending one
+ * leaves to settle, and which days its final bill is for. No React in here.
+ *
+ * A plan that ends in the middle of a month leaves money on one side or the
+ * other: days that are on no bill, or days somebody was charged for that will
+ * never come. Which of the two, and how much, is the engine's answer
+ * (`Closing`); what is worked out here is only a sentence before the plan has
+ * ended, from the dates the engine gave — never an amount.
+ */
+
+import type { Closing, Day, PlanStanding, Standing, SubscriptionRow } from '@/api/types/isp';
+import type { StatusTone } from '@/design/tone';
+import { stretchText } from './billing-rows';
+
+export interface RunningWords {
+  label: string;
+  tone: StatusTone;
+  /** What belongs under it: where it came from, or why it ended. */
+  note: string | null;
+}
+
+/**
+ * From when to when a plan runs, as its row says it.
+ *
+ * Its last day is said as a last day (`until`, `ended`), because the day
+ * itself is charged; and a plan that was taken back before it began is not
+ * "ended" on any day.
+ */
+export function runningWords(
+  row: Pick<SubscriptionRow, 'first_day' | 'last_day' | 'state' | 'end_reason'>,
+  today: Day | null,
+): RunningWords {
+  const join = (...parts: string[]) => parts.filter((part) => part !== '').join(' · ') || null;
+  if (row.last_day === null && row.state === 'ended') {
+    return {
+      label: 'never ran',
+      tone: 'idle',
+      note: join(`it was to begin ${row.first_day}`, row.end_reason),
+    };
+  }
+  if (row.last_day !== null && row.state === 'ended') {
+    return {
+      label: `ended ${row.last_day}`,
+      tone: 'idle',
+      note: join(`since ${row.first_day}`, row.end_reason),
+    };
+  }
+  if (today !== null && row.first_day > today) {
+    return {
+      label: `from ${row.first_day}`,
+      tone: 'info',
+      note: join('not begun yet', row.last_day === null ? '' : `until ${row.last_day}`),
+    };
+  }
+  return row.last_day === null
+    ? { label: `since ${row.first_day}`, tone: 'ok', note: null }
+    : {
+        label: `until ${row.last_day}`,
+        tone: 'warn',
+        note: join(`since ${row.first_day}`, row.end_reason),
+      };
+}
+
+/** How far a plan is billed, for the line under it. */
+export function billedText(plan: Pick<PlanStanding, 'billed_to'> | undefined): string | null {
+  if (!plan) return null;
+  return plan.billed_to === null ? 'on no bill yet' : `billed to ${plan.billed_to}`;
+}
+
+/** What ending a plan on this day leaves to settle, said before it is ended. */
+export function endingNote(
+  plan: Pick<PlanStanding, 'billed_to' | 'next'>,
+  lastDay: Day,
+): string {
+  const parts: string[] = [];
+  const open = plan.next?.first_day ?? null;
+  if (open !== null && open <= lastDay) {
+    parts.push(
+      `${stretchText({ first_day: open, last_day: lastDay })} is on no bill yet: the final bill is offered next.`,
+    );
+  }
+  if (plan.billed_to !== null && plan.billed_to > lastDay) {
+    parts.push(
+      `It is billed to ${plan.billed_to} already: what was charged for the days after ${lastDay} can be credited next.`,
+    );
+  }
+  return parts.length === 0 ? 'It is billed to that day, so nothing is left to settle.' : parts.join(' ');
+}
+
+/** The days of a final bill, and the plan it is for when it is for one alone. */
+export interface FinalBill {
+  firstDay: Day;
+  lastDay: Day;
+  plan?: string;
+}
+
+/**
+ * What is still to be billed of the plans that ended, as one bill: from the
+ * first day of any of them that is on none to the last.
+ *
+ * When another plan of theirs goes on, the bill is for the ended one alone.
+ * A bill for the days would otherwise charge the other plan for part of a
+ * month too, and leave the rest of that month for a second bill.
+ */
+export function finalBill(closings: readonly Closing[], othersGoOn: boolean): FinalBill | null {
+  const open = closings.flatMap(({ subscription_id, unbilled }) =>
+    unbilled ? [{ plan: subscription_id, ...unbilled }] : [],
+  );
+  const [first] = open;
+  if (!first) return null;
+  return {
+    firstDay: open.reduce((day, row) => (row.first_day < day ? row.first_day : day), first.first_day),
+    lastDay: open.reduce((day, row) => (row.last_day > day ? row.last_day : day), first.last_day),
+    ...(othersGoOn && open.length === 1 ? { plan: first.plan } : {}),
+  };
+}
+
+/** Does another plan of theirs go on once these have ended? */
+export function othersGoOn(billing: Standing, ended: readonly string[]): boolean {
+  return billing.plans.some(
+    (plan) =>
+      !ended.includes(plan.subscription_id) &&
+      (plan.last_day === null || plan.last_day > billing.today),
+  );
+}
+
+/** Is there anything left to do about plans that ended? */
+export function leftToSettle(closings: readonly Closing[]): boolean {
+  return closings.some((closing) => closing.unbilled !== null || closing.beyond.length > 0);
+}
+
+/** The engine's sentences begin in the middle of a line; on their own they begin one. */
+export function sentence(text: string): string {
+  return text === '' ? text : `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
