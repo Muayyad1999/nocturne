@@ -211,6 +211,12 @@ describe('the strip', () => {
     await announce(firing({ severity: 'medium', title: 'Fan speed high', device: 'AS1' }));
     expect(polite()?.textContent).toBe('Medium alert: Fan speed high, AS1');
     expect(assertive()?.textContent).toBe('');
+
+    // The next alert in the same words is said as well: a screen reader reads what is new in the page.
+    const said = polite()?.firstChild;
+    await announce(firing({ severity: 'medium', title: 'Fan speed high', device: 'AS1' }));
+    expect(polite()?.textContent).toBe('Medium alert: Fan speed high, AS1');
+    expect(polite()?.firstChild).not.toBe(said);
   });
 
   it('a press that began on another line does nothing, however long it was held', async () => {

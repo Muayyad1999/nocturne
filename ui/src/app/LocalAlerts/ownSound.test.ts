@@ -108,9 +108,11 @@ describe('a sound of your own', () => {
     expect(decode).toHaveBeenCalledTimes(2);
 
     // Made louder and chosen again: the same name, the same size, the same length, another sound.
-    await keepOwnSound(file('horn.ogg', '12.34'), ['critical'], browser);
-    await ownSoundBuffer(context, browser);
-    expect(decode).toHaveBeenCalledTimes(3);
+    for (const times of [3, 4]) {
+      await keepOwnSound(file('horn.ogg', '12.34'), ['critical'], browser);
+      await ownSoundBuffer(context, browser);
+      expect(decode).toHaveBeenCalledTimes(times);
+    }
   });
 
   it('that no longer decodes, or that the browser threw away, is null, and the settings can say why', async () => {

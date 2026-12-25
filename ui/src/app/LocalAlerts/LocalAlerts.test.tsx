@@ -166,8 +166,22 @@ describe('local alerts in the shell', () => {
     expect(audio.made).toHaveLength(1);
     expect(soundItem()?.textContent).toBe('Sound on');
     expect(address).toBe('/devices');
-    await click(soundItem()!);
+    // A screen reader presses it with a click alone.
+    const clickAlone = () => soundItem()!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await act(async () => clickAlone());
     expect(address).toBe('/settings/screen');
+
+    // The space bar turns sound on as it goes down, and clicks as it comes up.
+    act(() => root?.unmount());
+    Object.assign(activation, { hasBeenActive: false, isActive: false });
+    await openPage();
+    expect(soundItem()?.textContent).toBe('Sound waits for a click');
+    activation.use();
+    soundItem()!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    await pass(80);
+    expect(soundItem()?.textContent).toBe('Sound on');
+    await act(async () => clickAlone());
+    expect(address).toBe('/devices');
   });
 
   it('an alert reaches the strip, the speakers, the bell and the tab, and stops at a choice made in the settings', async () => {
