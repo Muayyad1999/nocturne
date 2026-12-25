@@ -3613,7 +3613,7 @@ end
         );
         assert_eq!(
             remediate(suspended, active, Syntax::Ios).commands,
-            ["vlan 20", "state active", "name Voice", "exit"]
+            ["vlan 20", "name Voice", "state active", "exit"]
         );
         assert!(remediate(active, "vlan 20\n name Voice\n state active\n", Syntax::Ios).is_empty());
     }

@@ -339,9 +339,9 @@ what the change is predicted from and goes back to:
   is suspended or shut down) is checked and can be put back;
 * it is read again at the drift check ("the VLANs of X changed since this was
   planned — plan again"), at the configuration check, and after a rollback;
-* the version stored, `base_sha256` and `predicted_sha256`'s base stay what
-  they are for any plan: the version is what the device printed. A plan with
-  something in `apart` has it in its hash;
+* the version stored and `base_sha256` are, as for any plan, of what the
+  device printed; what it keeps apart is in `plan.apart`, and in the plan's
+  hash;
 * a read that fails, or is only partly good, refuses the plan ("they could
   not be read on their own … without them this can be neither checked nor
   undone"): that a device shows none is not that it has none. So does a line
