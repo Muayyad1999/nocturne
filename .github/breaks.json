@@ -1,0 +1,100 @@
+[
+ {
+  "name": "the tray says its first number for ever",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        if before == Some(now) {\n            return;\n        }\n",
+  "new": "        if before.is_some() {\n            return;\n        }\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "a change the taskbar refused is taken for made",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "                tracing::warn!(%err, \"the tray icon could not be changed\");\n                None\n",
+  "new": "                tracing::warn!(%err, \"the tray icon could not be changed\");\n                Some(now)\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the picture is written anew for every number",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "            if before.map(|count| count > 0) != Some(now > 0) {\n",
+  "new": "            if before != Some(now) {\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the taskbar button that comes back stays unmarked",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        if places.loses_the_badge() {\n            self.badge(places);\n        }\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the Dock icon is told its number again at every change of focus",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        if places.loses_the_badge() {\n",
+  "new": "        if places.loses_the_badge() || places.has_window() {\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "a system without a taskbar is asked again and again",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "                self.no_badge.store(true, Ordering::SeqCst);\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "a system without a taskbar ends the program",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        match catch_unwind(AssertUnwindSafe(|| places.badge(now))) {\n",
+  "new": "        let told: std::thread::Result<_> = Ok(places.badge(now));\n        match told {\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "a number that came before the window is never put on its button",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        if !places.has_window() || self.no_badge.load(Ordering::SeqCst) {\n            return;\n        }\n        let now = self.firing();\n        self.on_badge.store(now, Ordering::SeqCst);\n",
+  "new": "        let now = self.firing();\n        self.on_badge.store(now, Ordering::SeqCst);\n        if !places.has_window() || self.no_badge.load(Ordering::SeqCst) {\n            return;\n        }\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the button's mark stays when everything is resolved",
+  "file": "apps/desktop/src-tauri/src/tray.rs",
+  "old": "        if self.on_badge.load(Ordering::SeqCst) != firing {\n",
+  "new": "        if self.on_badge.load(Ordering::SeqCst) < firing {\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the signs do not hear that the window came back",
+  "file": "apps/desktop/src-tauri/src/lib.rs",
+  "old": "            state.signs.window_changed(&handle);\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "the shell does not hear whether the person is looking",
+  "file": "apps/desktop/src-tauri/src/lib.rs",
+  "old": "            state.attention.focus_changed(&main, *focused);\n",
+  "new": "            let _ = focused;\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "a window closed into the tray is taken to be in front",
+  "file": "apps/desktop/src-tauri/src/lib.rs",
+  "old": "                state.attention.focus_changed(&main, false);\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "nothing counts the alerts",
+  "file": "apps/desktop/src-tauri/src/lib.rs",
+  "old": "    tauri::async_runtime::spawn(tray::count_alerts(&state.app, move |firing| {\n",
+  "new": "    drop(tray::count_alerts(&state.app, move |firing| {\n",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ },
+ {
+  "name": "a notification without its title",
+  "file": "apps/desktop/src-tauri/src/lib.rs",
+  "old": "            .title(notification.title)\n",
+  "new": "",
+  "test": "(dpkg -s libwebkit2gtk-4.1-dev || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf)) > /dev/null 2>&1 && cargo test -p nocturne-desktop --lib -- tray:: the_programs_own_window"
+ }
+]
