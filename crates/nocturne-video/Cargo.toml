@@ -1,0 +1,33 @@
+[package]
+name = "nocturne-video"
+description = "Video of cameras and recorders without a codec: RTSP and RTP, H.264, H.265, JPEG and sound taken apart, clips as MP4, recorders' files read, and a camera for the lab. No knowledge of the application, of a maker or of a device."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# A camera that is none, for the lab and for the test of this computer's own
+# decoders. It ships. Its pictures are JPEG.
+camera = []
+# The same camera's pictures in H.264 and H.265. Apart, and not in what people
+# install, until the owner has decided what sending them there takes in patent
+# licences. Every test has it.
+camera-h26x = ["camera"]
+
+[dependencies]
+# Signing in: the one implementation RTSP shares with HTTP.
+nocturne-transport.workspace = true
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
