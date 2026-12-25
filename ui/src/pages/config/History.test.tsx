@@ -276,6 +276,49 @@ describe('two ticks', () => {
   });
 });
 
+describe('a box that is ticked', () => {
+  const box = (number: number) =>
+    host.querySelector(`[aria-label="Compare version ${number}"]`) as HTMLInputElement;
+
+  it('is ticked at once, before the address has followed', async () => {
+    const go = vi.fn();
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <HistoryTab
+            coverage={COVERAGE}
+            loading={false}
+            place={readPlace(new URLSearchParams('device=d1'))}
+            go={go}
+            unsaved={undefined}
+            onBackUp={onBackUp}
+            backingUp={false}
+          />
+        </MemoryRouter>,
+      );
+      await vi.dynamicImportSettled();
+    });
+    await tick(4);
+    await tick(2);
+    expect(go).toHaveBeenLastCalledWith({ version: 400, against: 200, view: null, line: null });
+    expect([box(4).checked, box(3).checked, box(2).checked]).toEqual([true, false, true]);
+  });
+
+  it('stays when the other one is unticked, and none stays when the comparison is left', async () => {
+    await open('/config/history?device=d1&version=400&against=200');
+    expect([box(4).checked, box(2).checked]).toEqual([true, true]);
+    await tick(4);
+    expect([box(4).checked, box(2).checked]).toEqual([false, true]);
+    expect(address).toBe('/config/history?device=d1&version=400');
+    await tick(3);
+    expect(title()).toContain('Version 3 compared with version 2');
+    await click(button(/^Stop comparing$/));
+    expect([box(3).checked, box(2).checked]).toEqual([false, false]);
+    await act(async () => back());
+    expect([box(3).checked, box(2).checked]).toEqual([true, true]);
+  });
+});
+
 describe('what else is offered', () => {
   it('counts the versions of this history, not those of running and startup together', async () => {
     await open('/config/history?device=d1');

@@ -1,6 +1,8 @@
 //! Comparing configurations: two versions of a device, what a device runs
 //! against what it has saved, or two devices.
 
+use std::collections::HashMap;
+
 use nocturne_app::{App, AppError, AppResult, Router};
 use nocturne_drivers::hier::{self, TextDiff};
 use serde::{Deserialize, Serialize};
@@ -102,23 +104,21 @@ impl Side {
 /// order the sections first appear.
 fn sections(diff: &TextDiff, old: &Outline, new: &Outline) -> Vec<SectionChange> {
     let mut sections: Vec<SectionChange> = Vec::new();
+    let mut at: HashMap<Vec<String>, usize> = HashMap::new();
     for line in &diff.lines {
         let (path, added) = match (line.tag.as_str(), line.old_line, line.new_line) {
             ("-", Some(no), _) => (old.section_of(no), false),
             ("+", _, Some(no)) => (new.section_of(no), true),
             _ => continue,
         };
-        let index = match sections.iter().position(|section| section.path == path) {
-            Some(index) => index,
-            None => {
-                sections.push(SectionChange {
-                    path,
-                    added: 0,
-                    removed: 0,
-                });
-                sections.len() - 1
-            }
-        };
+        let index = *at.entry(path).or_insert_with_key(|path| {
+            sections.push(SectionChange {
+                path: path.clone(),
+                added: 0,
+                removed: 0,
+            });
+            sections.len() - 1
+        });
         if added {
             sections[index].added += 1;
         } else {
@@ -220,7 +220,9 @@ fn compare(app: &App, a: Side, b: Side, how: How, view: View) -> DiffResult {
             own = Some(set_aside);
             own::fold(diff, view.context)
         }
-        _ => hier::text_diff(&old, &new, Some(view.context)),
+        // Folded here: the engine looks for each line's nearest change among all of
+        // them, which two large devices with nothing in common would wait for.
+        _ => own::fold(hier::text_diff(&old, &new, None), view.context),
     };
     let sections = sections(&diff, &old_outline, &new_outline);
     DiffResult {

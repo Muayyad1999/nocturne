@@ -166,6 +166,21 @@ describe('two devices side by side', () => {
     expect(words()).toContain('Taken for SW1’s own: SW1, 10.0.99.11/24. For SW2’s own: SW2.');
   });
 
+  it('moves the box that hides names at once, and follows the address when that changes', () => {
+    answers.compare = { data: DIFF };
+    compare({ other: 'd2' });
+    const box = () => host.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    act(() => box().click());
+    // The address has not changed yet: nobody has rendered another place.
+    expect(box().checked).toBe(true);
+    expect(go).toHaveBeenLastCalledWith({ hideOwn: true }, 'refine');
+    expect(answers.asked.at(-1)).toMatchObject({ hide_own: true });
+    compare({ other: 'd2', hideOwn: true });
+    expect(box().checked).toBe(true);
+    compare({ other: 'd2', hideOwn: false });
+    expect(box().checked).toBe(false);
+  });
+
   it('compares an old version of the device when that is the one on screen', () => {
     answers.compare = { data: DIFF };
     compare({ other: 'd2', version: 200 }, version('d1', 2));

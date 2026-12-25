@@ -75,13 +75,22 @@ export function DevicePane({
   const otherName = otherRow?.name ?? 'the other device';
   const nothingStored = otherRow !== undefined && otherRow[kind] === undefined;
 
+  // The box moves the moment it is pressed; the address follows a moment later, and
+  // is followed when something else has changed it.
+  const [hideOwn, setHideOwn] = useState(place.hideOwn);
+  const [followed, setFollowed] = useState(place.hideOwn);
+  if (followed !== place.hideOwn) {
+    setFollowed(place.hideOwn);
+    setHideOwn(place.hideOwn);
+  }
+
   const compared = useCompare(
     other !== null && !nothingStored
       ? {
           a: version ? { version_id: version.id } : { device_id: deviceId },
           b: { device_id: other },
           kind,
-          hide_own: place.hideOwn,
+          hide_own: hideOwn,
           redact: !revealed,
         }
       : null,
@@ -104,7 +113,13 @@ export function DevicePane({
             kind={kind}
           />
         </div>
-        <Checkbox checked={place.hideOwn} onChange={(event) => go({ hideOwn: event.target.checked }, 'refine')}>
+        <Checkbox
+          checked={hideOwn}
+          onChange={(event) => {
+            setHideOwn(event.target.checked);
+            go({ hideOwn: event.target.checked }, 'refine');
+          }}
+        >
           Hide what is only the other’s name or address
         </Checkbox>
         <div className={styles.paneActions}>

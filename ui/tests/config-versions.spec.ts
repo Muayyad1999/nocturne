@@ -31,7 +31,8 @@ let stage: Stage;
 let backend: Backend;
 
 test.beforeAll(async () => {
-  test.setTimeout(300_000);
+  // Where no built server is named (NOCTURNE_SERVER_BIN), this builds it first.
+  test.setTimeout(600_000);
   stage = await startStage();
   backend = stage.backend;
 });

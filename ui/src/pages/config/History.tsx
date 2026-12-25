@@ -264,28 +264,34 @@ function Loaded({
   const asked = useListed(versions, place.against);
   const against =
     asked.version?.device_id === deviceId && asked.version.kind === kind ? asked.version : undefined;
-  /** One version ticked, and nothing to compare it with yet. */
-  const [ticked, setTicked] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<'old' | ConfigVersion | null>(null);
 
-  const comparing = place.against !== null && version.version !== undefined;
-  const ticks = comparing
-    ? [place.against as number, (version.version as ConfigVersion).id]
-    : ticked === null
-      ? []
-      : [ticked];
+  /** The two versions the address compares, the older one first. */
+  const pair =
+    place.against !== null && version.version !== undefined ? [place.against, version.version.id] : [];
+  const comparing = pair.length === 2;
+
+  // A box is ticked the moment it is pressed; the address follows a moment later.
+  // When something else changes the address (a link, Back, another version that is
+  // opened), the boxes follow it. One tick alone is in no address, and stays.
+  const [ticks, setTicks] = useState<number[]>(pair);
+  const [followed, setFollowed] = useState(pair.join());
+  if (followed !== pair.join()) {
+    setFollowed(pair.join());
+    if (comparing || ticks.length === 2) setTicks(pair);
+  }
 
   const onTick = (id: number) => {
     const rest = ticks.filter((entry) => entry !== id);
-    if (rest.length === ticks.length && ticks.length > 0) {
-      // A second one, or a third in place of the older of the two.
-      const pair = [ticks[ticks.length - 1] as number, id].sort((a, b) => a - b);
-      setTicked(null);
-      go({ version: pair[1], against: pair[0], view: null, line: null });
+    if (rest.length < ticks.length) {
+      setTicks(rest);
+      if (comparing) go({ against: null, view: null });
       return;
     }
-    setTicked(rest.length === ticks.length ? id : (rest[0] ?? null));
-    if (comparing) go({ against: null, view: null });
+    // A second one, or a third in place of the older of the two.
+    const next = [...ticks.slice(-1), id].sort((a, b) => a - b);
+    setTicks(next);
+    if (next.length === 2) go({ version: next[1], against: next[0], view: null, line: null });
   };
 
   const beside = versions.findIndex((entry) => entry.id === version.version?.id);
@@ -406,7 +412,7 @@ function Loaded({
           onClose={() => setDeleting(null)}
           onDeleted={(ids) => {
             setDeleting(null);
-            setTicked(null);
+            setTicks([]);
             const lost = [place.version, place.against].some((id) => id !== null && ids.includes(id));
             if (lost) go({ version: null, against: null, line: null }, 'refine');
           }}
