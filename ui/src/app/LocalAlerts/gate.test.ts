@@ -184,7 +184,9 @@ describe('the sound gate', () => {
     const target = new EventTarget();
     const gate = createGate({ AudioContext: Limited, userActivation: undefined, getAutoplayPolicy: undefined, target });
     gate.start({ desktop: false, withoutClick: false });
-    for (const expected of ['waiting', 'waiting', 'running']) {
+    // "Turn on sound here" is answered, not thrown at.
+    await expect(gate.unlock()).resolves.toBe('waiting');
+    for (const expected of ['waiting', 'running']) {
       target.dispatchEvent(new Event('pointerdown'));
       await vi.advanceTimersByTimeAsync(0);
       expect(gate.snapshot().state).toBe(expected);

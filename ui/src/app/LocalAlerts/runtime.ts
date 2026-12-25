@@ -19,7 +19,7 @@ import type { Alert, AlertsChangedEvent, ChannelRow, NotifyScreenTestedEvent, Sc
 import { formatDate, formatTime } from '@/lib/time';
 import type { Attention } from './attention';
 import type { BrowserNotifier } from './browserNotify';
-import { BURST_MS, BurstQueue, composeBurst, RATE_WINDOW_MS, RateLimit, type BurstItem } from './burst';
+import { BurstQueue, composeBurst, RATE_WINDOW_MS, RateLimit, type BurstItem } from './burst';
 import { EngineClock } from './clock';
 import {
   decideNotice,
@@ -54,7 +54,7 @@ import {
 import { createPlayer } from './player';
 import { DEFAULT_PREFS, mutedNow } from './prefs';
 import { quietHoldsBack } from './quiet';
-import { dueSlot, repeats, settleHeard, slotAt, slotCount, slotMoment, snoozedAt, soundStopped, type Heard } from './schedule';
+import { dueSlot, repeats, settleHeard, slotAt, slotCount, snoozedAt, soundStopped, type Heard } from './schedule';
 import { severityRank, severityWord } from './severity';
 import { spokenLine, testSpokenLine, type Speaker } from './speech';
 import { setVolume } from './synth';
@@ -469,17 +469,13 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       // Another tab plays it, and records it for this one.
       if (!apis.election.isSpeaker()) return;
       const item = slotItem(alert, channel, slot, slot === 0);
-      // The two seconds of a burst are there to gather what falls due
-      // together, and to let the strip name the alert before its first tone.
-      // A slot that began longer ago than that, of an alert the strip already
-      // names, has had both. And a tab hidden for minutes has no two seconds
-      // to give: its timers run once a minute, so a burst set off by one of
-      // them would come a minute later, when the slot is over. That one look
-      // finds all there is to gather, and the strip is written before the
-      // first tone all the same.
-      const moment = slotMoment(alert, channel.screen, slot);
-      const waited = named(alert.id, local) && moment !== null && now - moment >= BURST_MS;
-      if (!flushing && (timersLate || waited)) late.push(item);
+      // The two seconds of a burst gather what falls due together, and let
+      // the strip name the alert before its first tone. A tab hidden for
+      // minutes has no two seconds to give: its timers run once a minute, so
+      // a burst set off by one of them would come a minute later, when the
+      // slot is over. That one look finds all there is to gather, and the
+      // strip is written before the first tone all the same.
+      if (timersLate && !flushing) late.push(item);
       else burst.add(item);
     };
 

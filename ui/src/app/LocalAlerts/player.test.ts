@@ -126,11 +126,11 @@ describe('one sound at a time', () => {
     const { audio, play } = await player();
     play(item({}), ['a']);
     const end = 0.03 + 2;
-    // A burst is two seconds, a siren as long: the next one can be due in its last ramp.
-    await pass(2_000);
+    // A burst is two seconds and a siren as long: the next one can be due a moment before the end.
+    await pass(1_900);
     play(item({ key: 'b:0', alertId: 'b', severity: 'low', sound: 'chime' }), ['b']);
     expect(audio.frequencies().slice(8)).toEqual([1046.5, 1318.51]);
-    expect(audio.notes[8]?.at).toBeGreaterThanOrEqual(end - 0.001);
+    expect(audio.notes[8]?.at).toBeCloseTo(end);
     expect(audio.notes[7]?.until).toBeCloseTo(end);
   });
 

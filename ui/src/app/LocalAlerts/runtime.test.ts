@@ -186,6 +186,20 @@ describe('quiet hours, mute and silence here', () => {
     screen.runtime.silence(other.id);
     expect(JSON.parse(storage.getItem(SILENCED_KEY) ?? '{}')).toEqual({ [other.id]: 'silenced' });
   });
+
+  it('the end of an alert silenced here is shown, and not heard', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    screen.runtime.silence(alert.id);
+    const [notes, lines] = [screen.frequencies().length, screen.speech.lines.length];
+    screen.change({ ...alert, state: 'resolved', resolved_at: Date.now() }, 'resolved');
+    expect(screen.lines()).toMatchObject([{ kind: 'resolved', status: 'Resolved' }]);
+    await pass(3_000);
+    expect(screen.frequencies()).toHaveLength(notes);
+    expect(screen.speech.lines).toHaveLength(lines);
+  });
 });
 
 function localTime(at: number): string {
@@ -222,6 +236,20 @@ describe('an answer', () => {
     expect(cut(screen).length).toBeGreaterThan(0);
   });
 
+  it('takes the alert out of what this screen remembers, so that a wall does not carry a year of them', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const heard = () => Object.keys(JSON.parse(screen.storage.getItem(HEARD_KEY) ?? '{}'));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    expect(heard()).toEqual([alert.id]);
+    screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+    const next = firing();
+    screen.announce(next);
+    await pass(3_000);
+    expect(heard()).toEqual([next.id]);
+  });
+
   it('is not undone by an older change that arrives after it', async () => {
     const screen = await started(screenHarness({ desktop: true }));
     const alert = firing();
@@ -239,11 +267,6 @@ describe('an answer', () => {
     await pass(MINUTE);
     expect(screen.lines()).toEqual([]);
     expect(screen.sirens()).toBe(1);
-    // And what was remembered about it goes, so that a wall screen does not carry a year of alerts.
-    const next = firing();
-    screen.announce(next);
-    await pass(3_000);
-    expect(Object.keys(JSON.parse(screen.storage.getItem(HEARD_KEY) ?? '{}'))).toEqual([next.id]);
   });
 });
 

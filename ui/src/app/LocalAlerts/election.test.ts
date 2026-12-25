@@ -211,6 +211,26 @@ describe('one tab plays', () => {
     vi.unstubAllGlobals();
   });
 
+  it('a hidden tab that plays is known to the tab in front, though its own timer runs once a minute', async () => {
+    const set = globalThis.setInterval;
+    const Channel = fakeBroadcast();
+    const tab = (id: string) => createElection({ desktop: false, locks: undefined, BroadcastChannel: Channel, id, now: () => Date.now() });
+    vi.stubGlobal('setInterval', (callback: () => void) => set(callback, 60_000));
+    const hidden = tab('hidden');
+    vi.unstubAllGlobals();
+    const front = tab('front');
+    for (const election of [hidden, front]) election.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(10);
+    hidden.clicked();
+    // By its own heartbeat alone it would be taken for gone within seconds, and both would play.
+    const changed = vi.fn();
+    front.subscribe(changed);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect([hidden.isSpeaker(), front.isSpeaker()]).toEqual([true, false]);
+    expect(changed).not.toHaveBeenCalled();
+    for (const election of [hidden, front]) election.dispose();
+  });
+
   it('a tab that is closed tells the others, and one that vanished is found out by its silence', async () => {
     const Channel = fakeBroadcast();
     let leave: () => void = () => {};
