@@ -292,5 +292,9 @@ fn discard(snapshot: &mut Snapshot) {
     }));
 }
 
+// What the agent says is compared with what the kernel says, which this
+// reads the way Linux tells it.
+#[cfg(all(test, target_os = "linux"))]
+mod snmpd;
 #[cfg(test)]
 mod tests;

@@ -578,6 +578,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "checks.get",
             "checks.history",
             "checks.kinds",
+            "collect.failures",
             "collect.status",
             "compliance.policies.get",
             "compliance.policies.list",

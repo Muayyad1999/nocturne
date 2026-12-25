@@ -2,7 +2,7 @@
 //!
 //! Every table is written by hand (synthetic): laid out the way the MIBs say,
 //! or the way published recordings of real agents show their makers get it
-//! wrong. What net-snmp's own agent serves is read in `tests/snmpd.rs`.
+//! wrong. What net-snmp's own agent serves is read in `snmpd.rs`.
 
 use std::time::Duration;
 

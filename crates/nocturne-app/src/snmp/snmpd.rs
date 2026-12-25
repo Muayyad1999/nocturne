@@ -1,0 +1,266 @@
+//! Reading tables from net-snmp's own agent, when it is installed.
+//!
+//! The scripted agents of the other tests answer the way this project's
+//! engine writes answers. This one is somebody else's: it packs its pages its
+//! own way, ends its tables its own way, and lists the interfaces and the ARP
+//! cache of the machine the test runs on, which are compared with what the
+//! kernel says of them. A computer is no switch, so its bridge tables are
+//! **synthetic**: written by hand here, served by the agent through
+//! `override` lines, on the machine's real interface numbers.
+//!
+//! The agent is a private one on a free loopback port, with a temporary
+//! configuration — nothing is read from or written to `/etc/snmp` — and is
+//! killed again. Where net-snmp is not installed, or does not start, a test
+//! prints a note and passes.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
+
+use crate::App;
+use crate::testing::snmp::collect;
+use crate::testing::{builder, lab};
+
+const COMMUNITY: &str = "nocturne-tables";
+
+/// A private `snmpd`, killed when dropped.
+struct Snmpd {
+    child: Child,
+    port: u16,
+    _dir: tempfile::TempDir,
+}
+
+impl Drop for Snmpd {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn snmpd() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(["/usr/sbin", "/usr/local/sbin", "/usr/bin"].map(PathBuf::from))
+        .map(|dir| dir.join("snmpd"))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Start one that serves `overrides` besides what it knows by itself.
+fn start(overrides: &str) -> Option<Snmpd> {
+    let Some(program) = snmpd() else {
+        eprintln!("net-snmp's snmpd is not installed: skipping this test");
+        return None;
+    };
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    let port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .and_then(|socket| socket.local_addr())
+        .expect("a free loopback UDP port")
+        .port();
+    let conf = dir.path().join("snmpd.conf");
+    std::fs::write(
+        &conf,
+        format!(
+            "rocommunity {COMMUNITY} 127.0.0.1\n\
+             agentaddress udp:127.0.0.1:{port}\n\
+             sysName nocturne-tables\n\
+             {overrides}"
+        ),
+    )
+    .expect("write the configuration");
+    let child = Command::new(program)
+        // -C -c: this file and nothing else. -f: stay in the foreground so
+        // the handle we hold is the agent itself.
+        .args(["-C", "-c"])
+        .arg(&conf)
+        .args(["-f", "-Lo"])
+        .env("SNMP_PERSISTENT_DIR", dir.path().join("persist"))
+        .env("SNMPCONFPATH", dir.path().join("conf"))
+        .env("HOME", dir.path())
+        .env("MIBS", "")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    Some(Snmpd {
+        child,
+        port,
+        _dir: dir,
+    })
+}
+
+/// An application with one device: this agent, and no other way to it. Under
+/// the profile of what it is, which leaves its interfaces' names alone.
+async fn app_for(agent: &Snmpd) -> (App, String) {
+    let app = lab(builder(), &[]).await.app;
+    let credential = app
+        .rpc(
+            "credentials.create",
+            json!({"name": "agents", "snmp_version": "v2c", "snmp_community": COMMUNITY}),
+        )
+        .await
+        .unwrap()["id"]
+        .clone();
+    let id = app
+        .rpc(
+            "devices.create",
+            json!({"name": "LOCALHOST", "address": "127.0.0.1", "profile": "linux",
+                   "transport": "none", "credential_id": credential,
+                   "monitor": {"enabled": true, "icmp": false, "snmp": true,
+                               "interval_s": 60, "snmp_port": agent.port}}),
+        )
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    (app, id)
+}
+
+/// Collect `kinds` as soon as the agent answers. `None` when it never does:
+/// installed, but not able to start here.
+async fn collect_when_ready(app: &App, id: &str, kinds: Value) -> Option<Value> {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let device = collect(app, id, kinds.clone()).await;
+        if device["error"].is_null() {
+            return Some(device);
+        }
+        if Instant::now() > until {
+            eprintln!(
+                "snmpd is here but did not answer ({}): skipping this test",
+                device["error"]
+            );
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn rows(app: &App, id: &str, kind: &str) -> Vec<Value> {
+    let stored = app
+        .rpc("collect.get", json!({"id": id, "kind": kind}))
+        .await
+        .unwrap();
+    assert_eq!(stored["source"], "snmp", "{stored}");
+    stored["rows"].as_array().unwrap().clone()
+}
+
+fn text(row: &Value, field: &str) -> String {
+    row[field].as_str().unwrap_or_default().to_string()
+}
+
+/// The machine's interfaces as the kernel numbers them.
+fn interfaces() -> Vec<(u32, String)> {
+    let Ok(entries) = std::fs::read_dir("/sys/class/net") else {
+        return Vec::new();
+    };
+    let mut found: Vec<(u32, String)> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let index = std::fs::read_to_string(entry.path().join("ifindex")).ok()?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            Some((index.trim().parse().ok()?, name))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// The kernel's ARP cache: address, MAC and interface of every entry that is
+/// complete.
+fn arp_cache() -> BTreeSet<(String, String, String)> {
+    std::fs::read_to_string("/proc/net/arp")
+        .unwrap_or_default()
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let [ip, _, _, mac, _, interface] = fields.as_slice() else {
+                return None;
+            };
+            let complete = *mac != "00:00:00:00:00:00";
+            complete.then(|| (ip.to_string(), mac.to_string(), interface.to_string()))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_arp_cache_of_this_machine_reads_as_the_kernel_has_it() {
+    let before = arp_cache();
+    let Some(agent) = start("") else { return };
+    let (app, id) = app_for(&agent).await;
+    let Some(device) = collect_when_ready(&app, &id, json!(["arp"])).await else {
+        return;
+    };
+    let after = arp_cache();
+    assert_eq!(device["collected"], json!(["arp"]), "{device}");
+    let read: BTreeSet<(String, String, String)> = rows(&app, &id, "arp")
+        .await
+        .iter()
+        .map(|row| (text(row, "ip"), text(row, "mac"), text(row, "interface")))
+        // The kernel lists its IPv6 neighbours elsewhere.
+        .filter(|(ip, _, _)| !ip.contains(':'))
+        .collect();
+    let steady: BTreeSet<_> = before.intersection(&after).cloned().collect();
+    if steady.is_empty() {
+        eprintln!("this machine's ARP cache is empty: only that nothing else was read is checked");
+    }
+    assert!(
+        steady.is_subset(&read),
+        "the kernel had {steady:?} all along, and {read:?} was read"
+    );
+    let ever: BTreeSet<_> = before.union(&after).cloned().collect();
+    assert!(
+        read.is_subset(&ever),
+        "{read:?} was read, and the kernel had only {ever:?}"
+    );
+}
+
+/// The objects are those of BRIDGE-MIB and Q-BRIDGE-MIB; the values are made
+/// up.
+#[tokio::test]
+async fn an_address_table_served_by_net_snmp_lands_on_the_machines_interfaces() {
+    let Some((index, name)) = interfaces().pop() else {
+        eprintln!("this machine lists no interfaces: skipping this test");
+        return;
+    };
+    let mut tables = String::new();
+    let mut serve = |oid: String, value: u32| {
+        let _ = writeln!(tables, "override 1.3.6.1.2.1.17.{oid} integer {value}");
+    };
+    // Bridge port 7 is that interface, and database 3 belongs to VLAN 30.
+    serve("1.4.1.2.7".into(), index);
+    serve("7.1.4.2.1.3.0.30".into(), 3);
+    // Two hundred stations, which is more than one answer holds.
+    for station in 1..=200 {
+        serve(format!("7.1.2.2.1.2.3.0.27.33.170.0.{station}"), 7);
+        serve(format!("7.1.2.2.1.3.3.0.27.33.170.0.{station}"), 3);
+    }
+    // And the switch's own address, which is on none of its ports.
+    serve("7.1.2.2.1.2.3.2.17.34.51.68.1".into(), 0);
+    serve("7.1.2.2.1.3.3.2.17.34.51.68.1".into(), 4);
+
+    let Some(agent) = start(&tables) else { return };
+    let (app, id) = app_for(&agent).await;
+    let Some(device) = collect_when_ready(&app, &id, json!(["mac_table"])).await else {
+        return;
+    };
+    if device["problems"][0]["code"] == "unsupported" {
+        eprintln!("this snmpd is built without `override`: skipping the assertions of this test");
+        return;
+    }
+    assert_eq!(device["collected"], json!(["mac_table"]), "{device}");
+    let read = rows(&app, &id, "mac_table").await;
+    let expected: Vec<Value> = (1..=200)
+        .map(|station| {
+            json!({"vlan": 30, "mac": format!("00:1b:21:aa:00:{station:02x}"),
+                   "interface": name, "kind": "dynamic", "bridge": null})
+        })
+        .collect();
+    assert_eq!(read, expected);
+}

@@ -2604,6 +2604,107 @@ snmp:
     }
 
     #[test]
+    fn an_agent_with_a_mac_table_per_vlan_is_asked_in_each_vlans_name() {
+        let yaml = r#"
+id: per_vlan
+name: One table per VLAN
+snmp:
+  mac_port: if_index
+  mac_per_vlan:
+    where:
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.2, is: 1}
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.4, matches: '^(?i:users|cameras)$'}
+    community: '@{vlan}'
+    context: 'vlan-{vlan}'
+"#;
+        let mut registry = Registry::empty();
+        let platform = registry.add(yaml, Origin::User).unwrap();
+        let snmp = &platform.profile.snmp;
+        assert_eq!(snmp.mac_port, SnmpMacPort::IfIndex);
+        let per_vlan = snmp.mac_per_vlan.as_ref().expect("the block");
+        assert_eq!(per_vlan.community_suffix(30), "@30");
+        assert_eq!(per_vlan.context_name(30), "vlan-30");
+        assert!(per_vlan.tests[0].holds("1") && !per_vlan.tests[0].holds("2"));
+        assert!(
+            per_vlan.tests[1].holds("Cameras"),
+            "a pattern is compiled here as it is in a list"
+        );
+
+        // It goes back out as it came in, and a platform that says nothing of
+        // it does not say that it says nothing.
+        let resolved = serde_json::to_value(snmp).unwrap();
+        assert_eq!(resolved["mac_port"], "if_index");
+        assert_eq!(resolved["mac_per_vlan"]["community"], "@{vlan}");
+        let again: SnmpSpec = serde_json::from_value(resolved).unwrap();
+        assert_eq!(again.mac_per_vlan, snmp.mac_per_vlan);
+        let silent = serde_json::to_value(SnmpSpec::default()).unwrap();
+        assert_eq!(silent.get("mac_port"), None);
+        assert_eq!(silent.get("mac_per_vlan"), None);
+
+        // A child has its parent's until it says something else.
+        let child = registry
+            .add(
+                "id: child\nname: Child\nextends: per_vlan\nsnmp:\n  mac_port: bridge_port\n",
+                Origin::User,
+            )
+            .unwrap();
+        assert_eq!(child.profile.snmp.mac_port, SnmpMacPort::BridgePort);
+        assert_eq!(child.profile.snmp.mac_per_vlan, snmp.mac_per_vlan);
+    }
+
+    #[test]
+    fn a_mac_table_per_vlan_that_could_not_be_asked_for_is_refused() {
+        let mut registry = Registry::empty();
+        let err = registry
+            .add(
+                r#"
+id: bad_per_vlan
+name: Bad
+snmp:
+  mac_per_vlan:
+    community: '@'
+    context: ''
+"#,
+                Origin::User,
+            )
+            .unwrap_err()
+            .to_string();
+        for expected in [
+            "snmp.mac_per_vlan: needs `where`",
+            "snmp.mac_per_vlan: `community` must say where the VLAN's number goes",
+            "snmp.mac_per_vlan: `context` must say where the VLAN's number goes",
+        ] {
+            assert!(err.contains(expected), "missing `{expected}` in: {err}");
+        }
+        let err = registry
+            .add(
+                r#"
+id: bad_tests
+name: Bad
+snmp:
+  mac_per_vlan:
+    where: [{oid: vtpVlanState, is: 1}, {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.3}]
+    community: '@{vlan}'
+    context: 'vlan-{vlan}'
+"#,
+                Origin::User,
+            )
+            .unwrap_err()
+            .to_string();
+        for expected in [
+            "snmp.mac_per_vlan: where[0].oid: `vtpVlanState` is not an OID",
+            "snmp.mac_per_vlan: where[1]: give exactly one of `is`, `in` and `matches`",
+        ] {
+            assert!(err.contains(expected), "missing `{expected}` in: {err}");
+        }
+        let err = registry
+            .add("id: t\nsnmp:\n  mac_port: ifindex\n", Origin::User)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown variant `ifindex`"), "{err}");
+    }
+
+    #[test]
     fn an_entry_whose_agent_sends_signed_values_unsigned_says_so_and_reads_back_with_it() {
         let yaml = r#"
 id: signed_snmp
