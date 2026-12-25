@@ -25,6 +25,12 @@ use serde::{Deserialize, Serialize};
 use crate::calendar::{Calendar, Days};
 use crate::money::{Conversion, Currency, Money};
 
+/// The largest step a bill may be rounded to, in minor units. Rounding is to
+/// the smallest note people pay with, and the largest of those anywhere is
+/// far below this; a step typed with a nought too many would give away, or
+/// add, half of every bill.
+pub const LARGEST_ROUNDING: i64 = 10_000;
+
 /// Settings section `isp`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

@@ -52,8 +52,8 @@ use crate::calendar::{Calendar, DAY_MS, Days, add_months, month_of, parse_day};
 use crate::db;
 use crate::model::{
     CreditNote, CreditState, Customer, CustomerState, Invoice, InvoiceLine, InvoiceRef,
-    InvoiceState, InvoiceStatus, InvoiceView, LineKind, Payment, PaymentState, Period, Proration,
-    Settings, Span, Subscription,
+    InvoiceState, InvoiceStatus, InvoiceView, LARGEST_ROUNDING, LineKind, Payment, PaymentState,
+    Period, Proration, Settings, Span, Subscription,
 };
 use crate::money::{Conversion, ConversionInput, Currency, Money, Totals};
 use crate::plans::{self, Plan, Stretch, invoice_ref, own_periods};
@@ -1004,24 +1004,51 @@ fn round_and_add_up(invoice: &mut Invoice) -> AppResult<()> {
 }
 
 /// A line somebody adds by hand to a draft: an installation, a discount, a
-/// correction.
+/// correction. Or the line that rounds it, which is `round_to` and nothing
+/// beside it: a draft from before bills in its currency were rounded gets one
+/// that way, and one that was taken off is put back.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LineInput {
     pub invoice_id: String,
+    #[serde(default)]
     pub description: String,
-    pub amount: Money,
+    #[serde(default)]
+    pub amount: Option<Money>,
+    /// What this draft's total is rounded to, in minor units, here and as
+    /// often as its lines change ([`Invoice::rounding`]).
+    #[serde(default)]
+    pub round_to: Option<i64>,
 }
 
 pub fn add_line(app: &App, input: LineInput) -> AppResult<Invoice> {
     db::atomically(app.store(), |conn| {
         let mut invoice = db::require_invoice(conn, &input.invoice_id)?;
         require_draft(&invoice, "add a line to")?;
-        invoice.lines.push(adjustment(
-            &input.description,
-            input.amount,
-            invoice.currency,
-        )?);
+        match (input.amount, input.round_to) {
+            (Some(amount), None) => {
+                invoice
+                    .lines
+                    .push(adjustment(&input.description, amount, invoice.currency)?);
+            }
+            (None, Some(step)) if input.description.is_empty() => {
+                if !(1..=LARGEST_ROUNDING).contains(&step) {
+                    return Err(AppError::invalid(format!(
+                        "a bill is rounded to a whole number of its currency's smallest unit, \
+                         from 1 to {LARGEST_ROUNDING}; to leave it exact, take its rounding \
+                         line off"
+                    )));
+                }
+                invoice.rounding = Some(step);
+            }
+            (None, None) => return Err(AppError::invalid("a line needs an amount")),
+            _ => {
+                return Err(AppError::invalid(
+                    "a line is either something somebody writes, with its amount, or the \
+                     rounding of the bill, which has no words of its own: ask for one of the two",
+                ));
+            }
+        }
         // Each line is within the limit; enough of them together need not be.
         round_and_add_up(&mut invoice)?;
         invoice.total.enterable("an invoice's total")?;
