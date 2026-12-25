@@ -227,11 +227,15 @@ pub fn remediate(running: &str, intended: &str, syntax: Syntax) -> Remediation {
                     running.apply(&teardown, syntax);
                     out.commands.extend(teardown);
                 }
-                // What a share is carved from grows before any share does.
-                let room = make_room(&running.roots, &intended.roots);
-                if !room.is_empty() {
-                    running.apply(&room, syntax);
-                    out.commands.extend(room);
+                // Shares that change unit are taken off before anything takes
+                // one in the other, and what a share is carved from grows
+                // before the share does.
+                for step in [shares_off, make_room] {
+                    let first = step(&running.roots, &intended.roots, &mut out.warnings);
+                    if !first.is_empty() {
+                        running.apply(&first, syntax);
+                        out.commands.extend(first);
+                    }
                 }
             }
             diff_level(&running.roots, &intended.roots, &mut Vec::new(), &mut out);
@@ -553,7 +557,7 @@ impl Output<'_> {
         }
         path.push(node.text.clone());
         self.enter(path);
-        for child in &node.children {
+        for child in typed_order(&node.children, path, syntax) {
             self.add(path, child);
         }
         path.pop();
@@ -569,57 +573,118 @@ impl Output<'_> {
 
 fn diff_level(running: &[Node], intended: &[Node], path: &mut Vec<String>, out: &mut Output<'_>) {
     let ios = out.grammar.syntax == Syntax::Ios;
-    // Inside a class of a policy map the actions exclude each other (a
-    // priority class cannot be given a bandwidth or a shaper, nor the other
-    // way round), so what goes is taken away before what comes is added.
-    // Everywhere else additions come first — make before break: replacing a
-    // default route, a logging host or an admin user by removing the old
-    // entry first leaves a window with neither, and if that window cuts the
-    // management session the second half never arrives. That order fails
-    // safe: at worst the device rejects an addition that conflicts with the
-    // entry about to be removed.
     if ios && is_policy_class(path) {
-        remove_level(running, intended, path, out, false);
-        add_level(running, intended, path, out, false);
+        class_level(running, intended, path, out);
         return;
     }
     // The classes of a policy map share what the interface has, and the
     // device refuses any line after which they would reserve more than it
     // allows: a class that goes, and a share that comes down, make room
-    // before anything takes more (`add_level` orders the rest). Sent in
-    // class order instead, a rollback that moves share back raised one class
-    // while another still held its share, and the device refused it half way.
+    // before anything takes more. Sent in class order instead, a rollback
+    // that moves share back raised one class while another still held its
+    // share, and the device refused it half way.
     if ios && is_policy_map(path) {
         remove_level(running, intended, path, out, false);
-        add_level(running, intended, path, out, false);
+        add_level(
+            running,
+            &shares_down_first(running, intended),
+            path,
+            out,
+            false,
+        );
         return;
     }
+    // Everywhere but in a policy map additions come first — make before
+    // break: replacing a default route, a logging host or an admin user by
+    // removing the old entry first leaves a window with neither, and if that
+    // window cuts the management session the second half never arrives. That
+    // order fails safe: at worst the device rejects an addition that conflicts
+    // with the entry about to be removed.
     // The allowed-VLAN list is a set spread over several lines; patch it as a set.
     let trunk_handled = diff_allowed_vlans(running, intended, path, out);
-    add_level(running, intended, path, out, trunk_handled);
+    // A class map before the policy maps that name it, a policy map before
+    // the classes and interfaces that attach it: the device refuses a name it
+    // has not seen yet. A policy goes on a port last, once the port has the
+    // rate it is to share out: also after what the port loses.
+    let order = if ios && path.is_empty() {
+        qos_first(intended)
+    } else {
+        typed_order(intended, path, out.grammar.syntax)
+    };
+    let policies = if ios && is_port(path) {
+        order.partition_point(|line| attachment(&line.text).is_none())
+    } else {
+        order.len()
+    };
+    add_level(running, &order[..policies], path, out, trunk_handled);
     remove_level(running, intended, path, out, trunk_handled);
+    add_level(running, &order[policies..], path, out, trunk_handled);
 }
 
-/// Add what is missing and descend into what both sides have.
+/// The edit of a class that stays in its policy map. Its actions exclude each
+/// other (a priority class cannot be given a bandwidth or a shaper, nor the
+/// other way round), so what goes is taken away before what comes is added.
+///
+/// What the policy applied inside the class reserves is carved from the
+/// class's shaper, so that policy changes while the rate is the larger one:
+/// one that goes, or is swapped for another, before the class's own lines
+/// (`make_room` has raised a rate that has to be larger already), one that
+/// comes in after them.
+fn class_level(running: &[Node], intended: &[Node], path: &mut Vec<String>, out: &mut Output<'_>) {
+    let apart = |lines: &[Node]| -> (Option<Node>, Vec<Node>) {
+        let (inside, own): (Vec<Node>, Vec<Node>) = lines
+            .iter()
+            .cloned()
+            .partition(|line| child_policy(&line.text).is_some());
+        (inside.into_iter().next(), own)
+    };
+    let ((inside, own), (wanted, wanted_own)) = (apart(running), apart(intended));
+    match (&inside, &wanted) {
+        (Some(inside), None) => out.remove(path, inside),
+        (Some(inside), Some(wanted)) if inside.text != wanted.text => {
+            out.emit(path, wanted.text.clone());
+        }
+        _ => {}
+    }
+    remove_level(&own, &wanted_own, path, out, false);
+    let order: Vec<&Node> = wanted_own.iter().collect();
+    add_level(&own, &order, path, out, false);
+    if let (None, Some(wanted)) = (&inside, &wanted) {
+        out.emit(path, wanted.text.clone());
+    }
+}
+
+/// The lines of a section in the order they are typed. It matters where one
+/// line is checked against another: the policy applied inside a class is
+/// carved from the class's shaper and goes on after it; a port's policy, from
+/// its `bandwidth`, which counts whatever its `speed` says. A device prints
+/// them that way round; somebody writing a configuration may not.
+fn typed_order<'a>(lines: &'a [Node], path: &[String], syntax: Syntax) -> Vec<&'a Node> {
+    let mut order: Vec<&Node> = lines.iter().collect();
+    if syntax == Syntax::Ios && is_policy_class(path) {
+        order.sort_by_key(|line| child_policy(&line.text).is_some());
+    } else if syntax == Syntax::Ios && is_port(path) {
+        order.sort_by_key(|line| {
+            (
+                attachment(&line.text).is_some(),
+                first_word(&line.text) != "bandwidth",
+            )
+        });
+    }
+    order
+}
+
+/// Add what is missing, in the order given, and descend into what both sides
+/// have.
 fn add_level(
     running: &[Node],
-    intended: &[Node],
+    intended: &[&Node],
     path: &mut Vec<String>,
     out: &mut Output<'_>,
     trunk_handled: bool,
 ) {
     let is_trunk_line = |text: &str| trunk_handled && text.starts_with(TRUNK_ALLOWED);
-    // A class map before the policy maps that name it, a policy map before
-    // the classes and interfaces that attach it: the device refuses a name it
-    // has not seen yet.
-    let order: Vec<&Node> = if out.grammar.syntax == Syntax::Ios && path.is_empty() {
-        qos_first(intended)
-    } else if out.grammar.syntax == Syntax::Ios && is_policy_map(path) {
-        shares_down_first(running, intended)
-    } else {
-        intended.iter().collect()
-    };
-    for node in order {
+    for node in intended {
         if is_trunk_line(&node.text) {
             continue;
         }
@@ -662,7 +727,13 @@ fn remove_level(
     trunk_handled: bool,
 ) {
     let is_trunk_line = |text: &str| trunk_handled && text.starts_with(TRUNK_ALLOWED);
-    for node in running {
+    let mut order: Vec<&Node> = running.iter().collect();
+    if out.grammar.syntax == Syntax::Ios && is_port(path) {
+        // Without its `bandwidth` a port shares out what its `speed` says: a
+        // `speed` that goes too is gone by then.
+        order.sort_by_key(|line| first_word(&line.text) == "bandwidth");
+    }
+    for node in order {
         if is_trunk_line(&node.text) || intended.iter().any(|other| other.text == node.text) {
             continue;
         }
@@ -1353,6 +1424,12 @@ fn is_policy_map(path: &[String]) -> bool {
     path.len() == 1 && policy_map_name(&path[0]).is_some()
 }
 
+/// Is `path` an interface: where a policy is attached, and what gives it the
+/// rate it shares out?
+fn is_port(path: &[String]) -> bool {
+    path.len() == 1 && path[0].starts_with("interface ")
+}
+
 fn find_policy<'a>(nodes: &'a [Node], name: &str) -> Option<&'a Node> {
     nodes
         .iter()
@@ -1495,21 +1572,29 @@ fn reservation(class: &Node) -> Option<(&str, Share)> {
         .map(|(_, share, line)| (*line, *share))
 }
 
+/// Whether two shares are given in the same unit. In different ones they
+/// cannot be told apart by size: what a percentage comes to is a share of a
+/// rate the configuration may not give.
+fn same_unit(one: Share, other: Share) -> bool {
+    matches!(
+        (one, other),
+        (Share::Percent(_), Share::Percent(_)) | (Share::Kbps(_), Share::Kbps(_))
+    )
+}
+
 /// The children of a policy map in the order their edits stay within what
 /// may be reserved: lines that are not classes, then the classes whose share
-/// comes down, those whose share stays, those whose share goes up, and the
-/// new classes last, in their order (the device adds a class at the end, so
-/// that is where they go whenever they are typed). The classes that go are
-/// taken out before all of these (`diff_level`). In that order no line
-/// leaves the policy reserving more than it does where the change starts or
-/// where it ends.
+/// comes down, those whose share stays, the one whose share changes unit
+/// where it is, those whose share goes up, and the new classes last, in their
+/// order (the device adds a class at the end, so that is where they go
+/// whenever they are typed). The classes that go are taken out before all of
+/// these (`diff_level`), and every other share that changes unit before that
+/// (`shares_off`).
 ///
-/// A share that changes unit cannot be told against the other, what a
-/// percentage reserves being a share of a rate the configuration may not
-/// give. One that leaves percent for kbit/s frees its percentage, which the
-/// device holds to 99 whatever the rate: it goes after the shares that stay
-/// and before those that go up — a share that comes into percent among
-/// them — so the percentages never pass through more than at either end.
+/// In that order each class holds, after any line, no more than it did where
+/// the change starts, until every one of them holds no more than it will
+/// where the change ends: so what is reserved fits wherever both ends do,
+/// whatever the rate, without knowing it.
 fn shares_down_first<'a>(running: &[Node], intended: &'a [Node]) -> Vec<&'a Node> {
     let rank = |node: &Node| -> u8 {
         if class_of(&node.text).is_none() {
@@ -1524,19 +1609,131 @@ fn shares_down_first<'a>(running: &[Node], intended: &'a [Node]) -> Vec<&'a Node
             (None, None) => 2,
             (Some(_), None) => 1,
             (None, Some(_)) => 4,
-            (Some(Share::Percent(old)), Some(Share::Percent(new)))
-            | (Some(Share::Kbps(old)), Some(Share::Kbps(new))) => match new.cmp(&old) {
+            (Some(old), Some(new)) if !same_unit(old, new) => 3,
+            (
+                Some(Share::Percent(old) | Share::Kbps(old)),
+                Some(Share::Percent(new) | Share::Kbps(new)),
+            ) => match new.cmp(&old) {
                 std::cmp::Ordering::Less => 1,
                 std::cmp::Ordering::Equal => 2,
                 std::cmp::Ordering::Greater => 4,
             },
-            (Some(Share::Percent(_)), Some(Share::Kbps(_))) => 3,
-            (Some(Share::Kbps(_)), Some(Share::Percent(_))) => 4,
         }
     };
     let mut order: Vec<&Node> = intended.iter().collect();
     order.sort_by_key(|node| rank(node));
     order
+}
+
+/// What the classes of a policy map give their `bandwidth` in. The device
+/// takes one unit for all of them: "The bandwidth units within the same
+/// policy map must be identical" (Cisco, "Low Latency Queueing with Priority
+/// Percentage Support"; the rate of a priority class may be in the other).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unit {
+    Percent,
+    Kbps,
+    /// `bandwidth remaining …`: a share of what the others leave.
+    Remaining,
+}
+
+/// The unit of a `bandwidth` line in a class, `None` for any other line.
+fn bandwidth_unit(line: &str) -> Option<Unit> {
+    let mut words = line.split_whitespace();
+    if words.next()? != "bandwidth" {
+        return None;
+    }
+    match words.next()? {
+        "percent" => Some(Unit::Percent),
+        "remaining" => Some(Unit::Remaining),
+        rate => rate.parse::<u64>().ok().map(|_| Unit::Kbps),
+    }
+}
+
+/// The unit a class gives its `bandwidth` in, when it has one.
+fn unit_of(class: &Node) -> Option<Unit> {
+    class
+        .children
+        .iter()
+        .find_map(|line| bandwidth_unit(&line.text))
+}
+
+/// The shares that are taken off before anything else is changed, because
+/// they are given back in another unit and no order of the replacements alone
+/// is one the device takes for certain:
+///
+/// * the device takes one unit for the `bandwidth` of a policy's classes, so
+///   when that changes, the first class typed in the new one is refused while
+///   another still has the old one;
+/// * of two shares that cross between percent and kbit/s, which one has to
+///   move first depends on the rate they are carved from. One of them may
+///   stay where it is (`shares_down_first` changes it while every other class
+///   holds the least it will): a priority class if there is one, so that
+///   voice is not left to wait with the rest, however briefly.
+///
+/// The classes that go are left to `diff_level`, which takes them out before
+/// any share comes in.
+fn shares_off(running: &[Node], intended: &[Node], warnings: &mut Vec<String>) -> Vec<String> {
+    let mut commands = Vec::new();
+    for node in running {
+        let Some(name) = policy_map_name(&node.text) else {
+            continue;
+        };
+        let Some(wanted) = find_policy(intended, name) else {
+            continue;
+        };
+        let unit = |policy: &Node| policy.children.iter().find_map(unit_of);
+        let unit_changes =
+            matches!((unit(node), unit(wanted)), (Some(old), Some(new)) if old != new);
+        let mut off: Vec<(&Node, &str)> = Vec::new();
+        // The classes that stay and give their share in another unit after.
+        let mut crossing: Vec<(&Node, &str, bool)> = Vec::new();
+        for class in &node.children {
+            let Some(other) = wanted
+                .children
+                .iter()
+                .find(|other| other.text == class.text)
+            else {
+                continue;
+            };
+            if unit_changes && unit_of(class).is_some() {
+                off.push((class, "bandwidth"));
+                continue;
+            }
+            if let (Some((old, now)), Some((new, then))) = (reservation(class), reservation(other))
+                && !same_unit(now, then)
+            {
+                let served_first = [old, new].iter().all(|line| first_word(line) == "priority");
+                crossing.push((class, first_word(old), served_first));
+            }
+        }
+        if let Some(stays) = crossing
+            .iter()
+            .position(|(_, _, served_first)| *served_first)
+            .or((!crossing.is_empty()).then_some(0))
+        {
+            crossing.remove(stays);
+        }
+        off.extend(crossing.iter().map(|(class, verb, _)| (*class, *verb)));
+        if off.is_empty() {
+            continue;
+        }
+        commands.push(node.text.clone());
+        for (class, verb) in &off {
+            commands.extend([class.text.clone(), format!("no {verb}"), "exit".into()]);
+        }
+        commands.push("exit".into());
+        warnings.push(format!(
+            "`{}` gives shares in another unit (percent or kbit/s) than it did, and the device would refuse them one at a time beside the old ones: {} without {} for a moment, until it is given back in the new unit",
+            node.text,
+            off.iter()
+                .map(|(class, _)| format!("`{}`", class.text))
+                .collect::<Vec<_>>()
+                .join(", "),
+            if off.len() == 1 { "is its share" } else { "are their share" }
+        ));
+    }
+    commands
 }
 
 /// What each class of `policy` reserves in percent, in class order (a class
@@ -1913,6 +2110,18 @@ fn remove_qos(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str) -> bo
     false
 }
 
+/// Whether `policy`, or one applied inside it, is not what it will be.
+fn edited(running: &[Node], intended: &[Node], policy: &str, depth: usize) -> bool {
+    match (find_policy(running, policy), find_policy(intended, policy)) {
+        (Some(now), Some(wanted)) => {
+            now.children != wanted.children
+                || (depth < 8
+                    && child_policies(now).any(|child| edited(running, intended, child, depth + 1)))
+        }
+        _ => true,
+    }
+}
+
 /// What has to come off a device, in an order it accepts, before the rest of
 /// a remediation can be made: what is in use cannot be removed, and an
 /// interface takes one policy per direction.
@@ -1920,7 +2129,9 @@ fn remove_qos(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str) -> bo
 /// 1. An attachment (`service-policy input|output P`) whose policy goes, or
 ///    that the intended configuration does not have, is taken off.
 /// 2. A policy that goes is taken out of the classes of a parent that stays,
-///    and the class of a class map that goes out of a policy that stays.
+///    and the class of a class map that goes out of a policy that stays. So is
+///    a policy that stays and is edited out of a class it leaves: edited while
+///    it is still there, it would have to fit in both places.
 /// 3. Policy maps that go, a parent before the policies inside it.
 /// 4. Class maps that go.
 ///
@@ -2018,6 +2229,7 @@ fn mqc_teardown(running: &[Node], intended: &[Node], warnings: &mut Vec<String>)
         if policies_down.contains(&name) {
             continue;
         }
+        let wanted = find_policy(intended, name);
         let mut lines: Vec<String> = Vec::new();
         for class in &node.children {
             let Some(class_name) = class_of(&class.text) else {
@@ -2027,18 +2239,29 @@ fn mqc_teardown(running: &[Node], intended: &[Node], warnings: &mut Vec<String>)
                 lines.push(format!("no {}", class.text));
                 continue;
             }
-            let off: Vec<String> = class
-                .children
-                .iter()
-                .filter(|action| {
-                    child_policy(&action.text).is_some_and(|child| policies_down.contains(&child))
+            let Some(child) = inside(class) else {
+                continue;
+            };
+            let next = wanted
+                .and_then(|wanted| {
+                    wanted
+                        .children
+                        .iter()
+                        .find(|other| other.text == class.text)
                 })
-                .map(|action| format!("no {}", action.text))
-                .collect();
-            if !off.is_empty() {
-                lines.push(class.text.clone());
-                lines.extend(off);
-                lines.push("exit".into());
+                .and_then(inside);
+            let leaves = next != Some(child) && edited(running, intended, child, 0);
+            if !leaves && !policies_down.contains(&child) {
+                continue;
+            }
+            lines.push(class.text.clone());
+            lines.push(format!("no service-policy {child}"));
+            lines.push("exit".into());
+            if let (true, Some(next)) = (leaves, next) {
+                warnings.push(format!(
+                    "`{}` of `{}` has `service-policy {child}` taken out before `service-policy {next}` goes in, because `policy-map {child}` changes too: for a moment no policy applies inside it",
+                    class.text, node.text
+                ));
             }
         }
         if !lines.is_empty() {
@@ -2084,18 +2307,42 @@ fn mqc_teardown(running: &[Node], intended: &[Node], warnings: &mut Vec<String>)
     commands
 }
 
-/// `bandwidth N` on an interface, or `shape average R` in a class: what the
-/// shares of the policies applied there are carved from (kbit/s, bit/s).
-fn carved_from(node: &Node, verb: &str) -> Option<(u64, String)> {
-    node.children.iter().find_map(|line| {
+/// The rate a line of `section` gives, and the line: `bandwidth N` (kbit/s)
+/// and `speed N` (Mbit/s) on an interface, `shape average R` (bit/s) in a
+/// class.
+fn rate_line<'a>(section: &'a Node, verb: &str) -> Option<(u64, &'a str)> {
+    section.children.iter().find_map(|line| {
         let words: Vec<&str> = line.text.split_whitespace().collect();
         let rate = match (verb, words.as_slice()) {
-            ("bandwidth", ["bandwidth", rate]) => rate,
+            ("bandwidth", ["bandwidth", rate]) | ("speed", ["speed", rate]) => rate,
             ("shape", ["shape", "average", rate, ..]) => rate,
             _ => return None,
         };
-        Some((rate.parse().ok()?, line.text.clone()))
+        Some((rate.parse().ok()?, line.text.as_str()))
     })
+}
+
+/// What a port shares out, in kbit/s, as far as its configuration says: its
+/// `bandwidth`, else its `speed`. `None` is the port's own rate, which a
+/// configuration does not give (1544 kbit/s on a serial port, what the link
+/// came up at on an Ethernet one).
+fn port_rate(port: &Node) -> Option<u64> {
+    rate_line(port, "bandwidth")
+        .map(|(kbps, _)| kbps)
+        .or_else(|| rate_line(port, "speed").map(|(mbps, _)| mbps.saturating_mul(1000)))
+}
+
+/// What a class's shaper gives the policy applied inside it, in kbit/s.
+fn shaped_to(class: &Node) -> Option<u64> {
+    rate_line(class, "shape").map(|(bps, _)| bps / 1000)
+}
+
+/// The policy applied inside a class.
+fn inside(class: &Node) -> Option<&str> {
+    class
+        .children
+        .iter()
+        .find_map(|action| child_policy(&action.text))
 }
 
 /// Whether what `policy` (one of `nodes`) reserves fits in `kbps`, as the
@@ -2107,26 +2354,21 @@ fn fits(nodes: &[Node], policy: &str, kbps: u64, depth: usize) -> bool {
     let Some(node) = find_policy(nodes, policy) else {
         return true;
     };
-    let mut left = kbps * RESERVABLE_PERCENT / 100;
+    let mut left = kbps.saturating_mul(RESERVABLE_PERCENT) / 100;
     for class in &node.children {
         if let Some((_, share)) = reservation(class) {
             let asked = match share {
                 Share::Kbps(asked) => asked,
-                Share::Percent(percent) => kbps * percent / 100,
+                Share::Percent(percent) => kbps.saturating_mul(percent) / 100,
             };
             let Some(rest) = left.checked_sub(asked) else {
                 return false;
             };
             left = rest;
         }
-        let below = carved_from(class, "shape").map_or(kbps, |(bps, _)| bps / 1000);
-        let inside = class
-            .children
-            .iter()
-            .find_map(|action| child_policy(&action.text));
-        if let Some(child) = inside
+        if let Some(child) = inside(class)
             && depth < 8
-            && !fits(nodes, child, below, depth + 1)
+            && !fits(nodes, child, shaped_to(class).unwrap_or(kbps), depth + 1)
         {
             return false;
         }
@@ -2134,53 +2376,107 @@ fn fits(nodes: &[Node], policy: &str, kbps: u64, depth: usize) -> bool {
     true
 }
 
-/// What has to grow before a remediation can give a share more: the
-/// `bandwidth` of an interface, which the policy attached there shares out,
-/// and the `shape` of a class, which the policy applied inside it shares
-/// out. Left in the usual order, a policy map (or a child, which goes before
-/// its parent) raised its share while the rate it is carved from was still
-/// the smaller one, and the device refused it. A rate that comes down stays
-/// where it falls: after the shares that come down with it.
+/// Whether a rate has to change before the shares carved from it do: when it
+/// is the larger one after. Where the configuration gives both rates, that is
+/// plain. Where it gives one, and the other is the port's own rate or the
+/// rate above the class, the shares say it: a rate that is taken away and is
+/// too small for what will be carved from it (`needed` does not fit) leaves a
+/// larger one, and one that comes in and has room for what is carved from it
+/// now (`held` fits) is safe to put in at once. Otherwise the change is after
+/// the shares, which is safe whichever is the larger.
+fn grows(
+    old: Option<u64>,
+    new: Option<u64>,
+    held: impl Fn(u64) -> bool,
+    needed: impl Fn(u64) -> bool,
+) -> bool {
+    match (old, new) {
+        (Some(old), Some(new)) => new > old,
+        (Some(old), None) => !needed(old),
+        (None, Some(new)) => held(new),
+        (None, None) => false,
+    }
+}
+
+/// What has to grow before a remediation can give a share more: the rate of a
+/// port (its `bandwidth`, else its `speed`), which the policy attached there
+/// shares out, and the `shape` of a class, which the policy applied inside it
+/// shares out. Left in the usual order, a policy map (or a child, which goes
+/// before its parent) raised its share while the rate it is carved from was
+/// still the smaller one, and the device refused it. A rate that comes down
+/// stays where it falls: after the shares that come down with it.
 ///
-/// A rate taken away leaves a port its own rate, and a class's policy the
-/// rate above it, which the configuration does not give for a port (a serial
-/// port's own is 1544 kbit/s, an Ethernet port's its speed). When what is
-/// carved from it in `intended` would not fit in the figure taken away, what
-/// it leaves is the larger, and it goes first; when it would, the line stays
-/// where it falls, which is safe whichever is larger.
-fn make_room(running: &[Node], intended: &[Node]) -> Vec<String> {
+/// From the outside in, ports before shapers and a policy before the one
+/// inside it: a shaper that is taken away leaves the rate above it, which has
+/// to be the larger one by then.
+fn make_room(running: &[Node], intended: &[Node], _: &mut Vec<String>) -> Vec<String> {
     let mut commands = Vec::new();
-    for node in running {
-        let Some(wanted) = intended.iter().find(|other| other.text == node.text) else {
+    let staying = |node: &Node| intended.iter().find(|other| other.text == node.text);
+    for port in running
+        .iter()
+        .filter(|node| node.text.starts_with("interface "))
+    {
+        let Some(wanted) = staying(port) else {
             continue;
         };
-        if node.text.starts_with("interface ") {
-            let grows = match (
-                carved_from(node, "bandwidth"),
-                carved_from(wanted, "bandwidth"),
-            ) {
-                (Some((old, _)), Some((new, line))) => (new > old).then_some(line),
-                // Queueing is shared out on the way out only.
-                (Some((old, _)), None) => wanted
-                    .children
-                    .iter()
-                    .filter_map(|line| attachment(&line.text))
-                    .any(|(direction, policy)| {
-                        direction == "output" && !fits(intended, policy, old, 0)
-                    })
-                    .then(|| "no bandwidth".to_string()),
-                _ => None,
-            };
-            if let Some(line) = grows {
-                commands.extend([node.text.clone(), line, "exit".into()]);
+        // Queueing is shared out on the way out only. A policy that goes is
+        // off by now, and one that comes goes on after the port's own lines.
+        let policies: Vec<&str> = port
+            .children
+            .iter()
+            .filter_map(|line| attachment(&line.text))
+            .filter(|(direction, _)| *direction == "output")
+            .map(|(_, policy)| policy)
+            .collect();
+        let grows = !policies.is_empty()
+            && grows(
+                port_rate(port),
+                port_rate(wanted),
+                |kbps| policies.iter().all(|policy| fits(running, policy, kbps, 0)),
+                |kbps| {
+                    policies
+                        .iter()
+                        .all(|policy| fits(intended, policy, kbps, 0))
+                },
+            );
+        if !grows {
+            continue;
+        }
+        commands.push(port.text.clone());
+        let line_of = |port: &Node, verb: &str| {
+            port.children
+                .iter()
+                .find(|line| first_word(&line.text) == verb)
+                .map(|line| line.text.clone())
+        };
+        match rate_line(wanted, "bandwidth") {
+            // It counts whatever the `speed` says, which goes where it falls.
+            Some((_, bandwidth)) => commands.push(bandwidth.to_string()),
+            // The other way round, a `speed` shows only once the `bandwidth`
+            // is gone: it is the one it will be by then.
+            None => {
+                let (old, new) = (line_of(port, "speed"), line_of(wanted, "speed"));
+                if old != new {
+                    commands.push(new.unwrap_or_else(|| "no speed".into()));
+                }
+                if line_of(port, "bandwidth").is_some() {
+                    commands.push("no bandwidth".into());
+                }
             }
-            continue;
         }
-        if policy_map_name(&node.text).is_none() {
+        commands.push("exit".into());
+    }
+    // `qos_first` places a policy after the ones inside it.
+    for policy in qos_first(running)
+        .into_iter()
+        .filter(|node| policy_map_name(&node.text).is_some())
+        .rev()
+    {
+        let Some(wanted) = staying(policy) else {
             continue;
-        }
+        };
         let mut lines: Vec<String> = Vec::new();
-        for class in &node.children {
+        for class in &policy.children {
             let Some(other) = wanted
                 .children
                 .iter()
@@ -2188,22 +2484,36 @@ fn make_room(running: &[Node], intended: &[Node]) -> Vec<String> {
             else {
                 continue;
             };
-            let grows = match (carved_from(class, "shape"), carved_from(other, "shape")) {
-                (Some((old, _)), Some((new, line))) => (new > old).then_some(line),
-                (Some((old, line)), None) => other
+            // Without a policy inside now, or after, `class_level` has the
+            // order right by itself.
+            let (Some(held), Some(needed)) = (inside(class), inside(other)) else {
+                continue;
+            };
+            let grows = grows(
+                shaped_to(class),
+                shaped_to(other),
+                |kbps| fits(running, held, kbps, 0),
+                |kbps| fits(intended, needed, kbps, 0),
+            );
+            // A priority class takes no shaper: it gives that up first, in
+            // its own place.
+            if !grows
+                || class
                     .children
                     .iter()
-                    .filter_map(|action| child_policy(&action.text))
-                    .any(|child| !fits(intended, child, old / 1000, 0))
-                    .then(|| format!("no {line}")),
-                _ => None,
-            };
-            if let Some(line) = grows {
-                lines.extend([class.text.clone(), line, "exit".into()]);
+                    .any(|line| first_word(&line.text) == "priority")
+            {
+                continue;
             }
+            let line = match (rate_line(class, "shape"), rate_line(other, "shape")) {
+                (_, Some((_, new))) => new.to_string(),
+                (Some((_, old)), None) => format!("no {old}"),
+                (None, None) => continue,
+            };
+            lines.extend([class.text.clone(), line, "exit".into()]);
         }
         if !lines.is_empty() {
-            commands.push(node.text.clone());
+            commands.push(policy.text.clone());
             commands.extend(lines);
             commands.push("exit".into());
         }

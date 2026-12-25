@@ -130,7 +130,10 @@ fn policy(rng: &mut Rng, name: &str, kbps: u64, kept: Option<&str>) -> String {
             _ => {}
         }
         if rng.chance(15) {
-            out.push_str(&format!("  set dscp {}\n", rng.pick(&["af31", "cs3", "ef"])));
+            out.push_str(&format!(
+                "  set dscp {}\n",
+                rng.pick(&["af31", "cs3", "ef"])
+            ));
         }
     }
     if rng.chance(20) {
@@ -142,48 +145,126 @@ fn policy(rng: &mut Rng, name: &str, kbps: u64, kept: Option<&str>) -> String {
     out
 }
 
-/// A router's QoS: class maps, a policy `P` attached to a port, sometimes
-/// inside a class of a policy `PARENT`, sometimes on a second port too.
+/// A class of the policy `PARENT`, or the one of `TOP`: what it reserves, what
+/// it is shaped to (kbit/s) and the policy applied inside it.
+struct Place {
+    class: &'static str,
+    percent: Option<u64>,
+    shaper: Option<u64>,
+    inside: Option<&'static str>,
+}
+
+/// A port: its `bandwidth` (kbit/s), its `speed` (Mbit/s), what is attached.
+struct Port {
+    name: &'static str,
+    bandwidth: Option<u64>,
+    speed: Option<u64>,
+    attached: &'static str,
+}
+
+impl Port {
+    fn rate(&self) -> u64 {
+        self.bandwidth
+            .or(self.speed.map(|mbps| mbps * 1000))
+            .unwrap_or(1_000_000)
+    }
+}
+
+/// A router's QoS: class maps, policies `P` and `Q`, a policy `PARENT` that
+/// applies them inside its classes and a policy `TOP` around that, on one
+/// port or two.
 fn configuration(rng: &mut Rng, kept: Option<&str>) -> String {
+    let ports: Vec<Port> = ["GigabitEthernet0/1", "GigabitEthernet0/2"]
+        .into_iter()
+        .filter_map(|name| {
+            let first = name.ends_with('1');
+            rng.chance(if first { 92 } else { 20 }).then(|| Port {
+                name,
+                bandwidth: rng.chance(60).then(|| *rng.pick(&RATES)),
+                speed: rng.chance(20).then(|| *rng.pick(&[10_u64, 100, 1000])),
+                attached: match rng.below(100) {
+                    0..=44 => "P",
+                    45..=54 => "Q",
+                    55..=89 => "PARENT",
+                    _ => "TOP",
+                },
+            })
+        })
+        .collect();
+    let mut place = |class, chances: (u64, u64, u64)| Place {
+        class,
+        percent: rng.chance(chances.0).then(|| rng.between(10, 45)),
+        shaper: rng.chance(chances.1).then(|| *rng.pick(&RATES)),
+        inside: rng
+            .chance(chances.2)
+            .then(|| if rng.chance(75) { "P" } else { "Q" }),
+    };
+    let mut parent = vec![place("CRITICAL", (50, 60, 45))];
+    parent.push(place("class-default", (0, 70, 85)));
+    if rng.chance(40) {
+        parent.remove(0);
+    }
+    let around = rng.chance(60).then(|| *rng.pick(&RATES));
+
+    // What the shares of a policy are carved from: the smallest rate of the
+    // places it is applied in.
+    let attached = |policy: &str| -> Option<u64> {
+        ports
+            .iter()
+            .filter(|port| port.attached == policy)
+            .map(Port::rate)
+            .min()
+    };
+    let least = |rates: [Option<u64>; 2]| rates.into_iter().flatten().min();
+    let of_the_parent = least([
+        attached("PARENT"),
+        attached("TOP").map(|rate| around.unwrap_or(rate)),
+    ]);
+    let of = |policy: &str| -> u64 {
+        let within = parent
+            .iter()
+            .filter(|place| place.inside == Some(policy))
+            .filter_map(|place| place.shaper.or(of_the_parent))
+            .min();
+        least([attached(policy), within]).unwrap_or(100_000)
+    };
+    let (of_p, of_q) = (of("P"), of("Q"));
+
     let mut out = String::new();
     for (class, marking) in CLASSES {
-        out.push_str(&format!("class-map match-any {class}\n match dscp {marking}\n"));
+        out.push_str(&format!(
+            "class-map match-any {class}\n match dscp {marking}\n"
+        ));
     }
-    let port = rng.chance(65).then(|| *rng.pick(&RATES));
-    let speed = rng.chance(20).then(|| *rng.pick(&[10_u64, 100, 1000]));
-    let of_the_port = port.or(speed.map(|mbps| mbps * 1000)).unwrap_or(1_000_000);
-    let nested = rng.chance(45);
-    let shaper = (nested && rng.chance(75)).then(|| *rng.pick(&RATES));
-    out.push_str(&policy(rng, "P", shaper.unwrap_or(of_the_port), kept));
-    if nested {
-        out.push_str("policy-map PARENT\n");
-        let inside = *rng.pick(&["class-default", "CRITICAL"]);
-        out.push_str(&format!(" class {inside}\n"));
-        if inside != "class-default" && rng.chance(50) {
-            out.push_str(&format!("  bandwidth percent {}\n", rng.between(20, 90)));
+    out.push_str(&policy(rng, "P", of_p, kept));
+    out.push_str(&policy(rng, "Q", of_q, None));
+    out.push_str("policy-map PARENT\n");
+    for place in &parent {
+        out.push_str(&format!(" class {}\n", place.class));
+        if let Some(percent) = place.percent {
+            out.push_str(&format!("  bandwidth percent {percent}\n"));
         }
-        if let Some(kbps) = shaper {
+        if let Some(kbps) = place.shaper {
             out.push_str(&format!("  shape average {}\n", kbps * 1000));
         }
-        out.push_str("  service-policy P\n");
+        if let Some(policy) = place.inside {
+            out.push_str(&format!("  service-policy {policy}\n"));
+        }
     }
-    let attached = if nested { "PARENT" } else { "P" };
-    let mut on = |port: &str, bandwidth: Option<u64>, speed: Option<u64>| {
-        out.push_str(&format!("interface {port}\n"));
-        if let Some(kbps) = bandwidth {
+    out.push_str("policy-map TOP\n class class-default\n");
+    if let Some(kbps) = around {
+        out.push_str(&format!("  shape average {}\n", kbps * 1000));
+    }
+    out.push_str("  service-policy PARENT\n");
+    for port in &ports {
+        out.push_str(&format!("interface {}\n", port.name));
+        if let Some(kbps) = port.bandwidth {
             out.push_str(&format!(" bandwidth {kbps}\n"));
         }
-        if let Some(mbps) = speed {
+        if let Some(mbps) = port.speed {
             out.push_str(&format!(" speed {mbps}\n"));
         }
-        out.push_str(&format!(" service-policy output {attached}\n"));
-    };
-    if rng.chance(92) {
-        on("GigabitEthernet0/1", port, speed);
-    }
-    if rng.chance(15) {
-        let second = rng.chance(50).then(|| *rng.pick(&RATES));
-        on("GigabitEthernet0/2", second, None);
+        out.push_str(&format!(" service-policy output {}\n", port.attached));
     }
     out
 }
@@ -349,6 +430,56 @@ fn between_any_two_policies_the_router_takes_no_line_of_the_way_is_refused_there
     }
 }
 
+/// The way back from half way: the change from `a` to `b` stops after its
+/// first `sent` lines (the device refused the next one, or the session was
+/// lost), and the pipeline undoes it: the plan's own rollback, which was
+/// worked out for the whole change and is sent as far as the device takes it,
+/// then what is left, worked out from what the device holds. Gives back
+/// whether that second pass was needed.
+fn back_from_half_way(a: &str, b: &str, sent: usize) -> Result<bool, String> {
+    let there = hier::remediate(a, b, Syntax::Ios).commands;
+    let mut predicted = ConfigTree::parse(a, Syntax::Ios);
+    predicted.apply(&there, Syntax::Ios);
+    let back = hier::remediate(&predicted.render(), a, Syntax::Ios).commands;
+
+    let mut router = Router::with(a).ok_or("the router does not take what it printed")?;
+    router.send(&there[..sent.min(there.len())]);
+    // The driver stops at the first line refused; a second router in the same
+    // state says which that is.
+    let mut scout = Router::with(&router.running())
+        .ok_or("the router does not take the configuration it holds half way")?;
+    let taken = scout.send(&back).map_or(back.len(), |(at, _)| at);
+    router.send(&back[..taken]);
+    let now = router.running();
+    if facts(&now) == facts(a) {
+        return Ok(false);
+    }
+    let rest = hier::remediate(&now, a, Syntax::Ios).commands;
+    goes(&mut router, &rest, a, "the second pass")?;
+    Ok(true)
+}
+
+/// Stopped anywhere, the change is undone: no line of the pass worked out from
+/// the device is refused, so there is no state between two policies the
+/// pipeline cannot take a router back from.
+#[test]
+fn from_anywhere_between_two_policies_the_router_is_put_back_as_it_was() {
+    let mut rng = Rng(0x5eed_0515_0dde_0002);
+    for round in 0..100_u32 {
+        let seed = rng.0;
+        let (a, b) = pair(&mut rng);
+        let lines = hier::remediate(&a, &b, Syntax::Ios).commands.len() as u64;
+        let sent = rng.between(0, lines) as usize;
+        if let Err(problem) = back_from_half_way(&a, &b, sent) {
+            panic!(
+                "round {round}, seed {seed:#x}, after {sent} lines: {problem}\n--- from ---\n{}\n--- to ---\n{}",
+                qos_of(&a),
+                qos_of(&b)
+            );
+        }
+    }
+}
+
 /// The part of a configuration these tests are about, for a failure message.
 fn qos_of(config: &str) -> String {
     let tree = ConfigTree::parse(config, Syntax::Ios);
@@ -360,7 +491,8 @@ fn qos_of(config: &str) -> String {
             node.text.starts_with("policy-map ")
                 || (node.text.starts_with("interface ")
                     && node.children.iter().any(|line| {
-                        line.text.starts_with("service-policy") || line.text.starts_with("bandwidth")
+                        line.text.starts_with("service-policy")
+                            || line.text.starts_with("bandwidth")
                     }))
         })
         .collect();
