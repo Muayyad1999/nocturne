@@ -34,8 +34,9 @@
  *     caller to read the chat again, because a turn may have ended in there.
  *
  * The numbers belong to one run of the backend. It stores them only when a
- * turn ends in order, so one that is started again counts on from an earlier
- * number: a number seen before says nothing about a turn not seen before.
+ * turn ends, so one that was stopped in the middle of a turn and started again
+ * counts on from an earlier number: a number seen before says nothing about a
+ * turn not seen before.
  */
 
 import type {

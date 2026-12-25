@@ -73,8 +73,7 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
   neither can stand in for the other. `stream.ts` used to ignore an event
   whose number the last read already covered: a read that overtook the socket
   swallowed the question the turn was waiting on, and so did every number a
-  restarted engine used again (it stores its count only when a turn ends in
-  order). Now everything heard of the running turn is kept, by number, and
+  restarted engine used again (it stores its count only when a turn ends). Now everything heard of the running turn is kept, by number, and
   thrown away when the history holds that turn's message, so the full answer
   lands exactly once. What is kept is as long as what is on the screen,
   however long nothing is read.

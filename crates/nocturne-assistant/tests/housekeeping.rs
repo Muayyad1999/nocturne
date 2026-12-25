@@ -150,6 +150,76 @@ async fn a_turn_interrupted_by_a_restart_is_repaired_on_the_next_start() {
     assert_eq!(harness.messages().await.len(), messages.len());
 }
 
+/// The number stored with a chat is where the running turn began. A screen
+/// whose first event of it is further on tells the reader that the answer was
+/// already being written when the screen opened, so a turn that failed before
+/// it could run, or was stopped while it waited, has to be counted too.
+#[tokio::test]
+async fn a_turn_that_never_got_to_run_is_counted_like_any_other() {
+    let harness = Harness::with(Options {
+        devices: vec!["SW1"],
+        settings: json!({"max_concurrent_turns": 1, "confirm_reads": true}),
+        ..Options::default()
+    })
+    .await;
+    let app = harness.app();
+    // Once the turn is over in the store as well: `done` is said before that.
+    let stored = async |chat_id: &str| {
+        for _ in 0..2_000 {
+            let chat = nocturne_assistant::chats::get(app, chat_id).unwrap();
+            if chat.pending_turn.is_none() {
+                return chat.seq;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("the turn is still said to be running");
+    };
+
+    // The chat's model cannot be reached at all: it has lost its address.
+    let mut record = nocturne_assistant::providers::get(app, &harness.provider_id).unwrap();
+    record.base_url.clear();
+    app.store()
+        .put(
+            nocturne_assistant::providers::COLLECTION,
+            &record.id,
+            &record,
+        )
+        .unwrap();
+    harness.real_providers();
+    let refused = harness.send("hello").await;
+    assert_eq!(refused.kinds(), ["error", "done"]);
+    assert_eq!(stored(&harness.chat_id).await, 2);
+
+    // Another chat has the only place, and keeps it with a question.
+    harness.script(vec![Step::tool(
+        "run_commands",
+        json!({"devices": ["SW1"], "commands": ["show version"]}),
+    )]);
+    let mut events = app.subscribe();
+    let mut next = async |chat_id: &str, kind: &str| loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+            .await
+            .expect("an event arrived")
+            .expect("the bus is open");
+        if event.payload["chat_id"] == json!(chat_id) && event.payload["event"]["type"] == kind {
+            return event.payload["seq"].as_u64().unwrap();
+        }
+    };
+    harness
+        .start(&harness.chat_id, "look at SW1")
+        .await
+        .unwrap();
+    next(&harness.chat_id, "approval_needed").await;
+    let waiting = app.rpc("ai.chats.create", json!({})).await.unwrap();
+    let waiting = waiting["id"].as_str().unwrap();
+    harness.start(waiting, "and this one queues").await.unwrap();
+    app.rpc("ai.cancel", json!({"chat_id": waiting}))
+        .await
+        .unwrap();
+    assert_eq!(next(waiting, "done").await, 1);
+    assert_eq!(stored(waiting).await, 1);
+}
+
 #[tokio::test]
 async fn the_team_s_own_instructions_travel_with_every_turn() {
     let harness = Harness::with(Options {

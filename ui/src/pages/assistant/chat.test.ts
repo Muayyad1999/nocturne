@@ -98,7 +98,7 @@ function blocksOf(events: readonly AiEvent[]): UiBlock[] {
 class Engine {
   readonly messages: UiMessage[] = [];
   pending: string | null = null;
-  /** The chat's own number: written when a turn ends in order, and only then. */
+  /** The chat's own number: written when a turn ends, and only then. */
   storedAt = 0;
   /** The number of the last event: in memory, so a restart forgets it. */
   private counter: number | null = null;
@@ -107,6 +107,15 @@ class Engine {
   /** The questions waiting for `ai.approve`. */
   waiting: PendingApproval[] = [];
   private steps: { turn: string; run: () => void }[] = [];
+  /** The turn the last step was of. */
+  private at: string | null = null;
+  /**
+   * The answer is written in two parts, first that no turn is running and
+   * then the message. An engine killed between the two has lost the answer
+   * and does not know it, which no window can make good: it is not killed
+   * there.
+   */
+  storing = false;
 
   constructor(
     scripts: Script[],
@@ -125,7 +134,10 @@ class Engine {
   }
 
   step(): void {
-    this.steps.shift()?.run();
+    const step = this.steps.shift();
+    if (!step) return;
+    this.at = step.turn;
+    step.run();
   }
 
   private changed(): void {
@@ -156,6 +168,7 @@ class Engine {
       done('cancelled');
       next(() => {
         this.pending = null;
+        this.storedAt = this.seq;
         this.changed();
       });
       return;
@@ -176,9 +189,13 @@ class Engine {
       // then `done` is said, and last the number is stored.
       next(() => {
         this.pending = null;
+        this.storing = true;
         this.changed();
       });
-      next(() => this.store(turn, 'assistant', blocksOf(events)));
+      next(() => {
+        this.storing = false;
+        this.store(turn, 'assistant', blocksOf(events));
+      });
       done('end');
       next(() => {
         this.storedAt = this.seq;
@@ -189,6 +206,7 @@ class Engine {
       done('end');
       next(() => {
         this.pending = null;
+        this.storedAt = this.seq;
         this.store(turn, 'assistant', [{ type: 'notice', text: `${turn} failed` }]);
       });
     }
@@ -198,10 +216,11 @@ class Engine {
   restart(): void {
     this.counter = null;
     this.waiting = [];
+    // Whatever it was in the middle of, it does not go on with.
+    this.steps = this.steps.filter((step) => step.turn !== this.at);
     const turn = this.pending;
     if (turn === null) return;
     this.pending = null;
-    this.steps = this.steps.filter((step) => step.turn !== turn);
     this.store(turn, 'assistant', [{ type: 'notice', text: 'Nocturne was closed while this answer was being written.' }]);
   }
 }
@@ -323,7 +342,7 @@ class World {
         often(1, 'socket drops', () => this.drop());
       } else often(4, 'socket returns', () => this.restore());
     }
-    if (weather.restarts && this.online && !engine.idle) {
+    if (weather.restarts && this.online && !engine.idle && !engine.storing) {
       often(1, 'engine restarts', () => {
         this.drop();
         engine.restart();
@@ -679,16 +698,11 @@ describe('following a chat', () => {
       const expected = withHoles(all, arrived);
       const drawn: LiveBlock[] = live.partial ? [{ type: 'missed' }, ...live.blocks] : live.blocks;
       const lateStart = all[0] !== undefined && !arrived.has(all[0]);
-      // The number the engine stored is behind the turn's beginning after a
-      // turn that failed. A window that attaches then cannot tell whether it
-      // came late, and says that it did.
-      const sure = lateStart || engine.storedAt === (all[0]?.seq ?? 0) - 1;
-      const cautious = !sure && drawn[0]?.type === 'missed' && expected[0]?.type !== 'missed';
-      expect(cautious ? drawn.slice(1) : drawn).toEqual(expected);
+      expect(drawn).toEqual(expected);
 
       const missing = all.some((envelope) => !arrived.has(envelope));
       if (missing && expected.some((block) => block.type === 'missed')) expect(live.usage).toBeNull();
-      if (!missing && !cautious) expect(live.usage).toEqual(used(all));
+      if (!missing) expect(live.usage).toEqual(used(all));
       if (expected.slice(1).some((block) => block.type === 'missed')) holes += 1;
       if (lateStart) begun += 1;
     });

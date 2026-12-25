@@ -457,6 +457,9 @@ async fn send(app: &App, params: SendParams) -> AppResult<Value> {
             sink.send(AiEvent::Done { stop: Stop::End });
             if let Ok(mut chat) = chats::get(&app_for_turn, &chat_id) {
                 chat.pending_turn = None;
+                // The next turn begins after this number, however this one
+                // ended.
+                chat.seq = chats::peek_seq(&app_for_turn, &chat_id);
                 let _ = chats::append_ui(
                     &app_for_turn,
                     &mut chat,
@@ -565,6 +568,7 @@ async fn run_turn(
         () = cancel.cancelled() => {
             sink.send(AiEvent::Done { stop: Stop::Cancelled });
             chat.pending_turn = None;
+            chat.seq = chats::peek_seq(app, &chat.id);
             chats::save(app, &chat)?;
             return Ok(());
         }

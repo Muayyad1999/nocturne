@@ -15,7 +15,7 @@ function stored(turn: string, role: 'user' | 'assistant', text: string, id = `m$
 
 /**
  * An answer of `ai.chats.get`. The chat's own number is the one the engine
- * stored when a turn last ended in order: it stays behind while one runs.
+ * stored when a turn last ended: it stays behind while one runs.
  */
 function view(
   messages: UiMessage[],
@@ -440,7 +440,7 @@ describe('ChatStream', () => {
   });
 
   it('hears a turn whose numbers begin again, because the engine was started again', () => {
-    // The engine stores its number when a turn ends in order. Stopped in the
+    // The engine stores its number when a turn ends. Stopped in the
     // middle of one it counts on from the number before that turn, and the
     // next turn is told in numbers this window has seen before.
     const stream = new ChatStream();

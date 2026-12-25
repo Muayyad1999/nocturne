@@ -183,9 +183,10 @@ A question is answered by the `call_id` of its call, which names one call of
 the conversation whatever id the model's server gave it (some give every call
 the same one).
 
-`seq` is stored when a turn ends in order. An engine that is started again
-after stopping in the middle of one counts on from the number before that turn,
-so a number seen before says nothing about a turn not seen before.
+`chat.seq` is stored when a turn ends, however it ends: the running turn began
+after it. An engine that is started again after stopping in the middle of a
+turn counts on from the number before that turn, so a number seen before says
+nothing about a turn not seen before.
 
 History is stored append-only and verbatim (`nocturne_ai::Message` including
 `raw` provider blocks — Anthropic thinking signatures must be replayed
