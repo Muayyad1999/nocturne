@@ -143,6 +143,8 @@ describe('the list of versions', () => {
     const notes = rows().map((entry) => entry.querySelector('[data-testid="version-change"]'));
     expect(notes[0]?.textContent).toBe('Saved by “New uplink”');
     expect(notes[0]?.querySelector('a')?.getAttribute('href')).toBe('/changes/c1');
+    // Two lines of a long name are shown; the pointer gets all of it.
+    expect(notes[0]?.querySelector('a')?.title).toBe('New uplink');
     expect(notes[1]?.textContent).toBe('After “Guest VLAN”, which was rolled back');
     expect(notes[2]?.textContent).toBe('After a change that has been deleted since');
     expect(notes[2]?.querySelector('a')).toBeNull();

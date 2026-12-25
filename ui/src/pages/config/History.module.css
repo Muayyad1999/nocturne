@@ -192,7 +192,7 @@
   font-size: var(--fs-11);
 }
 
-/* A change may have a long name; the row stays two lines and a title shows the rest. */
+/* A change may have a long name: two lines of it here, the rest in the link's title. */
 .versionChange {
   overflow: hidden;
   display: -webkit-box;

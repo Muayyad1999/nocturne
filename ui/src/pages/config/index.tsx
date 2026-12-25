@@ -302,6 +302,7 @@ function Config({ canHandOver }: { canHandOver: boolean }) {
             place={place}
             go={go}
             unsaved={unsaved.data}
+            canRestore={canHandOver}
             onBackUp={(id) => void backUp([id])}
             backingUp={backup.starting || backup.running}
           />

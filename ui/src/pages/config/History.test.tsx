@@ -120,6 +120,7 @@ let root: Root;
 let host: HTMLElement;
 let address = '';
 let back: () => void = () => undefined;
+let canRestore = true;
 const onBackUp = vi.fn();
 
 /** The tab between the address and itself, the way `index.tsx` puts it there. */
@@ -141,6 +142,7 @@ function Page({ unsaved }: { unsaved?: UnsavedReport }) {
         })
       }
       unsaved={unsaved}
+      canRestore={canRestore}
       onBackUp={onBackUp}
       backingUp={false}
     />
@@ -149,6 +151,7 @@ function Page({ unsaved }: { unsaved?: UnsavedReport }) {
 
 beforeEach(() => {
   localStorage.clear();
+  canRestore = true;
   engine.listed = [version(4), version(3), version(2), version(1)];
   engine.byId = {};
   engine.diffs = [];
@@ -257,6 +260,28 @@ describe('a version', () => {
   });
 });
 
+describe('an address that asks for a version against itself', () => {
+  it.each(['device=d1&version=300&against=300', 'device=d1&against=400'])('shows the version: %s', async (query) => {
+    await open(`/config/history?${query}`);
+    const number = query.includes('300') ? 3 : 4;
+    expect(title()).toMatch(new RegExp(`^Version ${number}`));
+    expect(title()).not.toContain('compared');
+    expect(engine.diffs.at(-1)).toEqual([(number - 1) * 100, number * 100]);
+    expect(host.querySelectorAll('[aria-label^="Compare version"]:checked')).toHaveLength(0);
+  });
+});
+
+describe('restoring a version', () => {
+  it('is offered where there is a change engine to hand it to, and nowhere else', async () => {
+    await open('/config/history?device=d1&version=200');
+    expect(button(/^Restore this version…$/)).toBeDefined();
+    canRestore = false;
+    await open('/config/history?device=d1&version=200');
+    expect(button(/^Restore this version…$/)).toBeUndefined();
+    expect(button(/^Pin$/)).toBeDefined();
+  });
+});
+
 describe('two ticks', () => {
   it('compare the newer version with the older one, whichever was ticked first', async () => {
     await open('/config/history?device=d1');
@@ -291,6 +316,7 @@ describe('a box that is ticked', () => {
             place={readPlace(new URLSearchParams('device=d1'))}
             go={go}
             unsaved={undefined}
+            canRestore
             onBackUp={onBackUp}
             backingUp={false}
           />

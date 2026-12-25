@@ -129,6 +129,13 @@ describe('two devices side by side', () => {
     expect(answers.asked.at(-1)).toBeNull();
   });
 
+  it('does not compare a device with itself, whatever the address says', () => {
+    answers.compare = { data: DIFF };
+    compare({ other: 'd1' });
+    expect(answers.asked.at(-1)).toBeNull();
+    expect(words()).toContain('Choose the device to compare SW1 with');
+  });
+
   it('says which side is which, and how old each is', () => {
     answers.compare = { data: DIFF };
     compare({ other: 'd2' });

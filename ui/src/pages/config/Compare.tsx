@@ -69,7 +69,8 @@ export function DevicePane({
   onBackUp,
   backingUp,
 }: DevicePaneProps) {
-  const other = place.other;
+  // An address may name the device itself: there is nothing to compare it with yet.
+  const other = place.other === deviceId ? null : place.other;
   const [revealed, toggleSecrets] = useSecrets(`${deviceId} and ${other}`);
   const otherRow = coverage?.find((row) => row.device_id === other);
   const otherName = otherRow?.name ?? 'the other device';

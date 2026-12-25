@@ -194,7 +194,10 @@ export function ChangeNote({ change, className }: { change: VersionChange; class
   }
   return (
     <span className={className} data-testid="version-change">
-      {words} <Link to={`/changes/${encodeURIComponent(change.id)}`}>{changeName(change)}</Link>
+      {words}{' '}
+      <Link to={`/changes/${encodeURIComponent(change.id)}`} title={change.title}>
+        {changeName(change)}
+      </Link>
       {change.state === 'rolled_back' && change.role === 'after' && ', which was rolled back'}
     </span>
   );

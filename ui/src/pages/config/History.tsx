@@ -48,6 +48,8 @@ export interface HistoryTabProps {
   place: HistoryPlace;
   go: Go;
   unsaved: UnsavedReport | undefined;
+  /** Whether this build has a change engine to hand a version to. */
+  canRestore: boolean;
   /** Starts a backup of one device: the way out of "never captured". */
   onBackUp: (deviceId: string) => void;
   backingUp: boolean;
@@ -59,6 +61,7 @@ export function HistoryTab({
   place,
   go,
   unsaved,
+  canRestore,
   onBackUp,
   backingUp,
 }: HistoryTabProps) {
@@ -164,6 +167,7 @@ export function HistoryTab({
           loadingMore={history.isFetchingNextPage}
           place={place}
           go={go}
+          canRestore={canRestore}
           onBackUp={onBackUp}
           backingUp={backingUp}
         />
@@ -235,6 +239,7 @@ interface LoadedProps {
   loadingMore: boolean;
   place: HistoryPlace;
   go: Go;
+  canRestore: boolean;
   onBackUp: (deviceId: string) => void;
   backingUp: boolean;
 }
@@ -247,13 +252,16 @@ function Loaded({
   total,
   onMore,
   loadingMore,
-  place,
+  place: at,
   go,
+  canRestore,
   onBackUp,
   backingUp,
 }: LoadedProps) {
-  const { kind } = place;
   const newest = versions[0];
+  // An address may ask for a version against itself. That is just the version.
+  const place = at.against === (at.version ?? newest?.id) ? { ...at, against: null } : at;
+  const { kind } = place;
   const version = useListed(versions, place.version ?? newest?.id ?? null);
   const asked = useListed(versions, place.against);
   const against =
@@ -385,6 +393,7 @@ function Loaded({
               against={against}
               place={place}
               go={go}
+              canRestore={canRestore}
               onDelete={() => setDeleting(version.version ?? null)}
             />
           ) : version.loading || asked.loading ? (

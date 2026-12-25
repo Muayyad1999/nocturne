@@ -47,6 +47,8 @@ export interface VersionPaneProps {
   against: ConfigVersion | undefined;
   place: HistoryPlace;
   go: Go;
+  /** Whether this build has a change engine to hand the version to. */
+  canRestore: boolean;
   /** Opens the deletion of this one version. */
   onDelete: () => void;
 }
@@ -60,6 +62,7 @@ export function VersionPane({
   against,
   place,
   go,
+  canRestore,
   onDelete,
 }: VersionPaneProps) {
   /** Shown with its secrets, in whichever of the two views. */
@@ -96,6 +99,7 @@ export function VersionPane({
               deviceName={deviceName}
               kind={kind}
               newest={newest}
+              canRestore={canRestore}
               onDelete={onDelete}
             />
           )}
@@ -211,12 +215,14 @@ function VersionActions({
   deviceName,
   kind,
   newest,
+  canRestore,
   onDelete,
 }: {
   version: ConfigVersion;
   deviceName: string;
   kind: ConfigKind;
   newest: boolean;
+  canRestore: boolean;
   onDelete: () => void;
 }) {
   const navigate = useNavigate();
@@ -284,15 +290,17 @@ function VersionActions({
       >
         {version.pinned ? 'Unpin' : 'Pin'}
       </Button>
-      <Button
-        size="sm"
-        variant="secondary"
-        icon={RotateCcw}
-        loading={restore.isPending}
-        onClick={() => void onRestore()}
-      >
-        Restore this version…
-      </Button>
+      {canRestore && (
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={RotateCcw}
+          loading={restore.isPending}
+          onClick={() => void onRestore()}
+        >
+          Restore this version…
+        </Button>
+      )}
       <DropdownMenu
         aria-label="More for this version"
         items={more}
