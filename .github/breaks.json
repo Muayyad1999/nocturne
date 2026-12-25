@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a channel that speaks but has no sound for the end of an alert is not said to speak",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "if (speak && (canSound(channel) || endSounds(channel)))",
+  "new": "if (speak && endSounds(channel))",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the search field forgets what was looked for, and the list does not",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "value={find} onChange={setFind}",
+  "new": "value=\"\" onChange={setFind}",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "another sample than the siren is offered first",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "useState(SAMPLES[0]!.value)",
+  "new": "useState(SAMPLES[1]!.value)",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a question that was closed is still spoken of once the browser allows them",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "{access === 'default' && !asking && unanswered &&",
+  "new": "{!asking && unanswered &&",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a tick makes the page forget how the file was played",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "JSON.stringify({ ...own, severities: null })",
+  "new": "JSON.stringify(own)",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "that a file did not play is still said of the same file chosen again",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "JSON.stringify({ ...own, severities: null })",
+  "new": "String(own?.name)",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "what one voice did is said of the next",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "useOutcome(voice?.voiceURI ?? '')",
+  "new": "useOutcome('')",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a refusal of the browser is forgotten with the first click",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "if (gate.reason === 'policy') refusedAtLoad = true;",
+  "new": "refusedAtLoad = gate.reason === 'policy';",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a page that is still connecting says that the engine is offline",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "connection.state === 'offline'",
+  "new": "connection.state !== 'online' || connection.transport === 'http'",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the page says it kept a choice where the browser keeps nothing",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "if (kept) confirmSaved(",
+  "new": "if (kept || !kept) confirmSaved(",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the section is offered without the method it needs",
+  "file": "ui/src/pages/settings/sections.ts",
+  "old": "requires: ['notify.channels.list'],",
+  "new": "requires: [],",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the section stands in the menu and shows another one",
+  "file": "ui/src/pages/settings/index.tsx",
+  "old": "  screen: Screen,",
+  "new": "  screen: General,",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ }
+]
