@@ -381,8 +381,10 @@ struct Look {
     quiet_lab: bool,
     /// The screen channels that are switched on, which an announcement
     /// chooses the alert's `screens` from. Shared, because the scheduler's
-    /// pass reads them once for every alert it looks at.
-    screens: Arc<[Channel]>,
+    /// pass reads them once for every alert it looks at. `None` when the
+    /// channels could not be read: who would hear the notice is then not
+    /// known, and it is not sent.
+    screens: Option<Arc<[Channel]>>,
 }
 
 impl Look {
@@ -395,7 +397,17 @@ impl Look {
             in_maintenance: maintenance::covers(app, device, now)?,
             // The setting is only read for the devices it is about.
             quiet_lab: device.is_some_and(is_lab) && !MonitorSettings::load(app).notify_for_lab,
-            screens: notify::enabled_screens(app)?.into(),
+            // Not an error of the look. A single channel this build cannot
+            // read — a later one wrote it — would otherwise keep every alert
+            // from being recorded, when all that is wrong is that nobody can
+            // be told about it yet.
+            screens: match notify::enabled_screens(app) {
+                Ok(screens) => Some(screens.into()),
+                Err(err) => {
+                    tracing::warn!(%err, "the notification channels could not be read, so the notice of an alert waits");
+                    None
+                }
+            },
         })
     }
 }
@@ -413,10 +425,12 @@ impl Look {
 /// * it is about a lab device and `notify_for_lab` is off. A lab is where
 ///   things are broken on purpose; which feature raised the alert and which
 ///   channels it named make no difference to that;
-/// * it was raised for nobody (`notify: []`).
+/// * it was raised for nobody (`notify: []`);
+/// * the channels could not be read. Marked announced then, the alert would
+///   say that somebody had been told, and nobody ever would be.
 ///
-/// All but the last can change, and the notice goes out at the first look
-/// after they have.
+/// All but "for nobody" can change, and the notice goes out at the first
+/// look after they have.
 ///
 /// When it goes out, which screens it reaches is fixed with it
 /// ([`Alert::screens`]): the screen channels of its audience — whoever
@@ -430,11 +444,11 @@ fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> 
         || alert.muted(look.now)
         || look.quiet_lab
         || alert.notify.as_ref().is_some_and(Vec::is_empty);
-    if held {
+    let Some(screens) = look.screens.as_ref().filter(|_| !held) else {
         return false;
-    }
+    };
     alert.notified_at = Some(look.now);
-    alert.screens = notify::screens_for(alert, &audience(alert, rule_channels), &look.screens);
+    alert.screens = notify::screens_for(alert, &audience(alert, rule_channels), screens);
     true
 }
 
@@ -679,7 +693,7 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
             in_maintenance: maintenance::covers_among(&windows, device.as_ref(), now),
             quiet_lab: (owing.lab || device.as_ref().is_some_and(is_lab))
                 && !settings.notify_for_lab,
-            screens: screens.clone(),
+            screens: Some(screens.clone()),
         };
         if look.in_maintenance
             || look.quiet_lab

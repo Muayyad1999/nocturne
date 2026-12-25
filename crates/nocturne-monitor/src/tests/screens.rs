@@ -160,6 +160,25 @@ async fn a_device_that_goes_down(harness: &Harness, clock: &ManualClock, address
     device
 }
 
+/// A device that is up, with an hourly check of a service behind it that is
+/// not: run once, and seen by the service-down rule if that is on.
+async fn a_service_that_is_down(harness: &Harness, address: &str) -> String {
+    let device = harness
+        .device(&format!("SW-{address}"), address, json!({}))
+        .await;
+    harness.probe.down("10.0.0.80");
+    let check = harness
+        .check_on(
+            &device,
+            "web",
+            json!({"kind": "icmp"}),
+            json!({"host": "10.0.0.80", "interval_s": 3_600}),
+        )
+        .await;
+    harness.run_check(&check).await;
+    device
+}
+
 /// The alert open about a device.
 async fn open_about(harness: &Harness, device: &str) -> Value {
     harness
@@ -258,6 +277,20 @@ async fn a_fresh_installation_has_one_builtin_screen_channel_that_cannot_be_dele
     assert_eq!(
         (&edited["name"], &edited["enabled"], &edited["builtin"]),
         (&json!("NOC wall"), &json!(false), &json!(true))
+    );
+    // "Why did nothing ring last night" is answered by the audit trail.
+    let saves = audit_entries(&harness, "notify.channel.save");
+    assert_eq!(saves.len(), 1);
+    assert_eq!(
+        saves[0].message,
+        "Saved the notification channel `NOC wall`"
+    );
+    assert_eq!(
+        saves[0].body,
+        Some(
+            json!({"id": BUILTIN_SCREENS, "kind": "screen", "enabled": false,
+                   "min_severity": "high", "own_network": false, "screen": edited["screen"]})
+        )
     );
     let error = harness
         .app
@@ -992,6 +1025,136 @@ async fn a_screen_channel_is_marked_sent_for_both_notices_without_a_delivery_or_
 }
 
 #[tokio::test]
+async fn a_screen_channel_sends_nothing_even_with_a_url_in_the_vault_under_its_id() {
+    // No method can put one there. But "everything that is not e-mail" is how
+    // the kinds were told apart before there were screens, and a place that
+    // still did it that way would find a URL here, and post the alert to it.
+    let (harness, clock) = harness().await;
+    let listener = listen(vec![]).await;
+    let key = channel_secret_id(BUILTIN_SCREENS);
+    harness.app.vault().put(&key, &listener.url).unwrap();
+
+    let raised = raise(&harness, "k1", "critical", json!({})).await;
+    assert_eq!(screens(&raised), [BUILTIN_SCREENS]);
+    clock.advance(MINUTES);
+    harness
+        .rpc("alerts.resolve", json!({"id": raised["id"]}))
+        .await;
+    harness
+        .rpc("notify.channels.test", json!({"id": BUILTIN_SCREENS}))
+        .await;
+    let stored: Channel = harness
+        .app
+        .store()
+        .get(CHANNELS, BUILTIN_SCREENS)
+        .unwrap()
+        .unwrap();
+    crate::notify::deliver(
+        &harness.app,
+        &stored,
+        &crate::notify::test_alert(harness.now()),
+        crate::notify::Stage::Firing,
+    )
+    .await
+    .expect("there is nothing to fail at");
+    assert!(listener.events_after_a_pause().await.is_empty());
+
+    // Nor is the URL looked at: a webhook with this one would be listed as
+    // refused, for being http:// and not marked as on the person's network.
+    let listed = channel(&harness, BUILTIN_SCREENS).await;
+    assert!(listed["refused"].is_null() && listed["last_error"].is_null());
+    let saved = harness
+        .rpc(
+            "notify.channels.save",
+            json!({"id": BUILTIN_SCREENS, "name": "NOC wall", "kind": "screen"}),
+        )
+        .await;
+    assert_eq!(saved["has_secret"], false);
+    assert_eq!(vault(&harness, BUILTIN_SCREENS), Some(listener.url));
+}
+
+#[tokio::test]
+async fn acknowledging_silences_every_screen_and_the_end_still_reaches_those_that_rang() {
+    let (harness, clock) = harness().await;
+    let raised = raise(&harness, "k1", "critical", json!({})).await;
+    assert_eq!(screens(&raised), [BUILTIN_SCREENS]);
+    let rang_at = json!(harness.now());
+    let mut events = harness.app.subscribe();
+    let changes = |events: &mut tokio::sync::broadcast::Receiver<nocturne_app::Event>| {
+        drain(events)
+            .into_iter()
+            .filter(|(topic, _)| topic == "alerts.changed")
+            .map(|(_, payload)| {
+                json!([
+                    payload["alert"]["state"],
+                    payload["notification"],
+                    payload["alert"]["screens"]
+                ])
+            })
+            .collect::<Vec<Value>>()
+    };
+
+    // What every screen stops on: the alert as it is now, and no notice.
+    clock.advance(MINUTES);
+    let acked = harness
+        .rpc(
+            "alerts.ack",
+            json!({"id": raised["id"], "note": "on my way"}),
+        )
+        .await;
+    assert_eq!(screens(&acked), [BUILTIN_SCREENS]);
+    assert_eq!(
+        changes(&mut events),
+        [json!(["acknowledged", null, [BUILTIN_SCREENS]])]
+    );
+    assert_eq!(
+        harness.rpc("alerts.summary", json!({})).await["on_screens"],
+        json!({"firing": 0, "worst": null})
+    );
+    assert_eq!(
+        channel(&harness, BUILTIN_SCREENS).await["last_sent_at"],
+        rang_at,
+        "an acknowledgement is not a notice"
+    );
+
+    clock.advance(MINUTES);
+    harness
+        .rpc("alerts.resolve", json!({"id": raised["id"]}))
+        .await;
+    assert_eq!(
+        changes(&mut events),
+        [json!(["resolved", "resolved", [BUILTIN_SCREENS]])]
+    );
+    assert_eq!(
+        channel(&harness, BUILTIN_SCREENS).await["last_sent_at"],
+        json!(harness.now())
+    );
+
+    // Taken on while a window was holding it back, it never rings: not when
+    // the window ends, and not at its own end.
+    window(&harness, Duration::ZERO, 60 * MINUTES).await;
+    let held = raise(&harness, "k2", "critical", json!({})).await;
+    harness.rpc("alerts.ack", json!({"id": held["id"]})).await;
+    clock.advance(61 * MINUTES);
+    raise(&harness, "k2", "critical", json!({})).await;
+    assert!(
+        crate::alerts::announce_owed(&harness.app, harness.now())
+            .unwrap()
+            .is_empty()
+    );
+    harness
+        .rpc("alerts.resolve", json!({"id": held["id"]}))
+        .await;
+    assert!(screens(&get(&harness, &held).await).is_empty());
+    assert!(
+        changes(&mut events)
+            .iter()
+            .all(|change| change[1].is_null() && change[2] == json!([])),
+        "nobody was told of it"
+    );
+}
+
+#[tokio::test]
 async fn testing_a_screen_channel_publishes_one_test_event_and_is_audited() {
     let (harness, clock) = harness().await;
     let mut events = harness.app.subscribe();
@@ -1332,11 +1495,13 @@ async fn a_raise_that_announces_a_rules_alert_tells_the_rules_channels_and_no_ot
     // the scheduler's pass.
     let (harness, clock) = harness().await;
     let wall = screen_channel(&harness, "Wall", json!({"min_severity": "info"})).await;
+    let (named, named_hears) = webhook(&harness, "named").await;
+    let (_, other_hears) = webhook(&harness, "other").await;
     harness.only_rule("builtin.device_down").await;
     harness
         .rpc(
             "alerts.rules.save",
-            json!({"id": "builtin.device_down", "notify": [wall]}),
+            json!({"id": "builtin.device_down", "notify": [wall, named]}),
         )
         .await;
     window(&harness, Duration::ZERO, 60 * MINUTES).await;
@@ -1357,8 +1522,40 @@ async fn a_raise_that_announces_a_rules_alert_tells_the_rules_channels_and_no_ot
     assert_eq!(
         screens(&seen),
         [wall],
-        "the rule names the wall alone; the built-in channel is not told"
+        "of the screens the rule names the wall alone; the built-in channel is not told"
     );
+    assert!(channel(&harness, BUILTIN_SCREENS).await["last_sent_at"].is_null());
+    // Of the webhooks too, the one the rule names and no other.
+    assert_eq!(named_hears.events(1).await, ["firing"]);
+    assert!(other_hears.events_after_a_pause().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_notice_paid_without_a_new_sighting_goes_to_the_rules_channels_too() {
+    // A check that runs once an hour found the service down inside the
+    // window. The device's first poll after it measures nothing new about
+    // the service, and is still the look that pays the notice.
+    let (harness, clock) = harness().await;
+    let wall = screen_channel(&harness, "Wall", json!({"min_severity": "info"})).await;
+    harness.only_rule("builtin.service_check_down").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"id": "builtin.service_check_down", "notify": [wall]}),
+        )
+        .await;
+    window(&harness, Duration::ZERO, 60 * MINUTES).await;
+    let device = a_service_that_is_down(&harness, "10.0.0.1").await;
+    let held = open_about(&harness, &device).await;
+    assert!(held["notified_at"].is_null(), "{held}");
+    assert!(screens(&held).is_empty(), "{held}");
+
+    clock.advance(61 * MINUTES);
+    harness.poll_and_evaluate(&device).await;
+    let told = get(&harness, &held).await;
+    assert_eq!(told["count"], 1, "nothing new was measured: {told}");
+    assert_eq!(told["notified_at"], json!(harness.now()));
+    assert_eq!(screens(&told), [wall], "{told}");
     assert!(channel(&harness, BUILTIN_SCREENS).await["last_sent_at"].is_null());
 }
 
@@ -1370,17 +1567,20 @@ async fn every_path_that_chooses_or_marks_screens() -> Value {
     let (harness, clock) = harness().await;
     let wall = screen_channel(&harness, "Wall", json!({"min_severity": "info"})).await;
     harness.only_rule("builtin.device_down").await;
-    harness
-        .rpc(
-            "alerts.rules.save",
-            json!({"id": "builtin.device_down", "notify": [wall]}),
-        )
-        .await;
+    for rule in ["builtin.device_down", "builtin.service_check_down"] {
+        harness
+            .rpc(
+                "alerts.rules.save",
+                json!({"id": rule, "enabled": true, "notify": [wall]}),
+            )
+            .await;
+    }
 
     let at_once = raise(&harness, "k-at-once", "critical", json!({})).await;
     // Held back by a window, then paid by a later sighting, by a raise under
-    // a rule's key, and by the scheduler's pass — which pays a rule's alert
-    // and one raised by hand. Both a rule's alerts read that rule's channels.
+    // a rule's key, by an evaluation of a check that has not run again, and
+    // by the scheduler's pass — which pays a rule's alert and one raised by
+    // hand. Every alert of a rule reads that rule's channels.
     window(&harness, Duration::ZERO, 60 * MINUTES).await;
     raise(&harness, "k-seen", "critical", json!({})).await;
     raise(&harness, "k-pass", "critical", json!({})).await;
@@ -1388,7 +1588,11 @@ async fn every_path_that_chooses_or_marks_screens() -> Value {
     let the_rules = open_about(&harness, &device).await;
     let quiet_device = a_device_that_goes_down(&harness, &clock, "10.0.0.2").await;
     let the_pass_pays = open_about(&harness, &quiet_device).await;
+    let checked = a_service_that_is_down(&harness, "10.0.0.3").await;
+    let the_checks = open_about(&harness, &checked).await;
     clock.advance(61 * MINUTES);
+    harness.poll_and_evaluate(&checked).await;
+    let evaluated = get(&harness, &the_checks).await;
     let seen = raise(&harness, "k-seen", "critical", json!({})).await;
     let rule_seen = harness
         .rpc(
@@ -1428,6 +1632,7 @@ async fn every_path_that_chooses_or_marks_screens() -> Value {
         "at_once": screens(&at_once),
         "seen": screens(&seen),
         "rule_seen": screens(&rule_seen),
+        "evaluated": {"count": evaluated["count"], "screens": screens(&evaluated)},
         "paid": paid,
         "rule_ended": ended["state"],
         "wall_last_sent_at": channel(&harness, &wall).await["last_sent_at"],
@@ -1475,6 +1680,11 @@ fn every_notice_reads_its_channels_before_the_alert_transaction_and_never_waits_
         "the rule's own channels: {reached}"
     );
     assert_eq!(
+        reached["evaluated"],
+        json!({"count": 1, "screens": [wall]}),
+        "paid by an evaluation that sighted nothing new: {reached}"
+    );
+    assert_eq!(
         reached["paid"],
         json!([
             {"key": "k-pass", "screens": everyone},
@@ -1489,8 +1699,8 @@ fn every_notice_reads_its_channels_before_the_alert_transaction_and_never_waits_
     );
     assert_eq!(
         reached["on_screens"],
-        json!({"firing": 2, "worst": "critical"}),
-        "what the pass paid still rings: {reached}"
+        json!({"firing": 3, "worst": "critical"}),
+        "what the pass and the evaluation paid still rings: {reached}"
     );
 }
 
@@ -1633,4 +1843,219 @@ async fn restarting_never_adds_the_builtin_channel_twice_nor_joins_a_rule_to_it_
         assert_eq!(error.code, "forbidden");
         stop(app).await;
     }
+}
+
+#[tokio::test]
+async fn a_start_cut_short_among_the_rules_is_finished_by_the_next_and_leaves_none_unaudited() {
+    let (harness, _clock) = harness().await;
+    let hook = harness
+        .rpc(
+            "notify.channels.save",
+            json!({"name": "hook", "kind": "webhook", "url": "https://hooks.example.net/T0/x"}),
+        )
+        .await["id"]
+        .clone();
+    let named = [
+        "builtin.cpu_high",
+        "builtin.device_down",
+        "builtin.uplink_down",
+    ];
+    for rule in named {
+        harness
+            .rpc("alerts.rules.save", json!({"id": rule, "notify": [hook]}))
+            .await;
+    }
+    let store = harness.app.store();
+    store.delete(CHANNELS, BUILTIN_SCREENS).unwrap();
+    let joined = || async {
+        let mut joined: Vec<String> = harness
+            .rpc("alerts.rules.list", json!({}))
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|rule| rule["notify"] == json!([hook, BUILTIN_SCREENS]))
+            .map(|rule| rule["id"].as_str().unwrap().to_string())
+            .collect();
+        joined.sort();
+        joined
+    };
+    let audited = || -> Vec<Value> {
+        audit_entries(&harness, "alert.rule.screens_added")
+            .into_iter()
+            .flat_map(|entry| {
+                entry.body.expect("which rules")["rule_ids"]
+                    .as_array()
+                    .expect("a list")
+                    .clone()
+            })
+            .collect()
+    };
+
+    // The start stops after the first of the three rules, where a power cut
+    // would leave it.
+    store
+        .with(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER cut_short BEFORE UPDATE ON docs
+                 WHEN NEW.collection = 'monitor_rules'
+                  AND (SELECT COUNT(*) FROM docs WHERE collection = 'monitor_rules'
+                        AND instr(body, 'builtin.screens')) = 1
+                 BEGIN SELECT RAISE(ABORT, 'cut short'); END;",
+            )
+        })
+        .unwrap();
+    crate::notify::ensure_builtin_screens(&harness.app).expect_err("the start is cut short");
+    let changed = joined().await;
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert!(
+        audited().contains(&json!(changed[0])),
+        "`{}` was changed and no audit entry names it",
+        changed[0]
+    );
+    assert!(
+        store
+            .get::<Channel>(CHANNELS, BUILTIN_SCREENS)
+            .unwrap()
+            .is_none(),
+        "the channel says that the step is done, so it is not there yet"
+    );
+
+    store
+        .with(|conn| conn.execute_batch("DROP TRIGGER cut_short"))
+        .unwrap();
+    crate::notify::ensure_builtin_screens(&harness.app).unwrap();
+    assert_eq!(joined().await, named, "each of them once");
+    let audited = audited();
+    for rule in named {
+        assert!(audited.contains(&json!(rule)), "{rule}: {audited:?}");
+    }
+    assert_eq!(channel(&harness, BUILTIN_SCREENS).await["builtin"], true);
+}
+
+// ------------------------------------------------ a channel in the way of itself
+
+#[tokio::test]
+async fn an_alert_is_recorded_while_the_channels_cannot_be_read_and_announced_once_they_can() {
+    // A channel this build cannot read — a later one wrote it, with a kind
+    // that did not exist yet — is a fault of the notices. The alert is not
+    // to go missing with them: an outage nobody can be told about is still
+    // an outage, and the list is where somebody will find it.
+    let (harness, clock) = harness().await;
+    harness.only_rule("builtin.device_down").await;
+    harness
+        .app
+        .store()
+        .put(
+            CHANNELS,
+            "later",
+            &json!({"id": "later", "name": "Pager", "kind": "pager"}),
+        )
+        .unwrap();
+    let mut events = harness.app.subscribe();
+
+    let by_hand = raise(&harness, "k1", "critical", json!({})).await;
+    let device = a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
+    let the_rules = open_about(&harness, &device).await;
+    // Nobody was told, and neither the alert nor its event says that
+    // somebody was: both notices are still owed.
+    for owing in [&by_hand, &the_rules] {
+        assert_eq!(owing["state"], "firing");
+        assert!(owing["notified_at"].is_null(), "{owing}");
+        assert!(screens(owing).is_empty(), "{owing}");
+    }
+    crate::alerts::announce_owed(&harness.app, harness.now())
+        .expect_err("a pass that cannot tell who would hear a notice sends none");
+    let changes: Vec<Value> = drain(&mut events)
+        .into_iter()
+        .filter(|(topic, _)| topic == "alerts.changed")
+        .map(|(_, payload)| payload["notification"].clone())
+        .collect();
+    assert_eq!(changes, [Value::Null, Value::Null]);
+
+    harness.app.store().delete(CHANNELS, "later").unwrap();
+    clock.advance(MINUTES);
+    let paid = crate::alerts::announce_owed(&harness.app, harness.now()).unwrap();
+    assert_eq!(paid.len(), 2);
+    for alert in paid {
+        assert_eq!(alert.notified_at, Some(harness.now()));
+        assert_eq!(alert.screens, [BUILTIN_SCREENS]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn marking_a_screen_channel_as_sent_never_undoes_what_a_person_just_did_to_it() {
+    // The moment somebody switches a channel off is the middle of a storm,
+    // when every alert marks it as sent. A mark made by reading the channel,
+    // changing it and writing it back switched it on again when the save
+    // landed in between — one time in six — and brought a deleted one back.
+    let (harness, _clock) = harness().await;
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let storm = tokio::task::spawn_blocking({
+        let app = harness.app.clone();
+        let over = over.clone();
+        let now = harness.now();
+        move || {
+            let mut raised = 0_u64;
+            while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                raised += 1;
+                let spec = crate::alerts::AlertSpec {
+                    dedup_key: format!("storm:{raised}"),
+                    rule_name: "a storm".into(),
+                    severity: Severity::Critical,
+                    title: "Something".into(),
+                    ..Default::default()
+                };
+                crate::alerts::fire(&app, &spec, now).expect("the alert is raised");
+            }
+        }
+    });
+    // Long enough for the storm to be marking the channel, or for a mark
+    // that was under way to have landed.
+    let a_moment = || tokio::time::sleep(Duration::from_millis(3));
+
+    let mut undone = Vec::new();
+    for round in 0..100 {
+        harness
+            .rpc(
+                "notify.channels.save",
+                json!({"id": BUILTIN_SCREENS, "name": "Nocturne screens", "kind": "screen",
+                       "enabled": true}),
+            )
+            .await;
+        let wall = screen_channel(&harness, "Wall", json!({})).await;
+        a_moment().await;
+        harness
+            .rpc(
+                "notify.channels.save",
+                json!({"id": BUILTIN_SCREENS, "name": "NOC wall", "kind": "screen",
+                       "enabled": false}),
+            )
+            .await;
+        harness
+            .rpc("notify.channels.delete", json!({"id": wall}))
+            .await;
+        a_moment().await;
+        let left: Vec<Value> = channels(&harness)
+            .await
+            .iter()
+            .map(|channel| json!([channel["id"], channel["name"], channel["enabled"]]))
+            .collect();
+        if left != [json!([BUILTIN_SCREENS, "NOC wall", false])] {
+            undone.push(json!({"round": round, "left": left}));
+            harness.app.store().delete(CHANNELS, &wall).unwrap();
+        }
+    }
+    over.store(true, std::sync::atomic::Ordering::Relaxed);
+    storm.await.expect("the storm ends");
+    assert!(
+        undone.is_empty(),
+        "undone in {} rounds of 100, the first: {}",
+        undone.len(),
+        undone[0]
+    );
+    assert!(
+        channel(&harness, BUILTIN_SCREENS).await["last_sent_at"].is_number(),
+        "and the storm did mark it"
+    );
 }

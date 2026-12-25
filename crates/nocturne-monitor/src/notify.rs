@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use crate::db::{
     channel_secret_id,
     collections::{CHANNELS, RULES},
+    record_delivery,
 };
 use crate::model::{
     Alert, AlertRule, AlertState, Channel, ChannelKind, EmailSettings, ScreenSettings, Severity,
@@ -674,18 +675,25 @@ fn record(
     outcome: Result<u32, Undelivered>,
 ) {
     let now = app.state::<MonitorState>().now();
-    let mut stored: Channel = match app.store().get(CHANNELS, &channel.id) {
-        Ok(Some(stored)) => stored,
-        _ => return,
+    let (sent_at, error) = match &outcome {
+        Ok(_) => (Some(now), None),
+        Err(undelivered) => (None, Some(undelivered.to_string())),
+    };
+    let name = match record_delivery(app.store(), &channel.id, sent_at, error.as_deref()) {
+        Ok(Some(name)) => name,
+        // Deleted while the notice was on its way: nothing is left to say it
+        // about.
+        Ok(None) => return,
+        Err(err) => {
+            tracing::warn!(%err, "what became of a notification could not be recorded");
+            channel.name.clone()
+        }
     };
     match &outcome {
         Ok(attempts) => {
-            stored.last_sent_at = Some(now);
-            stored.last_error = None;
-            tracing::debug!(channel = %stored.name, attempts, "notification sent");
+            tracing::debug!(channel = %name, attempts, "notification sent");
         }
         Err(undelivered) => {
-            stored.last_error = Some(undelivered.to_string());
             let _ = app.store().log_append(&LogEntry {
                 id: 0,
                 ts: now,
@@ -694,28 +702,25 @@ fn record(
                 severity: Some(4),
                 source: "monitor".into(),
                 message: match undelivered {
-                    Undelivered::Refused(why) => format!(
-                        "Nothing was sent to the notification channel `{}`: {why}",
-                        stored.name
-                    ),
+                    Undelivered::Refused(why) => {
+                        format!("Nothing was sent to the notification channel `{name}`: {why}")
+                    }
                     Undelivered::Failed(error) => format!(
-                        "The notification channel `{}` could not be reached after {ATTEMPTS} attempts: {error}",
-                        stored.name
+                        "The notification channel `{name}` could not be reached after {ATTEMPTS} attempts: {error}"
                     ),
                 },
                 body: Some(json!({
-                    "channel_id": stored.id,
-                    "kind": stored.kind,
+                    "channel_id": channel.id,
+                    "kind": channel.kind,
                     "alert_id": alert.id,
                     "stage": stage.as_str(),
                 })),
             });
         }
     }
-    let _ = app.store().put(CHANNELS, &stored.id, &stored);
     app.publish(
         "monitor.status_changed",
-        &json!({"what": "channel", "channel_id": stored.id, "ok": outcome.is_ok()}),
+        &json!({"what": "channel", "channel_id": channel.id, "ok": outcome.is_ok()}),
     );
 }
 
@@ -981,7 +986,8 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
         "notify.channel.save",
         None,
         format!("Saved the notification channel `{}`", channel.name),
-        json!({"id": channel.id, "kind": channel.kind, "own_network": channel.own_network,
+        json!({"id": channel.id, "kind": channel.kind, "enabled": channel.enabled,
+               "min_severity": channel.min_severity, "own_network": channel.own_network,
                "screen": channel.screen}),
     );
     app.publish(
@@ -1088,9 +1094,10 @@ pub fn builtin_screens(now: i64) -> Channel {
 /// that name none already reach it. A person can take it off a rule
 /// afterwards, and it is never added again.
 ///
-/// The channel is written last, so a start interrupted in between does this
-/// again: it finds nothing left to add, and at worst the audit entry is
-/// written twice.
+/// The audit entry goes before the rules it names, and the channel last. So a
+/// start interrupted in between does this again and finds only what is left
+/// to add: at worst there is an entry too many, and never a rule that was
+/// changed and that no entry names.
 pub fn ensure_builtin_screens(app: &App) -> AppResult<()> {
     if app
         .store()
@@ -1100,19 +1107,13 @@ pub fn ensure_builtin_screens(app: &App) -> AppResult<()> {
         return Ok(());
     }
     let now = app.state::<MonitorState>().now();
-    let mut joined = Vec::new();
-    for mut rule in app.store().list::<AlertRule>(RULES)? {
-        if rule.notify.is_empty() || rule.notify.iter().any(|id| id == BUILTIN_SCREENS) {
-            continue;
-        }
-        rule.notify.push(BUILTIN_SCREENS.into());
-        rule.updated_at = now;
-        app.store().put(RULES, &rule.id, &rule)?;
-        joined.push(rule.id);
-    }
-    if !joined.is_empty() {
-        joined.sort();
-        let rules = match joined.len() {
+    let mut joining: Vec<AlertRule> = app.store().list(RULES)?;
+    joining.retain(|rule| {
+        !rule.notify.is_empty() && !rule.notify.iter().any(|id| id == BUILTIN_SCREENS)
+    });
+    if !joining.is_empty() {
+        joining.sort_by(|a, b| a.id.cmp(&b.id));
+        let rules = match joining.len() {
             1 => "1 alert rule that names its own channels".to_string(),
             count => format!("{count} alert rules that name their own channels"),
         };
@@ -1122,8 +1123,13 @@ pub fn ensure_builtin_screens(app: &App) -> AppResult<()> {
             format!(
                 "Added the built-in screen channel to {rules}, so that the desktop keeps showing what it showed"
             ),
-            json!({"rule_ids": joined}),
+            json!({"rule_ids": joining.iter().map(|rule| &rule.id).collect::<Vec<_>>()}),
         );
+        for mut rule in joining {
+            rule.notify.push(BUILTIN_SCREENS.into());
+            rule.updated_at = now;
+            app.store().put(RULES, &rule.id, &rule)?;
+        }
         app.publish("monitor.status_changed", &json!({"what": "rules"}));
     }
     app.store()
