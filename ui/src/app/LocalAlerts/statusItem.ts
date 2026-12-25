@@ -11,10 +11,10 @@ import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { useStatusItem, type StatusItem } from '@/app/StatusBar/statusItems';
 import { formatTime } from '@/lib/time';
-import { listensTo, screenChannels } from './decide';
+import { listenedChannels } from './decide';
 import type { WaitReason } from './gate';
 import { quietUntil } from './quiet';
-import { turnOnSound, useChannelRows, useGate, useIsDesktop, useSoundState, useThisScreen } from './thisScreen';
+import { useChannelRows, useGate, useIsDesktop, useSoundState, useThisScreen } from './thisScreen';
 import type { SoundState, ThisScreenPrefs } from './types';
 
 /** After Monitoring's alert count (30). */
@@ -116,12 +116,10 @@ export function useSoundStatusItem(): void {
   const navigate = useNavigate();
 
   const at = new Date();
-  const quiet = [...screenChannels(rows).values()]
-    .filter((channel) => channel.enabled && listensTo(channel.id, prefs.listen, desktop))
-    .flatMap((channel) => {
-      const until = quietUntil(channel.screen.quiet, at);
-      return until ? [{ name: channel.name, until: until.getTime() }] : [];
-    });
+  const quiet = listenedChannels(rows, prefs.listen, desktop).flatMap((channel) => {
+    const until = quietUntil(channel.screen.quiet, at);
+    return until ? [{ name: channel.name, until: until.getTime() }] : [];
+  });
   const item = soundItem({ state, reason: gate.reason, prefs, quiet });
 
   useStatusItem(
@@ -131,8 +129,8 @@ export function useSoundStatusItem(): void {
           order: SOUND_ITEM_ORDER,
           ...item,
           onSelect: () => {
-            if (stateAtPress() === 'waiting_for_click') void turnOnSound();
-            else void navigate(SCREEN_SETTINGS_PATH);
+            // While sound waits for a click, this was it: the gate has heard it.
+            if (stateAtPress() !== 'waiting_for_click') void navigate(SCREEN_SETTINGS_PATH);
           },
         }
       : null,

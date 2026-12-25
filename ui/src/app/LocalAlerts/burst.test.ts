@@ -108,29 +108,26 @@ describe('bursts', () => {
     expect(forWhom(over, test)).toEqual({ sound: null, line: null });
   });
 
-  it('gathers for two seconds, without what was answered meanwhile', async () => {
+  it('gathers for two seconds from the first, each thing once, and not after the page is closed', async () => {
     const bursts: string[][] = [];
     const queue = new BurstQueue((items) => void bursts.push(items.map((each) => each.key)));
+    expect(queue.collecting).toBe(false);
     queue.add(item({ key: 'a:0', alertId: 'a' }));
     queue.add(item({ key: 'a:0', alertId: 'a' }));
     await vi.advanceTimersByTimeAsync(BURST_MS - 1);
     queue.add(item({ key: 'b:0', alertId: 'b' }));
-    queue.add(item({ key: 'resolved:a', alertId: 'a', kind: 'resolved' }));
-    queue.cancel('a');
-    expect(['a:0', 'b:0', 'resolved:a'].map((key) => queue.has(key))).toEqual([false, true, true]);
+    expect(['a:0', 'b:0', 'b:1'].map((key) => queue.has(key))).toEqual([true, true, false]);
+    expect([bursts, queue.collecting]).toEqual([[], true]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(bursts).toEqual([['b:0', 'resolved:a']]);
+    expect([bursts, queue.collecting]).toEqual([[['a:0', 'b:0']], false]);
 
-    // Nothing left to play is no burst, and neither is what waits when the page is closed.
     queue.add(item({ key: 'b:1', alertId: 'b' }));
-    expect(queue.collecting).toBe(true);
-    queue.cancel('b');
-    expect(queue.collecting).toBe(false);
     await vi.advanceTimersByTimeAsync(BURST_MS);
+    expect(bursts.slice(1)).toEqual([['b:1']]);
     queue.add(item({ key: 'b:2', alertId: 'b' }));
     queue.dispose();
     await vi.advanceTimersByTimeAsync(BURST_MS);
-    expect(bursts).toHaveLength(1);
+    expect(bursts).toHaveLength(2);
   });
 
   it('counts an alert once, however many of its sounds the limit held back', async () => {

@@ -446,7 +446,10 @@ scores are unit-tested as data and rendered for real in the end-to-end suite.
 * **Mute** is this screen's: 15 minutes, an hour, four hours, or until
   unmuted by hand — from the strip's **Mute here**, the command palette, or
   Settings → This screen. It silences sound and speech; the strip, the signs
-  and system notifications go on.
+  and system notifications go on. A timed mute with more than four hours left
+  was chosen on a clock that has been put right since, and is over: a computer
+  whose battery is empty starts in another year, and would be silent until
+  that year came.
 * **Silence here** on the strip stops that alert's repeats on this screen
   and nowhere else, until the alert resolves; the line then offers **Dismiss
   here**. It is a convenience of the screen and is not recorded in the
@@ -909,8 +912,9 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   the sample starts over), `turnOnSound()` → `Promise<boolean>` (called from
   a click), `useGate()` → `{state: 'unavailable' | 'waiting' | 'running',
   reason: 'click' | 'policy' | null}` (whether sound waits, and whether for a
-  click or for the browser's policy), `muteThisScreen(ms | 'manual')`,
-  `unmuteThisScreen()` and `MUTE_CHOICES` (the four mutes, with their words),
+  click or for the browser's policy), `muteThisScreen(ms | 'manual')` (four
+  hours at most, or until unmuted), `unmuteThisScreen()` and `MUTE_CHOICES`
+  (the four mutes, with their words),
   `useNotificationAccess()` → `'desktop' | 'insecure' | 'unsupported' |
   NotificationPermission` and `askForBrowserNotifications()` →
   `Promise<NotificationPermission | 'unavailable'>`;
@@ -925,7 +929,8 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   `notificationWords(alert, words)` → `{title, body}`, where `alert` is
   `Pick<Alert, 'severity' | 'rule_name' | 'device' | 'title'>` and `words`
   is `Pick<ScreenSettings, 'include_device' | 'include_title'>`; and a
-  test's, `testSpokenLine(name)` and `testNotificationWords(name)`.
+  test's, `testSpokenLine(name)` and `testNotificationWords(name)`; and
+  `chooseVoice(voices, chosen)`, the voice that will speak.
 
 ## Screens it touches
 

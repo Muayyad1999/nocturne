@@ -58,7 +58,6 @@ import { quietHoldsBack } from './quiet';
 import { dueSlot, repeats, settleHeard, slotAt, slotCount, snoozedAt, soundStopped, type Heard } from './schedule';
 import { severityRank, severityWord } from './severity';
 import { spokenLine, testSpokenLine, type Speaker } from './speech';
-import { setVolume } from './synth';
 import type { ThisScreenPrefs } from './types';
 
 /** How long a resolved alert's line reads "Resolved", and a test takes the line. */
@@ -85,7 +84,6 @@ export interface StripLine {
   kind: 'ringing' | 'resolved' | 'test';
   /** Null for a test. */
   alert: Alert | null;
-  channelName: string;
   /** What this screen did and does about it, after the alert's own words. */
   status: string;
   /** For a test: why this screen makes no sound for it, which is what a test is there to find out. Null when it does. */
@@ -183,9 +181,8 @@ function clockTime(at: number, today: number): string {
 
 /** What the live regions say for a line: the strip's own words, never the detail. */
 export function announcementOf(line: StripLine): string {
-  if (line.kind === 'test') return `Test of ${line.channelName}, no device is in trouble`;
-  const alert = line.alert;
-  if (!alert) return '';
+  const { alert } = line;
+  if (!alert) return line.status;
   const device = alert.device ? `, ${alert.device}${alert.lab ? ' (lab)' : ''}` : '';
   const lead = line.kind === 'resolved' ? 'Resolved' : `${severityWord(alert.severity)} alert`;
   return `${lead}: ${alert.title}${device}`;
@@ -264,7 +261,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const heldBack = new Map<string, number>();
   /** Another tab of this browser plays, as last asked: nothing waits for a click on this one. */
   let elsewhere = false;
-  const resolved = new Map<string, { alert: Alert; channel: ScreenChannel; until: number }>();
+  const resolved = new Map<string, { alert: Alert; until: number }>();
   /** The test on the strip; `owed` while its sound waits for a click. */
   let test: { channel: ScreenChannel; until: number; owed: boolean } | null = null;
   /** Which alerts the rate limit held back, and when, for the strip's count. */
@@ -284,11 +281,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   let ticker: ReturnType<typeof setInterval> | undefined;
   let tickedAt = 0;
-  /** This look is a tick that came late, and so would any timer it sets. */
-  let timersLate = false;
-  let flushing = false;
   let disposed = false;
-  let started = false;
   const stops: (() => void)[] = [];
 
   const context = (): ScreenContext => ({ channels, listen: prefs.listen, desktop: apis.desktop, lists: LISTS_EVERY_ALERT });
@@ -349,10 +342,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     line: speaks(channel) ? testSpokenLine(channel.name) : null,
   });
 
-  /** Nothing more of an alert sounds here for now, from this moment on. */
+  /** Nothing more of an alert sounds here for now, from this moment on; what gathers in a burst is looked at again when it plays (`asItIsNow`). */
   const hush = (alertId: string): void => {
     heldBack.delete(alertId);
-    burst.cancel(alertId);
     player.answered(alertId);
   };
 
@@ -362,7 +354,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const lookElsewhere = (): void => {
     if (apis.gate.snapshot().state !== 'waiting' || (heldBack.size === 0 && !test?.owed)) return;
     void apis.election.playsElsewhere().then((plays) => {
-      if (disposed || plays === elsewhere) return;
+      if (plays === elsewhere) return;
       elsewhere = plays;
       // The other tab plays the test, so no click here is waited for.
       if (plays && test) test.owed = false;
@@ -411,7 +403,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       key: `test:${channel.id}`,
       kind: 'test',
       alert: null,
-      channelName: channel.name,
       status: `Test of ${channel.name} — no device is in trouble`,
       silence: silence ?? (owed ? CLICK_FIRST : null),
       heldBack: owed && silence === null,
@@ -422,10 +413,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   /**
    * Looks at everything again: what is due goes into a burst, and the strip,
    * the live regions and the tab say what is so now. Run on every change and,
-   * while anything rings, every second.
+   * while anything rings, every second. `timersLate`: this look is a tick that
+   * came late, and so would any timer it sets.
    */
-  function evaluate(): void {
-    if (disposed || !started) return;
+  function evaluate(timersLate = false): void {
+    if (disposed) return;
     const local = apis.localNow();
     const now = clock.now();
     const here = context();
@@ -439,15 +431,15 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     let watch = false;
 
     /** Puts the slot that is due for an alert in the burst, or records why it passes in silence. */
-    const consider = (alert: Alert, channel: ScreenChannel): void => {
-      const slot = dueSlot(alert, channel.screen, now, heard[alert.id]);
+    const consider = (alert: Alert, channel: ScreenChannel, known: Heard | undefined): void => {
+      const slot = dueSlot(alert, channel.screen, now, known);
       if (slot === null || burst.has(slotKey(alert.id, slot))) return;
       if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) {
         passed.push({ id: alert.id, slot });
         return;
       }
       if (apis.gate.snapshot().state !== 'running') {
-        heldBack.set(alert.id, Math.max(slot, heldBack.get(alert.id) ?? 0));
+        heldBack.set(alert.id, slot);
         return;
       }
       // Another tab plays it, and records it for this one.
@@ -459,7 +451,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       // a burst set off by one of them would come a minute later, when the
       // slot is over. That one look finds all there is to gather, and the
       // strip is written before the first tone all the same.
-      if (timersLate && !flushing) late.push(item);
+      if (timersLate) late.push(item);
       else burst.add(item);
     };
 
@@ -476,18 +468,14 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
         // Not before this tab knows engine time: a tab that has just been
         // opened would put right by its own wrong clock what another tab has
         // recorded by the engine's.
-        const done = clock.known ? settleHeard(alert, channel.screen, now, before) : before;
-        if (done && done !== before) {
-          heard[alert.id] = done;
-          settled[alert.id] = done;
-        }
-        if (!mark) consider(alert, channel);
-        const { status, held } = statusOf(alert, channel, now, heard[alert.id], mark);
+        const known = clock.known ? settleHeard(alert, channel.screen, now, before) : before;
+        if (known && known !== before) settled[alert.id] = known;
+        if (!mark) consider(alert, channel, known);
+        const { status, held } = statusOf(alert, channel, now, known, mark);
         ringing.push({
           key: alert.id,
           kind: 'ringing',
           alert,
-          channelName: channel.name,
           status,
           silence: null,
           heldBack: held,
@@ -496,7 +484,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       }
     }
     rewriteHeard(memory, settled);
-    if (passed.length > 0) recordHeard(memory, passed, false, now, forgotten);
+    recordHeard(memory, passed, false, now, forgotten);
 
     const over: StripLine[] = [];
     for (const [id, entry] of resolved) {
@@ -508,7 +496,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
         key: `resolved:${id}`,
         kind: 'resolved',
         alert: entry.alert,
-        channelName: entry.channel.name,
         status: 'Resolved',
         silence: null,
         heldBack: false,
@@ -546,13 +533,12 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     apis.attention?.update(ringing.length, prefs.title_mark);
     lookElsewhere();
 
-    if (watch && ticker === undefined) {
-      tickedAt = local;
-      ticker = setInterval(tick, TICK_MS);
-    }
-    if (!watch && ticker !== undefined) {
+    if (!watch) {
       clearInterval(ticker);
       ticker = undefined;
+    } else if (ticker === undefined) {
+      tickedAt = local;
+      ticker = setInterval(tick, TICK_MS);
     }
 
     if (late.length === 0) return;
@@ -562,10 +548,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   function tick(): void {
     const local = apis.localNow();
-    timersLate = local - tickedAt > LATE_TICK_MS;
+    const timersLate = local - tickedAt > LATE_TICK_MS;
     tickedAt = local;
-    evaluate();
-    timersLate = false;
+    evaluate(timersLate);
   }
 
   // --------------------------------------------------------------- playing
@@ -621,9 +606,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     }
     // Whatever changed in the meantime — a mute, a tab that took over, sound
     // that stopped running — is looked at again from the start.
-    flushing = true;
     evaluate();
-    flushing = false;
   }
 
   /** Once sound runs and this tab plays: each alert held back that still rings sounds once, and so does a test. */
@@ -705,7 +688,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       return true;
     }
     if (mark === 'dismissed') return true;
-    resolved.set(alert.id, { alert, channel: decision.channel, until: apis.localNow() + RESOLVED_LINE_MS });
+    resolved.set(alert.id, { alert, until: apis.localNow() + RESOLVED_LINE_MS });
     if (!mark && canPlay() && silentBecause(alert.severity, decision.channel, decision.sound) === null) {
       burst.add({
         key: `resolved:${alert.id}`,
@@ -836,8 +819,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   return {
     start(initial) {
-      if (started) return;
-      started = true;
       prefs = initial;
       stops.push(apis.subscribe('*', (event) => clock.observe(event.at)));
       stops.push(judged<AlertsChangedEvent>('alerts.changed', onAlertsChanged));
@@ -880,8 +861,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       if (screenSilent() !== null) player.hush();
       else if (before.speech && !next.speech) player.hushSpeech();
       // Heard while the slider moves, not only from the next sound on.
-      const output = apis.gate.output(next.volume);
-      if (output) setVolume(output, next.volume);
+      apis.gate.output(next.volume);
       if (before.own_sound !== next.own_sound) readOwnSound();
       evaluate();
     },

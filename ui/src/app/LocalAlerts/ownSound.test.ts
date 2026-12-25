@@ -5,8 +5,18 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fakeAudio, fakeStorage } from './fakes.fixture';
-import { canKeepOwnSound, keepOwnSound, ownSoundBuffer, removeOwnSound, useOwnSoundProblem, type OwnSoundApis, type SoundFile, type StoredSound } from './ownSound';
+import { fakeAudio, fakeIndexedDb, fakeStorage } from './fakes.fixture';
+import {
+  canKeepOwnSound,
+  keepOwnSound,
+  ownSoundBuffer,
+  removeOwnSound,
+  saveOwnSound,
+  useOwnSoundProblem,
+  type OwnSoundApis,
+  type SoundFile,
+  type StoredSound,
+} from './ownSound';
 import { DEFAULT_PREFS, getThisScreen, reloadThisScreen, setThisScreen } from './prefs';
 
 beforeEach(() => {
@@ -25,15 +35,17 @@ function file(name: string, content: string, size?: number): SoundFile {
   return { name, size: size ?? bytes.byteLength, arrayBuffer: async () => bytes.buffer.slice(0) as ArrayBuffer };
 }
 
+async function decode(bytes: ArrayBuffer): Promise<{ duration: number }> {
+  const text = new TextDecoder().decode(bytes);
+  if (text === 'garbage') throw new DOMException('Unable to decode audio data', 'EncodingError');
+  return { duration: Number(text) };
+}
+
 function apis(): OwnSoundApis & { kept: StoredSound[] } {
   const kept: StoredSound[] = [];
   return {
     kept,
-    decode: async (bytes) => {
-      const text = new TextDecoder().decode(bytes);
-      if (text === 'garbage') throw new DOMException('Unable to decode audio data', 'EncodingError');
-      return { duration: Number(text) };
-    },
+    decode,
     store: {
       put: async (record) => void kept.push(record),
       get: async () => kept.at(-1) ?? null,
@@ -50,8 +62,11 @@ describe('a sound of your own', () => {
       '“big.wav” is 2.5 MiB; a sound of your own can be at most 2 MiB.',
     );
     await expect(keepOwnSound(file('long.ogg', '22.4'), ['critical'], browser)).rejects.toThrow(
-      '“long.ogg” lasts 22.4 s; a sound of your own can last at most 15 s.',
+      '“long.ogg” lasts 22.4 s; a sound of your own can last at most 15 s.',
     );
+    // Hardly over it, and still said to be.
+    await expect(keepOwnSound(file('big.wav', '3', 2 * 1024 * 1024 + 1), ['critical'], browser)).rejects.toThrow('“big.wav” is 2.1 MiB; ');
+    await expect(keepOwnSound(file('long.ogg', '15.001'), ['critical'], browser)).rejects.toThrow('“long.ogg” lasts 15.1 s; ');
     await expect(keepOwnSound(file('notes.txt', 'garbage'), ['critical'], browser)).rejects.toThrow(
       'This browser cannot play “notes.txt”. Choose a sound in a format it plays, such as WAV, MP3 or Ogg.',
     );
@@ -91,6 +106,13 @@ describe('a sound of your own', () => {
     setThisScreen({ own_sound: { ...gong, name: 'horn.ogg', bytes: 5 } });
     expect(await ownSoundBuffer(context, browser)).toEqual({ duration: 0.005 });
     expect(decode).toHaveBeenCalledTimes(2);
+
+    // Made louder and chosen again: the same name, the same size, the same length, another sound.
+    for (const times of [3, 4]) {
+      await keepOwnSound(file('horn.ogg', '12.34'), ['critical'], browser);
+      await ownSoundBuffer(context, browser);
+      expect(decode).toHaveBeenCalledTimes(times);
+    }
   });
 
   it('that no longer decodes, or that the browser threw away, is null, and the settings can say why', async () => {
@@ -108,10 +130,50 @@ describe('a sound of your own', () => {
       "This browser no longer has “gong.ogg”, so the channel's sound plays instead. Choose the file again.",
     );
 
-    // Taken away, nothing is wrong with it any more. Node keeps no files for a page.
+    // Another file, or none: nothing is wrong with it any more.
+    await keepOwnSound(file('horn.ogg', '2'), ['critical'], browser);
+    expect(useOwnSoundProblem.getState().problem).toBeNull();
+    useOwnSoundProblem.setState({ problem: 'It no longer plays.' });
     await removeOwnSound();
     expect(getThisScreen().own_sound).toBeNull();
     expect(useOwnSoundProblem.getState().problem).toBeNull();
+  });
+});
+
+describe("this browser's own database", () => {
+  const Offline = class {
+    decodeAudioData = decode;
+  };
+  const chosen = file('gong.ogg', '2') as File;
+  /** What a page that has just been loaded plays: nothing decoded for its audio yet. */
+  const afterReload = () => ownSoundBuffer(new (fakeAudio({ allowed: true }).Context)());
+
+  it('keeps the file over a reload, until it is taken away', async () => {
     expect(canKeepOwnSound()).toBe(false);
+    const { count, indexedDB } = fakeIndexedDb();
+    vi.stubGlobal('indexedDB', indexedDB);
+    vi.stubGlobal('OfflineAudioContext', Offline);
+    expect(canKeepOwnSound()).toBe(true);
+    const info = await saveOwnSound(chosen, ['critical']);
+    expect(info).toEqual({ name: 'gong.ogg', bytes: 1, duration_ms: 2_000, severities: ['critical'] });
+    expect(await afterReload()).toEqual({ duration: 0.001 });
+    await removeOwnSound();
+    // Another tab that has not heard of it yet.
+    setThisScreen({ own_sound: info });
+    expect(await afterReload()).toBeNull();
+    // One left open would keep a later version of the page from opening its own.
+    expect(count.closed).toBe(count.opened);
+  });
+
+  it('that does not open, or has no room left, is said to be the reason, and keeps nobody waiting', async () => {
+    vi.stubGlobal('OfflineAudioContext', Offline);
+    for (const refuses of ['open', 'blocked', 'commit'] as const) {
+      vi.stubGlobal('indexedDB', fakeIndexedDb(refuses).indexedDB);
+      await expect(saveOwnSound(chosen, ['critical'])).rejects.toThrow('This browser would not keep the sound: it may have no room left for this page.');
+      expect(getThisScreen().own_sound).toBeNull();
+    }
+    setThisScreen({ own_sound: { name: 'gong.ogg', bytes: 1, duration_ms: 2_000, severities: ['critical'] } });
+    await expect(removeOwnSound()).rejects.toThrow('Your sound is no longer used, but this browser would not delete the file it kept.');
+    expect(getThisScreen().own_sound).toBeNull();
   });
 });

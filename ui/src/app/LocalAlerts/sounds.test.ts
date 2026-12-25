@@ -20,7 +20,7 @@ import {
   scoreLength,
   type Note,
 } from './sounds';
-import { createOutput, playBuffer, playScore, volumeGain } from './synth';
+import { createOutput, playBuffer, playScore, setVolume, volumeGain } from './synth';
 
 const ALL: [string, readonly Note[]][] = [...Object.entries(SCORES), ['resolved chime', RESOLVED_CHIME]];
 
@@ -165,7 +165,8 @@ function fakeContext() {
 describe('the renderer', () => {
   it('plays each note at its moment, with its wave, its ramps and its fade, through one gain node at the square of the volume', () => {
     const { context, of } = fakeContext();
-    const output = createOutput(context, 70);
+    const output = createOutput(context);
+    setVolume(output, 70);
     expect(output.gain.gain.value).toBeCloseTo(0.49);
     expect([-5, 0, 50, 100, 400, Number.NaN].map(volumeGain)).toEqual([0, 0, 0.25, 1, 1, 0]);
 
@@ -187,7 +188,7 @@ describe('the renderer', () => {
 
   it('plays a file through the same gain node, a moment from now', () => {
     const { context, of } = fakeContext();
-    const playing = playBuffer(createOutput(context, 70), { duration: 12 } as AudioBuffer);
+    const playing = playBuffer(createOutput(context), { duration: 12 } as AudioBuffer);
     expect(playing.end).toBeCloseTo(22.03);
     expect(of('file')[0]).toMatchObject({ buffer: { duration: 12 }, asked: ['start  at 10.030'] });
     expect(of('file')[0]?.path()).toEqual(['gain', 'gain', 'speakers']);
@@ -195,7 +196,7 @@ describe('the renderer', () => {
 
   it('ends a sound in the middle on a ramp, so that it does not click, and leaves one that is over alone', () => {
     const { context, of } = fakeContext();
-    const playing = playScore(createOutput(context, 70), SCORES.alarm, 10);
+    const playing = playScore(createOutput(context), SCORES.alarm, 10);
     const whole = of('gain')[1];
     context.currentTime = 10.3;
     playing.stop();
@@ -208,7 +209,7 @@ describe('the renderer', () => {
 
   it('takes a sound apart when its last note has ended, and not before', () => {
     const { context, of } = fakeContext();
-    const output = createOutput(context, 70);
+    const output = createOutput(context);
     playScore(output, SCORES.double, 10);
     const [first, second] = of('oscillator');
     const whole = of('gain')[1];

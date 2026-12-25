@@ -7,10 +7,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { QuietHours } from '@/api/types/monitor';
+import type { Alert } from '@/api/types/monitor';
 import { createElection } from './election';
 import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
-import { firing, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
+import { SETTLE_MS } from './gate';
+import { firing, quietAroundT0, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
 import { HEARD_KEY, SILENCED_KEY } from './memory';
 import { agoText, RETRY_MIN_MS } from './runtime';
 
@@ -39,17 +40,8 @@ async function started(screen: Harness): Promise<Harness> {
 const cut = (screen: Harness) => screen.audio.notes.filter((note) => note.until < note.at + 0.2499);
 
 describe('quiet hours, mute and silence here', () => {
-  /** An hour around now on this screen's own clock, whatever its time zone. */
-  function anHourAroundNow(keep: QuietHours['keep']): QuietHours {
-    const clock = (at: number) => {
-      const date = new Date(at);
-      return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-    };
-    return { from: clock(T0 - 30 * MINUTE), to: clock(T0 + 30 * MINUTE), days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], keep };
-  }
-
   it("the channel's quiet hours keep every alert on the strip and hold back its sound and its line, but critical when asked", async () => {
-    const quiet = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: anHourAroundNow('none') })] }));
+    const quiet = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: quietAroundT0('none') })] }));
     const critical = firing({ severity: 'critical' });
     const high = firing({ severity: 'high' });
     quiet.announce(critical);
@@ -62,7 +54,7 @@ describe('quiet hours, mute and silence here', () => {
       [high.id, 'Quiet hours'],
     ]);
 
-    const kept = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: anHourAroundNow('critical') })] }));
+    const kept = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, quiet: quietAroundT0('critical') })] }));
     kept.announce(high);
     await pass(5_000);
     expect(kept.frequencies()).toEqual([]);
@@ -92,6 +84,17 @@ describe('quiet hours, mute and silence here', () => {
     expect(screen.sirens()).toBe(0);
     expect(screen.status(alert.id)).toBe(`Announced at ${localTime(T0)}, made no sound here`);
     await pass(32_000);
+    expect(screen.sirens()).toBe(1);
+  });
+
+  it('a mute taken back before the burst has come costs no sound', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    screen.announce(firing());
+    await pass(500);
+    screen.setPrefs({ muted_until: 'manual' });
+    await pass(500);
+    screen.setPrefs({ muted_until: null });
+    await pass(1_500);
     expect(screen.sirens()).toBe(1);
   });
 
@@ -134,12 +137,12 @@ describe('quiet hours, mute and silence here', () => {
     expect(screen.frequencies()).toEqual([]);
     expect(screen.status(alert.id)).toBe('The volume is 0 on this screen');
     screen.setPrefs({ volume: 30 });
-    // Heard while the slider moves, not only from the next sound on.
-    expect(screen.gate.output(30)?.gain.gain.value).toBeCloseTo(0.09);
-    screen.setPrefs({ volume: 60 });
-    expect(screen.gate.output(60)?.gain.gain.value).toBeCloseTo(0.36);
     await pass(MINUTE);
     expect(screen.sirens()).toBe(1);
+    expect(screen.audio.volume()).toBeCloseTo(0.09);
+    // Heard while the slider moves, not only from the next sound on.
+    screen.setPrefs({ volume: 60 });
+    expect(screen.audio.volume()).toBeCloseTo(0.36);
   });
 
   it('speech turned off on this screen leaves the sound', async () => {
@@ -254,6 +257,34 @@ describe('an answer', () => {
     screen.change({ ...newer, state: 'acknowledged', acked_at: Date.now() });
     expect(screen.speech.cancelled).toBe(cancelled + 1);
     expect(cut(screen)).toEqual([]);
+  });
+
+  it('given in the two seconds before the sound, in whatever way, means that there is none', async () => {
+    const ways: Record<string, (screen: Harness, alert: Alert) => void> = {
+      acknowledged: (screen, alert) => screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() }),
+      'over, and announced as over by nobody': (screen, alert) => screen.change({ ...alert, state: 'resolved', resolved_at: Date.now() }),
+      snoozed: (screen, alert) => screen.change({ ...alert, snoozed_until: Date.now() + 60 * MINUTE }),
+      'silenced here': (screen, alert) => screen.runtime.silence(alert.id),
+      'the screen muted': (screen) => screen.setPrefs({ muted_until: 'manual' }),
+      'the channel switched off': (screen) => screen.setChannels([screenChannel('builtin.screens', { enabled: false })]),
+    };
+    for (const [way, answer] of Object.entries(ways)) {
+      const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
+      const alert = firing();
+      screen.announce(alert);
+      await pass(1_000);
+      answer(screen, alert);
+      await pass(3_000);
+      expect([way, screen.frequencies(), screen.speech.lines]).toEqual([way, [], []]);
+    }
+    // What nobody can answer, a test and the end of an alert, a mute stops all the same.
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
+    screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    screen.change(firing({ state: 'resolved', resolved_at: T0 }), 'resolved');
+    await pass(1_000);
+    screen.setPrefs({ muted_until: 'manual' });
+    await pass(3_000);
+    expect([screen.frequencies(), screen.speech.lines]).toEqual([[], []]);
   });
 
   it('given while this screen was cut off stops the sound as soon as the screen hears of it', async () => {
@@ -371,14 +402,24 @@ describe("the strip's lines", () => {
 
   it('a screen is said to have been closed only when it was', async () => {
     const yesterday = firing({ severity: 'high', notified_at: T0 - 26 * 60 * MINUTE });
-    const screen = await started(screenHarness({ desktop: true, firing: [yesterday], prefs: { muted_until: T0 + 10_000 } }));
+    const storage = fakeStorage();
+    const screen = await started(screenHarness({ desktop: true, storage, firing: [yesterday], prefs: { muted_until: T0 + 10_000 } }));
     const muted = firing({ severity: 'high' });
     screen.announce(muted);
+    // On its way for minutes, over a line that is worse than slow: too late to ring, but heard of here.
+    const slow = firing({ severity: 'high', notified_at: T0 - 5 * MINUTE });
+    screen.announce(slow);
     await pass(20_000);
     const date = new Date(T0 - 26 * 60 * MINUTE);
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     expect(screen.status(yesterday.id)).toBe(`Announced at ${localTime(T0 - 26 * 60 * MINUTE)} on ${day} while this screen was closed`);
     expect(screen.status(muted.id)).toBe(`Announced at ${localTime(T0)}, made no sound here`);
+    expect(screen.status(slow.id)).toBe(`Announced at ${localTime(T0 - 5 * MINUTE)}, made no sound here`);
+    // Loaded again, the page still knows that it was open, and muted, when the one was announced.
+    screen.runtime.dispose();
+    const again = await started(screenHarness({ desktop: true, storage, firing: [yesterday, muted] }));
+    expect(again.status(yesterday.id)).toContain('while this screen was closed');
+    expect(again.status(muted.id)).toBe(`Announced at ${localTime(T0)}, made no sound here`);
   });
 
   it('how long ago it rang is said in the largest unit that fits', () => {
@@ -475,12 +516,18 @@ describe('a test of a channel', () => {
     expect(screen.lines()).toMatchObject([
       { kind: 'test', status: 'Test of Nocturne screens — no device is in trouble', silence: 'No sound yet: this browser plays sound only after you click on the page.', heldBack: true },
     ]);
-    expect(screen.store.getState().announcement).toMatchObject({ text: 'Test of Nocturne screens, no device is in trouble', assertive: false });
+    expect(screen.store.getState().announcement).toMatchObject({ text: 'Test of Nocturne screens — no device is in trouble', assertive: false });
     expect(screen.frequencies()).toEqual([]);
     screen.click();
     await pass(0);
     expect(screen.sirens()).toBe(1);
     expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
+    await pass(3_000);
+    expect(screen.sirens()).toBe(1);
+    // Played already, whatever the browser does with the page's audio now.
+    screen.audio.made[0]?.suspendByBrowser();
+    expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
+    screen.click();
     await pass(3_000);
     expect(screen.sirens()).toBe(1);
 
@@ -491,6 +538,28 @@ describe('a test of a channel', () => {
     expect(screen.sirens()).toBe(1);
     screen.runtime.dismissTest();
     expect(screen.lines()).toEqual([]);
+
+    // What no click and no choice on this screen can change comes first.
+    const silent = [screenChannel('builtin.screens', {}, { sounds: { critical: 'none', high: 'none', medium: 'none', low: 'none', info: 'none' } })];
+    for (const [options, silence] of [
+      [{ noAudio: true, prefs: { sound: false } }, 'No sound in this browser'],
+      [{ channels: silent, prefs: { sound: false } }, 'Sound is off on this screen'],
+      [{ channels: silent }, 'Nocturne screens has no sound for any severity'],
+    ] as const) {
+      const other = await started(screenHarness(options));
+      other.emit('notify.screen_tested', tested);
+      expect(other.lines()).toMatchObject([{ kind: 'test', silence, heldBack: false }]);
+    }
+  });
+
+  it('waits for no click once there was one, though another tab was clicked after it and plays', async () => {
+    const screen = await started(screenHarness());
+    screen.emit('notify.screen_tested', tested);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', heldBack: true }]);
+    vi.spyOn(screen.election, 'isSpeaker').mockReturnValue(false);
+    screen.click();
+    await pass(0);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
   });
 
   it('asked for twice in a row is one sound, and is said once', async () => {
@@ -503,6 +572,8 @@ describe('a test of a channel', () => {
     screen.emit('notify.screen_tested', tested);
     await pass(3_000);
     expect([screen.sirens(), screen.speech.lines.length]).toEqual([2, 2]);
+    // It is about no alert, and nothing remembers that one was heard.
+    expect(screen.storage.getItem(HEARD_KEY)).toBeNull();
   });
 
   it('of a channel made a moment ago waits for the channel list', async () => {
@@ -511,7 +582,7 @@ describe('a test of a channel', () => {
     expect(screen.lines()).toEqual([]);
     expect(screen.refreshes).toBe(1);
     screen.setChannels([screenChannel('builtin.screens'), screenChannel('night', { name: 'Night shift' }, { sounds: { critical: 'double', high: 'none', medium: 'none', low: 'none', info: 'none' } })]);
-    expect(screen.lines()).toMatchObject([{ kind: 'test', channelName: 'Night shift' }]);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', status: 'Test of Night shift — no device is in trouble' }]);
     await pass(2_000);
     expect(screen.frequencies()).toEqual([660, 660]);
   });
@@ -545,6 +616,19 @@ describe('sound that waited', () => {
     expect(screen.sirens()).toBe(1);
     await pass(4_000);
     expect(screen.sirens()).toBe(2);
+  });
+
+  it('for a click is not owed any more once the alert was snoozed: the end of the snooze brings back no old notice', async () => {
+    const screen = await started(screenHarness({ channels: SPEAKS }));
+    const alert = firing({ severity: 'high' });
+    screen.announce(alert);
+    await pass(5_000);
+    screen.change({ ...alert, snoozed_until: Date.now() + MINUTE });
+    await pass(2 * MINUTE);
+    screen.click();
+    await pass(3_000);
+    expect(screen.status(alert.id)).toBeDefined();
+    expect([screen.frequencies(), screen.speech.lines]).toEqual([[], []]);
   });
 
   it('because the browser took it away while a burst was gathering has not been heard, and comes at the next click', async () => {
@@ -783,19 +867,64 @@ describe('what goes wrong around it', () => {
     const untouched = await started(tab('untouched'));
     clicked.click();
     await pass(0);
+    for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    await pass(100);
+    expect(untouched.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
+    await pass(MINUTE);
+    expect([clicked.frequencies().length > 0, untouched.frequencies().length]).toEqual([true, 0]);
+    expect(untouched.lines()).toEqual([]);
+    const before = clicked.sirens();
     const alert = firing();
     for (const screen of [clicked, untouched]) screen.announce(alert);
     await pass(100);
     expect(untouched.lines()).toMatchObject([{ status: 'Ringing', heldBack: false }]);
     await pass(1_900);
-    expect([clicked.sirens(), untouched.sirens()]).toEqual([1, 0]);
-    // The other tab is closed: now it does wait for a click here.
+    expect([clicked.sirens() - before, untouched.sirens()]).toEqual([1, 0]);
+    // The other tab is closed: what it played has been heard, and the next one does wait for a click here.
     clicked.runtime.dispose();
+    await pass(1_000);
+    expect(untouched.lines()).toMatchObject([{ status: 'Rang here 1 of 10 times · just now', heldBack: false }]);
     await pass(MINUTE);
     expect(untouched.lines()).toMatchObject([{ status: 'No sound yet: this browser plays sound only after you click on the page.', heldBack: true }]);
     untouched.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
     await pass(100);
     expect(untouched.lines()[0]).toMatchObject({ kind: 'test', heldBack: true });
+  });
+
+  it('a test that another tab has played is not played again by the first click on this one', async () => {
+    const locks = fakeLocks();
+    const tab = (id: string) =>
+      screenHarness({ election: createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() }) });
+    const clicked = await started(tab('clicked'));
+    const untouched = await started(tab('untouched'));
+    clicked.click();
+    await pass(0);
+    for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    await pass(3_000);
+    expect(clicked.sirens()).toBe(1);
+    untouched.click();
+    await pass(3_000);
+    expect(untouched.lines()).toMatchObject([{ kind: 'test' }]);
+    expect(untouched.frequencies()).toEqual([]);
+  });
+
+  it('the other tabs are asked who plays only while a sound waits for a click on this one', async () => {
+    const screen = await started(screenHarness());
+    const asked = vi.spyOn(screen.election, 'playsElsewhere');
+    // On the strip, looked at every second, and without a sound of its own.
+    screen.announce(firing({ severity: 'info' }));
+    await pass(5_000);
+    expect(asked).not.toHaveBeenCalled();
+    screen.announce(firing());
+    await pass(1_000);
+    expect(asked).toHaveBeenCalled();
+    // Clicked, but another tab was clicked last: that one plays, and there is nothing to ask.
+    vi.spyOn(screen.election, 'isSpeaker').mockReturnValue(false);
+    screen.click();
+    await pass(0);
+    asked.mockClear();
+    await pass(5_000);
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it('a tab that is not the one to play is silent: when the end is told, when its turn passes while a burst gathers, and when it was clicked too', async () => {
@@ -837,6 +966,15 @@ describe('what goes wrong around it', () => {
     window.dispatchEvent(Object.assign(new Event('storage'), { key: HEARD_KEY }));
     expect(other.status(alert.id)).toBe('Rang here 1 of 10 times · just now');
     expect(other.frequencies()).toEqual([]);
+
+    // Two that hold themselves for the one to play, as tabs may for a moment without locks: one sound.
+    const both = await started(screenHarness({ desktop: true, storage }));
+    const next = firing();
+    both.announce(next);
+    await pass(1_000);
+    storage.setItem(HEARD_KEY, JSON.stringify({ [next.id]: { slot: 0, rang: 1, at: Date.now() } }));
+    await pass(3_000);
+    expect(both.frequencies()).toEqual([]);
   });
 
   it('silence here in one tab ends the sound another tab is in the middle of', async () => {
@@ -897,7 +1035,22 @@ describe('when it is closed', () => {
     const waiting = screenHarness({ desktop: true });
     waiting.setList(null);
     await started(waiting);
+    // The page's audio has had its moment to start; what is left is the list to be asked for again.
+    await pass(SETTLE_MS);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
     waiting.runtime.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('while it asks whether another tab plays, the answer changes nothing any more', async () => {
+    const screen = await started(screenHarness());
+    let answer = (_plays: boolean) => {};
+    vi.spyOn(screen.election, 'playsElsewhere').mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    screen.announce(firing());
+    screen.runtime.dispose();
+    answer(true);
+    await pass(0);
+    expect(screen.lines()).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

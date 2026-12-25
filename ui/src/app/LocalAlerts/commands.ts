@@ -9,7 +9,7 @@ import { useEffect } from 'react';
 import { registerCommand } from '@/app/CommandPalette/commands';
 import { useNow } from '@/lib/useNow';
 import { askToAcknowledge } from './AckDialog';
-import { mutedNow } from './prefs';
+import { LONGEST_MUTE_MS, mutedNow } from './prefs';
 import { useStrip } from './runtime';
 import { muteThisScreen, unmuteThisScreen, useThisScreen } from './thisScreen';
 
@@ -19,7 +19,7 @@ const KEYWORDS = ['sound', 'silence', 'quiet', 'alerts', 'speaker'];
 export const MUTE_COMMANDS: readonly { id: string; title: string; ms: number | 'manual' }[] = [
   { id: 'screen.mute.15m', title: 'Mute this screen for 15 minutes', ms: 15 * 60_000 },
   { id: 'screen.mute.1h', title: 'Mute this screen for an hour', ms: 60 * 60_000 },
-  { id: 'screen.mute.4h', title: 'Mute this screen for four hours', ms: 4 * 60 * 60_000 },
+  { id: 'screen.mute.4h', title: 'Mute this screen for four hours', ms: LONGEST_MUTE_MS },
   { id: 'screen.mute.manual', title: 'Mute this screen until I unmute it', ms: 'manual' },
 ];
 

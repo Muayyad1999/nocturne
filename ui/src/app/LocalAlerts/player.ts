@@ -13,7 +13,7 @@ import { soundRank, type Composed } from './burst';
 import type { Gate } from './gate';
 import { scoreFor } from './sounds';
 import type { Said, Speaker } from './speech';
-import { LEAD_S, playBuffer, playScore, setVolume, type Output, type Playing } from './synth';
+import { LEAD_S, playBuffer, playScore, type Output, type Playing } from './synth';
 import type { ThisScreenPrefs } from './types';
 
 /**
@@ -114,7 +114,6 @@ export function createPlayer(apis: PlayerApis): Player {
     play({ sound: item, soundFor, line, lineFor }, prefs) {
       const output = apis.gate.output(prefs.volume);
       if (!output) return;
-      setVolume(output, prefs.volume);
       if (item) start(output, item, soundFor);
       if (!line) return;
       const said = apis.speaker.say(line, { voice: prefs.voice, volume: prefs.volume });

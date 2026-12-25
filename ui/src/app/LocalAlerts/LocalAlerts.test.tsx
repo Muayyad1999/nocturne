@@ -13,8 +13,9 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEvent } from '@/api/events';
 import type { Alert } from '@/api/types/monitor';
-import { fakeActivation, fakeAudio, fakeBroadcast } from './fakes.fixture';
-import { firing, screenChannel, T0 } from './harness.fixture';
+import { fakeActivation, fakeAudio, fakeBroadcast, fakeSpeech, LOCAL_VOICE } from './fakes.fixture';
+import { firing, quietAroundT0, screenChannel, T0 } from './harness.fixture';
+import { DEFAULT_PREFS } from './prefs';
 
 const engine = vi.hoisted(() => ({
   calls: [] as string[],
@@ -166,11 +167,67 @@ describe('local alerts in the shell', () => {
     expect(audio.made).toHaveLength(1);
     expect(soundItem()?.textContent).toBe('Sound on');
     expect(address).toBe('/devices');
-    await click(soundItem()!);
+    // A screen reader presses it with a click alone.
+    const clickAlone = () => soundItem()!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await act(async () => clickAlone());
     expect(address).toBe('/settings/screen');
+
+    // The space bar turns sound on as it goes down, and clicks as it comes up; a screen reader's click does it alone.
+    for (const key of [' ', null]) {
+      act(() => root?.unmount());
+      Object.assign(activation, { hasBeenActive: false, isActive: false });
+      await openPage();
+      expect(soundItem()?.textContent).toBe('Sound waits for a click');
+      activation.use();
+      if (key) soundItem()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await pass(80);
+      await act(async () => clickAlone());
+      await pass(0);
+      expect(soundItem()?.textContent).toBe('Sound on');
+      expect(address).toBe('/devices');
+    }
   });
 
-  it('an alert reaches the strip, the speakers, the bell and the tab, and stops at a choice made in the settings', async () => {
+  it('on a screen that asks to play without a click, say that this browser does not allow it', async () => {
+    window.localStorage.setItem('nocturne.screen', JSON.stringify({ ...DEFAULT_PREFS, start_without_click: true }));
+    audio = fakeAudio({ allowed: false });
+    vi.stubGlobal('AudioContext', audio.Context);
+    await openPage();
+    await pass(2_000);
+    expect(audio.made).toHaveLength(1);
+    expect(soundItem()?.textContent).toBe('Sound waits for a click: this browser does not allow sound before a click here');
+  });
+
+  it('leave nothing listening on the window or the page once they are gone', async () => {
+    let listening: { target: EventTarget; type: string; listener: unknown }[] = [];
+    for (const target of [window, document] as EventTarget[]) {
+      const [add, remove] = [target.addEventListener.bind(target), target.removeEventListener.bind(target)];
+      const others = (type: string, listener: unknown) =>
+        listening.filter((one) => one.target !== target || one.type !== type || one.listener !== listener);
+      vi.spyOn(target, 'addEventListener').mockImplementation((type, listener, options) => {
+        listening = [...others(type, listener), { target, type, listener }];
+        add(type, listener, options);
+      });
+      vi.spyOn(target, 'removeEventListener').mockImplementation((type, listener, options) => {
+        listening = others(type, listener);
+        remove(type, listener, options);
+      });
+    }
+    await openPage();
+    await announce(firing());
+    await click(document.body);
+    expect(listening.map(({ type }) => type)).toContain('pointerdown');
+    act(() => root?.unmount());
+    root = null;
+    // This screen's choices are the page's, and hear of a change in another tab for as long as it is open.
+    expect(listening.map(({ type }) => type)).toEqual(['storage']);
+  });
+
+  it('an alert reaches the strip, the speakers, the voice, the bell and the tab, and stops at a choice made in the settings', async () => {
+    const speech = fakeSpeech([LOCAL_VOICE]);
+    vi.stubGlobal('speechSynthesis', speech.apis.synthesis);
+    vi.stubGlobal('SpeechSynthesisUtterance', speech.apis.Utterance);
+    engine.answers['notify.channels.list'] = [screenChannel('builtin.screens', {}, { speak: true })];
     const { useToasts, setThisScreen, getThisScreen } = await openPage();
     await click(document.body);
     const alert = firing({ title: 'Core switch is not answering', device: 'CORE-SW1', lab: true });
@@ -184,6 +241,8 @@ describe('local alerts in the shell', () => {
     });
     await pass(2_000);
     expect(audio.frequencies().slice(0, 2)).toEqual([960, 770]);
+    await pass(3_000);
+    expect(speech.lines).toEqual(['Critical alert: Device down.']);
 
     // The page goes to the background: the tab carries a count and no name.
     expect(document.title).toBe('Devices · Nocturne');
@@ -205,15 +264,33 @@ describe('local alerts in the shell', () => {
     expect(JSON.parse(window.localStorage.getItem('nocturne.screen') ?? '{}')).toEqual(getThisScreen());
   });
 
+  it('a mute that runs out is shown as over, though nothing happens that says so', async () => {
+    const { setThisScreen, useCommands } = await openPage();
+    await click(document.body);
+    act(() => setThisScreen({ muted_until: Date.now() + 15 * 60_000 }));
+    const unmute = () => Object.values(useCommands.getState().commands).some((command) => command.title === 'Unmute this screen');
+    expect([soundItem()?.textContent?.startsWith('Muted until '), unmute()]).toEqual([true, true]);
+    await pass(16 * 60_000);
+    expect([soundItem()?.textContent, unmute()]).toEqual(['Sound on', false]);
+  });
+
   it('a channel changed or switched off in Monitoring counts at once', async () => {
     await openPage();
+    await click(document.body);
     await announce(firing());
-    expect(strip()).not.toBeNull();
-    engine.answers['notify.channels.list'] = [screenChannel('builtin.screens', { enabled: false })];
-    await emit('monitor.status_changed', { what: 'channel', channel_id: 'builtin.screens' });
-    await pass(100);
+    expect(strip()?.textContent).toContain('Ringing');
+    const change = async (channel: ReturnType<typeof screenChannel>) => {
+      engine.answers['notify.channels.list'] = [channel];
+      await emit('monitor.status_changed', { what: 'channel', channel_id: channel.id });
+      await pass(100);
+    };
+    const quiet = quietAroundT0('none');
+    await change(screenChannel('builtin.screens', {}, { quiet }));
+    expect(strip()?.textContent).toContain('Quiet hours');
+    expect(soundItem()?.textContent).toBe(`Quiet hours until ${quiet.to}`);
+    await change(screenChannel('builtin.screens', { enabled: false }));
     expect(strip()).toBeNull();
-    expect(soundItem()).toBeUndefined();
+    expect(document.querySelector('footer button')).toBeNull();
   });
 
   it('a channel list that cannot be read is asked for again until it can', async () => {
@@ -253,6 +330,39 @@ describe('local alerts in the shell', () => {
     });
     expect(reads()).toBe(2);
     expect(strip()?.textContent).toContain('Announced meanwhile');
+  });
+
+  it('a click on the notification of an alert brings the window forward and opens the alert', async () => {
+    const shown: { title: string; tag?: string; onclick: (() => void) | null }[] = [];
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal(
+      'Notification',
+      class {
+        static permission = 'granted';
+        onclick = null;
+        tag?: string;
+        constructor(readonly title: string, { tag }: NotificationOptions) {
+          this.tag = tag;
+          shown.push(this);
+        }
+        close() {}
+      },
+    );
+    const { setThisScreen } = await openPage();
+    act(() => setThisScreen({ browser_notifications: true }));
+    await click(document.body);
+    // In front, looked at: the strip is enough.
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    await announce(firing());
+    expect(shown).toEqual([]);
+    act(() => visibility('hidden'));
+    const alert = firing();
+    await announce(alert);
+    expect(shown).toMatchObject([{ title: 'Critical alert', tag: alert.id }]);
+    const forward = vi.spyOn(window, 'focus').mockImplementation(() => {});
+    await act(async () => shown[0]?.onclick?.());
+    expect(forward).toHaveBeenCalledTimes(1);
+    expect(address).toBe(`/monitoring/alerts?alert=${alert.id}`);
   });
 
   it('the desktop asks for no click, listens to every channel and leaves the title and Notification alone', async () => {

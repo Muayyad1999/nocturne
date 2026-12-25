@@ -211,6 +211,14 @@ describe('the strip', () => {
     await announce(firing({ severity: 'medium', title: 'Fan speed high', device: 'AS1' }));
     expect(polite()?.textContent).toBe('Medium alert: Fan speed high, AS1');
     expect(assertive()?.textContent).toBe('');
+
+    // The next alert in the same words is said as well: a screen reader reads what is new in the page.
+    const said = polite()?.firstChild;
+    await announce(firing({ severity: 'medium', title: 'Fan speed high', device: 'AS1' }));
+    expect(polite()?.textContent).toBe('Medium alert: Fan speed high, AS1');
+    expect(polite()?.firstChild).not.toBe(said);
+    await announce(firing({ severity: 'high', title: 'Uplink errors', device: null }));
+    expect(assertive()?.textContent).toBe('High alert: Uplink errors');
   });
 
   it('a press that began on another line does nothing, however long it was held', async () => {
@@ -248,6 +256,33 @@ describe('the strip', () => {
     expect(list()?.querySelectorAll('li')).toHaveLength(4);
     act(() => button('Silence here', strip()!).click());
     expect(readSilenced(started.storage)).toEqual({});
+  });
+
+  it('Mute here lasts as long as it says, and offers the way back', async () => {
+    await startScreen();
+    await announce(firing(), 1_000);
+    // Where the window is narrow a quiet button shows its icon alone, and its words are its tooltip.
+    expect(button('Mute here', strip()!).title).toBe('Mute here');
+    const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const choose = (label: string) => {
+      act(() => button('Mute here', strip()!).click());
+      expect(document.querySelector('[role="menu"]')?.textContent).toContain('Sound and speech on this screen only');
+      const choice = items().find((item) => item.textContent === label);
+      if (!choice) throw new Error(`"${label}" is not among: ${items().map((item) => item.textContent).join(', ')}`);
+      act(() => choice.click());
+    };
+    for (const [label, minutes] of [
+      ['For 15 minutes', 15],
+      ['For an hour', 60],
+      ['For four hours', 240],
+    ] as const) {
+      choose(label);
+      expect(getThisScreen().muted_until).toBe(Date.now() + minutes * 60_000);
+      choose('Unmute this screen');
+      expect(getThisScreen().muted_until).toBeNull();
+    }
+    choose('Until unmuted');
+    expect(getThisScreen().muted_until).toBe('manual');
   });
 
   it('in the list, a press counts on a row that stayed where it was and not on one that has just moved', async () => {
@@ -297,6 +332,7 @@ describe('the strip', () => {
       expect.stringContaining('Uplink errors'),
     ]);
     expect(rows()[2]?.textContent).toContain('Resolved');
+    expect(rows().map((row) => row.getAttribute('data-tone'))).toEqual(['crit', 'crit', 'ok']);
     // Each button says which alert it is for.
     const silence = button('Silence here', rows()[1]!);
     const described = silence.getAttribute('aria-describedby') ?? '';
@@ -370,6 +406,7 @@ describe('the strip', () => {
     act(() => started.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' }));
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(strip()?.textContent).toContain('Test of Nocturne screens — no device is in trouble');
+    expect(strip()?.getAttribute('data-tone')).toBe('info');
     expect(strip()?.textContent).toContain('No sound yet: this browser plays sound only after you click on the page.');
     expect(button('Turn on sound here', strip()!)).toBeTruthy();
     act(() => button('Dismiss', strip()!).click());
@@ -380,7 +417,8 @@ describe('the strip', () => {
     expect(strip()?.textContent).toContain('2 alerts made no sound: too many at once');
   });
 
-  it('a network that loses its core is listed a hundred alerts at a time, all of them within reach', async () => {
+  // Rendering 230 rows takes a second or two of a processor, and a machine that builds something else has less to give.
+  it('a network that loses its core is listed a hundred alerts at a time, all of them within reach', { timeout: 30_000 }, async () => {
     const started = await startScreen();
     started.setList(Array.from({ length: 230 }, (_, index) => firing({ severity: 'high', title: `Access switch ${index}` })));
     act(() => started.reconnect());

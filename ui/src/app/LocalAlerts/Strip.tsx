@@ -43,7 +43,6 @@ export function alertPath(alertId: string): string {
 }
 
 function toneOf(line: StripLine) {
-  if (line.kind === 'test') return 'info';
   if (line.kind === 'resolved') return 'ok';
   return line.alert ? severityTone(line.alert.severity) : 'info';
 }

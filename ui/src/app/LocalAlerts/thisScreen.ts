@@ -14,14 +14,14 @@ import { useConnection } from '@/api/connection';
 import { useRpc } from '@/api/hooks';
 import type { ChannelRow, ScreenSound } from '@/api/types/monitor';
 import { useNow } from '@/lib/useNow';
-import { listensTo, screenChannels } from './decide';
+import { listenedChannels } from './decide';
 import { pageGate, type GateSnapshot } from './gate';
 import { ownSoundBuffer } from './ownSound';
-import { getThisScreen, mutedNow, setThisScreen, usePrefsStore, type PrefsChange } from './prefs';
+import { getThisScreen, LONGEST_MUTE_MS, mutedNow, setThisScreen, usePrefsStore, type PrefsChange } from './prefs';
 import { inQuietHours } from './quiet';
 import { scoreFor } from './sounds';
 import { isLocalVoice } from './speech';
-import { playBuffer, playScore, setVolume, type Playing } from './synth';
+import { playBuffer, playScore, type Playing } from './synth';
 import type { SampleResult, SoundState, ThisScreenPrefs } from './types';
 
 export { DEFAULT_PREFS, PREFS_KEY, getThisScreen, mutedNow, parsePrefs, setThisScreen, type PrefsChange } from './prefs';
@@ -59,13 +59,13 @@ export function useChannelRows(): ChannelRow[] | undefined {
 export const MUTE_CHOICES: readonly { label: string; ms: number | 'manual' }[] = [
   { label: 'For 15 minutes', ms: 15 * 60_000 },
   { label: 'For an hour', ms: 60 * 60_000 },
-  { label: 'For four hours', ms: 4 * 60 * 60_000 },
+  { label: 'For four hours', ms: LONGEST_MUTE_MS },
   { label: 'Until unmuted', ms: 'manual' },
 ];
 
-/** Mutes this screen's sound and speech; the strip, the signs and system notifications go on. */
+/** Mutes this screen's sound and speech, for four hours at most or until unmuted; the strip, the signs and system notifications go on. */
 export function muteThisScreen(ms: number | 'manual'): void {
-  setThisScreen({ muted_until: ms === 'manual' ? 'manual' : Date.now() + ms });
+  setThisScreen({ muted_until: ms === 'manual' ? 'manual' : Date.now() + Math.min(ms, LONGEST_MUTE_MS) });
 }
 
 export function unmuteThisScreen(): void {
@@ -93,9 +93,7 @@ export interface SoundStateInput {
  * channel to listen to — or none known yet — nothing would ring here.
  */
 export function soundState({ prefs, desktop, gate, channels, now }: SoundStateInput): SoundState {
-  const listened = [...screenChannels(channels).values()].filter(
-    (channel) => channel.enabled && listensTo(channel.id, prefs.listen, desktop),
-  );
+  const listened = listenedChannels(channels, prefs.listen, desktop);
   if (listened.length === 0) return 'no_channel';
   if (gate.state === 'unavailable') return 'unavailable';
   if (!prefs.sound || prefs.volume === 0) return 'off_here';
@@ -161,14 +159,10 @@ let sample: Playing | null = null;
  */
 export async function playSample(sound: ScreenSound | 'own'): Promise<SampleResult> {
   const gate = pageGate();
-  if (gate.snapshot().state === 'unavailable') return 'unavailable';
   // Called before anything is awaited, so it runs inside the click.
   const state = await gate.unlock();
-  if (state === 'unavailable') return 'unavailable';
-  const { volume } = getThisScreen();
-  const output = gate.output(volume);
-  if (state !== 'running' || !output) return 'waiting_for_click';
-  setVolume(output, volume);
+  const output = gate.output(getThisScreen().volume);
+  if (!output) return state === 'unavailable' ? 'unavailable' : 'waiting_for_click';
   const play = (start: () => Playing): SampleResult => {
     // Pressed again, it starts over instead of sounding on top of itself: a
     // person's own sound can last fifteen seconds.
