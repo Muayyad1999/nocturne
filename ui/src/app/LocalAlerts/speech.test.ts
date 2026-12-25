@@ -215,16 +215,28 @@ describe('the speaker', () => {
     const options = { voice: null, volume: 70 };
     const first = speaker.say('first', options);
     const second = speaker.say('second', options);
-    second();
+    second.takeBack();
     expect(cancel).not.toHaveBeenCalled();
     const third = speaker.say('third', options);
-    first();
+    first.takeBack();
     // Cut short, and the one waiting behind it goes on.
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'third']);
     fake.spoken[1]?.onend?.(new Event('end') as SpeechSynthesisEvent);
-    third();
+    third.takeBack();
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('knows which lines are still to be heard', () => {
+    const fake = fakeSynthesis([local]);
+    const speaker = createSpeaker(fake.apis, () => {});
+    const [first, second, third] = ['first', 'second', 'third'].map((text) => speaker.say(text, { voice: null, volume: 70 }));
+    // The third took the place of the second, which nobody will hear.
+    expect([first, second, third].map((line) => line?.pending())).toEqual([true, false, true]);
+    fake.spoken[0]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    expect([first, third].map((line) => line?.pending())).toEqual([false, true]);
+    speaker.stop();
+    expect(third?.pending()).toBe(false);
   });
 
   it('is not held up for good by an engine that never says a line has ended', () => {
@@ -254,7 +266,7 @@ describe('the speaker', () => {
     expect(voices).toHaveBeenCalledTimes(1);
     // No speech in this browser at all.
     const none = createSpeaker({ synthesis: undefined, Utterance: undefined }, () => {});
-    expect(() => none.say('anything', { voice: null, volume: 70 })()).not.toThrow();
+    expect(none.say('anything', { voice: null, volume: 70 }).pending()).toBe(false);
     expect(() => none.stop()).not.toThrow();
   });
 });

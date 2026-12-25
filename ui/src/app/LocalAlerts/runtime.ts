@@ -586,14 +586,19 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   // --------------------------------------------------------------- playing
 
-  /** Whether an item may still play when its burst comes: two seconds can change a lot. */
-  const stillWanted = (item: BurstItem, now: number, marks: SilenceMap, heard: HeardMap): boolean => {
-    if (item.alertId === null || item.slot === null) return screenSilent() === null;
+  /**
+   * An item as it is to play now that its burst has come, or null when it is
+   * not to play any more: two seconds can change a lot, the alert's severity
+   * and with it its sound and its words among them.
+   */
+  const asItIsNow = (item: BurstItem, now: number, marks: SilenceMap, heard: HeardMap): BurstItem | null => {
+    if (item.alertId === null || item.slot === null) return screenSilent() === null ? item : null;
     const alert = alerts.get(item.alertId);
     const channel = alert && ringingChannel(alert, context());
-    if (!alert || !channel || snoozedAt(alert, now) || marks[alert.id]) return false;
-    if (silentBecause(alert.severity, channel, item.sound) !== null) return false;
-    return item.heldBack === true || dueSlot(alert, channel.screen, now, heard[alert.id]) === item.slot;
+    if (!alert || !channel || snoozedAt(alert, now) || marks[alert.id]) return null;
+    if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) return null;
+    if (!item.heldBack && dueSlot(alert, channel.screen, now, heard[alert.id]) !== item.slot) return null;
+    return slotItem(alert, channel, item.slot, item.kind === 'firing', item.heldBack);
   };
 
   /** The slots a burst's alerts are done with, once it has been played or dropped. */
@@ -614,14 +619,13 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const local = apis.localNow();
     const marks = readSilenced(memory);
     const heard = readHeard(memory);
-    const wanted = canPlay() ? items.filter((item) => stillWanted(item, now, marks, heard)) : [];
+    const wanted = canPlay() ? items.flatMap((item) => asItIsNow(item, now, marks, heard) ?? []) : [];
     if (wanted.length > 0) {
       const composed = composeBurst(wanted);
       const about = wanted.flatMap((item) => (item.alertId === null ? [] : [item.alertId]));
       const played = composed.sound === null || rate.allow(local);
       if (played) {
-        const answerable = wanted.every((item) => item.kind === 'firing' || item.kind === 'repeat');
-        player.play(composed, answerable ? new Set(about) : null, prefs);
+        player.play(composed, prefs);
         for (const { id } of doneBy(wanted, now)) {
           const alert = alerts.get(id);
           if (alert) ring(alert);

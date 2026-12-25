@@ -225,6 +225,37 @@ describe('an answer', () => {
     expect(screen.lines()).toEqual([]);
   });
 
+  it('stops the siren also when something nobody can answer came in the same moment, whose words are said to the end', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
+    const over = firing({ rule_name: 'High CPU' });
+    const alert = firing();
+    screen.change({ ...over, state: 'resolved', resolved_at: Date.now() }, 'resolved');
+    screen.announce(alert);
+    await pass(2_500);
+    expect(screen.sirens()).toBe(1);
+    expect(screen.speech.lines).toEqual(['Resolved: High CPU. Critical alert: Device down.']);
+    screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+    expect(cut(screen).length).toBeGreaterThan(0);
+    expect(screen.speech.cancelled).toBe(0);
+  });
+
+  it("cuts the alert's own line, though the repeat of another shared its sound", async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
+    const older = firing();
+    screen.announce(older);
+    // Its line is over, and its next slot falls into the burst of the newer one.
+    await pass(59_000);
+    const newer = firing({ rule_name: 'High CPU' });
+    screen.announce(newer);
+    await pass(2_500);
+    expect(screen.sirens()).toBe(2);
+    expect(screen.speech.lines.at(-1)).toBe('Critical alert: High CPU.');
+    const cancelled = screen.speech.cancelled;
+    screen.change({ ...newer, state: 'acknowledged', acked_at: Date.now() });
+    expect(screen.speech.cancelled).toBe(cancelled + 1);
+    expect(cut(screen)).toEqual([]);
+  });
+
   it('given while this screen was cut off stops the sound as soon as the screen hears of it', async () => {
     const screen = await started(screenHarness({ desktop: true }));
     screen.announce(firing());
@@ -267,6 +298,20 @@ describe('an answer', () => {
     await pass(MINUTE);
     expect(screen.lines()).toEqual([]);
     expect(screen.sirens()).toBe(1);
+  });
+});
+
+describe('an alert that grows worse', () => {
+  it('while its burst gathers is heard and said as what it has become', async () => {
+    const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
+    const alert = firing({ severity: 'high' });
+    screen.announce(alert);
+    await pass(1_000);
+    screen.change({ ...alert, severity: 'critical', count: 2 });
+    await pass(1_500);
+    expect(screen.sirens()).toBe(1);
+    expect(screen.frequencies()).not.toContain(880);
+    expect(screen.speech.lines).toEqual(['Critical alert: Device down.']);
   });
 });
 
