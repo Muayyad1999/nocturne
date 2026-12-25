@@ -178,16 +178,16 @@ async fn a_line_goes_into_the_incident_that_has_its_device() {
     rpc(app, "ops.log.add", json!({"text": "Coffee is out"})).await;
     let read = rpc(app, "incidents.get", json!({"id": incident["id"]})).await;
     assert_eq!(line["incident_ids"], json!([incident["id"]]));
-    let said = (
+    let said = [(
         "Called the guard: no light on the rack".to_string(),
         started + MINUTE,
         "Sara".to_string(),
-    );
-    assert_eq!(on_the_timeline(&read), [said.clone()]);
+    )];
+    assert_eq!(on_the_timeline(&read), said);
 
     // Gathering again does not write it twice.
     let synced = rpc(app, "incidents.sync", json!({"id": incident["id"]})).await;
-    assert_eq!(on_the_timeline(&synced), [said.clone()]);
+    assert_eq!(on_the_timeline(&synced), said);
 
     // An incident that somebody opens afterwards takes it up.
     let later = rpc(
@@ -196,7 +196,7 @@ async fn a_line_goes_into_the_incident_that_has_its_device() {
         json!({"title": "Opened when there was time", "started_at": started, "device_ids": [one]}),
     )
     .await;
-    assert_eq!(on_the_timeline(&later), [said]);
+    assert_eq!(on_the_timeline(&later), said);
 
     // Taken back, it is gone from both.
     rpc(app, "ops.log.delete", json!({"id": line["id"]})).await;

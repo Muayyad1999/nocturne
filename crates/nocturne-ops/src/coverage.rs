@@ -366,14 +366,14 @@ mod tests {
             "Shut Gi0/3",
             json!({"state": "applied", "before_version_id": 10, "after_version_id": 12}),
         );
-        let unread = Some("the change “X” could not be read".to_string());
+        let unread = "the change “X” could not be read".to_string();
         assert!(matches!(
-            decide(&version(12, 10, 1), &[&shut], unread.clone()),
+            decide(&version(12, 10, 1), &[&shut], Some(unread.clone())),
             Verdict::Change(_)
         ));
         assert_eq!(
-            decide(&version(13, 12, 1), &[&shut], unread.clone()),
-            Verdict::Unknown(unread.unwrap())
+            decide(&version(13, 12, 1), &[&shut], Some(unread.clone())),
+            Verdict::Unknown(unread)
         );
     }
 

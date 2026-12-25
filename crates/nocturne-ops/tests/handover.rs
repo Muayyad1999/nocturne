@@ -1599,8 +1599,8 @@ async fn planned_work_is_not_called_quiet_when_nobody_could_have_seen_it() {
                  known: none of it is watched"
             ),
             format!(
-                "New power supplies, agreed {from} to {to}. None of the 1 device it covers went \
-                 down; 1 more are not watched"
+                "New power supplies, agreed {from} to {to}. The one device it covers did not go \
+                 down; one more is not watched"
             ),
         ]
     );

@@ -117,15 +117,11 @@ async fn night() -> Night {
     names.extend(FLOORS);
     names.extend(CAMPUS);
     names.extend(HOSTS);
-    let lab = lab(&names, With::all()).await;
-    let app = &lab.app;
-    let end = (now_ms() / MINUTE - 1) * MINUTE;
-    let night = Night { lab, end };
-    let app = {
-        let _ = app;
-        night.lab.app.clone()
+    let night = Night {
+        lab: lab(&names, With::all()).await,
+        end: (now_ms() / MINUTE - 1) * MINUTE,
     };
-    let app = &app;
+    let app = &night.lab.app;
     for name in &names {
         let site = if HOSTS.contains(name) {
             "Lab"

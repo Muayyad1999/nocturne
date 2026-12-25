@@ -780,10 +780,14 @@ impl Composer {
                             .to_string()
                     }
                     (_, watched) => format!(
-                        ". None of the {} it covers went down{}",
-                        counted(watched, "device", "devices"),
+                        ". {}{}",
+                        match watched {
+                            1 => "The one device it covers did not go down".to_string(),
+                            many => format!("None of the {many} devices it covers went down"),
+                        },
                         match work.unwatched {
                             0 => String::new(),
+                            1 => "; one more is not watched".to_string(),
                             more => format!("; {more} more are not watched"),
                         }
                     ),
