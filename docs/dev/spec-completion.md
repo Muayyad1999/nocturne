@@ -1916,7 +1916,10 @@ struct SnmpRow { oid: String, name: Option<String>,   // "ifDescr.3"
 "notification"}]`: names that begin with the text, then names that contain it
 (`names::search`, new in `nocturne-snmp`).
 
-**Nocturne sends no SNMP SET**, here or anywhere.
+**Looking never writes**: this method sends no SNMP SET. The change engine may
+send one, for the power of a single port and nothing else, where a switch has
+no command for it: `power_cycle` of `spec-physical.md` (its D15), planned and
+approved like every change, `unverified` until it was seen on a device.
 
 **Secrets.** An agent can hand out communities and key material, and not only
 as values: in several tables the community is part of the *number* of a row,
@@ -2599,14 +2602,52 @@ the poll itself changes nothing. The column is added as `monitor_qos` got its
 own (`db.rs`, `drop_unkeyed_qos_table`): a table of the old shape is dropped
 and the next poll fills it. `null` means that none of it could be looked up.
 
-Tests: `each_absence_of_qos_reads_differently`,
+**Since when.** "Since when is that uplink bad?" is asked on the telephone and
+takes six steps through the charts (seen). `IfStatus` gains `since` beside
+`last_up_at`: since when the port has been what it is, carried over in the
+same way and taken from `if.oper` the first time. It says what was seen and no
+more: "Up since 05:11", and where polls are missing in between "up at every
+look since 05:11; nobody looked from 05:04 to 05:12". The table has a column
+*Since*. The drawer has the line, under it the last ten changes and how long
+each lasted, and beside them that port's lines of the log (`logs.query`, by
+name). An alert about a port and the page of its device say the same sentence.
+
+**Both ends.** Speed and duplex of a port stand in one of today's two drawers
+and those of its other end in none (seen). The one drawer has them under
+*Neighbour*: "Full, 1 Gbit/s; the other end, WEST-EDGE1 Gi0/1: half, 100
+Mbit/s", amber where they differ, each with the age of its reading (the
+collected `interfaces` of both). "It could do 10 Gbit/s" only where the port's
+own highest speed is known.
+
+**The filter is in the address.** The tile "needing a look" leads to
+`?problems=1`, and the table looks at the address once, when it opens
+(`Interfaces.tsx`, seen): the list stays as it was. The filter is read from
+the address and written to it. With a word typed as well an empty list says
+which of the two emptied it: "None of the 12 that need a look matches
+`Staff-PC2`" [Look among all].
+
+**A port is called what its device calls it.** A machine known only over SNMP
+has `lo` and `eth0`, and they are shown as "Loopback" and "Ethernet0", the
+busiest of them at 536 % (seen): without a device type its names are written
+out as a Cisco's (`read.rs`, `ifindex.rs`, `snmp/interfaces.rs`). Without a
+type they stay as they came. What has no cable of its own — a loopback, a
+tunnel, a bridge — and what names no speed has no per cent.
+
+Tests: `a_port_says_since_when_and_where_nobody_looked`,
+`both_ends_of_a_link_stand_in_one_drawer`,
+`the_tile_and_the_filter_are_one_thing`,
+`an_empty_list_says_which_filter_emptied_it`,
+`a_port_without_a_device_type_keeps_its_name`,
+`a_loopback_is_never_full`,
+`each_absence_of_qos_reads_differently`,
 `a_class_under_a_class_is_indented_once`,
 `a_kind_nobody_named_is_still_shown`,
 `a_port_that_never_had_a_link_is_not_a_problem`,
 `a_port_that_had_one_last_week_is`.
 
-Built in: `qos`; *Devices → Data* `devices`; the two fields and their column
-`base`; the strip `parents`.
+Built in: `monitor-says` the ports: which are in use, since when, the filter,
+their names; `qos` the drawer and everything about quality of service;
+`devices` *Devices → Data*; `follow-ups-2` the insight "up without link".
 
 ### f. Who looked at secrets, counted right
 
@@ -2749,7 +2790,7 @@ server would take that token, or that folder. Both are taken out of the
 environment the child gets; a unit test sets them and looks. Built in:
 `words`.
 
-### m. A rule about two series fires for neither
+### m. A rule about two directions fires for neither
 
 Read, and then seen in a running lab: 36 errors a second coming in at one port
 for 32 minutes, and no alert. The built-in rule "Interface errors above 10/s
@@ -2763,15 +2804,108 @@ because both were bad is closed by the first that recovers. No test has the
 two directions differ. The same holds for every rule with a pattern in its
 metric.
 
-`Finding` gains `metric`, and where a rule's metric is a pattern the key names
-the series: `rule:<id>:<device>:<instance>:<metric>`. Alerts open under the
-old key are closed once, without a message; what still holds is raised under
-its own key after `for_s`.
+One port is one alert: its key stays. What changes is that all series of one
+instance that the pattern matches are judged together. The wait begins when
+the first of them is over the limit and goes on while any is; the one that is
+furthest over speaks ("Gi1/0/3 on AS2 takes 36 errors a second, coming in"),
+and its name is the alert's `metric` (part 6). The alert ends when every one
+of them is under `clear_value`; one that nobody could read this time says
+nothing either way. (An alert for each direction would be two for one cable,
+which part 2 has just made one.)
+
+And an alert that is over says "is 0.00, above 10" today (seen). It says what
+it came back to: "is back to 0.00 a second; the limit is 10".
 
 Tests: `errors_in_one_direction_fire_while_the_other_is_clean`,
-`two_directions_are_two_alerts_and_each_ends_by_itself`.
+`both_directions_are_one_alert_that_names_the_worse`,
+`it_is_over_when_the_last_direction_is_clean`,
+`what_is_over_says_what_it_came_back_to`.
 
-Built in: `parents`, first thing.
+Built in: `monitor-says`, first thing.
+
+### n. What a log says, and when it is over
+
+**Today** (read and seen). Six built-in rules raise an alert that nothing ends:
+spanning tree, native VLAN, duplex, a port switched off by its own errors, a
+MAC address that flaps, the environment (`rules/builtin.rs`). Two devices with
+one address are said by the routers in so many words, and no rule listens. One
+change by hand is three alerts, the first with the title of one event over the
+explanation of another, and the next change is "seen 3 times" and nothing
+more. The text that says how to point a device here names a method and glues
+half sentences together.
+
+* **Everything ends.** What a device repeats for as long as it lasts is over
+  when it has not been said for a time well above its interval: duplex and
+  native VLAN 15 minutes, a flapping address 30. A port switched off by its
+  errors is over with the line of its recovery or of its link
+  (`%PM-4-ERR_RECOVER`, `%LINK-3-UPDOWN … up`). For spanning tree and the
+  environment no certain opposite line is known: the alert says "Nothing in
+  the log tells when this is over. Close it when it is". What another feature
+  raises as an event passes `ends_after_s` to `alerts.raise`, and the pass
+  that comes every 15 s closes it unless somebody has it: a restart after a
+  day.
+* **An address used twice**: rules for `%IP-4-DUPADDR`,
+  `%DHCPD-4-PING_CONFLICT` and `%DHCPD-4-DECLINE_CONFLICT`, with the key that
+  the conflict's own alert has (being built, `ipam-true`), so that one clash
+  is one alert whoever saw it first. A rule for RouterOS comes with a line
+  recorded from a device.
+* **One change by hand is one alert.** The line in the log says who and from
+  where, the backup that follows says what: together "console changed AS2 at
+  04:27: +3 −1". The alert keeps the ids of both versions, the two counts and
+  the id of the terminal session where it was one of Nocturne's own (`about:
+  {kind: "backup", id, previous, session?}`), and never a line of a
+  configuration, because an alert leaves through channels. Its drawer reads
+  the lines when it is opened, with secrets hidden (`config.diff`), and leads
+  to the comparison and to the record of the session. *Configuration changed*
+  for the same device goes behind it (part 2). A further edit, by another
+  person or as another version, is news: `alerts.raise` takes `news`, a
+  sentence that is added to the alert (`added`) and told to whoever heard of
+  it, also when somebody has it already (`stage: "news"`).
+* **Pointing a device here** is said in whole sentences without a method in
+  them: "Put the address of this computer, as the device reaches it, in place
+  of `<this-nocturne-address>`." [Make a change of these lines…] opens *New
+  change* with them. For a simulated device: "Its lines arrive by themselves".
+
+Tests: `a_duplex_mismatch_that_was_mended_ends`,
+`a_port_that_recovered_from_its_errors_is_no_alert_any_more`,
+`an_alert_nothing_can_end_says_so`, `an_event_ends_by_itself`,
+`an_address_used_twice_is_one_alert_whoever_saw_it`,
+`a_change_by_hand_is_one_alert_with_who_and_how_much`,
+`a_second_edit_is_told_again`,
+`no_line_of_a_configuration_is_in_an_alert`,
+`the_lines_that_point_a_device_here_become_a_change`.
+
+Built in: `follow-ups-1`; `ends_after_s` and `news` in the monitor
+`who-has-it`, and until that is merged a monitor leaves both words aside.
+
+### o. What a switch keeps apart is in no backup
+
+A Cisco switch that is a VTP server, as one nobody has set is, keeps its VLANs
+in a file of their own and prints none of them in its running configuration.
+The change engine is learning that (`config.apart` of a device type, being
+built with `guard`). A backup does not: the VLANs of such a switch are in no
+version, no comparison and no search, no policy judges them, and the
+configuration that goes onto its replacement (11.14) brings a switch without a
+single VLAN (read: `apart.rs`, "What is stored as a version stays what the
+device printed").
+
+A backup reads what the type's `config.apart` names over the same session and
+keeps it as a version of a third kind, `apart`, beside `running` and
+`startup`, written the way the configuration would have it. It has its own
+history, and a version that is the same as the last is not kept twice, as for
+the others. The configuration of a device shows it under the running one:
+"Kept apart: 14 VLANs" with [Compare] [History]. Search, comparison, *What
+changed*, policies and exports take the two together (`apart::whole`); the
+drift check of a change stays with what the device prints, as its plan does. A
+read that failed is said on the backup ("without its VLANs: `show vlan` was
+refused") and never kept as "none".
+
+Tests: `the_vlans_of_a_vtp_server_are_in_its_backup`,
+`a_policy_sees_a_vlan_the_switch_does_not_print`,
+`vlans_that_could_not_be_read_are_not_none`,
+`a_replaced_switch_gets_its_vlans_back`.
+
+Built in: `twins`, which has the crate; the last test `swap`.
 
 ### l. Documents behind the code
 
