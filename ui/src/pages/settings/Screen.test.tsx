@@ -213,11 +213,15 @@ const soundFile = (name: string, seconds: string | Uint8Array<ArrayBuffer>) => n
 async function choose(file: File): Promise<void> {
   const input = main().querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error('no file can be chosen');
+  const emptied = vi.fn();
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  Object.defineProperty(input, 'value', { set: emptied, get: () => `C:\\fakepath\\${file.name}`, configurable: true });
   await act(async () => {
     input.dispatchEvent(new Event('change', { bubbles: true }));
     await vi.advanceTimersByTimeAsync(50);
   });
+  // Or a browser would call the same file, chosen again once it was put right, no change.
+  expect(emptied).toHaveBeenCalledWith('');
 }
 
 // --------------------------------------------------------- what a browser has
@@ -235,6 +239,7 @@ function speaks(voices: Voice[], options?: { endless: boolean }) {
 
 function notifies(permission: NotificationPermission) {
   const shown: { title: string; body?: string }[] = [];
+  const made: FakeNotification[] = [];
   const asked = vi.fn<() => Promise<NotificationPermission>>();
   class FakeNotification {
     static permission = permission;
@@ -242,13 +247,15 @@ function notifies(permission: NotificationPermission) {
       FakeNotification.permission = await asked();
       return FakeNotification.permission;
     }
+    onclick: (() => void) | null = null;
+    close = vi.fn();
     constructor(title: string, { body }: NotificationOptions = {}) {
       shown.push({ title, body });
+      made.push(this);
     }
-    close() {}
   }
   vi.stubGlobal('Notification', FakeNotification);
-  return { asked, shown };
+  return { asked, shown, made };
 }
 
 /** As much of IndexedDB as one file under one key needs, and a decoder that reads a file's length from its text. */
@@ -510,6 +517,12 @@ describe('Settings → This screen', () => {
     expect(cardSays()[0]).toBe('Sound waits for a click');
     await pass(200);
     expect(cardSays()[0]).toBe('Sound on');
+
+    // From then on it waits for nothing: it follows a slider while that is dragged.
+    const volume = control<HTMLInputElement>('input', 'Volume');
+    act(() => void volume?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    await set(volume, '0');
+    expect(cardSays()[0]).toBe('Sound off here');
   });
 
   it('turn on sound here says what to do where the browser still refuses', async () => {
@@ -668,9 +681,11 @@ describe('Settings → This screen', () => {
     await set(find, 'harbour');
     expect(words(main().querySelector('[aria-label="Screen channels"]'))).toBe('No screen channel has “harbour” in its name.');
     // A short list needs no search, and what was looked for hides nothing in it.
-    await changeChannels(screenChannel('builtin.screens'));
-    expect(control('input[type="search"]', 'Find a channel')).toBeUndefined();
-    expect(shown()).toBe(1);
+    for (const [many, searched] of [[11, true], [10, false]] as const) {
+      await changeChannels(...Array.from({ length: many }, (_, n) => screenChannel(`c${n}`)));
+      expect(Boolean(control('input[type="search"]', 'Find a channel'))).toBe(searched);
+    }
+    expect(shown()).toBe(10);
   });
 
   it('while the channels are not known nothing is said about them, and no tick can be lost', async () => {
@@ -809,11 +824,18 @@ describe('Settings → This screen', () => {
   });
 
   it('says which channels speak here, and that nothing is said while sound is off', async () => {
-    channels(screenChannel('builtin.screens'), screenChannel('night', { name: 'Night shift' }, { speak: true }));
+    const [builtin, night] = [screenChannel('builtin.screens'), screenChannel('night', { name: 'Night shift' }, { speak: true })];
+    const none = 'None of the channels that ring here speaks. Turn on Speak for one in Monitoring → Rules.';
+    const said = 'An alert on Night shift is said once, when it arrives.';
+    channels(builtin, night);
     await open();
-    expect(help('Say alerts aloud')).toBe('An alert on Night shift is said once, when it arrives.');
+    expect(help('Say alerts aloud')).toBe(said);
+    await changeChannels(builtin, { ...night, enabled: false });
+    expect(help('Say alerts aloud')).toBe(none);
+    await changeChannels(builtin, night);
+    expect(help('Say alerts aloud')).toBe(said);
     await click(box('Night shift'));
-    expect(help('Say alerts aloud')).toBe('None of the channels that ring here speaks. Turn on Speak for one in Monitoring → Rules.');
+    expect(help('Say alerts aloud')).toBe(none);
     await click(toggle('Sound on this screen'));
     expect(help('Say alerts aloud')).toBe('Nothing is said while sound is off on this screen.');
   });
@@ -861,18 +883,34 @@ describe('Settings → This screen', () => {
     act(() => silent.utterances[1]?.onstart?.(new Event('start') as SpeechSynthesisEvent));
     await pass(14_000);
     expect(result('Voice')).toContain('Said at 40%.');
+
+    // One that fails is told at once; one cut short, by a mute for one, did nothing wrong.
+    for (const [error, told] of [
+      ['synthesis-failed', 'This voice did not speak.'],
+      ['interrupted', 'Said at 40%.'],
+    ] as const) {
+      await click(button('Hear it here'));
+      act(() => silent.utterances.at(-1)?.onerror?.({ error } as SpeechSynthesisErrorEvent));
+      await pass(20);
+      expect(result('Voice'), error).toContain(told);
+    }
   });
 
   // ---------------------------------------------------------- notifications
 
   it('shows one browser notification on request, and says why there is none', async () => {
-    const { shown } = notifies('granted');
+    const { shown, made } = notifies('granted');
     await open({ prefs: { browser_notifications: true } });
     await click(button('Show one here'));
     expect(shown).toEqual([
       { title: 'Nocturne test notification', body: 'A test of the screen channel Nocturne screens. No device is in trouble.' },
     ]);
     expect(result('Browser notifications')).toBe('One is on its way.');
+    // A click on it does what a click on an alert's does: it brings Nocturne forward.
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => {});
+    made[0]?.onclick?.();
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(made[0]?.close).toHaveBeenCalledTimes(1);
     expect(help('Browser notifications')).toContain('System → Notifications');
     await click(toggle('Browser notifications'));
     expect(kept()?.browser_notifications).toBe(false);
@@ -924,6 +962,9 @@ describe('Settings → This screen', () => {
     await click(box('Critical'));
     await click(box('Info'));
     expect(help('Plays for')).toBe('No severity is ticked, so it never plays.');
+    await click(box('Info'));
+    await click(box('Critical'));
+    expect(kept()?.own_sound?.severities).toEqual(['critical', 'info']);
 
     await click(button('Remove…'));
     expect(words(document.querySelector('[aria-modal="true"]'))).toContain('Remove “horn.wav”?');
