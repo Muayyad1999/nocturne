@@ -1,0 +1,241 @@
+.box {
+  height: var(--control-md);
+  padding-right: var(--sp-6);
+}
+
+.box[data-size='sm'] {
+  height: var(--control-sm);
+}
+
+.input {
+  text-overflow: ellipsis;
+}
+
+/* What Enter would take is quieter than what is chosen. */
+.box[data-offered] .input::placeholder {
+  color: var(--text-2);
+  font-style: italic;
+}
+
+.enter {
+  flex: none;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-badge);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 16px;
+}
+
+.box:not(:focus-within) .enter {
+  display: none;
+}
+
+.chevron {
+  flex: none;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-badge);
+  color: var(--text-3);
+}
+
+.clear:hover {
+  background: var(--bg-4);
+  color: var(--text-1);
+}
+
+.popup {
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  min-width: 280px;
+  max-width: min(520px, calc(100vw - 16px));
+  max-height: min(360px, var(--available-height));
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-float);
+  user-select: none;
+  animation: appear var(--dur-fast) ease-out;
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  padding: var(--sp-4);
+  overflow-y: auto;
+}
+
+.list:empty {
+  display: none;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: var(--control-md);
+  padding: var(--sp-4) var(--sp-8);
+  border-radius: var(--radius-badge);
+  color: var(--text-1);
+  cursor: pointer;
+  scroll-margin: var(--sp-4);
+}
+
+.option[data-active] {
+  background: var(--bg-4);
+}
+
+.option[aria-selected='true'] .name {
+  color: var(--accent-strong);
+}
+
+.icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.option[data-active] .icon {
+  color: var(--text-2);
+}
+
+.lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.near {
+  color: var(--text-2);
+}
+
+.way {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: var(--lh-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.option[data-active] .way {
+  color: var(--text-2);
+}
+
+.make {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-6);
+}
+
+.level {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.gap {
+  color: var(--text-3);
+}
+
+.kind {
+  height: 20px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-badge);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.kind:hover {
+  border-color: var(--text-3);
+  color: var(--text-1);
+}
+
+.mark {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.option[data-active] .mark {
+  color: var(--text-2);
+}
+
+.star {
+  flex: none;
+  color: var(--warn);
+}
+
+.note {
+  margin: 0;
+  padding: var(--sp-6) var(--sp-12);
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.note:first-of-type:last-of-type {
+  border-top-color: var(--line);
+}
+
+.list:empty + .note {
+  border-top: 0;
+}
+
+.note[data-tone='warn'] {
+  color: var(--warn);
+}
+
+.note kbd {
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-badge);
+  font-family: inherit;
+  font-size: var(--fs-11);
+}
+
+/* A finger needs more room than a pointer, and 16 px keep a phone from
+   zooming into the field. */
+@media (pointer: coarse) {
+  .input {
+    font-size: var(--fs-16);
+  }
+
+  .option {
+    min-height: 44px;
+  }
+
+  .kind {
+    height: 32px;
+    font-size: var(--fs-16);
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

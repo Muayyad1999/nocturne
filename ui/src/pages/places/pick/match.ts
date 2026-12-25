@@ -93,6 +93,8 @@ interface FoldedName {
   keys: string[];
   /** The keys of what remains from each word on. */
   words: string[];
+  /** Each word by itself: the `B` of *Building B*. */
+  single: string[];
 }
 
 function namesOf(placed: Placed): FoldedName[] {
@@ -106,6 +108,7 @@ function namesOf(placed: Placed): FoldedName[] {
         rank,
         keys: keysOf(fold(text)),
         words: words.slice(1).map((_, at) => fold(words.slice(at + 1).join(' ')).key),
+        single: words.map((word) => fold(word).key),
       };
     };
     names = [
@@ -117,17 +120,28 @@ function namesOf(placed: Placed): FoldedName[] {
   return names;
 }
 
-/** How well a typed part fits one place: 0 is its name, larger is worse. */
-function fits(placed: Placed, typed: readonly string[]): { cost: number; also?: string } | null {
-  let best: { cost: number; also?: string } | null = null;
+interface Fit {
+  cost: number;
+  also?: string;
+}
+
+/** From here on a fit is only the beginning of a name, or something in it. */
+const BEGINS = 4;
+
+/** How well a typed part fits one place: 0 is its name, larger is worse; one more by another name. */
+function fits(placed: Placed, typed: readonly string[]): Fit | null {
+  let best: Fit | null = null;
   for (const name of namesOf(placed)) {
     let cost = Number.POSITIVE_INFINITY;
     for (const key of typed) {
       if (key === '') continue;
       if (name.keys.includes(key)) cost = Math.min(cost, 0);
-      else if (name.keys.some((other) => other.startsWith(key))) cost = Math.min(cost, 2);
-      else if (name.words.some((other) => other.startsWith(key))) cost = Math.min(cost, 3);
-      else if (name.keys.some((other) => other.includes(key))) cost = Math.min(cost, 5);
+      // One letter is enough: `b` is Building B before it is the beginning of
+      // Building A.
+      else if (name.single.includes(key) || name.words.includes(key)) cost = Math.min(cost, 2);
+      else if (name.keys.some((other) => other.startsWith(key))) cost = Math.min(cost, BEGINS);
+      else if (name.words.some((other) => other.startsWith(key))) cost = Math.min(cost, 6);
+      else if (name.keys.some((other) => other.includes(key))) cost = Math.min(cost, 8);
     }
     if (!Number.isFinite(cost)) continue;
     cost += name.rank;
@@ -137,7 +151,7 @@ function fits(placed: Placed, typed: readonly string[]): { cost: number; also?: 
 }
 
 /** `b / 2a`: the last part fits the place, the others what it is in, in order. */
-function fitsWay(placed: Placed, parts: readonly (readonly string[])[]): { cost: number; also?: string } | null {
+function fitsWay(placed: Placed, parts: readonly (readonly string[])[]): Fit | null {
   const own = fits(placed, parts.at(-1) ?? []);
   if (!own) return null;
   let cost = own.cost;
@@ -176,14 +190,25 @@ function fitsWords(placed: Placed, words: readonly string[][]): number | null {
   return own ? 20 : null;
 }
 
-interface Hit {
+interface Hit extends Fit {
   placed: Placed;
-  cost: number;
-  also?: string;
+  /** What was typed ends in a number or a letter that goes on in this name. */
+  goesOn: boolean;
+}
+
+/**
+ * Whether a typed part is a whole designation already: *Building 1* is not the
+ * beginning of *Building 10* to somebody who has no Building 1 yet, nor
+ * *Block D* that of *Block Delta*.
+ */
+function isWhole(part: string): boolean {
+  return /[0-9]$/.test(fold(part).key) || /\P{L}\p{L}$/u.test(part.trim());
 }
 
 function hits(all: readonly Placed[], text: string): Hit[] {
-  const parts = splitWay(text).map((part) => keysOf(fold(part)));
+  const typed = splitWay(text);
+  const whole = isWhole(typed.at(-1) ?? '');
+  const parts = typed.map((part) => keysOf(fold(part)));
   const words = text
     .split(/[\s/>›»]+/)
     .filter((word) => fold(word).key !== '')
@@ -192,11 +217,11 @@ function hits(all: readonly Placed[], text: string): Hit[] {
   for (const placed of all) {
     const way = fitsWay(placed, parts);
     if (way) {
-      found.push({ placed, cost: way.cost, also: way.also });
+      found.push({ placed, cost: way.cost, also: way.also, goesOn: whole && way.cost >= BEGINS });
       continue;
     }
     const cost = words.length > 1 ? fitsWords(placed, words) : null;
-    if (cost !== null) found.push({ placed, cost });
+    if (cost !== null) found.push({ placed, cost, goesOn: false });
   }
   return found;
 }
@@ -294,9 +319,13 @@ export function pickLines({
     (a, b) =>
       a.cost - b.cost ||
       (used.get(a.placed.row.ref) ?? recent.length) - (used.get(b.placed.row.ref) ?? recent.length) ||
+      // The larger place first: `2` is Building 2 before it is a floor.
+      a.placed.level - b.placed.level ||
       (order.get(a.placed) ?? 0) - (order.get(b.placed) ?? 0),
   );
-  const lines: PickLine[] = found.slice(0, most).map(({ placed, also }) => ({ line: 'place', placed, also }));
+  const listed = found.slice(0, most);
+  const lineOf = ({ placed, also }: Hit): PlaceLine => ({ line: 'place', placed, also });
+  const lines: PickLine[] = listed.filter((hit) => !hit.goesOn).map(lineOf);
 
   const parts = splitWay(text);
   const { found: deepest, missing } = walkDown(all, parts);
@@ -319,6 +348,8 @@ export function pickLines({
       }
     }
   }
+
+  lines.push(...listed.filter((hit) => hit.goesOn).map(lineOf));
 
   // Found by its words, like everything else: "cloud", "no place".
   const key = fold(text).key;

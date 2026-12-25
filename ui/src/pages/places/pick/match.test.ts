@@ -41,6 +41,14 @@ describe('the picker finds a place', () => {
     expect(pick('b')[0]).toBe('Building B = B');
   });
 
+  it('with one letter, before what only begins with it', () => {
+    const three = placesOf({ places: ['A', 'B', 'C'].map((letter) => row(letter, 'building', `Building ${letter}`)) });
+    const first = (text: string) => pickLines({ places: three, text, nowhere: false }).lines.map(shown)[0];
+    expect([first('b'), first('c'), first('a')]).toEqual(['Building B', 'Building C', 'Building A']);
+    const numbered = placesOf({ places: [row('1', 'building', 'Building 1'), row('f', 'floor', 'Floor 2', '1'), row('2', 'building', 'Building 2')] });
+    expect(pickLines({ places: numbered, text: '2', nowhere: false }).lines.map(shown)[0]).toBe('Building 2');
+  });
+
   it('puts what was used last first, then the stars, then the tree', () => {
     expect(pick('', { recent: ['place:c1a'], favourites: ['place:c1a', 'place:b2a'] })).toEqual([
       'Closet 1',
@@ -86,6 +94,16 @@ describe('the picker offers to make a place', () => {
     const lines = pick('Buidling B');
     expect(lines[0]).toBe('? Building B');
     expect(lines[1]).toMatch(/^\+ Buidling B/);
+  });
+
+  it('before a name in which the number goes on: Building 1 is not Building 10', () => {
+    const ten = placesOf({ places: [row('10', 'building', 'Building 10'), row('d', 'building', 'Block Delta')] });
+    const lines = (text: string) => pickLines({ places: ten, text, nowhere: false }).lines.map(shown);
+    expect(lines('Building 1')).toEqual(['+ Building 1 (building) in the top', 'Building 10']);
+    expect(lines('Block D')).toEqual(['+ Block D (building) in the top', 'Block Delta']);
+    // A word that is still being typed is a beginning like any other.
+    expect(lines('Buil')[0]).toBe('Building 10');
+    expect(lines('Block De')[0]).toBe('Block Delta');
   });
 
   it('in the building that was chosen last, when a floor is typed alone', () => {
