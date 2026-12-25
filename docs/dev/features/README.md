@@ -56,6 +56,8 @@ store.with(|conn: &rusqlite::Connection| …) / store.transaction(..)           
 // inventory.rs / model.rs
 inventory::{get(app, id), find(app, id_or_name_or_address), list(app, &DeviceFilter), state_of(app, id), update_state(app, id, |state| …), create, update, delete}
 model::{Device{id,name,address,profile,transport,port,credential_id,jump_device_id,site,role,tags,notes,monitor,lab,protected,..}, DeviceState, DeviceRow, Transport, LabRef, Credential}
+RPC: devices.{list, get, create, update, bulk_update, delete, facets, import_preview, import, export, test, exec};  events devices.changed {ids, change}, devices.state
+     // What a device is monitored with, what is refused and at which field, what a bulk edit sets and what a test asks: docs/dev/spec-app.md
 
 // credentials.rs / vault.rs — secrets never leave through RPC, events, logs or job output
 credentials::resolve(app, credential_id) -> AppResult<Resolved>;   app.vault().put(id, secret) / get(id) / delete(id)   // ids "<feature>:<thing>:<part>"

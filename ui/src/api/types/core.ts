@@ -362,9 +362,11 @@ export interface SnmpAnswer {
   /** What to know although it answered: a login that may read its name and no port. */
   warnings: string[];
   /**
-   * Silence is `timeout`: a device never says that a community is wrong. For
-   * `invalid` the `details` are `{field}`, the setting that has to change:
-   * `monitor.snmp_credential_id` or `address`.
+   * Silence is `timeout`: a device never says that a community is wrong. The
+   * `details` are `{field}`, the setting that has to change, for `invalid`
+   * (`monitor.snmp_credential_id` or `address`) and for a login the device
+   * refuses, which is `unauthorized`. An `unauthorized` that names no field is
+   * the vault being locked: the device was not asked.
    */
   error?: AppErrorBody | null;
   /** How long the answer took, or how long it was waited for. */

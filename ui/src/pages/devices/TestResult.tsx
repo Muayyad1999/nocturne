@@ -192,6 +192,15 @@ function LoginResult({
   );
 }
 
+/**
+ * Whether the device itself refused the login, which only version 3 does. A
+ * locked vault has the same code and names no setting: nothing was asked.
+ */
+function refusedByDevice({ error }: SnmpAnswer): boolean {
+  const { field } = (error?.details ?? {}) as { field?: unknown };
+  return error?.code === 'unauthorized' && field !== undefined;
+}
+
 /** What the first look at a failure over SNMP says. */
 function snmpHeadline(snmp: SnmpAnswer) {
   if (snmp.ok) {
@@ -207,7 +216,7 @@ function snmpHeadline(snmp: SnmpAnswer) {
     case 'timeout':
       return 'SNMP does not answer';
     case 'unauthorized':
-      return 'SNMP refuses this login';
+      return refusedByDevice(snmp) ? 'SNMP refuses this login' : 'SNMP cannot be asked';
     case 'invalid':
       return 'SNMP cannot be asked';
     default:

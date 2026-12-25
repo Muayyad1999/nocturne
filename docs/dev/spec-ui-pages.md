@@ -85,12 +85,16 @@ uptime, tags; LAB pill) with a search box that filters as you type, facet
 chips (site, role, tag, status, type) from `devices.facets`, and a Lab
 toggle (show / hide / only). Selecting rows reveals a bulk bar: Open
 terminals, Collect, Back up, Run command…, Edit (site/role/tags/credential/
-monitoring), Delete. Primary action: **Add device** — a drawer with name,
-address, connection (SSH/Telnet/serial/monitor-only), port, device type
-(searchable; "Detect automatically" default), credential (pick or create
-inline), jump host, site, role, tags, monitoring options, and a **Test
-connection** button that shows the stage reached, the detected type and
-hostname, and warnings (legacy crypto) inline. Secondary: Import (paste or
+monitoring, and SNMP with its login, port and interval), Delete. Primary
+action: **Add device** — a drawer with name, address, connection
+(SSH/Telnet/serial/monitor-only), port, device type (searchable; "Detect
+automatically" default), credential (pick or create inline), jump host, site,
+role, tags, monitoring options with the login SNMP asks with (pick or create
+inline), and **Check it works**, whose button tries what is switched on: the
+login (the stage reached, the detected type and hostname, warnings such as
+legacy crypto), SNMP (what the device calls itself and how it describes
+itself), or a ping. The whole of it is in `docs/dev/spec-app.md`, "The form";
+`/devices/:id?edit=monitoring` opens it there. Secondary: Import (paste or
 drop CSV / SSH config / Ansible inventory → preview table with new / update
 / invalid rows → commit) and Export.
 

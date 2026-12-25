@@ -170,6 +170,40 @@ describe('what SNMP answers', () => {
     expect(text).not.toContain('Could not connect');
   });
 
+  it('blames the device for refusing a login only when the device did', () => {
+    const failed = (error: { message: string; details?: unknown }): ConnectionTest => ({
+      ok: false,
+      failed_at: 'snmp',
+      elapsed_ms: 0,
+      profile_detected: false,
+      warnings: [],
+      snmp: {
+        ok: false,
+        warnings: [],
+        elapsed_ms: 0,
+        error: { code: 'unauthorized', ...error },
+      },
+    });
+    const refused = render(
+      failed({
+        message: '`AS1` answers SNMP and refuses the login `v3`: unknown user',
+        details: { field: 'monitor.snmp_credential_id' },
+      }),
+      { login: false },
+    );
+    expect(refused).toContain('SNMP refuses this login');
+    act(() => root?.unmount());
+
+    // The same code, and nothing was asked.
+    const locked = render(
+      failed({ message: 'the credential vault is locked; enter the master password to continue' }),
+      { login: false },
+    );
+    expect(locked).toContain('SNMP cannot be asked');
+    expect(locked).toContain('the credential vault is locked');
+    expect(locked).not.toContain('refuses');
+  });
+
   it('is not called fine when the login may read nothing but the name', () => {
     render(
       { ...ANSWERED, snmp: { ...ANSWERED.snmp!, warnings: ['shows this login none of its ports'] } },

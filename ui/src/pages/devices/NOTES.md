@@ -37,6 +37,16 @@ Owned paths: `ui/src/pages/devices/`, `ui/src/pages/settings/`,
 - **Test connection needs a saved device.** `devices.test` takes a device id,
   so the Add drawer's button is "Save and test connection" and says so; after
   the save the drawer becomes the Edit drawer for the new device.
+- **The device form in parts.** `form.ts` is what it holds, sends and is stopped
+  by, `monitoring.ts` which login SNMP really asks with and what there is to
+  try, `bulk.ts` the same for many devices: no React in any of them.
+  `MonitoringFields.tsx`, `SnmpLogin.tsx` (the box for a login typed in place)
+  and `Ping.tsx` are the parts drawn with them. What it promises is in
+  `docs/dev/spec-app.md`.
+- **The form is not filled again while it is open.** It used to be, on every new
+  row of `devices.list`, which is every poll: what was being typed was lost.
+  Now only a change of the device itself reaches it (`updated_at`), field by
+  field, and only where nothing was typed (`merge` in `form.ts`).
 - **"Cannot be read" vs "never collected" vs "device type not installed"** are
   three different states and the detail page says which. The third one exists
   because a device can name a profile this build does not ship.

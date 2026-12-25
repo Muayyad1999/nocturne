@@ -311,8 +311,13 @@ async fn shows_ports(client: &mut Client) -> Option<bool> {
 }
 
 /// Say what kept an answer from coming, as far as anybody can know.
+///
+/// A refusal by the device names the setting it is about, like everything else
+/// that has to be put right in the form. A vault that is locked has the same
+/// code and names none: with it nothing was asked.
 fn no_answer(device: &Device, target: &Target, err: SnmpError) -> AppError {
     let (name, at) = (&device.name, target.address);
+    let login = |err: AppError| err.with_details(json!({"field": "monitor.snmp_credential_id"}));
     match err {
         SnmpError::Timeout => {
             let community = match target.auth {
@@ -323,17 +328,17 @@ fn no_answer(device: &Device, target: &Target, err: SnmpError) -> AppError {
                 "`{name}` does not answer SNMP at {at}: it may be switched off there, {community}or something on the way may drop the question. A device never says which"
             ))
         }
-        SnmpError::Auth(why) => AppError::unauthorized(format!(
+        SnmpError::Auth(why) => login(AppError::unauthorized(format!(
             "`{name}` answers SNMP and refuses the login `{}`: {why}",
             target.login
-        )),
+        ))),
         SnmpError::Io(err) => {
             AppError::unavailable(format!("SNMP could not be sent to `{name}` at {at}: {err}"))
         }
-        SnmpError::Unsupported(why) => {
-            AppError::invalid(format!("`{}` cannot be used for SNMP: {why}", target.login))
-                .with_details(json!({"field": "monitor.snmp_credential_id"}))
-        }
+        SnmpError::Unsupported(why) => login(AppError::invalid(format!(
+            "`{}` cannot be used for SNMP: {why}",
+            target.login
+        ))),
         other @ (SnmpError::Decode(_) | SnmpError::Agent { .. }) => AppError::unavailable(format!(
             "`{name}` answers SNMP at {at} with something other than its name: {other}"
         )),

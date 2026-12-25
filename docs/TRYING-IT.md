@@ -166,9 +166,20 @@ Nocturne again is the way back.
 
 ## Pointing it at something real
 
-**Devices → add a device.** It needs an address and a credential; the
-credential is encrypted at rest and never appears in a log, an event, a job
-output or anything a model is shown.
+**Devices → Add device.** It needs an address and, when it has a command line,
+a credential; the credential is encrypted at rest and never appears in a log,
+an event, a job output or anything a model is shown. **Check it works**, at the
+end of the form, tries at once what you typed.
+
+**A switch with a web page and no command line**, as many small PoE switches
+are, is added with the connection *Monitor only*. Switch on **Interface counters
+and health over SNMP** and type its community; *Save and test SNMP* then says
+what the switch calls itself. SNMP has to be switched on in the switch's own web
+page first, and that page also says which community may read.
+
+**A switch without management** has no address, so there is nothing to add. Put
+it on the map: **Topology → Links drawn by hand** draws it on the port of the
+managed switch it hangs on, and that port is what can be watched.
 
 Two things worth knowing before you do:
 
@@ -179,9 +190,10 @@ Two things worth knowing before you do:
 * **Interface counters need SNMP.** Without it, Nocturne reads interfaces over
   the command line every five minutes, and the numbers on the Devices screen
   are a snapshot from the last collection rather than a live figure — the
-  screen says which, above the table. Tick **Interface counters and health
-  over SNMP** on the device and give it a community or a v3 user, and it
-  polls every sixty seconds.
+  screen says which, above the table. Switch on **Interface counters and
+  health over SNMP** on the device and choose the login that holds its
+  community or version 3 user (or make one there), and it polls every sixty
+  seconds. For many devices at once: tick them in the list, **Edit…**.
 
 ## Where your data is, and removing it
 

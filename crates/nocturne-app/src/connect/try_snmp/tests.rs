@@ -78,6 +78,27 @@ fn nobody() -> u16 {
     socket.local_addr().unwrap().port()
 }
 
+/// A port that never answers and knows whether anything was sent to it.
+struct Ear(UdpSocket);
+
+impl Ear {
+    fn new() -> Ear {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        Ear(socket)
+    }
+
+    fn port(&self) -> u16 {
+        self.0.local_addr().unwrap().port()
+    }
+
+    fn heard(&self) -> bool {
+        // As large as a question can be: Windows calls a cut-off datagram an
+        // error, which would look like silence.
+        self.0.recv(&mut [0; 65_535]).is_ok()
+    }
+}
+
 async fn credential(app: &App, mut params: Value) -> String {
     params["name"] = params
         .get("name")
@@ -386,6 +407,27 @@ async fn what_is_missing_is_named_at_the_field_it_is_missing_from() {
 }
 
 #[tokio::test]
+async fn a_locked_vault_is_not_told_as_a_refusal_by_the_device() {
+    let bench = bench().await;
+    let app = &bench.app;
+    let switch = Ear::new();
+    let login = community(app).await;
+    let id = monitored(app, "AS1", Some(&login), switch.port()).await;
+    app.rpc("vault.set_password", json!({"new": "master password"}))
+        .await
+        .unwrap();
+    app.rpc("vault.lock", json!({})).await.unwrap();
+
+    let answer = test(app, &id).await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    let error = &answer["snmp"]["error"];
+    assert!(message(error).contains("vault is locked"), "{answer}");
+    // A refusal by the device names the login; this is about no setting.
+    assert_eq!(error["details"]["field"], Value::Null, "{answer}");
+    assert!(!switch.heard(), "nothing can be asked without the login");
+}
+
+#[tokio::test]
 async fn an_agent_without_a_name_has_answered_all_the_same() {
     let bench = bench().await;
     let app = &bench.app;
@@ -490,13 +532,13 @@ async fn what_a_description_says_is_kept_for_a_device_nobody_logs_in_to() {
 async fn a_simulated_device_is_never_asked_over_the_real_network() {
     let bench = bench().await;
     let app = &bench.app;
-    let switch = switch(with_ports("SOMEBODY-ELSE", CATALYST)).await;
+    let somebody_else = Ear::new();
     let login = community(app).await;
     // An address inside the simulation is anybody's outside of it.
     app.rpc(
         "devices.update",
         json!({"id": bench.id("R1"), "address": "127.0.0.1",
-               "monitor": {"snmp": true, "snmp_credential_id": login, "snmp_port": switch.port}}),
+               "monitor": {"snmp": true, "snmp_credential_id": login, "snmp_port": somebody_else.port()}}),
     )
     .await
     .unwrap();
@@ -504,6 +546,7 @@ async fn a_simulated_device_is_never_asked_over_the_real_network() {
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["hostname"], "R1");
     assert_eq!(answer["snmp"], Value::Null);
+    assert!(!somebody_else.heard());
 }
 
 // ------------------------------------------------------- net-snmp's agent
@@ -616,6 +659,10 @@ async fn net_snmps_agent_is_understood_in_every_version() {
     }
     for (answer, why) in answers[3..].iter().zip(["unknown user", "wrong digest"]) {
         assert_eq!(answer["error"]["code"], "unauthorized", "{answer}");
+        assert_eq!(
+            answer["error"]["details"]["field"],
+            "monitor.snmp_credential_id"
+        );
         assert!(message(&answer["error"]).contains(why), "{answer}");
         assert!(!answer.to_string().contains("passphras"), "{answer}");
     }
