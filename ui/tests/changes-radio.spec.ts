@@ -10,8 +10,8 @@
  */
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import type { ChangeView, GuardEntry } from '../src/api/types/changes';
-import { openApp, watchConsole, type ConsoleWatch, type OpenOptions } from './support/app';
+import type { ChangeView, GuardEntry, Survey } from '../src/api/types/changes';
+import { goTo, openApp, settle, watchConsole, type ConsoleWatch, type OpenOptions } from './support/app';
 import * as radio from './support/radioChanges';
 import {
   callsTo,
@@ -691,6 +691,14 @@ test.describe('planning a radio change', () => {
     );
     expect(await callsTo(page, 'changes.reach')).toEqual([{ device_id: radio.TOWER_A, interface: 'wlan1' }]);
   });
+
+  test('gives no age to a way that rests on no read at all', async ({ page }) => {
+    // The contract has a time there always; an engine that has read nothing yet has none to give.
+    const reach = { ...radio.REACH_NOT_KNOWN, as_of: null as unknown as number };
+    await open(page, { changes: [radio.retune({ plan: undefined })], reach });
+    await expect(page.getByTestId('reach')).toHaveText('The way is not known');
+    await expect(page.getByTestId('device-card')).not.toContainText('as of');
+  });
 });
 
 // ------------------------------------------------------------- while it runs
@@ -970,6 +978,69 @@ test.describe('the page around it', () => {
       expect(await callsTo(page, method), method).toEqual([]);
     }
     expect(console.messages).toEqual([]);
+  });
+
+  test('reads the same whether the engine writes null for what it has nothing for or leaves it out', async ({
+    context,
+  }) => {
+    test.setTimeout(150_000);
+    const heard = (over: Partial<Survey>) =>
+      radio.survey({
+        state: 'applied',
+        result: radio.resultOf({ state: 'applied', steps: radio.steps(['survey', '6 s']), survey: radio.surveyResult(over) }),
+      });
+    const tested = radio.drill(2, {
+      state: 'applied',
+      result: radio.resultOf({ state: 'applied', steps: radio.steps('arm', 'armed', 'drill', 'arm', 'armed', 'drill') }),
+    });
+    // Before a plan, each kind of plan, and what each kind leaves behind. One
+    // world holds them all, so each has an id and a title of its own.
+    const changes = [
+      radio.retune({ plan: undefined }),
+      radio.retune(),
+      radio.masterOnly(),
+      radio.moveHome(),
+      radio.prepare(),
+      radio.prepareNothing(),
+      radio.survey(),
+      radio.drill(1),
+      radio.guardRemove(),
+      applied(),
+      lost(),
+      heard({ outage_s: undefined, networks: [{ address: '02:00:5E:20:00:01', control_mhz: 5765, own: false }] }),
+      heard({ measures: 'usage', networks: [], rows: [{ control_mhz: 5745, busy_pct: 12 }, { control_mhz: 5765 }] }),
+    ].map((change, index): ChangeView => ({ ...change, id: `kind${index}`, title: `${index}. ${change.title}` }));
+    const world: World = {
+      changes: [...changes, tested],
+      guards: [own(), radio.guardEntry()],
+      proofs: [radio.guardProof({ measured: {} })],
+    };
+
+    const read = async (page: Page, leavesOut: boolean) => {
+      const texts = new Map<string, string>();
+      const console = await open(page, { ...world, leavesOut });
+      for (const change of world.changes) {
+        await goTo(page, `/changes/${change.id}`);
+        await expect(page.getByRole('heading', { name: change.title })).toBeVisible();
+        await expect(page.getByTestId('reach')).toBeVisible();
+        const armed = page.getByTestId('armed-revert');
+        await expect(armed.first()).toBeVisible();
+        await expect(armed.and(page.locator('[data-standing="loading"]'))).toHaveCount(0);
+        await settle(page);
+        texts.set(change.title, await page.locator('main').innerText());
+      }
+      expect(console.messages).toEqual([]);
+      return texts;
+    };
+    const [written, left] = await Promise.all([
+      read(await context.newPage(), false),
+      read(await context.newPage(), true),
+    ]);
+    expect([...written.keys()]).toHaveLength(world.changes.length);
+    for (const [title, text] of written) {
+      expect(text, title).toBe(left.get(title));
+      expect(text, title).not.toMatch(/\b(null|undefined|NaN|1970)\b/);
+    }
   });
 
   test('never runs out of its window, whatever the names and however narrow it is', async ({ page }) => {

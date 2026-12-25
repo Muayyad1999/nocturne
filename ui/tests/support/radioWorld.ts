@@ -10,7 +10,6 @@
 
 import type { Page } from '@playwright/test';
 import type {
-  Change,
   ChangesReach,
   ChangesSettings,
   ChangeSummary,
@@ -20,6 +19,7 @@ import type {
 } from '../../src/api/types/changes';
 import type { DeviceRow, Job, ProfileRow } from '../../src/api/types/core';
 import { DEVICES, guardProof, MAC_A, MAC_B, REACH_NOT_KNOWN, ROUTEROS, TOWER_A, TOWER_B } from './radioChanges';
+import { changeAsWritten, jobAsWritten, proofAsWritten, reachAsWritten } from './radioWire';
 
 export interface World {
   changes: ChangeView[];
@@ -36,6 +36,8 @@ export interface World {
   failing?: Record<string, { code: string; message: string }>;
   /** What `changes.guards.check` finds: the entry gone, still there, or a device that does not answer. */
   check?: 'gone' | 'still there' | 'no answer';
+  /** This engine leaves out what it has nothing for, where others write `null` (see `radioWire.ts`). */
+  leavesOut?: boolean;
 }
 
 export interface Call {
@@ -46,7 +48,7 @@ export interface Call {
 /** What the tests reach into while the page runs. */
 interface Served {
   calls: Call[];
-  replace(change: Change): void;
+  replace(change: ChangeView): void;
   setGuards(guards: GuardEntry[]): void;
   setSettings(settings: ChangesSettings): void;
   setJob(job: Job): void;
@@ -81,7 +83,7 @@ export const SETTINGS = {
  * moment the mock transport puts its controls on the window.
  */
 export async function serve(page: Page, world: World): Promise<void> {
-  const full = {
+  const whole = {
     devices: DEVICES,
     profiles: [ROUTEROS],
     guards: [],
@@ -95,6 +97,15 @@ export async function serve(page: Page, world: World): Promise<void> {
     macs: { [TOWER_A]: MAC_A, [TOWER_B]: MAC_B },
     ...world,
   };
+  const served = whole.leavesOut
+    ? whole
+    : {
+        ...whole,
+        changes: whole.changes.map(changeAsWritten),
+        proofs: whole.proofs.map(proofAsWritten),
+        reach: reachAsWritten(whole.reach),
+        jobs: whole.jobs.map(jobAsWritten),
+      };
 
   await page.addInitScript((given) => {
     type Params = Record<string, unknown>;
@@ -304,9 +315,9 @@ export async function serve(page: Page, world: World): Promise<void> {
       calls,
       replace(change) {
         const index = state.changes.findIndex((entry) => entry.id === change.id);
-        if (index >= 0) state.changes[index] = change as ChangeView;
-        else state.changes.push(change as ChangeView);
-        changed(change as ChangeView);
+        if (index >= 0) state.changes[index] = change;
+        else state.changes.push(change);
+        changed(change);
       },
       setGuards(guards) {
         state.guards = guards;
@@ -331,7 +342,7 @@ export async function serve(page: Page, world: World): Promise<void> {
         install(value);
       },
     });
-  }, full);
+  }, served);
 }
 
 /** Every call the page has made to `method`, oldest first. */
@@ -341,8 +352,8 @@ export async function callsTo(page: Page, method: string): Promise<Record<string
 }
 
 /** The engine stores a new version of a change and says so, as it does while it applies one. */
-export async function replaceChange(page: Page, change: Change): Promise<void> {
-  await page.evaluate((next) => window.__RADIO_WORLD__?.replace(next), change);
+export async function replaceChange(page: Page, change: ChangeView): Promise<void> {
+  await page.evaluate((next) => window.__RADIO_WORLD__?.replace(next), changeAsWritten(change));
 }
 
 /** A read elsewhere changes the list of armed reverts. The contract has no event for it. */
@@ -356,5 +367,5 @@ export async function setSettings(page: Page, settings: ChangesSettings): Promis
 }
 
 export async function setJob(page: Page, job: Job): Promise<void> {
-  await page.evaluate((next) => window.__RADIO_WORLD__?.setJob(next), job);
+  await page.evaluate((next) => window.__RADIO_WORLD__?.setJob(next), jobAsWritten(job));
 }

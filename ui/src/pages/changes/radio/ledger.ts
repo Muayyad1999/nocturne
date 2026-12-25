@@ -85,7 +85,9 @@ export type Standing =
   | 'left behind'
   /** This change is the one that removes it. */
   | 'being removed'
-  /** Whether its change has ended is not known. */
+  /** Its change is still being read. */
+  | 'loading'
+  /** Its change could not be read, so whether that has ended is not known. */
   | 'not known';
 
 export function standingOf(
@@ -103,7 +105,9 @@ export function standingOf(
     // that is gone all the same is certainly not running.
     case 'missing':
       return 'left behind';
-    default:
+    case 'loading':
+      return 'loading';
+    case 'unreadable':
       return 'not known';
   }
 }

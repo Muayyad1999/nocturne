@@ -85,8 +85,8 @@ describe('what an open entry is', () => {
     expect(standingOf(guardEntry(), { status: 'missing' }, undefined)).toBe('left behind');
   });
 
-  it('is not called left behind while its change could not be read', () => {
-    expect(standingOf(guardEntry(), { status: 'loading' }, undefined)).toBe('not known');
+  it('is not called left behind while its change is being read, nor when that could not be read', () => {
+    expect(standingOf(guardEntry(), { status: 'loading' }, undefined)).toBe('loading');
     expect(standingOf(guardEntry(), { status: 'unreadable', message: 'no' }, undefined)).toBe('not known');
   });
 

@@ -20,8 +20,8 @@ export interface ReachViewProps {
   reach: RadioPlanReach;
   /** The written device's name. */
   device: string;
-  /** Worked out from stored reads and not for a plan: when the reads were made. */
-  asOf?: number;
+  /** Worked out from stored reads and not for a plan: when the reads were made, where there were any. */
+  asOf?: number | null;
 }
 
 export function ReachView({ reach, device, asOf }: ReachViewProps) {
@@ -32,7 +32,7 @@ export function ReachView({ reach, device, asOf }: ReachViewProps) {
         <StatusPill tone={REACH_TONE[reach.value]} data-testid="reach">
           {REACH_LABEL[reach.value]}
         </StatusPill>
-        {asOf !== undefined && (
+        {asOf != null && (
           <span className={styles.text}>
             as of {formatDateTime(asOf)} (<TimeAgo at={asOf} />), from stored reads; a plan reads again
           </span>

@@ -47,6 +47,7 @@ const STANDING: Record<Standing, { tone: StatusTone; label: string }> = {
   'at work': { tone: 'info', label: 'At work' },
   'left behind': { tone: 'warn', label: 'Left behind' },
   'being removed': { tone: 'info', label: 'This change removes it' },
+  loading: { tone: 'idle', label: 'Reading its change…' },
   'not known': { tone: 'idle', label: 'Its change could not be read' },
 };
 
