@@ -1,0 +1,368 @@
+//! The order a QoS change is sent in, held against the lab router.
+//!
+//! What a policy reserves is a share of something (99 percent of an
+//! interface's rate, of a shaper's), and the device refuses every line after
+//! which a policy reserves more than there is — also one half way between two
+//! configurations that both fit. A change or a rollback refused half way is
+//! how a device was left neither as it was nor as it should be. So the
+//! property here is about the lines in between: for any two configurations
+//! the router takes, every line that leads from one to the other is taken,
+//! and every line back.
+//!
+//! The pairs are generated (a fixed seed, no clock) from what makes the order
+//! matter: shares in percent and in kbit/s, of `priority` and of `bandwidth`,
+//! near the most the policy may reserve; a class somebody added by hand;
+//! classes that come, go and change places; a policy inside a class of
+//! another, with and without a shaper around it; a port's `bandwidth` and
+//! `speed`. Nothing here knows the rules: the router (`nocturne-netsim`)
+//! refuses what IOS refuses, a pair counts when it takes both ends typed on a
+//! router fresh from its box, and a line fails the test when it is refused.
+
+use std::collections::BTreeSet;
+
+use nocturne_drivers::hier::{self, ConfigTree, Syntax};
+use nocturne_netsim::{Lab, NodeId};
+
+// ------------------------------------------------------------- the generator
+
+/// A tiny deterministic generator: the seed is printed with any failure, so a
+/// failing case can be replayed exactly.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        // xorshift64*
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn below(&mut self, limit: u64) -> u64 {
+        self.next() % limit.max(1)
+    }
+
+    fn between(&mut self, low: u64, high: u64) -> u64 {
+        low + self.below(high - low + 1)
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+
+    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        &from[self.below(from.len() as u64) as usize]
+    }
+}
+
+/// The class maps, each with its marking. `OTHER` is the class somebody added
+/// by hand: the changes here leave it as it is more often than not.
+const CLASSES: [(&str, &str); 5] = [
+    ("VOICE", "ef"),
+    ("VIDEO", "af41"),
+    ("CRITICAL", "af21"),
+    ("BULK", "cs1"),
+    ("OTHER", "cs2"),
+];
+
+/// Interface rates (kbit/s) and shaper rates (kbit/s) shares are carved from.
+const RATES: [u64; 6] = [4_000, 8_000, 10_000, 20_000, 50_000, 100_000];
+
+/// What a policy shares out, in percent, over `classes`: near the most it may
+/// (99) more often than not, because that is where the order matters.
+fn split(rng: &mut Rng, classes: usize) -> Vec<u64> {
+    let total = if rng.chance(70) {
+        rng.between(88, 99)
+    } else {
+        rng.between(30, 87)
+    };
+    let weights: Vec<u64> = (0..classes).map(|_| rng.between(1, 10)).collect();
+    let all: u64 = weights.iter().sum::<u64>().max(1);
+    weights
+        .iter()
+        .map(|weight| (total * weight / all).max(1))
+        .collect()
+}
+
+/// `policy-map NAME` whose shares are carved from `kbps`.
+fn policy(rng: &mut Rng, name: &str, kbps: u64, kept: Option<&str>) -> String {
+    let mut classes: Vec<&str> = CLASSES
+        .iter()
+        .map(|(class, _)| *class)
+        .filter(|class| (kept.is_some() && *class == "OTHER") || rng.chance(75))
+        .collect();
+    if classes.is_empty() {
+        classes.push("VOICE");
+    }
+    if rng.chance(8) {
+        let at = rng.below(classes.len() as u64) as usize;
+        classes.rotate_left(at);
+    }
+    let in_percent = rng.chance(60);
+    let shares = split(rng, classes.len());
+    let share = |percent: u64, in_percent: bool| {
+        if in_percent {
+            format!("percent {percent}")
+        } else {
+            (kbps * percent / 100).max(1).to_string()
+        }
+    };
+    let mut out = format!("policy-map {name}\n");
+    for (class, percent) in classes.iter().zip(shares) {
+        out.push_str(&format!(" class {class}\n"));
+        if let Some(kept) = kept
+            && *class == "OTHER"
+        {
+            out.push_str(&format!("  {kept}\n"));
+            continue;
+        }
+        match rng.below(100) {
+            // A priority class gives its rate in either unit, whatever the
+            // bandwidth classes beside it give theirs in.
+            0..=29 => {
+                let unit = rng.chance(60);
+                out.push_str(&format!("  priority {}\n", share(percent, unit)));
+            }
+            30..=34 => out.push_str("  priority\n"),
+            35..=84 => out.push_str(&format!("  bandwidth {}\n", share(percent, in_percent))),
+            _ => {}
+        }
+        if rng.chance(15) {
+            out.push_str(&format!("  set dscp {}\n", rng.pick(&["af31", "cs3", "ef"])));
+        }
+    }
+    if rng.chance(20) {
+        out.push_str(&format!(
+            " class class-default\n  bandwidth {}\n",
+            share(rng.between(1, 8), in_percent)
+        ));
+    }
+    out
+}
+
+/// A router's QoS: class maps, a policy `P` attached to a port, sometimes
+/// inside a class of a policy `PARENT`, sometimes on a second port too.
+fn configuration(rng: &mut Rng, kept: Option<&str>) -> String {
+    let mut out = String::new();
+    for (class, marking) in CLASSES {
+        out.push_str(&format!("class-map match-any {class}\n match dscp {marking}\n"));
+    }
+    let port = rng.chance(65).then(|| *rng.pick(&RATES));
+    let speed = rng.chance(20).then(|| *rng.pick(&[10_u64, 100, 1000]));
+    let of_the_port = port.or(speed.map(|mbps| mbps * 1000)).unwrap_or(1_000_000);
+    let nested = rng.chance(45);
+    let shaper = (nested && rng.chance(75)).then(|| *rng.pick(&RATES));
+    out.push_str(&policy(rng, "P", shaper.unwrap_or(of_the_port), kept));
+    if nested {
+        out.push_str("policy-map PARENT\n");
+        let inside = *rng.pick(&["class-default", "CRITICAL"]);
+        out.push_str(&format!(" class {inside}\n"));
+        if inside != "class-default" && rng.chance(50) {
+            out.push_str(&format!("  bandwidth percent {}\n", rng.between(20, 90)));
+        }
+        if let Some(kbps) = shaper {
+            out.push_str(&format!("  shape average {}\n", kbps * 1000));
+        }
+        out.push_str("  service-policy P\n");
+    }
+    let attached = if nested { "PARENT" } else { "P" };
+    let mut on = |port: &str, bandwidth: Option<u64>, speed: Option<u64>| {
+        out.push_str(&format!("interface {port}\n"));
+        if let Some(kbps) = bandwidth {
+            out.push_str(&format!(" bandwidth {kbps}\n"));
+        }
+        if let Some(mbps) = speed {
+            out.push_str(&format!(" speed {mbps}\n"));
+        }
+        out.push_str(&format!(" service-policy output {attached}\n"));
+    };
+    if rng.chance(92) {
+        on("GigabitEthernet0/1", port, speed);
+    }
+    if rng.chance(15) {
+        let second = rng.chance(50).then(|| *rng.pick(&RATES));
+        on("GigabitEthernet0/2", second, None);
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the router
+
+/// One lab router, fresh from its box.
+struct Router {
+    lab: Lab,
+    node: NodeId,
+}
+
+impl Router {
+    fn fresh() -> Router {
+        let mut lab = Lab::new("qos-order");
+        let node = lab
+            .add_node("router", Some("R1"), 0.0, 0.0)
+            .unwrap_or_else(|err| panic!("a router: {err}"));
+        Router { lab, node }
+    }
+
+    /// A router with `config` typed in, or `None` when it refuses a line: that
+    /// configuration does not fit, and no change leads to it.
+    fn with(config: &str) -> Option<Router> {
+        let mut router = Router::fresh();
+        let lines: Vec<String> = config.lines().map(str::to_string).collect();
+        router.send(&lines).is_none().then_some(router)
+    }
+
+    fn running(&self) -> String {
+        self.lab
+            .running_config(self.node)
+            .expect("its configuration")
+    }
+
+    /// Type `lines` in configuration mode; the first line refused, with what
+    /// the router said. (It takes the rest all the same: a caller that has to
+    /// stop there sends what comes before it only.)
+    fn send(&mut self, lines: &[String]) -> Option<(usize, String)> {
+        let outcome = self
+            .lab
+            .configure(self.node, lines)
+            .expect("configuration mode");
+        outcome
+            .lines
+            .iter()
+            .position(|line| line.error)
+            .map(|at| (at, outcome.lines[at].output.trim().to_string()))
+    }
+}
+
+/// What a configuration says: every line with the sections it is in, and the
+/// classes of each policy map in their order (a packet takes the first class
+/// that matches it). Everything else a device prints in an order of its own.
+fn facts(config: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut open: Vec<(usize, String)> = Vec::new();
+    // Read through the engine's parser so that both sides are spelled alike.
+    for line in ConfigTree::parse(config, Syntax::Ios).render().lines() {
+        let depth = line.len() - line.trim_start().len();
+        open.retain(|(at, _)| *at < depth);
+        open.push((depth, line.trim().to_string()));
+        let path: Vec<&str> = open.iter().map(|(_, text)| text.as_str()).collect();
+        out.insert(path.join(" / "));
+    }
+    for root in ConfigTree::parse(config, Syntax::Ios).roots {
+        if root.text.starts_with("policy-map ") {
+            let order: Vec<&str> = root
+                .children
+                .iter()
+                .map(|class| class.text.as_str())
+                .collect();
+            out.insert(format!("{}: {}", root.text, order.join(", ")));
+        }
+    }
+    out
+}
+
+/// `lines` with the one at `at` pointed out, for a failure message.
+fn marked(lines: &[String], at: usize) -> String {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| format!("{} {line}\n", if index == at { ">>" } else { "  " }))
+        .collect()
+}
+
+/// Send `commands` and require that every line is taken and that the router
+/// ends as `wanted`.
+fn goes(router: &mut Router, commands: &[String], wanted: &str, what: &str) -> Result<(), String> {
+    if let Some((at, said)) = router.send(commands) {
+        return Err(format!(
+            "{what}: the router refused a line ({said})\n{}",
+            marked(commands, at)
+        ));
+    }
+    let (now, wanted) = (facts(&router.running()), facts(wanted));
+    if now != wanted {
+        let missing: Vec<_> = wanted.difference(&now).collect();
+        let extra: Vec<_> = now.difference(&wanted).collect();
+        return Err(format!(
+            "{what}: every line was taken, but the router is not where they lead: missing {missing:#?}, too many {extra:#?}\n{}",
+            marked(commands, commands.len())
+        ));
+    }
+    Ok(())
+}
+
+/// Two configurations the router takes, as it prints them, near each other:
+/// the class added by hand is the same in both more often than not.
+fn pair(rng: &mut Rng) -> (String, String) {
+    loop {
+        let kept = rng.chance(60).then(|| {
+            let percent = rng.between(5, 25);
+            format!("bandwidth percent {percent}")
+        });
+        let one = configuration(rng, kept.as_deref());
+        let other = configuration(rng, kept.as_deref());
+        if let (Some(one), Some(other)) = (Router::with(&one), Router::with(&other)) {
+            let (one, other) = (one.running(), other.running());
+            if facts(&one) != facts(&other) {
+                return (one, other);
+            }
+        }
+    }
+}
+
+/// The way from `a` to `b` and back, as the change pipeline makes it: the
+/// commands of an intended configuration, then the plan's own rollback, which
+/// is worked out from the prediction and not from the device.
+fn there_and_back(a: &str, b: &str) -> Result<(), String> {
+    let there = hier::remediate(a, b, Syntax::Ios).commands;
+    if let Some(refusal) = hier::qos_refusal(a, &there) {
+        return Err(format!(
+            "there: planning would refuse its own commands: {}\n{}",
+            refusal.message,
+            marked(&there, refusal.index)
+        ));
+    }
+    let mut predicted = ConfigTree::parse(a, Syntax::Ios);
+    predicted.apply(&there, Syntax::Ios);
+    let back = hier::remediate(&predicted.render(), a, Syntax::Ios).commands;
+    let mut router = Router::with(a).ok_or("the router does not take what it printed")?;
+    goes(&mut router, &there, b, "there")?;
+    goes(&mut router, &back, a, "back")
+}
+
+/// The property. A failure names the round and the seed, both ends and the
+/// line the router refused.
+#[test]
+fn between_any_two_policies_the_router_takes_no_line_of_the_way_is_refused_there_or_back() {
+    let mut rng = Rng(0x5eed_0515_0dde_0001);
+    for round in 0..150_u32 {
+        let seed = rng.0;
+        let (a, b) = pair(&mut rng);
+        if let Err(problem) = there_and_back(&a, &b) {
+            panic!(
+                "round {round}, seed {seed:#x}: {problem}\n--- from ---\n{}\n--- to ---\n{}",
+                qos_of(&a),
+                qos_of(&b)
+            );
+        }
+    }
+}
+
+/// The part of a configuration these tests are about, for a failure message.
+fn qos_of(config: &str) -> String {
+    let tree = ConfigTree::parse(config, Syntax::Ios);
+    let mut out = ConfigTree::default();
+    out.roots = tree
+        .roots
+        .into_iter()
+        .filter(|node| {
+            node.text.starts_with("policy-map ")
+                || (node.text.starts_with("interface ")
+                    && node.children.iter().any(|line| {
+                        line.text.starts_with("service-policy") || line.text.starts_with("bandwidth")
+                    }))
+        })
+        .collect();
+    out.render()
+}
