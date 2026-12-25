@@ -2212,9 +2212,9 @@ never appear. A section is offered when `settings.all` has it. Each is a
 
 | Section | Holds |
 |---|---|
-| `monitoring` | polling on or off; polls at once (1–256); polls missed before a device is down (1–10); ping timeout (100–10,000 ms); command-line interval (60–86,400 s); QoS interval and classes a device; checks on or off, history (1–365 days); certificate warning (1–90 days); kept: raw 1–7 days, hourly 7–365 days; **tell people about lab devices**; part 2's five and part 5's three |
+| `monitoring` | polling on or off; polls at once (1–256); polls missed before a device is down (1–10); ping timeout (100–10,000 ms); command-line interval (60–86,400 s); QoS interval and classes a device; checks on or off, history (1–365 days); certificate warning (1–90 days); how long samples are kept, in three kinds, with the room that takes (11.14); **tell people about lab devices**; part 2's five and part 5's three |
 | `logs` | receivers for syslog, traps and flows: on, port, address, *only known communities*; days (1–365) and rows (10,000–50,000,000) kept; lines from unknown senders: keep or drop. *Delete stored lines…* (`logs.clear`: by stream and age, with the number first). The lines to paste into a device are there already, in Logs → Receivers; this links to it |
-| `config` | back up the saved configuration too; back up when a device reports a change; at once (1–32); versions kept (5–5,000). *Back up every night* (a schedule, 11.13) |
+| `config` | back up the saved configuration too; back up when a device reports a change; at once (1–32); versions kept (5–5,000). *Back up every night* (a schedule, 11.10) |
 | `changes` | default minutes of the dead-man switch (1–240); devices at once (1–32); tries and seconds to reconnect; keep transcripts; **a ticket is required**; **apply through device types nobody has verified** |
 | `assistant` | **what it may do by itself** (draft, lab, low risk) with what each means; ask before every read; steps a turn (1–200); its own instructions; time limits; Assistant → Settings links here |
 | `automation` | devices at once; runs kept; output kept; schedules on or off; triggers on or off; catch up on missed runs within; Ansible: where it is, how long it may take |
@@ -2582,6 +2582,363 @@ and `devices.exec` are called by other features, the assistant or scripts, and
 `alerts.get`, `ipam.address.get`, `playbooks.get`, `tasks.get`,
 `templates.get` and `triggers.get` answer for one row of a list that a screen
 already has.
+
+### 11.14 The rest of a year's work
+
+A last pass, by task and not by screen: what a person who runs a network does
+in a day, a week, a quarter and a year, and where each of it is done here. All
+of it was found by reading. Racks, cameras, radio links and people bring their
+own; this is what is left.
+
+#### One port, changed
+
+The commonest change there is, another VLAN on one port, takes a page, a
+device, an empty box and the command line by heart. Ready-made changes exist
+(*Access port*, *Trunk port*, *Disable an unused port* and others), and *From
+a template* in a new change has never worked: it calls `templates.render` with
+`{id, variables}`, the method reads `{template_id, vars}`, and the answer, one
+row per device, is a shape the screen cannot read either
+(`TemplatePicker.tsx`). Of the 284 calls whose parameters a script could
+compare with the engine's fields it is the only one that does not fit.
+
+* **A port has a menu, as a device has.** `portActions` in `offers.ts`, drawn
+  by `app/PortMenu`: in Monitoring → Interfaces, on the page of a device, on
+  the map, and in a cabinet when racks come. *Change this port…* · *Chart it* ·
+  *Tell me when it goes down…* (a rule, filled in) · *What is on it* (its
+  addresses from the MAC table) · *Copy link*.
+* *Change this port…* lists the ready-made changes for this type of device
+  that ask for exactly one port (one variable of the kind `interface`), the
+  last used first. One of them opens as its own form: the port filled in,
+  beside each field what the port has now where that was read (VLAN, mode,
+  description), and **Plan**, which makes the change (`templates.apply`) and
+  opens it.
+* *From a template* in a new change is the same list without a port, and the
+  same form. The form exists on the Templates page
+  (`automation/Variables.tsx`); it moves to `app/TemplateForm`. An `interface`
+  is chosen from the ports of the device and a `vlan` from its VLANs with
+  their names; both may be typed.
+
+Tests: `only_changes_for_this_type_of_device_are_offered_for_its_port`,
+`a_template_in_a_new_change_asks_for_its_own_values`,
+`every_parameter_a_screen_sends_is_one_the_engine_reads` (over the sources of
+both sides). End to end: a port in the lab becomes an access port in VLAN 20
+from the table of interfaces, without a line typed.
+
+#### Reports that arrive
+
+A schedule offers `reports.generate`, and nobody keeps what it answers: the
+report of every Monday exists nowhere (`schedules.rs`).
+
+| Method | Params → Result |
+|---|---|
+| `reports.send` | `{kind, period: "yesterday"\|"last_7_days"\|"last_week"\|"last_month", filter?, format?: "html", title?, keep?: 12, channels?: [id]}` → `{report_id?, sent: [{channel_id, name, ok, error?}]}` |
+| `notify.send` | `{channel_ids, title, text, attachment?: {name, media_type, content}}` → `{sent: [..]}` |
+
+* A period is made of whole days on the clock of the machine Nocturne runs on,
+  as schedules are; a week begins on Monday.
+* `keep` is how many of this title are kept, 0 to 366; the oldest goes when
+  one too many is there. Neither kept nor sent is refused (`channels`): "keep
+  the report, send it, or both".
+* An e-mail carries the report as a file, up to 1 MiB; a chat and a webhook
+  get its title, its header facts and where it is kept. A larger one is kept
+  whatever `keep` says, and the e-mail says where.
+* A channel that fails is named in the answer and in the schedule's last
+  result; the others still get it.
+* `notify.send` is for other features: audited with title and channels, not
+  with the text.
+
+Operations → Reports gains *Send this regularly…*: every day, a day of the
+week or the first of the month, and at what time; to whom; as what; how many
+to keep. It makes a schedule of `reports.send`, and the page lists them:
+"Availability, Mondays 07:00 to NOC mail, sent today" [Change…] [Send now]
+[Stop]. A schedule of `reports.generate` that is there already says "Its
+report is kept nowhere" [Keep and send it…].
+
+Tests: `yesterday_is_yesterday_and_nothing_else`,
+`a_report_neither_kept_nor_sent_is_refused`,
+`a_report_arrives_as_a_file_in_the_mail`,
+`a_channel_that_fails_is_named_and_the_others_get_it`,
+`the_thirteenth_report_takes_the_first_away`.
+
+#### Schedules and triggers in words
+
+What a schedule does is picked as `compliance.run — check compliance`, and
+everything but a saved task is set in one line of JSON; an interval is typed
+in seconds; the event of a trigger is a topic's name and its condition a JSON
+object of pointers. And the event a new trigger is set to, `alerts.raised`, is
+sent by nothing in Nocturne: such a trigger never runs, and nothing says so.
+Two screens and a specification count on that event as well.
+
+* The monitor sends `alerts.raised`, with the alert as its payload, when a
+  firing notice goes out (`publish` with `Stage::Firing`) and at no other
+  moment: what is muted, snoozed or behind an outage sets off nothing.
+* `match_payload` takes a list for "one of these" (`{"/severity": ["critical",
+  "high"]}`). `pass_device` finds every device an event names: at
+  `/device_id`, `/device/id`, `/alert/device_id`, `/hit/device_id`,
+  `/host/device_id` and in `/devices/*/device_id`. Today an alert that changed
+  and a change that failed hand on none.
+* A trigger counts since Nocturne started: `seen`, `matched`, `last_seen_at`.
+  The list says "1,204 seen, 3 matched, ran twice", or "nothing like this has
+  happened since Nocturne started".
+* The form asks in words. *When*: every 15 minutes · every day at · on these
+  days at · a cron line; under it the next three times (`schedules.preview`).
+  *When this happens*: an alert is raised (at least how severe, which rule,
+  which devices) · a configuration changed · a change failed or was undone · a
+  device was found · a detection · another event (topic and JSON). *Do this*:
+  a form for each action — devices picked or by a filter, what to collect,
+  which policies, which networks to scan, commands one to a line, a report as
+  above, a playbook with a field for each of its own `vars`.
+* **As JSON** shows what will be stored and takes changes to it. A value no
+  field shows is kept, and said: "also set: `retries`".
+
+Tests: `an_alert_people_were_told_of_sets_off_a_trigger`,
+`an_alert_behind_an_outage_sets_off_none`,
+`a_condition_may_name_several_values`,
+`a_change_hands_on_all_its_devices`,
+`a_trigger_that_never_saw_its_event_says_so`,
+`what_the_form_stores_is_what_the_json_shows`,
+`a_value_no_field_shows_is_kept`.
+
+#### Several at once, and quiet for everything
+
+After the power was out in one building there are forty alerts, and each is
+acknowledged by itself; findings are dismissed one by one. `alerts.ack`,
+`alerts.snooze`, `alerts.resolve` and `insights.dismiss` take `ids` (500 at
+most) in place of `id` and answer `{done: [id], skipped: [{id, why}]}`, with
+one entry in the audit trail: how many, and the first ten names. Both tables
+get tick boxes and the bar Devices has (`Space`, `Shift+↓`, `Ctrl+A`). In
+Changes, *Cancel* and *Delete* work on several. *Approve* never does: an
+approval is for one plan that somebody read.
+
+*Quiet…* beside the filters of Alerts quietens everything: 30 minutes, 2
+hours, until 06:00, and why. It is a maintenance window over every device,
+which `maintenance.save` allows (an empty scope) and no button offers. While
+it runs, a band on every page of Monitoring says "Nobody is told of anything
+until 14:00: core switch replaced" [End it now].
+
+Tests: `forty_alerts_are_acknowledged_with_one_entry_in_the_trail`,
+`one_that_was_resolved_meanwhile_is_skipped_and_named`,
+`changes_are_never_approved_by_the_dozen`,
+`quiet_for_everything_ends_by_itself`.
+
+#### What to do when this fires
+
+Whoever gets an alert at night did not write the rule. `AlertRule` gains
+`what_to_do: Option<String>`, 4,000 characters: lines, lists, `code`, and
+addresses that open. It stands under the title in the alert's drawer, in the
+e-mail and in the webhook's JSON; a chat gets its first 300 characters. The
+built-in rules come with a few sentences each ("Is the far end down as well?
+Then it is the cable, or its power. If not, look at the errors of this port in
+Interfaces."). `None` is the text that came with the rule, an empty one shows
+nothing. The editor's field says that a password belongs in the vault.
+
+Tests: `an_alert_says_what_to_do_in_every_channel`,
+`a_persons_text_takes_the_place_of_the_one_that_came_with_the_rule`,
+`a_rule_edited_before_this_keeps_what_was_edited`.
+
+#### Numbers beside a chart, and its peaks
+
+A chart is a line, and the figures a person has to write down are guessed from
+it. It hides something as well: a point of a long range stands for five
+minutes to hours, the store keeps the lowest, the average and the highest of
+each, and `metrics.query` answers averages only. A link that was full for five
+minutes every morning is a flat 8 % over a month.
+
+* `MetricSeries` gains `highs: [f64]`, the highest of each point, as long as
+  `points`; the chart draws it as a thin second line where a point covers more
+  than one sample, and its tooltip names both.
+* `stats: true` in `metrics.query` and `.query_many` adds `stats: {now?, avg,
+  highest: {value, at}, p95?, moved_bytes?, measured_pct, from: "raw"|"5m"|
+  "1h"}`, worked out by the engine from the finest samples there are, however
+  few points were asked for. `p95` is of five-minute averages, as carriers
+  bill, and absent where only hourly ones are kept; `moved_bytes` is for
+  series in bit/s, and a gap adds nothing to it.
+* Under every chart: now, average, highest and when, 95 %, and for traffic how
+  much was moved; "measured 92 % of the time" when it was not all of it. *Last
+  month* and *This month* join the ranges.
+* **The settings tell the truth.** `retention_days_raw` says 7 and the store
+  keeps two days whatever it says, five-minute averages thirty, hourly ones
+  400 (`store.rs`); the settings can only ask for less. `samples_maintain`
+  takes the three from the settings: raw 1 to 14 days (2), five-minute 7 to
+  400 (30, a new key `retention_days_fine`), hourly 30 to 1,830 (365). The
+  screen says how much room that takes here, from the series there are.
+
+Tests: `a_peak_of_five_minutes_is_seen_in_a_chart_of_a_month`,
+`a_percentile_is_not_made_of_hourly_averages`,
+`a_gap_moves_no_bytes`, `what_the_settings_say_is_what_is_kept`.
+
+#### How long it was up
+
+A device's page says nothing of how reliable it was. `reports.availability
+{device_id}` → `{periods: [{days: 1|7|30, up_pct?, coverage_pct, outages,
+longest_ms?, down_ms}]}`, from the code of the availability report
+(`reach.rs`) and by its rule: measured for less than half of the time, it gives
+no figure. *Summary* shows "30 days: 99.94 %, two outages, the longest 14 min",
+which opens the alerts of that time.
+
+Test: `a_device_measured_for_a_third_of_the_month_gets_no_percentage`.
+
+#### Loops and broadcasts
+
+A loop takes a flat network down in seconds, and Nocturne does not count
+broadcasts, although it knows the names of the counters (`oids.rs`). Two
+metrics, `if.in_bcast_pps` and `if.out_bcast_pps` (`ifHCInBroadcastPkts`,
+`ifHCOutBroadcastPkts`): two more columns in a poll over SNMP, not recorded
+where a device does not count them. A built-in rule, *Broadcast storm*: more
+than 2,000 a second on a port for two minutes, `high`, over below 500; its
+*What to do*: "The ports that rise together are the ends of the loop. Shut one
+of them first." Interfaces gets the column *Broadcasts/s*, off at first.
+
+Tests: `a_storm_is_told_once_for_each_port`,
+`a_port_that_does_not_count_broadcasts_shows_a_dash`.
+
+#### Who hands out addresses
+
+A small router plugged in the wrong way round answers every new computer
+faster than the real server does. Nothing here would notice.
+
+* **A check** (with part 4), set on the device that is meant to hand them out:
+  `CheckSpec::Dhcp { interface: Option<String>, also: Vec<IpAddr> }` sends one
+  `DISCOVER` from a made-up MAC address and collects every `OFFER` until its
+  time is over. It never asks for an address (no `REQUEST`), so none is taken.
+  Up: an offer from one of the device's addresses, or from one in `also`, and
+  from nobody else. Warning, code `stranger`: "192.0.2.77 (Example Networks)
+  hands out addresses too, and is not meant to". Down: no offer from those that
+  are. It can only look into the network Nocturne's own machine is in, or the
+  one behind the `interface` of that machine it is given, and its form says so.
+  Answers come to port 68; where Nocturne may not use that, `cannot_run` with
+  the words `ProbeError` has for a port below 1024.
+* **A tool**: *Who hands out addresses here*, `probe.dhcp {interface?, wait_s?:
+  5}` → `{offers: [{server, mac?, vendor?, address, mask, router?, dns,
+  lease_s, domain?}]}`.
+* **Leases**: a kind of collected data, `leases`: `Lease {address, mac, name?,
+  state: active|offered|reserved|expired, expires_at?, interface?, pool?}`,
+  read from IOS (`show ip dhcp binding`) and RouterOS (`/ip dhcp-server
+  lease`), whose tables Nocturne can parse already. IPAM shows who has an
+  address until when. The name a machine gave its server names an address
+  nobody wrote down (source `lease`); a name a person wrote stays. An address
+  with an active lease is in use though it does not answer.
+
+Tests: `asking_takes_no_address`,
+`a_second_server_is_a_warning_with_its_address_and_maker`,
+`a_lease_names_an_address_nobody_wrote_down`,
+`a_written_name_is_not_replaced_by_a_lease`,
+`an_expired_lease_is_not_in_use`; in the lab, the leases of a simulated router
+appear in IPAM.
+
+#### How fast it really is
+
+`probe.throughput {host, port?: 5201, seconds?: 10, direction?: "to"|"from",
+streams?: 4, udp_mbps?}` → `{job_id}`, with a value a second and at the end
+`{mbps, bytes, retransmits?, loss_pct?, jitter_ms?}`. It speaks the protocol of
+iperf3, so the other end is any machine that has it, or another Nocturne:
+`throughput.start {port?, minutes?: 10}`, `.stop` and `.status` listen for that
+long, like the TFTP server of Tools. At most 60 seconds. It asks first, because
+that is what it does: "This fills the line to 10.0.0.5 for 10 seconds."
+
+Tests: `iperf3_and_nocturne_measure_each_other` (skipped with a reason without
+iperf3), `a_server_that_is_busy_is_said_to_be_busy`,
+`a_listener_ends_after_its_time`.
+
+#### The web page of a device
+
+Radios, cameras and small switches are set up in a browser. *Its web page* in
+the menu of a device opens it: `https` when the last look found port 443, else
+`http`. One that is reached through another (`jump_device_id`) opens through a
+tunnel: `tunnels.open {device_id, port?: 443}` → `{id, url, expires_at}`, a
+port on the loopback address of this machine, carried by the SSH session of the
+device in front (`direct-tcpip`, as for jump hosts today). `tunnels.list`,
+`tunnels.close`. Only for a person at the machine itself (`local_access`; from
+elsewhere the entry says why not); it closes after 15 minutes without use, with
+Nocturne, or by hand. The terminal's list of sessions shows it.
+
+Tests: `a_page_behind_a_jump_host_opens_through_it`,
+`a_tunnel_listens_on_this_machine_only`, `a_tunnel_nobody_uses_closes`.
+
+#### A new login on many devices
+
+Passwords are changed on a date, everywhere, and then Nocturne is locked out
+itself. The change engine would send the lines with the password typed into
+them; nothing logs in again to see whether it works, and the vault keeps the
+old one. A third operation beside part 9's two:
+
+```rust
+Login { credential_id: String }            // {"type": "login", "credential_id": "…"}
+```
+
+```yaml
+operations:
+  login:
+    lines: ['username {user} privilege 15 secret {password}']
+    enable: ['enable secret {enable}']     # when the login has one
+    was: '^username {user} '               # the line of today, which goes back if the new one fails
+    unverified: true
+```
+
+* The vault's value is put in when the line is sent and nowhere before: the
+  plan shows `secret <hidden>`, and its hash covers the login and when it was
+  last changed, so a password changed after the approval voids it. A password
+  the platform cannot take in one word (a blank, a quote, `?` on IOS) is
+  refused at planning by the character, never by the value.
+* Always protected. It is approved with the name of the login, typed once and
+  not once for each device (`changes.approve {confirm_login}`).
+* One device after the other; the first failure stops the rest. Backup → send
+  → **log in again with the new login while the first session is still open** →
+  save → the device uses the new login from now on (`devices.update`). When it
+  does not work, the first session puts the old line back and nothing is saved:
+  "The new login was refused by AS1. The old one is back."
+* Where a device does not show the old line (RouterOS), the old password goes
+  back from the vault when it is the login in use; when it is not, the plan
+  says that nothing can take it back.
+* No login is removed: "`admin` stays on AS1".
+
+Settings → Credentials → a login → **Put it on devices…**: devices, those with
+another login of the same name first; it makes the change and opens it.
+Afterwards: "29 of 30 use *NOC 2027*. DS2 still uses *NOC 2026*." [Look]
+
+Tests: `a_new_login_is_tried_before_the_old_session_ends`,
+`a_login_that_is_refused_is_taken_back`,
+`nocturne_uses_the_new_login_afterwards`,
+`the_password_is_in_no_plan_no_log_and_no_audit_entry`,
+`a_password_changed_after_the_approval_voids_it`,
+`the_first_failure_stops_the_rest`.
+
+#### The version you want
+
+Insights says that a device differs from most of its model. The version a
+person wants may be on none of them yet.
+
+* `insights` setting `wanted_versions: [{profile, model, version}]`, where
+  `model` may end in `*`. The finding `software_unwanted` ("AS1 runs 15.2(7)E;
+  you want 15.2(7)E8 on this model") takes the place of
+  `software_inconsistent` for these. A list in Insights → Checks, and *This is
+  the version I want on this model* on the page of a device. The overview:
+  "9 of 24 run the version you want" [The others].
+* `Restart` gains `expect_version: Option<String>`: coming back with another is
+  a failure: "it came back with 15.2(7)E; the new file was not started". With
+  it an upgrade is: the file (11.12), a change that says what is started, a
+  restart at night (part 9).
+
+Tests: `a_wanted_version_beats_the_majority`,
+`a_restart_into_the_old_version_has_failed`.
+
+#### Small ones
+
+* **Devices**: *Save and add another* (`Ctrl+Shift+Enter`) keeps site, role,
+  type and login; *Duplicate…* in the menu; *Ping*, *Trace the way*, *Scan its
+  ports* and *Wake it up* open the tool filled in.
+* **What Nocturne itself says.** The desktop writes its log into the data
+  folder, the server to its console, and no screen shows either. `app.log
+  {level?, limit?: 500}` answers the last 2,000 lines, kept in memory by a
+  layer both programs install (`nocturne-app/src/own_log.rs`). About shows
+  them, with *Copy for a problem report*: version, platform, features and the
+  lines, shown whole before they are copied. Nothing is sent anywhere.
+* **About** says "copy it and you have copied Nocturne" of the data folder.
+  That is true only while Nocturne is not running; it points to *Your data*
+  (11.11).
+
+Tests: `the_next_device_keeps_the_site_and_not_the_name`,
+`the_log_of_a_failed_poll_is_readable_without_a_shell`.
 
 ---
 
