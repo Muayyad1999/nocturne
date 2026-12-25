@@ -1469,3 +1469,248 @@ powered-off switch within ten seconds, full screen at 1920 × 1080 and 3840 ×
 2160, with a screenshot of each.
 
 ---
+## 9. Saving, restarting, and applying at a time
+
+**Today** (read): the change engine configures and "does not operate"
+(`plan.rs`): `reload` and its kind are refused wherever they come from. That
+rule is right, and it leaves three things without a way to do them properly.
+Saving the running configuration on six switches that have unsaved lines (the
+Config screen counts them, and offers nothing: seen) means six terminals.
+Restarting a device means a terminal, a guess at what is unsaved, and watching
+a ping. A change approved at four in the afternoon for the window at two in
+the morning needs somebody awake at two.
+
+### Two operations as planned changes (contract, `nocturne-changes`)
+
+```rust
+enum Intent { Lines { lines }, Intended { config, exact },
+    /// Make the running configuration the saved one.
+    Save,
+    /// Restart the device.
+    Restart { save_first: bool } }            // on the wire: {"type": "save"}, {"type": "restart", "save_first": false}
+```
+
+They go through everything a change goes through: plan, risk, a person who
+approves that plan, backup, apply, verification, the audit trail. A change
+holds operations of one kind only; `changes.create` refuses a mixture with
+`Lines` or `Intended` ("restart in a change of its own, after this one").
+
+**How a platform does it is data.** A profile gains a block:
+
+```yaml
+operations:
+  restart:
+    commands: ['reload']
+    answers:                       # looked at before the profile's own, for these commands only
+      - {prompt: 'Save\? \[yes/no\]:\s*$', answer: 'no'}
+      - {prompt: '\[confirm\]\s*$', answer: ''}
+    comes_back_with: saved         # saved | running: whether unsaved lines are lost
+    back_within_s: 900             # when it has not come back, it has failed
+    unverified: true               # from the documentation; not yet seen on a real device
+```
+
+`Save` uses `config.save`, which every profile with a saved configuration has. A
+platform without the block, or with an empty `config.save`, is refused at
+planning: "Nocturne does not know how `Cisco IOS-XR` is restarted" / "`MikroTik
+RouterOS` keeps every change at once; there is nothing to save". Commands named
+here are the only `Dangerous` ones the engine ever sends, only for this intent
+and only as the profile spells them; `Lines` holding `reload` is refused as
+before.
+
+| Profile | `restart` | |
+|---|---|---|
+| `cisco_ios` | `reload` | tried on the simulator; `unverified` until recorded from a device |
+| `arista_eos`, `cisco_nxos`, `hp_procurve`, `juniper_junos`, `mikrotik_routeros` | from each maker's documentation, with its question and answer | `unverified` |
+| `cisco_xr`, `generic`, `linux` | — | XR's command differs between releases; the other two have no one way |
+
+### The plan
+
+| | `Save` | `Restart` |
+|---|---|---|
+| Commands | `config.save` | the profile's (with `config.save` first when `save_first`) |
+| Diff | saved → running: what becomes permanent | running → saved: what is lost; empty with `save_first`, and where nothing is lost |
+| Risk | `low`; `medium` when the unsaved lines touch a protected resource, which are named | `high`; `critical` when devices hang on it, or the role is a core role |
+| Reasons | "12 lines written since the last save" | "31 devices cannot be reached while it restarts" (`monitor.parents.below`), "12 unsaved lines are lost" |
+| Protected hits | none | always one, `restart`, so its name is typed to approve it; `unsaved_lost` as well when lines are lost |
+| Guard | none | none: nothing can take a restart back, and the plan says so |
+| Rollback | none; the saved configuration from before is kept as a version | none |
+
+`Save` is refused while a dead-man switch armed by another change is waiting on
+the device: saving would make permanent what the switch is there to undo. The
+plan of a `Restart` there says that the restart is the same as the switch going
+off. When running and saved are equal: "Nothing to save on AS1".
+
+The assistant may draft both and apply neither, whatever its autonomy
+(`autonomy::decide`): an operation is a person's.
+
+### Applying
+
+*Save*: connect → drift check → backup of both configurations → save →
+**verify**: the saved configuration, read again, equals the running one.
+
+*Restart*: connect → drift check → backup of both → save if asked → a
+maintenance window for the device through `maintenance.save` by name, from now
+to `back_within_s` + 5 min (its absence is said, not an error) → restart →
+**wait** → verify → end the window.
+
+* The restart command ends the session; that is success. A session that goes on
+  answering, or a refusal, is failure: "it did not restart: `…`".
+* **Wait**: a connection every ten seconds until `back_within_s`; the step says
+  "gone for 1 min 40 s".
+* **Verify**: `uptime` — younger than the time since the command, plus 60 s; from
+  the profile's facts, else `sysUpTime` over SNMP, else *not run*, and then a
+  refused connection in between counts and is what the check says.
+  `configuration` — the running one equals what the plan predicted.
+  `interfaces` and `neighbours` — those that were there are back, looked at
+  every 15 s for up to five minutes. `version` — said when it changed: "it came
+  back with 15.2(7)E8, it had 15.2(7)E" (never a failure).
+* A restart that came back without a port is `failed`: "It restarted, and
+  Gi1/0/3 has not come back." Nothing is rolled back, and the result says so.
+* Never back: `failed`, "not reachable 15 min after it was told to restart", and
+  an alert through `alerts.raise` (`critical`, key `change:<id>:<device>`) by
+  name.
+
+Several devices: one at a time unless a person chooses otherwise, those that
+others hang on last (`monitor.parents.list` by name; else the order given), and
+the first failure stops the rest.
+
+### At a time
+
+`changes.apply {id, at?: i64, until?: i64}`. With `at` nothing starts now: the
+change stays `approved` and carries `apply_at` and `apply_until` (default two
+hours later).
+
+* `at` is a minute from now to 31 days ahead; `until` 5 min to 24 h after it.
+* What a person approved is still what is sent: the approval is bound to the
+  plans, and each device's drift check runs at that time as always. A device
+  whose configuration moved in between is not touched and says so.
+* `changes.unschedule {id}` takes the time away. Withdrawing the approval,
+  planning again, editing and cancelling do too.
+* The clock is the machine's, looked at every ten seconds. If Nocturne was not
+  running at `at` and is before `until`, it starts then. After `until` nothing
+  is sent: the change goes back to approved without a time, marked `missed`:
+  "Nocturne was not running between 02:00 and 04:00; nothing was sent."
+* Nobody is watching at two in the morning. The end of a change applied at a
+  time is announced through `alerts.raise`, by name: `high` when anything
+  failed, was missed, or could not start (the vault locked, say, which is
+  looked at an hour before as well: "The change planned for 02:00 will not be
+  able to log in: the vault is locked"); nothing when it went well, which the
+  Changes list and the shift handover show.
+* This is not a schedule: `schedules` goes on refusing `changes.apply`. It is
+  one approval, for one plan, of which the time is a part.
+
+Audit: `changes.apply_at`, `changes.unschedule`. Event: `changes.changed`.
+
+### Editing a draft
+
+`changes.update` exists and no screen calls it: a mistake in a line means
+writing the change again (read, `pages/changes`). A draft, planned or approved
+change gets **Edit…**: the same three steps as *New change*, filled in. The
+lines are read with `redact: false`, which the page says and the engine audits,
+because a line cannot be edited through a placeholder. Saving discards plans
+and approval, as the engine already does, and the page says it before: "The
+approval by … is for the plans as they are. Saving takes it away."
+
+### What the engine gets wrong today
+
+Each found by reading and confirmed in the code; none has been reproduced. Each
+gets its failing test first.
+
+1. **A trunk that becomes an access port is `low` risk with nothing flagged.**
+   `switchport mode access` and `switchport access vlan` are on the low list
+   (`risk.rs`, `is_low_risk_line`), and `protect.rs` looks at `switchport` lines
+   only on the management interface. One port off, "put this port in VLAN 20"
+   takes an uplink away without a typed name or a dead-man switch, and with
+   autonomy `low_risk` the assistant may do it alone. New hits: `trunk_to_access`
+   when the port is a trunk today, or `uplink` when it has a network neighbour,
+   for `switchport mode access`, `switchport access vlan`, `no switchport`,
+   `no switchport mode` and `default interface`. A hit is never `low`.
+2. **Any neighbour makes a port an uplink**, also a phone or an access point
+   (`protect.rs`, the monitor's `uplink_names`, topology's `network_ports`). So
+   "Uplink down" fires, high, for a telephone. `Neighbor::carries_others() ->
+   Option<bool>` in `nocturne-drivers/src/model.rs` decides it once for all
+   three, from the capabilities it announces: a bridge or router carries
+   others; a telephone, a station or an access point does not; unknown counts
+   as yes.
+3. **`power inline` can never be sent.** Configuration lines are judged with the
+   command policy, whose dangerous list has `power` for the exec command
+   (`_cli_ios_like.yaml`). A profile gains `policy.config_dangerous`; the list
+   for exec no longer applies to lines sent in configuration mode, except those
+   that act at once in any mode (`reload`, `erase`, `write erase`, `format`,
+   `factory-reset`, and `do …` followed by any dangerous command).
+4. **Shutting a port that has a neighbour undoes itself.** The interface check
+   excuses the ports a change shuts; the neighbour check does not, so the
+   neighbour that went with the port "is gone" and the change is rolled back.
+   The neighbour check excuses the same ports, and both excuse a port whose
+   PoE the change switches off.
+5. **A port nobody touched undoes a harmless change.** Every port that was up
+   and is down fails the interface check: somebody switching a PC off during a
+   change of a description rolls it back. The check covers the ports the change
+   touches, the ports with a network neighbour, and the management interface.
+   What else went down is said in the check's detail and does not fail it.
+6. **A change by lines on RouterOS cannot succeed.** Nothing predicts the
+   result there, so the configuration check answers "could not be predicted" as
+   a failure, and a comment on a port is rolled back, or cannot be. That check
+   becomes *not run* when there is nothing to compare with, and in its place the
+   engine compares before and after: the difference must hold every line that
+   was sent and nothing in another section (`check: "difference"`). A `set …
+   comment=`, `disabled=yes|no`, `disable` and `enable` on one item of
+   `/interface` get a computed way back, because the value before is in the
+   configuration the plan was made from.
+
+`Check.not_run` is not in the interface's types, so a check that did not run is
+drawn with a tick (seen in the code, `ApplyStepper.tsx`). It gets a third look:
+a dash in a circle, "Not run", and its reason; the headline counts it: "5 checks
+passed, 1 could not be made".
+
+### Screens
+
+* **A device's menu**: *Save its configuration…*, *Restart…*. Each opens a small
+  dialog that says what the plan will show, takes a title (filled in) and a
+  ticket where one is required, and lands on the change page. *Restart…* asks:
+  "12 lines are not saved. [Save them first] [Let them go]".
+* **Config → Backups, "Unsaved changes"**: tick boxes and **Save them…**: one
+  change for all.
+* **An insight about unsaved configuration** gets *Save it…*
+  (`Suggestion.intent`, new and optional beside `config_lines`; `insights.fix`
+  passes it on).
+* **The change page** for an operation: *What is lost* or *What becomes
+  permanent* over the diff; "31 devices hang on it" with the list; the stepper
+  with the wait and a running clock.
+* **Apply** becomes a split button: *now* · *at a time…* (date and time on this
+  screen's clock, the server's beside it when they differ, "and not later
+  than"; the next maintenance window of these devices is offered as a first
+  choice). While it waits: "Tonight at 02:00, in 9 h 12 min" [Take the time
+  away] [Apply now]; the list has a filter *Waiting for its time*.
+* *Export as an Ansible playbook* on a finished or planned change
+  (`ansible.export_playbook`, which exists).
+
+### Tests
+
+`saving_makes_the_running_configuration_the_saved_one`,
+`nothing_is_saved_while_a_dead_mans_switch_waits`,
+`a_restart_says_what_is_lost_before_anybody_approves_it`,
+`a_restart_always_needs_the_name_typed`,
+`a_restart_is_verified_by_a_younger_uptime`,
+`a_device_that_did_not_restart_is_a_failure`,
+`a_device_that_comes_back_without_a_port_is_a_failure_and_nothing_is_rolled_back`,
+`a_restart_is_quiet_while_it_lasts`,
+`a_platform_that_does_not_say_how_is_refused`,
+`a_reload_typed_as_a_line_is_still_refused`,
+`the_assistant_applies_no_operation_at_any_autonomy`,
+`devices_that_others_hang_on_are_restarted_last`,
+`a_change_waits_for_its_time_and_goes_out_then`,
+`a_device_that_drifted_before_the_time_is_left_alone`,
+`a_time_that_passed_while_nocturne_was_off_sends_nothing_late`,
+`withdrawing_the_approval_takes_the_time_away`,
+`a_failure_at_night_raises_an_alert`, `a_schedule_still_cannot_apply_a_change`,
+`editing_a_draft_discards_its_plan_and_approval`,
+`a_trunk_made_an_access_port_is_flagged`, `a_phone_is_no_uplink`,
+`power_inline_is_configuration`, `shutting_a_port_with_a_neighbour_stays_shut`,
+`a_pc_switched_off_does_not_undo_a_description`,
+`a_comment_on_a_routeros_port_is_applied_verified_and_can_be_undone`,
+`a_check_that_did_not_run_is_not_drawn_as_passed`. End to end: a lab switch with
+unsaved lines is saved, then restarted, and the page follows it until it is
+back.
+
+---
