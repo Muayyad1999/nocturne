@@ -321,9 +321,15 @@ mod tests {
         assert_eq!(names(&[], 4), "");
         assert_eq!(names(&["SW1"], 4), "SW1");
         assert_eq!(names(&["SW1", "SW2"], 4), "SW1 and SW2");
-        assert_eq!(names(&["AGG", "SW1", "SW2", "SW3", "SW4"], 4), "AGG and SW1 to SW4");
         assert_eq!(
-            names(&["BldB/B-SW01", "BldB/B-SW02", "BldB/B-SW03", "Campus/AS2"], 4),
+            names(&["AGG", "SW1", "SW2", "SW3", "SW4"], 4),
+            "AGG and SW1 to SW4"
+        );
+        assert_eq!(
+            names(
+                &["BldB/B-SW01", "BldB/B-SW02", "BldB/B-SW03", "Campus/AS2"],
+                4
+            ),
             "BldB/B-SW01 to B-SW03 and Campus/AS2"
         );
         // Nine and ten follow each other, nine and "010" do not.
@@ -338,8 +344,14 @@ mod tests {
 
     #[test]
     fn a_long_text_is_cut_at_a_word_and_says_so() {
-        assert_eq!(cut("The breaker  had\ntripped.", 40), "The breaker had tripped.");
-        assert_eq!(cut("The breaker of floor 2 had tripped", 24), "The breaker of floor 2…");
+        assert_eq!(
+            cut("The breaker  had\ntripped.", 40),
+            "The breaker had tripped."
+        );
+        assert_eq!(
+            cut("The breaker of floor 2 had tripped", 24),
+            "The breaker of floor 2…"
+        );
         // One word that is longer than all there is room for.
         assert_eq!(cut("aaaaaaaaaaaaaaaaaaaa", 8), "aaaaaaa…");
     }

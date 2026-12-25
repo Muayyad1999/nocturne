@@ -125,7 +125,11 @@ impl LogLine {
                 .as_ref()
                 .map(|device| Ref::new("device", device.id.clone())),
             author: self.author.clone(),
-            source: Provenance::read("ops.log", format!("line `{}` of the shift log", self.id), now),
+            source: Provenance::read(
+                "ops.log",
+                format!("line `{}` of the shift log", self.id),
+                now,
+            ),
         }
     }
 }
@@ -169,9 +173,7 @@ pub async fn add(app: &App, params: AddParams) -> AppResult<Value> {
     let words = text::one_line(&params.text);
     let called = text::one_line(&params.called);
     if words.is_empty() && called.is_empty() {
-        return Err(AppError::invalid(
-            "write what happened, or whom you called",
-        ));
+        return Err(AppError::invalid("write what happened, or whom you called"));
     }
     let length = words.chars().count() + called.chars().count();
     if length > MAX_CHARS {

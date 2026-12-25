@@ -9,6 +9,8 @@
 //! The work's real end is not in any record: it is when the last device it
 //! covered answered again.
 
+use std::collections::HashSet;
+
 use nocturne_app::store::{LogEntry, Store};
 use nocturne_app::{App, AppResult};
 use serde::{Deserialize, Serialize};
@@ -58,11 +60,19 @@ pub struct PlannedWork {
     pub deleted_at: Option<i64>,
     /// How many devices of the inventory it covers.
     pub devices: usize,
+    /// How many of those nobody has ever watched, so that whether they went
+    /// down is not known.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unwatched: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub down: Option<Down>,
     /// The handover before this one told it already.
     #[serde(skip_serializing_if = "is_false")]
     pub known: bool,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// A window's times as one save left them.
@@ -74,9 +84,11 @@ struct Saved {
 }
 
 /// The planned work of a period, and with every event the slot it belongs to.
+/// `unwatched` are the devices without a single reachability sample.
 pub async fn in_period(
     app: &App,
     devices: &Devices,
+    unwatched: &HashSet<String>,
     period: Period,
     events: &mut [Event],
 ) -> Result<Vec<PlannedWork>, Gap> {
@@ -98,12 +110,13 @@ pub async fn in_period(
         for (from, until) in slots(window, period) {
             let mut slot = slot(window, from, until, &history);
             slot.devices = covered.len();
+            slot.unwatched = covered.iter().filter(|id| unwatched.contains(**id)).count();
             slot.down = claim(&slot, &covered, events);
             work.push(slot);
         }
     }
-    let removed = removed(app.store(), &windows, &trail, period)
-        .map_err(|err| Gap::failed(err.message))?;
+    let removed =
+        removed(app.store(), &windows, &trail, period).map_err(|err| Gap::failed(err.message))?;
     work.extend(removed);
     work.sort_by(|a, b| {
         a.agreed_from
@@ -204,9 +217,7 @@ fn claim(slot: &PlannedWork, covered: &[&str], events: &mut [Event]) -> Option<D
             from: slot.agreed_from,
         };
         let ran_into_it = event.to.is_none_or(|to| to > slot.agreed_from);
-        if inside == event.devices.len()
-            && ran_into_it
-            && event.from >= slot.agreed_from - EARLY_MS
+        if inside == event.devices.len() && ran_into_it && event.from >= slot.agreed_from - EARLY_MS
         {
             event.planned = Some(reference);
             down = Some(match down {
@@ -452,14 +463,16 @@ mod tests {
 
     #[test]
     fn what_was_down_long_before_the_window_is_not_its_work() {
-        let mut found = events(
-            &[down("AGG", 1, 60)],
-            &Map::default(),
-            SAME_MINUTES_MS,
-        );
+        let mut found = events(&[down("AGG", 1, 60)], &Map::default(), SAME_MINUTES_MS);
         let slot = slot(&window(json!({})), 30 * MINUTE, 36 * MINUTE, &[]);
         assert_eq!(claim(&slot, &["agg"], &mut found), None);
-        assert_eq!((found[0].planned.is_none(), found[0].partly_planned.is_none()), (true, true));
+        assert_eq!(
+            (
+                found[0].planned.is_none(),
+                found[0].partly_planned.is_none()
+            ),
+            (true, true)
+        );
         // Begun ten minutes early is still the same work.
         let mut early = events(&[down("AGG", 20, 12)], &Map::default(), SAME_MINUTES_MS);
         assert!(claim(&slot, &["agg"], &mut early).is_some());

@@ -205,11 +205,15 @@ impl Map {
             if !PLUGGED.contains(&kind.as_str()) {
                 continue;
             }
-            let end = |pointer: &str| text(&link, pointer).map(|id| key.get(&id).cloned().unwrap_or(id));
+            let end =
+                |pointer: &str| text(&link, pointer).map(|id| key.get(&id).cloned().unwrap_or(id));
             if let (Some(a), Some(b)) = (end("/a/node"), end("/b/node"))
                 && a != b
             {
-                map.neighbours.entry(a.clone()).or_default().insert(b.clone());
+                map.neighbours
+                    .entry(a.clone())
+                    .or_default()
+                    .insert(b.clone());
                 map.neighbours.entry(b).or_default().insert(a);
             }
         }
@@ -313,15 +317,13 @@ fn close(open: Open, map: &Map) -> Event {
     let mut parts: BTreeMap<String, Part> = BTreeMap::new();
     for down in &open.downs {
         let until = down.until();
-        let part = parts
-            .entry(down.device.id.clone())
-            .or_insert_with(|| Part {
-                device: down.device.clone(),
-                at: down.at,
-                to: Some(until),
-                down_ms: 0,
-                ongoing: false,
-            });
+        let part = parts.entry(down.device.id.clone()).or_insert_with(|| Part {
+            device: down.device.clone(),
+            at: down.at,
+            to: Some(until),
+            down_ms: 0,
+            ongoing: false,
+        });
         part.at = part.at.min(down.at);
         part.to = part.to.map(|to| to.max(until));
         part.down_ms += down.down_ms;
@@ -338,7 +340,11 @@ fn close(open: Open, map: &Map) -> Event {
         .collect();
     devices.sort_by(|a, b| natural(&a.device.name, &b.device.name));
 
-    let plugged_in = |id: &str| map.of(id).filter(|other| open.members.contains(*other)).count();
+    let plugged_in = |id: &str| {
+        map.of(id)
+            .filter(|other| open.members.contains(*other))
+            .count()
+    };
     let most = devices
         .iter()
         .map(|part| plugged_in(&part.device.id))
@@ -378,7 +384,10 @@ fn close(open: Open, map: &Map) -> Event {
     let from = open.first_at;
     let last = open.downs.iter().map(WentDown::until).max().unwrap_or(from);
     let site = match open.places.len() {
-        1 if devices.iter().all(|part| !part.device.site.trim().is_empty()) => {
+        1 if devices
+            .iter()
+            .all(|part| !part.device.site.trim().is_empty()) =>
+        {
             devices[0].device.site.trim().to_string()
         }
         _ => String::new(),
@@ -547,7 +556,9 @@ mod tests {
     fn map(links: &[(&str, &str)]) -> Map {
         let mut nodes: Vec<Value> = Vec::new();
         for name in links.iter().flat_map(|(a, b)| [a, b]) {
-            nodes.push(json!({"id": name.to_lowercase(), "device_id": name.to_lowercase(), "name": name}));
+            nodes.push(
+                json!({"id": name.to_lowercase(), "device_id": name.to_lowercase(), "name": name}),
+            );
         }
         Map::read(&json!({
             "nodes": nodes,

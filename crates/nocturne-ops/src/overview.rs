@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::OpsState;
 use crate::configs;
+use crate::handover;
 use crate::incidents;
 use crate::model::Severity as IncidentSeverity;
 use crate::refs::{AlertRef, ChangeRef, Devices, InsightRef, JobRef, Period};
@@ -98,6 +99,12 @@ pub async fn get(app: &App, params: &GetParams) -> AppResult<Value> {
     let value = build(app, now).await?;
     *app.state::<OpsState>().overview.lock() = Some((now, value.clone()));
     Ok(value)
+}
+
+/// The next one who asks gets it made again: a handover somebody has just
+/// taken over must not go on asking for five seconds.
+pub(crate) fn forget(app: &App) {
+    *app.state::<OpsState>().overview.lock() = None;
 }
 
 async fn build(app: &App, now: i64) -> AppResult<Value> {
@@ -254,6 +261,10 @@ async fn build(app: &App, now: i64) -> AppResult<Value> {
 
     // This feature's own records are always there.
     parts.set("incidents", incidents_part(app)?);
+    parts.set(
+        "handover",
+        json!({"waiting": handover::waiting(app.store())?}),
+    );
 
     match audit_feed(app, now, &devices) {
         Ok(lines) => feed.extend(lines),

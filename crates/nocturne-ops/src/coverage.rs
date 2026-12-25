@@ -88,7 +88,10 @@ pub async fn judge(app: &App, moved: &[ConfigChange], changes: &Changes<'_>) -> 
     for version in moved {
         let mut undecided: Option<String> = None;
         let mut details: Vec<&str> = Vec::new();
-        for change in listed.iter().filter(|change| may_have_made(change, version)) {
+        for change in listed
+            .iter()
+            .filter(|change| may_have_made(change, version))
+        {
             if !read.contains_key(&change.id) {
                 if read.len() >= MAX_LOOKUPS || Instant::now() >= deadline {
                     undecided = Some("too many changes reached this device to look through".into());
@@ -115,7 +118,10 @@ pub async fn judge(app: &App, moved: &[ConfigChange], changes: &Changes<'_>) -> 
                 .is_some_and(|oldest| version.previous_at.is_none_or(|at| at < oldest))
         {
             undecided.get_or_insert_with(|| {
-                format!("only the newest {} changes were looked through", listed.len())
+                format!(
+                    "only the newest {} changes were looked through",
+                    listed.len()
+                )
             });
         }
         verdicts.push(decide(version, &details, undecided));
@@ -385,7 +391,10 @@ mod tests {
         // Stored at 12 000 s, the version before it an hour earlier.
         let version = version(12, 10, 12_000_000);
         assert!(may_have_made(&summary(json!({})), &version));
-        assert!(!may_have_made(&summary(json!({"state": "planned"})), &version));
+        assert!(!may_have_made(
+            &summary(json!({"state": "planned"})),
+            &version
+        ));
         assert!(!may_have_made(
             &summary(json!({"devices": [{"device_id": "d2"}]})),
             &version
@@ -403,9 +412,6 @@ mod tests {
         );
         // A list that does not say which devices a change reached rules
         // nothing out.
-        assert!(may_have_made(
-            &summary(json!({"devices": null})),
-            &version
-        ));
+        assert!(may_have_made(&summary(json!({"devices": null})), &version));
     }
 }

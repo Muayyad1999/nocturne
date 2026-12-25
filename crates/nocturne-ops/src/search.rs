@@ -1,7 +1,7 @@
 //! One box that searches everything.
 //!
-//! Devices, notes and incidents are this process's own records and are always
-//! searched. Configuration text, addresses, logs and "which switch port is
+//! Devices, notes, incidents and the shift log are this process's own records
+//! and are always searched. Configuration text, addresses, logs and "which switch port is
 //! this plugged into" belong to other features: each is asked in parallel
 //! with a short budget, and a source that is slow, broken or absent is named
 //! in `partial` rather than waited for or quietly dropped.
@@ -21,6 +21,7 @@ use crate::notes;
 use crate::records;
 use crate::refs::{ChangeRef, DeviceRef};
 use crate::settings;
+use crate::shiftlog;
 use crate::sources::{self, Unavailable};
 
 #[derive(Debug, Default, Deserialize)]
@@ -76,6 +77,7 @@ pub async fn query(app: &App, params: &QueryParams) -> AppResult<Value> {
     .collect();
 
     let found_notes = notes::search(app, &words, limit)?;
+    let log = shiftlog::search(app.store(), &words, limit)?;
     let incidents: Vec<IncidentHead> = incidents::list(
         app,
         &incidents::ListParams {
@@ -117,6 +119,7 @@ pub async fn query(app: &App, params: &QueryParams) -> AppResult<Value> {
         "devices": devices,
         "notes": found_notes,
         "incidents": incidents,
+        "log": log,
         "generated_at": now_ms(),
     });
 

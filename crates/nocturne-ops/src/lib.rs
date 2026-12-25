@@ -13,6 +13,7 @@
 //! never a zero.
 
 pub mod audit;
+pub mod before;
 pub mod configs;
 pub mod coverage;
 pub mod evidence;

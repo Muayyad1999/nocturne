@@ -21,13 +21,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::before::Last;
 use crate::coverage::MadeBy;
 use crate::evidence::Evidence;
 use crate::handover::{
-    Alerts, Backups, ChangesMade, ConfigMoved, DevicesMoved, HandedIncident, Incidents, Kept, Last,
-    Told,
+    Alerts, Backups, ChangesMade, ConfigMoved, DevicesMoved, HandedIncident, Incidents, Kept, Told,
 };
-use crate::happened::{self, Event, Map, SAME_MINUTES_MS, natural};
+use crate::happened::{self, Event, Map, SAME_MINUTES_MS, Said, natural};
 use crate::model::State;
 use crate::planned::PlannedWork;
 use crate::refs::{AlertRef, ChangeRef, DeviceRef, JobRef, Period, is_false};
@@ -221,10 +221,7 @@ impl Sheet {
                         .lines
                         .iter()
                         .map(|line| PrintedLine {
-                            when: line
-                                .when
-                                .map(|when| when.on(zone))
-                                .unwrap_or_default(),
+                            when: line.when.map(|when| when.on(zone)).unwrap_or_default(),
                             text: line.words(zone),
                             from: line.when.map(|when| when.from.at),
                             to: line.when.and_then(|when| when.to).map(|to| to.at),
@@ -362,8 +359,15 @@ struct Composer {
     folded: Vec<(String, Vec<Line>)>,
 }
 
-/// The sheet of a handover from its stored data.
-pub fn compose(data: &Value, period: Period) -> Sheet {
+/// The sheet of a handover from its stored data. What the last handover has
+/// already is folded into one line that names it, as long as it is there:
+/// `last_is_there` is `false` once somebody has deleted it.
+pub fn compose(data: &Value, period: Period, last_is_there: bool) -> Sheet {
+    let mut data = data.clone();
+    if !last_is_there {
+        forget_known(&mut data);
+    }
+    let data = &data;
     let mut sheet = Composer {
         period,
         sections: Vec::new(),
@@ -395,7 +399,11 @@ pub fn compose(data: &Value, period: Period) -> Sheet {
     sheet.planned(read(data, "planned"), &happened);
     sheet.incidents(incidents);
     sheet.alerts(alerts, &happened);
-    sheet.changes(read(data, "changes"), read(data, "config_changes"));
+    let cut: Vec<String> = match read(data, "config_changes_cut") {
+        Read::Here(cut) => cut,
+        _ => Vec::new(),
+    };
+    sheet.changes(read(data, "changes"), read(data, "config_changes"), &cut);
     sheet.devices(devices, &happened);
     sheet.failed(read(data, "backups"), read(data, "jobs_failed"));
     sheet.evidence(read(data, "evidence"));
@@ -526,9 +534,7 @@ impl Composer {
         let count = event.devices.len();
         let mut say = match (&event.head, event.devices.as_slice()) {
             (_, [only]) => say.device(&only.device),
-            (Some(head), _) => say
-                .device(head)
-                .words(format!(" and {} more", count - 1)),
+            (Some(head), _) => say.device(head).words(format!(" and {} more", count - 1)),
             (None, [first, second]) => say
                 .device(&first.device)
                 .words(" and ")
@@ -538,10 +544,7 @@ impl Composer {
                     .iter()
                     .map(|part| part.device.name.as_str())
                     .collect();
-                say.words(format!(
-                    "{count} devices ({})",
-                    text::names(&names, NAMES)
-                ))
+                say.words(format!("{count} devices ({})", text::names(&names, NAMES)))
             }
         };
         if !event.site.is_empty() {
@@ -557,14 +560,17 @@ impl Composer {
         let many = event.devices.len() > 1;
         let was = if many { "were" } else { "was" };
         let mut say = self.who(Say::default(), event);
-        let down: Vec<&happened::Part> =
-            event.devices.iter().filter(|part| part.ongoing).collect();
+        let down: Vec<&happened::Part> = event.devices.iter().filter(|part| part.ongoing).collect();
         if event.times > 1 {
             say = say.words(format!(
                 " {was} down {} times, {} at the longest{}",
                 event.times,
                 duration(event.longest_ms),
-                if event.ongoing { ", and is down now" } else { "" }
+                if event.ongoing {
+                    ", and is down now"
+                } else {
+                    ""
+                }
             ));
         } else if event.ongoing && down.len() == event.devices.len() {
             say = say.words(if many { " are down" } else { " is down" });
@@ -590,16 +596,7 @@ impl Composer {
                 .words(". Incident: ")
                 .link(&incident.name, Target::new("incident", &incident.id));
         }
-        let mut said: Vec<&str> = Vec::new();
-        for note in &event.notes {
-            let note = note.text.trim();
-            if !note.is_empty() && !said.contains(&note) {
-                said.push(note);
-            }
-        }
-        for note in said {
-            say = say.words(format!(". “{}”", text::cut(note, WORDS)));
-        }
+        say = quoted(say, event.notes.iter());
         let more = if many {
             event
                 .devices
@@ -680,10 +677,9 @@ impl Composer {
         let mine: Vec<&Event> = events
             .iter()
             .filter(|event| {
-                event
-                    .planned
-                    .as_ref()
-                    .is_some_and(|planned| planned.id == work.id && planned.from == work.agreed_from)
+                event.planned.as_ref().is_some_and(|planned| {
+                    planned.id == work.id && planned.from == work.agreed_from
+                })
             })
             .collect();
         let mut say = Say::default()
@@ -748,11 +744,21 @@ impl Composer {
                 say = say.words(". It is still going on; nothing it covers is down");
             }
             (None, None) => {
-                say = say.words(match work.devices {
-                    0 => ". It covers no device".to_string(),
-                    count => format!(
-                        ". None of the {} it covers went down",
-                        counted(count, "device", "devices")
+                // A device nobody watches may have been down for hours.
+                let watched = work.devices.saturating_sub(work.unwatched);
+                say = say.words(match (work.devices, watched) {
+                    (0, _) => ". It covers no device".to_string(),
+                    (_, 0) => {
+                        ". Whether anything it covers went down is not known: none of it is watched"
+                            .to_string()
+                    }
+                    (_, watched) => format!(
+                        ". None of the {} it covers went down{}",
+                        counted(watched, "device", "devices"),
+                        match work.unwatched {
+                            0 => String::new(),
+                            more => format!("; {more} more are not watched"),
+                        }
                     ),
                 });
             }
@@ -760,6 +766,7 @@ impl Composer {
         if !work.note.trim().is_empty() {
             say = say.words(format!(". “{}”", text::cut(&work.note, WORDS)));
         }
+        say = quoted(say, mine.iter().flat_map(|event| &event.notes));
         let from = work
             .down
             .as_ref()
@@ -773,7 +780,11 @@ impl Composer {
         }
         .toned(tone)
         .lab(!mine.is_empty() && mine.iter().all(|event| event.lab))
-        .with(mine.iter().flat_map(|event| self.event(event).more).collect())
+        .with(
+            mine.iter()
+                .flat_map(|event| self.event(event).more)
+                .collect(),
+        )
     }
 
     // ----------------------------------------------------------- incidents
@@ -787,12 +798,8 @@ impl Composer {
         // What is open comes first, the worst of it at the top.
         let mut open: Vec<&Told<HandedIncident>> = incidents.open.iter().collect();
         open.sort_by_key(|told| (told.item.head.severity, told.item.head.started_at));
-        let mut lines: Vec<Line> = open
-            .iter()
-            .map(|told| self.incident(&told.item))
-            .collect();
-        let (known, new): (Vec<_>, Vec<_>) =
-            incidents.resolved.iter().partition(|told| told.known);
+        let mut lines: Vec<Line> = open.iter().map(|told| self.incident(&told.item)).collect();
+        let (known, new): (Vec<_>, Vec<_>) = incidents.resolved.iter().partition(|told| told.known);
         lines.extend(new.iter().map(|told| self.incident(&told.item)));
         // One that was opened in the shift and is in neither list: reopened
         // and resolved again after the period, by whoever saved it late.
@@ -805,11 +812,13 @@ impl Composer {
                 lines.push(self.incident(&told.item));
             }
         }
-        let known: Vec<Line> = known
-            .iter()
-            .map(|told| self.incident(&told.item))
-            .collect();
-        self.fold(known.len(), "resolved incident", "resolved incidents", known);
+        let known: Vec<Line> = known.iter().map(|told| self.incident(&told.item)).collect();
+        self.fold(
+            known.len(),
+            "resolved incident",
+            "resolved incidents",
+            known,
+        );
         if lines.is_empty() {
             self.nothing.push("incidents");
         } else {
@@ -930,7 +939,9 @@ impl Composer {
             if let Some(until) = alert.snoozed_until {
                 say = say.moment(self.moment(until));
             }
-            say = say.words(": ").link(&alert.title, Target::new("alert", &alert.id));
+            say = say
+                .words(": ")
+                .link(&alert.title, Target::new("alert", &alert.id));
             say = self.on_device(say, alert);
             taken.push(
                 Line {
@@ -959,9 +970,9 @@ impl Composer {
     fn on_device(&self, say: Say, alert: &AlertRef) -> Say {
         match (&alert.device_id, &alert.device) {
             // Most titles name the device themselves.
-            (Some(id), Some(name)) if !alert.title.contains(name.as_str()) => say
-                .words(" on ")
-                .link(name, Target::new("device", id)),
+            (Some(id), Some(name)) if !alert.title.contains(name.as_str()) => {
+                say.words(" on ").link(name, Target::new("device", id))
+            }
             _ => say,
         }
     }
@@ -1128,8 +1139,8 @@ impl Composer {
                 let first = times.iter().copied().min().unwrap_or_default();
                 let last = times.iter().copied().max().unwrap_or_default();
                 let single = |word: &Word| {
-                    let mut say = Say::default()
-                        .link(word.title, Target::new("alert", word.alert_id));
+                    let mut say =
+                        Say::default().link(word.title, Target::new("alert", word.alert_id));
                     if let Some((id, name)) = word.device
                         && !word.title.contains(name)
                     {
@@ -1195,7 +1206,12 @@ impl Composer {
 
     // --------------------------------------------- changes, configuration
 
-    fn changes(&mut self, changes: Read<ChangesMade>, moved: Read<Vec<Told<ConfigMoved>>>) {
+    fn changes(
+        &mut self,
+        changes: Read<ChangesMade>,
+        moved: Read<Vec<Told<ConfigMoved>>>,
+        cut: &[String],
+    ) {
         let mut lines: Vec<Line> = Vec::new();
         let mut missing: Vec<(&str, Missing)> = Vec::new();
         let mut listed: BTreeSet<String> = BTreeSet::new();
@@ -1238,8 +1254,10 @@ impl Composer {
         }
         match moved {
             Read::Here(moved) => {
-                let moves: Vec<&Told<ConfigMoved>> =
-                    moved.iter().filter(|told| !told.item.change.first).collect();
+                let moves: Vec<&Told<ConfigMoved>> = moved
+                    .iter()
+                    .filter(|told| !told.item.change.first)
+                    .collect();
                 if moves.iter().all(|told| told.known) {
                     self.nothing.push("configuration changes");
                 }
@@ -1270,6 +1288,18 @@ impl Composer {
             }
             Read::Missing(why) => missing.push(("Configuration changes", why)),
             Read::Never => {}
+        }
+        if !cut.is_empty() {
+            let names: Vec<&str> = cut.iter().map(String::as_str).collect();
+            lines.push(
+                Say::default()
+                    .words(format!(
+                        "{} changed more often than one handover reads; the oldest of it is not here",
+                        text::names(&names, NAMES)
+                    ))
+                    .line()
+                    .toned(Tone::Warn),
+            );
         }
         if !lines.is_empty() {
             self.section("changes", "Changes and configuration", lines);
@@ -1578,9 +1608,7 @@ impl Composer {
                                 devices
                                     .iter()
                                     .map(|(name, id)| {
-                                        Say::default()
-                                            .link(name, Target::new("device", id))
-                                            .line()
+                                        Say::default().link(name, Target::new("device", id)).line()
                                     })
                                     .collect(),
                             );
@@ -1602,8 +1630,9 @@ impl Composer {
                 }
                 for told in &jobs {
                     let job = &told.item;
-                    let mut say =
-                        Say::default().link(&job.title, Target::new("job", &job.id)).words(" failed");
+                    let mut say = Say::default()
+                        .link(&job.title, Target::new("job", &job.id))
+                        .words(" failed");
                     if let Some(error) = job.error.as_deref().filter(|error| !error.is_empty()) {
                         say = say.words(format!(": {}", text::cut(error, WORDS)));
                     }
@@ -1718,6 +1747,18 @@ impl Composer {
     }
 }
 
+/// Everything told in full, as if there had been no handover before.
+fn forget_known(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.remove("known");
+            fields.values_mut().for_each(forget_known);
+        }
+        Value::Array(items) => items.iter_mut().for_each(forget_known),
+        _ => {}
+    }
+}
+
 /// The same thing told one by one, counted once: `1 change`, `1 change` is
 /// `2 changes`.
 fn merged(folded: Vec<(String, Vec<Line>)>) -> Vec<(String, Vec<Line>)> {
@@ -1743,6 +1784,22 @@ fn merged(folded: Vec<(String, Vec<Line>)>) -> Vec<(String, Vec<Line>)> {
     out.into_iter()
         .map(|(number, what, lines)| (format!("{number} {what}"), lines))
         .collect()
+}
+
+/// What people wrote, once each: the same note on eleven alerts was one
+/// thing said.
+fn quoted<'a>(mut say: Say, notes: impl Iterator<Item = &'a Said>) -> Say {
+    let mut said: Vec<&str> = Vec::new();
+    for note in notes {
+        let note = note.text.trim();
+        if !note.is_empty() && !said.contains(&note) {
+            said.push(note);
+        }
+    }
+    for note in said {
+        say = say.words(format!(". “{}”", text::cut(note, WORDS)));
+    }
+    say
 }
 
 fn state_words(state: &str) -> &'static str {

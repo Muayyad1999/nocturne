@@ -188,10 +188,23 @@ pub enum Body {
     Text(Vec<String>),
     /// A list of plain statements.
     List(Vec<String>),
+    /// Things that happened, one line each, with when beside it.
+    Lines(Vec<PrintedLine>),
     /// The section exists but the source behind it does not.
     Missing(Unavailable),
     /// Evidence: each item with what is known about it and its content.
     Exhibits(Vec<Exhibit>),
+}
+
+/// A line of a sheet, on the reader's clock already.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrintedLine {
+    /// `04:19–04:22`, `since 02:10`, or empty for what has no moment.
+    pub when: String,
+    pub text: String,
+    /// The same moments for a program to read.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
 }
 
 /// One evidence item in a document.
@@ -276,6 +289,7 @@ impl Section {
         match &self.body {
             Body::Table(table) => table.rows.len(),
             Body::List(items) => items.len(),
+            Body::Lines(lines) => lines.len(),
             Body::Exhibits(exhibits) => exhibits.len(),
             Body::Text(_) | Body::Missing(_) => 0,
         }
@@ -289,6 +303,12 @@ pub struct Document {
     /// Header facts, in order: the generation time, the period, the filter.
     pub meta: Vec<(String, String)>,
     pub sections: Vec<Section>,
+    /// Set close, so that what is written to be read on one sheet of paper is
+    /// printed on one.
+    pub on_one_sheet: bool,
+    /// The record the document was made from, with its ids and its moments.
+    /// Only the JSON carries it: it is for a program, not for a reader.
+    pub record: Option<Value>,
 }
 
 impl Document {
@@ -297,7 +317,14 @@ impl Document {
             title: title.into(),
             meta: Vec::new(),
             sections: Vec::new(),
+            on_one_sheet: false,
+            record: None,
         }
+    }
+
+    pub fn on_one_sheet(mut self) -> Document {
+        self.on_one_sheet = true;
+        self
     }
 
     pub fn fact(&mut self, name: &str, value: impl Into<String>) -> &mut Document {
@@ -372,6 +399,22 @@ impl Document {
                 Body::List(items) => {
                     for item in items {
                         out.push_str(&format!("- {}\n", text::md(item)));
+                    }
+                }
+                Body::Lines(lines) if lines.is_empty() => {
+                    out.push_str("Nothing in this period.\n");
+                }
+                Body::Lines(lines) => {
+                    for line in lines {
+                        if line.when.is_empty() {
+                            out.push_str(&format!("- {}\n", text::md(&line.text)));
+                        } else {
+                            out.push_str(&format!(
+                                "- **{}** {}\n",
+                                text::md(&line.when),
+                                text::md(&line.text)
+                            ));
+                        }
                     }
                 }
                 Body::Missing(unavailable) => {
@@ -471,6 +514,14 @@ impl Document {
                         write(vec![text::cell_line(&text::one_line(item))]);
                     }
                 }
+                Body::Lines(lines) => {
+                    for line in lines {
+                        write(vec![
+                            line.when.clone(),
+                            text::cell_line(&text::one_line(&line.text)),
+                        ]);
+                    }
+                }
                 Body::Missing(unavailable) => {
                     write(vec![
                         "not available".to_string(),
@@ -535,7 +586,11 @@ impl Document {
         out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
         out.push_str(&format!("<title>{}</title>\n", text::html(&self.title)));
         out.push_str(STYLE);
-        out.push_str("</head>\n<body>\n");
+        out.push_str(if self.on_one_sheet {
+            "</head>\n<body class=\"sheet\">\n"
+        } else {
+            "</head>\n<body>\n"
+        });
         out.push_str(&format!("<h1>{}</h1>\n", text::html(&self.title)));
         if !self.meta.is_empty() {
             out.push_str("<dl class=\"meta\">\n");
@@ -578,6 +633,26 @@ impl Document {
                         out.push_str(&format!("<li>{}</li>\n", text::html(item)));
                     }
                     out.push_str("</ul>\n");
+                }
+                Body::Lines(lines) if lines.is_empty() => {
+                    out.push_str("<p class=\"empty\">Nothing in this period.</p>\n");
+                }
+                Body::Lines(lines) => {
+                    // Without a single moment there is no column for them.
+                    let timed = lines.iter().any(|line| !line.when.is_empty());
+                    out.push_str("<table class=\"lines\">\n");
+                    for line in lines {
+                        out.push_str("<tr>");
+                        if timed {
+                            out.push_str(&format!("<th>{}</th>", text::html(&line.when)));
+                        }
+                        // A colleague's words may run from right to left.
+                        out.push_str(&format!(
+                            "<td dir=\"auto\">{}</td></tr>\n",
+                            text::html(&line.text)
+                        ));
+                    }
+                    out.push_str("</table>\n");
                 }
                 Body::Missing(unavailable) => {
                     out.push_str(&format!(
@@ -671,6 +746,25 @@ impl Document {
                         object.insert("kind".into(), json!("list"));
                         object.insert("items".into(), json!(items));
                     }
+                    Body::Lines(lines) => {
+                        object.insert("kind".into(), json!("lines"));
+                        object.insert(
+                            "lines".into(),
+                            Value::Array(
+                                lines
+                                    .iter()
+                                    .map(|line| {
+                                        json!({
+                                            "when": line.when,
+                                            "from": line.from,
+                                            "to": line.to,
+                                            "text": line.text,
+                                        })
+                                    })
+                                    .collect(),
+                            ),
+                        );
+                    }
                     Body::Missing(unavailable) => {
                         object.insert("kind".into(), json!("unavailable"));
                         object.insert("reason".into(), json!(unavailable.reason));
@@ -687,11 +781,15 @@ impl Document {
                 Value::Object(object)
             })
             .collect();
-        json!({
+        let mut document = json!({
             "title": self.title,
             "meta": Value::Object(meta),
             "sections": sections,
-        })
+        });
+        if let Some(record) = &self.record {
+            document["record"] = record.clone();
+        }
+        document
     }
 }
 
@@ -828,7 +926,19 @@ h3 { font-size: 1rem; margin: 1rem 0 .35rem; }
 pre { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #f6f7f9;
       border: 1px solid #d8dbe2; padding: .5rem .6rem; overflow-x: auto; white-space: pre; margin: .25rem 0; }
 img.drawing { max-width: 100%; height: auto; border: 1px solid #d8dbe2; }
-@media print { body { margin: 0; max-width: none; font-size: 11pt; }
+table.lines { font-size: inherit; }
+table.lines th, table.lines td { border: 0; background: none; padding: .1rem 0; }
+table.lines tr { background: none !important; }
+table.lines th { font-weight: 400; color: #4a4f5a; white-space: nowrap; width: 1%; padding-inline-end: .75rem;
+                 font-variant-numeric: tabular-nums; }
+body.sheet { font-size: 13px; line-height: 1.4; margin: 1.25rem auto; }
+body.sheet h1 { font-size: 1.3rem; margin-bottom: .35rem; }
+body.sheet h2 { font-size: 1rem; margin: .9rem 0 .2rem; padding-bottom: .1rem; }
+body.sheet p { margin: .1rem 0; }
+body.sheet dl.meta { margin-bottom: .5rem; }
+@media print { @page { margin: 12mm; }
+                body { margin: 0; max-width: none; font-size: 11pt; }
+                body.sheet { margin: 0; padding: 0; font-size: 9pt; line-height: 1.32; }
                 h2, h3 { break-after: avoid; } table { break-inside: auto; } tr { break-inside: avoid; }
                 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8pt; } }
 </style>

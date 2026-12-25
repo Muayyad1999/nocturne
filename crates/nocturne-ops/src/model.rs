@@ -465,6 +465,13 @@ pub struct NoteHead {
 
 // ----------------------------------------------------------- saved documents
 
+/// Who said *I have taken over*, and when.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TakenOver {
+    pub by: String,
+    pub at: i64,
+}
+
 /// A saved shift handover: the data sections exactly as the server generated
 /// them, plus whatever prose the outgoing engineer wrote.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -476,8 +483,17 @@ pub struct SavedHandover {
     pub data: serde_json::Value,
     /// The human part. The only field a client or a model may write.
     pub notes: String,
+    /// Whose handover it is: the name typed when it was saved. It stays,
+    /// whoever changes it later.
     pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken_over: Option<TakenOver>,
+    /// Who changed it last, when that was somebody else than its author.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<String>,
     pub created_at: i64,
+    /// When its words or its period were last changed. Taking it over is no
+    /// change to it.
     pub updated_at: i64,
 }
 
@@ -489,6 +505,8 @@ impl Default for SavedHandover {
             data: serde_json::Value::Null,
             notes: String::new(),
             author: String::new(),
+            taken_over: None,
+            changed_by: None,
             created_at: 0,
             updated_at: 0,
         }
@@ -496,6 +514,13 @@ impl Default for SavedHandover {
 }
 
 impl SavedHandover {
+    /// Nobody has said yet that they took it over. One that was saved before
+    /// that could be said is not waiting for anybody: nobody knows whether
+    /// it was taken over.
+    pub fn is_waiting(&self) -> bool {
+        self.taken_over.is_none() && self.data.get("happened").is_some()
+    }
+
     pub fn head(&self) -> HandoverHead {
         let count = |section: &str, field: &str| -> Option<u64> {
             self.data
@@ -509,6 +534,9 @@ impl SavedHandover {
             id: self.id.clone(),
             period: self.period,
             author: self.author.clone(),
+            waiting: self.is_waiting(),
+            taken_over: self.taken_over.clone(),
+            changed_by: self.changed_by.clone(),
             incidents_opened: count("incidents", "opened"),
             incidents_open: count("incidents", "open"),
             alerts_fired: count("alerts", "fired"),
@@ -525,7 +553,7 @@ impl SavedHandover {
     }
 
     pub fn search_text(&self) -> String {
-        self.notes.to_lowercase()
+        format!("{} {}", self.notes, self.author).to_lowercase()
     }
 }
 
@@ -534,6 +562,13 @@ pub struct HandoverHead {
     pub id: String,
     pub period: Period,
     pub author: String,
+    /// Nobody has said yet that they took it over.
+    #[serde(default)]
+    pub waiting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_over: Option<TakenOver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<String>,
     /// `null` where the section itself was unavailable — not zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incidents_opened: Option<u64>,

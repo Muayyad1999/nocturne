@@ -938,7 +938,6 @@ pub async fn suggest_links(app: &App, id: &str) -> AppResult<Value> {
         &devices,
         now_ms(),
         i64::from(config.suggest_lead_minutes) * 60_000,
-        i64::from(config.unplanned_grace_minutes) * 60_000,
     )
     .await;
     Ok(serde_json::to_value(suggestions)?)

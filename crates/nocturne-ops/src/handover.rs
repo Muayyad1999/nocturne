@@ -1,37 +1,241 @@
 //! The shift handover: what happened on my shift, what is still open, what
 //! the next person has to watch.
 //!
-//! Readable in two minutes, every item a real record with its id. The period
-//! is half-open, `[since, until)`, so two consecutive handovers neither
-//! overlap nor leave a minute unaccounted for.
+//! It belongs to whoever wrote it. It is read by somebody who has just come
+//! in, on one sheet, in two minutes, and it waits until that person has said
+//! *I have taken over*.
+//!
+//! The period is half-open, `[since, until)`, so two consecutive handovers
+//! neither overlap nor leave a minute unaccounted for. Everything in the data
+//! is a real record with its id; what a person reads of it is the sheet that
+//! [`crate::sheet`] makes, and the page and the paper show the same one.
 //!
 //! The prose (`notes`) is the only part a person — or a model asked to tidy
-//! the wording — may write. `handover.save` therefore **regenerates the data
-//! sections from the period** instead of storing what the client sent: a
-//! saved handover's numbers are always the server's own.
+//! the wording — may write. `handover.save` therefore **makes the data from
+//! the period** instead of storing what the client sent. Once saved, the data
+//! stays as it was that night: changing a word in the notes the next morning
+//! must not turn a night's handover into a morning's.
+
+use std::collections::{BTreeMap, HashSet};
 
 use nocturne_app::jobs::{self, JobFilter, JobState};
-use nocturne_app::store::LogQuery;
+use nocturne_app::store::Store;
 use nocturne_app::util::{new_id, now_ms};
 use nocturne_app::{App, AppBuilder, AppError, AppResult};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::before::Before;
 use crate::configs::{self, ConfigChange};
-use crate::evidence;
+use crate::coverage::{self, MadeBy, Verdict};
+use crate::evidence::{self, Evidence};
+use crate::happened::{self, Event, Map, SAME_MINUTES_MS, Said, WentDown};
 use crate::incidents;
-use crate::model::{HandoverHead, SavedHandover};
+use crate::model::{HandoverHead, IncidentHead, SavedHandover, TakenOver};
+use crate::overview;
+use crate::planned;
 use crate::reach;
 use crate::records::{self, Kind, Query, Record};
-use crate::refs::{AlertRef, ChangeRef, DeviceRef, Devices, JobRef, Period};
-use crate::render::{Cell, Document, Format, Section, Table, missing};
+use crate::refs::{AlertRef, ChangeRef, DeviceRef, Devices, JobRef, Period, is_false};
+use crate::render::{self, Document, Format, Section};
 use crate::settings;
-use crate::sources::{self, Reason, Unavailable};
+use crate::sheet::{self, Sheet};
+use crate::shiftlog::{self, LogLine};
+use crate::sources::{self, Alert, Gap, Reason, Unavailable};
 use crate::text;
-use crate::timefmt::{self, Zone};
+use crate::timefmt::Zone;
+use crate::trail;
 
 const WHAT: &str = "handover";
 const SCAN: usize = 1_000;
+
+/// An alert is part of an outage of its device when it was raised while the
+/// device was down, give or take the poll that noticed.
+const RAISED_AROUND_MS: i64 = 60_000;
+
+/// A name, not a paragraph.
+const MAX_NAME: usize = 200;
+
+// ------------------------------------------------------------ what is stored
+
+/// A thing, and whether the handover before this one told it already and it
+/// has not moved since (see [`crate::before`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Told<T> {
+    #[serde(flatten)]
+    pub item: T,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub known: bool,
+}
+
+impl<T> Told<T> {
+    fn new(item: T, known: bool) -> Told<T> {
+        Told { item, known }
+    }
+}
+
+/// Somebody took an alert, once. An alert that two people took has two.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Taken {
+    pub alert_id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceRef>,
+    pub at: i64,
+    /// What they wrote; empty when they wrote nothing.
+    pub note: String,
+    /// The alert was still open when the handover was made.
+    pub open: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Alerts {
+    pub fired: usize,
+    pub resolved: usize,
+    pub still_open: Vec<Told<AlertRef>>,
+    /// Every acknowledgement of the period, those overwritten since included.
+    pub taken: Vec<Told<Taken>>,
+    /// There were more than one read holds.
+    pub truncated: bool,
+}
+
+/// An incident as the handover tells it: with what was found out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HandedIncident {
+    #[serde(flatten)]
+    pub head: IncidentHead,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cause: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Incidents {
+    pub opened: Vec<Told<HandedIncident>>,
+    pub resolved: Vec<Told<HandedIncident>>,
+    pub open: Vec<Told<HandedIncident>>,
+}
+
+impl Incidents {
+    /// Every one of them, once.
+    pub fn heads(&self) -> Vec<IncidentHead> {
+        let mut heads: BTreeMap<&str, &IncidentHead> = BTreeMap::new();
+        for told in self.opened.iter().chain(&self.resolved).chain(&self.open) {
+            heads.insert(&told.item.head.id, &told.item.head);
+        }
+        heads.into_values().cloned().collect()
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChangesMade {
+    pub applied: Vec<Told<ChangeRef>>,
+    pub failed_or_rolled_back: Vec<Told<ChangeRef>>,
+    /// Waiting now, whenever it was planned: this is what the next shift has
+    /// to deal with.
+    pub awaiting_approval: Vec<ChangeRef>,
+    pub truncated: bool,
+}
+
+/// A configuration that moved, and whose doing it was.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ConfigMoved {
+    /// The device's name.
+    pub device: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lab: bool,
+    #[serde(flatten)]
+    pub change: ConfigChange,
+    /// The change that wrote this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_by: Option<MadeBy>,
+    /// No change made here wrote it. These are the interesting ones: somebody
+    /// was on the console.
+    #[serde(default)]
+    pub unplanned: bool,
+    /// It was settled whose doing it was. `false` for the first capture of a
+    /// device, which is nobody's change and is not asked about.
+    #[serde(default)]
+    pub checked: bool,
+    /// Why it was not settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Removed {
+    pub device_id: Option<String>,
+    pub name: String,
+    pub at: i64,
+    pub from: String,
+}
+
+/// Devices added, removed, that went down, and that are down now.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DevicesMoved {
+    pub added: Vec<Told<DeviceRef>>,
+    pub removed: Vec<Told<Removed>>,
+    pub went_down: Vec<WentDown>,
+    pub unreachable_now: Vec<DeviceRef>,
+    /// Honesty about the measurement: these have no reachability samples at
+    /// all, so they cannot appear in `went_down`.
+    pub without_reachability_samples: usize,
+    pub not_measured: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FailedBackup {
+    pub device_id: String,
+    pub device: String,
+    pub error: String,
+    pub last_backup_at: Option<i64>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Backups {
+    pub failed: Vec<Told<FailedBackup>>,
+}
+
+/// What was captured, oldest first: the items with their ids and hashes, not
+/// their content. A handover points at what there is to read.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub captured: Vec<Told<Evidence>>,
+}
+
+/// Collects sections and the reasons the missing ones are missing.
+#[derive(Default)]
+struct Sections {
+    object: serde_json::Map<String, Value>,
+    unavailable: Vec<Unavailable>,
+}
+
+impl Sections {
+    fn set(&mut self, name: &str, value: impl Serialize) -> AppResult<()> {
+        self.object
+            .insert(name.to_string(), serde_json::to_value(value)?);
+        Ok(())
+    }
+
+    fn missing(&mut self, name: &str, gap: Gap) {
+        self.object.insert(name.to_string(), Value::Null);
+        self.unavailable.push(gap.for_section(name));
+    }
+
+    fn failed(&mut self, name: &str, message: String) {
+        self.missing(name, Gap::failed(message));
+    }
+}
+
+// ------------------------------------------------------------------ gathering
 
 #[derive(Debug, Deserialize)]
 pub struct GenerateParams {
@@ -42,223 +246,245 @@ pub struct GenerateParams {
     pub until: Option<i64>,
 }
 
-/// Collects sections and the reasons the missing ones are missing.
-struct Sections {
-    object: serde_json::Map<String, Value>,
-    unavailable: Vec<Unavailable>,
-}
-
-impl Sections {
-    fn set(&mut self, name: &str, value: Value) {
-        self.object.insert(name.to_string(), value);
-    }
-
-    fn missing(&mut self, name: &str, gap: sources::Gap) {
-        self.object.insert(name.to_string(), Value::Null);
-        self.unavailable.push(gap.for_section(name));
-    }
-
-    fn failed(&mut self, name: &str, message: String) {
-        self.object.insert(name.to_string(), Value::Null);
-        self.unavailable.push(Unavailable {
-            section: name.to_string(),
-            reason: Reason::Failed,
-            message,
-        });
-    }
-}
-
-/// A configuration change as the handover reports it.
-#[derive(Debug, serde::Serialize)]
-pub struct ReportedConfigChange {
-    pub device: String,
-    #[serde(flatten)]
-    pub change: ConfigChange,
-    /// No applied change covers this device at this time. These are the
-    /// interesting ones: somebody was on the console.
-    pub unplanned: bool,
-    /// `false` when there was no change list to check against, so
-    /// `unplanned` could not be decided.
-    pub checked: bool,
-}
-
-/// A device that stopped answering during the shift.
-#[derive(Debug, serde::Serialize)]
-pub struct WentDown {
-    #[serde(flatten)]
-    pub device: DeviceRef,
-    pub at: i64,
-    pub down_ms: i64,
-    /// Still down when the period ended.
-    pub ongoing: bool,
-    /// Which samples this was read from.
-    pub from: String,
-}
-
-pub async fn generate(app: &App, params: &GenerateParams) -> AppResult<Value> {
-    let now = now_ms();
-    let until = params.until.unwrap_or(now);
-    if until <= params.since {
+fn period_of(since: i64, until: Option<i64>) -> AppResult<Period> {
+    let until = until.unwrap_or_else(now_ms);
+    if until <= since {
         return Err(AppError::invalid(
             "a handover period needs `until` after `since`",
         ));
     }
-    let period = Period {
-        since: params.since,
-        until,
-    };
-    let config = settings::get(app)?;
-    let grace = i64::from(config.unplanned_grace_minutes) * 60_000;
-    let devices = Devices::load(app)?;
-    let mut sections = Sections {
-        object: serde_json::Map::new(),
-        unavailable: Vec::new(),
-    };
-    sections.set("period", serde_json::to_value(period)?);
+    Ok(Period { since, until })
+}
 
-    let (alerts, changes, backups) = tokio::join!(
+pub async fn generate(app: &App, params: &GenerateParams) -> AppResult<Value> {
+    let period = period_of(params.since, params.until)?;
+    let before = Before::find(app.store(), period.until, i64::MAX, None)?;
+    with_sheet(app.store(), gather(app, period, &before).await?, period)
+}
+
+/// The data with the sheet that is made of it.
+fn with_sheet(store: &Store, mut data: Value, period: Period) -> AppResult<Value> {
+    data["sheet"] = serde_json::to_value(sheet_of(store, &data, period)?)?;
+    Ok(data)
+}
+
+fn sheet_of(store: &Store, data: &Value, period: Period) -> AppResult<Sheet> {
+    // "The last handover has it already" is worth something as long as that
+    // one is there to be opened. When it was deleted, this one tells it all.
+    let last_is_there = match data.pointer("/last/id").and_then(Value::as_str) {
+        Some(id) => records::head(store, Kind::Handover, id)?.is_some(),
+        None => false,
+    };
+    Ok(sheet::compose(data, period, last_is_there))
+}
+
+/// Everything the records say about a period.
+async fn gather(app: &App, period: Period, before: &Before) -> AppResult<Value> {
+    let now = now_ms();
+    let config = settings::get(app)?;
+    let devices = Devices::load(app)?;
+    let mut sections = Sections::default();
+    sections.set("period", period)?;
+
+    let (seen, open, changes, backups) = tokio::join!(
+        // Those that made themselves heard in the period…
         sources::alerts(app, json!({"since": period.since, "limit": SCAN})),
+        // …and those that are open and have been silent since before it. An
+        // alert nobody has looked at for two days is the one to hand over.
+        sources::alerts(app, json!({"state": "open", "limit": SCAN})),
         sources::changes(app, json!({"limit": SCAN})),
         sources::config_devices(app, None),
     );
 
-    match alerts {
-        Ok(alerts) => {
-            let reference = |alert: &sources::Alert| AlertRef::new(alert, &devices);
+    // -------- alerts
+    let mut taken: Vec<Taken> = Vec::new();
+    let mut listed: Vec<Alert> = Vec::new();
+    match both(seen, open).and_then(|(alerts, truncated)| {
+        let takes = acknowledged(app.store(), &alerts, &devices, period)
+            .map_err(|err| Gap::failed(err.message))?;
+        Ok((alerts, truncated, takes))
+    }) {
+        Ok((alerts, truncated, takes)) => {
             sections.set(
                 "alerts",
-                json!({
-                    "fired": alerts.iter().filter(|alert| period.contains(alert.started_at)).count(),
-                    "resolved": alerts
+                Alerts {
+                    fired: alerts
+                        .iter()
+                        .filter(|alert| period.contains(alert.started_at))
+                        .count(),
+                    resolved: alerts
                         .iter()
                         .filter(|alert| alert.resolved_at.is_some_and(|at| period.contains(at)))
                         .count(),
-                    "still_open": alerts
+                    still_open: alerts
                         .iter()
-                        .filter(|alert| alert.is_open())
-                        .map(reference)
-                        .collect::<Vec<_>>(),
-                    "truncated": alerts.len() >= SCAN,
-                }),
-            );
+                        .filter(|alert| alert.is_open() && alert.started_at < period.until)
+                        .map(|alert| {
+                            let alert = AlertRef::new(alert, &devices);
+                            let known = before.knows_alert(&alert);
+                            Told::new(alert, known)
+                        })
+                        .collect(),
+                    taken: takes
+                        .iter()
+                        .map(|take| {
+                            Told::new(take.clone(), before.knows_take(&take.alert_id, take.at))
+                        })
+                        .collect(),
+                    truncated,
+                },
+            )?;
+            taken = takes;
+            listed = alerts;
         }
         Err(gap) => sections.missing("alerts", gap),
     }
 
-    // Our own records: always there.
-    let incidents = incidents::in_period(app, period.since, period.until)?;
+    // -------- incidents: our own records, always there
+    let heads = incidents::in_period(app, period.since, period.until)?;
+    let mut handed: Vec<Told<HandedIncident>> = Vec::new();
+    for head in &heads {
+        handed.push(Told::new(
+            HandedIncident {
+                cause: incidents::load(app, &head.id)?.root_cause,
+                head: head.clone(),
+            },
+            !head.state.is_open() && before.knows_resolved(&head.id),
+        ));
+    }
+    let pick = |want: &dyn Fn(&IncidentHead) -> bool| -> Vec<Told<HandedIncident>> {
+        handed
+            .iter()
+            .filter(|told| want(&told.item.head))
+            .cloned()
+            .collect()
+    };
     sections.set(
         "incidents",
-        json!({
-            "opened": incidents
-                .iter()
-                .filter(|incident| period.contains(incident.started_at))
-                .collect::<Vec<_>>(),
-            "resolved": incidents
-                .iter()
-                .filter(|incident| incident.resolved_at.is_some_and(|at| period.contains(at)))
-                .collect::<Vec<_>>(),
-            "open": incidents
-                .iter()
-                .filter(|incident| incident.state.is_open())
-                .collect::<Vec<_>>(),
-        }),
-    );
+        Incidents {
+            opened: pick(&|head| period.contains(head.started_at)),
+            resolved: pick(&|head| head.resolved_at.is_some_and(|at| period.contains(at))),
+            open: pick(&|head| head.state.is_open()),
+        },
+    )?;
 
-    // The windows in which a change was working on a device, for deciding
-    // whether a configuration change was planned.
-    let mut applied_windows: Vec<(Vec<String>, i64, i64)> = Vec::new();
-    let mut have_changes = false;
-    match changes {
-        Ok(changes) => {
-            have_changes = true;
-            for change in &changes {
-                if change.was_executed() {
-                    applied_windows.push((
-                        change.devices().unwrap_or_default(),
-                        change.created_at,
-                        change.updated_at,
-                    ));
+    // -------- devices, what happened to them, and the work that was planned
+    match devices_section(
+        app,
+        &devices,
+        period,
+        config.availability_max_devices,
+        before,
+    ) {
+        Ok((moved, unwatched)) => {
+            let mut events = events_of(app, &devices, &moved.went_down).await;
+            match planned::in_period(app, &devices, &unwatched, period, &mut events).await {
+                Ok(mut work) => {
+                    for work in &mut work {
+                        work.known = before.knows_planned(work);
+                    }
+                    sections.set("planned", work)?;
                 }
+                Err(gap) => sections.missing("planned", gap),
             }
-            let keep = |want: fn(&sources::ChangeSummary) -> bool| {
-                changes
-                    .iter()
-                    .filter(|change| want(change) && period.contains(change.updated_at))
-                    .map(ChangeRef::from)
-                    .collect::<Vec<_>>()
-            };
-            sections.set(
-                "changes",
-                json!({
-                    "applied": keep(sources::ChangeSummary::is_applied),
-                    "failed_or_rolled_back": keep(sources::ChangeSummary::is_failure),
-                    // Waiting now, whenever it was planned: this is what the
-                    // next shift has to deal with.
-                    "awaiting_approval": changes
-                        .iter()
-                        .filter(|change| change.is_awaiting_approval())
-                        .map(ChangeRef::from)
-                        .collect::<Vec<_>>(),
-                    "truncated": changes.len() >= SCAN,
-                }),
-            );
+            happened::name_incidents(&mut events, &heads);
+            attach_notes(&mut events, &listed, &taken);
+            for event in &mut events {
+                event.known = before.knows_event(event);
+            }
+            sections.set("happened", happened::fold_repeats(events))?;
+            sections.set("devices", moved)?;
         }
-        Err(gap) => sections.missing("changes", gap),
+        // Without the samples nobody knows what went down, and planned work
+        // of which that is not known is not told as if nothing had.
+        Err(err) => {
+            for section in ["devices", "happened", "planned"] {
+                sections.failed(section, err.message.clone());
+            }
+        }
     }
 
+    // -------- configurations that moved, and whose doing that was
     let device_ids: Vec<String> = devices
         .rows()
         .iter()
         .map(|row| row.device.id.clone())
         .collect();
     match configs::changes_in(app.store(), &device_ids, period) {
-        Ok((changes, _truncated)) => {
-            let reported: Vec<ReportedConfigChange> = changes
-                .into_iter()
-                .map(|change| {
-                    let planned = applied_windows.iter().any(|(devices, from, to)| {
-                        devices.contains(&change.device_id)
-                            && change.at >= from - grace
-                            && change.at <= to + grace
-                    });
-                    ReportedConfigChange {
-                        device: devices.name(&change.device_id),
-                        unplanned: have_changes && !planned,
-                        checked: have_changes,
-                        change,
-                    }
-                })
-                .collect();
-            sections.set("config_changes", serde_json::to_value(reported)?);
+        Ok((moved, cut)) => {
+            sections.set(
+                "config_changes",
+                config_section(app, &devices, moved, &changes, before).await,
+            )?;
+            if !cut.is_empty() {
+                let cut: Vec<String> = cut.iter().map(|id| devices.name(id)).collect();
+                sections.set("config_changes_cut", cut)?;
+            }
         }
         Err(err) => sections.failed("config_changes", err.message),
     }
 
-    match devices_section(app, &devices, period, config.availability_max_devices) {
-        Ok(value) => sections.set("devices", value),
-        Err(err) => sections.failed("devices", err.message),
+    // -------- changes
+    match changes {
+        Ok(changes) => {
+            let keep = |want: fn(&sources::ChangeSummary) -> bool| {
+                changes
+                    .iter()
+                    .filter(|change| want(change) && period.contains(change.updated_at))
+                    .map(|change| {
+                        let change = ChangeRef::from(change);
+                        let known = before.knows_change(&change);
+                        Told::new(change, known)
+                    })
+                    .collect()
+            };
+            sections.set(
+                "changes",
+                ChangesMade {
+                    applied: keep(sources::ChangeSummary::is_applied),
+                    failed_or_rolled_back: keep(sources::ChangeSummary::is_failure),
+                    awaiting_approval: changes
+                        .iter()
+                        .filter(|change| change.is_awaiting_approval())
+                        .map(ChangeRef::from)
+                        .collect(),
+                    truncated: changes.len() >= SCAN,
+                },
+            )?;
+        }
+        Err(gap) => sections.missing("changes", gap),
     }
 
+    // -------- what failed
     match backups {
         Ok(rows) => sections.set(
             "backups",
-            json!({
-                "failed": rows
+            Backups {
+                failed: rows
                     .iter()
-                    .filter(|row| row.last_error.as_deref().is_some_and(|error| !error.is_empty()))
-                    .map(|row| json!({
-                        "device_id": row.device_id,
-                        "device": row.name.clone().unwrap_or_else(|| devices.name(&row.device_id)),
-                        "error": row.last_error,
-                        "last_backup_at": row.running.as_ref().map(|head| head.fetched_at),
-                    }))
-                    .collect::<Vec<_>>(),
-            }),
-        ),
+                    .filter_map(|row| {
+                        let error = row
+                            .last_error
+                            .as_deref()
+                            .filter(|error| !error.is_empty())?;
+                        Some(Told::new(
+                            FailedBackup {
+                                device_id: row.device_id.clone(),
+                                device: row
+                                    .name
+                                    .clone()
+                                    .unwrap_or_else(|| devices.name(&row.device_id)),
+                                error: error.to_string(),
+                                last_backup_at: row.running.as_ref().map(|head| head.fetched_at),
+                            },
+                            before.knows_backup(&row.device_id, error),
+                        ))
+                    })
+                    .collect(),
+            },
+        )?,
         Err(gap) => sections.missing("backups", gap),
     }
-
     match jobs::list(
         app,
         &JobFilter {
@@ -269,231 +495,639 @@ pub async fn generate(app: &App, params: &GenerateParams) -> AppResult<Value> {
     ) {
         Ok(finished) => sections.set(
             "jobs_failed",
-            serde_json::to_value(
-                finished
-                    .iter()
-                    .filter(|job| job.state == JobState::Failed)
-                    .filter(|job| job.finished_at.is_some_and(|at| period.contains(at)))
-                    .map(JobRef::from)
-                    .collect::<Vec<_>>(),
-            )?,
-        ),
+            finished
+                .iter()
+                .filter(|job| job.state == JobState::Failed)
+                .filter(|job| job.finished_at.is_some_and(|at| period.contains(at)))
+                .map(|job| Told::new(JobRef::from(job), before.knows_job(&job.id)))
+                .collect::<Vec<_>>(),
+        )?,
         Err(err) => sections.failed("jobs_failed", err.message),
     }
 
-    // Our own records again: what was captured during the shift. The items
-    // themselves, with their ids and hashes, not their content — a handover
-    // is read in two minutes and points at what there is to read.
+    // -------- our own records again: what was captured and what was written
     match evidence::captured_in(app, period) {
-        Ok(captured) => sections.set("evidence", json!({"captured": captured})),
+        Ok(captured) => sections.set(
+            "evidence",
+            Kept {
+                captured: captured
+                    .into_iter()
+                    .map(|item| {
+                        let known = before.knows_evidence(&item.id);
+                        Told::new(item, known)
+                    })
+                    .collect(),
+            },
+        )?,
         Err(err) => sections.failed("evidence", err.message),
     }
+    match shiftlog::written_in(app.store(), period) {
+        Ok(lines) => sections.set(
+            "log",
+            lines
+                .into_iter()
+                .map(|line: LogLine| {
+                    let known = before.knows_line(&line.id);
+                    Told::new(line, known)
+                })
+                .collect::<Vec<_>>(),
+        )?,
+        Err(err) => sections.failed("log", err.message),
+    }
 
-    sections.set("notes", json!(""));
-    sections.set("unavailable", serde_json::to_value(&sections.unavailable)?);
-    sections.set("generated_at", json!(now));
+    if let Some(last) = &before.last {
+        sections.set("last", last)?;
+    }
+    sections.set("notes", "")?;
+    sections.set("generated_at", now)?;
+    let unavailable = std::mem::take(&mut sections.unavailable);
+    sections.set("unavailable", unavailable)?;
     Ok(Value::Object(sections.object))
 }
 
-/// Devices added, removed, that went down, and that are down now.
+/// Two reads of the alert list as one, each alert once, and whether either
+/// was cut short.
+fn both(
+    seen: Result<Vec<Alert>, Gap>,
+    open: Result<Vec<Alert>, Gap>,
+) -> Result<(Vec<Alert>, bool), Gap> {
+    let (mut alerts, open) = (seen?, open?);
+    let truncated = alerts.len() >= SCAN || open.len() >= SCAN;
+    let known: HashSet<String> = alerts.iter().map(|alert| alert.id.clone()).collect();
+    alerts.extend(open.into_iter().filter(|alert| !known.contains(&alert.id)));
+    Ok((alerts, truncated))
+}
+
+/// Who took an alert in the period, oldest first. The alert keeps only the
+/// last note; the trail has every one.
+fn acknowledged(
+    store: &Store,
+    alerts: &[Alert],
+    devices: &Devices,
+    period: Period,
+) -> AppResult<Vec<Taken>> {
+    let mut taken: Vec<Taken> = trail::entries(store, "alert.ack", Some(period))?
+        .iter()
+        .filter_map(|entry| {
+            let field = |name: &str| entry.body.as_ref()?.get(name)?.as_str();
+            let alert_id = field("alert_id")?;
+            let alert = alerts.iter().find(|alert| alert.id == alert_id);
+            Some(Taken {
+                alert_id: alert_id.to_string(),
+                title: alert
+                    .map(|alert| alert.title.clone())
+                    .or_else(|| trail::quoted(&entry.message))
+                    .unwrap_or_else(|| "an alert that is gone".to_string()),
+                device: entry.device_id.as_deref().map(|id| devices.reference(id)),
+                at: entry.ts,
+                note: field("note").unwrap_or_default().trim().to_string(),
+                open: alert.is_some_and(Alert::is_open),
+            })
+        })
+        .collect();
+    taken.sort_by_key(|take| take.at);
+    Ok(taken)
+}
+
+/// The outages put together into events, by time, site and what is plugged
+/// into what.
+async fn events_of(app: &App, devices: &Devices, went_down: &[WentDown]) -> Vec<Event> {
+    // One device is one event without a map. A build without a topology, or
+    // one that does not answer, loses nothing but the wiring: time and site
+    // still say what belongs together.
+    let map = if went_down.len() > 1 {
+        sources::physical_map(app).await.unwrap_or_default()
+    } else {
+        Map::default()
+    };
+    // Devices that are polled every ten minutes notice one cut ten minutes
+    // apart.
+    let slowest = went_down
+        .iter()
+        .filter_map(|down| devices.get(&down.device.id))
+        .map(|row| i64::from(row.device.monitor.interval_s) * 1_000)
+        .max()
+        .unwrap_or(0);
+    happened::events(went_down, &map, SAME_MINUTES_MS.max(slowest * 3 / 2))
+}
+
+/// What people wrote when they took an alert of an event stands with it.
+fn attach_notes(events: &mut [Event], alerts: &[Alert], taken: &[Taken]) {
+    for event in events {
+        let until = event
+            .to
+            .unwrap_or(i64::MAX)
+            .saturating_add(RAISED_AROUND_MS);
+        for take in taken.iter().filter(|take| !take.note.is_empty()) {
+            let of_this_event = alerts
+                .iter()
+                .find(|alert| alert.id == take.alert_id)
+                .is_some_and(|alert| {
+                    (event.from - RAISED_AROUND_MS..=until).contains(&alert.started_at)
+                        && event
+                            .devices
+                            .iter()
+                            .any(|part| Some(part.device.id.as_str()) == alert.device_id.as_deref())
+                });
+            if of_this_event {
+                event.notes.push(Said {
+                    at: take.at,
+                    text: take.note.clone(),
+                    alert_id: take.alert_id.clone(),
+                });
+            }
+        }
+    }
+}
+
+/// The configurations that moved, each with whose doing it was.
+async fn config_section(
+    app: &App,
+    devices: &Devices,
+    moved: Vec<ConfigChange>,
+    changes: &Result<Vec<sources::ChangeSummary>, Gap>,
+    before: &Before,
+) -> Vec<Told<ConfigMoved>> {
+    // The first capture of a device is a baseline. Nobody changed anything,
+    // so nobody is asked who did.
+    let asked: Vec<ConfigChange> = moved
+        .iter()
+        .filter(|change| !change.first)
+        .cloned()
+        .collect();
+    let listed = match changes {
+        Ok(listed) => coverage::Changes {
+            listed: Ok(listed),
+            cut: listed.len() >= SCAN,
+        },
+        Err(gap) => coverage::Changes {
+            listed: Err(gap),
+            cut: false,
+        },
+    };
+    let mut verdicts = coverage::judge(app, &asked, &listed).await.into_iter();
+    moved
+        .into_iter()
+        .map(|change| {
+            let verdict = (!change.first).then(|| verdicts.next()).flatten();
+            let known = before.knows_version(change.version_id);
+            Told::new(
+                ConfigMoved {
+                    device: devices.name(&change.device_id),
+                    lab: devices
+                        .get(&change.device_id)
+                        .is_some_and(|row| row.device.lab.is_some()),
+                    unplanned: verdict == Some(Verdict::Outside),
+                    checked: matches!(verdict, Some(Verdict::Outside | Verdict::Change(_))),
+                    made_by: verdict.as_ref().and_then(Verdict::made_by).cloned(),
+                    why: match &verdict {
+                        Some(Verdict::Unknown(why)) => Some(why.clone()),
+                        _ => None,
+                    },
+                    change,
+                },
+                known,
+            )
+        })
+        .collect()
+}
+
+/// What happened to the inventory and to its reachability, and the devices
+/// that have no reachability samples at all.
 fn devices_section(
     app: &App,
     devices: &Devices,
     period: Period,
     max_measured: usize,
-) -> AppResult<Value> {
-    let added: Vec<DeviceRef> = devices
+    before: &Before,
+) -> AppResult<(DevicesMoved, HashSet<String>)> {
+    let added = devices
         .rows()
         .iter()
         .filter(|row| period.contains(row.device.created_at))
-        .map(DeviceRef::from)
+        .map(|row| Told::new(DeviceRef::from(row), before.knows_added(&row.device.id)))
         .collect();
 
     // A deleted device leaves no record but the audit trail, so that is
     // where "removed" comes from, name and all.
-    let removed: Vec<Value> = app
-        .store()
-        .log_query(&LogQuery {
-            stream: Some("audit".into()),
-            since: Some(period.since),
-            until: Some(period.until - 1),
-            text: Some("device.delete".into()),
-            limit: Some(500),
-            ..LogQuery::default()
-        })?
+    let removed = trail::entries(app.store(), "device.delete", Some(period))?
         .iter()
-        .filter(|entry| entry.source == "device.delete")
         .map(|entry| {
-            json!({
-                "device_id": entry.device_id,
-                "name": quoted(&entry.message).unwrap_or_else(|| entry
-                    .device_id
-                    .clone()
-                    .unwrap_or_default()),
-                "at": entry.ts,
-                "from": format!("audit entry {}", entry.id),
-            })
+            let name = trail::quoted(&entry.message)
+                .or_else(|| entry.device_id.clone())
+                .unwrap_or_default();
+            let known = before.knows_removed(&name, entry.ts);
+            Told::new(
+                Removed {
+                    device_id: entry.device_id.clone(),
+                    name,
+                    at: entry.ts,
+                    from: format!("audit entry {}", entry.id),
+                },
+                known,
+            )
         })
         .collect();
 
     let mut went_down: Vec<WentDown> = Vec::new();
-    let mut not_measured = 0usize;
-    for row in devices.rows().iter().take(max_measured) {
-        match reach::of_device(app.store(), &row.device, period.since, period.until)? {
-            Some((series, analysis)) => {
-                for outage in &analysis.outages {
-                    if period.contains(outage.start) {
-                        went_down.push(WentDown {
-                            device: DeviceRef::from(row),
-                            at: outage.start,
-                            down_ms: outage.down_ms,
-                            ongoing: outage.ongoing,
-                            from: format!(
-                                "`{}` samples of device `{}` ({})",
-                                reach::METRIC,
-                                row.device.id,
-                                series.resolution.label()
-                            ),
-                        });
-                    }
-                }
-            }
-            // Nothing has ever recorded this device's reachability, so
-            // whether it went down is unknown — not "no".
-            None => not_measured += 1,
+    // Nothing has ever recorded these devices' reachability, so whether they
+    // went down is unknown — not "no".
+    let mut unwatched: HashSet<String> = HashSet::new();
+    let mut not_measured = 0;
+    for (index, row) in devices.rows().iter().enumerate() {
+        if index >= max_measured {
+            unwatched.insert(row.device.id.clone());
+            not_measured += 1;
+            continue;
+        }
+        let Some((series, analysis)) =
+            reach::of_device(app.store(), &row.device, period.since, period.until)?
+        else {
+            unwatched.insert(row.device.id.clone());
+            continue;
+        };
+        for (index, outage) in analysis.outages.iter().enumerate() {
+            // The first one may have been going on when the shift began.
+            let at = match index {
+                0 => reach::began(app.store(), &row.device, outage.start)?,
+                _ => outage.start,
+            };
+            went_down.push(WentDown {
+                device: DeviceRef::from(row),
+                at,
+                down_ms: outage.down_ms + (outage.start - at),
+                ongoing: outage.ongoing,
+                from: format!(
+                    "`{}` samples of device `{}` ({})",
+                    reach::METRIC,
+                    row.device.id,
+                    series.resolution.label()
+                ),
+            });
         }
     }
     went_down.sort_by_key(|down| down.at);
 
-    Ok(json!({
-        "added": added,
-        "removed": removed,
-        "went_down": went_down,
-        "unreachable_now": devices
-            .rows()
-            .iter()
-            .filter(|row| row.state.reachable == Some(false))
-            .map(DeviceRef::from)
-            .collect::<Vec<_>>(),
-        // Honesty about the measurement: these devices have no reachability
-        // samples at all, so they cannot appear in `went_down`.
-        "without_reachability_samples": not_measured,
-        "not_measured": devices.rows().len().saturating_sub(max_measured),
-    }))
+    Ok((
+        DevicesMoved {
+            added,
+            removed,
+            went_down,
+            unreachable_now: devices
+                .rows()
+                .iter()
+                .filter(|row| row.state.reachable == Some(false))
+                .map(DeviceRef::from)
+                .collect(),
+            without_reachability_samples: unwatched.len() - not_measured,
+            not_measured,
+        },
+        unwatched,
+    ))
 }
 
-/// The text between the first pair of backticks, which is how the core's
-/// audit messages carry a device's name.
-fn quoted(message: &str) -> Option<String> {
-    let (_, rest) = message.split_once('`')?;
-    let (name, _) = rest.split_once('`')?;
-    (!name.is_empty()).then(|| name.to_string())
-}
-
-// --------------------------------------------------------------------- save
+// ----------------------------------------------------------- a saved handover
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct SaveParams {
     /// The generated document. Only its `period` is read: the data sections
-    /// are generated again here, so nothing a client or a model wrote can
-    /// end up in them.
+    /// are made here, so nothing a client or a model wrote can end up in them.
     pub handover: Option<Value>,
     /// The period, when the whole document is not being sent back.
     pub since: Option<i64>,
     pub until: Option<i64>,
-    /// The human part of the handover. The only field that is stored as sent.
-    pub notes: String,
+    /// The human part. The only field that is stored as sent; left out, the
+    /// words of a handover that is being changed stay as they are.
+    pub notes: Option<String>,
+    /// Who writes it, or, with `id`, who changes it.
     pub author: String,
-    /// Update a handover saved earlier instead of making a new one.
+    /// The handover to change. Without it, saving makes a new one, whatever
+    /// else is there.
     pub id: Option<String>,
+    /// With `id`: the `updated_at` it was opened with.
+    pub seen_at: Option<i64>,
+    /// The clock of whoever saves it, for the sentence in the audit trail.
+    pub utc_offset_minutes: Option<i32>,
+}
+
+impl SaveParams {
+    fn period(&self) -> AppResult<Option<Period>> {
+        let from_document = self
+            .handover
+            .as_ref()
+            .and_then(|document| document.get("period").cloned())
+            .and_then(|period| serde_json::from_value::<Period>(period).ok());
+        match (from_document, self.since) {
+            (Some(period), _) => period_of(period.since, Some(period.until)).map(Some),
+            (None, Some(since)) => period_of(since, self.until).map(Some),
+            (None, None) => Ok(None),
+        }
+    }
+}
+
+/// A name as it is stored: on one line, and short enough to be one.
+fn name(typed: &str) -> AppResult<String> {
+    let name = text::one_line(typed);
+    let length = name.chars().count();
+    if length > MAX_NAME {
+        return Err(AppError::invalid(format!(
+            "a name is at most {MAX_NAME} characters, and this is {length}"
+        )));
+    }
+    Ok(name)
 }
 
 pub async fn save(app: &App, params: SaveParams) -> AppResult<Value> {
-    text::prose("a handover's notes", &params.notes)?;
-    let from_document = params
-        .handover
-        .as_ref()
-        .and_then(|document| document.get("period").cloned())
-        .and_then(|period| serde_json::from_value::<Period>(period).ok());
-    let period = match (from_document, params.since, params.until) {
-        (Some(period), _, _) => period,
-        (None, Some(since), until) => Period {
-            since,
-            until: until.unwrap_or_else(now_ms),
-        },
-        (None, None, _) => {
-            return Err(AppError::invalid(
-                "say which period to save: send the generated handover back, or `since` and `until`",
-            ));
-        }
-    };
-    // Generated here, never taken from the request.
-    let data = generate(
-        app,
-        &GenerateParams {
-            since: period.since,
-            until: Some(period.until),
-        },
-    )
-    .await?;
-    let now = now_ms();
-    let existing = match &params.id {
-        Some(id) => Some(load(app, id)?),
-        None => None,
-    };
-    let mut saved = SavedHandover {
-        id: params.id.clone().unwrap_or_else(new_id),
-        period,
-        data,
-        notes: params.notes.clone(),
-        author: params.author.clone(),
-        created_at: existing.as_ref().map_or(now, |saved| saved.created_at),
-        updated_at: now,
-    };
-    if saved.author.is_empty()
-        && let Some(existing) = &existing
-    {
-        saved.author = existing.author.clone();
+    if let Some(notes) = &params.notes {
+        text::prose("a handover's notes", notes)?;
     }
-    store(app, &saved)?;
-    app.publish("handover.changed", &saved.head());
+    let zone = Zone::resolve(params.utc_offset_minutes)?;
+    let author = name(&params.author)?;
+    let period = params.period()?;
+    let saved = match params.id.as_deref().filter(|id| !id.is_empty()) {
+        None => write(app, period, params.notes, author, &zone).await?,
+        Some(id) => change(app, id, params.seen_at, period, params.notes, author, &zone).await?,
+    };
+    shown(app.store(), saved)
+}
+
+/// A new handover. It never touches one that is there: two people who hand
+/// over the same night write two.
+async fn write(
+    app: &App,
+    period: Option<Period>,
+    notes: Option<String>,
+    author: String,
+    zone: &Zone,
+) -> AppResult<SavedHandover> {
+    let period = period.ok_or_else(|| {
+        AppError::invalid(
+            "say which period to save: send the generated handover back, or `since` and `until`",
+        )
+    })?;
+    if author.is_empty() {
+        return Err(AppError::invalid(
+            "say who writes it: the next shift has to know whom to ask",
+        ));
+    }
+    let now = now_ms();
+    let before = Before::find(app.store(), period.until, now, None)?;
+    let saved = SavedHandover {
+        id: new_id(),
+        period,
+        data: gather(app, period, &before).await?,
+        notes: notes.unwrap_or_default(),
+        author,
+        created_at: now,
+        updated_at: now,
+        ..SavedHandover::default()
+    };
+    records::save(app.store(), Kind::Handover, &record(&saved)?)?;
+    announce(app, &saved);
     app.audit(
         "handover.save",
         None,
-        format!(
-            "Saved the shift handover for {} to {}",
-            saved.period.since, saved.period.until
-        ),
+        format!("Saved {}", described(&saved, zone)),
         json!({
             "handover_id": saved.id,
             "period": saved.period,
             "data_regenerated": true,
+            "by": saved.author,
         }),
     );
-    Ok(serde_json::to_value(&saved)?)
+    Ok(saved)
 }
 
-fn store(app: &App, saved: &SavedHandover) -> AppResult<()> {
-    records::save(
-        app.store(),
-        Kind::Handover,
-        &Record {
-            id: saved.id.clone(),
-            sort: saved.period.until,
-            facet: String::new(),
-            head: serde_json::to_string(&saved.head())?,
-            search: saved.search_text(),
-            body: serde_json::to_string(saved)?,
-            links: Vec::new(),
+/// Change one that is there. The words change; what the records said that
+/// night stays, unless it is to be about other hours.
+async fn change(
+    app: &App,
+    id: &str,
+    seen_at: Option<i64>,
+    period: Option<Period>,
+    notes: Option<String>,
+    author: String,
+    zone: &Zone,
+) -> AppResult<SavedHandover> {
+    let Some(seen_at) = seen_at else {
+        return Err(AppError::invalid(
+            "to change a handover, send `seen_at`: the `updated_at` it was opened with",
+        ));
+    };
+    let stored = load(app, id)?;
+    if stored.updated_at != seen_at {
+        return Err(changed_meanwhile(app, stored)?);
+    }
+    let data = match period.filter(|period| *period != stored.period) {
+        Some(period) => {
+            let before = Before::find(app.store(), period.until, stored.created_at, Some(id))?;
+            Some((period, gather(app, period, &before).await?))
+        }
+        None => None,
+    };
+    let regenerated = data.is_some();
+    // Making the data took a moment, and somebody may have saved meanwhile:
+    // what counts is the record as it is when this is written.
+    let written = records::update(app.store(), Kind::Handover, id, WHAT, |body| {
+        let mut saved: SavedHandover = serde_json::from_str(body)?;
+        if saved.updated_at != seen_at {
+            return Ok((None, Err(saved)));
+        }
+        if let Some((period, data)) = data {
+            saved.period = period;
+            saved.data = data;
+        }
+        if let Some(notes) = notes {
+            saved.notes = notes;
+        }
+        saved.changed_by =
+            (!author.is_empty() && !same_name(&author, &saved.author)).then_some(author);
+        // Never the moment it was opened with, however quick the hand.
+        saved.updated_at = now_ms().max(seen_at + 1);
+        Ok((Some(record(&saved)?), Ok(saved)))
+    })?;
+    let saved = match written {
+        Ok(saved) => saved,
+        Err(stored) => return Err(changed_meanwhile(app, stored)?),
+    };
+    announce(app, &saved);
+    app.audit(
+        "handover.save",
+        None,
+        match &saved.changed_by {
+            Some(who) => format!("{who} changed {}", described(&saved, zone)),
+            None => format!("Changed {}", described(&saved, zone)),
         },
+        json!({
+            "handover_id": saved.id,
+            "period": saved.period,
+            "data_regenerated": regenerated,
+            "by": saved.changed_by.as_ref().unwrap_or(&saved.author),
+        }),
+    );
+    Ok(saved)
+}
+
+/// The refusal to write over what somebody else has saved, with what they
+/// saved, so that both can be read side by side.
+fn changed_meanwhile(app: &App, stored: SavedHandover) -> AppResult<AppError> {
+    let who = match (&stored.changed_by, stored.author.as_str()) {
+        (Some(who), _) => who.clone(),
+        (None, "") => "Somebody".to_string(),
+        (None, author) => author.to_string(),
+    };
+    Ok(AppError::conflict(format!(
+        "{who} has changed this handover since you opened it"
+    ))
+    .with_details(json!({"handover": shown(app.store(), stored)?})))
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// A handover in a sentence of the audit trail: whose it is, and which hours
+/// it is about, on a clock that is named.
+fn described(saved: &SavedHandover, zone: &Zone) -> String {
+    let from = match saved.author.as_str() {
+        "" => String::new(),
+        author => format!(" from {author}"),
+    };
+    format!(
+        "the shift handover{from} for {} to {} ({})",
+        zone.datetime(saved.period.since),
+        zone.datetime(saved.period.until),
+        zone.label()
     )
+}
+
+/// Tell every screen, the first page's "nobody has taken over yet" included.
+fn announce(app: &App, saved: &SavedHandover) {
+    overview::forget(app);
+    app.publish("handover.changed", &saved.head());
+}
+
+fn record(saved: &SavedHandover) -> AppResult<Record> {
+    Ok(Record {
+        id: saved.id.clone(),
+        sort: saved.period.until,
+        facet: String::new(),
+        head: serde_json::to_string(&saved.head())?,
+        search: saved.search_text(),
+        body: serde_json::to_string(saved)?,
+        links: Vec::new(),
+    })
 }
 
 pub fn load(app: &App, id: &str) -> AppResult<SavedHandover> {
     let body = records::body(app.store(), Kind::Handover, id)?
         .ok_or_else(|| AppError::not_found(format!("{WHAT} `{id}`")))?;
     serde_json::from_str(&body).map_err(AppError::from)
+}
+
+/// A saved handover as it is answered: with its sheet, which is made of what
+/// was stored each time it is read.
+fn shown(store: &Store, mut saved: SavedHandover) -> AppResult<Value> {
+    if saved.data.is_object() {
+        saved.data = with_sheet(store, saved.data, saved.period)?;
+    }
+    serde_json::to_value(&saved).map_err(AppError::from)
+}
+
+pub fn get(app: &App, id: &str) -> AppResult<Value> {
+    shown(app.store(), load(app, id)?)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TakeOverParams {
+    pub id: String,
+    /// Who takes over.
+    #[serde(default)]
+    pub author: String,
+}
+
+/// *I have taken over*: the name and the time stay with the handover, and
+/// nobody is asked about it any more.
+pub fn take_over(app: &App, params: &TakeOverParams) -> AppResult<Value> {
+    let by = name(&params.author)?;
+    if by.is_empty() {
+        return Err(AppError::invalid(
+            "say who takes over: whoever wrote it wants to know who has it now",
+        ));
+    }
+    enum Outcome {
+        Taken,
+        /// Pressed twice, or in two windows.
+        Already,
+        SomebodyElse(String),
+    }
+    let (saved, outcome) =
+        records::update(app.store(), Kind::Handover, &params.id, WHAT, |body| {
+            let mut saved: SavedHandover = serde_json::from_str(body)?;
+            if let Some(taken) = &saved.taken_over {
+                let outcome = if same_name(&taken.by, &by) {
+                    Outcome::Already
+                } else {
+                    Outcome::SomebodyElse(taken.by.clone())
+                };
+                return Ok((None, (saved, outcome)));
+            }
+            saved.taken_over = Some(TakenOver {
+                by: by.clone(),
+                at: now_ms(),
+            });
+            Ok((Some(record(&saved)?), (saved, Outcome::Taken)))
+        })?;
+    match outcome {
+        Outcome::Already => {}
+        Outcome::SomebodyElse(who) => {
+            return Err(
+                AppError::conflict(format!("{who} has taken this handover over already"))
+                    .with_details(json!({"handover": shown(app.store(), saved)?})),
+            );
+        }
+        Outcome::Taken => {
+            announce(app, &saved);
+            app.audit(
+                "handover.take_over",
+                None,
+                format!(
+                    "{by} took over {}",
+                    described(&saved, &Zone::resolve(None)?)
+                ),
+                json!({"handover_id": saved.id, "by": by}),
+            );
+        }
+    }
+    shown(app.store(), saved)
+}
+
+/// Pressed by mistake: nobody has taken it over.
+pub fn give_back(app: &App, id: &str) -> AppResult<Value> {
+    let (saved, was) = records::update(app.store(), Kind::Handover, id, WHAT, |body| {
+        let mut saved: SavedHandover = serde_json::from_str(body)?;
+        let was = saved.taken_over.take();
+        let record = match &was {
+            Some(_) => Some(record(&saved)?),
+            None => None,
+        };
+        Ok((record, (saved, was)))
+    })?;
+    if let Some(was) = was {
+        announce(app, &saved);
+        app.audit(
+            "handover.give_back",
+            None,
+            format!(
+                "{} has not taken over {} after all",
+                was.by,
+                described(&saved, &Zone::resolve(None)?)
+            ),
+            json!({"handover_id": saved.id, "was_taken_over_by": was.by, "at": was.at}),
+        );
+    }
+    shown(app.store(), saved)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -527,15 +1161,35 @@ pub fn list(app: &App, params: &ListParams) -> AppResult<Value> {
     Ok(json!({"handovers": handovers, "next_cursor": page.next_cursor}))
 }
 
+/// The latest saved handover, when nobody has said yet that they took it
+/// over. Only the latest: whoever writes one has read the one before it, or
+/// never will.
+pub fn waiting(store: &Store) -> AppResult<Option<HandoverHead>> {
+    let page = records::page(
+        store,
+        Kind::Handover,
+        &Query {
+            limit: 1,
+            ..Query::default()
+        },
+    )?;
+    let Some(head) = page.heads.first() else {
+        return Ok(None);
+    };
+    let head: HandoverHead = serde_json::from_str(head)?;
+    Ok(head.waiting.then_some(head))
+}
+
 pub fn delete(app: &App, id: &str) -> AppResult<Value> {
     let saved = load(app, id)?;
     let removed = records::delete(app.store(), Kind::Handover, id)?;
+    overview::forget(app);
     app.publish("handover.changed", &json!({"id": id, "deleted": true}));
     app.audit(
         "handover.delete",
         None,
-        "Deleted a saved shift handover",
-        json!({"handover_id": id, "period": saved.period}),
+        format!("Deleted {}", described(&saved, &Zone::resolve(None)?)),
+        json!({"handover_id": id, "period": saved.period, "by": saved.author}),
     );
     Ok(json!({"deleted": removed}))
 }
@@ -553,10 +1207,14 @@ pub struct ExportParams {
     pub until: Option<i64>,
     #[serde(default = "markdown")]
     pub format: Format,
+    /// The reader's clock. The document names it.
     #[serde(default)]
     pub utc_offset_minutes: Option<i32>,
+    /// For one that is not saved: its words and its writer.
     #[serde(default)]
     pub notes: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
 }
 
 fn markdown() -> Format {
@@ -568,35 +1226,32 @@ pub async fn export(app: &App, params: &ExportParams) -> AppResult<Value> {
         text::prose("a handover's notes", notes)?;
     }
     let zone = Zone::resolve(params.utc_offset_minutes)?;
-    let (period, data, notes) = match &params.id {
-        Some(id) => {
-            let saved = load(app, id)?;
-            (saved.period, saved.data, saved.notes)
-        }
+    let handover = match &params.id {
+        Some(id) => load(app, id)?,
         None => {
             let since = params.since.ok_or_else(|| {
                 AppError::invalid("say which handover to export: an `id`, or `since` and `until`")
             })?;
-            let data = generate(
-                app,
-                &GenerateParams {
-                    since,
-                    until: params.until,
-                },
-            )
-            .await?;
-            let period = serde_json::from_value(data["period"].clone())?;
-            (period, data, params.notes.clone().unwrap_or_default())
+            let period = period_of(since, params.until)?;
+            let before = Before::find(app.store(), period.until, i64::MAX, None)?;
+            SavedHandover {
+                period,
+                data: gather(app, period, &before).await?,
+                notes: params.notes.clone().unwrap_or_default(),
+                author: name(params.author.as_deref().unwrap_or_default())?,
+                ..SavedHandover::default()
+            }
         }
     };
     let now = now_ms();
-    let document = document(&data, period, &notes, &zone, now);
+    let sheet = sheet_of(app.store(), &handover.data, handover.period)?;
+    let document = document(&handover, &sheet, &zone, now);
     Ok(json!({
         "title": document.title,
         "format": params.format.as_str(),
         "filename": format!(
             "handover-{}.{}",
-            zone.stamp(period.until),
+            zone.stamp(handover.period.until),
             params.format.extension()
         ),
         "content": document.render(params.format),
@@ -605,391 +1260,61 @@ pub async fn export(app: &App, params: &ExportParams) -> AppResult<Value> {
     }))
 }
 
-/// The handover as a document: short, in order of what the next person needs.
-pub fn document(data: &Value, period: Period, notes: &str, zone: &Zone, now: i64) -> Document {
-    let mut document = Document::new("Shift handover");
-    document
-        .fact(
-            "Shift",
-            crate::render::period_fact(zone, period.since, period.until),
-        )
-        .fact("Times shown in", zone.label())
-        .fact("Generated", crate::render::generated_fact(zone, now));
+/// The handover on paper: whose it is, their words, and the same lines the
+/// page shows, on the reader's clock.
+pub fn document(handover: &SavedHandover, sheet: &Sheet, zone: &Zone, now: i64) -> Document {
+    let is_saved = !handover.id.is_empty();
+    let mut document = Document::new("Shift handover").on_one_sheet();
+    document.fact(
+        "Shift",
+        render::period_fact(zone, handover.period.since, handover.period.until),
+    );
+    let mut written = match handover.author.as_str() {
+        "" => "nobody signed it".to_string(),
+        author => author.to_string(),
+    };
+    if is_saved {
+        written.push_str(&format!(", saved {}", zone.datetime(handover.created_at)));
+        if handover.updated_at > handover.created_at {
+            written.push_str(&format!(
+                ", changed {}{}",
+                zone.datetime(handover.updated_at),
+                match &handover.changed_by {
+                    Some(who) => format!(" by {who}"),
+                    None => String::new(),
+                }
+            ));
+        }
+    } else {
+        written.push_str(", not saved yet");
+    }
+    document.fact("Written by", written);
+    if is_saved {
+        document.fact(
+            "Taken over by",
+            match &handover.taken_over {
+                Some(taken) => format!("{}, {}", taken.by, zone.datetime(taken.at)),
+                None => "nobody yet".to_string(),
+            },
+        );
+    }
+    document.fact("Times shown in", zone.label());
+    document.fact("Printed", render::generated_fact(zone, now));
 
     document.section(Section::text(
-        "What the next shift needs to know",
-        notes
-            .split("\n\n")
+        "For the next shift",
+        // A person writes a list with line breaks, and reads it as one.
+        handover
+            .notes
+            .lines()
             .map(str::trim)
-            .filter(|part| !part.is_empty())
+            .filter(|line| !line.is_empty())
             .map(str::to_string)
             .collect(),
     ));
-
-    // -------- incidents
-    let mut table = Table::new(&[
-        ("state", "State"),
-        ("severity", "Severity"),
-        ("title", "Incident"),
-        ("started_at", "Started"),
-        ("assignee", "With"),
-    ]);
-    for incident in array(data, "/incidents/open") {
-        table.push(vec![
-            Cell::text(string(&incident, "state")),
-            Cell::text(string(&incident, "severity")),
-            Cell::text(string(&incident, "title")),
-            Cell::maybe(
-                incident
-                    .get("started_at")
-                    .and_then(Value::as_i64)
-                    .map(|at| Cell::time(zone, at)),
-            ),
-            Cell::text(string(&incident, "assignee")),
-        ]);
-    }
-    document.section(Section::table("Still open", table).with_note(format!(
-        "{} opened and {} resolved during the shift.",
-        array(data, "/incidents/opened").len(),
-        array(data, "/incidents/resolved").len()
-    )));
-
-    // -------- alerts
-    match data.get("alerts") {
-        Some(Value::Null) | None => {
-            document.section(unavailable_section(data, "Alerts", "alerts"));
-        }
-        Some(alerts) => {
-            let mut table = Table::new(&[
-                ("severity", "Severity"),
-                ("title", "Alert"),
-                ("device", "Device"),
-                ("started_at", "Firing since"),
-                ("state", "State"),
-            ]);
-            for alert in alerts
-                .get("still_open")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-            {
-                table.push(vec![
-                    Cell::text(string(&alert, "severity")),
-                    Cell::text(string(&alert, "title")),
-                    Cell::text(string(&alert, "device")),
-                    Cell::maybe(
-                        alert
-                            .get("started_at")
-                            .and_then(Value::as_i64)
-                            .map(|at| Cell::time(zone, at)),
-                    ),
-                    Cell::text(string(&alert, "state")),
-                ]);
-            }
-            document.section(
-                Section::table("Alerts still firing", table).with_note(format!(
-                    "{} fired and {} resolved during the shift.",
-                    number(alerts, "fired"),
-                    number(alerts, "resolved")
-                )),
-            );
-        }
-    }
-
-    // -------- changes
-    match data.get("changes") {
-        Some(Value::Null) | None => {
-            document.section(unavailable_section(data, "Changes", "changes"));
-        }
-        Some(changes) => {
-            let mut table = Table::new(&[
-                ("state", "State"),
-                ("title", "Change"),
-                ("origin", "Origin"),
-                ("ticket", "Ticket"),
-                ("updated_at", "When"),
-            ]);
-            for key in ["applied", "failed_or_rolled_back", "awaiting_approval"] {
-                for change in changes
-                    .get(key)
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
-                {
-                    table.push(vec![
-                        Cell::text(string(&change, "state")),
-                        Cell::text(string(&change, "title")),
-                        Cell::text(string(&change, "origin")),
-                        Cell::text(string(&change, "ticket")),
-                        Cell::maybe(
-                            change
-                                .get("updated_at")
-                                .and_then(Value::as_i64)
-                                .map(|at| Cell::time(zone, at)),
-                        ),
-                    ]);
-                }
-            }
-            document.section(Section::table("Changes", table));
-        }
-    }
-
-    // -------- configuration movement
-    match data.get("config_changes") {
-        Some(Value::Null) | None => {
-            document.section(unavailable_section(
-                data,
-                "Configuration changes",
-                "config_changes",
-            ));
-        }
-        Some(_) => {
-            let changes = array(data, "/config_changes");
-            let unplanned = changes
-                .iter()
-                .filter(|change| change["unplanned"] == Value::Bool(true))
-                .count();
-            let mut table = Table::new(&[
-                ("device", "Device"),
-                ("at", "When"),
-                ("lines_added", "+"),
-                ("lines_removed", "−"),
-                ("source", "Taken by"),
-                ("unplanned", "Unplanned"),
-            ]);
-            for change in &changes {
-                table.push(vec![
-                    Cell::text(string(change, "device")),
-                    Cell::maybe(
-                        change
-                            .get("at")
-                            .and_then(Value::as_i64)
-                            .map(|at| Cell::time(zone, at)),
-                    ),
-                    Cell::maybe(
-                        change
-                            .get("lines_added")
-                            .and_then(Value::as_i64)
-                            .map(Cell::int),
-                    ),
-                    Cell::maybe(
-                        change
-                            .get("lines_removed")
-                            .and_then(Value::as_i64)
-                            .map(Cell::int),
-                    ),
-                    Cell::text(string(change, "source")),
-                    Cell::text(
-                        match (change["unplanned"].as_bool(), change["checked"].as_bool()) {
-                            (Some(true), _) => "yes",
-                            (_, Some(false)) => "not checked",
-                            _ => "no",
-                        },
-                    ),
-                ]);
-            }
-            document.section(
-                Section::table("Configuration changes", table).with_note(format!(
-                    "{unplanned} of {} are not covered by an applied change.",
-                    changes.len()
-                )),
-            );
-        }
-    }
-
-    // -------- devices
-    let mut table = Table::new(&[
-        ("device", "Device"),
-        ("what", "What"),
-        ("at", "When"),
-        ("detail", "Detail"),
-    ]);
-    for device in array(data, "/devices/went_down") {
-        table.push(vec![
-            Cell::text(string(&device, "name")),
-            Cell::text("went down"),
-            Cell::maybe(
-                device
-                    .get("at")
-                    .and_then(Value::as_i64)
-                    .map(|at| Cell::time(zone, at)),
-            ),
-            Cell::text(format!(
-                "down for {}{}",
-                timefmt::duration(device["down_ms"].as_i64().unwrap_or(0)),
-                if device["ongoing"] == Value::Bool(true) {
-                    ", still down"
-                } else {
-                    ""
-                }
-            )),
-        ]);
-    }
-    for device in array(data, "/devices/added") {
-        table.push(vec![
-            Cell::text(string(&device, "name")),
-            Cell::text("added to the inventory"),
-            Cell::unknown(),
-            Cell::text(string(&device, "site")),
-        ]);
-    }
-    for device in array(data, "/devices/removed") {
-        table.push(vec![
-            Cell::text(string(&device, "name")),
-            Cell::text("removed from the inventory"),
-            Cell::maybe(
-                device
-                    .get("at")
-                    .and_then(Value::as_i64)
-                    .map(|at| Cell::time(zone, at)),
-            ),
-            Cell::text(string(&device, "from")),
-        ]);
-    }
-    let unreachable = array(data, "/devices/unreachable_now");
-    let unmeasured = data
-        .pointer("/devices/without_reachability_samples")
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    document.section(
-        Section::table("Devices", table).with_note(format!(
-            "{} unreachable right now. {unmeasured} device(s) have no reachability samples at all, so whether they went down is not known.",
-            unreachable.len(),
-        )),
-    );
-    if !unreachable.is_empty() {
-        document.section(Section::list(
-            "Unreachable right now",
-            unreachable
-                .iter()
-                .map(|device| {
-                    format!(
-                        "{}{}",
-                        string(device, "name"),
-                        match string(device, "site").as_str() {
-                            "" => String::new(),
-                            site => format!(" ({site})"),
-                        }
-                    )
-                })
-                .collect(),
-        ));
-    }
-
-    // -------- backups and jobs
-    match data.get("backups") {
-        Some(Value::Null) | None => {
-            document.section(unavailable_section(data, "Backups", "backups"));
-        }
-        Some(_) => {
-            document.section(Section::list(
-                "Backups that failed",
-                array(data, "/backups/failed")
-                    .iter()
-                    .map(|row| format!("{}: {}", string(row, "device"), string(row, "error")))
-                    .collect(),
-            ));
-        }
-    }
-    document.section(Section::list(
-        "Jobs that failed",
-        array(data, "/jobs_failed")
-            .iter()
-            .map(|job| format!("{} — {}", string(job, "title"), string(job, "error")))
-            .collect(),
-    ));
-
-    // -------- evidence
-    match data.get("evidence") {
-        // A handover saved before evidence existed has no such section, and
-        // that is not the same as a shift in which nothing was captured.
-        None => {}
-        Some(Value::Null) => {
-            document.section(unavailable_section(data, "Evidence captured", "evidence"));
-        }
-        Some(_) => {
-            let mut table = Table::new(&[
-                ("captured_at", "Captured"),
-                ("kind", "Kind"),
-                ("title", "Evidence"),
-                ("device", "Device"),
-                ("from", "Source"),
-                ("incidents", "Attached to"),
-                ("sha256", "SHA-256"),
-                ("id", "Id"),
-            ]);
-            for item in array(data, "/evidence/captured") {
-                let source = item.get("source").cloned().unwrap_or(Value::Null);
-                let device = match (
-                    string(&source, "device").as_str(),
-                    source["lab"] == Value::Bool(true),
-                ) {
-                    ("", _) => Cell::unknown(),
-                    (name, true) => Cell::text(format!("{name} (lab)")),
-                    (name, false) => Cell::text(name),
-                };
-                table.push(vec![
-                    Cell::maybe(
-                        item.get("captured_at")
-                            .and_then(Value::as_i64)
-                            .map(|at| Cell::time(zone, at)),
-                    ),
-                    Cell::text(string(&item, "kind")),
-                    Cell::text(string(&item, "title")),
-                    device,
-                    Cell::text(string(&source, "from")),
-                    Cell::count(
-                        item.get("incident_ids")
-                            .and_then(Value::as_array)
-                            .map_or(0, Vec::len),
-                    ),
-                    Cell::text(string(&item, "sha256")),
-                    Cell::text(string(&item, "id")),
-                ]);
-            }
-            document.section(Section::table("Evidence captured", table).with_note(
-                "What was kept during the shift, by its id and the hash of what is stored. The content is in the item, redacted; it is not copied into the handover.",
-            ));
-        }
-    }
+    sheet.print(&mut document, zone);
+    document.record = Some(handover.data.clone());
     document
-}
-
-fn array(data: &Value, pointer: &str) -> Vec<Value> {
-    data.pointer(pointer)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn string(value: &Value, field: &str) -> String {
-    value
-        .get(field)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn number(value: &Value, field: &str) -> i64 {
-    value.get(field).and_then(Value::as_i64).unwrap_or(0)
-}
-
-/// The section for a part whose source was not available, with the reason the
-/// generated document recorded.
-fn unavailable_section(data: &Value, heading: &str, section: &str) -> Section {
-    let reported: Vec<Unavailable> = data
-        .get("unavailable")
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or_default();
-    match reported.into_iter().find(|entry| entry.section == section) {
-        Some(entry) => Section::missing(heading, entry),
-        None => missing(
-            heading,
-            section,
-            Reason::NotInstalled,
-            "this part of the handover has no source in this build",
-        ),
-    }
 }
 
 pub fn register(builder: &mut AppBuilder) {
@@ -1004,15 +1329,20 @@ pub fn register(builder: &mut AppBuilder) {
     router.add("handover.list", |app: App, params: ListParams| async move {
         list(&app, &params)
     });
+    router.add("handover.get", |app: App, params: ByIdParams| async move {
+        get(&app, &params.id)
+    });
     router.add(
-        "handover.get",
-        |app: App, params: GetByIdParams| async move {
-            serde_json::to_value(load(&app, &params.id)?).map_err(AppError::from)
-        },
+        "handover.take_over",
+        |app: App, params: TakeOverParams| async move { take_over(&app, &params) },
+    );
+    router.add(
+        "handover.give_back",
+        |app: App, params: ByIdParams| async move { give_back(&app, &params.id) },
     );
     router.add(
         "handover.delete",
-        |app: App, params: GetByIdParams| async move { delete(&app, &params.id) },
+        |app: App, params: ByIdParams| async move { delete(&app, &params.id) },
     );
     router.add(
         "handover.export",
@@ -1021,176 +1351,6 @@ pub fn register(builder: &mut AppBuilder) {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct GetByIdParams {
+pub struct ByIdParams {
     pub id: String,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pretty_assertions::assert_eq;
-
-    #[test]
-    fn a_device_name_is_recovered_from_the_audit_message() {
-        assert_eq!(
-            quoted("Deleted device `ACC-SW7`").as_deref(),
-            Some("ACC-SW7")
-        );
-        assert_eq!(quoted("Deleted device").as_deref(), None);
-        assert_eq!(quoted("Deleted device ``").as_deref(), None);
-    }
-
-    fn generated() -> Value {
-        json!({
-            "period": {"since": 0, "until": 28_800_000},
-            "alerts": {"fired": 4, "resolved": 3, "still_open": [
-                {"id": "a1", "severity": "critical", "title": "SW1 is down", "device": "SW1",
-                 "state": "firing", "started_at": 1_000}
-            ]},
-            "incidents": {
-                "opened": [{"id": "i1", "title": "HQ outage", "severity": "sev1", "state": "open",
-                            "started_at": 1_000, "assignee": "mo"}],
-                "resolved": [],
-                "open": [{"id": "i1", "title": "HQ outage", "severity": "sev1", "state": "open",
-                          "started_at": 1_000, "assignee": "mo"}]
-            },
-            "changes": {"applied": [
-                {"id": "c1", "title": "Shut Gi0/3", "state": "applied", "origin": "user",
-                 "ticket": "CHG-9", "created_at": 10, "updated_at": 2_000}
-            ], "failed_or_rolled_back": [], "awaiting_approval": []},
-            "config_changes": [
-                {"device": "SW2", "device_id": "d2", "version_id": 7, "at": 3_000,
-                 "lines_added": 2, "lines_removed": 0, "lines": 40, "source": "scheduled",
-                 "note": "", "first": false, "unplanned": true, "checked": true}
-            ],
-            "devices": {"added": [], "removed": [], "went_down": [
-                {"id": "d1", "name": "SW1", "site": "HQ", "lab": false, "at": 1_000,
-                 "down_ms": 600_000, "ongoing": true, "from": "`up` samples of device `d1` (raw samples)"}
-            ], "unreachable_now": [{"id": "d1", "name": "SW1", "site": "HQ", "lab": false}],
-               "without_reachability_samples": 2, "not_measured": 0},
-            "backups": {"failed": [{"device_id": "d3", "device": "SW3", "error": "login failed"}]},
-            "jobs_failed": [{"id": "j1", "title": "Back up 12 devices", "error": "2 devices failed"}],
-            "notes": "",
-            "unavailable": [],
-        })
-    }
-
-    #[test]
-    fn the_document_leads_with_what_the_next_shift_must_watch() {
-        let zone = Zone::resolve(Some(0)).unwrap();
-        let period = Period {
-            since: 0,
-            until: 28_800_000,
-        };
-        let document = document(
-            &generated(),
-            period,
-            "Watch SW1.\n\nThe optic is ordered.",
-            &zone,
-            28_800_000,
-        );
-        let markdown = document.render(Format::Markdown);
-        assert!(markdown.starts_with("# Shift handover\n"));
-        assert!(markdown.contains("**Shift:** 1970-01-01 00:00 → 1970-01-01 08:00 (8 h)"));
-        // The prose comes first, before any table.
-        let prose = markdown.find("Watch SW1.").unwrap();
-        assert!(prose < markdown.find("## Still open").unwrap());
-        assert!(markdown.contains("The optic is ordered."));
-        assert!(markdown.contains("| open | sev1 | HQ outage |"));
-        assert!(markdown.contains("1 opened and 0 resolved during the shift."));
-        assert!(markdown.contains("4 fired and 3 resolved during the shift."));
-        assert!(markdown.contains("| applied | Shut Gi0/3 | user | CHG-9 |"));
-        assert!(
-            markdown.contains("| SW2 | 1970-01-01 00:00 | 2 | 0 | scheduled | yes |"),
-            "{markdown}"
-        );
-        assert!(markdown.contains("1 of 1 are not covered by an applied change."));
-        assert!(markdown.contains("| SW1 | went down |"));
-        assert!(markdown.contains("down for 10 min, still down"));
-        assert!(markdown.contains("SW3: login failed"));
-        assert!(markdown.contains("Back up 12 devices — 2 devices failed"));
-    }
-
-    #[test]
-    fn a_section_without_a_source_says_which_and_why() {
-        let mut data = generated();
-        data["alerts"] = Value::Null;
-        data["changes"] = Value::Null;
-        data["unavailable"] = json!([
-            {"section": "alerts", "reason": "not_installed",
-             "message": "`alerts.list` is not part of this build"},
-        ]);
-        let zone = Zone::resolve(Some(0)).unwrap();
-        let document = document(&data, Period { since: 0, until: 1 }, "", &zone, 1);
-        let markdown = document.render(Format::Markdown);
-        assert!(
-            markdown.contains(
-                "## Alerts\n\n*Not available — \\`alerts.list\\` is not part of this build*"
-            ),
-            "{markdown}"
-        );
-        // A section with no recorded reason still says it has no source
-        // rather than showing an empty table.
-        assert!(markdown.contains(
-            "## Changes\n\n*Not available — this part of the handover has no source in this build*"
-        ));
-        assert!(!markdown.contains("| applied |"), "no fabricated rows");
-        let value: Value = serde_json::from_str(&document.render(Format::Json)).unwrap();
-        let alerts = value["sections"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|section| section["heading"] == "Alerts")
-            .unwrap();
-        assert_eq!(alerts["kind"], "unavailable");
-        assert_eq!(alerts["reason"], "not_installed");
-    }
-
-    #[test]
-    fn evidence_that_was_never_looked_for_is_not_reported_as_none_captured() {
-        let zone = Zone::resolve(Some(0)).unwrap();
-        let period = Period { since: 0, until: 1 };
-        let render = |data: &Value| document(data, period, "", &zone, 1).render(Format::Markdown);
-
-        // Saved before evidence existed: there is no such section, and the
-        // document does not make one up to say it is empty.
-        let before = render(&generated());
-        assert!(!before.contains("Evidence captured"), "{before}");
-
-        // Looked for and not readable: said, with the reason.
-        let mut unreadable = generated();
-        unreadable["evidence"] = Value::Null;
-        unreadable["unavailable"] = json!([
-            {"section": "evidence", "reason": "failed", "message": "the table could not be read"},
-        ]);
-        let unreadable = render(&unreadable);
-        assert!(
-            unreadable
-                .contains("## Evidence captured\n\n*Not available — the table could not be read*"),
-            "{unreadable}"
-        );
-
-        // Looked for and nothing there: an empty table, which is a fact.
-        let mut none = generated();
-        none["evidence"] = json!({"captured": []});
-        let none = render(&none);
-        assert!(none.contains("## Evidence captured\n"), "{none}");
-        assert!(!none.contains("Not available — the table"), "{none}");
-
-        // And one item: by its id and hash, with the lab mark on its device.
-        let mut one = generated();
-        one["evidence"] = json!({"captured": [{
-            "id": "e1", "kind": "terminal", "title": "show interfaces", "captured_at": 60_000,
-            "source": {"from": "terminal.snapshot", "device": "SW1", "lab": true},
-            "sha256": "ab".repeat(32), "incident_ids": ["i1", "i2"],
-        }]});
-        let one = render(&one);
-        assert!(
-            one.contains(&format!(
-                "| 1970-01-01 00:01 | terminal | show interfaces | SW1 (lab) | terminal.snapshot | 2 | {} | e1 |",
-                "ab".repeat(32)
-            )),
-            "{one}"
-        );
-    }
 }

@@ -238,6 +238,39 @@ pub fn of_device(
     Ok(Some((samples, analysis)))
 }
 
+/// How far back the beginning of an outage is looked for: a day of raw
+/// samples first, then what the 5-minute roll-ups still have.
+const LOOK_BACK_MS: [i64; 2] = [24 * HOUR_MS, FINE_WINDOW_MS];
+
+/// When the outage that covers `at` began. A period that starts in the middle
+/// of one sees only its own part of it, and "down since 04:10" is not true of
+/// a device that has been down since midnight. `at` itself when nothing was
+/// recorded before it; the earliest sample there is when none of them had an
+/// answer.
+pub fn began(store: &Store, device: &Device, at: i64) -> AppResult<i64> {
+    let interval_ms = i64::from(device.monitor.interval_s) * 1000;
+    let mut earliest = at;
+    for back in LOOK_BACK_MS {
+        let from = at.saturating_sub(back).max(device.created_at);
+        if from >= at {
+            break;
+        }
+        let Some((series, analysis)) = of_device(store, device, from, at + 1)? else {
+            break;
+        };
+        let Some(outage) = analysis.outages.last().filter(|outage| outage.ongoing) else {
+            break;
+        };
+        earliest = earliest.min(outage.start);
+        // An answer, or nothing at all, before it: this is where it began.
+        let slot = series.bucket_ms.max(interval_ms);
+        if outage.start - from > slot * 5 / 2 {
+            break;
+        }
+    }
+    Ok(earliest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

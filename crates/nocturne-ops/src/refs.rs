@@ -149,6 +149,12 @@ pub struct AlertRef {
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acked_at: Option<i64>,
+    /// What the last person to take it wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack_note: Option<String>,
+    /// Quiet until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,6 +186,8 @@ impl AlertRef {
             state: state.to_string(),
             started_at: alert.started_at,
             acked_at: alert.acked_at,
+            ack_note: alert.ack_note.clone(),
+            snoozed_until: alert.snoozed_until,
             resolved_at: alert.resolved_at,
             device_id: alert.device_id.clone(),
             device: row
