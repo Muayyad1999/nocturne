@@ -15,7 +15,7 @@
  * run there either, the screen says so the same way.
  */
 
-import { createOutput, type Output } from './synth';
+import { createOutput, setVolume, type Output } from './synth';
 
 export type GateState = 'unavailable' | 'waiting' | 'running';
 
@@ -54,7 +54,7 @@ export interface Gate {
   snapshot(): GateSnapshot;
   /** The page's audio context, once one has been made. */
   context(): AudioContext | null;
-  /** The gain node every sound goes through, while sound can play; otherwise null. */
+  /** The gain node every sound goes through, now at `volume` percent, while sound can play; otherwise null. */
   output(volume: number): Output | null;
   /** Decides, once, whether to make the context now or wait for a click. */
   start(options: StartOptions): void;
@@ -152,7 +152,8 @@ export function createGate(apis: GateApis): Gate {
     context: () => context,
     output(volume) {
       if (!context || snapshot.state !== 'running') return null;
-      output ??= createOutput(context, volume);
+      output ??= createOutput(context);
+      setVolume(output, volume);
       return output;
     },
     start({ desktop, withoutClick }) {

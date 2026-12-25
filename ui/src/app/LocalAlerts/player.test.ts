@@ -38,7 +38,7 @@ async function player(ownSound: () => Promise<AudioBuffer | null> = async () => 
   const audio = fakeAudio({ allowed: true });
   const context = new audio.Context();
   await context.resume();
-  const output = createOutput(context, 70);
+  const output = createOutput(context);
   const speech = fakeSpeech([LOCAL_VOICE, FRENCH], { endless: true });
   const made = createPlayer({ gate: { output: () => output }, speaker: createSpeaker(speech.apis, () => {}), ownSound });
   const play = (sound: BurstItem | null, alerts: string[] | null, line: string | null = null) => {
@@ -185,9 +185,16 @@ describe('one sound at a time', () => {
   it("a line is said in this screen's voice and at its volume, and nothing at all while no sound can play", async () => {
     const speech = fakeSpeech([LOCAL_VOICE, FRENCH]);
     const audio = fakeAudio({ allowed: true });
-    const output = createOutput(new audio.Context(), 70);
+    const output = createOutput(new audio.Context());
     let runs = false;
-    const made = createPlayer({ gate: { output: () => (runs ? output : null) }, speaker: createSpeaker(speech.apis, () => {}), ownSound: async () => null });
+    const volumes: number[] = [];
+    const gate = {
+      output(volume: number) {
+        volumes.push(volume);
+        return runs ? output : null;
+      },
+    };
+    const made = createPlayer({ gate, speaker: createSpeaker(speech.apis, () => {}), ownSound: async () => null });
     const burst = { sound: item({}), soundFor: null, line: 'Critical alert: Device down.', lineFor: null };
     made.play(burst, { volume: 30, voice: 'Test French' });
     expect([audio.notes, speech.lines]).toEqual([[], []]);
@@ -195,7 +202,7 @@ describe('one sound at a time', () => {
     made.play(burst, { volume: 30, voice: 'Test French' });
     expect(speech.utterances).toMatchObject([{ voice: FRENCH, lang: 'fr-FR', volume: 0.3 }]);
     expect(audio.frequencies()).toHaveLength(8);
-    expect(output.gain.gain.value).toBeCloseTo(0.09);
+    expect(volumes).toEqual([30, 30]);
   });
 
   it('a line waiting behind another is taken back when its alert is answered', async () => {

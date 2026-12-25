@@ -25,6 +25,9 @@ export function fakeAudio({ allowed }: { allowed: boolean }) {
   /** Called as each note starts: lets a test look at the page at that very moment. */
   let onNote: (note: ScheduledNote) => void = () => {};
 
+  /** The gain of every node made for one, the screen's own first. */
+  const gains: { value: number }[] = [];
+
   const param = () => ({
     value: 0,
     setValueAtTime() {},
@@ -61,7 +64,9 @@ export function fakeAudio({ allowed }: { allowed: boolean }) {
       this.dispatchEvent(new Event('statechange'));
     }
     createGain() {
-      return { gain: param(), connect() {}, disconnect() {} };
+      const gain = param();
+      gains.push(gain);
+      return { gain, connect() {}, disconnect() {} };
     }
     createOscillator() {
       const frequency = param();
@@ -112,6 +117,8 @@ export function fakeAudio({ allowed }: { allowed: boolean }) {
     Context: FakeContext as unknown as new () => AudioContext,
     /** The frequencies scheduled so far. */
     frequencies: () => notes.map((note) => note.frequency),
+    /** The gain everything goes through now: this screen's volume. */
+    volume: () => gains[0]?.value,
     watchNotes(callback: (note: ScheduledNote) => void) {
       onNote = callback;
     },

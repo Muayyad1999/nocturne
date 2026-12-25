@@ -13,6 +13,7 @@ import type { ThisScreenPrefs } from './types';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.doUnmock('./ownSound');
 });
 
 describe('this screen', () => {
@@ -93,12 +94,14 @@ describe('a mute', () => {
 
 describe('what the settings ask of this screen', () => {
   /** The page's own gate, made anew over a browser with this audio. */
-  async function pageWith(audio: ReturnType<typeof fakeAudio>, activation: ReturnType<typeof fakeActivation>) {
+  async function pageWith(audio: ReturnType<typeof fakeAudio>, activation: ReturnType<typeof fakeActivation>, ownSound: AudioBuffer | null = null) {
     vi.resetModules();
     vi.stubGlobal('AudioContext', audio.Context);
     vi.stubGlobal('navigator', { userActivation: activation });
     vi.stubGlobal('document', new EventTarget());
     vi.stubGlobal('localStorage', fakeStorage());
+    // This browser's own database is what `ownSound.test.ts` is about.
+    vi.doMock('./ownSound', () => ({ ownSoundBuffer: async () => ownSound }));
     return { ...(await import('./thisScreen')), ...(await import('./prefs')) };
   }
 
@@ -110,16 +113,26 @@ describe('what the settings ask of this screen', () => {
     await expect(page.playSample('siren')).resolves.toBe('waiting_for_click');
     expect(audio.made).toHaveLength(0);
     activation.use();
-    page.setThisScreen({ muted_until: 'manual' });
+    page.setThisScreen({ muted_until: 'manual', volume: 50 });
     await expect(page.playSample('double')).resolves.toBe('played');
     expect(audio.frequencies()).toEqual([660, 660]);
+    expect(audio.volume()).toBeCloseTo(0.25);
+    page.setThisScreen({ volume: 100 });
     // Pressed again while it sounds: it starts over, and does not sound twice at once.
     expect(audio.notes.map((note) => note.until < note.at + 0.119)).toEqual([false, false]);
     await expect(page.playSample('alarm')).resolves.toBe('played');
     expect(audio.notes.map((note) => note.until < note.at + 0.119)).toEqual([true, true, false, false, false]);
+    expect(audio.volume()).toBe(1);
     // No sound of one's own was chosen.
     await expect(page.playSample('own')).resolves.toBe('unavailable');
     await expect(page.turnOnSound()).resolves.toBe(true);
+
+    const mine = fakeAudio({ allowed: true });
+    const chosen = await pageWith(mine, activation, { duration: 12 } as AudioBuffer);
+    await expect(chosen.playSample('own')).resolves.toBe('played');
+    expect(mine.buffers).toMatchObject([{ duration: 12, until: null }]);
+    await expect(chosen.playSample('siren')).resolves.toBe('played');
+    expect(mine.buffers[0]?.until).not.toBeNull();
 
     const none = await pageWith({ ...fakeAudio({ allowed: true }), Context: undefined as never }, activation);
     await expect(none.playSample('siren')).resolves.toBe('unavailable');

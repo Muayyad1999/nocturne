@@ -135,12 +135,12 @@ describe('quiet hours, mute and silence here', () => {
     expect(screen.frequencies()).toEqual([]);
     expect(screen.status(alert.id)).toBe('The volume is 0 on this screen');
     screen.setPrefs({ volume: 30 });
-    // Heard while the slider moves, not only from the next sound on.
-    expect(screen.gate.output(30)?.gain.gain.value).toBeCloseTo(0.09);
-    screen.setPrefs({ volume: 60 });
-    expect(screen.gate.output(60)?.gain.gain.value).toBeCloseTo(0.36);
     await pass(MINUTE);
     expect(screen.sirens()).toBe(1);
+    expect(screen.audio.volume()).toBeCloseTo(0.09);
+    // Heard while the slider moves, not only from the next sound on.
+    screen.setPrefs({ volume: 60 });
+    expect(screen.audio.volume()).toBeCloseTo(0.36);
   });
 
   it('speech turned off on this screen leaves the sound', async () => {
@@ -817,6 +817,23 @@ describe('what goes wrong around it', () => {
     untouched.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
     await pass(100);
     expect(untouched.lines()[0]).toMatchObject({ kind: 'test', heldBack: true });
+  });
+
+  it('a test that another tab has played is not played again by the first click on this one', async () => {
+    const locks = fakeLocks();
+    const tab = (id: string) =>
+      screenHarness({ election: createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() }) });
+    const clicked = await started(tab('clicked'));
+    const untouched = await started(tab('untouched'));
+    clicked.click();
+    await pass(0);
+    for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    await pass(3_000);
+    expect(clicked.sirens()).toBe(1);
+    untouched.click();
+    await pass(3_000);
+    expect(untouched.lines()).toMatchObject([{ kind: 'test' }]);
+    expect(untouched.frequencies()).toEqual([]);
   });
 
   it('the other tabs are asked who plays only while a sound waits for a click on this one', async () => {

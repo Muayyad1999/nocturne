@@ -64,8 +64,10 @@ describe('the sound gate', () => {
     expect(audio.made).toHaveLength(1);
     expect(gate.snapshot()).toEqual({ state: 'running', reason: null });
     // One output for every sound, so that the volume is heard to change in the middle of one.
-    expect(gate.output(70)).not.toBeNull();
-    expect(gate.output(20)).toBe(gate.output(70));
+    const output = gate.output(70);
+    expect(output?.gain.gain.value).toBeCloseTo(0.49);
+    expect(gate.output(20)).toBe(output);
+    expect(output?.gain.gain.value).toBeCloseTo(0.04);
 
     // The alerts' part of the page mounted again finds the audio it has.
     gate.start({ desktop: false, withoutClick: false });

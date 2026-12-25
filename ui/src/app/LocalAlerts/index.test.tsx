@@ -9,7 +9,17 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useConnection } from '@/api/connection';
-import { chooseVoice, MUTE_CHOICES, muteThisScreen, unmuteThisScreen, useElectionMode, useLocalVoices, useNotificationAccess, useThisScreen } from './index';
+import {
+  askForBrowserNotifications,
+  chooseVoice,
+  MUTE_CHOICES,
+  muteThisScreen,
+  unmuteThisScreen,
+  useElectionMode,
+  useLocalVoices,
+  useNotificationAccess,
+  useThisScreen,
+} from './index';
 
 let root: Root | null = null;
 
@@ -70,7 +80,7 @@ describe('what the settings read of this screen', () => {
     expect(live(useLocalVoices)()).toBeNull();
   });
 
-  it('what stands between this screen and a notification is read again when somebody comes back from the browser\'s own settings', () => {
+  it('what stands between this screen and a notification is read again when somebody comes back from the browser\'s own settings', async () => {
     const browser: { permission: NotificationPermission } = { permission: 'default' };
     vi.stubGlobal('isSecureContext', false);
     vi.stubGlobal('Notification', browser);
@@ -83,6 +93,16 @@ describe('what the settings read of this screen', () => {
     act(() => void document.dispatchEvent(new Event('visibilitychange')));
     expect(access()).toBe('denied');
     act(() => root?.unmount());
+
+    // Asked for from the settings' button: they need not wait for anything else to say what came of it.
+    browser.permission = 'default';
+    const asked = live(useNotificationAccess);
+    vi.stubGlobal('Notification', Object.assign(browser, { requestPermission: async () => (browser.permission = 'granted') }));
+    await act(async () => void (await askForBrowserNotifications()));
+    expect(asked()).toBe('granted');
+    const added = [vi.spyOn(window, 'removeEventListener'), vi.spyOn(document, 'removeEventListener')];
+    act(() => root?.unmount());
+    expect(added.map((spy) => spy.mock.calls.map(([type]) => type))).toEqual([['focus'], ['visibilitychange']]);
 
     vi.stubGlobal('Notification', undefined);
     expect(live(useNotificationAccess)()).toBe('unsupported');

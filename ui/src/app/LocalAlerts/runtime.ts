@@ -58,7 +58,6 @@ import { quietHoldsBack } from './quiet';
 import { dueSlot, repeats, settleHeard, slotAt, slotCount, snoozedAt, soundStopped, type Heard } from './schedule';
 import { severityRank, severityWord } from './severity';
 import { spokenLine, testSpokenLine, type Speaker } from './speech';
-import { setVolume } from './synth';
 import type { ThisScreenPrefs } from './types';
 
 /** How long a resolved alert's line reads "Resolved", and a test takes the line. */
@@ -879,8 +878,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       if (screenSilent() !== null) player.hush();
       else if (before.speech && !next.speech) player.hushSpeech();
       // Heard while the slider moves, not only from the next sound on.
-      const output = apis.gate.output(next.volume);
-      if (output) setVolume(output, next.volume);
+      apis.gate.output(next.volume);
       if (before.own_sound !== next.own_sound) readOwnSound();
       evaluate();
     },
