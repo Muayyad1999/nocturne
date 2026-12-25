@@ -219,9 +219,9 @@ export interface Scan {
   probes_sent: number;
   /** Whether public address space was among what it probed (the job log says so too). */
   allow_public: boolean;
-  /** Crawls only: devices whose tables were read. `null` on a sweep. */
+  /** Crawls only: devices that showed a table the crawl asked for. `null` on a sweep. */
   devices_read: number | null;
-  /** Crawls only: devices that could not be read — what they know is missing. */
+  /** Crawls only: devices that showed none, or could not be reached — what they know is missing. */
   devices_failed: number | null;
 }
 

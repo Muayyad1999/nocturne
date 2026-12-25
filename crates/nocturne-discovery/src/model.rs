@@ -264,9 +264,10 @@ pub struct Scan {
     /// Whether anything was sent to public address space, which the job log
     /// says too.
     pub allow_public: bool,
-    /// Crawls only: devices whose tables were read, and devices that could not
-    /// be read. What those know is missing from the finds. `None` on a sweep,
-    /// and on a crawl recorded before they were counted.
+    /// Crawls only: devices that showed a table asked for, and devices that
+    /// showed none or could not be reached. What those know is missing from
+    /// the finds. `None` on a sweep, and on a crawl recorded before they were
+    /// counted.
     pub devices_read: Option<u32>,
     pub devices_failed: Option<u32>,
 }

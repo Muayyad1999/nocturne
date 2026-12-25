@@ -89,7 +89,8 @@ sweep set out to probe, or the addresses the devices a crawl read named:
 more than its finds when there were more of them than it may probe;
 `probes_sent` counts what was sent, not what was still queued when the scan
 was stopped; `devices_read` and `devices_failed` are a crawl's coverage — what
-a device that could not be read knows is missing from the finds.
+a device that could not be read knows is missing from the finds. A device that
+showed none of the tables asked for was not read, though a login worked.
 
 ## Behaviour
 
@@ -166,7 +167,9 @@ a device that could not be read knows is missing from the finds.
   neighbour table names the device at the other end (`reported_name`); a
   route says which network lies behind its next hop (`prefix`). An address is
   reported once per crawl (per lab, see below). A device that cannot be read
-  is said in the log and counted (`devices_failed`); the crawl carries on.
+  is said in the log and counted (`devices_failed`), and so is one that shows
+  none of those tables; the job log names each table a device did not show, for
+  one that could not be read is not an empty one. The crawl carries on.
 * **A stopped scan keeps what it found.** Cancelling the job of a sweep or a
   crawl stops the sending at once, in the middle of a probe too, and the
   asking of the resolver after it; the record closes as `cancelled` with its

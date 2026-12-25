@@ -689,14 +689,19 @@ async fn walk(
                 &candidate.role,
                 &context.ports,
             );
-            if plan.add && found.identified() && !found.ignored {
+            if plan.add && found.ignored {
+                ctx.info(format!(
+                    "`{}` is on the ignore list, so it was neither added nor crawled",
+                    found.address
+                ));
+            } else if plan.add && found.identified() {
                 identified.push(candidate);
             } else if plan.add && !found.alive {
                 ctx.info(format!(
                     "`{}` did not answer, so no device type could be matched and it was neither added nor crawled",
                     found.address
                 ));
-            } else if plan.add && !found.identified() {
+            } else if plan.add {
                 ctx.info(format!(
                     "`{}` answered but no device type matched it, so it was not added or crawled",
                     found.address
@@ -771,11 +776,6 @@ fn add_identified(
             if find.lab_id.is_none() && find.address == found.address {
                 find.device_id = Some(device.id.clone());
                 find.device_name = Some(device.name.clone());
-                find.say(
-                    "device_id",
-                    "inventory",
-                    format!("this crawl added it as `{}`", device.name),
-                );
             }
         });
         added.push((device.id, candidate.path.clone()));
@@ -804,22 +804,28 @@ async fn read_lab_addresses(ctx: &JobCtx, lab: &str, tried: &mut HashSet<String>
             "reading the addresses of `{}` through the simulator",
             device.name
         ));
-        if let Err(error) = ctx
+        let reason = match ctx
             .race(collect::run(&app, &device.id, &[Kind::Interfaces]))
             .await
         {
-            if error.code == "cancelled" {
-                return Err(error);
-            }
-            ctx.device(
-                &device.id,
-                "warn",
-                format!(
-                    "`{}`: its addresses could not be read through the simulator, so nothing can be matched to it: {}",
-                    device.name, error.message
-                ),
-            );
-        }
+            Ok(snapshot) if snapshot.interfaces.is_some() => continue,
+            Ok(snapshot) => snapshot
+                .problems
+                .into_iter()
+                .map(|problem| problem.message)
+                .collect::<Vec<_>>()
+                .join("; "),
+            Err(error) if error.code == "cancelled" => return Err(error),
+            Err(error) => error.message,
+        };
+        ctx.device(
+            &device.id,
+            "warn",
+            format!(
+                "`{}`: its addresses could not be read through the simulator, so nothing can be matched to it: {reason}",
+                device.name
+            ),
+        );
     }
     Ok(())
 }
@@ -843,8 +849,6 @@ async fn read_tables(
     if use_routes {
         kinds.push(Kind::Routes);
     }
-    // A device that cannot be read at all is reported by the caller; one that
-    // could be read but has no table for a kind simply contributes nothing.
     let snapshot = ctx.race(collect::run(&app, &device.id, &kinds)).await?;
     for problem in &snapshot.problems {
         ctx.device(
@@ -852,6 +856,14 @@ async fn read_tables(
             "warn",
             format!("`{}`: {}", device.name, problem.message),
         );
+    }
+    // A table that could not be read is unknown, not empty, and the log now
+    // names it. With none of them read this device was not read, though the
+    // login worked: to count it as read would say that it knows nobody.
+    if snapshot.neighbors.is_none() && snapshot.arp.is_none() && snapshot.routes.is_none() {
+        return Err(AppError::unavailable(
+            "it gave none of the tables this crawl asked for",
+        ));
     }
 
     let mut candidates = Vec::new();

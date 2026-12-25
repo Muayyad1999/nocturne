@@ -4,7 +4,7 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-114 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+119 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
 crate for CIDR containment and block sizes). `nocturne-transport`, a workspace
@@ -207,7 +207,9 @@ Written in full at the top of `lib.rs`; in short:
   same finds, paths and order of adding.
 * **A crawl says what it could not read.** `Scan.devices_read` and
   `.devices_failed`: what an unreadable device knows is missing from the
-  finds, and a record that only said "finished" hid that.
+  finds, and a record that only said "finished" hid that. A login that worked
+  is no reading: a router with CDP and LLDP switched off, asked for nothing
+  else, counted as read, and the screen said that it named nobody.
 * **`discovery.found` for every find of a crawl, up to the sweep's cap.**
   Managed devices used not to be announced, and the screen learned of them
   only at the end; and finds nothing is sent to come as fast as a table is

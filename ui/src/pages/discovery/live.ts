@@ -192,7 +192,7 @@ export function countersOf(scan: Scan): Counter[] | null {
   const read = count(
     'Devices read',
     scan.devices_read,
-    'Devices whose neighbour, ARP or routing tables were read.',
+    'Devices whose neighbour, ARP or routing table was read. A table one of them did not show is named under “What it did”.',
   );
   return [read, finds, probed, ...rest];
 }

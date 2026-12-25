@@ -158,6 +158,9 @@ async fn scan_record(lab: &Lab, scan_id: &str) -> Value {
     read["scan"].clone()
 }
 
+/// What a device says to a command it does not have, or does not let us use.
+const REFUSED: &str = "% Invalid input detected at '^' marker.\n";
+
 /// Give a fake device an ARP cache of `count` hosts, 10.0.4.1 onwards, and no
 /// neighbours: what a switch in front of a floor of machines knows.
 fn arp_table(fake: &FakeDevice, count: usize) {
@@ -271,7 +274,7 @@ async fn what_a_crawl_adds_carries_the_seeds_credential_site_and_profile() {
         .unwrap()
         .credential_id;
 
-    let (_scan_id, job) = crawl(
+    let (scan_id, job) = crawl(
         lab,
         json!({
             "seed_device_ids": [chain.sw1],
@@ -312,6 +315,58 @@ async fn what_a_crawl_adds_carries_the_seeds_credential_site_and_profile() {
             .filter(|line| line.message.contains("added `"))
             .count()
             == 1,
+        "{:?}",
+        job.log
+    );
+
+    // What it added is not left to be added.
+    let record = scan_record(lab, &scan_id).await;
+    assert_eq!(record["found"], 1);
+    assert_eq!(record["new"], 0, "{record:#}");
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let find = support::host_at(&hosts, "10.0.0.2");
+    assert_eq!(find["device_id"], added.id.as_str());
+    assert_eq!(
+        support::evidence_for(find, "device_id"),
+        ["inventory: `SW2` is in the inventory at this address"]
+    );
+}
+
+#[tokio::test]
+async fn an_ignored_address_is_neither_added_nor_crawled_through() {
+    let chain = chain().await;
+    let lab = &chain.lab;
+    lab.app
+        .rpc(
+            "discovery.ignore",
+            json!({"addresses": ["10.0.0.2"], "note": "the landlord's switch"}),
+        )
+        .await
+        .unwrap();
+
+    let (scan_id, job) = crawl(
+        lab,
+        json!({
+            "seed_device_ids": [chain.sw1],
+            "depth": 2,
+            "credential_ids": [chain.community],
+            "add": true,
+            "use_arp": false,
+        }),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+
+    let devices: Vec<Device> = lab.app.store().list(DEVICES).unwrap();
+    let names: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
+    assert_eq!(names, ["SW1"], "nobody wanted that switch in here");
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(hosts.len(), 1, "and nobody asked it who its neighbours are");
+    assert_eq!(hosts[0]["ignored"], true);
+    assert_eq!(hosts[0]["profile"]["id"], "test_ios", "though it is known");
+    assert!(
+        job.log.iter().any(|line| line.message
+            == "`10.0.0.2` is on the ignore list, so it was neither added nor crawled"),
         "{:?}",
         job.log
     );
@@ -706,6 +761,63 @@ async fn a_seed_that_cannot_be_read_is_reported_and_the_crawl_carries_on() {
         finished[0]["summary"]["seeds_read"], 1,
         "a device that could not be read was not read: {:#}",
         finished[0]
+    );
+}
+
+#[tokio::test]
+async fn a_table_that_cannot_be_read_is_not_an_empty_one() {
+    let (lab, _probes) = support::lab(&[]).await;
+    // SW1 tells nobody who its neighbours are but has an ARP cache; SW2 lets
+    // us in and shows neither.
+    let some = FakeDevice::new("SW1");
+    arp_table(&some, 1);
+    let none = FakeDevice::new("SW2");
+    for fake in [&some, &none] {
+        fake.with(|state| {
+            state
+                .outputs
+                .insert("show cdp neighbors detail".to_string(), REFUSED.to_string())
+        });
+    }
+    none.with(|state| {
+        state
+            .outputs
+            .insert("show ip arp".to_string(), REFUSED.to_string())
+    });
+    let (sw1, _first) = support::on_the_network(&lab, &some, "HQ").await;
+    let (sw2, _second) = support::on_the_network(&lab, &none, "HQ").await;
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [sw1, sw2], "depth": 1, "ports": ""}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let record = scan_record(&lab, &scan_id).await;
+    assert_eq!(record["found"], 1, "what the ARP cache of SW1 had");
+    assert_eq!(record["devices_read"], 1, "{record:#}");
+    assert_eq!(
+        record["devices_failed"], 1,
+        "a login that worked is not a device that was read: {record:#}"
+    );
+    let warned = |device: &str| -> Vec<&str> {
+        job.log
+            .iter()
+            .filter(|line| line.level == "warn" && line.device_id.as_deref() == Some(device))
+            .map(|line| line.message.as_str())
+            .collect()
+    };
+    assert_eq!(warned(&sw1).len(), 1, "{:?}", warned(&sw1));
+    assert!(
+        warned(&sw1)[0].contains("show cdp neighbors detail"),
+        "which of its tables is missing: {:?}",
+        warned(&sw1)
+    );
+    assert_eq!(
+        warned(&sw2).last().copied(),
+        Some("`SW2` could not be read: it gave none of the tables this crawl asked for"),
+        "{:?}",
+        warned(&sw2)
     );
 }
 
@@ -1176,6 +1288,38 @@ async fn a_crawl_from_a_lab_device_sends_nothing_and_names_the_lab_devices_it_me
         .await
         .unwrap();
     assert_eq!(new["hosts"], json!([]));
+}
+
+#[tokio::test]
+async fn a_lab_device_that_does_not_show_its_addresses_is_named_as_one_nothing_can_match() {
+    let (lab, _probes, _community) = lab_chain().await;
+    lab.fake("SW2").with(|state| {
+        state
+            .outputs
+            .insert("show ip interface brief".to_string(), REFUSED.to_string())
+    });
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [lab.id("SW1")], "depth": 1, "use_arp": false}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let unmatched = support::host_at(&hosts, "10.0.0.2");
+    assert_eq!(unmatched["device_id"], json!(null));
+    let warned: Vec<&str> = job
+        .log
+        .iter()
+        .filter(|line| line.level == "warn")
+        .map(|line| line.message.as_str())
+        .collect();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].starts_with("`SW2`: its addresses could not be read through the simulator")
+            && warned[0].contains("show ip interface brief"),
+        "{warned:?}"
+    );
 }
 
 #[tokio::test]
@@ -2133,6 +2277,32 @@ async fn a_next_hop_is_met_only_when_routes_are_asked_for_and_not_named_after_wh
         ["neighbor: `SW1` has it as the next hop to `10.20.0.0/16` in its route table on Vlan1"]
     );
     assert_eq!(hop["suggested"]["name"], "10.0.0.9");
+}
+
+#[tokio::test]
+async fn a_switch_with_more_arp_entries_than_a_crawl_follows_is_reported_as_one() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    arp_table(&fake, 260);
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [sw1], "depth": 1, "ports": ""}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(support::hosts(&lab.app, &scan_id).await.len(), 256);
+    let said: Vec<&str> = job
+        .log
+        .iter()
+        .map(|line| line.message.as_str())
+        .filter(|message| message.contains("ARP entries"))
+        .collect();
+    assert_eq!(
+        said,
+        ["`SW1` knows 260 ARP entries; only the first 256 are candidates"]
+    );
 }
 
 #[tokio::test]

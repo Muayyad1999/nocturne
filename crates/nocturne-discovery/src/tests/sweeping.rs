@@ -1231,6 +1231,30 @@ async fn an_ssh_banner_identifies_a_device_that_does_not_answer_snmp() {
 }
 
 #[tokio::test]
+async fn what_an_ssh_server_says_on_another_port_is_never_put_down_to_port_22() {
+    let (lab, probes) = support::lab(&[]).await;
+    probes.host(
+        "10.0.0.5",
+        FakeHost::alive().port(2222, Some("SSH-2.0-TestIOS")),
+    );
+
+    let (scan_id, _) = support::scan(&lab.app, json!({"targets": "10.0.0.5", "ports": "22,2222"}))
+        .await
+        .unwrap();
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let found = support::host_at(&hosts, "10.0.0.5");
+    assert_eq!(
+        support::evidence_for(found, "open_ports"),
+        ["tcp/2222: port 2222 is open and said `SSH-2.0-TestIOS`"]
+    );
+    assert_eq!(found["ssh_banner"], json!(null));
+    assert_eq!(
+        found["suggested"]["transport"], "none",
+        "a login would go to port 22, and nothing answered there"
+    );
+}
+
+#[tokio::test]
 async fn an_unknown_banner_and_a_known_port_are_not_turned_into_a_device_type() {
     let (lab, probes) = support::lab(&[]).await;
     let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
