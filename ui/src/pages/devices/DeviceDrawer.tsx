@@ -57,6 +57,7 @@ import {
 } from './monitoring';
 import { MonitoringFields } from './MonitoringFields';
 import { PingAnswer, usePing } from './Ping';
+import { bringIntoSight } from './sight';
 import { useSnmpDraft } from './SnmpLogin';
 import { TestResult, TestResultPending } from './TestResult';
 import styles from './DeviceDrawer.module.css';
@@ -181,7 +182,7 @@ function OpenDrawer({
   useEffect(() => {
     if (reveal === 0) return;
     const wrong = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"], [role="alert"]');
-    wrong?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    bringIntoSight(wrong, 'center');
     wrong?.focus({ preventScroll: true });
   }, [reveal]);
 
@@ -339,10 +340,7 @@ function OpenDrawer({
     onClose();
   };
 
-  const showResult = () =>
-    requestAnimationFrame(() =>
-      resultRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }),
-    );
+  const showResult = () => requestAnimationFrame(() => bringIntoSight(resultRef.current, 'center'));
 
   const onTest = async (login: boolean) => {
     setTest(null);

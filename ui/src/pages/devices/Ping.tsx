@@ -15,6 +15,7 @@ import type { PingParams, PingResult, StartedProbe } from '@/api/types/toolbox';
 import { Icon } from '@/design/Icon';
 import { formatNumber } from '@/lib/format';
 import { hostOf } from './monitoring';
+import { bringIntoSight } from './sight';
 import { TestResultPending } from './TestResult';
 import styles from './TestResult.module.css';
 
@@ -116,7 +117,7 @@ export function PingAnswer({ ping }: { ping: Ping }) {
   const answered = words !== null;
   // It stands below the answer it was asked after, where a form has ended.
   useEffect(() => {
-    if (asked) box.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    if (asked) bringIntoSight(box.current, 'nearest');
   }, [asked, answered]);
 
   if (!asked) return null;
