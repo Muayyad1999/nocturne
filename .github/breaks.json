@@ -1,0 +1,191 @@
+[
+ {
+  "name": "numbers are counted from the versions that are left, not from the last one given",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "COALESCE((SELECT k.last FROM config_counters k WHERE k.device_id = c.device_id AND k.kind = c.kind), 0)",
+  "new": "COALESCE((SELECT k.last FROM config_counters k WHERE k.device_id = c.device_id AND k.kind = c.kind AND 0), 0)",
+  "test": "cargo test -p nocturne-config --test versions -- a_number_is_never_given_to_another_version a_backup_after_deleting_everything_starts_the_history_over"
+ },
+ {
+  "name": "running and startup are numbered together",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "ROW_NUMBER() OVER (PARTITION BY c.kind ORDER BY c.id)",
+  "new": "ROW_NUMBER() OVER (ORDER BY c.id)",
+  "test": "cargo test -p nocturne-config --test versions -- running_and_startup_are_counted_apart a_version_has_a_number"
+ },
+ {
+  "name": "lines added and removed are the difference of two lengths",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "    (diff.added, diff.removed)\n}\n\n/// Lines a device would lose",
+  "new": "    (\n        diff.added.saturating_sub(diff.removed),\n        diff.removed.saturating_sub(diff.added),\n    )\n}\n\n/// Lines a device would lose",
+  "test": "cargo test -p nocturne-config --test versions -- an_edit_in_place_counts_as_added_and_removed the_list_counts_the_lines_the_comparison_shows"
+ },
+ {
+  "name": "counts are kept although the version they were made against is gone",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "Some((against, added, removed)) if against == previous => Some((added, removed)),",
+  "new": "Some((_, added, removed)) => Some((added, removed)),",
+  "test": "cargo test -p nocturne-config --test versions -- once_the_version_before_is_deleted"
+ },
+ {
+  "name": "nobody writes down until when a version was the newest once the next one is deleted",
+  "file": "crates/nocturne-config/src/db.rs",
+  "old": "                 WHERE c.id = ?1\",\n                params![id],\n            )?;\n            removed +=",
+  "new": "                 WHERE c.id = ?1 AND 0\",\n                params![id],\n            )?;\n            removed +=",
+  "test": "cargo test -p nocturne-config --test versions -- a_version_lasts_from_when_it_came what_was_in_force_after_the_day old_versions_can_go"
+ },
+ {
+  "name": "the copy a change saved is announced as a new configuration",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        if target.comparable(app, &left) == saved {",
+  "new": "        if target.comparable(app, &left) == saved && false {",
+  "test": "cargo test -p nocturne-config --test versions -- the_copy_a_change_saved_is_no_news"
+ },
+ {
+  "name": "a startup configuration that goes back to an older change is taken for a saved copy",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        if index > 0 && row.taken_at < before.last_seen {",
+  "new": "        if index > SAVED_LOOKBACK && row.taken_at < before.last_seen {",
+  "test": "cargo test -p nocturne-config --test versions -- going_back_to_what_an_older_change_had_left_is_news"
+ },
+ {
+  "name": "a change is said to have saved without its record saying so",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "                    saved_on.contains(&version.device_id)\n",
+  "new": "                    !saved_on.contains(\"nobody\")\n",
+  "test": "cargo test -p nocturne-config --test versions -- a_change_that_did_not_save"
+ },
+ {
+  "name": "a pinned version is deleted with the others",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        if !row.pins.is_empty() {\n            result.kept_pinned.push(row.id);\n            continue;\n        }",
+  "new": "        if !row.pins.is_empty() {\n            result.kept_pinned.push(row.id);\n        }",
+  "test": "cargo test -p nocturne-config --test versions -- old_versions_can_go_and_the_pinned"
+ },
+ {
+  "name": "a dry run deletes",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "    if dry_run {\n        result.deleted = ids.len();\n    } else {",
+  "new": "    if dry_run && ids.is_empty() {\n        result.deleted = ids.len();\n    } else {",
+  "test": "cargo test -p nocturne-config --test versions -- old_versions_can_go"
+ },
+ {
+  "name": "a deletion is not audited",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "        app.audit(\n            \"config.delete\",",
+  "new": "        let _ = |app: &App| app.audit(\n            \"config.delete\",",
+  "test": "cargo test -p nocturne-config --test versions -- old_versions_can_go"
+ },
+ {
+  "name": "unsaved lines are compared as text, comments and all",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "        (How::Unsaved, Some(target)) => own::fold(unsaved(app, target, &old, &new), view.context),",
+  "new": "        (How::Unsaved, Some(_)) => hier::text_diff(&old, &new, Some(view.context)),",
+  "test": "cargo test -p nocturne-config --test versions -- what_the_two_commands_print_differently_is_not_unsaved the_unsaved_lines_can_be_seen"
+ },
+ {
+  "name": "not knowing is answered with nothing unsaved",
+  "file": "crates/nocturne-config/src/coverage.rs",
+  "old": "        (_, None) => return Ok(Err(absent(Kind::Startup, &captured.startup_note))),",
+  "new": "        (Some(running), None) => (running, running),",
+  "test": "cargo test -p nocturne-config --test versions -- unsaved_lines_that_cannot_be_known"
+ },
+ {
+  "name": "hiding names is ignored",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "                let how = if params.hide_own {",
+  "new": "                let how = if params.hide_own && params.context == Some(9999) {",
+  "test": "cargo test -p nocturne-config --test versions -- two_devices_are_compared_without_their_own_names"
+ },
+ {
+  "name": "an address of another network passes for the device's own",
+  "file": "crates/nocturne-config/src/own.rs",
+  "old": "            format!(\"{:x}/{length}\", network(address, length))",
+  "new": "            \"net\".to_string()",
+  "test": "cargo test -p nocturne-config --lib -- an_address_in_another_network_stays_a_difference"
+ },
+ {
+  "name": "a name counts in whichever role it stands",
+  "file": "crates/nocturne-config/src/own.rs",
+  "old": "out.push_str(\"\\u{E000}other name\\u{E001}\");",
+  "new": "out.push_str(\"\\u{E000}name\\u{E001}\");",
+  "test": "cargo test -p nocturne-config --lib -- a_name_in_the_wrong_role_is_a_difference"
+ },
+ {
+  "name": "a version is dated by when it was last seen",
+  "file": "ui/src/pages/config/VersionList.tsx",
+  "old": "<TimeAgo at={version.first_seen} className={styles.versionTime} />",
+  "new": "<TimeAgo at={version.last_seen} className={styles.versionTime} />",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/VersionList.test.tsx"
+ },
+ {
+  "name": "a version opens on its whole text",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": "const current = view ?? (comparing || version.previous_id !== undefined ? 'changed' : 'text');",
+  "new": "const current = view ?? (comparing ? 'changed' : 'text');",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "a comparison speaks for the whole configuration about secrets",
+  "file": "ui/src/pages/config/redaction.ts",
+  "old": "    return shown === 'whole'\n",
+  "new": "    return shown === 'whole' || shown === 'lines'\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/redaction.test.ts"
+ },
+ {
+  "name": "a hit of the search opens at the first match instead of at its line",
+  "file": "ui/src/pages/config/WholeText.tsx",
+  "old": "const at = hit ?? (onLine >= 0 ? onLine : opened ? null : 0);",
+  "new": "const at = hit ?? 0;",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/WholeText.test.tsx"
+ },
+ {
+  "name": "a deletion takes whatever is old by then instead of what was named",
+  "file": "ui/src/pages/config/DeleteVersions.tsx",
+  "old": "remove.mutate(whole ? params : { version_ids: named }, {",
+  "new": "remove.mutate(params, {",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/DeleteVersions.test.tsx"
+ },
+ {
+  "name": "versions of running and startup are counted together",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "total={Math.max(row?.[kind]?.versions ?? 0, versions.length)}",
+  "new": "total={Math.max(row?.versions ?? 0, versions.length)}",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "versions missing in between are passed over",
+  "file": "ui/src/pages/config/wording.ts",
+  "old": "  if (missing <= 0) return '';\n",
+  "new": "  if (missing <= 0 || missing > 0) return '';\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/wording.test.ts src/pages/config/VersionList.test.tsx"
+ },
+ {
+  "name": "the older of two ticked versions is shown as the newer one",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "go({ version: pair[1], against: pair[0], view: null, line: null });",
+  "new": "go({ version: pair[0], against: pair[1], view: null, line: null });",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "a hit opens while its text is being marked to be copied",
+  "file": "ui/src/pages/config/NetworkSearch.tsx",
+  "old": "    if (window.getSelection()?.isCollapsed === false) return;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/NetworkSearch.test.tsx"
+ },
+ {
+  "name": "the id that counts over all devices is shown to a person",
+  "file": "ui/src/pages/config/VersionList.tsx",
+  "old": "<span className={styles.versionNumber}>Version {version.number}</span>",
+  "new": "<span className={styles.versionNumber}>Version {version.id}</span>",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/VersionList.test.tsx"
+ },
+ {
+  "name": "typing in the search fills the way back",
+  "file": "ui/src/pages/config/WholeText.tsx",
+  "old": "    if (find !== place.find) go({ find }, 'refine');",
+  "new": "    if (find !== place.find) go({ find });",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/WholeText.test.tsx"
+ }
+]
