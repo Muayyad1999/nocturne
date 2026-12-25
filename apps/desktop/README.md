@@ -45,8 +45,18 @@ explains the three ways to do that.
   in a handler becomes an `internal` error rather than taking the window down.
 * Every backend event reaches the windows as `nocturne://event`. If the
   interface falls behind, it is told how many it missed so it can refetch.
-* A serious new alert raises a system notification while the window is not in
-  front — at most one every ten seconds. Clicking it brings the window back.
+* A new alert raises a system notification when a screen channel hears it
+  (Monitoring → Rules → Notification channels) and as that channel says: while
+  the window is not in front, always, or never. At most one every ten seconds;
+  what comes in between is summed up in the next. It names the device and the
+  alert's title only where the channel includes them. Clicking it brings the
+  window back, on Windows as long as it is on the screen: one that has gone by
+  does nothing in the notification centre.
+* Such an alert also asks for attention while the window is not in front: the
+  taskbar button flashes, the Dock icon bounces, a Linux window manager points
+  at the window. For as long as any is firing, the tray icon carries a dot and
+  says how many, the taskbar button on Windows carries the dot, and the Dock
+  the number.
 * Closing the window quits, after giving running jobs up to three seconds to
   record how they ended. With **Settings → General → Keep running in the
   tray** on, closing only hides the window: a tray icon offers Show and Quit,

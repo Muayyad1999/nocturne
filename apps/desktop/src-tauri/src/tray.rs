@@ -6,9 +6,10 @@
 //! the shell's: whether closing the window quits, or only hides it while the
 //! engine goes on monitoring, receiving logs and running schedules. Hidden,
 //! the window is still where alerts come from as notifications (a click on
-//! one brings it back), and a tray icon with Show and Quit is what is left
-//! of Nocturne on the screen. Starting it again brings the window back too:
-//! that is the way back on a desktop that shows no tray icons.
+//! one brings it back, on Windows as long as it is on the screen), and a
+//! tray icon with Show and Quit is what is left of Nocturne on the screen.
+//! Starting it again brings the window back too: that is the way back on a
+//! desktop that shows no tray icons.
 //!
 //! The shell learns the setting the way any client does, through the one
 //! door: `settings.get` once, then every `settings.changed`.
