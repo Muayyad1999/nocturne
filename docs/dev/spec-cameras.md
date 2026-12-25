@@ -471,8 +471,8 @@ policy:  {read_only: [<pattern>], use: [<pattern> | {line: <pattern>, field: <pa
 api:
   schemes: [https, http]                          # tried in this order the first time, then remembered
   ports:   {http: n, https: n, rtsp: n, maker: n}
-  login:   {ways: [digest, token], basic: ask, onvif_accounts: same|own, refused: [status], not_allowed: [status],
-            refused_in_answer: {<path>: [value]}, not_allowed_in_answer: {<path>: [value]}, says_locked: bool,
+  login:   {ways: [digest, token], basic: ask, onvif_accounts: same|own, refused: [status], refused_in_answer: {<path>: [value]},
+            not_allowed: [status], not_allowed_in_answer: {<path>: [value]},      # refused, for a login that never worked here; else "not for this account"
             lock: {tries: n, minutes: n, locks: [account|address], ask: login.lock, assumed: true},
             tells_tries_left: {request: <name>, tries: <path>, unlock_s: <path>, locked: {at: <path>, as: {"true": value, "false": value}}}}
   pace:    {at_once: n, gap_ms: n, answer_s: n, answer_kib: n}
@@ -491,21 +491,22 @@ operations: {<operation>: {ways: [<way>], only: true, by_hand: text, keeps: [add
              evidence: text, back_within_s: n, takes_min: n, assumed: true, becomes: new, then_try: [web|rtsp|onvif],
              watch: {request: <name>, state: <path>, percent: <path>, good: [value], has_it: [value], ask_again: [value], bad: [value], says: {<value>: text}}}}
 streams:    {main|light|third|still: [{rtsp: <path>} | {ask: <request>, with: {…}, at: <path>} | {onvif: <operation>, with: {…}} | {request: <name>, needs: <property>}],
-             playback: [{rtsp: <path> | onvif: GetReplayUri, clock: utc|device_local, format: epoch|<strftime>, speed: reopen|scale, gives_sound: bool}]}
+             playback: [{rtsp: <path> | onvif: GetReplayUri, clock: utc|device_local, format: epoch|<strftime>, speed: reopen|scale}]}
 use:        {<use>: [{request: <name> | onvif: <operation> | rtsp_back: true, code: value, codes: {<word>: value}, with: {…}, args: [<argument>|n], range: [n, n], grid: n,
              stops_itself: bool, always_send_both: true, start: {…}, stop: {…}, state: {request: <name>, at: <path>}, can: {request: <name>, at: <path>},
-             ask_each_time: true, rows: <path>, map: {…}, codec: pcma|pcmu, rate: n, needs: <property>, only: true, from: seen}]}
+             ask_each_time: true, rows: <path>, map: {…}, codec: pcma|pcmu, rate: n, only: true, from: seen}]}
 events:     [{request: <name>, read: multipart_lines|multipart_xml, beat_s: n, beat: {<their kind>: <state>}, map: {what, state, channel, at}, names: {<theirs>: <ours>}} | {onvif: PullPoint}]
 recordings: [{find: <request> | open, start, next, close: <request>, token: <path>, rows: <path>, map: {from, to, kinds, path, bytes}, clock: utc|device_local, sorted: bool,
-             read_until: found_none|first_row_again|{at: <path>, not: value}, days: {request: <name>, at: [<path>], as: {none, event, some}}, fetch: <request>, fetch_span: <request>, container: dav|mp4} | {onvif: FindRecordings, clock: utc}]
+             read_until: found_none|first_row_again|{at: <path>, not: value}, days: [{request: <name>, at: <path>, as: {none, event, some}}], fetch: <request>, fetch_span: <request>, container: dav|mp4} | {onvif: FindRecordings, clock: utc}]
 channels:   {steps: [<read>], states: {here|gone|trying|nothing|asleep: [value]}, reasons: {<ours>: [value]}, power: {good|too_little|overloaded|needs_none: [value]},
              says_state: bool, own_network: {addresses: <network>, says_port: bool}}
+             # reasons, ours: fine, trying, wrong_login, refused_unknown, unreachable, new_camera, no_stream, no_power, too_much, weak_password, address_twice
 limits:     {streams: n, films: n, users: n, assumed: true}
 ```
 
 ```yaml
-<read>:  {request: <name> | onvif: <operation> | open, start, next, close: <request>, with: {<placeholder>: value}, token: <path>, login: none, set: {<our field>: value}, rows: <path>|[<path>],
-          map: {<our field>: <path> | {at: <path>, form: <form>, as: {<ours>: <theirs>}, scale: n, upto: text, after: text, nothing_when: [value], from: seen}}, clock: utc|device_local, merge_on: <our field>, optional: true}
+<read>:  {request: <name> | onvif: <operation> | open, next, close: <request>, with: {<placeholder>: value}, token: <path>, login: none, set: {<our field>: value}, rows: <path>|[<path>],
+          map: {<our field>: <path> | {at: <path>|[<path>, <path>], form: <form>, as: {<ours>: <theirs>|[<theirs>]}, scale: n, upto: text, after: text, nothing_when: [value], from: seen}}, clock: utc|device_local, merge_on: <our field>, optional: true}
 <way>:   {doc: <document>, base: <path>, keys: {<our field>: <field>}, with: {<their field>: value}, pick: <pick>, <what it does>}
    or    {request: <name>, read: <request>, keys: {…}, <what it does>}    or {onvif: <operation>, with: {…}, <what it does>}    or {steps: [<way>], only: true}
    or    {open: <request>, task: <path>, request: <name>}                                                          # firmware: ask for a number, then send the file
@@ -519,19 +520,25 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <pat
 ```
 
 * **A request** goes out as written, with its placeholders filled (next
-  section). It is one line without a name twice in its query; whoever answers
-  with two values for one name has chosen for us.
+  section). It is one line without a name twice in its query: a device that gets
+  two values for one name chooses for us.
+* **The class of a request** (`read, use, change, disruptive, dangerous`) says
+  through which door it may go; the policy says it a second time about the
+  finished line. Where a picture comes by `GET` like every reading it may match
+  both lists: the class decides, and a `use` never goes through the door for
+  reading.
 * **`reads`** has ten topics (`facts, clock, network, video_limits, lens,
   storage, accounts, sessions, recording, log`) and, for recorders, `channels`.
   A topic also reads back the settings of its area: `facts` name.device; `clock`
   time.*, upkeep.*; `network` network.*, login.lock; `lens` text.*,
   name.channel, picture.*, motion.*, covered; `video_limits` video.*,
   still.allowed; `recording` record.*. One table is asked once however many
-  properties live in it; the union of all is the *settings copy*. `facts` fills
-  `hostname, model, serial, os_version`; the rest goes to `extra`. Only here may
-  a field cut text (`upto`, `after`), because it need not be written back. `log`
-  is asked when somebody looks, never by the clock: `{at, what, who?, text?}`
-  in the maker's words.
+  properties live in it; the union of all is the *settings copy*. The fields of
+  each topic are a closed list ("The common words"). Only here may a field cut
+  text (`upto`, `after`), because it need not be written back. `open`, `next`,
+  `close` are a series: read until it gives nothing, 1,000 rows at most, always
+  closed. `log` is asked when somebody looks, for the last 24 hours or the span
+  they chose, never by the clock.
 * **A way** names where a property lives: `doc` (one of the maker's settings
   documents, read and written by `api.store`), a `request` with the `read` that
   reads it back, or an operation of the standard, whose reading the engine
@@ -552,8 +559,13 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <pat
   our 0 to 1 laid upon 0 to that number. `form` is one of: `mask, device_local,
   iso, epoch, gmt_text, bit, mac, rows_18x22, packbits_22x18, hex_18x22,
   week_lines, week_objects, posix_zone, posix_summer`. The last two change one
-  half of one text and keep the other: there the field is called `all`. Never an
-  expression. A combination that is in no row is shown as the maker says it.
+  half of one text and keep the other: there the field is called `all`. In
+  readings there are three more: `list` (one text cut at its commas), `sizes`
+  (`1920x1080` from "1920 x 1080", from a name in `as`, or from two paths whose
+  widths and heights belong together by their place) and `range` (lowest and
+  highest, from "448,2560" or from two paths). Never an expression. A
+  combination that is in no row is shown as the maker says it, and cannot be
+  chosen.
 * **What a way does stands beside it**: `then`. The risk, the order in a plan
   and the waiting time come from here. **`needs_restart`** means *written, works
   after a restart*: the restart is a step of the same plan, said beforehand, and
@@ -570,7 +582,7 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <pat
 |---|---|---|
 | `{channel}` · `{index}` | the lens, counted from `asks_from` · from 0 | the target |
 | `{set}` · `{slot}` | 0 day, 1 night, 2 normal · which of several texts or masks, from 0 | the setting |
-| `{doc}` | which document | `doc` of the way, or `with` |
+| `{doc}` | which document | `doc` of the way, or `with`; a list there is one request each |
 | `{pairs}` | `name=value` for each field that changes, joined with `&`, made from the way's `keys` and `with` and from nothing else | the plan |
 | `{thing}` | the whole document as just read, with the fields changed | the step itself; it lives in memory between its read and its write, and stands in no plan, copy or log |
 | `{from}`, `{to}` in `streams.playback`; `{<value>:from}`, `{<value>:to}` | the span asked for, in the `clock` and `format` beside the address, or in the form of that value: `time` is the device's own clock, `epoch` and `utc` are UTC | the caller |
@@ -579,15 +591,24 @@ form week_objects: beside it day: <path>, days: {…}, slots: <path>, from: <pat
 | `{path}` | the name of a disk or a film | a row just read, never typed |
 | `{uuid}` | a new number for every search | the program |
 | `{secret:<name>}` | `new`, `old`, `manager`, `camera` | the vault, at the moment of sending |
-| `{user}`, `{user:manager}`, `{host}`, `{group}`, `{level}`, `{num:<argument>}`, `{io}`, `{code}`, `{command}` | an argument of that operation or use, or a constant of the way | the plan, or the caller of a use |
+| `{user}`, `{user:manager}`, `{group}`, `{level}` | the account in question · the one that signs in | the plan |
+| `{host}`, `{port:http}`, `{port:rtsp}`, `{port:maker}` | address and ports of the camera that is joined | the inventory and `Camera.ports`, else the ports in its own file |
+| `{code}` | what `code` or `codes` beside the use says for the word asked for | the file |
+| `{num:1}` … `{num:4}` | the places of `args`, in their order | the caller of the use |
+| `{<value>:<argument>}`, `{<value>}` | any other: the argument of that name, which must fit the pattern of the value (`{place:x1}`, `{sub:stream}`: 0 the full picture, 1 the light one, 2 the third) | the plan, the caller of the use, or `with`, `start`, `stop` beside it |
 | `{typed:main}`, `{typed:light}` | an address a person typed | `Camera.streams` |
 | `{clock}` | in `forgot` only: what the device's clock says | `reads.clock` |
 
 * **How a value is written.** It must fit its pattern; then every sign but the
   unreserved ones (letters, digits, `-._~`) is percent-encoded in a line, except
-  those of `dialect.plain`, and escaped for JSON or XML in a body. A name, a
-  password or a typed text that holds `&`, `=`, `+`, `%`, `#`, a quotation mark
-  or a line break arrives as it was typed, or is not sent.
+  those of `dialect.plain` and a `/` in `{doc}` and `{path}`, where `..` is
+  refused; in a body it is escaped for JSON or XML. A name, a password or a
+  typed text that holds `&`, `=`, `+`, `%`, `#`, a quotation mark or a line
+  break arrives as it was typed, or is not sent.
+* **A pattern** is one for the crate `regex`: anchored at both ends, without
+  looking ahead or behind.
+* **`{channel}`** is a whole number from `asks_from` to 1024: a make's −1 for
+  "all" cannot be sent.
 * **Numbers.** A value stands in JSON as a number only where `values` says
   `number: true` (refused when the pattern admits anything but digits, a sign
   and a point), and for the program's own `{channel} {index} {set} {slot}`.
@@ -625,6 +646,19 @@ switches whole sets of settings. A `week` is a list of pieces for each day:
 [always|motion|alarm|motion_and_alarm|motion_or_alarm]}`. IPv6, speed of the
 network port, sound's gain and codec have no word here: they are changed on the
 device's page, or as a raw setting ("Raw settings" in "The other hard ones").
+
+**Readings**, one row or several, with only these fields:
+
+```
+facts         hostname model serial os_version · maker mac hardware built type_number (kept in `extra`)
+clock         now                                     network      mbps up
+video_limits  stream codecs sizes kbps fps_max        lens         motor_focus masks focus zoom
+storage       name state total_mb used_mb free_mb maker failed     # state: good, bad, unformatted, asleep, starting
+accounts      name group                              sessions     name from with since
+recording     index recording                         log          at what who text
+channels      index name address serial mac model firmware maker by enabled own_port power state why
+recordings    from to kinds path bytes
+```
 
 **Operations** and what each is told, in `Operate {operation, args}`:
 
@@ -3076,7 +3110,7 @@ kind: camera
 maturity: community
 
 api:
-  schemes: [http, https]
+  schemes: [https, http]
   ports: {http: 80, https: 443, rtsp: 554}
   login:
     ways: [digest, token]          # never both on one request; the token uses the device's own clock
@@ -3092,9 +3126,11 @@ reads:                             # `onvif:` names an operation of the engine; 
 
 settings:                          # each property is a list of ways; the first the device knows is used and remembered
   name.device:    [{onvif: SetHostname}]
-  name.channel:   [{onvif: SetOSD}]
+  name.channel:   [{onvif: SetOSD}]    # the plain text of the picture; where there are several, a person says which is the name
+  text.name:      [{onvif: SetOSD}]
   text.clock:     [{onvif: SetOSD}]
-  network.ipv4:                    # the gateway goes first when it fits the old address too, else last, from the new one
+  text.own:       [{onvif: SetOSD}]
+  network.ipv4:                    # which of the last two goes first is the engine's rule; the gateway is read back before the address is sent
     - steps: [{onvif: SetDNS}, {onvif: SetNetworkDefaultGateway}, {onvif: SetNetworkInterfaces, then: {cuts_off: true, may_restart: true}}]
   network.ports:  [{onvif: SetNetworkProtocols, then: {cuts_off: true}}]
   network.allow:  [{onvif: SetIPAddressFilter, then: {cuts_off: true}}]
@@ -3117,10 +3153,10 @@ operations:
   restart:  {ways: [{onvif: SystemReboot}], back_within_s: 180, assumed: true, way_back: none_needed}
   defaults: {ways: [{onvif: SetSystemFactoryDefault, with: {level: Soft}}], keeps: [address], way_back: settings_copy}
   factory:  {ways: [{onvif: SetSystemFactoryDefault, with: {level: Hard}}], keeps: [], way_back: none, becomes: new}
-  # Some makes keep a second list of accounts for ONVIF. There these calls would change the wrong password and
-  # report success: hence `when`.
+  # Some makes keep a second list of accounts for ONVIF. There the first of these calls would change the wrong password
+  # and report success: hence `when`. The second needs a login that was chosen for the standard on this device.
   password:       {ways: [{onvif: SetUser, when: {onvif_accounts: same}}], way_back: old_password, then_try: [web, rtsp, onvif]}
-  onvif_password: {ways: [{onvif: SetUser}], way_back: old_password, then_try: [onvif]}
+  onvif_password: {ways: [{onvif: SetUser, when: {onvif_accounts: own}}], way_back: old_password, then_try: [onvif]}
   account_add:    {ways: [{onvif: CreateUsers, when: {onvif_accounts: same}}], way_back: account_remove}
   account_remove: {ways: [{onvif: DeleteUsers, when: {onvif_accounts: same}}], way_back: none}
   firmware:       {ways: [{onvif: StartFirmwareUpgrade}], takes_min: 10, way_back: none}
@@ -3141,10 +3177,11 @@ use:
   focus:   [{onvif: Move}]
   relay:   [{onvif: SetRelayOutputState}]
   talk:    [{rtsp_back: true}]
+  key_picture: [{onvif: SetSynchronizationPoint}]
 
 events:     [{onvif: PullPoint}]   # we ask, nothing listens here
 recordings: [{onvif: FindRecordings, clock: utc}]
-limits: {streams: 3, assumed: true}
+limits: {streams: 3, films: 1, assumed: true}
 ```
 
 `onvif_camera.yaml`
@@ -3168,7 +3205,7 @@ extends: _onvif_device
 maturity: community
 detect: {identity: {speaks: onvif, kind: [recorder]}}
 channels: {steps: [{onvif: GetVideoSources, map: {index: number, name: name}}], says_state: false, own_network: {says_port: false}}
-limits: {streams: 8, assumed: true}
+limits: {streams: 8, films: 1, assumed: true}
 ```
 
 `rtsp_camera.yaml`
@@ -3180,11 +3217,10 @@ kind: camera
 maturity: community
 detect: {identity: {speaks: rtsp, kind: [camera, encoder]}}
 api:
-  schemes: [http]
-  ports: {http: 80, rtsp: 554}
+  ports: {rtsp: 554}
   login: {ways: [digest], basic: ask, lock: {tries: 3, minutes: 30, locks: [account], assumed: true}}
   pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 1024}
-streams:                           # the address is kept with the camera, without a login; one with a login in it is refused
+streams:                           # the address is kept with the camera; a login found in it is taken out and offered to the vault
   main:  [{rtsp: "{typed:main}"}]
   light: [{rtsp: "{typed:light}"}]
 limits: {streams: 2, assumed: true}
@@ -3215,7 +3251,28 @@ forgot:
   - "A number comes by e-mail to the address given at the first setup. It is good for 24 hours."
   - "No address was given, or the function is off: hold the button inside the camera. It is new afterwards."
 
-page: {path: "/"}
+page: {path: "/", needs: "Old firmware (web page 3.0): a plug-in and an old browser. New (5.0): a current Chrome or Edge."}
+
+says:                              # the maker's words for ours, from its manuals: for the search box, the filter and the hints
+  video.light: [Sub Stream, Extra Stream]
+  video.smart: [Smart Codec]
+  video.main.key_every: [I Frame Interval]
+  video.main.rate: [Bit Rate Type, CBR, VBR]
+  text.name: [Channel Title]
+  text.clock: [Time Title]
+  text.own: [Text Overlay]
+  picture.masks: [Privacy Masking]
+  picture.hz: [Anti-flicker]
+  picture.lamps: [Illuminator]
+  picture.backlight: [WDR, BLC, HLC, SSA]
+  motion.smart: [SMD]
+  covered: [Video Tampering]
+  network.allow: [IP Filter, Firewall]
+  network.cloud: [P2P]
+  network.safe_login: [Private Protocol]
+  record.fill_in: [ANR]
+  upkeep.weekly_restart: [Auto Reboot]
+  patrol: [Tour]
 
 values:                            # what may be put into a request, with an example; anything else is refused before it is sent
   doc:   {is: '^[A-Za-z0-9_]{1,40}$', like: Network}
@@ -3224,11 +3281,19 @@ values:                            # what may be put into a request, with an exa
   group: {is: '^(admin|user)$', like: user}
   path:  {is: '^/[A-Za-z0-9_/.\[\]@-]{1,200}$', like: "/mnt/sd/2026-12-25/001/dav/19/19.57.12-19.58.25[M][0@0][0].dav"}
   token: {is: '^\d{1,12}$', like: "08137"}
+  sub:   {is: '^[012]$', like: "0"}                        # 0 the full picture, 1 the light one, 2 the third
 
-policy:                            # said a second time, on purpose: a request classed `read` must match here as well
+policy:                            # said a second time, on purpose: a request must match here as well as carry its class
   read_only:
-    - '^GET /cgi-bin/[A-Za-z]+\.cgi\?action=(get\w+|attach\w*|findFile|findNextFile|factory\.create|close|destroy)\b'
+    - '^GET /cgi-bin/[A-Za-z]+\.cgi\?action=get\w+(&[A-Za-z0-9_.\[\]]+=[A-Za-z0-9_.~%\[\]-]*)*$'
+    - '^GET /cgi-bin/eventManager\.cgi\?action=attach&codes=\[All\]&heartbeat=\d{1,2}$'
+    - '^GET /cgi-bin/mediaFileFind\.cgi\?action=(factory\.create|findFile|findNextFile|close)(&[A-Za-z.]+=[A-Za-z0-9.~%-]*)*$'
+    - '^GET /cgi-bin/log\.cgi\?action=(startFind|doFind|stopFind)(&[A-Za-z.]+=[A-Za-z0-9.~%-]*)*$'
     - '^POST /cgi-bin/api/\w+/get[A-Z]\w*$'
+  use:
+    - '^GET /cgi-bin/snapshot\.cgi\?channel=\d{1,4}$'
+    - '^GET /cgi-bin/RPC_Loadfile/[A-Za-z0-9_/.%\[\]-]{1,400}$'
+    - '^GET /cgi-bin/loadfile\.cgi\?action=startLoad&channel=\d{1,4}&startTime=[0-9%A-]+&endTime=[0-9%A-]+&subtype=[012]&Types=dav$'
 
 api:
   schemes: [https, http]
@@ -3237,8 +3302,9 @@ api:
     ways: [digest]                 # SHA-256 or MD5, as the device offers
     basic: ask                     # very old firmware only: the password would travel readable; a person decides
     onvif_accounts: own            # a second list on many versions
-    refused: [401, 403]
-    lock: {tries: 5, minutes: 5, locks: [account, address], ask: login.lock}   # the device tells its own numbers there
+    refused: [401]
+    not_allowed: [403]
+    lock: {tries: 5, minutes: 5, locks: [account, address], ask: login.lock, assumed: true}   # the device tells its own numbers there
   pace: {at_once: 2, gap_ms: 100, answer_s: 10, answer_kib: 2048}
   channel: {asks_from: 1, tells_from: 0}             # {channel} counts from 1, {index} from 0
   dialect:
@@ -3261,7 +3327,7 @@ api:
     config:      {get: "/cgi-bin/configManager.cgi?action=getConfig&name={doc}", class: read, from: doc, may_hold_secrets: true}
     link:        {get: "/cgi-bin/netApp.cgi?action=getInterfaces",        class: read, from: doc}
     disks:       {get: "/cgi-bin/storageDevice.cgi?action=getDeviceAllInfo", class: read, from: doc}
-    accounts:    {get: "/cgi-bin/userManager.cgi?action=getUserInfoAll",  class: read, from: doc}
+    accounts:    {get: "/cgi-bin/userManager.cgi?action=getUserInfoAll",  class: read, from: doc, may_hold_secrets: true}
     sessions:    {get: "/cgi-bin/userManager.cgi?action=getActiveUserInfoAll", class: read, from: doc}
     recording:   {post: "/cgi-bin/api/recordManager/getStateAll", json: {}, class: read, from: doc}
     listen:      {get: "/cgi-bin/eventManager.cgi?action=attach&codes=[All]&heartbeat=5", class: read, from: doc}
@@ -3269,9 +3335,13 @@ api:
     find_start:  {get: "/cgi-bin/mediaFileFind.cgi?action=findFile&object={token}&condition.Channel={channel}&condition.StartTime={time:from}&condition.EndTime={time:to}", class: read, from: doc}
     find_next:   {get: "/cgi-bin/mediaFileFind.cgi?action=findNextFile&object={token}&count=100", class: read, from: doc}
     find_close:  {get: "/cgi-bin/mediaFileFind.cgi?action=close&object={token}", class: read, from: doc}
+    log_start:   {get: "/cgi-bin/log.cgi?action=startFind&condition.StartTime={time:from}&condition.EndTime={time:to}", class: read, from: doc}
+    log_next:    {get: "/cgi-bin/log.cgi?action=doFind&token={token}&count=100", class: read, from: doc}
+    log_close:   {get: "/cgi-bin/log.cgi?action=stopFind&token={token}",  class: read, from: doc}
     upgrade_state: {get: "/cgi-bin/upgrader.cgi?action=getState",         class: read, from: doc}
     still:       {get: "/cgi-bin/snapshot.cgi?channel={channel}", class: use, answer: jpeg, from: doc}
     fetch:       {get: "/cgi-bin/RPC_Loadfile{path}", class: use, answer: file, from: doc}
+    fetch_span:  {get: "/cgi-bin/loadfile.cgi?action=startLoad&channel={channel}&startTime={time:from}&endTime={time:to}&subtype={sub:stream}&Types=dav", class: use, answer: file, from: doc}
     set_config:  {get: "/cgi-bin/configManager.cgi?action=setConfig&{pairs}", class: change, hide: [pairs], from: doc}
     set_clock:   {get: "/cgi-bin/global.cgi?action=setCurrentTime&time={time}", class: change, from: doc}
     set_normal:  {get: "/cgi-bin/configManager.cgi?action=restore&names[0]={doc}", class: change, from: doc}
@@ -3293,11 +3363,12 @@ reads:
     - {request: hardware, map: {hardware: version}, optional: true}
     - {request: config, with: {doc: Network}, map: {mac: {at: Network.eth0.PhysicalAddress, form: mac}}, optional: true}
   clock:     [{request: clock, map: {now: {at: result, form: device_local}}}]
-  network:   [{request: link, map: {bps: "netInterface[0].Speed", up: "netInterface[0].ConnStatus"}, optional: true}]
-  storage:   [{request: disks, rows: "list.info[*]", map: {name: Name, state: {at: State, as: {good: Success, bad: Error, starting: Initializing}}, total: "Detail[0].TotalBytes", used: "Detail[0].UsedBytes", failed: "Detail[0].IsError"}, optional: true}]
+  network:   [{request: link, map: {mbps: "netInterface[0].Speed", up: {at: "netInterface[0].ConnStatus", as: {"true": Connected, "false": Disconnected}}}, optional: true}]
+  storage:   [{request: disks, rows: "list.info[*]", map: {name: Name, state: {at: State, as: {good: Success, bad: Error, starting: Initializing}}, total_mb: {at: "Detail[0].TotalBytes", scale: 1048576}, used_mb: {at: "Detail[0].UsedBytes", scale: 1048576}, failed: "Detail[0].IsError"}, optional: true}]
   accounts:  [{request: accounts, rows: ["user[*]", "users[*]"], map: {name: Name, group: Group}, optional: true}]
-  sessions:  [{request: sessions, rows: "users[*]", map: {name: name, from: ip, with: clienttype, since: logintime}, optional: true}]
+  sessions:  [{request: sessions, rows: "users[*]", map: {name: name, from: ip, with: clienttype, since: {at: logintime, form: device_local}}, clock: device_local, optional: true}]
   recording: [{request: recording, rows: "state[*]", map: {index: "{*}", recording: {at: Main.State, form: bit}}, optional: true}]
+  log:       [{open: log_start, next: log_next, close: log_close, token: token, rows: "items[*]", map: {at: {at: Time, form: device_local}, what: Type, who: User, text: Detail.Data}, clock: device_local, optional: true}]
 
 settings:
   name.device:  [{doc: General, keys: {text: General.MachineName}}]
@@ -3309,7 +3380,7 @@ settings:
              dns1: "DnsServers[0]", dns2: "DnsServers[1]"}
       together: all                # one request, or the camera moves half set
       then: {cuts_off: true, answer_may_be_lost: true}
-  network.ports:      [{doc: RTSP, keys: {rtsp: RTSP.Port}, then: {cuts_off: rtsp}}]
+  network.ports:      [{doc: RTSP, keys: {rtsp: RTSP.Port}, then: {cuts_off: rtsp, needs_restart: true}}]
   network.onvif:      [{doc: UserGlobal, keys: {login: UserGlobal.OnvifLoginCheck}}]
   network.ssh:        [{doc: SSHD, keys: {enabled: SSHD.Enable}}]
   network.upnp:       [{doc: UPnP, keys: {enabled: UPnP.Enable}}]
@@ -3349,7 +3420,7 @@ operations:
   restart:   {ways: [{request: reboot}], back_within_s: 180, assumed: true, way_back: none_needed}
   defaults:  {ways: [{request: reset_soft}], keeps: [address, accounts], way_back: settings_copy}
   factory:   {ways: [{request: reset_hard}], keeps: [], way_back: none, becomes: new}
-  password:  {ways: [{request: password}], way_back: old_password, then_try: [web, rtsp, onvif]}
+  password:  {ways: [{request: password}], way_back: old_password, then_try: [web, rtsp]}     # the list for ONVIF is another one
   onvif_password: {ways: [{request: onvif_password}], way_back: old_password, then_try: [onvif]}
   account_add:    {ways: [{request: account_add}], way_back: account_remove}
   account_remove: {ways: [{request: account_del}], way_back: none}        # its password is not known to us
@@ -3357,7 +3428,7 @@ operations:
   format:    {ways: [{request: format}], way_back: none}
   firmware:
     ways: [{request: upgrade}]
-    watch: {request: upgrade_state, state: state.State, percent: state.Progress, good: [Succeeded], bad: [Failed, Invalid, NotEnoughMemory, Cancelled]}
+    watch: {request: upgrade_state, state: state.State, percent: state.Progress, good: [Succeeded], bad: [DownloadFailed, Failed, Invalid, NotEnoughMemory, Cancelled]}
     takes_min: 10
     way_back: none
 
@@ -3378,10 +3449,10 @@ events:
     # `index` is the channel, counted from 0; a code that is not in the list is kept under the maker's own name
 
 recordings:                        # not sorted, pages shorter than asked: read until nothing is found, sorted here, always closed
-  - {open: find_open, start: find_start, next: find_next, close: find_close, rows: "items[*]", clock: device_local, sorted: false,
-     read_until: "found == 0", map: {from: StartTime, to: EndTime, kinds: "Events[*]", path: FilePath, bytes: Length}, fetch: fetch, container: dav}
+  - {open: find_open, start: find_start, next: find_next, close: find_close, token: result, rows: "items[*]", clock: device_local, sorted: false,
+     read_until: found_none, map: {from: StartTime, to: EndTime, kinds: "Events[*]", path: FilePath, bytes: Length}, fetch: fetch, fetch_span: fetch_span, container: dav}
 
-limits: {streams: 6, users: 10}    # the camera's own web page says ten people at once; streams are assumed until one is refused
+limits: {streams: 6, films: 1, users: 10, assumed: true}         # the manual says ten people at once; the rest is learned from a refusal
 ```
 
 `dahua_camera.yaml`
@@ -3399,9 +3470,20 @@ maturity: community
 detect: {identity: {builder: dahua, kind: [camera, encoder, intercom]}}
 
 values:
-  code: {is: '^(Continuously|GotoPreset|ZoomTele|ZoomWide)$', like: GotoPreset}
+  code: {is: '^(Continuously|GotoPreset|ZoomTele|ZoomWide|IrisLarge|IrisSmall|StartTour|StopTour)$', like: GotoPreset}
   io:   {is: '^[12]$', like: "1"}
   num:  {is: '^-?\d{1,5}(\.\d{1,4})?$', like: "0.5"}
+  place: {is: '^\d{1,4}$', like: "4096"}
+
+policy:                            # saving and clearing a preset go by the same address: there the code decides
+  use:
+    - '^GET /cgi-bin/ptz\.cgi\?action=start&channel=\d{1,4}&code=(Continuously|GotoPreset|ZoomTele|ZoomWide|IrisLarge|IrisSmall|StartTour|StopTour)(&arg[1-4]=-?\d{1,5}(\.\d{1,4})?){4}$'
+    - '^GET /cgi-bin/ptz\.cgi\?action=stop&channel=\d{1,4}&code=(Continuously|ZoomTele|ZoomWide|IrisLarge|IrisSmall)&arg1=0&arg2=0&arg3=0&arg4=0$'
+    - '^GET /cgi-bin/ptzBase\.cgi\?action=moveDirectly&channel=\d{1,4}(&(start|end)Point\[[01]\]=\d{1,5}){4}$'
+    - '^GET /cgi-bin/devVideoInput\.cgi\?action=adjustFocus&channel=\d{1,4}&focus=\d(\.\d{1,4})?&zoom=\d(\.\d{1,4})?$'
+    - '^GET /cgi-bin/devVideoInput\.cgi\?action=autoFocus&channel=\d{1,4}$'
+    - '^GET /cgi-bin/coaxialControlIO\.cgi\?action=control&channel=\d{1,4}&info\[0\]\.Type=[12]&info\[0\]\.IO=[12]&info\[0\]\.TriggerMode=2$'
+    - '^GET /cgi-bin/rainBrush\.cgi\?action=moveOnce&channel=\d{1,4}$'
 
 api:
   requests:
@@ -3412,7 +3494,8 @@ api:
     presets:     {get: "/cgi-bin/ptz.cgi?action=getPresets&channel={channel}",           class: read, from: doc}
     lamp_state:  {get: "/cgi-bin/coaxialControlIO.cgi?action=getstatus&channel={channel}", class: read, from: doc}
     ptz:         {get: "/cgi-bin/ptz.cgi?action=start&channel={channel}&code={code}&arg1={num:1}&arg2={num:2}&arg3={num:3}&arg4={num:4}", class: use, from: doc}
-    ptz_centre:  {get: "/cgi-bin/ptzBase.cgi?action=moveDirectly&channel={channel}&startPoint[0]={num:x1}&startPoint[1]={num:y1}&endPoint[0]={num:x2}&endPoint[1]={num:y2}", class: use, from: doc}
+    ptz_stop:    {get: "/cgi-bin/ptz.cgi?action=stop&channel={channel}&code={code}&arg1=0&arg2=0&arg3=0&arg4=0", class: use, from: doc}
+    ptz_centre:  {get: "/cgi-bin/ptzBase.cgi?action=moveDirectly&channel={channel}&startPoint[0]={place:x1}&startPoint[1]={place:y1}&endPoint[0]={place:x2}&endPoint[1]={place:y2}", class: use, from: doc}
     focus:       {get: "/cgi-bin/devVideoInput.cgi?action=adjustFocus&channel={channel}&focus={num:focus}&zoom={num:zoom}", class: use, from: doc}
     focus_auto:  {get: "/cgi-bin/devVideoInput.cgi?action=autoFocus&channel={channel}",  class: use, from: doc}
     lamp:        {get: "/cgi-bin/coaxialControlIO.cgi?action=control&channel={channel}&info[0].Type=1&info[0].IO={io}&info[0].TriggerMode=2", class: use, from: doc}
@@ -3423,8 +3506,22 @@ api:
 
 reads:
   video_limits:                    # one row a stream
-    - {request: encode_caps, set: {stream: main},  map: {codecs: "caps.MainFormat[0].Video.CompressionTypes", sizes: "caps.MainFormat[0].Video.ResolutionTypes", kbps: "caps.MainFormat[0].Video.BitRateOptions", fps_max: "caps.MainFormat[0].Video.FPSMax"}}
-    - {request: encode_caps, set: {stream: light}, map: {codecs: "caps.ExtraFormat[0].Video.CompressionTypes", sizes: "caps.ExtraFormat[0].Video.ResolutionTypes", kbps: "caps.ExtraFormat[0].Video.BitRateOptions", fps_max: "caps.ExtraFormat[0].Video.FPSMax"}, optional: true}
+    - request: encode_caps         # its sizes come as "2048 x 1536,1080,SXGA,720,D1": numbers, or names from the document's table
+      set: {stream: main}
+      map:
+        codecs: {at: "caps.MainFormat[0].Video.CompressionTypes", form: list, as: &codecs {h264: H.264, h265: H.265, mjpeg: MJPG}}
+        sizes: {at: "caps.MainFormat[0].Video.ResolutionTypes", form: sizes, as: &sizes {352x288: [CIF], 640x360: [NHD], 640x480: [VGA], 704x576: [D1], 1280x720: [720P, "720"], 1280x960: [1_3M],
+                1280x1024: [SXGA], 1600x1200: [UXGA], 1920x1080: [1080P, "1080"], 2048x1536: [3M], 2560x1920: [5_1M], 3840x2160: [QFHD]}}     # CIF and D1 as where the mains has 50 Hz
+        kbps: {at: "caps.MainFormat[0].Video.BitRateOptions", form: range}
+        fps_max: "caps.MainFormat[0].Video.FPSMax"
+    - request: encode_caps
+      set: {stream: light}
+      map:
+        codecs: {at: "caps.ExtraFormat[0].Video.CompressionTypes", form: list, as: *codecs}
+        sizes: {at: "caps.ExtraFormat[0].Video.ResolutionTypes", form: sizes, as: *sizes}
+        kbps: {at: "caps.ExtraFormat[0].Video.BitRateOptions", form: range}
+        fps_max: "caps.ExtraFormat[0].Video.FPSMax"
+      optional: true
   lens:         [{request: video_caps, map: {motor_focus: caps.ElectricFocus, masks: caps.CoverCount}}, {request: lens, map: {focus: status.Focus, zoom: status.Zoom}, optional: true}]
 
 settings:                          # {set} is 0 day, 1 night, 2 normal
@@ -3468,7 +3565,11 @@ settings:                          # {set} is 0 day, 1 night, 2 normal
       then: {may_restart: true}
   picture.set:                     # which of the three sets is live
     - {doc: VideoInMode, base: "VideoInMode[{index}]", keys: {mode: {at: Mode, as: {fixed: 0, by_clock: 1, by_light: 2}}, set: {at: "Config[0]", as: {day: 0, night: 1, normal: 2}}}, from: seen}
+  picture.hours:                   # the document shows the form with a 0 in front and does not say which set the hours belong to: look at the first camera
+    - {doc: VideoInMode, keys: {week: {at: "VideoInMode[{index}].TimeSection", form: week_lines, line: "{kinds} {from}-{to}", days: {sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6}, kinds: {always: 0}, max: 6}}}
   motion:       [{doc: MotionDetect, base: "MotionDetect[{index}]", keys: {enabled: Enable, sensitivity: "MotionDetectWindow[0].Sensitive", area: {at: "MotionDetectWindow[0].Region", form: rows_18x22}}}]
+  motion.week:
+    - {doc: MotionDetect, keys: {week: {at: "MotionDetect[{index}].EventHandler.TimeSection", form: week_lines, line: "{kinds} {from}-{to}", days: {sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6}, kinds: {always: 1}, max: 6}}}
   motion.smart: [{doc: SmartMotionDetect, base: "SmartMotionDetect[{index}]", keys: {enabled: Enable, people: ObjectTypes.Human, vehicles: ObjectTypes.Vehicle}}]
   covered:      [{doc: BlindDetect, keys: {enabled: "BlindDetect[{index}].Enable"}}]
   record.fill_in: [{doc: RecordStoragePoint, base: "RecordStoragePoint[{index}].TimingRecord", keys: {enabled: LocalForEmergency, send_later: AutoSync}}]
@@ -3483,7 +3584,10 @@ streams:                           # main, light, still and playback stand in `_
 use:
   move:                            # which field of the answer says "it turns" is not recorded: a refusal or an empty answer means no
     - {request: ptz, code: Continuously, args: [pan, tilt, zoom, seconds], range: [-8, 8], stops_itself: true, can: {request: can_move}}
+  stop:   [{request: ptz_stop, code: Continuously, only: true}]
   goto:   [{request: ptz, code: GotoPreset, args: [0, preset, 0, 0]}]
+  iris:   [{request: ptz, codes: {open: IrisLarge, close: IrisSmall}, args: [0, 0, 0, 0], stop: {request: ptz_stop}}]
+  patrol: [{request: ptz, codes: {start: StartTour, stop: StopTour}, args: [patrol, 0, 0, 0]}]
   presets: [{request: presets, rows: "presets[*]", map: {number: Index, name: Name}}]
   centre: [{request: ptz_centre, grid: 8192}]
   focus:  [{request: focus, always_send_both: true}]          # -1 resets the motor: the value just read is sent
@@ -3507,14 +3611,17 @@ detect: {identity: {builder: dahua, kind: [recorder]}}
 
 values:
   host: {is: '^[A-Za-z0-9.:-]{1,253}$', like: 192.0.2.31}
+  port: {is: '^\d{1,5}$', like: "37777", number: true}
 
 api:
   requests:
     channel_list:  {get: "/cgi-bin/configManager.cgi?action=getConfig&name=RemoteDevice", class: read, from: seen, may_hold_secrets: true}
     channel_names: {get: "/cgi-bin/configManager.cgi?action=getConfig&name=ChannelTitle", class: read, from: doc}
     channel_state: {post: "/cgi-bin/api/LogicDeviceManager/getCameraState", json: {uniqueChannels: [-1]}, class: read, from: doc}
-    channel_add:   {post: "/cgi-bin/LogicDeviceManager.cgi?action=addCameraByGroup", json: {group: [{DeviceInfo: {UserName: "{user}", Password: "{secret:camera}", ProtocolType: Private, Port: 37777, Address: "{host}"}, cameras: [{uniqueChannel: "{channel}"}]}]}, class: change, hide: [secret:camera], from: doc}
-    channel_del:   {post: "/cgi-bin/api/LogicDeviceManager/deleteCameraByGroup", json: {group: [{uniqueChannels: ["{channel}"]}]}, class: dangerous, from: doc}
+    # adding answers OK with a number for each camera inside: 0 is success, 1 "this channel cannot", and both come with status 200
+    channel_add:   {post: "/cgi-bin/LogicDeviceManager.cgi?action=addCameraByGroup", json: {group: [{DeviceInfo: {UserName: "{user}", Password: "{secret:camera}", ProtocolType: Private, Port: "{port:maker}", Address: "{host}"}, cameras: [{uniqueChannel: "{channel}"}]}]}, class: change, done: {"group[0].cameras[0].failedCode": 0}, hide: [secret:camera], from: doc}
+    channel_add_onvif: {post: "/cgi-bin/LogicDeviceManager.cgi?action=addCameraByGroup", json: {group: [{DeviceInfo: {UserName: "{user}", Password: "{secret:camera}", ProtocolType: Onvif, HttpPort: "{port:http}", RtspPort: "{port:rtsp}", Address: "{host}"}, cameras: [{uniqueChannel: "{channel}"}]}]}, class: change, done: {"group[0].cameras[0].failedCode": 0}, hide: [secret:camera], from: doc}
+    channel_del:   {post: "/cgi-bin/api/LogicDeviceManager/deleteCameraByGroup", json: {group: [{uniqueChannels: ["{channel}"]}]}, class: dangerous, done: {"info[0].failedCode": 0}, from: doc}
     # `getCameraAll` is left out on purpose: it answers every camera's password in clear, and the first two say what is needed
 
 channels:                          # what the recorder says of each of its cameras: one question for all of them
@@ -3529,7 +3636,8 @@ channels:                          # what the recorder says of each of its camer
     nothing:   [Empty, Disable]
     asleep:    [Hibernation]
   reasons:                         # the maker's word -> ours; a new word is shown as it came
-    old_password: [UserOrPwdNotValid, LoginFailure]
+    wrong_login:  [UserOrPwdNotValid]
+    refused_unknown: [LoginFailure]                          # refused, and it does not say why
     unreachable:  [LoginConnectFailed, LoginConnectTimeout]
     new_camera:   [ErrorHasNotInit]
   own_network: {addresses: 10.1.1.0/24, says_port: false}    # cameras on its own PoE ports; which port is in no document
@@ -3538,13 +3646,14 @@ settings:
   record.keep: [{doc: StorageGroup, base: "StorageGroup[0]", keys: {overwrite: OverWrite, days: FileHoldTime}}]
 
 operations:
-  channel_add:    {ways: [{request: channel_add}], way_back: channel_remove}
-  channel_remove: {ways: [{request: channel_del}], way_back: channel_add}      # its recordings stay; the plan says so
+  channel_add:    {ways: [{request: channel_add, when: {joins: [dahua]}}, {request: channel_add_onvif}], way_back: channel_remove}
+  channel_remove: {ways: [{request: channel_del}], way_back: channel_add, evidence: "Whether this channel's recordings stay is not known."}
   channel_password:
-    ways: []                       # no published request: the plan lists it as a step for a person, with the page to open
+    ways: []                       # no published request: a step for a person, with the page to open; or the channel is taken out and added again
+    way_back: none
     by_hand: "Open the recorder's page, Camera list, edit channel {channel}, type the new password."
 
-limits: {streams: 16, assumed: true}         # not published; a refusal teaches the real number for this device
+limits: {streams: 16, films: 1, assumed: true}         # not published; a refusal teaches the real number for this device
 ```
 
 `uniview_camera.yaml`
@@ -3574,18 +3683,41 @@ forgot:
   - "The date is read here without a login: {clock}."
   - "Or use the recovery address given at the first login. A locked account is free again after a restart."
 
-page: {path: "/"}
+page: {path: "/", needs: "The manuals ask for Internet Explorer 10 or later with a plug-in. What newer pages need is not known."}
+
+says:                              # the maker's words for ours, from its manuals: for the search box, the filter and the hints
+  video.light: [Sub Stream]
+  video.smart: [U-Code]
+  video.main.key_every: [I Frame Interval]
+  text.own: [OSD]
+  picture.masks: [Privacy Mask]
+  picture.lamps: [Smart Illumination]
+  picture.daynight: [Day/Night Mode]
+  picture.turn: [Image Rotation]
+  picture.backlight: [WDR]
+  covered: [Tampering Alarm]
+  network.allow: [IP Address Filtering]
+  network.cloud: [EZCloud, P2P]
 
 values:
   doc:     {is: '^/[A-Za-z0-9/_.-]{1,120}$', like: /System/Time}
-  command: {is: '^\d{3,4}$', like: "1026"}
-  num:     {is: '^\d{1,4}$', like: "5"}
+  code:    {is: '^\d{3,4}$', like: "1026", number: true}
+  num:     {is: '^\d{1,4}$', like: "5", number: true}
   task:    {is: '^[A-Za-z0-9]{1,64}$', like: 2b188bd214ae1e2b}
   user:    {is: '^[A-Za-z0-9_@.-]{1,31}$', like: nocturne}
-  level:   {is: '^[124]$', like: "2"}                              # 0 would be an administrator: never made from here
+  level:   {is: '^[124]$', like: "2", number: true}                # 0 would be an administrator: never made from here
 
 policy:
-  read_only: ['^GET /LAPI/V1\.[01]/[A-Za-z0-9/._-]+(\?[A-Za-z0-9=&.-]+)?$']        # here every GET is a read
+  read_only: ['^GET /LAPI/V1\.[01](/[A-Za-z0-9_-]+)+(\?[A-Za-z0-9=&-]+)?$']        # here every GET is a read
+  use:
+    - '^GET /LAPI/V1\.0/Channels/\d{1,4}/Media/Video/Streams/0/Snapshot$'
+    - '^PUT /LAPI/V1\.0/Channels/\d{1,4}/PTZ/Presets/\d{1,4}/Goto$'
+    - '^PUT /LAPI/V1\.0/Channels/\d{1,4}/PTZ/Patrols/\d{1,4}/(Start|Stop)$'
+    - line: '^PUT /LAPI/V1\.0/Channels/\d{1,4}/PTZ/PTZCtrl$'      # one address for everything a dome can do: the code decides
+      field: PTZCmd
+      is: [1026, 1028, 1282, 1284, 1794, 1796, 2050, 2052, 2305,   # turn, and stop
+           770, 769, 772, 771, 514, 513, 516, 515, 260, 259, 258, 257,   # nearer, wider, focus, iris: each with its own stop
+           2817, 2818, 2561, 2562, 3073, 3074]                     # lamp, wiper, heater: on, off
 
 api:
   schemes: [https, http]
@@ -3594,8 +3726,9 @@ api:
     ways: [digest]
     onvif_accounts: same           # one list for the page and for ONVIF
     refused: [401]
-    refused_in_answer: {Response.ResponseCode: [3], Response.StatusCode: [11, 12]}
-    lock: {tries: 5, minutes: 5, locks: [account]}                 # a restart frees it
+    refused_in_answer: {Response.StatusCode: [11, 12]}
+    not_allowed_in_answer: {Response.ResponseCode: [3]}            # "not signed in", said to an account without the right too
+    lock: {tries: 5, minutes: 5, locks: [account], assumed: true}  # an older manual says 6 and 10; a restart frees it
   pace: {at_once: 1, gap_ms: 100, answer_s: 10, answer_kib: 2048}
   channel: {asks_from: 0, tells_from: 0}
   dialect:
@@ -3609,10 +3742,10 @@ api:
   secrets: ['(?i)(password|passwd|pin|secret|token|loginname)$']
   store: {read: get_thing, write: put_thing, whole: true}          # read, change, send the whole thing, read back
   requests:
-    get_thing:   {get: "/LAPI/V1.0{doc}", class: read, from: doc}
-    put_thing:   {put: "/LAPI/V1.0{doc}", json: "{thing}", class: change, from: doc}
+    get_thing:   {get: "/LAPI/V1.0{doc}", class: read, may_hold_secrets: true, from: doc}
+    put_thing:   {put: "/LAPI/V1.0{doc}", json: "{thing}", class: change, may_hold_secrets: true, from: doc}
     who:         {get: "/LAPI/V1.0/System/DeviceInfo",      class: read, from: doc}
-    who_more:    {get: "/LAPI/V1.0/System/DeviceBasicInfo", class: read, from: doc}
+    who_more:    {get: "/LAPI/V1.0/System/DeviceBasicInfo", class: read, from: seen}       # published for door terminals only
     public_key:  {get: "/LAPI/V1.0/System/Security/RSA",    class: read, login: none, from: seen}
     accounts:    {get: "/LAPI/V1.1/System/Security/User",   class: read, from: seen}
     limits:      {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Capabilities", class: read, from: doc}
@@ -3620,8 +3753,10 @@ api:
     presets:     {get: "/LAPI/V1.0/Channels/{channel}/PTZ/Presets",       class: read, from: doc}
     can_move:    {get: "/LAPI/V1.0/Channels/{channel}/PTZ/Capabilities",  class: read, from: doc}
     still:       {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/0/Snapshot", class: use, answer: jpeg, from: doc}
-    ptz:         {put: "/LAPI/V1.0/Channels/{channel}/PTZ/PTZCtrl", json: {PTZCmd: "{command}", Para1: "{num:pan}", Para2: "{num:tilt}", Para3: 0}, class: use, from: doc}
+    ptz:         {put: "/LAPI/V1.0/Channels/{channel}/PTZ/PTZCtrl", json: {PTZCmd: "{code}", Para1: "{num:pan}", Para2: "{num:tilt}", Para3: 0}, class: use, from: doc}
     goto:        {put: "/LAPI/V1.0/Channels/{channel}/PTZ/Presets/{num:preset}/Goto", class: use, from: doc}
+    patrol_start: {put: "/LAPI/V1.0/Channels/{channel}/PTZ/Patrols/{num:patrol}/Start", class: use, from: doc}
+    patrol_stop: {put: "/LAPI/V1.0/Channels/{channel}/PTZ/Patrols/{num:patrol}/Stop", class: use, from: doc}
     reboot:      {put: "/LAPI/V1.0/System/Reboot",        class: disruptive, from: doc}
     upgrade_open: {put: "/LAPI/V1.0/System/Upgrade", json: {UpgradeType: 3}, class: dangerous, from: doc}
     upgrade:     {post: "/LAPI/V1.0/System/UploadFirmware?UpgradeTaskID={task}", file: UpgradeFile, class: dangerous, from: doc}
@@ -3635,8 +3770,9 @@ reads:
     - {request: who,      map: {hostname: DeviceName, type_number: DeviceType, model: DeviceModel, serial: SerialNumber, os_version: FirmwareVersion, hardware: HardwareID}}
     - {request: who_more, map: {maker: Manufacturer, mac: {at: MAC, form: mac}}, optional: true}
   clock:        [{onvif: GetSystemDateAndTime, login: none}, {request: get_thing, with: {doc: /System/Time}, map: {now: {at: DeviceTime, form: epoch}}}]
-  video_limits: [{request: limits, rows: "StreamCapabilityList[*]", map: {stream: {at: ID, as: {main: 0, light: 1, third: 2}}, fps_max: MaxFrameRate, sizes: "ResolutionCapabilityList[*]"}}]
-  accounts:     [{request: accounts, rows: "UserInfoList[*]", map: {name: UserName, level: Level}, optional: true}, {onvif: GetUsers, optional: true}]
+  video_limits: [{request: limits, rows: "StreamCapabilityList[*]", map: {stream: {at: ID, as: {main: 0, light: 1, third: 2}}, fps_max: MaxFrameRate,
+                    sizes: {at: ["ResolutionCapabilityList[*].Width", "ResolutionCapabilityList[*].Height"], form: sizes}, kbps: {at: ["ResolutionCapabilityList[*].MinBitRate", "ResolutionCapabilityList[*].MaxBitRate"], form: range}}}]
+  accounts:     [{request: accounts, rows: "UserInfoList[*]", map: {name: UserName, group: Level}, optional: true}, {onvif: GetUsers, optional: true}]
 
 settings:                          # where a way is missing here, the standard's way of `_onvif_device` stands behind it
   network.ipv4:
@@ -3692,14 +3828,16 @@ settings:                          # where a way is missing here, the standard's
     - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: WideDynamic.Level}}
     - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: WideDynamic.Mode, as: {none: 0, wdr: 1, auto: 2}}, level: WideDynamic.Level}, from: seen}
   picture.daynight:
-    - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_clock: 3}}, delay_s: DayNight.Time}}
-    - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_clock: 3}}, delay_s: DayNight.Time}, from: seen}
+    - {doc: "/Channels/{channel}/Image/Advanced/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_input: 3}}, delay_s: DayNight.Time}}
+    - {doc: "/Channels/{channel}/Image/Exposure", keys: {mode: {at: DayNight.Mode, as: {auto: 0, colour: 1, bw: 2, by_input: 3}}, delay_s: DayNight.Time}, from: seen}
   picture.lamps:
     - {doc: "/Channels/{channel}/Image/LampCtrl", keys: {enabled: {at: Enabled, form: bit}, kind: {at: Type, as: {white: 1, infrared: 2, laser: 3}}, mode: {at: Mode, as: {auto: 0, soft: 1, manual: 3, always: 7}}, level: NearLevel}}
   motion:
     - steps:
         - {doc: "/Channels/{channel}/Alarm/MotionDetection/AreaType", keys: {}, with: {Type: 1}}
         - {doc: "/Channels/{channel}/Alarm/MotionDetection/Areas/Grid", keys: {enabled: {at: Enabled, form: bit}, sensitivity: Sensitivity, area: {at: Grid, form: packbits_22x18}}}
+  motion.week:                     # four pieces a day on a camera, eight on a recorder
+    - {doc: "/Channels/{channel}/Alarm/MotionDetection/WeekPlan", keys: {enabled: {at: Enabled, form: bit}, week: {at: Days, form: week_objects, day: ID, days: {mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7}, slots: TimeSectionInfos, from: Begin, to: End, kinds: {at: ArmingType, always: 0}, max: 4}}}
   covered:      [{doc: "/Channels/{channel}/Alarm/TamperDetection/Rule", keys: {enabled: {at: Enabled, form: bit}, sensitivity: Sensitivity}}]
 
 operations:
@@ -3709,7 +3847,8 @@ operations:
   account_remove: {ways: [{request: account_del}], way_back: none}
   firmware:
     ways: [{open: upgrade_open, task: UpgradeTaskID, request: upgrade}]
-    watch: {request: upgrade_state, state: Status, percent: Percent, good: [8], bad: [5, 10, 11, 12], says: {5: "it reports an error", 10: "wrong version for this model", 11: "it is busy", 12: "too slow"}}
+    watch: {request: upgrade_state, state: Status, percent: Percent, good: [8], has_it: [6, 7], ask_again: [9, 12], bad: [5, 10, 11],
+            says: {5: "it reports an error", 6: "it has this one already", 7: "it has a newer one", 10: "wrong version for this model", 11: "it is busy with another"}}
     takes_min: 10
     way_back: none
 
@@ -3726,13 +3865,16 @@ use:
   stop:    [{request: ptz, codes: {move: 2305, nearer: 769, wider: 771}}]
   goto:    [{request: goto}]
   focus:   [{request: ptz, codes: {near: 514, near_stop: 513, far: 516, far_stop: 515}}]
+  iris:    [{request: ptz, codes: {open: 260, open_stop: 259, close: 258, close_stop: 257}}]
+  patrol:  [{request: patrol_start, stop: {request: patrol_stop}}]
   lamp:    [{request: ptz, codes: {start: 2817, stop: 2818}}]
   wiper:   [{request: ptz, codes: {start: 2561, stop: 2562}}]
+  heater:  [{request: ptz, codes: {start: 3073, stop: 3074}}]
 
 # events: the standard's pull point, inherited. The maker's own way posts to an address of ours and needs an open port on
 # this computer; it is left out, because asking gives the same events and opens nothing.
 
-limits: {streams: 6, users: 32}
+limits: {streams: 6, films: 1, users: 32, assumed: true}
 ```
 
 `uniview_recorder.yaml`
@@ -3751,6 +3893,9 @@ new: {address: 192.168.1.30}
 values:
   epoch: {is: '^\d{9,10}$', like: "1477104949"}
 
+policy:
+  read_only: ['^POST /LAPI/V1\.0/System/Logs$']                   # a question whose conditions stand in its body
+
 api:
   channel: {asks_from: 1, tells_from: 1}
   requests:
@@ -3758,22 +3903,25 @@ api:
     channel_boxes: {get: "/LAPI/V1.0/Channels/System/DeviceInfos",        class: read, from: doc}
     disks:         {get: "/LAPI/V1.0/Storage/Containers/DetailInfos",     class: read, from: doc}
     find:          {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/0/Records?Begin={epoch:from}&End={epoch:to}&Limit=100&Offset={num:offset}", class: read, from: doc}
-    days:          {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/0/Records/DailyDistribution?Year={num:year}&Month={num:month}", class: read, from: doc}
+    days:          {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/Records/DailyDistribution?Year={num:year}&Month={num:month}", class: read, from: doc}
+    days_stream:   {get: "/LAPI/V1.0/Channels/{channel}/Media/Video/Streams/0/Records/DailyDistribution?Year={num:year}&Month={num:month}", class: read, from: seen}
+    logs:          {post: "/LAPI/V1.0/System/Logs", json: {Num: 0, Limit: 200, Offset: "{num:offset}"}, class: read, from: doc}
     camera_upgrade: {put: "/LAPI/V1.0/Channels/System/Upgrade", json: {Channels: ["{channel}"], UpgradeType: 3}, class: dangerous, from: doc}
     camera_file:   {post: "/LAPI/V1.0/Channels/System/UploadFirmware?UpgradeTaskID={task}", file: UpgradeFile, class: dangerous, from: doc}
     camera_states: {get: "/LAPI/V1.0/Channels/System/UpgradeStatuses", class: read, from: doc}
 
 channels:
   steps:
-    - {request: channel_list, rows: "DetailInfos[*]", map: {index: ID, name: Name, state: Status, why: OffReason, address: AddressInfo.Address, mac: {at: AddressInfo.MAC, form: mac}, maker: Manufacturer, model: DeviceModel, by: AccessProtocol, own_port: {at: IsPoEPort, form: bit}, power: PoEStatus}}
+    - {request: channel_list, rows: "DetailInfos[*]", map: {index: ID, name: Name, state: Status, why: OffReason, address: AddressInfo.Address, mac: {at: AddressInfo.MAC, form: mac, from: seen}, maker: Manufacturer, model: DeviceModel, by: AccessProtocol, own_port: {at: IsPoEPort, form: bit}, power: PoEStatus}}
     - {request: channel_boxes, rows: "DeviceInfos[*]", map: {index: ID, serial: SerialNumber, firmware: FirmwareVersion}, merge_on: index, optional: true}
   states:  {here: [1], gone: [0], nothing: [2]}
-  reasons: {trying: [0], fine: [1], old_password: [2], unreachable: [3], no_stream: [4, 5, 6], too_slow: [7], no_power: [10], too_much: [11], weak_password: [12]}
+  reasons: {trying: [0], fine: [1], wrong_login: [2], unreachable: [3, 7], no_stream: [4, 5, 6], no_power: [10], too_much: [11], weak_password: [12]}
   power:   {good: [1], too_little: [2], overloaded: [4], needs_none: [8]}
   own_network: {addresses: 172.16.0.0/16, says_port: false}
 
 reads:
   storage: [{request: disks, rows: "LocalHDDList[*]", map: {name: ID, state: {at: Status, as: {good: 3, unformatted: 1, asleep: 4, bad: 5}}, total_mb: TotalCapacity, free_mb: RemainCapacity, maker: Manufacturer}, optional: true}]
+  log:     [{request: logs, rows: "Logs[*]", map: {at: {at: Time, form: epoch}, what: SubType, who: LoginName, text: DetailInfo}, clock: utc, optional: true}]
 
 settings:
   network.behind:                  # the address of a camera on the recorder's own PoE network
@@ -3795,6 +3943,7 @@ operations:
   camera_firmware: {ways: [{open: camera_upgrade, task: UpgradeTaskID, request: camera_file}], watch: {request: camera_states, state: Status, percent: Percent, good: [8], bad: [5, 10, 11, 12]}, takes_min: 10, way_back: none}     # for a camera only the recorder can reach
   channel_password:
     ways: []                       # the document has no request that adds, removes or edits a channel
+    way_back: none
     by_hand: "Open the recorder's page, Camera, edit channel {channel}, type the new password."
 
 streams:
@@ -3803,9 +3952,13 @@ streams:
   playback: [{rtsp: "/c{channel}/b{from}/e{to}/replay/", clock: utc, format: epoch, speed: reopen}]
 
 recordings:
-  - {find: find, rows: "RecordInfos[*]", clock: utc, map: {from: Begin, to: End, kinds: RecordType}, days: {request: days, at: DailyStatus, as: {none: 0, event: 1, some: 2}}}
+  # the two pages of the search are "for cameras only" in the document: a recorder may answer the first page for ever
+  - {find: find, rows: "RecordInfos[*]", clock: utc, read_until: first_row_again, map: {from: Begin, to: End, kinds: RecordType},
+     days: [{request: days, at: DailyStatuses, as: {none: 0, event: 1, some: 2}}, {request: days_stream, at: DailyStatus, as: {none: 0, event: 1, some: 2}}]}
+  # no `fetch`: the document has no request for a file. One independent project describes a download of an older kind, with a
+  # session and a port of its own; nothing is written here until a recorder has been recorded. Film comes at life speed.
 
-limits: {streams: 16, assumed: true}
+limits: {streams: 16, films: 1, assumed: true}
 ```
 
 `hikvision_camera.yaml`
@@ -3836,16 +3989,28 @@ forgot:
   - "Export the request file from the camera with the maker's own search tool."
   - "Send it to the maker or the seller and load the answer into the camera. Old programs that promise a code are not used here."
 
-page: {path: "/"}
+page: {path: "/"}                 # what it needs in a browser is not known here
+
+says:
+  video.light: [Sub Stream]
+  video.main.key_every: [I Frame Interval]
+  covered: [Video Tampering]
 
 values:
+  user:   {is: '^[A-Za-z0-9_@.-]{1,31}$', like: nocturne}
   doc:    {is: '^/[A-Za-z0-9/_-]{1,120}$', like: /System/time}
   num:    {is: '^-?\d{1,4}$', like: "25"}
+  code:   {is: '^0[1-3]$', like: "01"}
   uuid:   {is: '^[0-9A-Fa-f-]{36}$', like: 6f1c2d3e-0000-4000-8000-000000000001}
   utc:    {is: '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$', like: "2026-12-25T09:30:00Z"}
 
 policy:
-  read_only: ['^GET /ISAPI/[A-Za-z0-9/_-]+$', '^POST /ISAPI/ContentMgmt/search$']
+  read_only: ['^GET /ISAPI(/[A-Za-z0-9_-]+)+$', '^POST /ISAPI/ContentMgmt/search$']
+  use:
+    - '^GET /ISAPI/Streaming/channels/\d{3,5}/picture$'
+    - '^PUT /ISAPI/Streaming/channels/\d{3,5}/requestKeyFrame$'
+    - '^PUT /ISAPI/PTZCtrl/channels/\d{1,3}/continuous$'
+    - '^PUT /ISAPI/PTZCtrl/channels/\d{1,3}/presets/\d{1,4}/goto$'
 
 api:
   schemes: [https, http]
@@ -3867,8 +4032,8 @@ api:
   store: {read: get_thing, write: put_thing, whole: true}          # what is not known goes back as it came
   read_only_docs: [/System/Network/Integrate]                      # the ONVIF switch: known by name only
   requests:
-    get_thing:   {get: "/ISAPI{doc}", class: read, from: doc}
-    put_thing:   {put: "/ISAPI{doc}", xml: "{thing}", class: change, from: doc}
+    get_thing:   {get: "/ISAPI{doc}", class: read, may_hold_secrets: true, from: doc}
+    put_thing:   {put: "/ISAPI{doc}", xml: "{thing}", class: change, may_hold_secrets: true, from: doc}
     login_state: {get: "/ISAPI/Security/userCheck", class: read, login: none, from: doc}
     accounts:    {get: "/ISAPI/Security/users", class: read, from: doc}
     sessions:    {get: "/ISAPI/Security/onlineUser", class: read, from: doc}
@@ -3878,7 +4043,7 @@ api:
     presets:     {get: "/ISAPI/PTZCtrl/channels/{channel}/presets", class: read, from: seen}
     find:        {post: "/ISAPI/ContentMgmt/search", xml: "<CMSearchDescription><searchID>{uuid}</searchID><trackIDList><trackID>{channel}01</trackID></trackIDList><timeSpanList><timeSpan><startTime>{utc:from}</startTime><endTime>{utc:to}</endTime></timeSpan></timeSpanList><maxResults>50</maxResults><searchResultPostion>{num:offset}</searchResultPostion></CMSearchDescription>", class: read, from: doc}
     still:       {get: "/ISAPI/Streaming/channels/{channel}01/picture", class: use, answer: jpeg, from: doc}
-    key_picture: {put: "/ISAPI/Streaming/channels/{num:stream}/requestKeyFrame", class: use, from: doc}
+    key_picture: {put: "/ISAPI/Streaming/channels/{channel}{code}/requestKeyFrame", class: use, from: doc}
     ptz:         {put: "/ISAPI/PTZCtrl/channels/{channel}/continuous", xml: "<PTZData><pan>{num:pan}</pan><tilt>{num:tilt}</tilt><zoom>{num:zoom}</zoom></PTZData>", class: use, from: seen}
     goto:        {put: "/ISAPI/PTZCtrl/channels/{channel}/presets/{num:preset}/goto", class: use, from: seen}
     reboot:      {put: "/ISAPI/System/reboot", class: disruptive, from: doc}
@@ -3890,7 +4055,8 @@ api:
 reads:
   facts:        [{request: get_thing, with: {doc: /System/deviceInfo}, map: {hostname: deviceName, model: model, serial: serialNumber, mac: {at: macAddress, form: mac}, os_version: firmwareVersion, built: firmwareReleasedDate, hardware: hardwareVersion}}]
   clock:        [{request: get_thing, with: {doc: /System/time}, map: {now: {at: localTime, form: iso}}}]
-  video_limits: [{request: limits, set: {stream: main}, map: {codecs: Video.videoCodecType.opt, widths: Video.videoResolutionWidth.opt, heights: Video.videoResolutionHeight.opt, fps_x100: Video.maxFrameRate.opt}}]
+  video_limits: [{request: limits, set: {stream: main}, map: {codecs: {at: Video.videoCodecType.opt, form: list, as: {h264: H.264, h265: H.265, mjpeg: MJPEG}},
+                    sizes: {at: [Video.videoResolutionWidth.opt, Video.videoResolutionHeight.opt], form: sizes}, fps_max: {at: Video.maxFrameRate.opt, form: range, scale: 100}}}]
   storage:      [{request: disks, rows: "hdd[*]", map: {name: hddName, state: {at: status, as: {good: ok, unformatted: unformatted, bad: error, asleep: idle}}, total_mb: capacity, free_mb: freeSpace}, optional: true}]
   accounts:     [{request: accounts, rows: "User[*]", map: {name: userName, group: userLevel}, optional: true}]
   sessions:     [{request: sessions, rows: "User[*]", map: {name: userName, from: clientAddress}, optional: true}]
@@ -3940,6 +4106,7 @@ operations:
   factory:   {ways: [{request: reset_hard}], keeps: [], way_back: none, becomes: new}
   password:                        # the maker's guide encrypts it in some firmware and not in others: nothing is sent until one is recorded
     ways: []
+    way_back: old_password
     by_hand: "Open the camera's page, Configuration, User management, change the password of {user}."
   firmware:  {ways: [{request: upgrade}], watch: {request: upgrade_state, state: upgrading, percent: percent, good: ["false"], bad: []}, takes_min: 10, way_back: none}
 
@@ -3955,7 +4122,7 @@ use:
   stop:    [{request: ptz, with: {pan: 0, tilt: 0, zoom: 0}}]
   goto:    [{request: goto}]
   presets: [{request: presets, rows: "PTZPreset[*]", map: {number: id, name: presetName}, from: seen}]
-  key_picture: [{request: key_picture}]
+  key_picture: [{request: key_picture, codes: {main: "01", light: "02", third: "03"}}]
 
 events:
   - request: listen
@@ -3967,9 +4134,9 @@ events:
             nicbroken: link_lost, ipconflict: address_twice}
 
 recordings:
-  - {find: find, rows: "matchList.searchMatchItem[*]", clock: utc, map: {from: timeSpan.startTime, to: timeSpan.endTime, path: mediaSegmentDescriptor.playbackURI}, more: {at: responseStatusStrg, is: MORE}}
+  - {find: find, rows: "matchList.searchMatchItem[*]", clock: utc, map: {from: timeSpan.startTime, to: timeSpan.endTime, path: mediaSegmentDescriptor.playbackURI}, read_until: {at: responseStatusStrg, not: MORE}}
 
-limits: {streams: 6, assumed: true, users: 32}
+limits: {streams: 6, films: 1, users: 32, assumed: true}
 ```
 
 `hikvision_recorder.yaml`
@@ -3993,8 +4160,8 @@ channels:
     - {request: channel_list,  rows: "InputProxyChannel[*]", map: {index: id, name: name, address: sourceInputPortDescriptor.ipAddress, serial: sourceInputPortDescriptor.serialNumber, model: sourceInputPortDescriptor.deviceTypeName, firmware: sourceInputPortDescriptor.firmwareVersion, by: sourceInputPortDescriptor.adminProtocol}}
     - {request: channel_state, rows: "InputProxyChannelStatus[*]", map: {index: id, state: online, why: chanDetectResult}, merge_on: index}
   states:  {here: ["true"], gone: ["false"]}
-  reasons: {fine: [connect], old_password: [errorUserNameOrPasswd], unreachable: [netUnreachable], address_twice: [ipAddrConflictWithIpc]}
+  reasons: {fine: [connect], wrong_login: [errorUserNameOrPasswd], unreachable: [netUnreachable], address_twice: [ipAddrConflictWithIpc]}
   own_network: {says_port: false}
 
-limits: {streams: 16, assumed: true}
+limits: {streams: 16, films: 1, assumed: true}
 ```
