@@ -19,8 +19,8 @@ use tokio::net::UdpSocket;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::PingReply;
 use super::icmp::{self, Family, Incoming, IpHeader};
+use super::{Echo, EchoError, PingReply, reported_by, route};
 use crate::ProbeError;
 use crate::util::{self, millis};
 
@@ -28,20 +28,6 @@ use crate::util::{self, millis};
 pub(crate) enum SocketKind {
     Datagram,
     Raw,
-}
-
-/// Why an echo over a socket did not produce a result.
-#[derive(Debug)]
-pub(crate) enum EchoError {
-    /// This kind of socket may not be opened by this process; another method may still work.
-    SocketDenied,
-    Probe(ProbeError),
-}
-
-impl From<ProbeError> for EchoError {
-    fn from(error: ProbeError) -> Self {
-        EchoError::Probe(error)
-    }
 }
 
 /// Opens a non-blocking ICMP socket. Also used to detect which kinds this process may open.
@@ -59,18 +45,21 @@ pub(crate) fn open(kind: SocketKind, family: Family) -> io::Result<Socket> {
     Ok(socket)
 }
 
-/// Opens an ICMP socket for sending echoes, classifying why it cannot be opened.
-fn open_for_echo(kind: SocketKind, family: Family) -> Result<Socket, EchoError> {
+/// Opens an ICMP socket for sending echoes with this time to live from this address (`None`
+/// leaves either to the system), classifying why it cannot be opened.
+fn open_for_echo(
+    kind: SocketKind,
+    family: Family,
+    ttl: Option<u8>,
+    source: Option<IpAddr>,
+) -> Result<Socket, EchoError> {
     let socket = open(kind, family).map_err(|error| {
         if os_error_is(&error, FAMILY_MISSING) {
-            EchoError::Probe(ProbeError::unsupported(match family {
-                Family::V4 => "IPv4 is not available on this machine",
-                Family::V6 => "IPv6 is not available on this machine",
-            }))
+            EchoError::Probe(family_missing(family))
         } else if error.kind() == io::ErrorKind::PermissionDenied
             || os_error_is(&error, SOCKET_TYPE_MISSING)
         {
-            EchoError::SocketDenied
+            EchoError::Denied
         } else {
             EchoError::Probe(ProbeError::Io(error))
         }
@@ -82,6 +71,18 @@ fn open_for_echo(kind: SocketKind, family: Family) -> Result<Socket, EchoError> 
         if kind == SocketKind::Datagram {
             let _ = crate::sys::linux::enable_error_queue(&socket, family.is_v6());
         }
+    }
+    if let Some(ttl) = ttl {
+        match family {
+            Family::V4 => socket.set_ttl_v4(u32::from(ttl)),
+            Family::V6 => socket.set_unicast_hops_v6(u32::from(ttl)),
+        }
+        .map_err(ProbeError::Io)?;
+    }
+    if let Some(source) = source {
+        socket
+            .bind(&SocketAddr::new(source, 0).into())
+            .map_err(|error| route::not_ours(error, source))?;
     }
     Ok(socket)
 }
@@ -128,11 +129,17 @@ fn os_error_is(error: &io::Error, codes: &[i32]) -> bool {
         .is_some_and(|code| codes.contains(&code))
 }
 
-fn send_error(error: io::Error, target: IpAddr, payload: usize) -> ProbeError {
+pub(crate) fn family_missing(family: Family) -> ProbeError {
+    ProbeError::unsupported(match family {
+        Family::V4 => "IPv4 is not available on this machine",
+        Family::V6 => "IPv6 is not available on this machine",
+    })
+}
+
+/// Why this machine did not send an echo it was asked to.
+pub(crate) fn send_error(error: io::Error, target: IpAddr, payload: usize) -> ProbeError {
     if os_error_is(&error, MESSAGE_TOO_LONG) {
-        return ProbeError::invalid(format!(
-            "a payload of {payload} bytes is too large to send to {target}"
-        ));
+        return icmp::too_large(payload, target);
     }
     if error.kind() == io::ErrorKind::InvalidInput {
         return ProbeError::invalid(format!(
@@ -159,13 +166,15 @@ fn parse(family: Family, datagram: &[u8], header: IpHeader) -> icmp::Parsed<'_> 
 }
 
 /// One echo over its own datagram ICMP socket.
-pub(crate) async fn echo_datagram(
-    target: IpAddr,
-    timeout: Duration,
-    payload_len: usize,
-) -> Result<PingReply, EchoError> {
+pub(crate) async fn echo_datagram(echo: &Echo) -> Result<PingReply, EchoError> {
+    let (target, payload_len) = (echo.target, echo.payload);
     let family = Family::of(target);
-    let socket = into_async(open_for_echo(SocketKind::Datagram, family)?)?;
+    let socket = into_async(open_for_echo(
+        SocketKind::Datagram,
+        family,
+        echo.ttl,
+        echo.source,
+    )?)?;
     let random = util::random_u64();
     let (id, seq) = ((random >> 16) as u16, random as u16);
     let payload = icmp::echo_payload(util::random_u64(), payload_len);
@@ -206,7 +215,7 @@ pub(crate) async fn echo_datagram(
                             seq: got,
                             reason,
                         } if got == seq && expected_id.is_none_or(|expected| expected == id) => {
-                            return Err(ProbeError::Unreachable(reported_by(reason, from)));
+                            return Err(ProbeError::Unreachable(reported_by(&reason, from)));
                         }
                         _ => {}
                     }
@@ -214,16 +223,9 @@ pub(crate) async fn echo_datagram(
             }
         }
     };
-    match tokio::time::timeout(timeout, wait).await {
+    match tokio::time::timeout(echo.timeout, wait).await {
         Ok(result) => result.map_err(EchoError::Probe),
         Err(_) => Err(EchoError::Probe(ProbeError::Timeout)),
-    }
-}
-
-fn reported_by(reason: &str, from: Option<IpAddr>) -> String {
-    match from {
-        Some(from) => format!("{reason} (reported by {from})"),
-        None => reason.to_owned(),
     }
 }
 
@@ -276,8 +278,12 @@ async fn datagram_event(socket: &UdpSocket, buffer: &mut [u8]) -> Result<Event, 
 fn describe_queued(error: &crate::sys::linux::QueuedError) -> String {
     use crate::sys::linux::Origin;
     let what = match error.origin {
-        Origin::Icmp => icmp::error_text_v4(error.icmp_type, error.icmp_code).to_owned(),
-        Origin::Icmp6 => icmp::error_text_v6(error.icmp_type, error.icmp_code).to_owned(),
+        Origin::Icmp => {
+            icmp::error_sentence(Family::V4, error.icmp_type, error.icmp_code, error.info)
+        }
+        Origin::Icmp6 => {
+            icmp::error_sentence(Family::V6, error.icmp_type, error.icmp_code, error.info)
+        }
         Origin::Local | Origin::Other => io::Error::from_raw_os_error(error.errno).to_string(),
     };
     reported_by(&what, error.offender)
@@ -331,8 +337,15 @@ pub(crate) struct RawEndpoint {
 
 impl RawEndpoint {
     /// Opens the socket and starts the reader. Must be called from within a tokio runtime.
-    pub(crate) fn open(family: Family) -> Result<Self, EchoError> {
-        let socket = open_for_echo(SocketKind::Raw, family)?;
+    ///
+    /// The time to live and the source are the socket's, so an echo that chooses one needs an
+    /// endpoint that nobody else sends from.
+    pub(crate) fn open(
+        family: Family,
+        ttl: Option<u8>,
+        source: Option<IpAddr>,
+    ) -> Result<Self, EchoError> {
+        let socket = open_for_echo(SocketKind::Raw, family, ttl, source)?;
         let id = util::random_u64() as u16;
         #[cfg(target_os = "linux")]
         {
@@ -360,12 +373,8 @@ impl RawEndpoint {
         !self.reader.is_finished()
     }
 
-    pub(crate) async fn echo(
-        &self,
-        target: IpAddr,
-        timeout: Duration,
-        payload_len: usize,
-    ) -> Result<PingReply, ProbeError> {
+    pub(crate) async fn echo(&self, echo: &Echo) -> Result<PingReply, ProbeError> {
+        let (target, payload_len) = (echo.target, echo.payload);
         let payload = icmp::echo_payload(util::random_u64(), payload_len);
         let (seq, receiver) = self.register(&payload)?;
         let _unregister = Unregister {
@@ -378,7 +387,7 @@ impl RawEndpoint {
             .send_to(&request, SocketAddr::new(target, 0))
             .await
             .map_err(|error| send_error(error, target, payload_len))?;
-        match tokio::time::timeout(timeout, receiver).await {
+        match tokio::time::timeout(echo.timeout, receiver).await {
             Err(_) => Err(ProbeError::Timeout),
             Ok(Err(_)) => Err(ProbeError::Io(io::Error::new(
                 io::ErrorKind::BrokenPipe,
@@ -491,7 +500,7 @@ async fn read_loop(socket: Arc<UdpSocket>, family: Family, id: u16, waiters: Wai
                 if let Some(waiter) = lock(&waiters).remove(&seq) {
                     let _ = waiter
                         .sender
-                        .send(Outcome::Unreachable(reported_by(reason, from)));
+                        .send(Outcome::Unreachable(reported_by(&reason, from)));
                 }
             }
             _ => {}

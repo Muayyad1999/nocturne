@@ -152,6 +152,8 @@ pub(crate) struct QueuedError {
     pub errno: i32,
     pub icmp_type: u8,
     pub icmp_code: u8,
+    /// What the message adds: the size that would have passed, when a packet was too large.
+    pub info: u32,
     /// The node that reported the error (the router whose TTL ran out, the unreachable host…).
     pub offender: Option<IpAddr>,
     /// How much of the packet that caused the error was copied into the caller's buffer.
@@ -196,6 +198,7 @@ pub(crate) fn recv_error(socket: &impl AsRawFd, buffer: &mut [u8]) -> io::Result
             errno: i32::try_from(error.ee_errno).unwrap_or(libc::EIO),
             icmp_type: error.ee_type,
             icmp_code: error.ee_code,
+            info: error.ee_info,
             // The kernel leaves an unspecified (all-zero) offender for locally generated errors.
             offender: offender.filter(|address| !address.is_unspecified()),
             payload_len,

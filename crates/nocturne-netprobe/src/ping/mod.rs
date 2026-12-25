@@ -1,11 +1,22 @@
-//! ICMP echo ("ping") with whatever this machine allows: unprivileged ICMP datagram sockets,
-//! raw sockets, or the operating system's `ping` program.
+//! ICMP echo ("ping") with whatever this machine allows: unprivileged ICMP datagram sockets, raw
+//! sockets, the echo call of Windows (its "ICMP helper"), or, when all of these are closed to
+//! this process, the operating system's `ping` program.
+//!
+//! Whoever asks for an echo gets the same answer whichever of them sent it. What no way can send
+//! is refused here, before any of them is asked; and each of them brings what it is told into the
+//! same kinds of failure, the same words and the same meaning of a round trip. Only
+//! [`Pinger::method`] says which one it is.
 
+// Read and tested on every system, but only Windows gives such answers.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod answer;
+mod helper;
 pub(crate) mod icmp;
+mod route;
 mod socket;
 mod system;
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -14,7 +25,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinSet;
 
 use self::icmp::Family;
-use self::socket::{EchoError, RawEndpoint, SocketKind};
+use self::socket::{RawEndpoint, SocketKind};
 use self::system::SystemPing;
 use crate::util::{round3, summarize};
 use crate::{ProbeError, dns};
@@ -27,8 +38,160 @@ pub enum Method {
     IcmpDatagram,
     /// Raw ICMP sockets (root, `CAP_NET_RAW`, Administrator).
     IcmpRaw,
-    /// The operating system's `ping` program.
+    /// The echo call of Windows, which asks for no rights.
+    IcmpHelper,
+    /// The operating system's `ping` program, one process per echo.
     SystemCommand,
+}
+
+impl Method {
+    /// The ways that need no program, the best first.
+    ///
+    /// On Windows its own call comes first also for an administrator: the firewall Windows is
+    /// delivered with lets replies through to a raw socket, but no error of a router, so that
+    /// "host unreachable" would be silence there.
+    fn preferred(windows: bool) -> &'static [Method] {
+        if windows {
+            &[Method::IcmpHelper, Method::IcmpRaw]
+        } else {
+            &[Method::IcmpDatagram, Method::IcmpRaw]
+        }
+    }
+
+    /// The best way that `allowed` says this process may use. The program needs no permission
+    /// of ours, so it is never asked about.
+    fn detect(windows: bool, mut allowed: impl FnMut(Method) -> bool) -> Method {
+        Method::preferred(windows)
+            .iter()
+            .copied()
+            .find(|way| allowed(*way))
+            .unwrap_or(Method::SystemCommand)
+    }
+
+    /// The ways an echo is tried one after the other before the `ping` program: this one, and
+    /// those that are left when it turns out to be closed.
+    fn before_the_program(self, windows: bool) -> impl Iterator<Item = Method> {
+        Method::preferred(windows)
+            .iter()
+            .copied()
+            .skip_while(move |way| *way != self)
+    }
+}
+
+/// Asks one way after the other until one is open to this process. `None`: none of them is.
+async fn first_open<Asked>(
+    ways: impl Iterator<Item = Method>,
+    mut ask: impl FnMut(Method) -> Asked,
+) -> Option<Result<PingReply, ProbeError>>
+where
+    Asked: Future<Output = Result<PingReply, EchoError>>,
+{
+    for way in ways {
+        match ask(way).await {
+            Ok(reply) => return Some(Ok(reply)),
+            Err(EchoError::Probe(error)) => return Some(Err(error)),
+            Err(EchoError::Denied) => {}
+        }
+    }
+    None
+}
+
+/// Options of [`Pinger::echo`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct EchoOptions {
+    /// How long the echo waits for its reply.
+    pub timeout_ms: u64,
+    /// Data bytes of the request.
+    pub payload: usize,
+    /// Time to live (hop limit) of the request, 1 to 255; `None`: the system's own.
+    pub ttl: Option<u8>,
+    /// The address of this machine the request is sent from; `None`: the system chooses.
+    pub source: Option<IpAddr>,
+}
+
+impl Default for EchoOptions {
+    fn default() -> Self {
+        EchoOptions {
+            timeout_ms: 1000,
+            payload: 56,
+            ttl: None,
+            source: None,
+        }
+    }
+}
+
+/// One echo as every way of sending is asked for it.
+#[derive(Clone, Copy, Debug)]
+struct Echo {
+    target: IpAddr,
+    timeout: Duration,
+    /// Data bytes.
+    payload: usize,
+    ttl: Option<u8>,
+    source: Option<IpAddr>,
+}
+
+impl Echo {
+    /// Refuses what cannot be sent. Left to themselves the ways would differ: one is refused by
+    /// the system, one waits for an answer that cannot come, one prints how it is used.
+    fn check(&self) -> Result<(), ProbeError> {
+        check_payload(self.payload)?;
+        if self.ttl == Some(0) {
+            return Err(ProbeError::invalid(
+                "an echo with a time to live of 0 does not leave this machine; use 1 to 255",
+            ));
+        }
+        if self.target.is_unspecified() || self.target == IpAddr::V4(Ipv4Addr::BROADCAST) {
+            return Err(ProbeError::invalid(format!(
+                "{} is not the address of a host, so no echo can be sent to it",
+                self.target
+            )));
+        }
+        let Some(source) = self.source else {
+            return Ok(());
+        };
+        if source.is_ipv4() != self.target.is_ipv4() {
+            return Err(ProbeError::invalid(format!(
+                "an echo to {} cannot be sent from {source}: one is an IPv4 address and the \
+                 other an IPv6 address",
+                self.target
+            )));
+        }
+        route::way_out(self.target, Some(source))
+    }
+}
+
+fn check_payload(payload: usize) -> Result<(), ProbeError> {
+    if payload > icmp::MAX_PAYLOAD {
+        return Err(ProbeError::invalid(format!(
+            "a ping payload of {payload} bytes is too large; the maximum is {} bytes",
+            icmp::MAX_PAYLOAD
+        )));
+    }
+    Ok(())
+}
+
+/// Why one way of sending did not bring a reply.
+#[derive(Debug)]
+enum EchoError {
+    /// This way is closed to this process; another one may still work.
+    Denied,
+    Probe(ProbeError),
+}
+
+impl From<ProbeError> for EchoError {
+    fn from(error: ProbeError) -> Self {
+        EchoError::Probe(error)
+    }
+}
+
+/// "host unreachable (reported by 10.0.0.1)"
+fn reported_by(reason: &str, from: Option<IpAddr>) -> String {
+    match from {
+        Some(from) => format!("{reason} (reported by {from})"),
+        None => reason.to_owned(),
+    }
 }
 
 /// Sends echo requests. Cheap to clone; safe to use from many tasks at once.
@@ -45,24 +208,22 @@ struct Inner {
 }
 
 impl Pinger {
-    /// Detects the best available method once: unprivileged ICMP datagram sockets, raw sockets,
-    /// otherwise the operating system's `ping` program.
+    /// Detects the best available method once: the echo call of Windows; elsewhere unprivileged
+    /// ICMP datagram sockets, then raw sockets; otherwise the operating system's `ping` program.
     pub fn new() -> Pinger {
-        let can_open =
+        let opens =
             |kind| socket::open(kind, Family::V4).is_ok() || socket::open(kind, Family::V6).is_ok();
-        let method = if can_open(SocketKind::Datagram) {
-            Method::IcmpDatagram
-        } else if can_open(SocketKind::Raw) {
-            Method::IcmpRaw
-        } else {
-            Method::SystemCommand
-        };
-        Pinger::with_method(method)
+        Pinger::with_method(Method::detect(cfg!(windows), |way| match way {
+            Method::IcmpDatagram => opens(SocketKind::Datagram),
+            Method::IcmpRaw => opens(SocketKind::Raw),
+            Method::IcmpHelper => helper::opens(),
+            Method::SystemCommand => true,
+        }))
     }
 
     /// A pinger that uses `method` without probing for it — to compare methods, or to force the
-    /// system command. Socket methods this process may not use fall back to the system command
-    /// per echo, exactly as with [`Pinger::new`].
+    /// system command. A method this process may not use, or this system does not have, hands
+    /// each echo to the next one, exactly as with [`Pinger::new`].
     pub fn with_method(method: Method) -> Pinger {
         Pinger {
             inner: Arc::new(Inner {
@@ -78,43 +239,76 @@ impl Pinger {
         self.inner.method
     }
 
-    /// One echo request to `target` carrying `payload` data bytes.
-    ///
-    /// `Ok` on an echo reply. Errors: [`ProbeError::Timeout`] when nothing came back in time,
-    /// [`ProbeError::Unreachable`] with the ICMP reason (and the router that reported it) when
-    /// the network said the target cannot be reached, anything else for local failures.
+    /// One echo request to `target` carrying `payload` data bytes; [`Pinger::echo`] also lets the
+    /// time to live and the source address be chosen.
     pub async fn ping_once(
         &self,
         target: IpAddr,
         timeout: Duration,
         payload: usize,
     ) -> Result<PingReply, ProbeError> {
-        if payload > icmp::MAX_PAYLOAD {
-            return Err(ProbeError::invalid(format!(
-                "a ping payload of {payload} bytes is too large; the maximum is {} bytes",
-                icmp::MAX_PAYLOAD
-            )));
-        }
-        let over_socket = match self.inner.method {
-            Method::IcmpDatagram => socket::echo_datagram(target, timeout, payload).await,
-            Method::IcmpRaw => match self.raw_endpoint(Family::of(target)) {
-                Ok(endpoint) => endpoint
-                    .echo(target, timeout, payload)
-                    .await
-                    .map_err(EchoError::Probe),
-                Err(error) => Err(error),
-            },
-            Method::SystemCommand => Err(EchoError::SocketDenied),
-        };
-        match over_socket {
-            Ok(reply) => Ok(reply),
-            Err(EchoError::Probe(error)) => Err(error),
-            Err(EchoError::SocketDenied) => self.inner.system.echo(target, timeout, payload).await,
+        self.send(Echo {
+            target,
+            timeout,
+            payload,
+            ttl: None,
+            source: None,
+        })
+        .await
+    }
+
+    /// One echo request to `target`.
+    ///
+    /// `Ok` on an echo reply. Errors: [`ProbeError::Timeout`] when nothing came back in time,
+    /// [`ProbeError::Unreachable`] with the ICMP reason (and the router that reported it) when
+    /// the network said the target cannot be reached, anything else for local failures.
+    pub async fn echo(
+        &self,
+        target: IpAddr,
+        options: &EchoOptions,
+    ) -> Result<PingReply, ProbeError> {
+        self.send(Echo {
+            target,
+            timeout: Duration::from_millis(options.timeout_ms),
+            payload: options.payload,
+            ttl: options.ttl,
+            // "From any address" is the system's choice.
+            source: options.source.filter(|source| !source.is_unspecified()),
+        })
+        .await
+    }
+
+    async fn send(&self, echo: Echo) -> Result<PingReply, ProbeError> {
+        echo.check()?;
+        let ways = self.inner.method.before_the_program(cfg!(windows));
+        let echo = &echo;
+        let answered = first_open(ways, |way| async move {
+            match way {
+                Method::IcmpDatagram => socket::echo_datagram(echo).await,
+                Method::IcmpRaw => self.echo_raw(echo).await,
+                Method::IcmpHelper => helper::echo(echo).await,
+                Method::SystemCommand => Err(EchoError::Denied),
+            }
+        })
+        .await;
+        match answered {
+            Some(result) => result,
+            None => self.inner.system.echo(echo).await,
         }
     }
 
+    async fn echo_raw(&self, echo: &Echo) -> Result<PingReply, EchoError> {
+        let family = Family::of(echo.target);
+        let endpoint = if echo.ttl.is_none() && echo.source.is_none() {
+            self.shared_raw_endpoint(family)?
+        } else {
+            Arc::new(RawEndpoint::open(family, echo.ttl, echo.source)?)
+        };
+        endpoint.echo(echo).await.map_err(EchoError::Probe)
+    }
+
     /// The shared raw socket for `family`, opened on first use and reopened if it died.
-    fn raw_endpoint(&self, family: Family) -> Result<Arc<RawEndpoint>, EchoError> {
+    fn shared_raw_endpoint(&self, family: Family) -> Result<Arc<RawEndpoint>, EchoError> {
         let slot = match family {
             Family::V4 => &self.inner.raw_v4,
             Family::V6 => &self.inner.raw_v6,
@@ -123,7 +317,7 @@ impl Pinger {
         if let Some(endpoint) = slot.as_ref().filter(|endpoint| endpoint.is_alive()) {
             return Ok(endpoint.clone());
         }
-        let endpoint = Arc::new(RawEndpoint::open(family)?);
+        let endpoint = Arc::new(RawEndpoint::open(family, None, None)?);
         *slot = Some(endpoint.clone());
         Ok(endpoint)
     }
@@ -146,8 +340,10 @@ impl std::fmt::Debug for Pinger {
 /// An echo reply.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PingReply {
-    /// Round-trip time. With the system command on Windows a reply printed as `time<1ms` is
-    /// reported as 1.0.
+    /// Round-trip time, from the moment the request was handed to the system until its reply was
+    /// in. Windows itself counts whole milliseconds and cuts the rest off: its echo call is timed
+    /// here as well and never reported longer than that count allows; of its `ping` program there
+    /// is only the count, where `time<1ms` is reported as 1.0.
     pub rtt_ms: f64,
     /// TTL / hop limit of the reply, when the platform reveals it.
     pub ttl: Option<u8>,
@@ -235,13 +431,7 @@ pub async fn ping(
             "the ping timeout must be at least 1 ms",
         ));
     }
-    if options.payload > icmp::MAX_PAYLOAD {
-        return Err(ProbeError::invalid(format!(
-            "a ping payload of {} bytes is too large; the maximum is {} bytes",
-            options.payload,
-            icmp::MAX_PAYLOAD
-        )));
-    }
+    check_payload(options.payload)?;
     let address = dns::resolve_one(host).await?;
     let timeout = Duration::from_millis(options.timeout_ms);
     let interval = Duration::from_millis(options.interval_ms);
@@ -380,8 +570,168 @@ mod tests {
             r#""icmp_raw""#
         );
         assert_eq!(
+            serde_json::to_string(&Method::IcmpHelper).unwrap(),
+            r#""icmp_helper""#
+        );
+        assert_eq!(
             serde_json::to_string(&Method::SystemCommand).unwrap(),
             r#""system_command""#
+        );
+    }
+
+    #[test]
+    fn windows_is_asked_itself_before_a_raw_socket_and_its_program_only_when_both_are_closed() {
+        use Method::*;
+        let every = |_| true;
+        let none = |_| false;
+        assert_eq!(Method::detect(true, every), IcmpHelper);
+        assert_eq!(Method::detect(true, |way| way != IcmpHelper), IcmpRaw);
+        assert_eq!(Method::detect(true, none), SystemCommand);
+        // Everywhere else a datagram socket is the one that needs no rights.
+        assert_eq!(Method::detect(false, every), IcmpDatagram);
+        assert_eq!(Method::detect(false, |way| way != IcmpDatagram), IcmpRaw);
+        assert_eq!(Method::detect(false, none), SystemCommand);
+
+        let ways =
+            |first: Method, windows| -> Vec<Method> { first.before_the_program(windows).collect() };
+        assert_eq!(ways(IcmpHelper, true), [IcmpHelper, IcmpRaw]);
+        assert_eq!(ways(IcmpRaw, true), [IcmpRaw]);
+        assert_eq!(ways(SystemCommand, true), []);
+        assert_eq!(ways(IcmpDatagram, false), [IcmpDatagram, IcmpRaw]);
+        assert_eq!(ways(IcmpRaw, false), [IcmpRaw]);
+        assert_eq!(ways(SystemCommand, false), []);
+        // Not to be had there: the program at once.
+        assert_eq!(ways(IcmpHelper, false), []);
+        assert_eq!(ways(IcmpDatagram, true), []);
+    }
+
+    #[tokio::test]
+    async fn a_way_that_is_closed_hands_the_echo_on_and_an_answer_ends_the_search() {
+        let reply = PingReply {
+            rtt_ms: 0.5,
+            ttl: Some(64),
+            bytes: 64,
+        };
+        let ask = async |answers: &[Result<PingReply, EchoError>]| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let ways = [Method::IcmpHelper, Method::IcmpRaw];
+            let result = first_open(ways.into_iter(), |way| {
+                asked.borrow_mut().push(way);
+                let answer = match &answers[asked.borrow().len() - 1] {
+                    Ok(reply) => Ok(reply.clone()),
+                    Err(EchoError::Denied) => Err(EchoError::Denied),
+                    Err(EchoError::Probe(_)) => Err(ProbeError::Timeout.into()),
+                };
+                async move { answer }
+            })
+            .await;
+            (result, asked.into_inner())
+        };
+
+        let (result, asked) = ask(&[Err(EchoError::Denied), Ok(reply.clone())]).await;
+        assert_eq!(result.unwrap().unwrap(), reply);
+        assert_eq!(asked, [Method::IcmpHelper, Method::IcmpRaw]);
+
+        // Silence is an answer: asking again another way would double every waiting time.
+        let (result, asked) = ask(&[Err(ProbeError::Timeout.into()), Ok(reply)]).await;
+        assert!(matches!(result, Some(Err(ProbeError::Timeout))));
+        assert_eq!(asked, [Method::IcmpHelper]);
+
+        let (result, asked) = ask(&[Err(EchoError::Denied), Err(EchoError::Denied)]).await;
+        assert!(result.is_none(), "{result:?}");
+        assert_eq!(asked.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn what_no_way_can_send_is_refused_in_the_same_words_by_all_of_them() {
+        let options = EchoOptions::default();
+        let from = |source: &str| EchoOptions {
+            source: Some(source.parse().unwrap()),
+            ..EchoOptions::default()
+        };
+        let cases = [
+            (
+                "127.0.0.1",
+                EchoOptions {
+                    ttl: Some(0),
+                    ..options.clone()
+                },
+                "an echo with a time to live of 0 does not leave this machine; use 1 to 255"
+                    .to_owned(),
+            ),
+            (
+                "127.0.0.1",
+                EchoOptions {
+                    payload: icmp::MAX_PAYLOAD + 1,
+                    ..options.clone()
+                },
+                format!(
+                    "a ping payload of {} bytes is too large; the maximum is {} bytes",
+                    icmp::MAX_PAYLOAD + 1,
+                    icmp::MAX_PAYLOAD
+                ),
+            ),
+            (
+                "0.0.0.0",
+                options.clone(),
+                "0.0.0.0 is not the address of a host, so no echo can be sent to it".to_owned(),
+            ),
+            (
+                "::",
+                options.clone(),
+                ":: is not the address of a host, so no echo can be sent to it".to_owned(),
+            ),
+            (
+                "255.255.255.255",
+                options.clone(),
+                "255.255.255.255 is not the address of a host, so no echo can be sent to it"
+                    .to_owned(),
+            ),
+            (
+                "127.0.0.1",
+                from("::1"),
+                "an echo to 127.0.0.1 cannot be sent from ::1: one is an IPv4 address and the \
+                 other an IPv6 address"
+                    .to_owned(),
+            ),
+            (
+                "127.0.0.1",
+                from("192.0.2.77"),
+                "192.0.2.77 is not an address of this machine, so no echo can be sent from it"
+                    .to_owned(),
+            ),
+        ];
+        for method in [
+            Method::IcmpDatagram,
+            Method::IcmpRaw,
+            Method::IcmpHelper,
+            Method::SystemCommand,
+        ] {
+            let pinger = Pinger::with_method(method);
+            for (target, options, expected) in &cases {
+                let error = pinger
+                    .echo(target.parse().unwrap(), options)
+                    .await
+                    .unwrap_err();
+                let ProbeError::Invalid(said) = &error else {
+                    panic!("{method:?}, {target}, {options:?}: {error:?}");
+                };
+                assert_eq!(said, expected, "{method:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn echo_options_default_to_what_the_system_would_choose() {
+        let options: EchoOptions = serde_json::from_str(r#"{"ttl": 1}"#).unwrap();
+        assert_eq!(
+            options,
+            EchoOptions {
+                timeout_ms: 1000,
+                payload: 56,
+                ttl: Some(1),
+                source: None,
+            }
         );
     }
 
@@ -447,6 +797,9 @@ mod tests {
             .ping_once("127.0.0.1".parse().unwrap(), Duration::from_secs(1), 70_000)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("65507"), "{error}");
+        assert!(
+            error.to_string().contains(&icmp::MAX_PAYLOAD.to_string()),
+            "{error}"
+        );
     }
 }
