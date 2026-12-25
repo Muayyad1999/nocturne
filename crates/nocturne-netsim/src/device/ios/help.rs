@@ -32,6 +32,35 @@ pub(crate) const DICTIONARY: &[(&str, &str)] = &[
     ("match access-group name", "Named Access List"),
     ("set", "Set QoS values"),
     ("set dscp", "Set DSCP in IP(v4) and IPv6 packets"),
+    (
+        "radio set",
+        "Set a property; it takes effect and is stored at once",
+    ),
+    ("radio set role", "root, non-root or off"),
+    ("radio set ssid", "Name of the network"),
+    ("radio set key", "Key of the network"),
+    ("radio set channel", "Control frequency in MHz, or auto"),
+    ("radio set width", "Width of the channel in MHz"),
+    ("radio set offset", "Centre less control frequency in MHz"),
+    (
+        "radio set scan-list",
+        "Frequencies to walk, comma-separated, or default",
+    ),
+    ("radio set country", "Country whose channel list applies"),
+    (
+        "radio set regulatory",
+        "normal, or test for all it can tune",
+    ),
+    ("radio set max-stations", "Stations a root takes"),
+    ("radio set tx-power", "Transmit power in dBm"),
+    (
+        "radio scan",
+        "List the transmitters it hears; its link is down meanwhile",
+    ),
+    (
+        "radio scan rounds",
+        "Times to walk the scan list; if left out, until the console closes",
+    ),
     ("shape", "Traffic Shaping"),
     (
         "shape average",

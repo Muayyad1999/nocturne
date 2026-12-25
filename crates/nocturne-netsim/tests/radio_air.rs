@@ -69,8 +69,13 @@ fn the_same_seed_replays_the_same_scan() {
         exec(&mut lab, station, "radio Dot11Radio0 scan rounds 3")
     };
     let once = scan(7);
-    // Six neighbours and the peer, and noise that is not the same for all.
-    assert_eq!(rows(&once).len(), 7, "{once}");
+    // Six neighbours and the peer, channel by channel and by address in each.
+    let names: Vec<String> = rows(&once).into_iter().map(|row| row.3).collect();
+    assert_eq!(
+        names,
+        ["nb-1", "nb-2", "nb-3", "TOWER-A", "nb-4", "nb-5", "nb-6"],
+        "{once}"
+    );
     pretty_assertions::assert_eq!(once, scan(7));
 
     // Nor does it matter who types it, or how the clock is moved on.
@@ -115,6 +120,87 @@ fn a_scan_lists_its_own_peer() {
     assert_eq!(state(&mut lab, station), "up");
     let printed = exec(&mut lab, root, "radio Dot11Radio0 scan rounds 1");
     assert_eq!(printed, HEADER);
+}
+
+#[test]
+fn a_scan_lists_every_root_in_hearing_whatever_its_name() {
+    let (mut lab, _, station, _) = pair("5745,5765");
+    for (name, wired) in [("HILL", true), ("VALLEY", false)] {
+        let mast = radio(&mut lab, name);
+        if wired {
+            air(&mut lab, mast, station, 90.0);
+        }
+        set(
+            &mut lab,
+            mast,
+            &["role root", "ssid OTHERS", "channel 5765", "tx-power 10"],
+        );
+    }
+    lab.advance(10 * SECOND);
+    let printed = exec(&mut lab, station, "radio Dot11Radio0 scan rounds 1");
+    // The lab's radios are no noise to one another: the lab would say so.
+    assert_eq!(
+        rows(&printed),
+        [
+            ("5745".into(), -58, -95, "TOWER-A".into()),
+            ("5765".into(), -80, -95, "HILL".into()),
+        ],
+        "{printed}"
+    );
+}
+
+#[test]
+fn a_scan_of_two_rounds_prints_each_transmitter_once_as_it_was_last_heard() {
+    let (mut lab, _, station, _) = pair("5745,5765");
+    let heard = |name: &str, address: &str, centre: u32, level: f64| RfSource {
+        address: Some(address.to_string()),
+        name: Some(name.to_string()),
+        ..source("TOWER-B", centre, 20, level, 1.0)
+    };
+    let (gone, bar, shop) = (
+        "02:00:00:00:00:05",
+        "02:00:00:00:00:03",
+        "02:00:00:00:00:09",
+    );
+    lab.set_rf_sources(vec![
+        heard("shop", shop, 5765, -70.0),
+        heard("gone", gone, 5745, -60.0),
+        heard("bar", bar, 5765, -75.0),
+    ])
+    .unwrap();
+    lab.advance(10 * SECOND);
+    let console = lab.console_open(station).unwrap();
+    typed(&mut lab, console, "enable");
+    typed(&mut lab, console, "");
+    typed(&mut lab, console, "radio Dot11Radio0 scan rounds 2");
+    // In the third of its four seconds it is on 5745 again. One neighbour has
+    // left, one has come over to that channel and one is louder.
+    lab.advance(2 * SECOND + 500_000);
+    lab.set_rf_sources(vec![
+        heard("shop", shop, 5765, -64.0),
+        heard("bar", bar, 5745, -66.0),
+    ])
+    .unwrap();
+    // It walks the list it began with.
+    set(&mut lab, station, &["scan-list 5785"]);
+    lab.advance(SECOND + 500_000);
+    let printed = output(&mut lab, console).replace("\r\n", "\n");
+    let table = printed.split("TOWER-B#").next().unwrap();
+    assert_eq!(
+        rows(table),
+        [
+            // In the order first heard, whatever they do later; the noise of
+            // each is the strongest of the others.
+            ("5745".into(), -60, -90, "gone".into()),
+            ("5745".into(), -58, -66, "TOWER-A".into()),
+            ("5745".into(), -66, -84, "bar".into()),
+            ("5765".into(), -64, -86, "shop".into()),
+        ],
+        "{printed}"
+    );
+    // And then it searches by the one it has now.
+    lab.advance(MINUTE);
+    assert_eq!(state(&mut lab, station), "searching");
 }
 
 #[test]
@@ -397,6 +483,58 @@ fn a_scan_is_refused_where_it_could_not_listen() {
     set(&mut lab, mast, &["scan-list 5180,5745", "channel 5500"]);
     assert_eq!(state(&mut lab, mast), "down");
     assert_eq!(scan(&mut lab, "Dot11Radio0 scan rounds 1"), HEADER);
+}
+
+#[test]
+fn the_help_of_the_radio_command_says_what_a_scan_costs() {
+    let mut lab = Lab::new("help");
+    let mast = radio(&mut lab, "TOWER-A");
+    let console = lab.console_open(mast).unwrap();
+    typed(&mut lab, console, "enable");
+    typed(&mut lab, console, "");
+    let mut described = |line: &str, word: &str| {
+        lab.console_input(console, format!("{line}?").as_bytes());
+        let help = output(&mut lab, console);
+        // Back to an empty line.
+        lab.console_input(console, b"\x15");
+        output(&mut lab, console);
+        let of_word = help.lines().find_map(|l| l.trim_start().strip_prefix(word));
+        of_word
+            .unwrap_or_else(|| panic!("{help}"))
+            .trim()
+            .to_string()
+    };
+    assert_eq!(
+        described("radio Dot11Radio0 ", "scan "),
+        "List the transmitters it hears; its link is down meanwhile"
+    );
+    assert_eq!(
+        described("radio Dot11Radio0 ", "set "),
+        "Set a property; it takes effect and is stored at once"
+    );
+    assert_eq!(
+        described("radio Dot11Radio0 scan ", "rounds "),
+        "Times to walk the scan list; if left out, until the console closes"
+    );
+    assert_eq!(
+        described("radio Dot11Radio0 scan rounds ", "<1-100> "),
+        "Times to walk the scan list"
+    );
+    for word in [
+        "role",
+        "ssid",
+        "key",
+        "channel",
+        "width",
+        "offset",
+        "scan-list",
+        "country",
+        "regulatory",
+        "max-stations",
+        "tx-power",
+    ] {
+        assert_ne!(described("radio Dot11Radio0 set ", word), "", "{word}");
+    }
 }
 
 #[test]
@@ -949,6 +1087,28 @@ fn a_link_in_a_restless_air_drops_after_ten_loud_seconds_in_a_row_and_not_before
         }
     }
     assert!(dropped > 10, "{dropped}");
+}
+
+/// What the air holds is read ahead for minutes at a time. What lies beyond
+/// is not lost, and not late.
+#[test]
+fn what_the_air_brings_hours_from_now_comes_at_its_own_second() {
+    let (mut lab, _, station, _) = pair("5745");
+    // Too loud for anything until five, quiet until nine, and loud for good.
+    let hours = (0..168)
+        .map(|hour| f64::from(u8::from(!(5..9).contains(&hour))))
+        .collect();
+    lab.set_rf_sources(vec![RfSource {
+        busy: RfBusy::Weekly(hours),
+        ..source("TOWER-A", 5745, 20, -40.0, 1.0)
+    }])
+    .unwrap();
+    lab.take_events();
+    lab.advance(12 * HOUR);
+    let events = lab.take_events();
+    // Its search passes the channel at 5 s and every two seconds from there.
+    assert_eq!(came_up(&events, station), [5 * HOUR + SECOND]);
+    assert_eq!(went(&events, station, "down"), [9 * HOUR + 10 * SECOND]);
 }
 
 #[test]

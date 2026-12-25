@@ -20,12 +20,12 @@ pub(crate) fn exec_table() -> Table {
     vec![
         c(
             "radio <word:radio;Radio interface> set (role | ssid | key | channel | width | offset | scan-list | country | regulatory | max-stations | tx-power) <word:value;Value>",
-            "Set a property of a radio; it takes effect and is stored at once",
+            "Set a radio, or scan with it",
             set,
         ),
         c(
             "radio <word:radio;Radio interface> scan [rounds <1-100:rounds;Times to walk the scan list>]",
-            "List the transmitters a radio hears; its link is down until it ends",
+            "Set a radio, or scan with it",
             scan,
         ),
     ]
