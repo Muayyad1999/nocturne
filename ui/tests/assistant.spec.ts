@@ -1902,4 +1902,58 @@ test.describe('the dock', () => {
 
     expect(console.messages).toEqual([]);
   });
+
+  test('tells whoever is reading further up that a question waits, and takes them to it', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc, { confirmReads: true });
+    await seedDevice(rpc);
+
+    model.reply([
+      text('The inventory and the alerts agree. '.repeat(60)),
+      calls('run_commands', { devices: ['core-rtr1'], commands: ['show version'] }, 'call_further_up_1'),
+    ]);
+    model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: ['show clock'] }, 'call_further_up_2')]);
+    model.reply([text('Twice no.'), stopped()]);
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await openApp(page, '/devices', { backend, dock: true });
+    const dock = page.getByRole('complementary', { name: 'Assistant' });
+    const field = dock.getByRole('textbox', { name: 'Message to the assistant' });
+    await field.fill('do they agree?');
+    await field.press('Enter');
+    const card = dock.getByRole('group', { name: 'Approval needed' });
+    const show = dock.getByRole('button', { name: 'Show', exact: true });
+    await expect(card).toContainText('show version');
+    await expect(card).toBeInViewport({ ratio: 0.99 });
+    await expect(show).toHaveCount(0);
+
+    // Nothing moves the view of somebody who went up to read. But the turn
+    // gives up on a question after a few minutes, so they are told of it.
+    const transcript = dock.getByRole('log', { name: 'Conversation' });
+    await transcript.evaluate((element) => element.scrollTo({ top: 0 }));
+    await expect(show).toBeVisible();
+    await expect(card).not.toBeInViewport();
+
+    // The first is answered in another window, and the next one is asked
+    // while they are still up there.
+    const [chat] = await rpc<{ id: string }[]>('ai.chats.list');
+    await rpc('ai.approve', { chat_id: chat?.id, call_id: 'call_further_up_1', allow: false });
+    await expect(card).toContainText('show clock');
+    await expect(show).toBeVisible();
+    await expect(card).not.toBeInViewport();
+    expect(await transcript.evaluate((element) => element.scrollTop)).toBe(0);
+
+    await show.click();
+    await expect(card).toBeInViewport({ ratio: 0.99 });
+    await expect(show).toHaveCount(0);
+    // The button is gone, and the keyboard is where the question is.
+    await expect(transcript).toBeFocused();
+    await card.getByRole('button', { name: 'Deny' }).click();
+    await expect(dock.getByText('Twice no.')).toBeInViewport();
+    await expect(card).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
 });
