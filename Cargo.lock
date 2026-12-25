@@ -3748,6 +3748,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocturne-cabling"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "encoding_rs",
+ "icu_normalizer",
+ "nocturne-drivers",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nocturne-changes"
 version = "0.1.0"
 dependencies = [
@@ -4084,6 +4097,27 @@ dependencies = [
  "tokio",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "nocturne-places"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "hex",
+ "nocturne-app",
+ "nocturne-cabling",
+ "nocturne-drivers",
+ "parking_lot",
+ "pretty_assertions",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
