@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { LedgerGuard, LinkDetail } from '@/api/types/radio';
-import { channel, evaluation, ladder, link, proof, towerLink, type EndSeed, type LinkSeed } from '../../../../tests/support/radio';
+import {
+  channel,
+  evaluation,
+  ladder,
+  link,
+  proof,
+  scored,
+  towerLink,
+  unprepared,
+  type EndSeed,
+  type LinkSeed,
+} from '../../../../tests/support/radio';
 import {
   drillCautions,
   homeOf,
@@ -9,6 +20,8 @@ import {
   listOf,
   looksOn,
   moveCautions,
+  toPrepare,
+  waitForTheSlave,
   whyNoChoice,
   whyNoDrill,
   whyNoMove,
@@ -101,7 +114,7 @@ describe('why an end is not surveyed', () => {
 
   it('is what is known of radar on the channel a master is on now, and of no other', () => {
     const on = (radar: 'radar' | 'unknown', control = 5745) =>
-      ready({ evaluation: evaluation('rl', { current: { ...evaluation('rl').current, radar, channel: channel(control) } }) });
+      ready({ evaluation: evaluation('rl', { current: scored(control, { radar }) }) });
     expect(whyNoSurvey(on('radar'), 0, NAMES)).toContain('is on a radar channel');
     expect(whyNoSurvey(on('unknown'), 0, NAMES)).toContain('is not known, and a master is surveyed only where it is known not to be');
     // The link has moved since: what was said of the channel it left does not hold it here.
@@ -111,8 +124,12 @@ describe('why an end is not surveyed', () => {
   });
 
   it('does not come from an evaluation that failed', () => {
-    const failed = evaluation('rl', { ok: false, current: { ...evaluation('rl').current, radar: 'radar' } });
+    const failed = evaluation('rl', { ok: false, current: scored(5745, { radar: 'radar' }) });
     expect(whyNoSurvey(ready({ evaluation: failed }), 0, NAMES)).toBeNull();
+  });
+
+  it('is left to the plan where the channel in use could not be scored', () => {
+    expect(whyNoSurvey(ready({ evaluation: evaluation('rl', { current: null }) }), 0, NAMES)).toBeNull();
   });
 
   it('is that a slave would hear nothing but the channel it is on', () => {
@@ -173,11 +190,8 @@ describe('why the slave’s list is not added to', () => {
 });
 
 describe('why the master is not moved', () => {
-  it.each([
-    ['none', 'Nocturne can write neither end of this link.'],
-    ['slave_only', 'a slave pointed where its master is not is an outage'],
-  ] as const)('is what Nocturne controls: %s', (control, why) => {
-    expect(whyNoMove(ready({ control }), NAMES)).toContain(why);
+  it('is that Nocturne can write neither end', () => {
+    expect(whyNoMove(ready({ control: 'none' }), NAMES)).toBe('Nocturne can write neither end of this link.');
   });
 
   it('is that nothing would bring it home', () => {
@@ -258,6 +272,37 @@ describe('the way home', () => {
     expect(homeOf([{ ...step, by: 'device' }, { ...step, by: 'person' }])).toBeNull();
     expect(homeOf([])).toBeNull();
     expect(homeOf(undefined)).toBeNull();
+  });
+});
+
+describe('a channel that waits for the slave’s list', () => {
+  const waits = (over: Partial<EndSeed> = {}) => ready({ evaluation: unprepared('rl'), slave: over });
+
+  it('is one that nothing but that list keeps from being offered', () => {
+    // 5510/40 is not on the list either, and it is a radar channel: preparing the slave would cure nothing.
+    expect(waitForTheSlave(waits())).toEqual([channel(5785)]);
+    expect(toPrepare(waits())).toEqual(channel(5785));
+  });
+
+  it('waits no longer once the slave looks there', () => {
+    expect(waitForTheSlave(waits({ radio: { scan_numbers: '5745,5785' } }))).toEqual([]);
+    expect(toPrepare(waits({ radio: { scan_numbers: '5745,5785' } }))).toBeNull();
+  });
+
+  it('is found by its name in the finding where the master’s own unknowns stand beside it', () => {
+    const reasons = ['radar status unknown: the master cannot be asked', 'the slave does not look on 5785: prepare it first'];
+    const detail = ready({ evaluation: unprepared('rl', { candidates: [scored(5785, { not_a_target: reasons })] }) });
+    expect(toPrepare(detail)).toEqual(channel(5785));
+  });
+
+  it('is the recommended one where that has left the list since', () => {
+    expect(toPrepare(ready({ evaluation: evaluation('rl') }))).toEqual(channel(5785));
+  });
+
+  it('is none where nothing asks for it: an evaluation that failed, or one that stays for another reason', () => {
+    expect(toPrepare(ready({ evaluation: unprepared('rl', { ok: false }) }))).toBeNull();
+    expect(toPrepare(ready({ evaluation: unprepared('rl', { findings: [] }) }))).toBeNull();
+    expect(toPrepare(ready())).toBeNull();
   });
 });
 

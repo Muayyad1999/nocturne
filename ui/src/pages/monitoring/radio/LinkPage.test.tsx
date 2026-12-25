@@ -7,7 +7,17 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChartMark } from '@/design/TimeSeriesChart';
-import { evaluation, ladder, NOW, proof, Refusal, type RadioWorld } from '../../../../tests/support/radio';
+import {
+  evaluation,
+  ladder,
+  link,
+  NOW,
+  proof,
+  Refusal,
+  scored,
+  unprepared,
+  type RadioWorld,
+} from '../../../../tests/support/radio';
 import { emit, newWorld } from '../../../../tests/support/radioClient';
 import { control, controls, fill, later, mount, press, rowsOf, text, unmount, where } from '../../../../tests/support/radioScreen';
 import { RadioLinkPage } from '.';
@@ -127,8 +137,9 @@ describe('the recommendation', () => {
     await open();
     expect(said()).toContain('Try 5795/40: a trial, because the evidence for it has gaps.');
     expect(said()).toContain('Evaluated 8h ago.');
-    expect(said()).toContain('What the evidence lacksNo survey here measures airtime: TOWER-A decoded networks and nothing else.');
-    expect(said()).toContain('Assumed, because nobody measured it');
+    expect(said()).toContain('What the evidence lacksMeasured: 5755/40 at the master: as if every network heard were always transmitting;');
+    expect(said()).toContain('Both ends seen: no survey at the slave.');
+    expect(said()).toContain('Assumed, because nobody measured itOccupancy at the master.The slave end is no better than now.');
     expect(said()).toContain('5795/40: not a radar channel.');
     expect(said()).toContain('Nocturne does not change this link by itself: every change is a plan you approve in Changes.');
   });
@@ -166,15 +177,94 @@ describe('the recommendation', () => {
     expect(document.querySelector('[data-testid="evaluated-at"]')?.textContent).toMatch(/Evaluated (just now|0s ago|now)/);
   });
 
-  it('puts making the slave ready before the move that needs it, each with what stops it', async () => {
+  const reason = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent;
+
+  it('offers the move with what stops it', async () => {
     await open();
-    const add = control('Add 5785 MHz to the slave’s list…') as HTMLButtonElement;
     const move = control('Move to 5795/40…') as HTMLButtonElement;
-    expect(add.compareDocumentPosition(move) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect([add.disabled, move.disabled]).toEqual([true, true]);
-    const reason = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent;
-    expect(reason(add)).toBe('The revert has not been shown to work on TOWER-B. Test it first: nothing is changed on a radio whose way back is unproven.');
-    expect(reason(move)).toContain('A move waits for a passed test of the revert: the revert has not been tested on TOWER-B since its upgrade to 7.16.');
+    expect(move.disabled).toBe(true);
+    expect(reason(move)).toBe('A move waits for a passed test of the revert: the revert has not been tested on TOWER-A since its upgrade to 7.16.');
+    expect(controls('Add 5785 MHz to the slave’s list…')).toEqual([]);
+  });
+
+  it('is to stay where the better channel waits for the slave’s list, and then that list is what is offered', async () => {
+    const { detail } = world.find('rl-tower');
+    detail.evaluation = unprepared('rl-tower');
+    Object.assign(detail.ends[1].radio ?? {}, { scan_numbers: '5745,5795' });
+    await open();
+    expect(said()).toContain('Stay on 5755/40.');
+    expect(said()).toContain('No channel but the present one is a possible target.');
+    expect(said()).toContain('Found on the way5795/40 would gain 0.220, and the slave does not look on 5785: prepare the slave first.');
+    expect((control('Add 5785 MHz to the slave’s list…') as HTMLButtonElement).disabled).toBe(false);
+    expect(controls('Move to 5795/40…')).toEqual([]);
+  });
+
+  it('has the slave made ready before the move where its list lost the channel since', async () => {
+    Object.assign(world.find('rl-tower').detail.ends[1].radio ?? {}, { scan_numbers: '5745,5795' });
+    await open();
+    const add = control('Add 5785 MHz to the slave’s list…');
+    expect(add.compareDocumentPosition(control('Move to 5795/40…')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('comes first where another channel, better still, waits for the slave’s list', async () => {
+    const { detail } = world.find('rl-tower');
+    detail.evaluation = evaluation('rl-tower', {
+      candidates: [scored(5785), scored(5825, { gain: 0.3, not_a_target: ['the slave does not look on 5825: prepare it first'], rank: null })],
+      findings: [
+        { kind: 'slave_cannot_follow', text: '5835/40 would gain 0.300, and the slave does not look on 5825: prepare the slave first' },
+      ],
+    });
+    await open();
+    const [move, add] = [control('Move to 5795/40…'), control('Add 5825 MHz to the slave’s list…')];
+    expect(move.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says when it was recorded by an earlier version, and is there all the same', async () => {
+    const old = evaluation('rl-tower', { why: undefined });
+    for (const entry of [old.current, ...old.candidates]) {
+      for (const added of ['rank', 'assumed', 'scan_cannot_tell', 'ends', 'gain'] as const) delete entry?.[added];
+    }
+    world.find('rl-tower').detail.evaluation = old;
+    await open();
+    expect(said()).toContain('Evaluated 8h ago by an earlier version of Nocturne, which recorded less of it.');
+    expect(said()).toContain('Try 5795/40: a trial, because the evidence for it has gaps.');
+  });
+
+  it('is for somebody else where Nocturne cannot write the master, and no button moves it', async () => {
+    const theirs = link({
+      id: 'rl-theirs',
+      state: 'proposal',
+      master: { name: 'their-ap', mac: '48:8f:5a:00:00:31' },
+      slave: { name: 'DEPOT', device_id: 'd-depot', mac: '48:8f:5a:00:00:32', radio: { frequency_mhz: 5745, scan_numbers: '5745,5785' } },
+      evaluation: evaluation('rl-theirs', {
+        findings: [{ kind: 'master_cannot_be_asked', text: 'Nocturne can read nothing of the master and cannot write it' }],
+      }),
+    });
+    expect(theirs.detail.link.control).toBe('slave_only');
+    world.links.push(theirs);
+    await open('rl-theirs');
+    expect(said()).toContain('For whoever controls the master: try 5795/40. Nocturne cannot write that radio.');
+    expect(controls('Move to 5795/40…')).toEqual([]);
+    expect(controls('Move to another channel…')).toEqual([]);
+  });
+
+  it('is there for an evaluation that could score nothing', async () => {
+    world.find('rl-tower').detail.evaluation = evaluation('rl-tower', {
+      need: null,
+      current: null,
+      achieved: null,
+      candidates: [],
+      best: null,
+      gain: null,
+      decision: 'stay',
+      why: 'the need cannot be formed: the committed downlink figure is not a finite number of zero or more',
+      held_by: [],
+    });
+    await open();
+    expect(said()).toContain('Stay on the present channel.');
+    expect(said()).toContain('The need cannot be formed: the committed downlink figure is not a finite number of zero or more.');
+    expect(said()).toContain('What the link must carryIt could not be worked out, so no channel was scored.');
+    expect(said()).not.toContain('Radar');
   });
 });
 
@@ -276,14 +366,14 @@ describe('the ladder', () => {
     expect(rungs()).toHaveLength(4);
     expect(rungs()[0]).toMatch(/^Observedone/);
     expect(rungs()[2]).toMatch(/^Test the revertnext/);
-    expect(rungs()[2]).toContain('The revert has not been tested on TOWER-B since its upgrade to 7.16.');
+    expect(rungs()[2]).toContain('The revert has not been tested on TOWER-A since its upgrade to 7.16.');
     expect(rungs()[3]).toMatch(/^Supervised movesnot yet/);
     expect(rungs()[3]).toContain('There is no step after this one: nothing is changed without a person.');
   });
 
   it('keeps a proof that no longer counts, and says why it does not', async () => {
     await open();
-    expect(rungs()[2]).toContain('No longer counts: the software of TOWER-B is 7.16 now, and it was tested on 7.15.3.');
+    expect(rungs()[2]).toContain('No longer counts: the software of TOWER-A is 7.16 now, and it was tested on 7.15.3.');
   });
 
   it('does not let half a test read like a whole one', async () => {
@@ -309,9 +399,15 @@ describe('the history of moves', () => {
     await open();
     expect(rowsOf('Moves of this link')).toEqual([
       ['13h ago', '5805/40 to 5755/40', expect.stringContaining('outside Nocturne'), 'Not planned here', 'Not planned here', ''],
-      ['9d ago', '5755/40 to 5805/40', 'a change approved in Nocturne', '+18% of its need', '+11% of its need', 'held up over 48 hours'],
+      ['9d ago', '5755/40 to 5805/40', 'a change approved in Nocturne', '+18%', '+11%', 'held up over 48 hours'],
       ['1mo ago', 'First seen on 5755/40', '', '', '', ''],
     ]);
+    expect(text(panel('Moves'))).toContain('A gain is a share of its need, or of its top rate where that is not known.');
+  });
+
+  it('explains no figure where there is none', async () => {
+    await open('rl-school');
+    expect(text(panel('Moves'))).not.toContain('A gain is');
   });
 });
 

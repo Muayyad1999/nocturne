@@ -15,14 +15,14 @@ import shared from '../Monitoring.module.css';
 import type { Moves } from './data';
 import { Two } from './parts';
 import styles from './Radio.module.css';
-import { airText, gainText, isFirstSeen, MOVED_BY, movedFrom, movedTo } from './words';
+import { airText, gainFigure, isFirstSeen, MOVED_BY, movedFrom, movedTo, OF_ITS_NEED } from './words';
 
 /**
  * What a move was worth, or why no such figure is there: nobody predicted
  * anything for a move that was not planned here.
  */
 function Gain({ move, gain, absent }: { move: Move; gain: number | null | undefined; absent: string }) {
-  if (gain != null) return <>{gainText(gain)}</>;
+  if (gain != null) return <>{gainFigure(gain)}</>;
   if (isFirstSeen(move)) return null;
   return <span className={styles.absent}>{move.by === 'person' ? absent : 'Not planned here'}</span>;
 }
@@ -66,14 +66,14 @@ const COLUMNS: readonly TableColumn<Move>[] = [
   {
     id: 'predicted',
     header: 'Gain predicted',
-    width: 150,
+    width: 132,
     sortValue: (move) => move.predicted_gain ?? null,
     cell: (move) => <Gain move={move} gain={move.predicted_gain} absent="None claimed" />,
   },
   {
     id: 'realised',
     header: 'Gain realised',
-    width: 150,
+    width: 132,
     sortValue: (move) => move.realised_gain ?? null,
     cell: (move) => <Gain move={move} gain={move.realised_gain} absent="Not known yet" />,
   },
@@ -90,6 +90,10 @@ const COLUMNS: readonly TableColumn<Move>[] = [
 
 export function HistoryPanel({ moves }: { moves: Moves }) {
   const { rows, error, retry, older, isReadingOlder } = moves;
+  const said = [
+    error ? `The history could not be read again (${error.message}).` : older && `The latest ${formatCount(rows?.length ?? 0)} are shown.`,
+    rows?.some((move) => move.predicted_gain != null || move.realised_gain != null) && `A gain is a share of ${OF_ITS_NEED}.`,
+  ].filter(Boolean);
 
   return (
     <Panel title="Moves" padding="none">
@@ -118,10 +122,10 @@ export function HistoryPanel({ moves }: { moves: Moves }) {
           }
         />
       )}
-      {rows !== undefined && (older || error) && (
+      {rows !== undefined && said.length > 0 && (
         <div className={styles.foot}>
           <span className={error ? shared.error : styles.quiet} role={error ? 'status' : undefined}>
-            {error ? `The history could not be read again (${error.message}).` : `The latest ${formatCount(rows.length)} are shown.`}
+            {said.join(' ')}
           </span>
           {older && (
             <Button size="sm" loading={isReadingOlder} onClick={older}>

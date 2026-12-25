@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type Theme } from './support/app';
-import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld } from './support/radio';
+import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld, unprepared } from './support/radio';
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -107,7 +107,7 @@ test('the questions behind the buttons', async ({ page }) => {
       state: 'proposal',
       master: { name: 'HILL-1', device_id: 'd-hill1', mac: '48:8f:5a:00:00:11' },
       slave: { name: 'HILL-2', device_id: 'd-hill2', mac: '48:8f:5a:00:00:12' },
-      evaluation: evaluation('rl-ready'),
+      evaluation: unprepared('rl-ready'),
       ladder: ladder(null, null, null, 'no move has been made through Nocturne'),
       proofs: [
         proof('pr-7', { device_id: 'd-hill1' }),

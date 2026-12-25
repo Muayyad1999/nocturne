@@ -9,7 +9,7 @@
 
 import { ArrowRightLeft, ListPlus, Radio, RefreshCw, Shuffle } from 'lucide-react';
 import { useHasMethod, useRpcMutation } from '@/api/hooks';
-import type { Evaluation, LinkDetail, Move, RadioSettings } from '@/api/types/radio';
+import type { Evaluation, LinkControl, LinkDetail, Move, RadioSettings } from '@/api/types/radio';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
 import { Panel } from '@/design/Panel';
@@ -17,18 +17,20 @@ import { StatusPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
 import type { Asked } from './Asks';
-import { homeOf, looksOn, whyNoChoice, whyNoMove, whyNoPrepare, whyNotThere, type Names } from './can';
+import { homeOf, toPrepare, whyNoChoice, whyNoMove, whyNoPrepare, whyNotThere, type Names } from './can';
 import { AskButtons, type AskEntry } from './parts';
 import styles from './Radio.module.css';
 import {
   airText,
   channelText,
+  heldRow,
   HOURS,
   MEASURES,
   megahertz,
   needText,
   radarFacts,
   recommendation,
+  sameChannel,
   sentence,
   type Recommendation as Said,
 } from './words';
@@ -81,7 +83,7 @@ export function RecommendationPanel({ detail, names, moves, settings, onAsk }: R
     >
       <div className={styles.stack}>
         {evaluation ? (
-          <Verdict evaluation={evaluation} names={names} />
+          <Verdict evaluation={evaluation} names={names} control={link.control} />
         ) : (
           <NoEvaluation evaluated={link.policy.evaluate} canEvaluate={canEvaluate} settings={settings} />
         )}
@@ -116,9 +118,10 @@ function NoEvaluation({
   return <EmptyState size="compact" icon={Radio} title={title ?? ''} description={description} />;
 }
 
-function Verdict({ evaluation, names }: { evaluation: Evaluation; names: Names }) {
-  const said = recommendation(evaluation);
+function Verdict({ evaluation, names, control }: { evaluation: Evaluation; names: Names; control: LinkControl }) {
+  const said = recommendation(evaluation, control);
   const { basis, held_by, findings } = evaluation;
+  const radar = radarFacts(evaluation);
 
   return (
     <>
@@ -127,7 +130,9 @@ function Verdict({ evaluation, names }: { evaluation: Evaluation; names: Names }
         <p className={styles.verdictText}>{said.sentence}</p>
       </div>
       <p className={styles.quiet} data-testid="evaluated-at">
-        Evaluated <TimeAgo at={evaluation.at} />.
+        Evaluated <TimeAgo at={evaluation.at} />
+        {/* Every evaluation of this version says why it came out as it did. */}
+        {evaluation.ok && evaluation.why == null && ' by an earlier version of Nocturne, which recorded less of it'}.
       </p>
       {said.grounds.map((ground) => (
         <p key={ground} className={styles.text}>
@@ -140,7 +145,7 @@ function Verdict({ evaluation, names }: { evaluation: Evaluation; names: Names }
           {held_by.length > 0 && (
             <section>
               <h4>What the evidence lacks</h4>
-              <Lines items={held_by} />
+              <Lines items={held_by} say={heldRow} />
             </section>
           )}
           {basis.assumed.length > 0 && (
@@ -155,14 +160,16 @@ function Verdict({ evaluation, names }: { evaluation: Evaluation; names: Names }
               <Lines items={findings.map((finding) => finding.text)} />
             </section>
           )}
-          <section>
-            <h4>Radar</h4>
-            <ul className={styles.list}>
-              {radarFacts(evaluation).map((fact) => (
-                <li key={fact}>{fact}</li>
-              ))}
-            </ul>
-          </section>
+          {radar.length > 0 && (
+            <section>
+              <h4>Radar</h4>
+              <ul className={styles.list}>
+                {radar.map((fact) => (
+                  <li key={fact}>{fact}</li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section>
             <h4>What the link must carry</h4>
             <p className={styles.text}>{needText(evaluation)}</p>
@@ -177,11 +184,11 @@ function Verdict({ evaluation, names }: { evaluation: Evaluation; names: Names }
   );
 }
 
-function Lines({ items }: { items: readonly string[] }) {
+function Lines({ items, say = sentence }: { items: readonly string[]; say?: (item: string) => string }) {
   return (
     <ul className={styles.list}>
       {items.map((item) => (
-        <li key={item}>{sentence(item)}</li>
+        <li key={item}>{say(item)}</li>
       ))}
     </ul>
   );
@@ -213,33 +220,35 @@ function Basis({ evaluation, names }: { evaluation: Evaluation; names: Names }) 
   );
 }
 
-/** The moves a person can ask for from here, each with the reason where it cannot be made. */
+/**
+ * The moves a person can ask for from here, each with the reason where it
+ * cannot be made. None where Nocturne cannot write the master: what is
+ * recommended there is for whoever can, and no button could ever do it.
+ */
 function Requests({
   detail,
   names,
   moves,
   onAsk,
 }: Omit<RecommendationProps, 'settings'>) {
-  const canMove = useHasMethod('radio.retune.propose') === true;
-  const canPrepare = useHasMethod('radio.prepare.propose') === true;
   const { evaluation, link } = detail;
-  const best = evaluation?.ok && evaluation.decision === 'proposal' ? evaluation.best : null;
+  const canMove = useHasMethod('radio.retune.propose') === true && link.control !== 'slave_only';
+  const canPrepare = useHasMethod('radio.prepare.propose') === true && link.control !== 'master_only';
   if (!canMove && !canPrepare) return null;
 
+  const best = evaluation?.ok && evaluation.decision === 'proposal' ? evaluation.best : null;
   const never = whyNoMove(detail, names);
   const there = best ? (never ?? whyNotThere(detail, names, best, homeOf(moves))) : null;
-  // The slave is made ready first: moved before that, it would not follow.
-  const missing = best && link.control !== 'master_only' && looksOn(detail.ends[1], best.control_mhz) === false;
+  const missing = toPrepare(detail);
 
-  const entries: AskEntry[] = [
+  const steps: AskEntry[] = [
     ...(missing && canPrepare
       ? [
           {
-            label: `Add ${megahertz(best.control_mhz)} to the slave’s list…`,
-            variant: 'primary' as const,
+            label: `Add ${megahertz(missing.control_mhz)} to the slave’s list…`,
             icon: ListPlus,
             why: whyNoPrepare(detail, names),
-            onClick: () => onAsk({ kind: 'prepare', add: [best.control_mhz] }),
+            onClick: () => onAsk({ kind: 'prepare', add: [missing.control_mhz] }),
           },
         ]
       : []),
@@ -247,13 +256,19 @@ function Requests({
       ? [
           {
             label: `Move to ${channelText(best)}…`,
-            variant: missing ? ('secondary' as const) : ('primary' as const),
             icon: ArrowRightLeft,
             why: there,
             onClick: () => onAsk({ kind: 'move', to: best }),
           },
         ]
       : []),
+  ];
+  // The slave is made ready first: moved before that, it would not follow. A
+  // channel it need not be made ready for comes before a better one it must.
+  if (best && !sameChannel(best, missing)) steps.reverse();
+
+  const entries: AskEntry[] = [
+    ...steps.map((step, index) => ({ ...step, variant: index === 0 ? ('primary' as const) : ('secondary' as const) })),
     ...(canMove
       ? [
           {

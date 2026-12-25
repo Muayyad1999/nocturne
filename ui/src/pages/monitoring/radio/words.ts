@@ -271,11 +271,25 @@ export function isFirstSeen(move: Move): boolean {
   return movedFrom(move) === undefined;
 }
 
-/** `+22% of its need`: a gain is a share of what the link needs, so it is never printed bare. */
-export function gainText(gain: Numeric): string {
+/** What a gain is a share of, where the page cannot tell whether the need was known. */
+export const OF_ITS_NEED = 'its need, or of its top rate where that is not known';
+
+/** What the shares of an evaluation are shares of: without a need the engine takes the top rate for it. */
+function yardstick({ need }: Pick<Evaluation, 'need'>): string {
+  return need && need.source !== 'unknown' ? 'its need' : 'its top rate';
+}
+
+/** `+22%`, for a table that says below itself what of. */
+export function gainFigure(gain: Numeric): string {
   if (gain == null || !Number.isFinite(gain)) return 'not known';
   const text = formatPercent(gain, { fromRatio: true });
-  return `${gain > 0 && text !== '0%' ? '+' : ''}${text} of its need`;
+  return `${gain > 0 && text !== '0%' ? '+' : ''}${text}`;
+}
+
+/** `+22% of its need`: a gain is a share, and is never printed without what of. */
+export function gainText(gain: Numeric, of: string): string {
+  const figure = gainFigure(gain);
+  return figure === 'not known' ? figure : `${figure} of ${of}`;
 }
 
 // ------------------------------------------------------------------ surveys
@@ -328,12 +342,19 @@ export const RADAR: Record<Radar, string> = {
   unknown: 'radar status unknown',
 };
 
+/** The figures of the channel an evaluation came to. */
+function bestScored({ best, candidates }: Pick<Evaluation, 'best' | 'candidates'>): Scored | undefined {
+  return best ? candidates.find((entry) => sameChannel(entry.channel, best)) : undefined;
+}
+
 /** What the radio's own list says of radar on the channel in use, and on the one recommended. */
-export function radarFacts({ current, best, candidates }: Evaluation): string[] {
-  const scored = best ? candidates.find((entry) => sameChannel(entry.channel, best)) : undefined;
-  return [current, ...(scored && !sameChannel(scored.channel, current.channel) ? [scored] : [])].map(
-    ({ channel, radar }) => `${channelText(channel)}: ${RADAR[radar]}.`,
-  );
+export function radarFacts(evaluation: Evaluation): string[] {
+  const { current } = evaluation;
+  const scored = bestScored(evaluation);
+  return [
+    ...(current ? [current] : []),
+    ...(scored && !sameChannel(scored.channel, current?.channel) ? [scored] : []),
+  ].map(({ channel, radar }) => `${channelText(channel)}: ${RADAR[radar]}.`);
 }
 
 /** Weakest first: what a predicted figure is worth is what its weaker end is worth. */
@@ -378,11 +399,28 @@ export interface Recommendation {
   grounds: string[];
 }
 
+/** The channels a scan cannot tell from the best one, or nothing when it stands alone. */
+function asGood(scored: Scored | undefined): string | null {
+  const others = scored?.scan_cannot_tell ?? [];
+  if (!scored || others.length === 0) return null;
+  const named = others.slice(0, 4).map(channelText);
+  const more = others.length - named.length;
+  return `As far as a scan can tell, ${listed([...named, ...(more > 0 ? [`${more} more`] : [])])} would do as well as ${channelText(scored.channel)}.`;
+}
+
+/** `a, b and c`. */
+function listed(items: readonly string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+
 /**
  * The recommendation in a sentence. A failed evaluation is the latest one:
  * the success before it is not shown as if it still held.
+ *
+ * `control` decides whom it is for: a master Nocturne cannot write is moved
+ * by whoever runs it, or not at all.
  */
-export function recommendation(evaluation: Evaluation): Recommendation {
+export function recommendation(evaluation: Evaluation, control: LinkControl = 'both'): Recommendation {
   if (!evaluation.ok) {
     return {
       tone: 'crit',
@@ -390,32 +428,45 @@ export function recommendation(evaluation: Evaluation): Recommendation {
       grounds: [evaluation.error ? sentence(evaluation.error) : 'It gave no reason.'],
     };
   }
-  const { best, basis, decision, current } = evaluation;
-  const here = channelText(current.channel);
-  const scored = best ? evaluation.candidates.find((entry) => sameChannel(entry.channel, best)) : undefined;
+  const { best, basis, decision, current, achieved } = evaluation;
+  // Not scored, the channel in use has no name here: the ends say what it is.
+  const here = current ? channelText(current.channel) : 'the present channel';
+  const scored = bestScored(evaluation);
   const oneSided = oneSidedText(basis);
+  const share = yardstick(evaluation);
   const grounds: string[] = [];
 
-  if (best && evaluation.gain != null) {
-    const required = evaluation.required == null ? '' : `; a move is proposed from ${gainText(evaluation.required)}`;
+  // Of a proposal everything the engine's own sentence holds is told here, in
+  // the figures of the list. Why it stays put only that sentence says.
+  const why = decision === 'proposal' ? undefined : evaluation.why;
+  if (why) {
+    grounds.push(sentence(why));
+    if (scored && why.includes(channelText(scored.channel))) grounds.push(predictionText(scored));
+  } else if (best && evaluation.gain != null) {
+    const required = evaluation.required == null ? '' : `; a move is proposed from ${gainText(evaluation.required, share)}`;
     grounds.push(
       decision === 'proposal'
-        ? `Expected gain: ${gainText(evaluation.gain)}, in the direction that does worse and less what the move would take from your other links${required}.`
-        : `The best other channel, ${channelText(best)}, is at ${gainText(evaluation.gain)}${required}.`,
+        ? `Expected gain: ${gainText(evaluation.gain, share)}, in the direction that does worse and less what the move would take from your other links${required}.`
+        : `The best other channel, ${channelText(best)}, is at ${gainText(evaluation.gain, share)}${required}.`,
     );
     if (scored) grounds.push(predictionText(scored));
   }
-  if (evaluation.achieved != null) {
-    grounds.push(`On ${here} the link gets ${formatPercent(evaluation.achieved, { fromRatio: true })} of what it needs now.`);
+  if (achieved != null && !why?.includes(`achieves ${achieved.toFixed(3)}`)) {
+    grounds.push(`On ${here} the link gets ${formatPercent(achieved, { fromRatio: true })} of ${share} now.`);
   }
   if (oneSided) grounds.push(oneSided);
 
   if (decision === 'proposal' && best) {
+    const equals = asGood(scored);
+    if (equals) grounds.push(equals);
     return {
       tone: 'info',
-      sentence: evaluation.trial
-        ? `Try ${channelText(best)}: a trial, because the evidence for it has gaps.`
-        : `Move from ${here} to ${channelText(best)}.`,
+      sentence:
+        control === 'slave_only'
+          ? `For whoever controls the master: ${evaluation.trial ? 'try' : 'move to'} ${channelText(best)}. Nocturne cannot write that radio.`
+          : evaluation.trial
+            ? `Try ${channelText(best)}: a trial, because the evidence for it has gaps.`
+            : `Move from ${here} to ${channelText(best)}.`,
       grounds,
     };
   }
@@ -441,15 +492,40 @@ export function qualifiers(brief: EvaluationBrief): { short: string[]; full: str
 
 /** What the link must carry, and who says so. */
 export function needText({ need }: Pick<Evaluation, 'need'>): string {
-  if (need.source === 'unknown' || (need.down_bps == null && need.up_bps == null)) {
-    return 'Not known: no rate was committed, and its traffic has not been recorded.';
+  if (!need) return 'It could not be worked out, so no channel was scored.';
+  const { down_bps: down, up_bps: up } = need;
+  if (need.source === 'unknown' || (down == null && up == null)) {
+    return 'Not known: no rate was committed, and its traffic has not been recorded. The channels are compared by what they could carry.';
   }
   const from = need.source === 'committed' ? 'as committed in its settings' : 'taken from its own traffic';
-  return `${formatRate(need.down_bps)} from the master and ${formatRate(need.up_bps)} from the slave, ${from}.`;
+  const parts = [down == null ? null : `${formatRate(down)} from the master`, up == null ? null : `${formatRate(up)} from the slave`];
+  const known = `${parts.filter((part) => part !== null).join(' and ')}, ${from}.`;
+  if (down != null && up != null) return known;
+  const top = need.ref_bps == null ? 'its top rate stands' : `its top rate, ${formatRate(need.ref_bps)}, stands`;
+  return `${known} What the ${down == null ? 'master' : 'slave'} sends is not known: ${top} in for it.`;
 }
 
-/** First words that are no name: a device called `tower-a`, or `one-2`, keeps its small letter. */
-const ORDINARY = /^(?:an?|cannot|how|its?|neither|no|nothing|one|only|paired|seen|the|there|this|two|what|which|why)(?=[\s,:;])/;
+/**
+ * A rule of "when to move" the evidence does not meet. The engine names each
+ * by its place in a table that only the specification has: `row 5
+ * (persistence): surveys of …` is `Persistence: surveys of …` here.
+ */
+export function heldRow(text: string): string {
+  return sentence(
+    text.replace(/^row \d+ \((\w)([^)]*)\)(?=: )/, (_, first: string, rest: string) => first.toUpperCase() + rest),
+  );
+}
+
+/**
+ * First words of the backend's sentences that are no name: a device called
+ * `tower-a`, or `one-2`, keeps its small letter.
+ */
+const ORDINARY = new Set(
+  (
+    'a an another both busy cannot coupling either excluded how in it its licensed marked neither never no nobody ' +
+    'noise not nothing occupancy one only paired radar seen survey surveys the there this two what whether which why'
+  ).split(' '),
+);
 
 /** The backend's words with a full stop, for after a colon: `no station is registered on TOWER-B wlan1.` */
 export function ended(text: string): string {
@@ -460,7 +536,8 @@ export function ended(text: string): string {
 /** The same as a sentence of its own, in a list or in a paragraph. */
 export function sentence(text: string): string {
   const said = ended(text);
-  return ORDINARY.test(said) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
+  const first = /^[a-z]+(?=[\s,:;])/.exec(said)?.[0];
+  return first && ORDINARY.has(first) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
 }
 
 /** What a person is told to do instead: it starts with a verb, and that can be any. */

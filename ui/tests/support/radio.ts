@@ -45,6 +45,7 @@ import type {
   RadioStatusSummary,
   Reach,
   Rung,
+  Scored,
   Survey,
   UnpairedRadio,
 } from '../../src/api/types/radio';
@@ -392,6 +393,38 @@ export function survey(id: string, linkId: string, over: Partial<Survey> = {}): 
   };
 }
 
+/** The figures a channel is scored with, for a link whose slave nobody surveyed. */
+export function scored(control_mhz: number, over: Partial<Scored> = {}): Scored {
+  const end = { signal_dbm: -58, quiet_snr_db: 41, busy_snr_db: 32, busy: 0.2, rate_bps: 112_000_000 };
+  return {
+    channel: channel(control_mhz),
+    radar: 'not_radar',
+    down_bps: 112_000_000,
+    up_bps: 90_000_000,
+    q: 0.93,
+    harm: 0,
+    a: 0.93,
+    k_dfs: 1,
+    detections: 0,
+    gain: 0.22,
+    required: 0.2,
+    evidence: { master: 'nothing_decoded', slave: 'no_better_than_now' },
+    ends: { master: end, slave: { ...end, signal_dbm: null } },
+    not_a_target: [],
+    slave_unseen: false,
+    master_unseen: false,
+    assumed: ['occupancy at the master', 'the slave end is no better than now'],
+    rank: 1,
+    scan_cannot_tell: [],
+    ...over,
+  };
+}
+
+/**
+ * What the engine answers for the usual link: only the master can be
+ * surveyed, and its survey decodes networks. A trial, in the engine's own
+ * words (`nocturne-rf`, `score/decide.rs`).
+ */
 export function evaluation(linkId: string, over: Partial<Evaluation> = {}): Evaluation {
   return {
     id: `ev-${linkId}`,
@@ -408,55 +441,80 @@ export function evaluation(linkId: string, over: Partial<Evaluation> = {}): Eval
         { end: 'master', survey_id: 'sv-1', at: NOW - 22 * HOUR, hours: 'busy', measures: 'networks', coverage_known: true, unverified: true },
       ],
       passive: { window_days: 7, busy_hour_days: 6, samples: 1_904, from: 'monitor' },
-      assumed: ['occupancy at TOWER-A', 'the slave end is no better than now'],
+      assumed: ['occupancy at the master', 'the slave end is no better than now'],
       not_available: [],
       constants: { headroom: 1.5 },
       unverified: ['the reads of a wireless master', 'the survey of a wireless radio'],
     },
-    need: { down_bps: 120_000_000, up_bps: 18_000_000, source: 'traffic' },
+    need: {
+      down_bps: 120_000_000,
+      up_bps: 18_000_000,
+      source: 'traffic',
+      ref_bps: 300_000_000,
+      airtime: { down: 0.87, up: 0.13, from: 'traffic' },
+    },
     achieved: 0.71,
-    current: {
-      channel: channel(5745),
-      radar: 'not_radar',
+    current: scored(5745, {
       down_bps: 85_000_000,
       up_bps: 80_000_000,
       q: 0.6,
-      harm: 0,
       a: 0.6,
+      gain: null,
+      required: 0.1,
       evidence: { master: 'heard', slave: 'no_better_than_now' },
-      not_a_target: [],
-    },
-    candidates: [
-      {
-        channel: channel(5785),
-        radar: 'not_radar',
-        down_bps: 112_000_000,
-        up_bps: 90_000_000,
-        q: 0.93,
-        harm: 0,
-        a: 0.93,
-        evidence: { master: 'nothing_decoded', slave: 'no_better_than_now' },
-        not_a_target: [],
-      },
-    ],
-    not_scored: [{ channel: channel(5500), reason: 'never surveyed at TOWER-A' }],
+      rank: 2,
+    }),
+    candidates: [scored(5785)],
+    not_scored: [{ channel: channel(5500), reason: 'never surveyed at the master' }],
     decision: 'proposal',
+    why: '5795/40 would gain 0.220 over 0.710',
     best: channel(5785),
+    base: 0.71,
     gain: 0.22,
     required: 0.2,
     trial: true,
     held_by: [
-      'no survey here measures airtime: TOWER-A decoded networks and nothing else',
-      'only TOWER-A could be surveyed: TOWER-B is reached through this link',
+      'row 2 (measured): 5755/40 at the master: as if every network heard were always transmitting; 5755/40 at the slave: assumed no better than now; 5795/40 at the master: not ruled out; 5795/40 at the slave: assumed no better than now',
+      'row 3 (both ends seen): no survey at the slave',
+      'row 5 (persistence): surveys of 5795/40 that qualified on 1 day at the master and 0 different days at the slave within the last 5 days, where 3 different days are needed at each end, one of them taken in the busy hours; none at the slave was',
     ],
+    findings: [],
+    ...over,
+  };
+}
+
+/**
+ * The same link where the slave's list lacks the better channel. That is no
+ * possible target then, so nothing is proposed: the engine says to stay, and
+ * names what the list costs as a finding.
+ */
+export function unprepared(linkId: string, over: Partial<Evaluation> = {}): Evaluation {
+  return evaluation(linkId, {
+    candidates: [
+      scored(5785, { not_a_target: ['the slave does not look on 5785: prepare it first'], rank: null }),
+      scored(5500, {
+        radar: 'radar',
+        a: 0.81,
+        gain: 0.1,
+        not_a_target: ['radar channel at the master', 'the slave does not look on 5500: prepare it first'],
+        rank: null,
+      }),
+    ],
+    decision: 'stay',
+    why: 'no channel but the present one is a possible target',
+    best: null,
+    gain: null,
+    required: null,
+    trial: false,
+    held_by: [],
     findings: [
       {
         kind: 'slave_cannot_follow',
-        text: 'TOWER-B does not look on 5785 MHz: prepare the slave first',
+        text: '5795/40 would gain 0.220, and the slave does not look on 5785: prepare the slave first',
       },
     ],
     ...over,
-  };
+  });
 }
 
 export function proof(id: string, over: Partial<Proof> = {}): Proof {
@@ -506,6 +564,7 @@ export function towerLink(): StoredLink {
       device_id: 'd-tower-b',
       mac: '48:8f:5a:00:00:02',
       site: 'old mill',
+      radio: { scan_list: 'default,5745,5785,5795', scan_numbers: '5745,5785,5795' },
       peer: { signal_dbm: -61, signal_chains: '-64,-65', remote_signal_dbm: -58, snr_db: 41, tx_quality_pct: 84, rx_quality_pct: 90, tx_rate_bps: 243_000_000, rx_rate_bps: 270_000_000 },
       reach: {
         reach: 'through_link',
@@ -515,23 +574,20 @@ export function towerLink(): StoredLink {
     },
     evaluation: evaluation('rl-tower'),
     proofs: [
-      proof('pr-1'),
+      proof('pr-1', { device_id: 'd-tower-b', role: 'slave', reach: 'through_link' }),
       proof('pr-2', {
-        device_id: 'd-tower-b',
-        role: 'slave',
         software: '7.15.3',
-        reach: 'through_link',
         at: NOW - 30 * DAY,
         valid: false,
-        invalid_because: 'the software of TOWER-B is 7.16 now, and it was tested on 7.15.3',
+        invalid_because: 'the software of TOWER-A is 7.16 now, and it was tested on 7.15.3',
       }),
       proof('pr-3', { kind: 'survey', at: NOW - 22 * HOUR, measured: { outage_s: 14 } }),
     ],
     ladder: ladder(
       null,
       null,
-      'the revert has not been tested on TOWER-B since its upgrade to 7.16',
-      'no move has been made through Nocturne',
+      'the revert has not been tested on TOWER-A since its upgrade to 7.16',
+      'no move has been made since that upgrade',
     ),
     moves: [
       { at: NOW - 13 * HOUR, from: channel(5795), to: channel(5745), by: 'outside', change_id: null, note: 'the configuration of TOWER-A changed at the same read', from_mhz: 5795, to_mhz: 5745 },
@@ -595,6 +651,8 @@ export function smallWorld(): StoredLink[] {
       slave: { name: 'DEPOT', device_id: 'd-depot', mac: '48:8f:5a:00:00:08', site: 'depot', unverified: false },
       evaluation: evaluation('rl-depot', {
         decision: 'stay',
+        why: 'the link has what it needs: it achieves 0.980 of its need in its busy hours',
+        candidates: [scored(5805, { gain: 0.02, required: 0.1 })],
         best: channel(5805),
         gain: 0.02,
         required: 0.1,

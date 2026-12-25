@@ -66,6 +66,7 @@ import {
   dbm,
   decibels,
   gainText,
+  OF_ITS_NEED,
   isFirstSeen,
   isOld,
   megahertz,
@@ -580,7 +581,7 @@ function State({ row }: { row: LinkSummary }) {
   if (row.state === 'proposal' && evaluation?.best) {
     const { short, full } = qualifiers(evaluation);
     const said = [
-      `${evaluation.trial ? 'A trial of' : 'A move to'} ${channelText(evaluation.best)}, with an expected gain of ${gainText(evaluation.gain)}.`,
+      `${evaluation.trial ? 'A trial of' : 'A move to'} ${channelText(evaluation.best)}, with an expected gain of ${gainText(evaluation.gain, OF_ITS_NEED)}.`,
       ...full,
       `Evaluated ${formatRelative(evaluation.at)}.`,
     ].join(' ');

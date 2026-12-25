@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Radio } from '@/api/types/core';
 import type { Evaluation, LinkEnd, Move } from '@/api/types/radio';
-import { channel, evaluation, survey } from '../../../../tests/support/radio';
+import { channel, evaluation, scored, survey } from '../../../../tests/support/radio';
 import {
   airText,
   channelInFull,
@@ -12,7 +12,9 @@ import {
   doesNotExist,
   ended,
   endName,
+  gainFigure,
   gainText,
+  heldRow,
   instruction,
   isFirstSeen,
   megahertz,
@@ -118,16 +120,15 @@ describe('a move', () => {
 });
 
 describe('a gain', () => {
-  it('is a share of what the link needs, and is never printed bare', () => {
-    expect(gainText(0.22)).toBe('+22% of its need');
-    expect(gainText(-0.05)).toMatch(/^[-\u2212]5% of its need$/);
+  it('is a share, and says what of', () => {
+    expect(gainText(0.22, 'its need')).toBe('+22% of its need');
+    expect(gainText(-0.05, 'its need')).toMatch(/^[-\u2212]5% of its need$/);
   });
 
   it('has no sign when it rounds to nothing, and is not zero when nobody knows it', () => {
-    expect(gainText(0)).toBe('0% of its need');
-    expect(gainText(0.0001)).toBe('0% of its need');
-    expect(gainText(-0.0001)).toBe('0% of its need');
-    expect(gainText(null)).toBe('not known');
+    expect([0, 0.0001, -0.0001].map((gain) => gainFigure(gain))).toEqual(['0%', '0%', '0%']);
+    expect(gainFigure(null)).toBe('not known');
+    expect(gainText(null, 'its need')).toBe('not known');
   });
 });
 
@@ -208,12 +209,67 @@ describe('the recommendation', () => {
     expect(grounds).toEqual(['No traffic was read since Tuesday.']);
   });
 
-  it('stays, with the best other channel and how far it is from a proposal', () => {
+  it('stays for the reason the engine gives, and does not say its figure twice', () => {
     const { sentence: said, grounds } = recommendation(
-      changed({ decision: 'stay', best: channel(5805), gain: 0.02, required: 0.1 }),
+      changed({
+        decision: 'stay',
+        why: 'the link has what it needs: it achieves 0.980 of its need in its busy hours',
+        achieved: 0.98,
+        best: channel(5805),
+        gain: 0.02,
+      }),
     );
     expect(said).toBe('Stay on 5755/40.');
+    expect(grounds).toEqual([
+      'The link has what it needs: it achieves 0.980 of its need in its busy hours.',
+      'Computed from the master end only; the slave end is assumed no better on any channel than it is now.',
+    ]);
+  });
+
+  it('says what the figure of a channel is worth where the reason to stay is that figure', () => {
+    const { grounds } = recommendation(
+      changed({ decision: 'stay', why: '5795/40 would gain 0.050 over 0.710, where a move needs 0.20 and 1.20 times the baseline' }),
+    );
+    expect(grounds[0]).toContain('5795/40 would gain 0.050 over 0.710');
+    expect(grounds[1]).toContain('That is the most 5795/40 can be from what is known');
+    // What that 0.710 is, in the figures of the rest of the page.
+    expect(grounds[2]).toBe('On 5755/40 the link gets 71% of its need now.');
+  });
+
+  it('compares with the best other channel where an evaluation of an earlier version gives no reason', () => {
+    const { grounds } = recommendation(
+      changed({ why: undefined, decision: 'stay', best: channel(5805), gain: 0.02, required: 0.1 }),
+    );
     expect(grounds[0]).toBe('The best other channel, 5815/40, is at +2% of its need; a move is proposed from +10% of its need.');
+  });
+
+  it('is there although the channel in use could not be scored', () => {
+    const unscored = changed({
+      decision: 'stay',
+      why: 'the current channel cannot be scored: never surveyed at the master on 5765 MHz',
+      current: null,
+      achieved: null,
+      best: null,
+      gain: null,
+    });
+    const { sentence: said, grounds } = recommendation(unscored);
+    expect(said).toBe('Stay on the present channel.');
+    expect(grounds[0]).toBe('The current channel cannot be scored: never surveyed at the master on 5765 MHz.');
+    expect(radarFacts(unscored)).toEqual([]);
+  });
+
+  it('is for whoever controls the master where Nocturne cannot write that radio', () => {
+    expect(recommendation(PROPOSAL, 'slave_only').sentence).toBe(
+      'For whoever controls the master: try 5795/40. Nocturne cannot write that radio.',
+    );
+  });
+
+  it('names the channels a scan cannot tell from the one it recommends', () => {
+    const tied = changed({ candidates: [scored(5785, { scan_cannot_tell: [channel(5805), channel(5825)] })] });
+    expect(recommendation(tied).grounds.at(-1)).toBe('As far as a scan can tell, 5815/40 and 5835/40 would do as well as 5795/40.');
+    const many = changed({ candidates: [scored(5785, { scan_cannot_tell: [5500, 5540, 5580, 5620, 5660, 5700].map((mhz) => channel(mhz)) })] });
+    expect(recommendation(many).grounds.at(-1)).toContain('5510/40, 5550/40, 5590/40, 5630/40 and 2 more would do as well');
+    expect(recommendation(PROPOSAL).grounds.join(' ')).not.toContain('As far as a scan can tell');
   });
 
   it('recommends nothing while the link is held', () => {
@@ -224,14 +280,32 @@ describe('the recommendation', () => {
 
   it('says what the link must carry, or that nobody knows', () => {
     expect(needText(PROPOSAL)).toMatch(/^120\sMb\/s from the master and 18\sMb\/s from the slave, taken from its own traffic\.$/);
-    expect(needText({ need: { ...PROPOSAL.need, source: 'committed' } })).toContain('as committed in its settings');
-    expect(needText({ need: { source: 'unknown' } })).toMatch(/^Not known/);
+    const { need } = PROPOSAL;
+    if (!need) throw new Error('the proposal of the tests knows its need');
+    expect(needText({ need: { ...need, source: 'committed' } })).toContain('as committed in its settings');
+    expect(needText({ need: { source: 'unknown' } })).toBe(
+      'Not known: no rate was committed, and its traffic has not been recorded. The channels are compared by what they could carry.',
+    );
+    expect(needText({ need: null })).toBe('It could not be worked out, so no channel was scored.');
+    // One direction may be known and the other not, which is no dash and no zero.
+    expect(needText({ need: { ...need, up_bps: null } })).toMatch(
+      /^120\sMb\/s from the master, taken from its own traffic\. What the slave sends is not known: its top rate, 300\sMb\/s, stands in for it\.$/,
+    );
+    // A direction that carries nothing is known to need nothing.
+    expect(needText({ need: { ...need, up_bps: 0 } })).toMatch(/^120\sMb\/s from the master and 0\sb\/s from the slave/);
+  });
+
+  it('does not call a share of the top rate a share of the need', () => {
+    const { grounds } = recommendation(changed({ need: { source: 'unknown', ref_bps: 300_000_000 } }));
+    expect(grounds[0]).toContain('+22% of its top rate, in the direction');
+    expect(grounds).toContain('On 5755/40 the link gets 71% of its top rate now.');
+    expect(grounds.join(' ')).not.toContain('need');
   });
 
   it('names the radar status of the channel in use and of the one it recommends', () => {
     expect(radarFacts(PROPOSAL)).toEqual(['5755/40: not a radar channel.', '5795/40: not a radar channel.']);
     const unknown = changed({
-      current: { ...PROPOSAL.current, radar: 'unknown' },
+      current: scored(5745, { radar: 'unknown' }),
       candidates: PROPOSAL.candidates.map((entry) => ({ ...entry, radar: 'radar' as const })),
     });
     expect(radarFacts(unknown)).toEqual(['5755/40: radar status unknown.', '5795/40: a radar channel.']);
@@ -259,6 +333,23 @@ describe('the backend’s words on a page', () => {
     expect(sentence('the slave end is no better than now')).toBe('The slave end is no better than now.');
     expect(sentence('No survey was made. ')).toBe('No survey was made.');
     expect(ended('no station is registered on TOWER-B wlan1')).toBe('no station is registered on TOWER-B wlan1.');
+  });
+
+  it('become sentences whichever of the engine’s own words they begin with', () => {
+    expect(['occupancy at the master', 'noise floor at the slave', 'coupling of tower-a/wlan2'].map(sentence)).toEqual([
+      'Occupancy at the master.',
+      'Noise floor at the slave.',
+      'Coupling of tower-a/wlan2.',
+    ]);
+    expect(sentence('5795/40 would gain 0.220 over 0.710')).toBe('5795/40 would gain 0.220 over 0.710.');
+  });
+
+  it('name a rule by what it asks for, not by its place in a table nobody can see', () => {
+    expect(heldRow('row 3 (both ends seen): no survey at the slave')).toBe('Both ends seen: no survey at the slave.');
+    expect(heldRow('row 7 (fresh): the newest survey of 5795/40 at the master is 80 hours old')).toBe(
+      'Fresh: the newest survey of 5795/40 at the master is 80 hours old.',
+    );
+    expect(heldRow('two moves of this link missed')).toBe('Two moves of this link missed.');
   });
 
   it('leave the name of a device as it is written', () => {

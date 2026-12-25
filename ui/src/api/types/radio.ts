@@ -465,6 +465,17 @@ export type EvidenceClass =
   | 'nothing_decoded'
   | 'no_better_than_now';
 
+/** The figures of the direction one end receives. */
+export interface EndFigures {
+  signal_dbm?: number | null;
+  quiet_snr_db: number;
+  busy_snr_db: number;
+  /** The busy fraction, 0 to 1. */
+  busy: number;
+  rate_bps: number;
+}
+
+/** A scored channel. What an evaluation recorded by an earlier version can lack is optional. */
 export interface Scored {
   channel: Channel;
   radar: Radar;
@@ -475,9 +486,27 @@ export interface Scored {
   /** What a move there would take from the operator's other links. */
   harm: number;
   a: number;
+  /** What it would cost as a radar channel, and the detections on it in the last 30 days. */
+  k_dfs?: number;
+  detections?: number;
+  /** `null` for the channel in use, and where that one cannot be scored. */
+  gain?: number | null;
+  /** What a move there has to gain; for a radar channel, what it would have had to. */
+  required?: number;
   evidence: { master: EvidenceClass; slave: EvidenceClass };
-  /** Why it is not a possible target. Empty: it is one. */
+  ends?: { master: EndFigures; slave: EndFigures };
+  /** Why it is not a possible target. Empty: it is one. The channel in use is the baseline and has none. */
   not_a_target: string[];
+  /** Nothing of the slave's list or power can be read. */
+  slave_unseen?: boolean;
+  /** Nothing of the master's can: at most a recommendation to whoever controls it. */
+  master_unseen?: boolean;
+  /** What an assumption stood in for in these figures. */
+  assumed?: string[];
+  /** From 1, among the possible targets and the channel in use. `null`: not ranked. */
+  rank?: number | null;
+  /** The others it ties with where nothing was decoded: shown instead of a rank. */
+  scan_cannot_tell?: Channel[];
 }
 
 export interface Finding {
@@ -523,19 +552,33 @@ export interface Evaluation {
   input: unknown;
   input_hash: string;
   basis: EvaluationBasis;
+  /** `null`: it could not be formed, and `why` says why. */
   need: {
+    /** `null`: not known. 0: known, and nothing. */
     down_bps?: number | null;
     up_bps?: number | null;
     source: 'committed' | 'traffic' | 'unknown';
-  };
+    /** The top rate at the present width: stands in for a direction that is not known. */
+    ref_bps?: number | null;
+    airtime?: { down: number; up: number; from: 'device' | 'traffic' | 'assumed' };
+  } | null;
   /** The share of its need the link gets now. `null` where the stack reports no rates. */
   achieved?: number | null;
-  current: Scored;
-  /** Every scored candidate, possible targets first, ranked. */
+  /** `null`: the channel in use cannot be scored, and is in `not_scored`. */
+  current: Scored | null;
+  /** Every other scored channel, possible targets first, ranked. */
   candidates: Scored[];
   not_scored: { channel: Channel; reason: string }[];
   decision: Decision;
+  /** The decision in one sentence, and that the need is not known where it is not. */
+  why?: string;
+  /**
+   * The highest-ranked possible target. Where the master cannot be asked it
+   * is a recommendation to whoever controls it, and never the target of a change.
+   */
   best?: Channel | null;
+  /** What a gain is counted from: the better of what the surveys predict here and what the link does here. */
+  base?: number | null;
   gain?: number | null;
   required?: number | null;
   trial: boolean;
@@ -652,6 +695,8 @@ export interface RadioSettings {
   explained_within?: number;
   persistence?: { days: number; window_days: number };
   survey_max_age_h?: number;
+  /** Days the channel in use was watched in busy hours. */
+  coverage_days?: number;
   probation_h?: number;
   probation_worse_by?: number;
   probation_fade_db?: number;

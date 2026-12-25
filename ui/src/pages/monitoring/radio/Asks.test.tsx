@@ -11,7 +11,18 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LedgerGuard, LinkDetail } from '@/api/types/radio';
-import { channel, evaluation, ladder, link, NOW, proof, Refusal, survey, type RadioWorld } from '../../../../tests/support/radio';
+import {
+  channel,
+  evaluation,
+  ladder,
+  link,
+  NOW,
+  proof,
+  Refusal,
+  survey,
+  unprepared,
+  type RadioWorld,
+} from '../../../../tests/support/radio';
 import { newWorld } from '../../../../tests/support/radioClient';
 import { control, field, fill, mount, press, text, unmount, where } from '../../../../tests/support/radioScreen';
 import { RadioLinkPage } from '.';
@@ -97,11 +108,19 @@ describe('a test of the revert', () => {
 });
 
 describe('adding to the slave’s list', () => {
-  it('offers the frequency the recommendation needs, and says that nothing is ever taken off', async () => {
+  beforeEach(() => {
+    detail.evaluation = unprepared('rl-hill');
+  });
+
+  it('offers the frequency a better channel waits for, and says that nothing is ever taken off', async () => {
     await open();
     await press('Add to the slave’s list…');
     expect(text(dialog())).toContain('TOWER-B looks for its master on 5745, 5795, “default” (MHz).');
     expect(text(dialog())).toContain('Nocturne adds to this list and never removes from it.');
+    // More comes on the list than was typed: a survey hears only what the list walks.
+    expect(text(dialog())).toContain('The link is 40 MHz wide, so the plan adds the other parts of each channel as well');
+    // 5500 is not on the list either, but it is a radar channel: preparing for it would be for nothing.
+    expect(control('Add 5785 MHz', dialog()).parentElement?.querySelectorAll('button')).toHaveLength(1);
     expect(plan().disabled).toBe(true);
     await press('Add 5785 MHz');
     await press('Make the plan');

@@ -29,7 +29,7 @@ import { TagInput } from '@/design/TagInput';
 import { formatDuration } from '@/lib/format';
 import { formatDateTime, formatRelative } from '@/lib/time';
 import shared from '../Monitoring.module.css';
-import { drillCautions, homeOf, listOf, looksOn, moveCautions, whyNotThere, type Names, type Side } from './can';
+import { drillCautions, homeOf, listOf, moveCautions, waitForTheSlave, whyNotThere, type Names, type Side } from './can';
 import { useAsk } from './data';
 import styles from './Radio.module.css';
 import { airText, channelInFull, channelOf, channelSpan, channelText, megahertz, sameChannel } from './words';
@@ -197,18 +197,12 @@ function PrepareAsk({ add, detail, names, onClose }: Common & { add?: readonly n
   const list = listOf(slave.radio);
   const wanted = tags.map(Number);
 
-  const suggested = useMemo(() => {
-    if (!detail.evaluation?.ok) return [];
-    const { best, candidates } = detail.evaluation;
-    const channels = [
-      ...(best ? [best] : []),
-      ...candidates.filter((entry) => entry.not_a_target.length === 0).map((entry) => entry.channel),
-    ];
-    return [...new Set(channels.map((channel) => channel.control_mhz))]
-      .filter((frequency) => looksOn(slave, frequency) === false)
-      .slice(0, 6);
-  }, [detail.evaluation, slave]);
+  const suggested = useMemo(
+    () => [...new Set(waitForTheSlave(detail).map((channel) => channel.control_mhz))].slice(0, 6),
+    [detail],
+  );
   const offered = suggested.filter((frequency) => !wanted.includes(frequency));
+  const width = channelOf(detail.ends[0].radio)?.width_mhz;
 
   return (
     <AskDialog
@@ -254,6 +248,12 @@ function PrepareAsk({ add, detail, names, onClose }: Common & { add?: readonly n
             </Button>
           ))}
         </div>
+      )}
+      {width != null && width > 20 && (
+        <p className={styles.text}>
+          The link is {megahertz(width)} wide, so the plan adds the other parts of each channel as well: a survey covers
+          only what the slave’s list walks.
+        </p>
       )}
       <p className={styles.text}>
         <strong>Nocturne adds to this list and never removes from it.</strong> Every entry makes each later

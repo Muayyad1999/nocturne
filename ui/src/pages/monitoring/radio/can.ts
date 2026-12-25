@@ -71,6 +71,35 @@ export function looksOn({ radio, unverified }: EndStatus, frequency: number): bo
   return (plainFrequencies(radio.scan_numbers) ?? []).includes(frequency);
 }
 
+/**
+ * The channels that only the slave's list keeps from being offered, best
+ * first: one it does not look on is no possible target, however good it is,
+ * so it never comes as the recommendation. Refused for another reason as
+ * well, preparing the slave for it would cure nothing.
+ */
+export function waitForTheSlave({ evaluation, ends: [, slave] }: LinkDetail): Channel[] {
+  if (!evaluation?.ok) return [];
+  const named = evaluation.findings.filter((finding) => finding.kind === 'slave_cannot_follow');
+  const isNamed = (channel: Channel) => named.some((finding) => finding.text.includes(channelText(channel)));
+  return evaluation.candidates
+    .filter(({ channel, not_a_target: reasons }) => looksOn(slave, channel.control_mhz) === false && (reasons.length <= 1 || isNamed(channel)))
+    .map((entry) => entry.channel)
+    .sort((a, b) => Number(isNamed(b)) - Number(isNamed(a)));
+}
+
+/**
+ * The channel whose frequency has to go on the slave's list before the latest
+ * evaluation leads anywhere: the one it found held up by that list alone, or
+ * the recommended one where somebody took it off the list since.
+ */
+export function toPrepare(detail: LinkDetail): Channel | null {
+  const { evaluation, ends } = detail;
+  if (!evaluation?.ok) return null;
+  const { best, decision, findings } = evaluation;
+  if (decision === 'proposal' && best && looksOn(ends[1], best.control_mhz) === false) return best;
+  return findings.some((finding) => finding.kind === 'slave_cannot_follow') ? (waitForTheSlave(detail)[0] ?? null) : null;
+}
+
 /** The frequencies a slave is known to look on, and the entries that name none. */
 export function listOf(radio: Radio | null | undefined): { numbers: number[]; opaque: string[] } | null {
   if (!radio || (radio.scan_numbers == null && radio.scan_opaque == null && radio.scan_list == null)) return null;
@@ -190,9 +219,6 @@ export function whyNoPrepare(detail: LinkDetail, names: Names): string | null {
 export function whyNoMove(detail: LinkDetail, names: Names): string | null {
   const { control } = detail.link;
   if (control === 'none') return 'Nocturne can write neither end of this link.';
-  if (control === 'slave_only') {
-    return `Nocturne cannot write ${names[0]}, and a slave pointed where its master is not is an outage. Whoever runs ${names[0]} can move it.`;
-  }
   const blocked = notWritable(detail, 0, names) ?? whileApplying(detail);
   if (blocked) return blocked;
   if (detail.reach[0].reach !== 'direct') {
