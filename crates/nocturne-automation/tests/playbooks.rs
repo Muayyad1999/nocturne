@@ -106,21 +106,26 @@ async fn validation_says_what_is_wrong_and_in_which_step() {
     );
 }
 
-/// A radio whose scan takes it off the air. `radio scan` reads on no device
-/// type of this build; `show radio scan` does on every IOS-like one, and here
-/// it is a survey as well.
-const RADIO: &str = r#"
-id: test_radio
-name: Test radio
+/// What a maker's radios have in common, an abstract type that no device has:
+/// a scan takes the radio off the air. `radio scan` reads on no device type of
+/// this build; `show radio scan` does on every IOS-like one, and here it is a
+/// survey as well.
+const RADIO_BASE: &str = r#"
+id: _test_radio_base
+name: Radio base
 extends: test_ios
 policy:
   read_only_extra: ['^radio ']
   disruptive: ['^radio scan\b', '^show radio scan\b']
 "#;
 
+const RADIO: &str = "id: test_radio\nname: Test radio\nextends: _test_radio_base\n";
+
 async fn radio(name: &str) -> nocturne_app::testing::Lab {
     let lab = lab(&[name]).await;
-    nocturne_app::profiles::save(&lab.app, RADIO).expect("the radio's type loads");
+    for yaml in [RADIO_BASE, RADIO] {
+        nocturne_app::profiles::save(&lab.app, yaml).expect("the radio's type loads");
+    }
     lab.app
         .rpc(
             "devices.update",
@@ -153,13 +158,14 @@ async fn a_playbook_that_runs_a_survey_is_told_it_is_a_survey() {
     assert_eq!(problems[0]["step"], json!(2));
     let words = format!("`radio scan wlan1` {DISRUPTIVE_REFUSAL}");
     let said = problems[0]["message"].as_str().expect("a message");
+    assert!(said.contains(&words) && said.contains("playbook"), "{said}");
     assert!(
-        said.contains(&words) && said.contains("Test radio") && said.contains("playbook"),
-        "{said}"
+        said.contains("Test radio") && !said.contains("Radio base"),
+        "it names a type a device can have: {said}"
     );
     assert!(
         !said.contains("template") && !said.contains("change"),
-        "a change with this line in it is refused too, so none is suggested: {said}"
+        "a survey configures nothing, so no change is suggested: {said}"
     );
 
     // Saving and running it are refused with the same words.

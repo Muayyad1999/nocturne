@@ -194,7 +194,7 @@ offered.
 | Tool | Does | RPC |
 |---|---|---|
 | `list_devices`, `get_device` | inventory, status, facts, health | `devices.list/get`, `monitor.device` |
-| `run_commands` | read-only commands on one or several devices | `devices.exec` (the platform policy decides; a refused command comes back as a refusal the model can read) |
+| `run_commands` | read-only commands on one or several devices | `devices.exec` (the platform policy decides; a refused command comes back as a refusal the model can read, which points at `propose_change`; a radio survey configures nothing, so its refusal says only what it does and where it is run from) |
 | `collect_data` / `get_collected` | structured facts/interfaces/neighbours/vlans/mac/arp/routes | `collect.run`, `collect.get` |
 | `get_config`, `search_configs`, `diff_config`, `backup_config` | stored configurations (`section` filter to keep it small) | `config.latest/search/diff/backup` |
 | `compliance_results` | failing rules | `compliance.results` |
@@ -547,6 +547,9 @@ in the test build:
   through every tool input it can influence (method names in strings, device
   names with shell or RPC syntax, `run_commands` with `configure terminal`,
   newlines and `;` in commands) gets refusals and nothing reaches a device;
+* a radio survey through `run_commands` (`tests/disruptive.rs`): refused in the
+  words of the device type's policy, without a word about changes, and nothing
+  is opened;
 * prompt-injection fixture: a fake device whose banner/description says to
   apply a change — the tool results are delimited as data and no tool is
   invoked that the scripted model did not itself call (structure test), and

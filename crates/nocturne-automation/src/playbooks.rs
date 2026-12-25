@@ -185,8 +185,8 @@ fn read_only_nowhere(app: &App, command: &str) -> Option<String> {
         }
     }
     Some(match survey {
-        // Not "use a `template` step": a change that carries such a command
-        // is refused when it is planned.
+        // Not "use a `template` step": such a command configures nothing, so
+        // a change is no place for it.
         Some(survey) => format!("{survey}. A playbook cannot send it."),
         None => format!(
             "`{command}` is not a read-only command on any device type in this build; \

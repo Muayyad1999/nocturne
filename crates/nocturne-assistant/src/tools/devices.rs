@@ -480,8 +480,8 @@ async fn one_device(ctx: &ToolCtx, reference: &str, commands: &[String]) -> AppR
             if let Some(verdict) = ctx.classify(&profile, command)
                 && verdict.class != CommandClass::ReadOnly
             {
-                // The planner refuses such a command in a change too, so a
-                // model sent to propose_change would only be refused again.
+                // Such a command configures nothing, so a change is no place
+                // for it, and a model told to propose one would.
                 if verdict.class == CommandClass::Disruptive {
                     return Err(AppError::forbidden(format!(
                         "on {name}, {}.",

@@ -392,8 +392,8 @@ pub fn check_read_only(app: &App, devices: &[Device], commands: &[String]) -> Ap
             let verdict = platform.policy().classify(command.trim());
             if verdict.class != CommandClass::ReadOnly {
                 let refusal = if verdict.class == CommandClass::Disruptive {
-                    // Its reason says where such a command is run from. No
-                    // change can carry one, so it is not sent to a change.
+                    // Its reason says where such a command is run from. It
+                    // configures nothing, so a change is no place for it.
                     format!(
                         "On {}, which is what `{}` is, {}. Nothing was sent.",
                         platform.profile.name, device.name, verdict.reason,

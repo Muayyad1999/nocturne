@@ -235,7 +235,7 @@ async fn the_runner_refuses_a_survey_with_the_survey_words() {
     );
     assert!(
         !said.contains("change"),
-        "no change can carry a survey, so none is suggested: {said}"
+        "a survey configures nothing, so no change is suggested: {said}"
     );
     let details = refused.details.as_ref().expect("the verdict in parts");
     assert_eq!(details["command"], "radio scan wlan1");
