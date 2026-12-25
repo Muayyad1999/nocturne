@@ -1610,9 +1610,9 @@ job like the other probes, stopped with `jobs.cancel`.
   most five times a second.
 * The job's result: `{run_id, total, hidden, ended: "end" | "limit" |
   "stopped" | "silent" | "looping", took_ms}`. The rows of the last five runs
-  are kept in memory: `probe.snmp.result {run_id, after?: 0, limit?: 500}` →
-  `{rows, total, hidden}`, so leaving the screen loses nothing; a restart
-  does. The history keeps the question and the summary.
+  are kept in memory: `probe.snmp.result {run_id, after?: 0, limit?: 500,
+  redact?: true}` → `{rows, total, hidden}`, so leaving the screen loses
+  nothing; a restart does. The history keeps the question and the summary.
 
 ```rust
 struct SnmpRow { oid: String, name: Option<String>,   // "ifDescr.3"
@@ -1627,12 +1627,24 @@ struct SnmpRow { oid: String, name: Option<String>,   // "ifDescr.3"
 
 **Nocturne sends no SNMP SET**, here or anywhere.
 
-**Secrets.** An agent can hand out communities and key material:
-`names::holds_secrets(oid)` knows `snmpCommunityTable` (1.3.6.1.6.3.18.1.1)
-and `usmUserTable` (1.3.6.1.6.3.15.1.2.2), index included, and any value equal
-to the community or passphrase the session uses is a secret wherever it
-stands. Those rows arrive as `hidden`, "holds an SNMP secret". `redact: false`
-shows them, is audited (`probe.view_unredacted`) and is never the assistant's.
+**Secrets.** An agent can hand out communities and key material, and not only
+as values: in several tables the community is part of the *number* of a row,
+spelled as `6.112.117.98.108.105.99`. `names::holds_secrets(oid)` knows them,
+index included:
+
+| Table | Number | What it gives away |
+|---|---|---|
+| `snmpCommunityTable` | 1.3.6.1.6.3.18.1.1 | communities |
+| `usmUserTable` | 1.3.6.1.6.3.15.1.2.2 | users, and their keys' places |
+| `vacmSecurityToGroupTable`, `vacmAccessTable` | 1.3.6.1.6.3.16 | on many devices the security name is the community, and it is in the index |
+| `snmpTargetParamsTable` | 1.3.6.1.6.3.12.1.3 | the name a trap is sent with |
+
+Any value equal to the community or passphrase the session uses, and any
+number that holds it in its index form, is a secret wherever it stands. Those
+rows arrive as `hidden`, "holds an SNMP secret", and so do they in the events
+and in the job's result: an event goes to every open screen. Only
+`probe.snmp.result {redact: false}` shows them, to the one who asked; that is
+audited (`probe.view_unredacted`) and never the assistant's.
 Under a walk that entered a maker's own tree (1.3.6.1.4.1) the screen says:
 "This maker's own objects may hold secrets nobody has listed. Look before you
 share it."
@@ -1662,6 +1674,8 @@ community is wrong; it does not answer."
 `a_stopped_walk_keeps_what_it_had`, `an_agent_that_goes_in_circles_is_left`,
 `a_community_is_hidden_in_a_walk_and_shown_only_on_request`,
 `a_value_equal_to_the_sessions_own_community_is_hidden_anywhere`,
+`a_community_in_an_index_is_hidden`,
+`an_event_never_carries_a_secret_though_the_result_was_shown`,
 `names_are_found_by_any_part_of_them`,
 `the_rows_are_there_after_leaving_the_page`,
 `a_device_named_by_a_name_is_reached`, `no_set_is_ever_sent` (the fake agent
@@ -1706,6 +1720,10 @@ so that cameras, radio links or a floor plan add a tile without touching this
 feature: the wall reads every `ui/src/pages/**/tiles.ts` when it opens
 (`import.meta.glob`, lazily: no tile is in the first load of the application).
 A tile whose kind this build does not know says so in its place.
+
+*Wall* and *board* are the words of this part everywhere in the application: a
+board is made under Operations, and the wall shows it. A page that shows many
+live pictures at once is the cameras' *Live view*, and a tile here.
 
 | Kind | Shows |
 |---|---|
@@ -1854,7 +1872,7 @@ is refused as before.
 | Diff | saved → running: what becomes permanent | running → saved: what is lost; empty with `save_first`, and where nothing is lost |
 | Risk | `low`; `medium` when the unsaved lines touch a protected resource, which are named | `high`; `critical` when devices hang on it, or the role is a core role |
 | Reasons | "12 lines written since the last save" | "31 devices cannot be reached while it restarts" (`monitor.parents.below`), "12 unsaved lines are lost" |
-| Protected hits | none | always one, `restart`, so its name is typed to approve it; `unsaved_lost` as well when lines are lost |
+| Protected hits | none | always one, `restart`, so its name is typed to approve it; `unsaved_lost` as well when lines are lost, `boot` when what it starts with changed (defect 3) |
 | Guard | none | none: nothing can take a restart back, and the plan says so |
 | Rollback | none; the saved configuration from before is kept as a version | none |
 
@@ -1916,6 +1934,13 @@ hours later).
   running at `at` and is before `until`, it starts then. After `until` nothing
   is sent: the change goes back to approved without a time, marked `missed`:
   "Nocturne was not running between 02:00 and 04:00; nothing was sent."
+* `until` also holds for a change under way: a device that has begun is
+  finished, verified or undone; no further one is begun. The change ends
+  `partially_applied`, and the devices that were left are named, with
+  [A change for the rest].
+* What would stop *Apply now* stops *at a time…* when it is chosen, in the
+  same words (writes switched off, a protected device, a missing ticket, a
+  plan that is out of date), and is asked once more when the time comes.
 * Nobody is watching at two in the morning. The end of a change applied at a
   time is announced through `alerts.raise`, by name: `high` when anything
   failed, was missed, or could not start (the vault locked, say, which is
@@ -1935,7 +1960,28 @@ change gets **Edit…**: the same three steps as *New change*, filled in. The
 lines are read with `redact: false`, which the page says and the engine audits,
 because a line cannot be edited through a placeholder. Saving discards plans
 and approval, as the engine already does, and the page says it before: "The
-approval by … is for the plans as they are. Saving takes it away."
+approval by … is for the plans as they are. Saving takes it away." A change
+that undoes another has no *Edit…*: its lines are worked out from what the
+device holds, and a line put in by hand would no longer be the way back.
+
+### The rest of a change
+
+**Today** (read, `rpc.rs`): a change that stopped after 4 of 10 devices
+"cannot be planned again; create a new change". That is right — the approval
+was for ten — and it means writing the change once more.
+
+* `changes.copy {id, device_ids?, title?}` → `Change`: a new draft with the
+  same intent for these devices (left out: the same ones), made inside the
+  engine, so no secret line is read out for it. `rest_of` on the copy and
+  `continued_by` on the first name each other. Planned, approved and applied
+  like any other; audited `changes.copy`. Refused for a change that undoes
+  another.
+* The page of a change that did not reach every device: **A change for the 6
+  that did not get it**, with those devices, and under each why it was left.
+  On every finished change: *Copy…*, which asks for devices.
+* *Roll back* gets a tick before each device, all set. `changes.rollback`
+  takes `device_ids` today, and the screen never sends them (read): so one
+  switch that went wrong takes nine good ones back with it.
 
 ### What the engine gets wrong today
 
@@ -1956,15 +2002,53 @@ gets its failing test first.
    (`protect.rs`, the monitor's `uplink_names`, topology's `network_ports`). So
    "Uplink down" fires, high, for a telephone. `Neighbor::carries_others() ->
    Option<bool>` in `nocturne-drivers/src/model.rs` decides it once for all
-   three, from the capabilities it announces: a bridge or router carries
-   others; a telephone or a station does not, nor an access point that
-   announces nothing else; unknown counts as yes.
-3. **`power inline` can never be sent.** Configuration lines are judged with
-   the command policy, whose dangerous list has `power` for the exec command
-   (`_cli_ios_like.yaml`). A profile gains `policy.config_dangerous`; the list
-   for exec no longer applies to lines sent in configuration mode, except
-   those that act at once in any mode (`reload`, `erase`, `write erase`,
-   `format`, `factory-reset`, and `do …` followed by any dangerous command).
+   three, from what the neighbour announces. The two protocols use the same
+   letters for different things, so `protocol` is looked at first:
+
+   | Letter | CDP | LLDP |
+   |---|---|---|
+   | `R` | router | router |
+   | `B` | source-route bridge | bridge |
+   | `S` | switch | station |
+   | `T` | transparent bridge | telephone |
+   | `P` | phone | repeater |
+   | `W` | — | access point |
+   | `H`, `I`, `r`, `C`, `D`, `M`, `O` | host, IGMP, repeater, CVTA, remotely managed, two-port relay | `C` cable device, `O` other |
+
+   Words ("Router Switch IGMP", "Host Phone Two-port Mac Relay") are read as
+   words; the words of LLDP-MED (`NP`, `LI`, `PS`, `PD`, …) say nothing about
+   this. Then, the first that fits: a **telephone** carries nobody, although
+   it announces *bridge* for the PC plugged into it; an **access point**
+   carries nobody unless it also routes; a **router, switch, bridge,
+   repeater** or cable device carries others; nothing but **host, station,
+   other**: nobody; anything else, or letters whose protocol is not known:
+   `None`, which counts as yes. The callers know more than the letters: a
+   neighbour that is a device of the inventory with a network role, or on
+   which something hangs (part 2), carries others whatever it announces: a
+   radio that bridges a whole site says no more than `B, W`.
+3. **`power inline` can never be sent, and `do reload` can.** Configuration
+   lines are judged with the policy for commands, whose dangerous list has
+   `power` and `boot system` for the exec mode (`_cli_ios_like.yaml`). The
+   same patterns begin at the start of the line, so behind `do` nothing is
+   dangerous: `do reload` typed as a line is an unknown word, class *change*,
+   and would be sent once approved. Both ends of this:
+   * the dangerous list **stays in force** for configuration lines, and a
+     profile says what is let through: `policy.config_lines`, patterns of
+     lines that are configuration although a dangerous pattern matches them.
+     `_cli_ios_like.yaml`: `^(no )?power inline\b`; `cisco_ios.yaml`:
+     `^(no )?boot system\b`, which the wanted version needs (11.14). Not the
+     other way round, a second list of what is dangerous among lines: RouterOS
+     has no configuration mode and its lines *are* commands
+     (`/system reset-configuration`), a device type somebody wrote has only
+     the one list, and NX-OS and EOS take `delete`, `copy` and `install` in
+     configuration mode as well;
+   * `policy.prefix: do` (`_cli_ios_like.yaml`, `cisco_nxos.yaml`) names the
+     word behind which a command follows. The policy judges what follows it,
+     everywhere (so `do show run` in a terminal is a read), and the planner
+     refuses a line that begins with it: "`do wr` is a command, not a line of
+     configuration. Nocturne saves by itself once a change has been verified";
+   * a line that `config_lines` lets through and that says what a device
+     starts with is a protected hit, `boot`: typed name, never `low`.
 4. **Shutting a port that has a neighbour undoes itself.** The interface check
    excuses the ports a change shuts; the neighbour check does not, so the
    neighbour that went with the port "is gone" and the change is rolled back.
@@ -1972,23 +2056,34 @@ gets its failing test first.
    PoE the change switches off.
 5. **A port nobody touched undoes a harmless change.** Every port that was up
    and is down fails the interface check: somebody switching a PC off during a
-   change of a description rolls it back. The check covers the ports the change
-   touches, the ports with a network neighbour, and the management interface.
-   What else went down is said in the check's detail and does not fail it.
+   change of a description rolls it back. **Excused is only** a physical
+   layer-2 access port without a network neighbour that neither the change nor
+   a VLAN it touches names; it is said in the check's detail and does not fail
+   it. Everything else fails as today, above all what has no plug: a VLAN
+   interface that went down because the change took its VLAN away is a
+   gateway that is gone. What cannot be told (no interface kind, no port mode
+   read) is not excused.
 6. **A change by lines on RouterOS cannot succeed.** Nothing predicts the
    result there, so the configuration check answers "could not be predicted"
    as a failure, and a comment on a port is rolled back, or cannot be. That
    check becomes *not run* when there is nothing to compare with, and in its
-   place the engine compares before and after: the difference must hold every
-   line that was sent and nothing in another section (`check: "difference"`).
-   A `set … comment=`, `disabled=yes|no`, `disable` and `enable` on one item
-   of `/interface` get a computed way back, because the value before is in the
+   place the engine compares before and after (`check: "difference"`). Not
+   line by line: an export writes `set [ find default-name=ether3 ]
+   comment="Hall" disabled=yes`, and the line that was sent was
+   `/interface ethernet disable ether3`. Both sides are read into *item →
+   property → value*: an item by its name or by the `default-name` it has,
+   `disable` and `enable` as `disabled=yes` and `no`, values without their
+   quotes, a property at its default as absent. Then the difference must hold
+   every property that was sent, with its value, and no other item. The
+   reader of a RouterOS line is the one `spec-radio.md` builds (its B2a and
+   B3): this defect comes after it, the other five do not wait. A `set …
+   comment=`, `disabled=yes|no`, `disable` and `enable` on one item of
+   `/interface` get a computed way back, because the value before is in the
    configuration the plan was made from.
 
-`Check.not_run` is not in the interface's types, so a check that did not run
-is drawn with a tick (read, `ApplyStepper.tsx`). It gets a third look: a dash
-in a circle, "Not run", and its reason; the headline counts it: "5 checks
-passed, 1 could not be made".
+A check that was not made has its own look with the change view of the radio
+links (`Check.not_run`, being built). What remains here is the headline, which
+counts it: "5 checks passed, 1 could not be made".
 
 ### Screens
 
@@ -2011,6 +2106,12 @@ passed, 1 could not be made".
   away] [Apply now]; the list has a filter *Waiting for its time*.
 * *Export as an Ansible playbook* on a finished or planned change
   (`ansible.export_playbook`, which exists).
+* *New change* writes a title until a person does: its first line and its
+  devices ("switchport access vlan 20 on AS1 and 3 more").
+* The history of a change is read by its reference (`audit.list {reference:
+  {type: "change", id}}`). **Today** (read) the page asks for the newest 300
+  entries about changes and keeps its own, so the history of last month's
+  change is empty.
 
 ### Tests
 
@@ -2031,12 +2132,23 @@ passed, 1 could not be made".
 `a_time_that_passed_while_nocturne_was_off_sends_nothing_late`,
 `withdrawing_the_approval_takes_the_time_away`,
 `a_failure_at_night_raises_an_alert`,
+`no_device_is_begun_after_the_end_and_the_rest_are_named`,
+`what_would_stop_a_change_now_stops_it_when_its_time_is_set`,
 `a_schedule_still_cannot_apply_a_change`,
 `editing_a_draft_discards_its_plan_and_approval`,
-`a_trunk_made_an_access_port_is_flagged`, `a_phone_is_no_uplink`,
-`power_inline_is_configuration`,
+`a_way_back_cannot_be_edited`, `the_rest_of_a_change_is_one_button`,
+`a_copy_carries_a_secret_line_without_showing_it`,
+`one_of_ten_devices_is_taken_back`, `a_trunk_made_an_access_port_is_flagged`,
+`a_phone_is_no_uplink`, `the_same_letter_means_what_its_protocol_says`
+(recorded neighbours of both protocols),
+`a_radio_that_bridges_a_site_is_an_uplink`, `power_inline_is_configuration`,
+`the_wanted_version_may_be_set_on_ios_and_is_flagged`,
+`do_reload_is_refused_as_a_line`,
+`a_factory_reset_typed_as_a_line_is_still_refused` (RouterOS),
+`copy_and_install_are_still_refused_as_lines` (NX-OS),
 `shutting_a_port_with_a_neighbour_stays_shut`,
 `a_pc_switched_off_does_not_undo_a_description`,
+`a_gateway_that_went_down_with_its_vlan_still_undoes_the_change`,
 `a_comment_on_a_routeros_port_is_applied_verified_and_can_be_undone`,
 `a_check_that_did_not_run_is_not_drawn_as_passed`. End to end: a lab switch
 with unsaved lines is saved, then restarted, and the page follows it until it
