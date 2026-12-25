@@ -329,6 +329,8 @@ describe('Settings → This screen', () => {
     expect(select('Voice')).toBeDefined();
     expect(button('Mute here')).toBeDefined();
     expect(button('Choose a sound…')).toBeDefined();
+    const listens = 'The desktop application listens to every screen channel; the channels are set up in Monitoring → Rules.';
+    expect(words(main())).toContain(listens);
     // Nor does it look: the desktop's `Notification` is a stand-in the page may not touch.
     expect(touched).not.toHaveBeenCalled();
 
@@ -339,6 +341,7 @@ describe('Settings → This screen', () => {
       switches: ['Sound on this screen', 'Play sound without waiting for a click', 'Say alerts aloud', 'Mark the tab'],
       channels: 2,
     });
+    expect(words(main())).not.toContain(listens);
   });
 
   it('browser notifications are asked for only from their button and never over plain http', async () => {
@@ -362,9 +365,13 @@ describe('Settings → This screen', () => {
     expect(result('Browser notifications')).toBe('The browser’s question was closed without an answer.');
     expect(kept()?.browser_notifications).toBe(false);
 
+    button('Allow browser notifications…')?.focus();
     await click(button('Allow browser notifications…'));
     await act(async () => answerTheBrowser('granted'));
     expect(button('Allow browser notifications…')).toBeUndefined();
+    // Where the button was, and not the top of the page, is where a keyboard goes on.
+    expect(document.activeElement?.contains(toggle('Browser notifications') ?? null)).toBe(true);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Browser notifications');
     expect(toggle('Browser notifications')?.checked).toBe(true);
     expect(kept()?.browser_notifications).toBe(true);
     expect(asked).toHaveBeenCalledTimes(2);
@@ -451,15 +458,29 @@ describe('Settings → This screen', () => {
     ];
     for (const label of labels) expect(help(label), label).not.toBe('');
 
-    const saved = () => [...main().querySelectorAll('[aria-live="polite"]')].filter((el) => words(el) === 'Saved');
-    expect(saved()).toHaveLength(0);
-    await click(toggle('Mark the tab'));
-    expect(saved()).toHaveLength(1);
-    expect(saved()[0]?.parentElement?.contains(toggle('Mark the tab') ?? null)).toBe(true);
+    /** The names of what "Saved" stands beside: a row, or the group it heads. */
+    const saved = () =>
+      [...main().querySelectorAll('[aria-live="polite"]')]
+        .filter((el) => words(el) === 'Saved')
+        .map((el) => words(el.closest('header')?.querySelector('h3') ?? el.parentElement?.previousElementSibling?.querySelector('span')));
+    expect(saved()).toEqual([]);
+    const choices: [string, () => Promise<void>][] = [
+      ['What this screen listens to', () => click(radio('Only those ticked here'))],
+      ['Volume', () => set(control<HTMLInputElement>('input', 'Volume'), '35')],
+      ['Voice', () => set(select('Voice'), 'voice:Daniel')],
+      ['Plays for', () => click(box('Info'))],
+      ...['Sound on this screen', 'Play sound without waiting for a click', 'Say alerts aloud', 'Mark the tab', 'Browser notifications'].map(
+        (label): [string, () => Promise<void>] => [label, () => click(toggle(label))],
+      ),
+    ];
+    for (const [label, make] of choices) {
+      await make();
+      expect(saved()).toEqual([label]);
+    }
     await pass(1_500);
     expect(saved()).toHaveLength(1);
     await pass(500);
-    expect(saved()).toHaveLength(0);
+    expect(saved()).toEqual([]);
   });
 
   it('a browser that keeps nothing for the page says so, and promises nothing else', async () => {
@@ -470,6 +491,11 @@ describe('Settings → This screen', () => {
     await click(toggle('Mark the tab'));
     expect(toggle('Mark the tab')?.checked).toBe(false);
     expect(words(main())).not.toContain('Saved');
+  });
+
+  it('finding out whether the browser keeps anything leaves nothing in it', async () => {
+    await open();
+    expect(Array.from({ length: window.localStorage.length }, (_, n) => window.localStorage.key(n))).toEqual([]);
   });
 
   // -------------------------------------------------------- the card on top
@@ -490,6 +516,18 @@ describe('Settings → This screen', () => {
     expect(cardSays()).toEqual(['Sound on', 'An alert on Nocturne screens makes its sound here.']);
     expect(button('Turn on sound here')).toBeUndefined();
     expect(kept()?.title_mark).toBe(false);
+  });
+
+  it('the mutes opened by the very first press hang from their button, also once the card above it has changed', async () => {
+    await open();
+    // While sound waits, the card is higher by the button that turns it on and a line more of text.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const y = words(this) === 'Mute here' ? (button('Turn on sound here') ? 440 : 385) : 0;
+      return { left: 90, top: y, width: 130, height: 28 } as DOMRect;
+    });
+    await click(button('Mute here'));
+    expect(button('Turn on sound here')).toBeUndefined();
+    expect(document.querySelector<HTMLElement>('[role="menu"]')?.style.top).toBe('417px');
   });
 
   it('a press whose click never comes does not hold the card for good', async () => {
@@ -540,6 +578,11 @@ describe('Settings → This screen', () => {
       expect(button('Turn on sound here')?.hasAttribute('aria-busy')).toBe(false);
       expect(cardSays()[1]).toContain(advice);
       expect(cardSays()[1]).toContain('Alerts are shown either way.');
+      // Allowed after all. When it waits once more — the browser took the sound back — a click has not been tried yet.
+      act(() => audio.made.at(-1)?.run());
+      expect(cardSays()).toEqual(['Sound on', 'An alert on Nocturne screens makes its sound here.']);
+      act(() => audio.made.at(-1)?.suspendByBrowser());
+      expect(cardSays()[1]).toContain(waiting);
     }
   });
 
@@ -550,11 +593,17 @@ describe('Settings → This screen', () => {
     const quiet = { from: '22:00', to: '07:00', days: ['fri'], keep: 'critical' } as const;
     const builtin = screenChannel('builtin.screens');
     const night = screenChannel('night', { name: 'Night shift' }, { quiet: { ...quiet, days: ['fri'] } });
+    const sounds = { critical: 'none', high: 'alarm', medium: 'none', low: 'none', info: 'none' } as const;
+    const wall = screenChannel('wall', { name: 'Wall', min_severity: 'critical' }, { sounds });
     const cases: [Partial<ThisScreenPrefs>, ChannelRow[], string, string][] = [
       [{}, [builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
       [{}, [builtin, night], 'Sound on', 'An alert on Night shift or Nocturne screens makes its sound here, outside its channel’s quiet hours.'],
       [{}, [1, 2, 3].map((n) => screenChannel(`c${n}`)), 'Sound on', 'An alert on c1, c2 or c3 makes its sound here.'],
       [{}, [1, 2, 3, 4].map((n) => screenChannel(`c${n}`)), 'Sound on', 'An alert on any of 4 channels makes its sound here.'],
+      // A channel can be there to be seen only: it has no sound for any alert it is sent.
+      [{}, [wall], 'Sound on', 'An alert on Wall is shown here without a sound: its channel’s sounds are all None.'],
+      [{}, [wall, builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
+      [{}, [{ ...wall, min_severity: 'high' }], 'Sound on', 'An alert on Wall makes its sound here.'],
       [{ muted_until: NOW + 3_600_000 }, [builtin], 'Muted until 04:00', `No sound and no spoken line on this screen. ${off}`],
       [{ muted_until: 'manual' }, [builtin], 'Muted', `No sound and no spoken line on this screen. ${off}`],
       [{ sound: false }, [builtin], 'Sound off here', `Sound is switched off below, ${silent}`],
@@ -609,6 +658,15 @@ describe('Settings → This screen', () => {
       expect(main().querySelectorAll('a').length).toBeGreaterThan(text.includes('Monitoring') ? 1 : 0);
       for (const link of main().querySelectorAll('a')) expect(link.getAttribute('href')).toBe('/monitoring/rules');
     }
+
+    // Whatever sound does here, an engine that is away tells this screen nothing.
+    const { useConnection } = await import('@/api/connection');
+    await changeElsewhere({});
+    await changeChannels(builtin);
+    act(() => useConnection.setState({ state: 'offline' }));
+    expect(cardSays()[1]).toBe('An alert on Nocturne screens makes its sound here. The engine is offline: no new alert reaches this screen until it is back.');
+    act(() => useConnection.setState({ state: 'online' }));
+    expect(cardSays()[1]).toBe('An alert on Nocturne screens makes its sound here.');
 
     vi.stubGlobal('AudioContext', undefined);
     channels(builtin);
@@ -704,10 +762,13 @@ describe('Settings → This screen', () => {
   });
 
   it('one channel among many is found by its name, and ticking it leaves those out of sight alone', async () => {
-    channels(...Array.from({ length: 40 }, (_, n) => screenChannel(`c${n}`, { name: n === 27 ? 'Depot Zuid' : `Site ${n}` })));
+    channels(...Array.from({ length: 40 }, (_, n) => screenChannel(`c${n}`, { name: n === 27 ? 'Depot Zuid' : `Site ${39 - n}` })));
     await open();
     const shown = () => main().querySelectorAll('[aria-label="Screen channels"] input').length;
     expect(shown()).toBe(40);
+    // In the order a person counts in: site 2 comes before site 10.
+    const names = [...main().querySelectorAll('[aria-label="Screen channels"] li')].map((row) => words(row).replace('High and above', ''));
+    expect(names).toEqual(['Depot Zuid', ...Array.from({ length: 40 }, (_, n) => `Site ${n}`).filter((name) => name !== 'Site 12')]);
     const find = control<HTMLInputElement>('input[type="search"]', 'Find a channel');
     await set(find, ' depot ');
     expect(shown()).toBe(1);
@@ -732,6 +793,7 @@ describe('Settings → This screen', () => {
     expect(loading()).toBe(1);
     expect(words(main())).toContain('2 channels are ticked. They are shown here once the screen channels have been read.');
     expect(radio('Only those ticked here')?.disabled).toBe(true);
+    expect(help('Say alerts aloud')).toBe('An alert is said once, with its first sound, if its channel speaks.');
 
     engine.answers['notify.channels.list'] = new Error('the database is locked');
     await open();
@@ -767,6 +829,7 @@ describe('Settings → This screen', () => {
     expect(audio.frequencies()).toEqual([660, 660]);
     expect(result('Volume')).toBe('Played at 40%. Heard nothing? Check this computer’s own volume, and that this tab is not muted.');
     await set(control<HTMLInputElement>('input', 'Volume'), '0');
+    expect(select('Sample')?.value).toBe('double');
     await click(button('Play a sample here'));
     expect(result('Volume')).toBe('The volume is 0, so there was nothing to hear.');
 
@@ -877,7 +940,7 @@ describe('Settings → This screen', () => {
   it('says which channels speak here, and that nothing is said while sound is off', async () => {
     const [builtin, night] = [screenChannel('builtin.screens'), screenChannel('night', { name: 'Night shift' }, { speak: true })];
     const none = 'None of the channels that ring here speaks. Turn on Speak for one in Monitoring → Rules.';
-    const said = 'An alert on Night shift is said once, when it arrives.';
+    const said = 'An alert on Night shift is said once, with its first sound.';
     channels(builtin, night);
     await open();
     expect(help('Say alerts aloud')).toBe(said);
@@ -887,8 +950,25 @@ describe('Settings → This screen', () => {
     expect(help('Say alerts aloud')).toBe(said);
     await click(box('Night shift'));
     expect(help('Say alerts aloud')).toBe(none);
-    await click(toggle('Sound on this screen'));
-    expect(help('Say alerts aloud')).toBe('Nothing is said while sound is off on this screen.');
+    for (const off of [{ sound: false }, { volume: 0 }]) {
+      await changeElsewhere(off);
+      expect(help('Say alerts aloud')).toBe('Nothing is said while sound is off on this screen.');
+    }
+  });
+
+  it('a channel without a sound is said to have none, and neither to sound nor to speak', async () => {
+    const none = { critical: 'none', high: 'none', medium: 'none', low: 'none', info: 'none' } as const;
+    const speech = speaks([voice('Daniel', 'en-GB')]);
+    channels(screenChannel('builtin.screens', {}, { speak: true, sounds: none }));
+    activation.use();
+    await open();
+    expect(words(main().querySelector('[aria-label="Screen channels"] li'))).toBe('Nocturne screensHigh and above · Makes no sound');
+    expect(cardSays()[1]).toContain('is shown here without a sound');
+    // And so it is.
+    await emit('alerts.changed', { alert: firing(), notification: 'firing' });
+    await pass(10_000);
+    expect(document.querySelector('section[aria-label="Alerts that need attention"]')).not.toBeNull();
+    expect([audio.notes, speech.lines]).toEqual([[], []]);
   });
 
   it('the voice called automatic is the one an alert is said with', async () => {
@@ -930,9 +1010,19 @@ describe('Settings → This screen', () => {
     await pass(1_500);
     expect(result('Voice')).toBe('This voice did not speak. Choose another one.');
 
+    // Behind alerts that take longer to say than that, it waits its turn.
+    Object.assign(silent.synthesis, { speaking: true, pending: true });
+    await click(button('Hear it here'));
+    await pass(40_000);
+    expect(button('Hear it here')?.getAttribute('aria-busy')).toBe('true');
+    expect(result('Voice')).toBe('');
+    Object.assign(silent.synthesis, { pending: false });
+    await pass(15_000);
+    expect(result('Voice')).toBe('This voice did not speak. Choose another one.');
+
     // One that speaks and never says that it has ended was heard.
     await click(button('Hear it here'));
-    act(() => silent.utterances[1]?.onstart?.(new Event('start') as SpeechSynthesisEvent));
+    act(() => silent.utterances.at(-1)?.onstart?.(new Event('start') as SpeechSynthesisEvent));
     await pass(14_000);
     expect(result('Voice')).toContain('Said at 40%.');
 
@@ -1029,6 +1119,8 @@ describe('Settings → This screen', () => {
     expect(files()).toBe(0);
     expect(button('Choose a sound…')).toBeDefined();
     expect(button('Play it here')).toBeUndefined();
+    // Nor does the page go on about how the one that is gone was played.
+    expect(result('Sound file')).toBe('');
   });
 
   it('a file that cannot be used is refused with why, and the sound there was stays', async () => {

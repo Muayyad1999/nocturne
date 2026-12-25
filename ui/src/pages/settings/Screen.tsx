@@ -15,6 +15,7 @@
 import { BellOff, Check, ChevronDown, FileUp, Moon, Play, Trash, Volume2, VolumeOff, VolumeX } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { useConnection } from '@/api/connection';
 import { useRpc } from '@/api/hooks';
 import type { ChannelRow, ScreenSettings, ScreenSound, Severity, Weekday } from '@/api/types/monitor';
 import {
@@ -153,6 +154,10 @@ function anyOf(channels: readonly ScreenChannel[]): string {
   if (channels.length > 3) return `any of ${plural(channels.length, 'channel')}`;
   return new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(channels.map(({ name }) => name));
 }
+
+/** Whether an alert on it ever sounds: the channel has a sound for each severity, and that can be None. */
+const canSound = ({ min_severity: floor, screen: { sounds } }: ScreenChannel) =>
+  SEVERITIES.slice(0, SEVERITIES.indexOf(floor) + 1).some((severity) => sounds[severity] !== 'none');
 
 /** The channel a sample's words name: the first that rings here. Where none does they name none. */
 const exampleOf = (ringing: readonly ScreenChannel[] | undefined) => ringing?.[0]?.name ?? '';
@@ -295,12 +300,16 @@ function lineOf({ state, gate, prefs, channels = [] }: Moment, desktop: boolean)
   const ringing = mine.filter((channel) => channel.enabled);
   switch (state) {
     case 'on': {
-      const quietAtTimes = ringing.some((channel) => channel.screen.quiet);
+      const audible = ringing.filter(canSound);
+      const quietAtTimes = audible.some((channel) => channel.screen.quiet);
       return {
         tone: 'ok',
         icon: Volume2,
         label: 'Sound on',
-        text: `An alert on ${anyOf(ringing)} makes its sound here${quietAtTimes ? ', outside its channel’s quiet hours' : ''}.`,
+        text:
+          audible.length > 0
+            ? `An alert on ${anyOf(audible)} makes its sound here${quietAtTimes ? ', outside its channel’s quiet hours' : ''}.`
+            : `An alert on ${anyOf(ringing)} is shown here without a sound: its channel’s sounds are all None.`,
       };
     }
     case 'waiting_for_click':
@@ -378,9 +387,13 @@ function Now({ now, desktop }: { now: Moment; desktop: boolean }) {
   const { tone, icon, label, text } = lineOf(now, desktop);
   const waiting = now.state === 'waiting_for_click';
   if (refused && !waiting) setRefused(false);
+  const offline = useConnection((connection) => connection.state === 'offline');
   const muted = mutedUntil(now.prefs);
   // Where nothing would sound anyway, there is nothing to mute.
   const mutable = !(['unavailable', 'off_here', 'no_channel'] as SoundState[]).includes(now.state);
+  // The mutes opened by the very first press were hung where their button was, and the card has changed since.
+  // What floats looks for its place again when the window changes its size.
+  useLayoutEffect(() => void window.dispatchEvent(new Event('resize')), [waiting]);
 
   const turnOn = async () => {
     setTurningOn(true);
@@ -397,6 +410,7 @@ function Now({ now, desktop }: { now: Moment; desktop: boolean }) {
         <p>
           {refused ? stillNoSound(desktop) : text}
           {muted && now.state !== 'muted' && ` This screen is also muted ${muted}.`}
+          {offline && ' The engine is offline: no new alert reaches this screen until it is back.'}
         </p>
       </div>
       {(mutable || muted) && (
@@ -576,11 +590,14 @@ function Listening({ prefs, change, saved, channels }: Part & { channels: readon
 }
 
 /** What a person choosing among channels wants to know of one, in the words of Monitoring → Rules. */
-function channelFacts({ enabled, min_severity: floor, screen: { speak, quiet } }: ScreenChannel): string[] {
+function channelFacts(channel: ScreenChannel): string[] {
+  const { enabled, min_severity: floor, screen: { speak, quiet } } = channel;
   const facts = [
     floor === 'critical' ? 'Critical only' : floor === 'info' ? 'Every severity' : `${severityLabel(floor)} and above`,
   ];
-  if (speak) facts.push('Speaks');
+  // An alert is said with its sound, and without one not at all.
+  if (!canSound(channel)) facts.push('Makes no sound');
+  else if (speak) facts.push('Speaks');
   if (quiet) {
     const on = quiet.days.length < 7 ? ` on ${quiet.days.map((day) => WEEKDAY[day]).join(', ')}` : '';
     facts.push(`Quiet ${quiet.from} to ${quiet.to}${on}${quiet.keep === 'critical' ? ', but for critical alerts' : ''}`);
@@ -765,6 +782,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
   const gone = voice !== null && prefs.voice !== null && voice.voiceURI !== prefs.voice;
 
   const say = async (voice: SpeechSynthesisVoice) => {
+    setHeard(null);
     setSaying(true);
     const said = await sayHere(testSpokenLine(exampleOf(ringing)), voice, prefs.volume);
     setSaying(false);
@@ -823,8 +841,8 @@ function whyNoVoice(cannotSpeak: boolean, desktop: boolean): string {
 function WhatIsSaid({ prefs, ringing }: { prefs: ThisScreenPrefs; ringing: readonly ScreenChannel[] | undefined }) {
   if (!prefs.sound || prefs.volume === 0) return 'Nothing is said while sound is off on this screen.';
   const speaking = ringing?.filter((channel) => channel.screen.speak);
-  if (!speaking) return 'An alert is said once, when it arrives, if its channel speaks.';
-  if (speaking.length > 0) return `An alert on ${anyOf(speaking)} is said once, when it arrives.`;
+  if (!speaking) return 'An alert is said once, with its first sound, if its channel speaks.';
+  if (speaking.length > 0) return `An alert on ${anyOf(speaking)} is said once, with its first sound.`;
   return (
     <>
       None of the channels that ring here speaks. Turn on Speak for one in <RulesLink />.
@@ -863,6 +881,9 @@ function VoiceOptions({ voices, gone }: { voices: readonly SpeechSynthesisVoice[
   );
 }
 
+/** A voice that has not begun by then says nothing. */
+const SILENT_MS = 15_000;
+
 /** The line being said. Chromium forgets an utterance nothing refers to, and then never says that it ended. */
 let saidHere: SpeechSynthesisUtterance | null = null;
 
@@ -884,7 +905,12 @@ function sayHere(text: string, voice: SpeechSynthesisVoice, volume: number): Pro
       saidHere = null;
       resolve(said);
     };
-    late = setTimeout(() => over(false), 15_000);
+    const silent = () => {
+      // Three alerts can take longer to say than that: this line still waits its turn.
+      if (speechSynthesis.speaking && speechSynthesis.pending) late = setTimeout(silent, SILENT_MS);
+      else over(false);
+    };
+    late = setTimeout(silent, SILENT_MS);
     line.onstart = () => {
       clearTimeout(late);
       // Some engines never say that a line has ended.
