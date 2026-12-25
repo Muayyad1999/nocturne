@@ -321,8 +321,8 @@ pub const NEVER: &[(&str, &[&str])] = &[
     ),
     (
         "Hides a problem from a person, or undoes their decision about one: clearing, resolving \
-         or snoozing an alert, dismissing or reopening an insight. Raising an alert is for rules \
-         and detections, not for a model.",
+         or snoozing an alert, dismissing or reopening an insight or an address conflict. Raising \
+         an alert is for rules and detections, not for a model.",
         &[
             "alerts.clear",
             "alerts.resolve",
@@ -330,6 +330,8 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "alerts.raise",
             "insights.dismiss",
             "insights.reopen",
+            "ipam.conflict.dismiss",
+            "ipam.conflict.reopen",
         ],
     ),
     (
@@ -400,6 +402,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "ipam.vlan.delete",
             "ipam.import",
             "ipam.learn",
+            "ipam.reread",
             "ipam.sync",
             "topology.layout.save",
             "topology.manual.save",
@@ -605,6 +608,7 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "insights.coverage",
             "insights.get",
             "ipam.address.get",
+            "ipam.address.history",
             "ipam.conflicts",
             "ipam.next_prefix",
             "ipam.prefix.get",
