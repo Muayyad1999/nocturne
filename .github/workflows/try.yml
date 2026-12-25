@@ -1,30 +1,34 @@
 name: Try
 
-# Part of the tests, by hand, on any branch: the crates and the browser tests
-# somebody is working on, a few minutes instead of all of CI. It never stands
-# in for CI: what goes onto main has been through every job of ci.yml.
+# Part of the tests, by hand, on the branch it is started on: the crates and
+# the browser tests somebody is working on, a few minutes instead of all of
+# CI. It never stands in for CI: what goes onto main has been through every
+# job of ci.yml.
 #
-#   gh workflow run try.yml -f branch=my-branch \
+#   gh workflow run try.yml --ref my-branch \
 #     -f rust="nocturne-monitor nocturne-suite; nocturne-app" -f specs="monitoring"
-run-name: try ${{ inputs.label || inputs.branch }}
+#
+# Start it on the branch it is about, never on main: GitHub files a run, and
+# its red marks, under the branch it was started on.
+run-name: try ${{ inputs.label || github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
-      branch:
-        description: The branch to test
-        type: string
-        required: true
       rust:
         description: Crates to lint and test; a semicolon starts another job
         type: string
         default: ""
       os:
-        description: Where, separated by spaces (ubuntu-24.04 windows-latest macos-latest)
+        description: Where to test, separated by spaces (windows-latest ubuntu-24.04 macos-latest)
         type: string
-        default: ubuntu-24.04
+        default: windows-latest
       ui:
         description: Typecheck, unit tests and build of the interface
+        type: boolean
+        default: false
+      desktop:
+        description: Lint and tests of the desktop shell, on Windows
         type: boolean
         default: false
       specs:
@@ -43,16 +47,20 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
-# The job names of ci.yml are kept (rust, rust-portability, e2e) because the
-# build cache is found by them, and nothing here writes a cache: a branch's
-# own would push main's out of the space there is.
+# The build caches are the ones ci.yml writes on main, found by their names
+# (`shared-key`, or the name of the job), and nothing here writes one: a
+# branch's own would push main's out of the space there is.
+#
+# Every job that tests may fail without failing the run (`continue-on-error`).
+# A test that fails here is the answer to a question somebody asked about work
+# in progress: the job is red, and nobody is mailed about a broken build.
 jobs:
   plan:
     name: What to run
     runs-on: ubuntu-24.04
     outputs:
-      linux: ${{ steps.plan.outputs.linux }}
-      elsewhere: ${{ steps.plan.outputs.elsewhere }}
+      lint: ${{ steps.plan.outputs.lint }}
+      tests: ${{ steps.plan.outputs.tests }}
       shards: ${{ steps.plan.outputs.shards }}
     steps:
       - id: plan
@@ -61,13 +69,13 @@ jobs:
           SYSTEMS: ${{ inputs.os }}
           SPECS: ${{ inputs.specs }}
         run: |
-          jobs=$(jq -cn --arg crates "$CRATES" --arg systems "$SYSTEMS" '
-            [ ($systems | splits(" +") | select(. != "")) as $os
-            | ($crates | splits(";") | gsub("^ +| +$"; "") | select(. != "")) as $c
-            | {os: $os, crates: $c} ]')
+          groups=$(jq -cn --arg crates "$CRATES" '
+            [ $crates | splits(";") | gsub("^ +| +$"; "") | select(. != "") ]')
           {
-            echo "linux=$(jq -c '[.[] | select(.os | startswith("ubuntu"))]' <<<"$jobs")"
-            echo "elsewhere=$(jq -c '[.[] | select(.os | startswith("ubuntu") | not)]' <<<"$jobs")"
+            echo "lint=$groups"
+            echo "tests=$(jq -c --arg systems "$SYSTEMS" '
+              [ ($systems | splits(" +") | select(. != "")) as $os
+              | .[] as $crates | {os: $os, crates: $crates} ]' <<<"$groups")"
             case "$SPECS" in
               '') echo 'shards=[]' ;;
               all) echo 'shards=["1/4","2/4","3/4","4/4"]' ;;
@@ -75,65 +83,60 @@ jobs:
             esac
           } | tee -a "$GITHUB_OUTPUT"
 
-  rust:
-    name: ${{ matrix.crates }} (Linux)
+  # Beside the tests and not before them: one run should say everything it
+  # knows, and this half of it does not depend on the system.
+  lint:
+    name: ${{ matrix.crates }} (format, lint)
+    continue-on-error: true
     needs: plan
-    if: needs.plan.outputs.linux != '[]'
+    if: needs.plan.outputs.lint != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.linux) }}
-    runs-on: ${{ matrix.os }}
+        crates: ${{ fromJSON(needs.plan.outputs.lint) }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.branch }}
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
-      - name: Install net-snmp, OpenSSH server and telnetd for interop tests
-        # As in ci.yml: without them those tests skip and say so.
-        continue-on-error: true
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            snmpd snmp openssh-server sshpass inetutils-telnetd telnet
       - name: Format and lint
         env:
           WANTED: ${{ matrix.crates }}
         run: |
           packages=()
           for crate in $WANTED; do packages+=(-p "$crate"); done
-          cargo fmt "${packages[@]}" -- --check
-          cargo clippy "${packages[@]}" --all-targets -- -D warnings
-      - name: Test
-        # Also when the lint failed: one run should say everything it knows.
-        if: ${{ !cancelled() }}
-        env:
-          WANTED: ${{ matrix.crates }}
-        run: |
-          packages=()
-          for crate in $WANTED; do packages+=(-p "$crate"); done
-          cargo test "${packages[@]}" --no-fail-fast
+          failed=0
+          cargo fmt "${packages[@]}" -- --check || failed=1
+          cargo clippy "${packages[@]}" --all-targets -- -D warnings || failed=1
+          exit $failed
 
-  rust-portability:
+  rust:
     name: ${{ matrix.crates }} (${{ matrix.os }})
+    continue-on-error: true
     needs: plan
-    if: needs.plan.outputs.elsewhere != '[]'
+    if: needs.plan.outputs.tests != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.elsewhere) }}
+        include: ${{ fromJSON(needs.plan.outputs.tests) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.branch }}
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: tests-rest
           save-if: false
+      - name: Install net-snmp, OpenSSH server and telnetd for interop tests
+        if: runner.os == 'Linux'
+        # As in ci.yml: without them those tests skip and say so.
+        continue-on-error: true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            snmpd snmp openssh-server sshpass inetutils-telnetd telnet
       - name: Test
         shell: bash
         env:
@@ -143,14 +146,33 @@ jobs:
           for crate in $WANTED; do packages+=(-p "$crate"); done
           cargo test "${packages[@]}" --no-fail-fast
 
+  # As in ci.yml: the shell is outside the workspace's `default-members`, and
+  # what it does with windows, the tray and notifications is a matter of the
+  # system it is built for.
+  desktop:
+    name: Desktop shell (windows-latest)
+    continue-on-error: true
+    if: inputs.desktop
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: cargo clippy -p nocturne-desktop --all-targets -- -D warnings
+      - run: cargo test -p nocturne-desktop
+        if: ${{ !cancelled() }}
+      - run: cargo clippy -p nocturne-desktop --features isp --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
+
   ui:
     name: Interface
+    continue-on-error: true
     if: inputs.ui
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.branch }}
       - run: ./scripts/check-case-collisions.sh
       - uses: pnpm/action-setup@v4
         with:
@@ -167,6 +189,7 @@ jobs:
 
   e2e:
     name: Browser tests ${{ matrix.shard }}
+    continue-on-error: true
     needs: plan
     if: needs.plan.outputs.shards != '[]'
     strategy:
@@ -176,8 +199,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.branch }}
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
