@@ -262,6 +262,7 @@
   align-items: baseline;
   gap: var(--sp-8);
   min-width: 0;
+  container-type: inline-size;
 }
 
 .refusedName {
@@ -275,6 +276,13 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
+}
+
+/* A narrow column has room for one of the two, and a person knows the name. The title has both. */
+@container (max-width: 240px) {
+  .refusedAddress {
+    display: none;
+  }
 }
 
 .secretState {

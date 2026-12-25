@@ -107,10 +107,8 @@ const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
     required: true,
     sortValue: whose,
     cell: (key) => (
-      <span className={styles.refused}>
-        <span className={styles.refusedName} title={whose(key)}>
-          {whose(key)}
-        </span>
+      <span className={styles.refused} title={key.devices.length > 0 ? `${whose(key)} (${addressOf(key)})` : undefined}>
+        <span className={styles.refusedName}>{whose(key)}</span>
         {key.devices.length > 0 && <span className={styles.refusedAddress}>{addressOf(key)}</span>}
       </span>
     ),
