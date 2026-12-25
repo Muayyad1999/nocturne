@@ -93,6 +93,14 @@ impl World {
             World::Lab(id) => Some(id),
         }
     }
+
+    /// What a sentence about one of its radios calls it.
+    pub fn called(&self) -> &'static str {
+        match self {
+            World::Real => "the network",
+            World::Lab(_) => "its lab",
+        }
+    }
 }
 
 /// What this feature needs to know of a device of the inventory.
@@ -177,6 +185,9 @@ pub struct Stations<'a> {
     /// How many there are, by the rows or by the radio's own count,
     /// whichever says more. `None`: not known.
     pub count: Option<u32>,
+    /// When they were counted, which is not when the rows were read where
+    /// the radio's own count is the later one.
+    pub counted_at: Option<i64>,
     pub rows: Vec<&'a RadioPeer>,
     /// When the peers were read.
     pub at: Option<i64>,
@@ -273,9 +284,12 @@ impl<'a> Moment<'a> {
             let here = self.registered(radio);
             match found.get_mut(physical(radio)) {
                 Some(master) => {
-                    let both = master.stations.count.zip(here.count);
-                    master.stations.count = both.map(|(a, b)| a.saturating_add(b));
-                    master.stations.rows.extend(here.rows);
+                    let stations = &mut master.stations;
+                    let both = stations.count.zip(here.count);
+                    stations.count = both.map(|(a, b)| a.saturating_add(b));
+                    // As old as the older of the two it is made up of.
+                    stations.counted_at = stations.counted_at.min(here.counted_at);
+                    stations.rows.extend(here.rows);
                     master.interfaces.push(&radio.interface);
                     if physical(radio) == radio.interface {
                         master.radio = radio;
@@ -306,18 +320,21 @@ impl<'a> Moment<'a> {
             .flat_map(|peers| &peers.rows)
             .filter(|peer| peer.interface == radio.interface)
             .collect();
-        let count = match (self.peers, radio.peers) {
-            (None, figure) => figure,
-            (Some(peers), _) if peers.unreadable > 0 => None,
-            (Some(_), None) => Some(rows.len() as u32),
-            (Some(peers), Some(figure)) => Some(match peers.at.cmp(&self.radios.at) {
-                Ordering::Equal => figure.max(rows.len() as u32),
-                Ordering::Greater => rows.len() as u32,
-                Ordering::Less => figure,
+        let by_rows = self.peers.map(|peers| (rows.len() as u32, peers.at));
+        let by_radio = radio.peers.map(|figure| (figure, self.radios.at));
+        let counted = match (by_rows, by_radio) {
+            // One that was not understood may be registered here as well.
+            _ if self.peers.is_some_and(|peers| peers.unreadable > 0) => None,
+            (Some((rows, at)), Some((figure, then))) => Some(match at.cmp(&then) {
+                Ordering::Equal => (figure.max(rows), at),
+                Ordering::Greater => (rows, at),
+                Ordering::Less => (figure, then),
             }),
+            (only, None) | (None, only) => only,
         };
         Stations {
-            count,
+            count: counted.map(|(count, _)| count),
+            counted_at: counted.map(|(_, at)| at),
             rows,
             at: self.peers.map(|peers| peers.at),
         }

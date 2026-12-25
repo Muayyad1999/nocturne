@@ -81,6 +81,17 @@ impl EndRecord {
             .unwrap_or_else(|| "a radio without a name".to_string())
     }
 
+    /// Why nothing can be read of an end that is on no device. It is not
+    /// said that the inventory does not have the device of an address: it
+    /// may have it, and not have read it.
+    pub fn nowhere(&self, air: &Air) -> String {
+        let place = self.place(air);
+        match self.device_id {
+            Some(_) => format!("{place} is no longer in the inventory"),
+            None => format!("{place} is known by its address alone"),
+        }
+    }
+
     /// The radio itself, for a sentence about it: `TOWER-A wlan1`, or the
     /// name and address of one that is not in the inventory.
     pub fn title(&self, air: &Air) -> String {

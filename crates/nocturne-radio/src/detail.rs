@@ -29,7 +29,7 @@ impl Asked {
         let device = record.device(air);
         let place = record.place(air);
         let spot = match device {
-            None => Err(format!("{place} is not in the inventory")),
+            None => Err(record.nowhere(air)),
             Some(_) => record
                 .spot()
                 .ok_or_else(|| format!("which of the radios of {place} it is, is not known")),

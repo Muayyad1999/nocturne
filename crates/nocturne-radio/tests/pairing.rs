@@ -206,6 +206,12 @@ async fn an_address_that_only_a_bridge_has_names_the_device_and_none_of_its_radi
         sentences(&link["pairing"]["evidence"])[2],
         "seen from one end only: HOUSE-7: which of its radios it is was not found"
     );
+    // So its own radio is in no link that anybody can tell, and says which
+    // one its master is in.
+    assert_eq!(
+        net.unpaired("HOUSE-7", "wlan1").await,
+        "it is connected to TOWER-A wlan1, which is an end of TOWER-A – HOUSE-7"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -222,6 +228,10 @@ async fn a_far_end_that_is_not_in_the_inventory_is_a_link_with_one_end_of_ours()
     }
     let link = net.link().await;
     assert_eq!(link["name"], "TOWER-A – House 7");
+    assert_eq!(
+        sentences(&link["pairing"]["evidence"])[2],
+        "seen from one end only: House 7 is known by its address alone"
+    );
     assert_eq!(link["control"], "master_only");
     assert_eq!(
         link["ends"][1],
@@ -581,8 +591,8 @@ async fn a_digital_twin_pairs_with_its_twin_and_never_with_the_real_radio() {
     assert_eq!(
         net.unpaired("another twin of HOUSE-7", "wlan1").await,
         format!(
-            "it is connected to {}, which is not in the inventory: name both ends by hand to \
-             follow this link",
+            "it is connected to {}, which no device of its lab is known to have: name both ends \
+             by hand to follow this link",
             A.to_lowercase()
         ),
         "a radio of another lab is not one of this lab's"
@@ -1253,8 +1263,8 @@ async fn every_radio_that_is_in_no_link_says_why() {
     assert_eq!(
         of("wlan6").await,
         format!(
-            "it is connected to {}, which is not in the inventory: name both ends by hand to follow \
-         this link",
+            "it is connected to {}, which no device of the network is known to have: name both \
+             ends by hand to follow this link",
             mac("99").to_lowercase()
         )
     );
@@ -1266,8 +1276,13 @@ async fn every_radio_that_is_in_no_link_says_why() {
     let lone = net.device("LONE").await;
     let one_by_its_own_count = with(master("wlan2", &mac("07")), json!({"peers": 1}));
     let silent = with(slave("wlan3", &mac("08"), ""), json!({"bssid": null}));
-    net.read_radios(&lone, &[master("wlan1", B), one_by_its_own_count, silent])
-        .await;
+    let to_no_master = [
+        slave("wlan4", &mac("09"), D),
+        slave("wlan5", &mac("0A"), &mac("06")),
+    ];
+    let mut radios = vec![master("wlan1", B), one_by_its_own_count, silent];
+    radios.extend(to_no_master);
+    net.read_radios(&lone, &radios).await;
     assert_eq!(
         net.unpaired("LONE", "wlan1").await,
         "what is registered on it has not been read"
@@ -1280,6 +1295,15 @@ async fn every_radio_that_is_in_no_link_says_why() {
         net.unpaired("LONE", "wlan3").await,
         "it does not say which master it is connected to"
     );
+    assert_eq!(
+        net.unpaired("LONE", "wlan4").await,
+        "it is connected to SITE wlan3, which is in a mode (sniffer) that is neither a master's \
+         nor a slave's"
+    );
+    assert_eq!(
+        net.unpaired("LONE", "wlan5").await,
+        "it is connected to SITE wlan6, which reads as slave"
+    );
     let page = net.list().await;
     let listed = page["unpaired"].as_array().expect("a list").iter();
     let listed: Vec<String> = listed
@@ -1289,7 +1313,7 @@ async fn every_radio_that_is_in_no_link_says_why() {
         })
         .collect();
     let in_order = [
-        ("LONE", vec![1, 2, 3]),
+        ("LONE", vec![1, 2, 3, 4, 5]),
         ("SITE", vec![1, 2, 3, 4, 5, 6, 10]),
     ];
     let in_order: Vec<String> = in_order
@@ -1486,7 +1510,7 @@ async fn two_devices_with_one_address_are_not_guessed_between() {
     assert_eq!(
         net.unpaired("HOUSE-7", "wlan1").await,
         format!(
-            "it is connected to {}, an address several devices of the inventory have",
+            "it is connected to {}, an address several devices of the network have",
             A.to_lowercase()
         )
     );

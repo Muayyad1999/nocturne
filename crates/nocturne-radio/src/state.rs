@@ -25,7 +25,7 @@ use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{Mutex, MutexGuard};
 
-use crate::air::{Air, Device, Failure, Found, Generations, Index, Spot};
+use crate::air::{self, Air, Device, Failure, Found, Generations, Index, Spot};
 use crate::calls::{self, Gap};
 use crate::history::{self, Reason, Sighting, Step};
 use crate::links::{self, LinkRecord, MASTER, Removed, SLAVE};
@@ -707,6 +707,10 @@ async fn last_said(app: &App, device_id: &str) -> Result<Generations, Gap> {
 fn settle(air: &Air, index: &Index, taken: &Taken, link: &mut LinkRecord) -> bool {
     let mut moved = false;
     for end in [MASTER, SLAVE] {
+        if let Some(interface) = as_written(air, taken, link, end) {
+            link.ends[end].interface = Some(interface);
+            moved = true;
+        }
         if let Some((device_id, interface)) = found_at(air, index, taken, link, end) {
             link.ends[end].device_id = Some(device_id);
             link.ends[end].interface = interface;
@@ -730,6 +734,18 @@ fn settle(air: &Air, index: &Index, taken: &Taken, link: &mut LinkRecord) -> boo
         }
     }
     moved
+}
+
+/// How the device itself writes the interface of an end, where the link has
+/// it in another spelling: a person named it before its radios had been
+/// read. Named afterwards, it would have been looked up like this.
+fn as_written(air: &Air, taken: &Taken, link: &LinkRecord, end: usize) -> Option<String> {
+    let named = link.ends[end].spot()?;
+    let table = air.reads(&named.device_id)?.radios.as_ref()?;
+    let radios = table.rows.iter().map(|radio| radio.interface.as_str());
+    let is = Spot::new(&named.device_id, air::named(radios, &named.interface)?);
+    let elsewhere = taken.spot(&is).is_some_and(|owner| owner.id != link.id);
+    (is != named && !elsewhere).then_some(is.interface)
 }
 
 /// Where an end's radio has turned up, when the link does not know its place

@@ -262,6 +262,11 @@ async fn a_link_whose_devices_have_all_left_is_there_until_somebody_deletes_it()
             "HOUSE-7 is no longer in the inventory"
         ]
     );
+    let detail = net.detail(&row).await;
+    assert_eq!(
+        sentences(&detail["reach"][1]["not_seen"]),
+        ["HOUSE-7 is no longer in the inventory"]
+    );
     let of_a_site = net.call("radio.links", json!({"site": "North hill"})).await;
     assert_eq!(of_a_site["rows"], json!([]), "it is at no place any more");
     net.call("radio.link.delete", json!({"id": row["id"]}))
@@ -995,7 +1000,7 @@ async fn an_end_that_nobody_can_be_asked_about_says_so() {
     assert_eq!(detail["reach"][1]["reach"], "unknown");
     assert_eq!(
         sentences(&detail["reach"][1]["not_seen"]),
-        ["House 7 is not in the inventory"]
+        ["House 7 is known by its address alone"]
     );
     assert_eq!(
         net.others.asked("changes.proofs").len(),

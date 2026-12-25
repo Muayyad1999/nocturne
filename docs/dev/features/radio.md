@@ -129,8 +129,9 @@ whose type reads no radios is an end that is `read_only`.
 
 A link that was made by itself follows its radios by itself: an interface
 that was renamed, a device that was deleted and added again. A link a person
-made is completed (an address that was not known when it was named) and never
-otherwise rewritten.
+made is completed (an address that was not known when it was named, an
+interface that was written in another spelling before the radios were read)
+and never otherwise rewritten.
 
 ## What holds a link
 
@@ -255,13 +256,18 @@ asked for each time.
 
 Without `id` it makes a link and needs `ends`, the master first. With `id`
 what is not given stays as it is; `null` (or an empty name) takes away. Keys
-it does not know are refused, so that a misspelt one is not silently
-nothing.
+it does not know are refused, those of an end and of `policy` as well, so
+that a misspelt one is not silently nothing.
 
 An end is `{device_id, interface?, mac?}`: a device by id, name or address,
-and its radio interface, which may be left out when the device has one. Or it
-is `{mac, seen_as?}`: when a device of the link's world has that address the
-end is that device's radio.
+and its radio interface. The interface is looked up among the radios that
+were read, so its short or long form or other capitals will do; it may be
+left out when it can only be one, which takes that each radio of the device
+was understood and that all but one are access points on top of it. While
+the radios have not been read it has to be named, and is looked up once they
+are. Or an end is `{mac, seen_as?}`: when a device of the link's world has
+that address the end is that device's radio. Beside a device `seen_as` is
+not used: a device goes by its own name.
 
 Refused with `invalid`: ends in two worlds, on one device or with one
 address, neither of them named by its device (an address alone can be in the
