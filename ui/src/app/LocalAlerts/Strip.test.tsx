@@ -12,8 +12,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rpcQueryKey } from '@/api/hooks';
 import { createQueryClient } from '@/api/queryClient';
 import type { Alert } from '@/api/types/monitor';
+import { useToasts } from '@/design/Toast/toasts';
 import { AckDialog, useAckTarget } from './AckDialog';
 import { readSilenced } from './memory';
 import { firing, screenHarness, T0, type Harness, type HarnessOptions } from './harness.fixture';
@@ -41,6 +43,7 @@ vi.mock('@/api/client', () => ({
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let screen: Harness | null = null;
+let queries = createQueryClient();
 
 const strip = () => document.querySelector<HTMLElement>('section[aria-label="Alerts that need attention"]');
 const list = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Ringing on this screen"]');
@@ -64,9 +67,10 @@ async function startScreen(options: HarnessOptions = { desktop: true }): Promise
   screen = started;
   started.start();
   await act(() => vi.advanceTimersByTimeAsync(0));
+  queries = createQueryClient();
   act(() =>
     root?.render(
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={queries}>
         <MemoryRouter>
           <Strip runtime={started.runtime} />
           <AckDialog />
@@ -110,6 +114,7 @@ afterEach(() => {
   screen?.runtime.dispose();
   screen = null;
   useAckTarget.setState({ alert: null });
+  useToasts.setState({ toasts: [] });
   host?.remove();
   for (const node of [...document.body.childNodes]) node.remove();
   vi.useRealTimers();
@@ -158,6 +163,54 @@ describe('the strip', () => {
     });
     expect(engine.calls).toEqual([{ method: 'alerts.ack', params: { id: alert.id, note: 'on it, replacing the PSU' } }]);
     expect(dialog()).toBeNull();
+    expect(useToasts.getState().toasts).toMatchObject([{ title: 'Acknowledged' }]);
+
+    // No note is no note, not an empty one.
+    const other = firing();
+    await announce(other, 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    type(dialog()!.querySelector('textarea')!, '  ');
+    await act(async () => {
+      button('Acknowledge', dialog()!).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(engine.calls[1]).toEqual({ method: 'alerts.ack', params: { id: other.id } });
+  });
+
+  it('while its own answer is on the way the dialog stays as it is, and one that comes late touches nothing opened since', async () => {
+    const started = await startScreen();
+    const summary = rpcQueryKey('alerts.summary');
+    queries.setQueryData(summary, { open: 1 });
+    /** Presses Acknowledge for `alert`, whose answer comes when what this returns is called. */
+    const answers = async (alert: Alert): Promise<() => Promise<void>> => {
+      let arrive = () => {};
+      engine.answers['alerts.ack'] = new Promise((resolve) => (arrive = () => resolve({})));
+      await announce(alert, 1_000);
+      act(() => button('Acknowledge…', strip()!).click());
+      await act(async () => button('Acknowledge', dialog()!).click());
+      // The engine has said it to every screen before it answers the one that asked.
+      act(() => started.change({ ...alert, state: 'acknowledged', acked_at: Date.now() }));
+      expect(dialog()?.textContent).toContain('Acknowledge this alert?');
+      return () =>
+        act(async () => {
+          arrive();
+          await vi.advanceTimersByTimeAsync(0);
+        });
+    };
+    const first = await answers(firing());
+    expect(engine.calls.map(({ method }) => method)).toEqual(['alerts.ack']);
+    expect(queries.getQueryState(summary)?.isInvalidated).toBe(false);
+    await first();
+    expect(dialog()).toBeNull();
+    expect(queries.getQueryState(summary)?.isInvalidated).toBe(true);
+
+    const late = await answers(firing());
+    act(() => button('Cancel', dialog()!).click());
+    await announce(firing({ title: 'Uplink errors' }), 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    await late();
+    expect(dialog()?.textContent).toContain('Uplink errors');
+    expect(button('Acknowledge', dialog()!).disabled).toBe(false);
   });
 
   it('a press in the half second after the line changed does nothing', async () => {
@@ -413,14 +466,34 @@ describe('the strip', () => {
     });
     expect(dialog()?.textContent).toContain('Core switch is not answering');
     expect(dialog()?.textContent).toContain('Somebody has just acknowledged this alert: “replacing the PSU”.');
+    expect(engine.calls).toEqual([{ method: 'alerts.get', params: { id: alert.id } }]);
     expect(() => button('Acknowledge', dialog()!)).toThrow();
     act(() => [...dialog()!.querySelectorAll('button')].find((found) => found.textContent === 'Close')?.click());
     expect(dialog()).toBeNull();
     expect(engine.calls.filter((call) => call.method === 'alerts.ack')).toEqual([]);
     // The next one starts with an empty note.
-    await announce(firing(), 1_000);
+    const next = firing();
+    await announce(next, 1_000);
     act(() => button('Acknowledge…', strip()!).click());
     expect(dialog()?.querySelector('textarea')?.value).toBe('');
+
+    // It resolves; and once more, while the engine cannot say which of the two it was.
+    const ends = async (alert: Alert, answer: unknown) => {
+      engine.answers['alerts.get'] = answer;
+      await act(async () => {
+        started.change({ ...alert, state: 'resolved', resolved_at: Date.now() }, 'resolved');
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      return dialog()?.querySelector('[role="status"]')?.textContent;
+    };
+    expect(await ends(next, { ...next, state: 'resolved' })).toBe('This alert has just resolved, so there is nothing to acknowledge.');
+    act(() => button('Close', dialog()!).click());
+    const last = firing();
+    await announce(last, 1_000);
+    act(() => button('Acknowledge…', strip()!).click());
+    expect(await ends(last, new Error('the engine is busy'))).toBe(
+      'This alert has just been acknowledged or has resolved, so there is nothing to acknowledge.',
+    );
   });
 
   it('the dialog shows why the engine refused, and stays', async () => {
@@ -434,6 +507,11 @@ describe('the strip', () => {
     });
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toBe('the disk is full');
     expect(button('Acknowledge', dialog()!)).toBeTruthy();
+    // Said there, and not a second time in a corner; and not of the next alert.
+    expect(useToasts.getState().toasts).toEqual([]);
+    act(() => button('Cancel', dialog()!).click());
+    act(() => button('Acknowledge…', strip()!).click());
+    expect(dialog()?.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('says why a test makes no sound here, and how many alerts made none', async () => {
