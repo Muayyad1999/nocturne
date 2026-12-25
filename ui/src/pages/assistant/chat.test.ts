@@ -1,0 +1,627 @@
+/**
+ * Following a chat, over every order things can happen in.
+ *
+ * What the window shows is put together from two streams that nothing
+ * synchronises: the events, down a socket that can drop them, and the answers
+ * to `ai.chats.get`, over HTTP. The engine below stores and publishes in the
+ * order `crates/nocturne-assistant` does (`turn.rs`, `chats.rs`), and
+ * everything between it and the window — which of the two arrives first, what
+ * is lost, when the engine is started again — is drawn at random, from fixed
+ * seeds.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useConnection } from '@/api/connection';
+import { RpcError } from '@/api/errors';
+import type { AppEvent } from '@/api/events';
+import type {
+  AiChatView,
+  AiEvent,
+  AiEventEnvelope,
+  AiStop,
+  TokenUsage,
+  UiBlock,
+  UiMessage,
+} from '@/api/types/ai';
+import { seeded } from '@/dev/showcase/sample';
+import { ChatStream, isAnswering, type LiveBlock, type PendingApproval } from './stream';
+
+const client = vi.hoisted(() => ({
+  rpc: (_method: string, _params: unknown): Promise<unknown> => Promise.reject(new Error('no engine')),
+  handlers: new Map<string, Set<(event: AppEvent<never>) => void>>(),
+}));
+
+vi.mock('@/api/client', async () => ({
+  rpc: (method: string, params: unknown) => client.rpc(method, params),
+  subscribe: (topic: string, handler: (event: AppEvent<never>) => void) => {
+    const set = client.handlers.get(topic) ?? new Set();
+    client.handlers.set(topic, set.add(handler));
+    return () => set.delete(handler);
+  },
+  useConnection: (await import('@/api/connection')).useConnection,
+}));
+
+const { followChat } = await import('./chat');
+type ChatState = Parameters<Parameters<typeof followChat>[1]>[0];
+
+const CHAT = 'chat1';
+
+/** Lets everything that hangs on a settled promise run. */
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+}
+
+function deliver(topic: string, payload: unknown): void {
+  for (const handler of [...(client.handlers.get(topic) ?? [])]) handler({ topic, payload: payload as never, at: 0 });
+}
+
+// ------------------------------------------------------------- the engine
+
+/** How a turn goes: what it says, and how it ends. */
+interface Script {
+  turn: string;
+  /** Sent from the window under test, which then hears back from `ai.send`. */
+  ours: boolean;
+  events: AiEvent[];
+  end:
+    | 'done'
+    /** The engine could not run it: `done` is said before the message is stored. */
+    | 'failed'
+    /** Stopped while it queued behind other chats: nothing of it is ever stored. */
+    | 'never began'
+    | 'still running';
+}
+
+/** The blocks the engine stores for a turn, from the events it published. */
+function blocksOf(events: readonly AiEvent[]): UiBlock[] {
+  const blocks: UiBlock[] = [];
+  for (const event of events) {
+    const last = blocks.at(-1);
+    if (event.type === 'text') {
+      if (last?.type === 'text') last.text += event.delta;
+      else blocks.push({ type: 'text', text: event.delta });
+    } else if (event.type === 'thinking') {
+      if (last?.type === 'thinking') last.summary += event.delta;
+      else blocks.push({ type: 'thinking', summary: event.delta });
+    } else if (event.type === 'tool_start') {
+      const { call_id, name, title, input_summary } = event;
+      blocks.push({ type: 'tool', call_id, name, title, status: 'running', input_summary, result_summary: '' });
+    } else if (event.type === 'tool_end') {
+      const step = blocks.findLast((block) => block.type === 'tool' && block.call_id === event.call_id);
+      if (step?.type === 'tool') Object.assign(step, { status: event.status, result_summary: event.result_summary });
+    } else if (event.type === 'notice') {
+      blocks.push({ type: 'notice', text: event.text });
+    }
+  }
+  return blocks;
+}
+
+class Engine {
+  readonly messages: UiMessage[] = [];
+  pending: string | null = null;
+  /** The chat's own number: written when a turn ends in order, and only then. */
+  storedAt = 0;
+  /** The number of the last event: in memory, so a restart forgets it. */
+  private counter: number | null = null;
+  /** Everything each turn said, with its numbers. */
+  readonly said = new Map<string, AiEventEnvelope[]>();
+  private steps: { turn: string; run: () => void }[] = [];
+
+  constructor(
+    scripts: Script[],
+    private readonly publish: (topic: string, payload: unknown) => void,
+    private readonly answerSend: (turn: string) => void,
+  ) {
+    for (const script of scripts) this.plan(script);
+  }
+
+  get seq(): number {
+    return this.counter ?? this.storedAt;
+  }
+
+  get idle(): boolean {
+    return this.steps.length === 0;
+  }
+
+  step(): void {
+    this.steps.shift()?.run();
+  }
+
+  private changed(): void {
+    this.publish('ai.chats.changed', { id: CHAT });
+  }
+
+  private say(turn: string, event: AiEvent): void {
+    this.counter = this.seq + 1;
+    const envelope = { chat_id: CHAT, turn_id: turn, seq: this.counter, event };
+    this.said.set(turn, [...(this.said.get(turn) ?? []), envelope]);
+    this.publish('ai.event', envelope);
+  }
+
+  private store(turn: string, role: 'user' | 'assistant', blocks: UiBlock[]): void {
+    this.messages.push({ id: `${this.messages.length}`, chat_id: CHAT, turn_id: turn, role, at: 0, blocks });
+    this.changed();
+  }
+
+  private plan({ turn, ours, events, end }: Script): void {
+    const next = (run: () => void) => this.steps.push({ turn, run });
+    const done = (stop: AiStop) => next(() => this.say(turn, { type: 'done', stop }));
+    next(() => {
+      this.pending = turn;
+      this.store(turn, 'user', [{ type: 'text', text: `${turn}?` }]);
+      if (ours) this.answerSend(turn);
+    });
+    if (end === 'never began') {
+      done('cancelled');
+      next(() => {
+        this.pending = null;
+        this.changed();
+      });
+      return;
+    }
+    for (const event of events) next(() => this.say(turn, event));
+    if (end === 'done') {
+      // `save_context` clears the running turn, then the message is stored,
+      // then `done` is said, and last the number is stored.
+      next(() => {
+        this.pending = null;
+        this.changed();
+      });
+      next(() => this.store(turn, 'assistant', blocksOf(events)));
+      done('end');
+      next(() => {
+        this.storedAt = this.seq;
+        this.changed();
+      });
+    } else if (end === 'failed') {
+      next(() => this.say(turn, { type: 'error', code: 'unavailable', message: `${turn} failed` }));
+      done('end');
+      next(() => {
+        this.pending = null;
+        this.store(turn, 'assistant', [{ type: 'notice', text: `${turn} failed` }]);
+      });
+    }
+  }
+
+  /** Killed, and started again on what it had stored (`repair_interrupted`). */
+  restart(): void {
+    this.counter = null;
+    const turn = this.pending;
+    if (turn === null) return;
+    this.pending = null;
+    this.steps = this.steps.filter((step) => step.turn !== turn);
+    this.store(turn, 'assistant', [{ type: 'notice', text: 'Nocturne was closed while this answer was being written.' }]);
+  }
+
+  /** The questions nobody has answered. */
+  get waiting(): PendingApproval[] {
+    if (this.pending === null) return [];
+    return open(this.said.get(this.pending) ?? []);
+  }
+}
+
+/** The questions among `events` that neither their call nor the whole turn has ended. */
+function open(events: readonly AiEventEnvelope[]): PendingApproval[] {
+  if (events.some(({ event }) => event.type === 'done')) return [];
+  const ended = new Set(events.flatMap(({ event }) => (event.type === 'tool_end' ? [event.call_id] : [])));
+  return events.flatMap(({ event }) => {
+    if (event.type !== 'approval_needed' || ended.has(event.call_id)) return [];
+    const { call_id, name, title, detail } = event;
+    return [{ call_id, name, title, detail }];
+  });
+}
+
+// -------------------------------------------------------------- the world
+
+interface Read {
+  stage: number;
+  answer: Partial<AiChatView>;
+  resolve: (view: AiChatView) => void;
+  reject: (error: RpcError) => void;
+}
+
+interface Weather {
+  /** Events can be left out by the server and lost with a socket. */
+  losses: boolean;
+  /** The engine can be killed and started again. */
+  restarts: boolean;
+}
+
+/** A turn's worth of events, every word in them said once and only once. */
+function script(turn: string, random: () => number, last: boolean): Script {
+  const pick = (of: number) => Math.floor(random() * of);
+  const events: AiEvent[] = [];
+  let words = 0;
+  const word = () => `${turn}.${(words += 1)} `;
+  for (let part = 0; part < 1 + pick(5); part += 1) {
+    const kind = pick(6);
+    if (kind === 0) for (let n = 0; n <= pick(4); n += 1) events.push({ type: 'thinking', delta: word() });
+    else if (kind === 1) events.push({ type: 'usage', input_tokens: 100, output_tokens: 1 + pick(9) });
+    else if (kind === 2) events.push({ type: 'notice', text: word() });
+    else if (kind === 3) for (let n = 0; n <= pick(5); n += 1) events.push({ type: 'text', delta: word() });
+    else {
+      const call = { call_id: `${turn}-c${part}`, name: 'run_commands', title: 'Run commands' };
+      events.push({ type: 'tool_start', ...call, input_summary: word() });
+      if (kind === 5) events.push({ type: 'approval_needed', ...call, detail: word() });
+      events.push({ type: 'tool_end', call_id: call.call_id, status: 'ok', result_summary: word() });
+    }
+  }
+  const ends = ['done', 'done', 'done', 'failed', 'never began'] as const;
+  let end: Script['end'] = ends[pick(ends.length)] ?? 'done';
+  if (last && random() < 0.6) {
+    end = 'still running';
+    // More often than not it is waiting for somebody.
+    if (random() < 0.7) {
+      const call = { call_id: `${turn}-last`, name: 'run_commands', title: 'Run commands' };
+      events.push({ type: 'tool_start', ...call, input_summary: word() });
+      events.push({ type: 'approval_needed', ...call, detail: word() });
+    }
+  }
+  return { turn, ours: random() < 0.5, events, end };
+}
+
+class World {
+  readonly engine: Engine;
+  readonly scripts: Script[];
+  readonly log: string[] = [];
+  /** Published and still on its way to this window. */
+  private frames: { topic: string; payload: unknown }[] = [];
+  private reads: Read[] = [];
+  private sends: string[] = [];
+  private online = true;
+  /** The events that reached this window, oldest first. */
+  readonly arrived: AiEventEnvelope[] = [];
+  state: ChatState | null = null;
+  readonly following: ReturnType<typeof followChat>;
+  private readonly random: () => number;
+
+  constructor(
+    seed: number,
+    private readonly weather: Weather,
+  ) {
+    const random = seeded(seed);
+    this.random = random;
+    const turns = 1 + Math.floor(random() * 3);
+    this.scripts = Array.from({ length: turns }, (_unused, index) => script(`t${index + 1}`, random, index === turns - 1));
+    this.engine = new Engine(
+      this.scripts,
+      (topic, payload) => {
+        if (this.online) this.frames.push({ topic, payload });
+      },
+      (turn) => this.sends.push(turn),
+    );
+    client.rpc = () =>
+      new Promise<unknown>((resolve, reject) => {
+        this.reads.push({ stage: 0, answer: {}, resolve, reject });
+      });
+    this.following = followChat(CHAT, (state) => {
+      this.state = state;
+    });
+  }
+
+  /** One thing that can happen now, by name. */
+  private possible(): [name: string, happen: () => void][] {
+    const { engine, frames, reads, weather } = this;
+    const can: [string, () => void][] = [];
+    const often = (times: number, name: string, happen: () => void) => {
+      for (let n = 0; n < times; n += 1) can.push([name, happen]);
+    };
+    if (!engine.idle) often(6, 'engine', () => engine.step());
+    if (this.online && frames.length > 0) often(5, 'frame', () => this.frame());
+    for (const read of reads) {
+      if (read.stage < 3) often(3, `read stage ${read.stage}`, () => this.compute(read));
+      else often(3, 'answer', () => this.answer(read));
+      if (weather.losses) often(1, 'read fails', () => this.fail(read));
+    }
+    if (this.sends.length > 0) often(3, 'send answered', () => this.sent());
+    often(1, 'a second', () => vi.advanceTimersByTime(1_000));
+    often(1, 'another chat', () => this.other());
+    if (weather.losses) {
+      if (this.online) {
+        if (frames.length > 0) often(1, 'lagged', () => this.lag());
+        often(1, 'socket drops', () => this.drop());
+      } else often(4, 'socket returns', () => this.restore());
+    }
+    if (weather.restarts && this.online && !engine.idle) {
+      often(1, 'engine restarts', () => {
+        this.drop();
+        engine.restart();
+        // What it was asked before, it does not answer.
+        for (const read of [...reads]) this.fail(read);
+      });
+    }
+    return can;
+  }
+
+  private frame(): void {
+    const frame = this.frames.shift();
+    if (!frame) return;
+    if (frame.topic === 'ai.event') {
+      const envelope = frame.payload as AiEventEnvelope;
+      if (envelope.chat_id === CHAT) this.arrived.push(envelope);
+    }
+    deliver(frame.topic, frame.payload);
+  }
+
+  /** `ai.chats.get` reads the chat, then its messages, then the number. */
+  private compute(read: Read): void {
+    const { engine } = this;
+    if (read.stage === 0) {
+      read.answer.chat = {
+        id: CHAT,
+        title: 'a chat',
+        created_at: 0,
+        updated_at: 0,
+        provider_id: 'p',
+        provider_kind: 'openai',
+        model: 'm',
+        messages: engine.messages.length,
+        seq: engine.storedAt,
+        generation: 1,
+        pending_turn: engine.pending,
+        prefix: '',
+      };
+    } else if (read.stage === 1) read.answer.messages = structuredClone(engine.messages);
+    else read.answer.seq = engine.seq;
+    read.stage += 1;
+  }
+
+  private answer(read: Read): void {
+    this.reads = this.reads.filter((other) => other !== read);
+    read.resolve(read.answer as AiChatView);
+  }
+
+  private fail(read: Read): void {
+    this.reads = this.reads.filter((other) => other !== read);
+    read.reject(new RpcError('unavailable', 'the engine did not answer'));
+  }
+
+  private sent(): void {
+    const turn = this.sends.shift();
+    if (turn !== undefined) this.following.sent(turn, `${turn}?`);
+  }
+
+  /** Another conversation, over the same socket, in numbers of its own. */
+  private other(): void {
+    const call = { call_id: 'OTHER', name: 'OTHER', title: 'OTHER' };
+    const seq = 1 + Math.floor(this.random() * 40);
+    deliver('ai.event', { chat_id: 'chat2', turn_id: 'OTHER', seq, event: { type: 'text', delta: 'OTHER' } });
+    deliver('ai.event', { chat_id: 'chat2', turn_id: 't1', seq: seq + 1, event: { type: 'approval_needed', ...call, detail: 'OTHER' } });
+    deliver('ai.chats.changed', { id: 'chat2' });
+  }
+
+  /** The bus drops the oldest it still had for this window, and says how many. */
+  private lag(): void {
+    const missed = 1 + Math.floor(this.random() * this.frames.length);
+    this.frames.splice(0, missed, { topic: 'events.lagged', payload: { missed } });
+  }
+
+  private drop(): void {
+    this.online = false;
+    this.frames = [];
+    useConnection.setState({ state: 'offline' });
+  }
+
+  private restore(): void {
+    // The server subscribes the new socket before the window learns it is open.
+    this.online = true;
+    useConnection.setState({ state: 'online' });
+  }
+
+  private async happen([name, happen]: [string, () => void]): Promise<void> {
+    this.log.push(name);
+    happen();
+    await settle();
+    this.check();
+  }
+
+  /** What has to be true of the screen at every moment. */
+  private check(): void {
+    const { state, engine } = this;
+    if (!state) return;
+    const { messages, live } = state.snapshot;
+
+    // Nothing is said twice: not by the history and the live turn together,
+    // not by the live turn alone.
+    const words = JSON.stringify([messages, live?.blocks ?? [], live?.approvals ?? []]).match(/t\d+\.\d+ /g) ?? [];
+    expect(words.length, 'a word is on screen twice').toBe(new Set(words).size);
+    expect(JSON.stringify(state), 'something of another chat is shown').not.toContain('OTHER');
+    if (!live) return;
+
+    // No sentence is made out of two pieces that do not belong together. (A
+    // count of tokens is not on screen, and a sentence goes on after it.)
+    const told = (engine.said.get(live.turn_id) ?? []).flatMap(({ event }) => (event.type === 'usage' ? [] : [event]));
+    for (const type of ['text', 'thinking'] as const) {
+      const whole = told.map((event) => (event.type === type ? event.delta : '|')).join('');
+      for (const block of live.blocks) {
+        if (block.type === 'text' && type === 'text') expect(whole).toContain(block.text);
+        if (block.type === 'thinking' && type === 'thinking') expect(whole).toContain(block.summary);
+      }
+    }
+
+    // A question that has arrived is on the screen, whatever else is going on.
+    const heard = this.arrived.filter((envelope) => envelope.turn_id === live.turn_id);
+    for (const question of open(heard)) expect(live.approvals).toContainEqual(question);
+  }
+
+  /** Lets chance decide until the engine has nothing more to say. */
+  async run(): Promise<void> {
+    for (let moments = 0; moments < 600 && !(this.engine.idle && this.frames.length === 0); moments += 1) {
+      const can = this.possible();
+      const next = can[Math.floor(this.random() * can.length)];
+      if (next) await this.happen(next);
+    }
+  }
+
+  /** The weather clears: everything on its way arrives, everything asked is answered. */
+  async calm(): Promise<void> {
+    if (!this.online) await this.happen(['socket returns', () => this.restore()]);
+    await this.drain();
+    if (this.state?.error) {
+      // The chat could not be read, and says so with a Retry button. It does
+      // not come to that when a turn was heard: its question would be behind it.
+      expect(this.heard(), 'a turn was heard, and the read that failed was not repeated').toBe(false);
+      await this.happen(['a person presses Retry', () => this.following.reload()]);
+      await this.drain();
+    }
+  }
+
+  /** Something of the turn that is running reached this window. */
+  private heard(): boolean {
+    return this.arrived.some((envelope) => envelope.turn_id === this.engine.pending);
+  }
+
+  private async drain(): Promise<void> {
+    for (let round = 0; round < 4; round += 1) {
+      for (let moments = 0; moments < 2_000; moments += 1) {
+        const read = this.reads[0];
+        if (!this.engine.idle) await this.happen(['engine', () => this.engine.step()]);
+        else if (this.sends.length > 0) await this.happen(['send answered', () => this.sent()]);
+        else if (this.frames.length > 0) await this.happen(['frame', () => this.frame()]);
+        else if (read && read.stage < 3) await this.happen([`read stage ${read.stage}`, () => this.compute(read)]);
+        else if (read) await this.happen(['answer', () => this.answer(read)]);
+        else break;
+      }
+      await this.happen(['a second', () => vi.advanceTimersByTime(1_000)]);
+    }
+  }
+}
+
+/** The live blocks for a turn of which only some events arrived, from the whole of it. */
+function withHoles(all: readonly AiEventEnvelope[], arrived: ReadonlySet<AiEventEnvelope>): LiveBlock[] {
+  const blocks: LiveBlock[] = [];
+  let hole = false;
+  for (const envelope of all) {
+    if (!arrived.has(envelope)) {
+      hole = true;
+      continue;
+    }
+    if (hole && blocks.at(-1)?.type !== 'missed') blocks.push({ type: 'missed' });
+    const { event } = envelope;
+    const last = hole ? undefined : blocks.at(-1);
+    hole = false;
+    if (event.type === 'text' && last?.type === 'text') last.text += event.delta;
+    else if (event.type === 'thinking' && last?.type === 'thinking') last.summary += event.delta;
+    else if (event.type === 'tool_end') {
+      const step = blocks.findLast((block) => block.type === 'tool' && block.call_id === event.call_id);
+      if (step?.type === 'tool') Object.assign(step, { status: event.status, result_summary: event.result_summary });
+    } else if (event.type === 'error') blocks.push({ type: 'error', code: event.code, message: event.message });
+    else blocks.push(...blocksOf([event]));
+  }
+  return blocks;
+}
+
+/** What a turn cost, from all of its events. */
+function used(all: readonly AiEventEnvelope[]): TokenUsage | null {
+  const calls = all.flatMap(({ event }) => (event.type === 'usage' ? [event] : []));
+  if (calls.length === 0) return null;
+  const sum = (of: (call: TokenUsage) => number) => calls.reduce((total, call) => total + of(call), 0);
+  return { input_tokens: sum((call) => call.input_tokens), output_tokens: sum((call) => call.output_tokens) };
+}
+
+/** Runs `scenario` for every seed, and says which one and what happened in it when it fails. */
+async function forEverySeed(count: number, weather: Weather, scenario: (world: World) => void): Promise<void> {
+  // `VITE_SEEDS=20` looks twenty times as far, by hand.
+  const seeds = count * Number(import.meta.env.VITE_SEEDS ?? 1);
+  for (let seed = 1; seed <= seeds; seed += 1) {
+    useConnection.setState({ state: 'online' });
+    const world = new World(seed, weather);
+    try {
+      await world.run();
+      await world.calm();
+      scenario(world);
+    } catch (error) {
+      const scripts = world.scripts.map(({ turn, end, events }) => `${turn} (${end}): ${events.map((event) => event.type).join(' ')}`);
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`seed ${seed}: ${message}\n${scripts.join('\n')}\n${world.log.join(', ')}`, { cause: error });
+    } finally {
+      world.following.stop();
+    }
+  }
+}
+
+describe('following a chat', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    client.handlers.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ends as though everything had arrived in order, whichever of the reads and the events came first', async () => {
+    let running = 0;
+    let asking = 0;
+    await forEverySeed(1_500, { losses: false, restarts: false }, ({ engine, scripts, state }) => {
+      const inOrder = new ChatStream();
+      const chat = { ...(state?.view?.chat as AiChatView['chat']), pending_turn: null, seq: 0 };
+      inOrder.attach({ chat, messages: [], seq: 0 });
+      for (const { turn } of scripts) for (const envelope of engine.said.get(turn) ?? []) inOrder.receive(envelope);
+      inOrder.attach(state?.view as AiChatView);
+
+      expect(state?.view?.messages).toEqual(engine.messages);
+      expect(state?.snapshot).toEqual(inOrder.snapshot());
+      expect(state?.snapshot.live?.partial ?? false).toBe(false);
+      expect(state?.snapshot.live?.approvals ?? []).toEqual(engine.waiting);
+      expect(isAnswering(state!.snapshot, state?.view?.chat.pending_turn)).toBe(engine.pending !== null);
+      if (engine.pending !== null) running += 1;
+      if (engine.waiting.length > 0) asking += 1;
+    });
+    // Both kinds of ending were really there to be got wrong.
+    expect(running).toBeGreaterThan(300);
+    expect(asking).toBeGreaterThan(200);
+  });
+
+  it('loses nothing that arrived, and marks what did not, when events are dropped and the engine starts again', async () => {
+    let holes = 0;
+    let begun = 0;
+    let asking = 0;
+    await forEverySeed(2_500, { losses: true, restarts: true }, (world) => {
+      const { engine, state } = world;
+      const snapshot = state!.snapshot;
+      expect(state?.error).toBeNull();
+      expect(snapshot.messages).toEqual(engine.messages);
+      expect(snapshot.pendingUser).toBeNull();
+      expect(snapshot.gap).toBe(false);
+      expect(isAnswering(snapshot, state?.view?.chat.pending_turn)).toBe(engine.pending !== null);
+
+      const { live } = snapshot;
+      if (engine.pending === null) {
+        // Every answer is in the history, and nothing is left beside it.
+        expect(live).toBeNull();
+        return;
+      }
+      const all = engine.said.get(engine.pending) ?? [];
+      const arrived = new Set(world.arrived.filter((envelope) => all.includes(envelope)));
+      if (arrived.size === 0) {
+        expect(live).toBeNull();
+        return;
+      }
+      if (!live) throw new Error('the running turn is not shown');
+      expect(live.turn_id).toBe(engine.pending);
+      expect(live.running).toBe(true);
+
+      // The turn exactly, with a mark wherever some of it is missing. The
+      // notice that this window came late is the mark of a missing beginning.
+      const expected = withHoles(all, arrived);
+      const drawn: LiveBlock[] = live.partial ? [{ type: 'missed' }, ...live.blocks] : live.blocks;
+      const lateStart = all[0] !== undefined && !arrived.has(all[0]);
+      // The number the engine stored is behind the turn's beginning after a
+      // turn that failed. A window that attaches then cannot tell whether it
+      // came late, and says that it did.
+      const sure = lateStart || engine.storedAt === (all[0]?.seq ?? 0) - 1;
+      const cautious = !sure && drawn[0]?.type === 'missed' && expected[0]?.type !== 'missed';
+      expect(cautious ? drawn.slice(1) : drawn).toEqual(expected);
+
+      const missing = all.some((envelope) => !arrived.has(envelope));
+      if (missing && expected.some((block) => block.type === 'missed')) expect(live.usage).toBeNull();
+      if (!missing && !cautious) expect(live.usage).toEqual(used(all));
+      expect(live.approvals).toEqual(open([...arrived]));
+      if (expected.slice(1).some((block) => block.type === 'missed')) holes += 1;
+      if (lateStart) begun += 1;
+      if (live.approvals.length > 0) asking += 1;
+    });
+    expect(holes).toBeGreaterThan(50);
+    expect(begun).toBeGreaterThan(50);
+    expect(asking).toBeGreaterThan(100);
+  });
+});

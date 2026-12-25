@@ -127,7 +127,7 @@ export function followChat(chatId: string, show: (state: ChatState) => void): Fo
       update({});
       // A turn that has just ended, or an event we were not there for, is
       // only settled by reading the chat back.
-      if (state.snapshot.gap || state.snapshot.live?.running === false) read();
+      if (payload.event.type === 'done' || state.snapshot.gap) read();
     }),
     // A message was stored, or the chat was renamed or deleted elsewhere.
     subscribe<{ id: string }>('ai.chats.changed', ({ payload }) => {
@@ -148,14 +148,15 @@ export function followChat(chatId: string, show: (state: ChatState) => void): Fo
   ];
 
   /*
-   * What no event announces is found by asking. While the backend says a turn
-   * is running, or the numbers say that something is missing, and nothing is
-   * arriving, read the chat again: a read that failed is not repeated by
-   * anything else.
+   * What no event announces is found by asking. While a turn is running, by
+   * the backend's word or by its events, or the numbers say that something is
+   * missing, and nothing is arriving, read the chat again. Nothing else
+   * repeats a read that failed, and the question a turn is waiting on is not
+   * on the screen before the chat has been read.
    */
   const watchdog = setInterval(() => {
     if (reading || Date.now() - lastHeard < QUIET_MS) return;
-    if (state.view?.chat.pending_turn || state.snapshot.gap) read();
+    if (state.view?.chat.pending_turn || stream.answering || state.snapshot.gap) read();
   }, 1_000);
 
   ask();

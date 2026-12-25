@@ -160,7 +160,14 @@ function draw(turn: Turn, joined: boolean): LiveTurn | null {
   if (!first) return null;
 
   const begun = turn.after !== null && first.from > turn.after + 1;
-  const blocks: LiveBlock[] = begun && !joined ? [{ type: 'missed' }] : [];
+  const partial = begun && joined;
+  const blocks: LiveBlock[] = [];
+  // One mark says it, however many pieces are missing in a row, and none is
+  // needed below the notice that the beginning is not here.
+  const missed = () => {
+    if (blocks.length === 0 ? !partial : blocks.at(-1)?.type !== 'missed') blocks.push({ type: 'missed' });
+  };
+  if (begun) missed();
   let whole = !begun;
   let counted = false;
   const usage: TokenUsage = { input_tokens: 0, output_tokens: 0 };
@@ -170,17 +177,21 @@ function draw(turn: Turn, joined: boolean): LiveTurn | null {
   let expected = first.from;
   for (const { from, to, event } of turn.heard) {
     if (from > expected) {
-      blocks.push({ type: 'missed' });
+      missed();
       whole = false;
     }
     expected = to + 1;
 
+    // What draws nothing, a count of tokens say, does not break off a text.
+    const above = blocks.at(-1);
     switch (event.type) {
       case 'text':
-        blocks.push({ type: 'text', text: event.delta });
+        if (above?.type === 'text') above.text += event.delta;
+        else blocks.push({ type: 'text', text: event.delta });
         break;
       case 'thinking':
-        blocks.push({ type: 'thinking', summary: event.delta });
+        if (above?.type === 'thinking') above.summary += event.delta;
+        else blocks.push({ type: 'thinking', summary: event.delta });
         break;
       case 'tool_start':
         blocks.push({
@@ -235,6 +246,10 @@ function draw(turn: Turn, joined: boolean): LiveTurn | null {
     }
   }
 
+  // Stopped before it began. There is nothing of it to show, and the backend
+  // stores no message for it that would take its place.
+  if (stop !== null && blocks.every((block) => block.type === 'missed')) return null;
+
   return {
     turn_id: turn.id,
     blocks,
@@ -242,7 +257,7 @@ function draw(turn: Turn, joined: boolean): LiveTurn | null {
     running: stop === null,
     stop,
     approvals,
-    partial: begun && joined,
+    partial,
   };
 }
 
@@ -255,7 +270,7 @@ export class ChatStream {
 
   /**
    * The turn that is being answered. One is enough: a chat answers one turn
-   * at a time, and stores it before it lets the next one start.
+   * at a time, so hearing of another means that this one is over.
    */
   private turn: Turn | null = null;
   private live: LiveTurn | null = null;
@@ -312,7 +327,7 @@ export class ChatStream {
       const readBack = view.messages.some((message) => message.role === 'user' && message.turn_id === sent);
       if (readBack) this.pendingUser = null;
     }
-    if (this.turn && this.stored.has(this.turn.id)) this.turn = null;
+    if (this.turn && this.isOver(this.turn.id)) this.turn = null;
 
     // Where the running turn began: after the number the chat was stored
     // with, which is the last one of a turn that ended. With no turn running,
@@ -352,13 +367,25 @@ export class ChatStream {
     const before = this.last;
     this.last = later(this.last, seq);
 
+    if (this.turn?.id !== turn_id) this.turn = { id: turn_id, heard: [], after: later(this.after, before) };
     // The history says the whole of this turn already.
-    if (this.stored.has(turn_id)) return;
-    if (this.turn?.id !== turn_id) {
-      this.turn = { id: turn_id, heard: [], after: later(this.after, before) };
-    }
-    hear(this.turn.heard, seq, event);
+    if (this.stored.has(turn_id)) this.turn = null;
+    else hear(this.turn.heard, seq, event);
     this.redraw();
+  }
+
+  /** A turn has been heard that has not ended, whether or not the chat could be read. */
+  get answering(): boolean {
+    return this.live?.running ?? false;
+  }
+
+  /**
+   * The history holds the answer to this turn, or goes on after it: a turn
+   * that was stopped before it began is never answered.
+   */
+  private isOver(turn: string): boolean {
+    const known = this.messages.some((message) => message.turn_id === turn);
+    return this.stored.has(turn) || (known && this.messages.at(-1)?.turn_id !== turn);
   }
 
   private redraw(): void {
