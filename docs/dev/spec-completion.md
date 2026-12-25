@@ -3390,7 +3390,61 @@ Tests: `the_five_worst_alerts_are_on_the_overview`,
 A last pass, by task and not by screen: what a person who runs a network does
 in a day, a week, a quarter and a year, and where each of it is done here. All
 of it was found by reading. Racks, cameras, radio links and people bring their
-own; this is what is left.
+own; this is what is left. (What five people found who used the application
+for a day on 25 December is repaired by its own list. It stands here only
+where it changes a part of this document.)
+
+#### Which devices it covers
+
+Quiet windows, alert rules, readings (part 6), checks found in one go and
+compliance policies are each for *some* devices, and each asks with empty
+boxes for sites, roles and tags. Nobody is told which there are; a word that
+fits nothing is saved without a word; devices cannot be picked by name. One of
+these forms does harm: a window for two devices by name (*Quiet for…*, 11.3)
+is saved without them, because `MaintenanceDrawer.tsx` sends sites, roles and
+tags only, and a scope that names nothing covers everything. Whoever moves its
+end by an hour silences the whole network.
+
+* **One piece, `app/ScopeForm`**, for all of them: *Every device*, or *Only
+  these*: sites, roles and tags, with the values in use to choose from and how
+  many devices each has, and devices by name. It shows what a feature knows (a
+  policy has device types, and no names). Under it, while one types, what
+  comes out: "Covers 12 devices" [Show them]; the name, where it is one;
+  "Covers no device: nothing has the role `acces`", in amber; and in a window
+  over everything "This silences all 36 devices".
+* `monitor.scope {scope, for: "rule" | "window"}` → `{count, devices: [{id,
+  name}], everything}`, twenty by name. It is the same function that judges
+  later (`scope.rs`): a rule leaves the devices of labs out unless it says
+  otherwise, a window does not. Policies ask `compliance.policies.scope
+  {scope}`, which answers the same from theirs.
+* `maintenance.save` and `alerts.rules.save`, for a record that exists: a
+  `scope` that was not sent stays as it is, and so does each field of it. An
+  empty list says "any".
+* **Labs.** The table of rules says "Every device" of rules that leave labs
+  out, and whoever tries Nocturne on the demo network waits for an alert that
+  cannot come (seen). It says "Every device but those in labs". Rules → *Judge
+  lab devices too…* ticks it in all built-in rules at once, and while a lab
+  runs the empty page of Alerts says so: "The rules leave the devices of labs
+  out" [Judge them too]. Whether people get messages about them is the setting
+  of 11.5.
+* **Windows that come again**: every day, on chosen weekdays, every month on
+  the same day or on the same weekday ("the second Tuesday"). `Recurrence`
+  gains `daily`, `weekdays {days: [1..7]}`, `monthly` and `monthly_weekday`
+  beside `weekly`. All are counted on the clock of the machine: today a week
+  is 604,800 seconds, and a window at 22:00 moves by an hour when the clocks
+  change (read, `maintenance.rs`). A month without that day is left out.
+
+Tests: `a_window_for_one_device_stays_for_one_when_its_end_is_moved`,
+`a_scope_that_covers_nothing_says_so`,
+`a_window_over_everything_says_how_many_it_silences`,
+`what_the_form_counts_is_what_the_rule_judges`,
+`a_rule_that_leaves_labs_out_says_so`,
+`the_second_tuesday_is_the_second_tuesday`,
+`a_window_at_ten_stays_at_ten_when_the_clocks_change`.
+
+Built in: the method and the windows `base`, the piece and the form of a
+window `pieces`, the words about labs `services` and `parents`, the policies
+`config`.
 
 #### One port, changed
 
@@ -3425,6 +3479,9 @@ Tests: `only_changes_for_this_type_of_device_are_offered_for_its_port`,
 `every_parameter_a_screen_sends_is_one_the_engine_reads` (over the sources of
 both sides). End to end: a port in the lab becomes an access port in VLAN 20
 from the table of interfaces, without a line typed.
+
+Built in: the menu and the form `pieces`, the changes offered for a port
+`changes`, the tables that show the menu `qos` and `devices`.
 
 #### Reports that arrive
 
@@ -3461,6 +3518,8 @@ Tests: `yesterday_is_yesterday_and_nothing_else`,
 `a_report_arrives_as_a_file_in_the_mail`,
 `a_channel_that_fails_is_named_and_the_others_get_it`,
 `the_thirteenth_report_takes_the_first_away`.
+
+Built in: `routines`.
 
 #### Schedules and triggers in words
 
@@ -3501,6 +3560,8 @@ Tests: `an_alert_people_were_told_of_sets_off_a_trigger`,
 `what_the_form_stores_is_what_the_json_shows`,
 `a_value_no_field_shows_is_kept`.
 
+Built in: the event `parents`, the rest `routines`.
+
 #### Several at once, and quiet for everything
 
 After the power was out in one building there are forty alerts, and each is
@@ -3523,6 +3584,23 @@ Tests: `forty_alerts_are_acknowledged_with_one_entry_in_the_trail`,
 `changes_are_never_approved_by_the_dozen`,
 `quiet_for_everything_ends_by_itself`.
 
+Built in: `notices`; the findings `follow-ups-2`, the changes `changes`.
+
+#### A question only where something can be lost
+
+*Poll now*, *Back up*, a run over devices, *Run again* and a saved task each
+ask "… now?" before they read anything (read: `monitoring/data.ts`,
+`config/index.tsx`, `RunTab.tsx`, `RunView.tsx`, `Tasks.tsx`). People learn to
+press the button of a question without reading it, and one day it is the one
+that mattered. What only reads starts at once and shows itself as a job with
+[Stop]; from twenty devices on it asks, with their number. What can change
+something always asks, and says what.
+
+Test: `reading_ten_devices_asks_nothing_and_changing_one_asks`.
+
+Built in: each with its page: `parents`, `config`, `devices`, `follow-ups-2`,
+`routines`.
+
 #### What to do when this fires
 
 Whoever gets an alert at night did not write the rule. `AlertRule` gains
@@ -3537,6 +3615,8 @@ nothing. The editor's field says that a password belongs in the vault.
 Tests: `an_alert_says_what_to_do_in_every_channel`,
 `a_persons_text_takes_the_place_of_the_one_that_came_with_the_rule`,
 `a_rule_edited_before_this_keeps_what_was_edited`.
+
+Built in: `notices`; that a rule can be saved with it `parents`.
 
 #### Numbers beside a chart, and its peaks
 
@@ -3569,6 +3649,8 @@ Tests: `a_peak_of_five_minutes_is_seen_in_a_chart_of_a_month`,
 `a_percentile_is_not_made_of_hourly_averages`,
 `a_gap_moves_no_bytes`, `what_the_settings_say_is_what_is_kept`.
 
+Built in: `readings`.
+
 #### How long it was up
 
 A device's page says nothing of how reliable it was. `reports.availability
@@ -3579,6 +3661,8 @@ no figure. *Summary* shows "30 days: 99.94 %, two outages, the longest 14 min",
 which opens the alerts of that time.
 
 Test: `a_device_measured_for_a_third_of_the_month_gets_no_percentage`.
+
+Built in: `devices`.
 
 #### Loops and broadcasts
 
@@ -3593,6 +3677,8 @@ of them first." Interfaces gets the column *Broadcasts/s*, off at first.
 
 Tests: `a_storm_is_told_once_for_each_port`,
 `a_port_that_does_not_count_broadcasts_shows_a_dash`.
+
+Built in: `readings`.
 
 #### Who hands out addresses
 
@@ -3628,6 +3714,8 @@ Tests: `asking_takes_no_address`,
 `an_expired_lease_is_not_in_use`; in the lab, the leases of a simulated router
 appear in IPAM.
 
+Built in: the check `kinds`, the tool `tools`, the leases `leases`.
+
 #### How fast it really is
 
 `probe.throughput {host, port?: 5201, seconds?: 10, direction?: "to"|"from",
@@ -3641,6 +3729,9 @@ that is what it does: "This fills the line to 10.0.0.5 for 10 seconds."
 Tests: `iperf3_and_nocturne_measure_each_other` (skipped with a reason without
 iperf3), `a_server_that_is_busy_is_said_to_be_busy`,
 `a_listener_ends_after_its_time`.
+
+Built in: `tools`, as its last piece, so that nothing else waits for it: the
+protocol is written down in the source of iperf3 and nowhere else.
 
 #### The web page of a device
 
@@ -3656,6 +3747,8 @@ Nocturne, or by hand. The terminal's list of sessions shows it.
 
 Tests: `a_page_behind_a_jump_host_opens_through_it`,
 `a_tunnel_listens_on_this_machine_only`, `a_tunnel_nobody_uses_closes`.
+
+Built in: `transfers`.
 
 #### A new login on many devices
 
@@ -3705,6 +3798,8 @@ Tests: `a_new_login_is_tried_before_the_old_session_ends`,
 `a_password_changed_after_the_approval_voids_it`,
 `the_first_failure_stops_the_rest`.
 
+Built in: `logins`.
+
 #### The version you want
 
 Insights says that a device differs from most of its model. The version a
@@ -3718,11 +3813,15 @@ person wants may be on none of them yet.
   "9 of 24 run the version you want" [The others].
 * `Restart` gains `expect_version: Option<String>`: coming back with another is
   a failure: "it came back with 15.2(7)E; the new file was not started". With
-  it an upgrade is: the file (11.12), a change that says what is started, a
+  it an upgrade is: the file (11.12); a change that says what is started
+  (`boot system …`, which the engine refuses today: part 9, defect 3); a
   restart at night (part 9).
 
 Tests: `a_wanted_version_beats_the_majority`,
 `a_restart_into_the_old_version_has_failed`.
+
+Built in: the setting, the finding and the entry in a device's menu
+`follow-ups-2`, `expect_version` `changes`, the line on the overview `wall`.
 
 #### A device replaced, or taken out of service
 
@@ -3760,7 +3859,10 @@ for racks; this is what becomes of the device.
   4. *It runs what the old one ran*: a backup, and what differs from step 1.
 
   Name, address, place, parents, measurements, alerts and notes stay: they are
-  the device's and not the box's.
+  the device's and not the box's. This is the only way in: the card of a
+  device in a cabinet (`spec-physical.md`) leads here, and its place there and
+  its cables stay as well. Gear that is no device — a patch panel, a tray —
+  is replaced there.
 * `DeviceState` gains `hardware: Vec<{serial, model, since, until?}>`, ten at
   most, written when the facts bring another serial number. *Summary*: "FOC2
   since 3 March, FOC1 before". The inventory report gets a column for it.
@@ -3773,6 +3875,8 @@ Tests: `a_device_put_aside_keeps_its_configurations`,
 `another_host_key_is_expected_while_a_device_is_replaced`,
 `a_new_serial_number_is_remembered_with_its_day`,
 `the_old_box_is_recognised_by_its_serial_number`.
+
+Built in: `swap`.
 
 #### A configuration over a console
 
@@ -3792,6 +3896,8 @@ device that drops what comes while it is busy),
 `it_stops_at_the_first_line_the_device_refuses`,
 `stopping_leaves_the_rest_to_send`.
 
+Built in: `transfers`.
+
 #### Small ones
 
 * **Devices**: *Save and add another* (`Ctrl+Shift+Enter`) keeps site, role,
@@ -3809,6 +3915,8 @@ device that drops what comes while it is busy),
 
 Tests: `the_next_device_keeps_the_site_and_not_the_name`,
 `the_log_of_a_failed_poll_is_readable_without_a_shell`.
+
+Built in: `devices`; the log and About `backup`.
 
 ### 11.15 From a notice to its page, on a phone
 
@@ -3981,6 +4089,26 @@ Built in: the two kinds in `base` and `leases`, the reading and its rule in
 
 ### 11.17 Looking ahead
 
+**Before you rely on it.** A new installation looks finished long before it
+is: the devices are there, and nobody is told of anything, nothing is saved at
+night, and there is no copy of it. `overview.get` gains `ready: [{id, state:
+"done" | "open" | "unknown", done?, of?, detail}]`, each asked by name of the
+feature it belongs to:
+
+| Line | Done when | Until then |
+|---|---|---|
+| `devices` | one is there that is not a lab's | [Find devices…] [Add one…] |
+| `logins` | each has let Nocturne in, or is only to be watched | "5 of 36 have not let Nocturne in" [Show them] |
+| `told` | a channel is there that sends (part 5, `nobody_told`) | [Add a channel] |
+| `saved` | each that has a configuration was saved in the last two days | [Save them every night] |
+| `parents` | what each hangs on is known (part 2) | "Not known for 9 of 36" [Look] |
+| `copy` | a copy of everything is younger than eight days (11.11) | [Make one every night] |
+
+A card on the overview shows what is open, each line with its button, and is
+gone when all is done. *That is how we want it* in the menu of a line takes it
+away for good (`general.ready_dismissed`). A line whose feature is not there
+or did not answer says so and is not "open".
+
 **Coming up.** What happens next is in four places: changes with a time (part
 9), quiet windows, schedules, certificates that end. `overview.get` gains
 `upcoming: {items: [{at, until?, kind: "change"|"quiet"|"schedule"|
@@ -4016,14 +4144,17 @@ under the menu's last group, first in the empty palette, and can be renamed,
 moved and taken away there. One whose thing is gone says "no longer there"
 [Remove].
 
-Tests: `the_next_seven_days_are_in_their_order`,
+Tests: `a_new_installation_says_what_is_missing_until_it_is_done`,
+`a_line_somebody_does_not_want_stays_away`,
+`the_next_seven_days_are_in_their_order`,
 `a_source_that_is_absent_is_named_and_the_others_are_there`,
 `two_plans_for_one_device_at_one_time_are_said`,
 `one_busy_week_is_no_trend`, `a_port_that_fills_up_is_named_with_its_month`,
 `a_forecast_reaches_no_further_than_its_history`,
 `a_pinned_filter_opens_with_its_filter`, `a_pin_without_its_thing_says_so`.
 
-Built in: `wall`, `growth` and `addresses`.
+Built in: the card and what is coming up `wall`, the report `growth`, the pins
+`addresses`.
 
 ---
 
