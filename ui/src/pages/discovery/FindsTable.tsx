@@ -85,10 +85,11 @@ function StandingCell({ found }: { found: Found }) {
 }
 
 function AddressCell({ found }: { found: Found }) {
-  if (!found.lab_id) return found.address;
+  const address = <span title={found.address}>{found.address}</span>;
+  if (!found.lab_id) return address;
   return (
     <span className={styles.labAddress}>
-      <span>{found.address}</span>
+      {address}
       <LabPill title="This address exists only inside a lab: simulated, not on the real network" />
     </span>
   );
@@ -206,6 +207,11 @@ function ToldByCell({ found }: { found: Found }) {
  * reported it, so there the device's own name and its ports (empty for every
  * candidate that was not probed) start hidden and the column chooser brings
  * them back.
+ *
+ * The widths are what the widest content takes: any IPv4 address (in a crawl
+ * with the LAB pill beside it), the "In the inventory" pill, an answer with
+ * its round trip. Together with the flexible columns they come to the width
+ * the table has beside the list of scans in a 1440 px window.
  */
 function columnsFor(kind: string): TableColumn<Found>[] {
   const crawl = kind === 'crawl';
@@ -216,21 +222,21 @@ function columnsFor(kind: string): TableColumn<Found>[] {
     compare: (a, b) => compareIp(a.address, b.address),
     mono: true,
     required: true,
-    width: crawl ? 176 : 130,
+    width: crawl ? 190 : 130,
   };
   const standingColumn: TableColumn<Found> = {
     id: 'standing',
     header: 'Standing',
     cell: (row) => <StandingCell found={row} />,
     sortValue: (row) => standing(row),
-    width: 142,
+    width: 146,
   };
   const answered: TableColumn<Found> = {
     id: 'answered',
     header: 'Answered',
     cell: (row) => <AnsweredCell found={row} />,
     sortValue: (row) => liveness(row).label,
-    width: crawl ? 120 : 164,
+    width: crawl ? 114 : 164,
   };
   const device: TableColumn<Found> = {
     id: 'device',
