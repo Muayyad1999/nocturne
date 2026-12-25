@@ -910,7 +910,7 @@ mod tests {
         desktop.window.focus(true);
         desktop.builtin(json!({"enabled": false})).await;
         press().await;
-        assert_eq!(desktop.shown(), [test.clone()]);
+        assert_eq!(desktop.shown(), std::slice::from_ref(&test));
         press().await;
         assert_eq!(desktop.shown(), [], "pressed twice, shown once");
         tokio::time::sleep(MIN_GAP).await;
