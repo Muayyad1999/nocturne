@@ -353,6 +353,12 @@ fn no_figure_that_is_not_a_number_ever_leaves_the_engine() {
                 figures(&outcome).iter().all(|figure| figure.is_finite()),
                 "{what} = {x}: {outcome:?}"
             );
+            assert!(
+                !figures(&outcome)
+                    .iter()
+                    .any(|figure| figure.to_bits() == (-0.0f64).to_bits()),
+                "{what} = {x} gives a minus zero: {outcome:?}"
+            );
             // Whatever is left out is named, and never scored as nothing.
             let answered = outcome.candidates.len()
                 + outcome.not_scored.len()

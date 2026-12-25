@@ -344,6 +344,129 @@ fn the_scores_types_travel_under_the_names_the_specification_gives_them() {
     assert_eq!(flagged["measured"], json!(false));
 }
 
+/// Every field of every object in `value`, as the pointer to its object and
+/// its name; not inside `skip`.
+fn fields(value: &Value, at: &str, skip: &[&str], found: &mut Vec<(String, String)>) {
+    match value {
+        Value::Object(object) => {
+            for (key, inner) in object {
+                found.push((at.to_string(), key.clone()));
+                if !skip.contains(&key.as_str()) {
+                    fields(inner, &format!("{at}/{key}"), skip, found);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                fields(item, &format!("{at}/{i}"), skip, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn what_an_input_or_an_answer_does_not_say_is_refused_or_not_known_and_never_none() {
+    use super::fixtures::{candidates, ch, clean_now, link, usage};
+    use crate::{Coupling, EngineInput, OtherLink, Outcome, OwnRadio, Verdict, evaluate};
+
+    // The change engine recomputes a proposal from the input the proposal
+    // carries, and shows the figures to the person who approves it. An input
+    // that never mentions the site's other radios, the links beside this one
+    // or a refusal would be recomputed as if there were none, and agree with
+    // every figure that rests on leaving them out. An empty list says there
+    // are none; an absent one says nothing.
+    let mut input = link(
+        ch(5745, 20),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5765, 20), ch(5825, 20)]);
+    input.link.master.own = vec![OwnRadio {
+        name: "MAST/L2".to_string(),
+        addresses: vec!["00:0C:42:CC:00:07".to_string()],
+        channel: ch(5785, 20),
+        coupled_dbm: Some(-48.0),
+        synchronised: false,
+    }];
+    input.link.master.present = Some(clean_now());
+    input.link.master.surveys[0].verdict = Some(Verdict {
+        qualified: true,
+        best: Some(ch(5825, 20)),
+    });
+    input.others = vec![OtherLink {
+        link: input.link.clone(),
+        couplings: vec![Coupling {
+            end: End::Master,
+            name: "MAST/L1".to_string(),
+            addresses: Vec::new(),
+            coupled_dbm: Some(-48.0),
+            synchronised: false,
+        }],
+    }];
+    let whole = serde_json::to_value(&input).unwrap();
+    let answer = serde_json::to_value(evaluate(&input)).unwrap();
+
+    // Those whose type can say "not read", which is what their absence says.
+    let not_read = [
+        "signal_dbm",
+        "present",
+        "radio",
+        "allowed",
+        "bounds_power",
+        "country",
+        "scan",
+        "effective_mhz",
+        "coupled_dbm",
+        "verdict",
+        "best",
+        "committed_down_bps",
+        "committed_up_bps",
+        "p95_down_bps",
+        "p95_up_bps",
+        "downlink_share",
+        "need",
+        "down_bps",
+        "up_bps",
+        "ref_bps",
+        "achieved",
+        "current",
+        "base",
+        "gain",
+        "required",
+        "rank",
+    ];
+    // Not inside a survey, a device's list or the rate table's widths: the
+    // first two are types of their own, the last is a map and no field.
+    let skip = ["survey", "rows", "nsd"];
+    let mut cuts = 0;
+    for (value, is_input) in [(&whole, true), (&answer, false)] {
+        let mut found = Vec::new();
+        fields(value, "", &skip, &mut found);
+        for (at, key) in found {
+            let mut cut = value.clone();
+            let object = cut.pointer_mut(&at).unwrap().as_object_mut().unwrap();
+            object.remove(&key);
+            let read = if is_input {
+                serde_json::from_value::<EngineInput>(cut).map(|_| ())
+            } else {
+                serde_json::from_value::<Outcome>(cut).map(|_| ())
+            };
+            match read {
+                Err(refused) => {
+                    assert!(refused.to_string().contains(&key), "{at}/{key}: {refused}")
+                }
+                Ok(()) => assert!(
+                    not_read.contains(&key.as_str()),
+                    "without {at}/{key} it is read as if it had said so"
+                ),
+            }
+            cuts += 1;
+        }
+    }
+    assert!(cuts > 200, "{cuts}");
+}
+
 /// A plan whose one follow figure was taken with a list of three entries.
 fn input_timers() -> TimerInput {
     TimerInput {

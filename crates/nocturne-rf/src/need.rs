@@ -137,6 +137,15 @@ pub(crate) fn of_need(rate_bps: f64, need_bps: f64) -> f64 {
     }
 }
 
+/// The sum of `terms`, whatever order they came in: a sum changes in its last
+/// digit with the order it is taken in, and the order here is the caller's.
+/// From 0, where the standard library's starts from minus zero: a channel
+/// that harms nobody would be stored, and could be shown, as "-0".
+pub(crate) fn total(mut terms: Vec<f64>) -> f64 {
+    terms.sort_by(f64::total_cmp);
+    terms.iter().fold(0.0, |sum, term| sum + term)
+}
+
 /// The need of a link, or why it cannot be formed: a figure that is not a
 /// finite number of zero or more never enters it, and a need that came out
 /// beyond every number never leaves it.
@@ -252,7 +261,7 @@ pub fn achieved(hours: &[Vec<Sample>], need_down_bps: f64, need_up_bps: f64) -> 
     let mut means: Vec<f64> = hours
         .iter()
         .filter_map(|samples| {
-            let mut shares: Vec<f64> = samples
+            let shares: Vec<f64> = samples
                 .iter()
                 .filter_map(|sample| {
                     let down = sample.down_bps.filter(|x| x.is_finite() && *x >= 0.0)?;
@@ -263,10 +272,8 @@ pub fn achieved(hours: &[Vec<Sample>], need_down_bps: f64, need_up_bps: f64) -> 
             if shares.is_empty() {
                 return None;
             }
-            // A sum changes in its last digit with the order it is taken in;
-            // the samples' order is the caller's.
-            shares.sort_by(f64::total_cmp);
-            Some(shares.iter().sum::<f64>() / shares.len() as f64)
+            let count = shares.len() as f64;
+            Some(total(shares) / count)
         })
         .collect();
     if means.is_empty() {

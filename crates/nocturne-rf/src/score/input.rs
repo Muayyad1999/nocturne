@@ -2,6 +2,12 @@
 //! stores it with each evaluation, so that an evaluation can be recomputed
 //! from it, and the change engine recomputes a proposal's figures from the
 //! proposal's own input.
+//!
+//! No list and no flag here has a default. An input that never mentions the
+//! radios beside this one, the links it could harm or a refusal is not one
+//! that says there are none, and recomputed as if it were it would agree with
+//! any figure that rests on leaving them out: an absent field is refused,
+//! and only an `Option` can say "not read".
 
 use serde::{Deserialize, Serialize};
 
@@ -21,32 +27,24 @@ pub struct EngineInput {
     /// detections recorded on it. The current channel is scored whether or
     /// not it is here; a channel given twice counts once, with its larger
     /// count.
-    #[serde(default)]
     pub candidates: Vec<Candidate>,
     /// The operator's other links that share a site with this one: `harm`.
-    #[serde(default)]
     pub others: Vec<OtherLink>,
     /// What the link achieved in its busy hours: one entry per busy hour of
     /// the evidence window, holding that hour's samples.
-    #[serde(default)]
     pub achieved: Vec<Vec<Sample>>,
     /// Channels on which this link's own history shows it achieved its need:
     /// a tie-breaker.
-    #[serde(default)]
     pub achieved_need_on: Vec<Channel>,
     /// The operator's exclusions, MHz, both ends included: a channel that
     /// lies on any part of one is not a target.
-    #[serde(default)]
     pub exclude_mhz: Vec<(u32, u32)>,
     /// Licensed and coordinated spectrum, MHz, as `exclude_mhz`.
-    #[serde(default)]
     pub licensed_mhz: Vec<(u32, u32)>,
     /// Channels this link was sent home from within the quarantine.
-    #[serde(default)]
     pub quarantined: Vec<Channel>,
     /// What the caller assumed, by name ("the busy hours"): listed with the
     /// engine's own, and a proposal resting on any is a trial.
-    #[serde(default)]
     pub assumed: Vec<String>,
     pub policy: Policy,
 }
@@ -62,7 +60,6 @@ pub struct LinkInput {
     /// The rate table of the radios' band; where the two radios' bands give
     /// different tables, the more limited of the two.
     pub rates: RateTable,
-    #[serde(default)]
     pub need: NeedInput,
     pub master: EndInput,
     pub slave: EndInput,
@@ -89,11 +86,9 @@ pub struct EndInput {
     pub signal_dbm: Option<f64>,
     /// The surveys of this end in the evidence window. An end with at least
     /// one survey that did not fail is observed; any other end is blind.
-    #[serde(default)]
     pub surveys: Vec<EvidenceSurvey>,
     /// Every address of the peer's radios: never an interferer in a survey of
     /// this end.
-    #[serde(default)]
     pub peer: Vec<String>,
     /// The operator's other radios at this end's site, one entry for each
     /// radio however many virtual interfaces it has. Never the link's own two,
@@ -102,14 +97,12 @@ pub struct EndInput {
     /// gain. The engine cannot leave them out itself, because a second radio of
     /// the same device on the same channel does interfere, and `peer` holds
     /// its address too.
-    #[serde(default)]
     pub own: Vec<OwnRadio>,
     /// A blind end's figures on the current channel now, which stand in for
     /// every candidate. `None`: not read.
     pub present: Option<Present>,
     /// Days in the evidence window holding passive observations of the
     /// current channel at this end in the link's busy hours (row 6).
-    #[serde(default)]
     pub passive_busy_days: u32,
     /// What Nocturne could read of this end's radio. `None`: this end cannot
     /// be asked (it is not in the inventory, or cannot be read), and nothing
@@ -149,7 +142,6 @@ pub struct OwnRadio {
     pub name: String,
     /// Its addresses. A network a survey of this end heard from one of them is
     /// this radio: left out of the bins, and counted here instead.
-    #[serde(default)]
     pub addresses: Vec<String>,
     /// The channel it is on.
     pub channel: Channel,
@@ -160,7 +152,6 @@ pub struct OwnRadio {
     pub coupled_dbm: Option<f64>,
     /// A person declared that it transmits in this link's synchronised
     /// phase: it is not counted.
-    #[serde(default)]
     pub synchronised: bool,
 }
 
@@ -188,16 +179,13 @@ pub struct RadioFacts {
     pub country: Option<String>,
     /// The sentence of every refusal of the profile that holds for this
     /// radio.
-    #[serde(default)]
     pub refused: Vec<String>,
     /// A slave's list of places to look. `None`: not read, or a master.
     pub scan: Option<ScanList>,
     /// The device's restriction words that mean "not outdoors" (the
     /// profile's `indoor_only`).
-    #[serde(default)]
     pub indoor_only: Vec<String>,
     /// The radio says it is installed indoors.
-    #[serde(default)]
     pub installed_indoors: bool,
 }
 
@@ -214,7 +202,6 @@ pub struct AllowedList {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanList {
     /// The plain frequencies in the configured list, MHz.
-    #[serde(default)]
     pub plain_mhz: Vec<u32>,
     /// The list the device says it walks, where that read is checked.
     pub effective_mhz: Option<Vec<u32>>,
@@ -225,7 +212,6 @@ pub struct ScanList {
 pub struct Candidate {
     pub channel: Channel,
     /// Radar detections recorded on it at either site in the last 30 days.
-    #[serde(default)]
     pub detections: u32,
 }
 
@@ -237,7 +223,6 @@ pub struct OtherLink {
     pub link: LinkInput,
     /// This link's radios as that link's receivers hear them; each moves with
     /// this link.
-    #[serde(default)]
     pub couplings: Vec<Coupling>,
 }
 
@@ -248,11 +233,9 @@ pub struct Coupling {
     pub end: End,
     pub name: String,
     /// Its addresses, as the other link's surveys would hear it.
-    #[serde(default)]
     pub addresses: Vec<String>,
     /// As `OwnRadio::coupled_dbm`.
     pub coupled_dbm: Option<f64>,
-    #[serde(default)]
     pub synchronised: bool,
 }
 

@@ -285,12 +285,9 @@ impl<'a> Ctx<'a> {
                 Err(why) => assumed.push(format!("the harm to link {}: {why}", other.link.id)),
             }
         }
-        // A sum changes in its last digit with the order it is taken in; the
-        // links' order is the caller's.
-        terms.sort_by(f64::total_cmp);
         assumed.sort();
         assumed.dedup();
-        (terms.iter().sum(), assumed)
+        (need::total(terms), assumed)
     }
 
     /// How far `c` lies from the nearest network any survey of this link

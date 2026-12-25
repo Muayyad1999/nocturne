@@ -102,7 +102,6 @@ pub struct Scored {
     /// be read, so no channel is a target of a change Nocturne makes; one
     /// that nothing else rules out is ranked as a recommendation to whoever
     /// controls the master. Always a trial.
-    #[serde(default)]
     pub master_unseen: bool,
     /// What an assumption stood in for in its figures.
     pub assumed: Vec<String>,
