@@ -110,6 +110,12 @@ this work.
   900 pixels of content with the assistant's dock open; words, icons and
   position beside every colour. What a person can filter or open is in the
   address (part 11.7).
+* **What a page offers while it is closed** — commands of the palette, entries
+  in the menu of a device, what the box in the header can find, the list of
+  keys — stands in an `offers.ts` in that page's own folder and is picked up by
+  itself (part 13, *What `base` writes*), so that no shared list is edited. A
+  delivery that owns the folder of a page moves the page's commands there
+  (11.4).
 * **A build may meet data of a later one.** The first delivery merged after a
   release that stores something the release cannot read (a new kind of check,
   a new intent of a change) appends a step to `SCHEMA` in
@@ -1429,7 +1435,9 @@ registerTile({ kind, label, icon, requires: ['alerts.list'], Component, Form, de
 ```
 
 so that cameras, radio links or a floor plan add a tile without touching this
-feature. A tile whose kind this build does not know says so in its place.
+feature: the wall reads every `ui/src/pages/**/tiles.ts` when it opens
+(`import.meta.glob`, lazily: no tile is in the first load of the application).
+A tile whose kind this build does not know says so in its place.
 
 | Kind | Shows |
 |---|---|
@@ -1858,9 +1866,9 @@ erroring"** on six simulated switches, all of it unused ports. A port that is
 switched on and has no link is a problem only if it is known to be used: it was
 up in the last 30 days (`if.oper`, `last_up_at` new in the interface table), or
 has a description, a neighbour or an address. The others are counted apart:
-"96 ports have nothing on them". `monitor.interfaces` answers `use: "used" |
-"unused" | "unknown"`; `problem_only`, the status strip and the insight "up
-without link" follow it.
+"96 ports have nothing on them". `monitor.interfaces` answers
+`in_use: true | false | null`; `problem_only`, the status strip and the
+insight "up without link" follow it.
 
 Tests: `each_absence_of_qos_reads_differently`,
 `a_class_under_a_class_is_indented_once`,
@@ -2099,11 +2107,10 @@ configuration, its changes or its logs, and nothing says that it has an open
 alert. All of that is specified in `spec-ui-pages.md`. The list has no *Open
 terminals* and no *Run command…*.
 
-**One menu for a device, everywhere.** `app/deviceActions.ts`: a registry —
-`registerDeviceAction({id, label, icon, group, order, requires,
-offered(device), run(devices)})`, with a sentence instead of `true` where an
-action is not possible ("nothing to log in to: it is monitored only").
-`app/DeviceMenu` draws it. It is the menu of a row in every list of devices,
+**One menu for a device, everywhere.** `app/DeviceMenu` draws the
+`deviceActions` of every page's `offers.ts` (part 13): each says whether it can
+be done with these devices, with a sentence where it cannot ("nothing to log in
+to: it is monitored only"). It is the menu of a row in every list of devices,
 of a node on the map, of the device in an alert's drawer and of its page. Each
 feature adds its own: Terminal · Open · Collect · Back up · New change… · Save
 its configuration… · Restart… · Run commands… · Poll now · Hangs on… · Quiet
@@ -2166,23 +2173,30 @@ screen calls it.
 * Enter opens; `→` on a device lists its actions in place (`DS1 › Terminal`).
 * For an address nobody knows: *Ping it* · *Open a terminal to it…* · *Which
   network is it in*.
-* `registerSearch({id, group, icon, requires, search(text, signal)})` in
-  `app/CommandPalette` for what other features know: checks, readings, maps,
-  boards, places, cameras.
+* **Commands from everywhere.** A page registers its commands when it opens and
+  takes them away when it is left, so "Write the shift handover" is found from
+  Operations and from nowhere else (read: fifteen pages do it). They move to
+  the page's `offers.ts`: a command that leads somewhere has an address, and
+  one that opens a dialog goes to `<page>?do=add`, which the page opens once
+  and takes out of the address again. What means something only on the open
+  page (*Refresh*, *Clear the screen*) stays as it is.
+* What other features know — checks, readings, maps, boards, places, cameras —
+  comes from the `searches` in their `offers.ts`.
 * **Empty**, it shows what was opened last (devices, changes, incidents, maps:
   names and addresses of pages, 20, in this browser; *Forget them* in Settings
   → General) before the commands. The overview shows the same five under
   *Recently opened*.
 * A link of Nocturne pasted into it opens (11.7).
 * `?` opens **Shortcuts**: every command with a key, and the keys of tables,
-  trees, maps and the terminal, which register them (`registerKeys({scope,
-  label, keys})`), with a filter.
+  trees, maps and the terminal (`keys` in `offers.ts`), with a filter.
 
 Tests: `a_device_is_found_by_part_of_its_name`,
 `a_mac_address_says_which_port_it_is_on`,
 `a_slow_source_does_not_hold_the_rest`,
-`an_answer_to_an_older_question_is_dropped`, `every_key_in_the_list_works`
-(the list is made of the registrations).
+`an_answer_to_an_older_question_is_dropped`,
+`a_command_of_a_page_is_found_from_every_other` (goes over all pages and
+collects), `a_dialog_opened_by_a_command_does_not_open_again_on_a_reload`,
+`every_key_in_the_list_works` (the list is made of the offers).
 
 ### 11.5 Settings without a screen
 
@@ -2540,7 +2554,7 @@ Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 | | Where | What, and why | Built in |
 |---|---|---|---|
 | 1 | Alerts | Operations' empty page says "Open one … from an alert, on the Monitoring screen"; an alert has no such button (seen). *Open an incident…* and *Add to an incident…* in its drawer (`incidents.create`, `.link`) | `parents` |
-| 2 | Alerts | An alert raised by an insight, a detection, a log rule or a change says who raised it and leads nowhere (seen). `alerts.raise` and `Alert` gain `about: {kind, id}`; the drawer shows *Open the finding* and so on | `parents`; each raiser passes it |
+| 2 | Alerts | An alert raised by an insight, a detection or a log rule says who raised it and leads nowhere (seen). `alerts.raise` and `Alert` gain `about: {kind, id}` — `finding`, `detection`, `log_rule`, and from here on `change` and `backup` —; the drawer shows *Open the finding* and so on | `parents`; each raiser passes it |
 | 3 | IPAM | A /30 between two routers and a loopback /32 are "100 %" in red (seen). A block of four addresses or fewer is meant to be full: neutral | `words` |
 | 4 | IPAM | `next_address` writes a time as thirteen digits, a disagreement about a device carries ids, two syncs at once make one block twice (read, `addresses.rs`, `sync.rs`): the time in words, names beside ids, one sync at a time | `words` |
 | 5 | Overview | "Needs attention" lists the five *newest* alerts and calls the rest "11 further"; it lists the worst, then the newest | `follow-ups-2` |
@@ -2605,7 +2619,7 @@ screen.
 | `alerts.raise` | `about: {kind, id}` |
 | `alerts.ack` | `for_min` |
 | `alerts.rules.save` | `threshold` takes `eq` and `ne` |
-| `monitor.status`, `monitor.device`, `monitor.interfaces` | outages and problems of channels; `behind` and `parents`; `use` |
+| `monitor.status`, `monitor.device`, `monitor.interfaces` | outages and problems of channels; `behind` and `parents`; `in_use` |
 | `notify.channels.save`, `.list` | `again`, `quiet` |
 | `changes.create`, `.preview`, `.update` | the intents `save` and `restart` |
 | `changes.apply` | `at`, `until` |
@@ -2661,7 +2675,54 @@ or a new part of an engine.
 
 | Delivery | What | Owns | One line in | Needs | Size |
 |---|---|---|---|---|---|
-| **`base`** The contract first | Every new field and type this document adds to what several deliveries share, unused until its delivery comes, and the three interface pieces the first wave needs. Nothing a person sees changes, but an uplink is a neighbour that carries others (part 9, 2) in all three places | `ui/src/app/pickers/**`; `ui/src/app/DeviceMenu/**`; `ui/src/design/Kept/**`; `crates/nocturne-monitor/src/model.rs`; `crates/nocturne-drivers/src/model.rs`; `ui/src/api/types/{monitor, core}.ts`; `ui/src/app/{deviceActions, links}.ts` | `alerts.raise` takes `about` (monitor `alerts.rs`); `carries_others` in monitor `poll.rs`, topology `physical.rs`, changes `protect.rs` | what is being built now, merged: local alerts to its fourth delivery, Discovery’s screen, the dead-man switch after a failed rollback, tables over SNMP | M |
+| **`base`** The contract first | The fields and types several deliveries share, unused until their delivery comes, and the pieces of the interface the first wave needs: listed below the table. Nothing a person sees changes, but an uplink is a neighbour that carries others (part 9, 2) in all three places | `ui/src/app/pickers/**`; `ui/src/app/DeviceMenu/**`; `ui/src/design/Kept/**`; `crates/nocturne-monitor/src/model.rs`; `crates/nocturne-drivers/src/model.rs`; `ui/src/api/types/{monitor, core}.ts`; `ui/src/app/{offers, links}.ts` | `alerts.raise` takes `about` (monitor `alerts.rs`); `carries_others` in monitor `poll.rs`, topology `physical.rs`, changes `protect.rs`; `AppShell.tsx` reads the offers | what is being built now, merged: local alerts to its fourth delivery, Discovery’s screen, the dead-man switch after a failed rollback, tables over SNMP | M |
+
+**What `base` writes.** Every new field may be missing: the structures carry
+`serde(default)`, so what was stored yesterday is still read.
+
+| File | New |
+|---|---|
+| `nocturne-monitor/src/model.rs` | `Alert`: `behind` with `Cause`, and `waits_until` (part 2); `flaps` (5); `metric` (6); `about` (11.13). `Channel`: `again` with `Again`, and `quiet` (5). `Op`: `Eq`, `Ne` (6). `CheckAlertState`: `Changed` (4). `DeviceRecord`: `failing_since`, `down_since` (2). `IfStatus`: `last_up_at`, `in_use` (10e) |
+| `nocturne-drivers/src/model.rs` | `Neighbor::carries_others` (9) |
+| `api/types/monitor.ts` | the same, and what the methods of parts 2, 4, 5 and 6 take and answer |
+| `api/types/core.ts` | `AppInfo.local_access` (10d), a kind of data as any text (10e), `LabRef.source_profiles` (10g), a refused host key (11.1) |
+| `app/links.ts` | the address of each kind of thing: a device and its tab, an alert, a change, a configuration and the version beside it, an incident, a finding, a map, a lab, an address, a log query, and what an alert is `about`. What has no address of its own before 11.7 answers the page it is on |
+| `app/pickers/` | a device (one or several, with a sentence at those that cannot be chosen), a port of a device as the device spells it, a host |
+| `app/DeviceMenu/` | the menu of 11.3, with what the page of a device offers today |
+| `design/Kept/` | the last good answer, the error, and since when (10b) |
+| `app/offers.ts` | what a page offers while it is closed: |
+
+```ts
+// Read once at the start: import.meta.glob('/src/pages/**/offers.ts', { eager: true }).
+// Such a file exports `offers` and imports nothing of its page, which stays out of the first load.
+export interface Offers {
+  requires?: string[];                       // methods; without one of them nothing here is offered
+  commands?: Array<Omit<Command, 'run'> & { to: string }>;       // an address, `?do=…` for a dialog (11.4)
+  deviceActions?: DeviceAction[];
+  searches?: SearchSource[];
+  keys?: Array<{ scope: string; keys: Array<{ keys: string; label: string }> }>;
+}
+export interface DeviceAction {
+  id: string; label: string; icon: LucideIcon; group: string; order: number;
+  requires?: string[];
+  /** `false` is not shown; a sentence is shown, and says why it cannot be done. */
+  offered(devices: Device[]): boolean | string;
+  // One of the three:
+  to?(devices: Device[]): string;            // go there
+  run?(devices: Device[]): Promise<void>;    // do it; what fails becomes a toast
+  dialog?(): Promise<{ default: ComponentType<{ devices: Device[]; onClose(): void }> }>;   // loaded when chosen
+}
+export interface SearchSource {
+  id: string; group: string; icon: LucideIcon; requires?: string[];
+  search(text: string, signal: AbortSignal): Promise<Array<{ title: string; detail?: string; to: string }>>;
+}
+```
+
+Its tests: `an_alert_stored_before_reads_with_the_new_fields_empty`,
+`a_phone_is_no_uplink` (part 9, in all three places),
+`an_offer_imports_nothing_of_its_page` (over the sources, as `roads.test.ts`
+does), `an_action_without_its_method_is_not_offered`,
+`an_action_that_is_not_possible_says_why`.
 
 #### First wave
 
@@ -2686,10 +2747,10 @@ or a new part of an engine.
 | **`notices`** Until somebody has it | Again, quiet hours, a rise, up and down, taking back, who hears it (part 5) | `crates/nocturne-monitor/src/{notices, alerts, notify, status, scheduler, db}.rs`; `crates/nocturne-monitor/src/tests/notices.rs`; `ui/src/pages/monitoring/{ChannelDrawer, Rules, Alerts, AlertDrawer, WhoHears}.tsx`; `ui/src/pages/monitoring/channelForm.ts`; `docs/dev/features/monitor.md` | `RuleDrawer.tsx`; `lib.rs` of the monitor | `parents` | M |
 | **`kinds`** More to check | UDP, mail, databases, file servers, words in a page, slow answers, answers that changed (part 4) | `crates/nocturne-netprobe/src/**`; `crates/nocturne-monitor/src/checks/**`; `ui/src/pages/monitoring/services/**`; `docs/dev/spec-netprobe.md`; `ui/tests/services.spec.ts` | one built-in rule in `rules.rs` | `services` | L |
 | **`readings`** Any object, charted | Named readings, rules on states, charts with an address (part 6) | `ui/src/pages/monitoring/readings/**`; `crates/nocturne-monitor/src/{readings, poll, read, rules}.rs`; `crates/nocturne-monitor/src/readings.yaml`; `crates/nocturne-monitor/src/tests/readings.rs`; `ui/src/pages/monitoring/{Charts, MetricChart, RuleDrawer}.tsx`; `ui/src/pages/monitoring/vocab.ts`; `docs/dev/spec-readings.md`; `ui/tests/readings.spec.ts` | `lib.rs` of the monitor | `services`, `parents` | M |
-| **`snmp-tool`** Looking into a device | The walk, names as one types, devices named by a name (part 7) | `crates/nocturne-toolbox/src/**`; `ui/src/pages/tools/**`; `crates/nocturne-snmp/src/names.rs`; `crates/nocturne-app/src/snmp/session.rs`; `ui/src/api/types/toolbox.ts`; `docs/dev/features/toolbox.md`; `ui/tests/tools.spec.ts` | — | — | M |
-| **`maps`** Maps people draw on | Scenes, things, maps in maps, live values, hovering, what changed (part 3) | `crates/nocturne-topology/src/**`; `ui/src/pages/topology/**`; `ui/src/design/Viewport/**`; `ui/src/api/types/topology.ts`; `docs/dev/features/topology.md`; `ui/tests/{maps, topology}.spec.ts` | — | `files`, `parents` | L |
-| **`settings`** Every setting has a screen | The sections, checked where they are written; key pairs (11.5) | `ui/src/pages/settings/sections/**`; `crates/*/src/settings_check.rs`; `ui/src/pages/settings/{index, parts, Credentials, General}.tsx`; `ui/src/pages/settings/sections.ts`; `ui/tests/settings.spec.ts` | `lib.rs` of each feature crate: `mod settings_check` and its call | `shell` | M |
-| **`finding`** Finding and going | The palette finds things, shortcuts, what was opened last, rows, columns, times, copying (11.4, 11.6, 11.13 11 and 12) | `ui/src/app/CommandPalette/**`; `ui/src/app/Shortcuts/**`; `ui/src/app/NotLive/**`; `ui/src/design/Table/**`; `ui/src/design/TimeAgo/**`; `ui/src/app/{recents, askAssistant}.ts`; `ui/src/app/Header/Header.tsx`; `ui/src/app/Header/Header.module.css`; `ui/src/lib/{time, serverClock, tsv}.ts`; `ui/src/api/hooks.ts`; `crates/nocturne-ops/src/search.rs`; `docs/dev/spec-ui.md`; `ui/tests/finding.spec.ts` | `AppShell.tsx` | `shell`, `words` | L |
+| **`snmp-tool`** Looking into a device | The walk, names as one types, devices named by a name (part 7) | `crates/nocturne-toolbox/src/**` but `settings_check.rs`; `ui/src/pages/tools/**`; `crates/nocturne-snmp/src/names.rs`; `crates/nocturne-app/src/snmp/session.rs`; `ui/src/api/types/toolbox.ts`; `docs/dev/features/toolbox.md`; `ui/tests/tools.spec.ts` | — | — | M |
+| **`maps`** Maps people draw on | Scenes, things, maps in maps, live values, hovering, what changed (part 3) | `crates/nocturne-topology/src/**` but `settings_check.rs`; `ui/src/pages/topology/**`; `ui/src/design/Viewport/**`; `ui/src/api/types/topology.ts`; `docs/dev/features/topology.md`; `ui/tests/{maps, topology}.spec.ts` | — | `files`, `parents` | L |
+| **`settings`** Every setting has a screen | The sections, checked where they are written; key pairs (11.5) | `ui/src/pages/settings/sections/**`; `crates/nocturne-{assistant, automation, changes, config, detect, discovery, ipam, lab, logs, monitor, ops, terminal, toolbox, topology}/src/settings_check.rs`; `ui/src/pages/settings/{index, parts, Credentials, General}.tsx`; `ui/src/pages/settings/sections.ts`; `ui/tests/settings.spec.ts` | `lib.rs` of each feature crate: `mod settings_check` and its call | `shell` | M |
+| **`finding`** Finding and going | The palette finds things, shortcuts, what was opened last, rows, columns, times, copying (11.4, 11.6, 11.13 11 and 12) | `ui/src/app/CommandPalette/**`; `ui/src/app/Shortcuts/**`; `ui/src/app/NotLive/**`; `ui/src/design/Table/**`; `ui/src/design/TimeAgo/**`; `ui/src/app/{recents, askAssistant}.ts`; `ui/src/app/Header/Header.tsx`; `ui/src/app/Header/Header.module.css`; `ui/src/lib/{time, serverClock, tsv}.ts`; `ui/src/api/hooks.ts`; `crates/nocturne-ops/src/search.rs`; `docs/dev/spec-ui.md`; `ui/tests/finding.spec.ts` | `AppShell.tsx`; `pages/{ipam, assistant, isp}/index.tsx`: their commands move to `offers.ts` | `shell`, `words` | L |
 | **`lab`** Everything the simulator can do | Simulation mode, traffic, faults, configurations, files, opening to other programs (11.8) | `ui/src/pages/lab/packets/**`; `ui/src/pages/lab/traffic/**`; `ui/src/pages/lab/faults/**`; `ui/src/pages/lab/files/**`; `ui/src/pages/lab/{index, Editor, Canvas, Inspector, Palette, TablesDrawer, LabList}.tsx`; `ui/src/pages/lab/NOTES.md`; `ui/tests/lab.spec.ts` | — | `words` | L |
 | **`design`** A network from requirements | The page, building it, taking it along (11.9) | `ui/src/pages/lab/design/**`; `docs/dev/features/lab.md`; `ui/tests/design.spec.ts` | a button in `LabList.tsx`, a route in `lab/index.tsx` | — | M |
 | **`config`** Rules of one’s own | Policies, the score over time, two devices, taking along, every night (11.10) | `ui/src/pages/config/**`; `ui/src/lib/tar.ts`; `ui/src/api/types/config.ts`; `ui/tests/config.spec.ts` | — | `changes` (for `Backups.tsx`) | M |
@@ -2700,8 +2761,13 @@ or a new part of an engine.
 
 | Delivery | What | Owns | One line in | Needs | Size |
 |---|---|---|---|---|---|
-| **`wall`** The wall | Boards, the wall, its window on another screen, the overview’s small map (part 8) | `ui/src/pages/wall/**`; `ui/src/app/WallShell/**`; `ui/src/pages/overview/**`; `apps/desktop/src-tauri/capabilities/**`; `crates/nocturne-ops/src/boards.rs`; `ui/src/pages/ops/{Boards, index}.tsx`; `apps/desktop/src-tauri/src/{wall, capabilities}.rs`; `ui/src/api/types/boards.ts`; `docs/dev/features/ops.md`; `ui/tests/wall.spec.ts` | `routes.tsx`; `lib.rs` of ops and of the desktop shell | `maps`, `readings`, `parents` | L |
-| **`addresses`** Everything has an address | What can be opened is in the address, copy a link, unsaved work asks, one switch for lab devices (11.7, 11.8) | `ui/src/app/Header/**`; `ui/src/pages/{devices,monitoring,config,changes,ipam,insights,logs,automation,tools,lab,assistant}/**` for their addresses and forms; `ui/src/app/{links, unsaved, labScope}.ts`; `docs/dev/spec-ui-pages.md`; `ui/tests/addresses.spec.ts` | — | the second wave merged | L |
+| **`wall`** The wall | Boards, the wall, its window on another screen; on the overview the small map and what was opened last (part 8, 11.4) | `ui/src/pages/wall/**`; `ui/src/app/WallShell/**`; `ui/src/pages/overview/**`; `apps/desktop/src-tauri/capabilities/**`; `crates/nocturne-ops/src/boards.rs`; `ui/src/pages/ops/{Boards, index}.tsx`; `apps/desktop/src-tauri/src/{wall, capabilities}.rs`; `ui/src/api/types/boards.ts`; `docs/dev/features/ops.md`; `ui/tests/wall.spec.ts` | `routes.tsx`; `lib.rs` of ops and of the desktop shell; *Put on a board…* in the menus of the charts, the alerts, the services and the map | `maps`, `readings`, `parents`, `finding` | L |
+| **`addresses`** Everything has an address | What can be opened is in the address, copy a link, unsaved work asks, one switch for lab devices (11.7, 11.8) | `ui/src/app/Header/**`; `ui/src/pages/{assistant, automation, changes, config, devices, insights, ipam, lab, logs, monitoring, settings, terminal, tools, topology}/**` for their addresses and forms; `ui/src/pages/ops/**` but `Boards.tsx`, `index.tsx`; `ui/src/app/{links, unsaved, labScope}.ts`; `docs/dev/spec-ui-pages.md`; `ui/tests/addresses.spec.ts` | — | the second wave merged | L |
+
+#### Last
+
+| Delivery | What | Owns | One line in | Needs | Size |
+|---|---|---|---|---|---|
 | **`last`** The last mile | Journeys end to end, every screen with a keyboard and an accessibility check, screenshots, the assistant’s `outages` tool, notes and documents as they are (10l, 11.13 14 and 15) | `crates/nocturne-assistant/src/tools/**`; `ui/src/pages/*/NOTES.md`; `ui/src/pages/discovery/**` (one switch); `ui/tests/{journeys, a11y}.spec.ts` | — | everything before it | M |
 
 **In which order, when not all of a wave fits at once.** First wave: `shell`
@@ -2717,7 +2783,7 @@ page leads everywhere; saving, restarting and changes at night. After the
 second: maps of their own; reminders and quiet hours; any object charted;
 every setting; everything found from one box; the whole lab; a copy of
 everything. After the third: the wall, and an address for whatever is on the
-screen.
+screen. The last goes over all of it once more, as the people who use it do.
 
 **When a delivery is done**: its tests by the names above, and that they fail
 without it; `cargo fmt`, `clippy -D warnings`, the crate's tests; the
@@ -2804,7 +2870,8 @@ checked.
 17. **The assistant gains one tool that reads.** Restarting, saving, parents,
     boards, backups and files stay with people.
 18. **The contract comes first** (`base`): the shared fields are written once,
-    by one builder, so that nine others need not wait for each other.
+    by one builder, so that the others need not wait for each other; and what a
+    page offers elsewhere lies in its own folder, so that no list is shared.
 
 ---
 
