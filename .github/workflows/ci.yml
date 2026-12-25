@@ -1,5 +1,10 @@
 name: CI
 
+# Windows only, for now: the application is built and tested for Windows until
+# the turn of the other systems comes. The jobs on Linux check the source and
+# drive the interface in a browser; nothing they build is shipped. To bring
+# Linux or macOS back, add it to the `os` lists here and in release.yml, and
+# name it when starting try.yml.
 on:
   push:
     branches: [main]
@@ -18,16 +23,65 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  rust:
-    name: Rust — format, lint, test (Linux)
+  lint:
+    name: Rust — format, lint, ISP edition (Linux)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       # The toolchain and its components are pinned in rust-toolchain.toml.
       - run: rustup toolchain install
+      # Here and below, only main writes a build cache. A cache that another
+      # branch writes can be read by that branch alone, and there is room for
+      # ten gigabytes: what the branches wrote pushed out what main had, and
+      # then everything was compiled from nothing, everywhere.
       - uses: Swatinem/rust-cache@v2
-      # Real peers for the interoperability tests (they skip cleanly when absent).
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      # And again without the tests. `--all-targets` compiles them, so
+      # anything reached only from a test does not look dead to it — which
+      # is how seven warnings reached somebody's first `cargo run` while CI
+      # stayed green. What this still cannot see is code that is dead only
+      # on another system: that needs a lint over there, and the tests on
+      # Windows run without one to keep them short.
+      # Not `--workspace`: that reaches `apps/desktop`, which needs GTK and
+      # WebKitGTK, and only the desktop job installs those. Without the flag
+      # this is the workspace's `default-members` — the same set as every
+      # other step here — and the desktop crate is linted in its own job.
+      - run: cargo clippy -- -D warnings
+      # The ISP edition is the same build with one feature on, and nothing
+      # above turns it on: a clash between its methods or settings and the
+      # rest of the suite would only show on a release tag, after the free
+      # installers had already been uploaded.
+      - run: cargo clippy -p nocturne-suite -p nocturne-server --features isp --all-targets -- -D warnings
+      - run: cargo test -p nocturne-suite --features isp
+
+  rust:
+    name: Rust — tests, ${{ matrix.part }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+        # What is in a part, and why there are parts: scripts/test-part.sh.
+        part: [monitor, logs, toolbox, rest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      # One cache per part, because a part is not compiled exactly like the
+      # whole: a dependency has the features that the crates chosen here ask
+      # of it. try.yml reads the one of `rest`, by this name.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: tests-${{ matrix.part }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Real peers for the interoperability tests, which exist on Linux only.
+      # Elsewhere those tests skip with a reason, so while Linux is not in the
+      # list above, run them on a Linux machine before a change to SNMP, SSH
+      # or Telnet goes onto main.
       - name: Install net-snmp, OpenSSH server and telnetd for interop tests
+        if: runner.os == 'Linux'
         # A package mirror having a bad afternoon must not fail a build. The
         # interoperability tests skip with a stated reason when their peers
         # are missing — that is the whole point of writing them that way — so
@@ -45,57 +99,21 @@ jobs:
             sleep 15
           done
           echo "could not install the interop peers: those tests will skip and say so"
-      - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets -- -D warnings
-      # And again without the tests. `--all-targets` compiles them, so
-      # anything reached only from a test does not look dead to it — which
-      # is how seven warnings reached somebody's first `cargo run` while CI
-      # stayed green. What this still cannot see is code that is dead only
-      # on another platform: that needs a lint over there, and the portability
-      # jobs run `cargo test` rather than clippy to keep them short.
-      # Not `--workspace`: that reaches `apps/desktop`, which needs GTK and
-      # WebKitGTK, and only the desktop job installs those. Without the flag
-      # this is the workspace's `default-members` — the same set as every
-      # other step here — and the desktop crate is linted in its own job.
-      - run: cargo clippy -- -D warnings
-      # Every crate's tests, even after one has failed: by default cargo stops
-      # at the first failing crate, so a run showed one problem and hid the
-      # rest until the next run, half an hour later.
-      - run: cargo test --no-fail-fast
-      # The ISP edition is the same build with one feature on, and nothing
-      # above turns it on: a clash between its methods or settings and the
-      # rest of the suite would only show on a release tag, after the free
-      # installers had already been uploaded.
-      - run: cargo clippy -p nocturne-suite -p nocturne-server --features isp --all-targets -- -D warnings
-      - run: cargo test -p nocturne-suite --features isp
-
-  rust-portability:
-    name: Rust — build and test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      # As on Linux: every crate's tests, so one platform's failure does not
-      # hide the next one's.
-      - run: cargo test --no-fail-fast
+      - run: ./scripts/test-part.sh ${{ matrix.part }}
+        shell: bash
 
   ui:
     name: UI — typecheck, unit tests, build (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # Windows as well as Linux, because a case-insensitive filesystem
-        # resolves an import differently and that made the whole interface
-        # unbuildable there while this job was green: `import './Compare'`
-        # found `compare.ts` instead of `Compare.tsx`. Nothing else in CI
-        # built the interface anywhere but Linux, so the first time anyone
-        # found out was the first time a release was attempted.
-        os: [ubuntu-24.04, windows-latest]
+        # On Windows, because a case-insensitive filesystem resolves an import
+        # differently and that made the whole interface unbuildable there
+        # while a job on Linux was green: `import './Compare'` found
+        # `compare.ts` instead of `Compare.tsx`. The first time anyone found
+        # out was the first time a release was attempted. The end-to-end jobs
+        # build it on Linux.
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -113,23 +131,21 @@ jobs:
       - run: pnpm --dir ui install --frozen-lockfile
       - run: pnpm --dir ui test
       - run: pnpm --dir ui build
-      # Only the Linux build's output is kept: it is what the end-to-end job
-      # consumes, and two jobs uploading one name is an error.
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux'
-        with:
-          name: ui-dist
-          path: ui/dist
-          retention-days: 3
 
   e2e:
-    name: End to end — the UI against the real backend
+    name: End to end — the UI against the real backend (${{ matrix.shard }} of 2)
     needs: [ui]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: ui/package.json
@@ -153,11 +169,11 @@ jobs:
           exit 1
       - run: pnpm --dir ui build
       - run: cargo build -p nocturne-server
-      - run: pnpm --dir ui e2e
+      - run: pnpm --dir ui e2e --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: ui/test-results
           retention-days: 7
 
@@ -165,13 +181,20 @@ jobs:
   # test` never compiles it: without this, it could stop building the moment a
   # feature crate changes and nobody would find out until a release.
   desktop:
-    name: Desktop shell — it still compiles
-    runs-on: ubuntu-24.04
+    name: Desktop shell — it still compiles (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the Linux WebView dependencies Tauri needs
+        if: runner.os == 'Linux'
         # Unlike the interop peers these are needed to build at all, so a
         # failure here is a real failure — but it is usually a transient one.
         run: |
