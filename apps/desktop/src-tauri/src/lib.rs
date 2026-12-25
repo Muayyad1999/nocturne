@@ -20,6 +20,8 @@ pub mod startup;
 pub mod stopping;
 #[cfg(test)]
 mod testing;
+#[cfg(windows)]
+mod toast;
 pub mod tray;
 
 use std::path::{Path, PathBuf};
@@ -79,6 +81,21 @@ impl notify::Window for MainWindow {
     }
 
     fn show(&self, notification: notify::Notification) {
+        #[cfg(windows)]
+        if KEEP.load(std::sync::atomic::Ordering::SeqCst) {
+            let forward = self.handle.clone();
+            let identifier = self.handle.config().identifier.clone();
+            let shown = toast::show(
+                &identifier,
+                &notification.title,
+                &notification.body,
+                move || {
+                    bring_forward(&forward);
+                },
+            );
+            tracing::info!(?shown, "by hand: a kept notification");
+            return;
+        }
         let shown = self
             .handle
             .notification()
@@ -271,10 +288,48 @@ fn start(
     tauri::async_runtime::spawn(tray::count_alerts(&state.app, move |firing| {
         tray::show_count(&count_handle, &signs, firing);
     }));
+    by_hand(&state.app);
     if let Err(err) = open_main_window(handle, &state) {
         tracing::error!(%err, "the window could not be created");
         cannot_start(handle, &format!("the window could not be created: {err}"));
     }
+}
+
+/// For one commit: whether notifications are shown by `toast.rs`.
+static KEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For one commit, and out again with the next: calls that a script leaves
+/// as files in a folder of its own, so that a look at the program on a
+/// Windows desktop can change a setting and raise an alert.
+fn by_hand(app: &App) {
+    let Ok(door) = std::env::var("NOCTURNE_BY_HAND") else {
+        return;
+    };
+    let (app, door) = (app.clone(), PathBuf::from(door));
+    tauri::async_runtime::spawn(async move {
+        for n in 1_u32.. {
+            let ask = door.join(format!("do-{n}.json"));
+            let asked = loop {
+                if let Ok(text) = std::fs::read_to_string(&ask) {
+                    break serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            };
+            let method = asked["method"].as_str().unwrap_or_default();
+            let answer = if method == "by_hand.keep" {
+                KEEP.store(true, std::sync::atomic::Ordering::SeqCst);
+                serde_json::json!({ "ok": null })
+            } else {
+                match app.rpc(method, asked["params"].clone()).await {
+                    Ok(answer) => serde_json::json!({ "ok": answer }),
+                    Err(err) => serde_json::json!({ "error": err.to_string() }),
+                }
+            };
+            let part = door.join(format!("done-{n}.part"));
+            let _ = std::fs::write(&part, answer.to_string());
+            let _ = std::fs::rename(&part, door.join(format!("done-{n}.json")));
+        }
+    });
 }
 
 /// What the dialogs and messages call this program: the edition's own name.
