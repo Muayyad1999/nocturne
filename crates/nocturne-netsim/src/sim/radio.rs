@@ -499,11 +499,10 @@ impl World {
             return;
         };
         let Some(old) = run.on else {
-            let serving = matches!(run.sig, Some(Signature::Root { .. }));
-            let somewhere = self
-                .radio_settings(root)
-                .and_then(|s| s.channel_to_serve(None, &self.barred(root)));
-            if serving && somewhere.is_some() {
+            let is_root = matches!(run.sig, Some(Signature::Root { .. }));
+            let settings = self.radio_settings(root).filter(|_| is_root);
+            let somewhere = settings.and_then(|s| s.channel_to_serve(None, &self.barred(root)));
+            if somewhere.is_some() {
                 self.take_channel(root, None);
             }
             return;
