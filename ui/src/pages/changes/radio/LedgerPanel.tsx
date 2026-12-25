@@ -95,6 +95,7 @@ export function LedgerPanel({ read, facts, change }: LedgerPanelProps) {
           <p className={styles.text}>
             A revert counts as armed until a read of its device shows it gone. Until then Nocturne refuses every radio
             change that involves that device, except its removal and, where the revert can do no harm, a move home.
+            While its line is in the device’s configuration, every other change to that device is refused as well.
             {before}
           </p>
           {(['device', 'peer'] as const).map((end) => {

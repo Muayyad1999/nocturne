@@ -16,6 +16,7 @@ import type {
   TargetResult,
   TargetState,
 } from '@/api/types/changes';
+import type { Job } from '@/api/types/core';
 import type { StatusTone } from '@/design/tone';
 
 // --------------------------------------------------------------------- words
@@ -226,6 +227,21 @@ export function rollbackCandidates(change: Change): string[] {
           target.result.state === 'guard_fired'),
     )
     .map((target) => target.device_id);
+}
+
+/**
+ * Why the last planning came to nothing, from its job. The change itself only
+ * goes back to being a draft, so without this a refusal is a toast that has
+ * gone by the time anybody opens the page.
+ */
+export function planRefusal(
+  change: Pick<Change, 'targets'>,
+  job: Pick<Job, 'kind' | 'state' | 'error'> | undefined,
+): string | undefined {
+  if (job?.kind !== 'changes.plan' || job.state !== 'failed' || !job.error) return undefined;
+  if (change.targets.every((target) => target.plan != null)) return undefined;
+  // With one device the count in front of the reason says nothing.
+  return change.targets.length === 1 ? job.error.replace(/^1 of 1 devices could not be planned: /, '') : job.error;
 }
 
 // ------------------------------------------------------------ the undo link

@@ -53,6 +53,24 @@
   flex: none;
 }
 
+.points {
+  margin: 0;
+  padding-left: var(--sp-20);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+  list-style: disc;
+}
+
+.points li {
+  max-width: 90ch;
+  overflow-wrap: anywhere;
+}
+
+.bar[data-long] {
+  position: static;
+}
+
 .row {
   display: flex;
   flex-wrap: wrap;

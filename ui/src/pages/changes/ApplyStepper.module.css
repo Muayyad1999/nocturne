@@ -42,8 +42,10 @@
 }
 
 .name {
+  min-width: 0;
   color: var(--text-1);
   font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
 }
 
 .step[data-status='waiting'] .name {

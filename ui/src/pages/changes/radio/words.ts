@@ -28,7 +28,7 @@ import type {
 } from '@/api/types/changes';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, formatDuration } from '@/lib/format';
-import { RISK_LABEL, TARGET_STATE_LABEL } from '../change';
+import { RISK_LABEL, TARGET_STATE_LABEL, type Linked, type UndoNotice } from '../change';
 
 export type RadioStep = RadioPlan['step'];
 
@@ -444,12 +444,14 @@ export function stopSentence(facts: RadioFacts): string {
   }
 }
 
-/** Why a change has no way back, in the engine's words; nothing for a retune, which has one. */
-export function noUndo(facts: RadioFacts): string | undefined {
+/** Why a change has no way back; nothing for a retune that has one. */
+export function noUndo(facts: RadioFacts, change?: Pick<Change, 'targets'>): string | undefined {
   const { step, intent } = facts;
   switch (step) {
     case 'retune':
-      return undefined;
+      return change && throughRadar(change)
+        ? 'Nocturne does not move this link back: the channel it left is a radar channel, or one whose radar status is not known.'
+        : undefined;
     case 'prepare':
       return `Nocturne does not take entries out of a slave’s list${
         intent?.type === 'radio_prepare' ? `; this change adds ${frequencies(intent.add)}` : ''
@@ -507,6 +509,46 @@ export function undoSentence(role: 'undo' | 'original', state: ChangeState, fact
     default:
       return 'It did not end as planned: read below how it ended. Until the radio is back on that channel, the change it undoes still stands.';
   }
+}
+
+/**
+ * The notices of an undo link in the words of a retune. The ones made for
+ * configuration say that a device goes back to what it held before; here only
+ * the channel moves.
+ */
+export function radioNotices(
+  notices: readonly UndoNotice[],
+  facts: RadioFacts,
+  own: ChangeState,
+  linked: { undoes: Linked; undoneBy: Linked },
+): UndoNotice[] {
+  return notices.map((notice) => {
+    if (notice.role === 'undo') {
+      const unread =
+        linked.undoes.status === 'unreadable'
+          ? ` (The change it undoes could not be read: ${linked.undoes.message})`
+          : '';
+      return { ...notice, sentence: `${undoSentence('undo', own, facts)}${unread}` };
+    }
+    return linked.undoneBy.status === 'found'
+      ? { ...notice, sentence: undoSentence('original', linked.undoneBy.change.state, facts) }
+      : notice;
+  });
+}
+
+/**
+ * Whether the way back of a retune is offered. The engine refuses one to a
+ * radar channel or one whose status is not known, and the plan already said
+ * so when it was approved.
+ */
+export function canUndo(facts: RadioFacts, change: Pick<Change, 'state' | 'undoes' | 'targets'>): boolean {
+  return facts.step === 'retune' && change.state === 'applied' && !change.undoes && !throughRadar(change);
+}
+
+function throughRadar(change: Pick<Change, 'targets'>): boolean {
+  return change.targets.some((target) =>
+    target.plan?.protected_hits.some((hit) => hit.kind === 'radio_return_through_radar'),
+  );
 }
 
 // ----------------------------------------------------------- what was checked

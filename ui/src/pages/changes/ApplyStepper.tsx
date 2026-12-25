@@ -7,7 +7,7 @@
  * reported is "waiting" — never a tick.
  */
 
-import { Check, Circle, CircleDashed, CircleSlash, X } from 'lucide-react';
+import { Check, CircleDashed, CircleSlash, X } from 'lucide-react';
 import type { Check as VerifyCheck, TargetResult } from '@/api/types/changes';
 import { Spinner } from '@/design/Spinner';
 import { formatTime } from '@/lib/time';
@@ -72,7 +72,7 @@ function checkState(check: VerifyCheck): CheckState {
   return check.ok ? 'passed' : 'failed';
 }
 
-const CHECK_ICON = { passed: Check, failed: Circle, 'not run': CircleSlash } as const;
+const CHECK_ICON = { passed: Check, failed: X, 'not run': CircleSlash } as const;
 
 /** The post-change checks: passed, failed or not run, with the engine's own words. */
 export function Checks({ checks, label }: ChecksProps) {

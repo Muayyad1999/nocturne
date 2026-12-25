@@ -6,6 +6,8 @@
  * browser has no business showing one.
  */
 
+import { plural } from '@/lib/format';
+import { formatDateTime } from '@/lib/time';
 import { channelText, inSeconds, startPeer, type RadioFacts } from './words';
 
 export interface KeyFigure {
@@ -157,9 +159,6 @@ export function timingOf(facts: RadioFacts): Timing | undefined {
 
 // ------------------------------------------------------------------ the lapse
 
-/** What the engine allows where the setting could not be read (`changes.radio.plan_valid_h`). */
-export const PLAN_VALID_H = 12;
-
 export interface Lapse {
   at: number;
   hours: number;
@@ -167,9 +166,22 @@ export interface Lapse {
   lapsed: boolean;
 }
 
-/** When a planned radio change can no longer be approved or applied. */
-export function lapseOf(plannedAt: number, validHours: number | null | undefined, now: number): Lapse {
-  const hours = validHours != null && validHours > 0 ? validHours : PLAN_VALID_H;
-  const at = plannedAt + hours * 3_600_000;
-  return { at, hours, lapsed: now >= at };
+/**
+ * When a planned radio change can no longer be approved or applied
+ * (`changes.radio.plan_valid_h`). Nothing while that setting is not known:
+ * the engine then says it when it is asked, and this screen does not guess.
+ */
+export function lapseOf(
+  plannedAt: number,
+  validHours: number | null | undefined,
+  now: number,
+): Lapse | undefined {
+  if (validHours == null || validHours <= 0) return undefined;
+  const at = plannedAt + validHours * 3_600_000;
+  return { at, hours: validHours, lapsed: now >= at };
+}
+
+/** For whoever approves now what somebody applies later. */
+export function lapseSentence({ at, hours }: Lapse): string {
+  return `The plan lapses at ${formatDateTime(at)}, ${plural(hours, 'hour')} after it was worked out.`;
 }

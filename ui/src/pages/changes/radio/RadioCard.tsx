@@ -8,8 +8,9 @@
  * link it is about to take down, and a revert the device carries out by
  * itself. Those are what this shows, from the plan and nothing else.
  *
- * Opening it tells the approve bar that this plan has been read, as the
- * ordinary card does, and a plan that is replaced while it is open does not.
+ * A radio change has one device, so the card is open from the start. The first
+ * plan it shows counts as read, as opening the ordinary card does; one that
+ * replaces it under the reader's eyes does not until the card is opened again.
  */
 
 import { ArrowRight, ChevronRight, ShieldAlert, TriangleAlert } from 'lucide-react';
@@ -54,7 +55,6 @@ import {
   linkEffect,
   noUndo,
   operationWords,
-  planningSentence,
   SETTING_OPENED,
   targetStateLabel,
   whatItDoes,
@@ -72,8 +72,7 @@ export interface RadioCardProps {
   ledger: LedgerRead;
   /** When the plan stops counting. */
   lapse?: Lapse;
-  defaultOpen?: boolean;
-  /** Called with the plan's hash the first time the card is opened. */
+  /** Called once with the hash of each plan that counts as read. */
   onSeen?: (planHash: string) => void;
 }
 
@@ -84,30 +83,23 @@ export function RadioCard({
   protectedDevice,
   ledger,
   lapse,
-  defaultOpen = false,
   onSeen,
 }: RadioCardProps) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(true);
   const plan = target.plan ?? undefined;
   const result = target.result ?? undefined;
   const hits = plan?.protected_hits ?? [];
   const { device } = facts;
 
-  // The same two rules as the ordinary card: opening it is what "the plan was
-  // read" means, and a plan that arrives while it is open was not asked for.
   const seen = useRef<string | null>(null);
   const markSeen = () => {
     if (!plan || seen.current === plan.plan_hash) return;
     seen.current = plan.plan_hash;
     onSeen?.(plan.plan_hash);
   };
-  const opened = useRef(false);
   useEffect(() => {
-    if (!defaultOpen || opened.current) return;
-    opened.current = true;
-    setOpen(true);
-    markSeen();
-  }, [defaultOpen, plan?.plan_hash]);
+    if (open && seen.current === null) markSeen();
+  }, [plan?.plan_hash]);
 
   return (
     <section className={card.card} data-open={open || undefined} data-testid="device-card" data-kind="radio">
@@ -133,7 +125,7 @@ export function RadioCard({
           <span className={card.count}>{plan ? kindLabel(facts) : `${kindLabel(facts)} · not planned yet`}</span>
           {plan && hits.length > 0 && (
             <Badge tone="crit" data-testid="hit-count">
-              {plural(hits.length, 'protected resource')}
+              {hits.length} to confirm by name
             </Badge>
           )}
           {plan && <Badge tone={riskTone(plan.risk.level)}>{RISK_LABEL[plan.risk.level]}</Badge>}
@@ -178,12 +170,9 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 function Unplanned({ change, facts, ledger }: { change: Change; facts: RadioFacts; ledger: LedgerRead }) {
   return (
     <>
-      <div className={card.block}>
+      <Block title="What this will do">
         <p className={styles.lead}>{whatItDoes(facts)}</p>
-        <p className={styles.text}>
-          Nothing has been worked out for {facts.device} yet. {PLANNING_FIRST[facts.step]} {planningSentence(facts)}
-        </p>
-      </div>
+      </Block>
       <StoredReach facts={facts} />
       <Block title="Armed reverts">
         <LedgerPanel read={ledger} facts={facts} change={change} />
@@ -191,14 +180,6 @@ function Unplanned({ change, facts, ledger }: { change: Change; facts: RadioFact
     </>
   );
 }
-
-const PLANNING_FIRST: Record<RadioFacts['step'], string> = {
-  retune: 'Planning works out the exact lines, the deadlines and the way back.',
-  prepare: 'Planning works out the exact lines and the way back.',
-  survey: 'Planning works out what the survey covers and how long the link may be down.',
-  drill: 'Planning works out the exact lines and what the test can touch.',
-  guard_remove: 'Planning works out the one line that removes it.',
-};
 
 /** The way to the device from the stored reads: a plan walks it again. */
 function StoredReach({ facts }: { facts: RadioFacts }) {
@@ -516,7 +497,7 @@ function Outcome({
 }) {
   const { device } = facts;
   const running = change.state === 'applying';
-  const none = noUndo(facts);
+  const none = noUndo(facts, change);
   const sent = result?.sent ?? [];
   return (
     <Block title={running ? 'How far it is' : 'How it went'}>

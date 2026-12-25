@@ -11,7 +11,7 @@ import {
   retune,
   survey,
 } from '../../../../tests/support/radioChanges';
-import { keyFigures, lapseOf, PLAN_VALID_H, timingOf } from './timing';
+import { keyFigures, lapseOf, lapseSentence, timingOf } from './timing';
 import { radioFacts, type RadioFacts } from './words';
 
 const facts = (change: ChangeView): RadioFacts => radioFacts(change, change.targets[0]!, NAMES, false)!;
@@ -112,12 +112,15 @@ describe('the deadlines of a longer list', () => {
 describe('a plan that lapses', () => {
   it('counts for the hours the engine’s setting gives it', () => {
     expect(lapseOf(NOW, 2, NOW + HOUR)).toEqual({ at: NOW + 2 * HOUR, hours: 2, lapsed: false });
-    expect(lapseOf(NOW, 2, NOW + 2 * HOUR).lapsed).toBe(true);
+    expect(lapseOf(NOW, 2, NOW + 2 * HOUR)?.lapsed).toBe(true);
   });
 
-  it('falls back on the engine’s default when the setting was not read', () => {
-    for (const unread of [undefined, null, 0]) {
-      expect(lapseOf(NOW, unread, NOW)).toEqual({ at: NOW + PLAN_VALID_H * HOUR, hours: 12, lapsed: false });
-    }
+  it('is not given a time while the setting is not known', () => {
+    for (const unread of [undefined, null, 0]) expect(lapseOf(NOW, unread, NOW + 400 * HOUR)).toBeUndefined();
+  });
+
+  it('says how long after it was worked out', () => {
+    expect(lapseSentence(lapseOf(NOW, 12, NOW)!)).toMatch(/^The plan lapses at 2026-11-15 \d\d:\d\d.*, 12 hours after it was worked out\.$/);
+    expect(lapseSentence(lapseOf(NOW, 1, NOW)!)).toMatch(/, 1 hour after it was worked out\.$/);
   });
 });
