@@ -9,6 +9,7 @@
 //! devices, reached through the simulator, and what their tables name exists
 //! only inside the lab: nothing is ever sent to it.
 
+use nocturne_app::App;
 use nocturne_app::jobs::JobState;
 use nocturne_app::model::{Device, collections::DEVICES};
 use nocturne_app::testing::{FakeDevice, FakeNeighbor, Lab};
@@ -143,6 +144,37 @@ fn replace_capabilities(text: &str, device: &str, capabilities: &str) -> String 
         out.push('\n');
     }
     out
+}
+
+/// The scan's own record, as the list of scans shows it.
+async fn scan_record(lab: &Lab, scan_id: &str) -> Value {
+    let read = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+        .await
+        .expect("the scan can be read");
+    read["scan"].clone()
+}
+
+/// Give a fake device an ARP cache of `count` hosts, 10.0.4.1 onwards, and no
+/// neighbours: what a switch in front of a floor of machines knows.
+fn arp_table(fake: &FakeDevice, count: usize) {
+    let mut table =
+        String::from("Protocol  Address          Age (min)  Hardware Addr   Type   Interface\n");
+    for index in 0..count {
+        let address = std::net::Ipv4Addr::from(u32::from_be_bytes([10, 0, 4, 1]) + index as u32);
+        table.push_str(&format!(
+            "Internet  {address:<16}  4   001b.21aa.{index:04x}  ARPA   Vlan10\n"
+        ));
+    }
+    fake.with(|state| {
+        state.neighbors.clear();
+        state.outputs.insert(
+            "show cdp neighbors detail".to_string(),
+            "Total cdp entries displayed : 0\n".to_string(),
+        );
+        state.outputs.insert("show ip arp".to_string(), table);
+    });
 }
 
 async fn crawl(lab: &Lab, params: Value) -> (String, nocturne_app::jobs::Job) {
@@ -623,6 +655,7 @@ async fn a_seed_that_cannot_be_read_is_reported_and_the_crawl_carries_on() {
         .unwrap()
         .to_string();
     probes.host("10.0.0.9", FakeHost::alive());
+    let mut events = support::Events::new(&lab.app);
 
     let (scan_id, job) = crawl(
         &lab,
@@ -645,6 +678,19 @@ async fn a_seed_that_cannot_be_read_is_reported_and_the_crawl_carries_on() {
     let hosts = support::hosts(&lab.app, &scan_id).await;
     assert_eq!(hosts.len(), 1);
     assert_eq!(hosts[0]["address"], "10.0.0.9");
+
+    // What GHOST knows is missing from the finds, and the record says that
+    // there is something missing, not only the log.
+    let record = scan_record(&lab, &scan_id).await;
+    assert_eq!(record["devices_read"], 1, "{record:#}");
+    assert_eq!(record["devices_failed"], 1, "{record:#}");
+    let finished = events.of("discovery.finished");
+    assert_eq!(finished.len(), 1);
+    assert_eq!(
+        finished[0]["summary"]["seeds_read"], 1,
+        "a device that could not be read was not read: {:#}",
+        finished[0]
+    );
 }
 
 #[tokio::test]
@@ -664,6 +710,147 @@ async fn crawling_with_no_seeds_at_all_is_refused() {
         .await
         .unwrap_err();
     assert_eq!(error.code, "not_found");
+}
+
+#[tokio::test]
+async fn an_empty_list_of_seeds_is_refused_and_does_not_become_every_device() {
+    let (lab, _probes) = support::lab(&["SW1", "SW2"]).await;
+    let error = lab
+        .app
+        .rpc("discovery.crawl", json!({"seed_device_ids": []}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invalid");
+    assert!(
+        error.message.contains("no devices were named"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        lab.app.rpc("discovery.scans", json!({})).await.unwrap(),
+        json!([]),
+        "nothing was started"
+    );
+
+    // Everything is what a request that names no seeds at all asks for.
+    let (scan_id, job) = crawl(&lab, json!({"depth": 1, "use_arp": false})).await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(scan_record(&lab, &scan_id).await["targets"], "SW1, SW2");
+}
+
+// ------------------------------------------------- how a crawl runs and ends
+
+#[tokio::test]
+async fn a_crawl_that_is_stopped_keeps_what_it_found_and_says_it_was_stopped() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    arp_table(&fake, 40);
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    // Two at a time, and each probe slow enough that the crawl cannot be over
+    // before it is stopped, however fast the machine is.
+    probes.delay(std::time::Duration::from_millis(40));
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"concurrency": 2, "ports": "22"}}),
+        )
+        .await
+        .unwrap();
+    let mut events = support::Events::new(&lab.app);
+
+    let started = lab
+        .app
+        .rpc(
+            "discovery.crawl",
+            json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": true}),
+        )
+        .await
+        .unwrap();
+    let (scan_id, job_id) = (
+        started["scan_id"].as_str().unwrap().to_string(),
+        started["job_id"].as_str().unwrap().to_string(),
+    );
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let found = support::hosts(&lab.app, &scan_id).await.len();
+        if found > 0 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the crawl never got as far as a find"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    lab.app
+        .rpc("jobs.cancel", json!({"id": job_id}))
+        .await
+        .unwrap();
+    let job = nocturne_app::jobs::wait(&lab.app, &job_id).await.unwrap();
+    assert_eq!(job.state, JobState::Cancelled);
+
+    let sent = probes.sent().len();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        probes.sent().len(),
+        sent,
+        "a crawl that was stopped sends nothing more, not even the rest of a probe"
+    );
+    assert!(sent < 80, "it was stopped before the end: {sent} of 80");
+
+    let record = scan_record(&lab, &scan_id).await;
+    assert_eq!(
+        record["state"], "cancelled",
+        "a crawl that was stopped is not running for ever: {record:#}"
+    );
+    assert!(record["finished_at"].as_i64().is_some(), "{record:#}");
+    let kept = support::hosts(&lab.app, &scan_id).await.len();
+    assert!(kept > 0 && kept < 40, "what it had found is kept: {kept}");
+    assert_eq!(record["found"], kept as u64);
+    assert_eq!(record["probed"], kept as u64);
+    let finished = events.of("discovery.finished");
+    assert_eq!(finished.len(), 1, "a screen that watches it is told");
+    assert_eq!(finished[0]["summary"]["state"], "cancelled");
+}
+
+#[tokio::test]
+async fn a_crawl_probes_as_many_at_once_as_the_settings_allow_and_reports_them_in_order() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    arp_table(&fake, 12);
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    probes.delay(std::time::Duration::from_millis(60));
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"concurrency": 4, "ports": "22"}}),
+        )
+        .await
+        .unwrap();
+    let mut events = support::Events::new(&lab.app);
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": true}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(support::hosts(&lab.app, &scan_id).await.len(), 12);
+    assert_eq!(
+        probes.most_at_once(),
+        4,
+        "four at a time: not one after another, and never more than allowed"
+    );
+    let announced: Vec<String> = events
+        .of("discovery.found")
+        .iter()
+        .map(|event| event["host"]["address"].as_str().unwrap().to_string())
+        .collect();
+    let in_order: Vec<String> = (1..=12).map(|last| format!("10.0.4.{last}")).collect();
+    assert_eq!(
+        announced, in_order,
+        "in the order of the table, whichever answered first"
+    );
 }
 
 // ------------------------------------------------------------------- labs
@@ -738,6 +925,7 @@ async fn lab_chain() -> (Lab, Arc<FakeProbes>, String) {
 #[tokio::test]
 async fn a_crawl_from_a_lab_device_sends_nothing_and_names_the_lab_devices_it_meets() {
     let (lab, probes, community) = lab_chain().await;
+    let mut events = support::Events::new(&lab.app);
 
     let (scan_id, job) = crawl(
         &lab,
@@ -775,6 +963,13 @@ async fn a_crawl_from_a_lab_device_sends_nothing_and_names_the_lab_devices_it_me
         .map(|host| host["address"].as_str().unwrap())
         .collect();
     assert_eq!(addresses, ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.50"]);
+
+    let announced = events.of("discovery.found").len();
+    assert_eq!(
+        announced,
+        hosts.len(),
+        "every address is announced as it is met, managed or not"
+    );
 
     // Each address a lab device reported is matched to the lab device that
     // holds it, read through the simulator.
@@ -838,6 +1033,117 @@ async fn a_crawl_from_a_lab_device_sends_nothing_and_names_the_lab_devices_it_me
         .await
         .unwrap();
     assert_eq!(new["hosts"], json!([]));
+}
+
+#[tokio::test]
+async fn a_crawl_that_reports_a_great_many_addresses_stops_announcing_them_one_by_one() {
+    let (lab, probes) = support::lab(&["SW1"]).await;
+    arp_table(lab.fake("SW1"), 230);
+    let mut events = support::Events::new(&lab.app);
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [lab.id("SW1")], "depth": 1, "use_arp": true}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(probes.sent(), []);
+    assert_eq!(
+        support::hosts(&lab.app, &scan_id).await.len(),
+        230,
+        "every find is in the results"
+    );
+    assert_eq!(
+        events.of("discovery.found").len() as u64,
+        crate::scan::FOUND_EVENTS,
+        "but the bus every window shares carries no more than a sweep's share"
+    );
+    let progress = events.of("discovery.progress");
+    assert!(
+        progress
+            .last()
+            .is_some_and(|last| last["streaming"] == false
+                && last["found"] == 230
+                && last["scan_id"] == scan_id.as_str()),
+        "and a screen is told to read the rest: {progress:?}"
+    );
+    assert!(
+        job.log
+            .iter()
+            .any(|line| line.message.contains("rather than in events")),
+        "{:?}",
+        job.log
+    );
+}
+
+/// What `labs.exposed` answers in these tests: rows as the lab feature lists
+/// them (`crates/nocturne-lab/src/expose.rs`, `ExposedRow`).
+#[derive(Default)]
+struct Exposed(parking_lot::Mutex<Vec<Value>>);
+
+#[tokio::test]
+async fn a_lab_console_served_over_ssh_is_crawled_as_the_lab_device_it_is() {
+    let (lab, probes) = support::lab_with(&["SW2"], |builder| {
+        builder.state(Exposed::default());
+        builder.router.add(
+            "labs.exposed",
+            |app: App, _: nocturne_app::NoParams| async move {
+                Ok(app.state::<Exposed>().0.lock().clone())
+            },
+        );
+    })
+    .await;
+    support::readdress(lab.fake("SW2"), "10.0.0.2");
+    // SW1's console is served on loopback with `labs.expose` and was joined to
+    // the inventory like any SSH device: its record names no lab.
+    let fake = FakeDevice::new("SW1");
+    neighbours(
+        &fake,
+        &[
+            ("GigabitEthernet0/1", "SW2", "10.0.0.2", "Switch IGMP"),
+            ("GigabitEthernet0/24", "PRN1", "10.0.0.50", "Host"),
+        ],
+    );
+    let (console, server) = support::on_the_network(&lab, &fake, "HQ").await;
+    lab.app.state::<Exposed>().0.lock().push(json!({
+        "id": "exposed-1", "lab_id": "testlab", "lab": "testlab", "node": "SW1",
+        "protocol": "ssh", "address": server.local_addr().to_string(), "opened_at": 1,
+    }));
+    for address in ["10.0.0.2", "10.0.0.50"] {
+        probes.host(address, FakeHost::alive().port(80, None));
+    }
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [console], "depth": 1, "use_arp": false}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(
+        probes.sent(),
+        [],
+        "what a simulated device knows is simulated, however it was read"
+    );
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(hosts.len(), 2);
+    for host in &hosts {
+        assert_eq!(host["lab_id"], "testlab", "{host:#}");
+    }
+    assert_eq!(
+        support::host_at(&hosts, "10.0.0.2")["device_id"],
+        lab.id("SW2"),
+        "matched to the lab's own device"
+    );
+
+    // Once the console is no longer served there, whatever answers at that
+    // address and port is an ordinary device, and so are its neighbours.
+    lab.app.state::<Exposed>().0.lock().clear();
+    crawl(
+        &lab,
+        json!({"seed_device_ids": [console], "depth": 1, "use_arp": false}),
+    )
+    .await;
+    assert!(!probes.sent().is_empty());
 }
 
 #[tokio::test]
@@ -1086,6 +1392,11 @@ async fn a_crawl_never_probes_what_a_sweep_may_not_touch() {
             "{reason:?}"
         );
     }
+    assert_eq!(
+        scan_record(&lab, &scan_id).await["allow_public"],
+        false,
+        "nothing was sent to a public address"
+    );
 
     // Public space is probed only when the crawl asks and the settings allow.
     let refused = lab
@@ -1104,12 +1415,33 @@ async fn a_crawl_never_probes_what_a_sweep_may_not_touch() {
         )
         .await
         .unwrap();
+    // Allowed by the settings and not asked for: the crawl's own choice, and
+    // the reason says so instead of pointing at the settings.
+    let (scan_id, _) = crawl(
+        &lab,
+        json!({"seed_device_ids": [edge], "depth": 1, "use_arp": false}),
+    )
+    .await;
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let reason = support::evidence_for(support::host_at(&hosts, "203.0.113.1"), "address");
+    assert!(
+        reason.len() == 1
+            && reason[0].starts_with("user: ")
+            && reason[0].contains("was not asked to probe public"),
+        "{reason:?}"
+    );
+
     let (scan_id, job) = crawl(
         &lab,
         json!({"seed_device_ids": [edge], "depth": 1, "use_arp": false, "allow_public": true}),
     )
     .await;
     assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(
+        scan_record(&lab, &scan_id).await["allow_public"],
+        true,
+        "the record says that public address space was probed"
+    );
     let hosts = support::hosts(&lab.app, &scan_id).await;
     assert_eq!(support::host_at(&hosts, "203.0.113.1")["alive"], true);
     assert_eq!(

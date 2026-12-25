@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::support::{self, FakeHost};
 use crate::db;
-use crate::model::Scan;
+use crate::model::{Found, Scan};
 
 #[tokio::test]
 async fn a_running_scan_can_be_read_while_it_runs() {
@@ -171,13 +171,31 @@ async fn a_scan_interrupted_by_a_restart_is_not_left_running() {
         state: "running".into(),
         started_at: 1,
         planned: 254,
+        probed: 40,
+        probes_sent: 280,
         ..Scan::default()
     };
+    // What a running scan writes as it goes: its finds, and how far it is.
+    let mut answered = Found {
+        address: "10.0.0.7".into(),
+        alive: true,
+        via: "icmp".into(),
+        ..Found::default()
+    };
+    answered.say("alive", "icmp", "answered an echo request in 0.4 ms");
     {
         let builder = AppBuilder::new(AppConfig::at(dir.path())).unwrap();
-        builder
-            .store()
-            .put(db::SCANS, &interrupted.id, &interrupted)
+        let store = builder.store();
+        store.put(db::SCANS, &interrupted.id, &interrupted).unwrap();
+        store
+            .put(
+                db::HOSTS,
+                &interrupted.id,
+                &db::HostDoc {
+                    scan_id: interrupted.id.clone(),
+                    hosts: vec![answered],
+                },
+            )
             .unwrap();
     }
 
@@ -200,10 +218,58 @@ async fn a_scan_interrupted_by_a_restart_is_not_left_running() {
         scan["scan"]["error"]
     );
     assert!(scan["scan"]["finished_at"].as_i64().unwrap() > 0);
-    assert!(
-        scan["hosts"].as_array().unwrap().is_empty(),
-        "it recorded no finds, and none are invented for it"
+    // It did not finish, and it is not made to look as if nothing answered:
+    // what it had found and sent by then is on its record.
+    let hosts = scan["hosts"].as_array().unwrap();
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts[0]["address"], "10.0.0.7");
+    assert_eq!(scan["scan"]["found"], 1);
+    assert_eq!(scan["scan"]["new"], 1);
+    assert_eq!(scan["scan"]["identified"], 0);
+    assert_eq!(scan["scan"]["probed"], 40);
+    assert_eq!(scan["scan"]["probes_sent"], 280);
+}
+
+#[tokio::test]
+async fn a_running_scans_record_says_how_far_it_is() {
+    let (lab, probes) = support::lab(&[]).await;
+    for last in 1..=60u8 {
+        probes.host(&format!("10.0.0.{last}"), FakeHost::alive());
+    }
+    // One at a time and slow, so that it runs for longer than the second or so
+    // between two writes of its record, however fast the machine is.
+    probes.delay(Duration::from_millis(50));
+    let started = lab
+        .app
+        .rpc(
+            "discovery.scan",
+            json!({"targets": "10.0.0.1-10.0.0.60", "ports": "", "concurrency": 1}),
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let midway = loop {
+        let scans = lab.app.rpc("discovery.scans", json!({})).await.unwrap();
+        if scans[0]["found"].as_u64().unwrap() > 0 || scans[0]["state"] != "running" {
+            break scans[0].clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the record of a running scan never moved: {scans:#}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(
+        midway["state"], "running",
+        "written while it runs, for whoever has to pick up after it: {midway:#}"
     );
+    assert_eq!(midway["job_id"], started["job_id"]);
+    assert!(midway["probed"].as_u64().unwrap() > 0, "{midway:#}");
+    assert!(midway["probes_sent"].as_u64().unwrap() > 0, "{midway:#}");
+    lab.app
+        .rpc("jobs.cancel", json!({"id": started["job_id"]}))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

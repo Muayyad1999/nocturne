@@ -26,14 +26,15 @@ use crate::settings::DiscoverySettings;
 use crate::targets;
 
 /// How many `discovery.found` events one scan streams before it asks the UI
-/// to read the results instead. A /16 of answering hosts must not push tens
-/// of thousands of payloads through a bus every window shares.
-const FOUND_EVENTS: u64 = 200;
+/// to read the results instead. A /16 of answering hosts, or a crawl through
+/// a hundred ARP tables, must not push tens of thousands of payloads through
+/// a bus every window shares.
+pub(crate) const FOUND_EVENTS: u64 = 200;
 /// How often a scan writes what it has found so far, and how often it
 /// publishes progress once it has stopped streaming finds.
-const FLUSH_EVERY: Duration = Duration::from_millis(750);
-/// The port SNMP is asked on.
-const SNMP_PORT: u16 = 161;
+pub(crate) const FLUSH_EVERY: Duration = Duration::from_millis(750);
+/// The UDP port SNMP is asked on unless a scan says otherwise.
+pub(crate) const SNMP_PORT: u16 = 161;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -135,6 +136,7 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
     db::state(app).start_live(&scan.id);
     db::put_scan(app, &scan)?;
     let scan_id = scan.id.clone();
+    let started = scan.clone();
     let notes = plan.notes.clone();
     let addresses = plan.addresses.clone();
     let concurrency = limits.concurrency as usize;
@@ -166,14 +168,12 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
         },
     );
 
-    let mut scan = db::get_scan(app, &scan_id)?;
-    scan.job_id = job.id.clone();
-    db::put_scan(app, &scan)?;
+    db::update_scan(app, &scan_id, |scan| scan.job_id = job.id.clone())?;
     app.audit(
         "discovery.scan",
         None,
-        format!("Started a discovery scan of `{}`", scan.targets),
-        json!({"scan_id": scan_id, "addresses": scan.planned, "allow_public": scan.allow_public}),
+        format!("Started a discovery scan of `{}`", started.targets),
+        json!({"scan_id": scan_id, "addresses": started.planned, "allow_public": started.allow_public}),
     );
     Ok(json!({"job_id": job.id, "scan_id": scan_id}))
 }
@@ -219,12 +219,14 @@ async fn run(
     let streamed = Arc::new(AtomicU64::new(0));
     let probed = Arc::new(AtomicU64::new(0));
 
-    // A ticker writes what has been found so far and keeps the UI's counters
-    // moving; the finds themselves stream as events until the cap.
+    // A ticker writes what has been found and sent so far, so that a scan the
+    // process does not live to finish still says how far it got, and keeps the
+    // UI's counters moving; the finds themselves stream as events until the cap.
     let flusher = {
-        let (app, scan_id, probed, streamed) = (
+        let (app, scan_id, context, probed, streamed) = (
             app.clone(),
             scan.id.clone(),
+            context.clone(),
             probed.clone(),
             streamed.clone(),
         );
@@ -240,6 +242,11 @@ async fn run(
                     return;
                 };
                 let _ = db::put_hosts(&app, &scan_id, &hosts);
+                let _ = db::update_scan(&app, &scan_id, |record| {
+                    record.probed = probed.load(Ordering::Relaxed) as u32;
+                    record.probes_sent = context.rate.sent();
+                    record.count(&hosts);
+                });
                 if streamed.load(Ordering::Relaxed) >= FOUND_EVENTS {
                     app.publish(
                         "discovery.progress",
@@ -293,6 +300,10 @@ async fn run(
             }
         })
         .await;
+    // What follows writes the final finds and counters. The ticker is stopped
+    // first, and waited for: one last tick must not write older ones over them.
+    flusher.abort();
+    let _ = flusher.await;
 
     let cancelled = results
         .iter()
@@ -303,6 +314,9 @@ async fn run(
         }
     }
 
+    // The finds stay live — readable as they were — until the final set is
+    // stored: what follows can take a while (it asks the resolver).
+    let mut hosts = state.live(&scan.id).unwrap_or_default();
     // The neighbour table knows the hardware address of every host on a
     // segment this machine is attached to — including hosts that ignored
     // every probe but could not ignore an ARP request.
@@ -311,7 +325,6 @@ async fn run(
         let neighbours = neighbour_map(&context).await;
         let swept: std::collections::HashSet<String> =
             addresses.iter().map(ToString::to_string).collect();
-        let mut hosts = state.end_live(&scan.id);
         let answered: std::collections::HashSet<String> =
             hosts.iter().map(|host| host.address.clone()).collect();
         for host in &mut hosts {
@@ -350,15 +363,11 @@ async fn run(
             );
             hosts.push(found);
         }
-        hosts.sort_by_key(|host| host.address.parse::<IpAddr>().ok());
-        db::put_hosts(&app, &scan.id, &hosts)?;
-        summarise(&mut scan, &hosts);
-    } else {
-        let hosts = state.end_live(&scan.id);
-        db::put_hosts(&app, &scan.id, &hosts)?;
-        summarise(&mut scan, &hosts);
     }
-    flusher.abort();
+    hosts.sort_by_key(|host| host.address.parse::<IpAddr>().ok());
+    db::put_hosts(&app, &scan.id, &hosts)?;
+    state.end_live(&scan.id);
+    scan.count(&hosts);
 
     scan.probed = probed.load(Ordering::Relaxed) as u32;
     scan.probes_sent = context.rate.sent();
@@ -402,7 +411,7 @@ async fn run(
         &json!({"scan_id": scan.id, "summary": summary}),
     );
     ctx.info(format!(
-        "{} of {} addresses answered; {} could be identified, {} are not in the inventory",
+        "{} of {} addresses answered: {} identified, {} new (neither in the inventory nor ignored)",
         scan.found, scan.probed, scan.identified, scan.new
     ));
     if cancelled {
@@ -437,12 +446,6 @@ async fn neighbour_map(context: &Context) -> HashMap<String, nocturne_netprobe::
         .into_iter()
         .map(|neighbour| (neighbour.address.clone(), neighbour))
         .collect()
-}
-
-pub fn summarise(scan: &mut Scan, hosts: &[Found]) {
-    scan.found = hosts.len() as u32;
-    scan.identified = hosts.iter().filter(|host| host.identified()).count() as u32;
-    scan.new = hosts.iter().filter(|host| host.is_new()).count() as u32;
 }
 
 fn parse_ports(request: &ScanRequest, settings: &DiscoverySettings) -> AppResult<Vec<u16>> {

@@ -22,7 +22,8 @@
 //! * **The SNMP credentials are the ones the request named**, and nothing
 //!   else is ever tried.
 //! * **A lab device's tables name addresses inside its lab.** A simulated
-//!   device is read through the simulator like any other, but an address it
+//!   device is read through the simulator like any other (or over real SSH,
+//!   when its console is served with `labs.expose`), but an address it
 //!   reports is not an address on the real network: nothing is ever sent to
 //!   it. It is matched to the lab's own devices — whose addresses are read
 //!   through the simulator when nothing has read them yet — and reported
@@ -34,10 +35,11 @@
 //!   candidate is still reported, with the reason it was not probed.
 
 use std::collections::{BTreeSet, HashSet};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt;
 use ipnet::IpNet;
 use nocturne_app::inventory::{self, DeviceInput};
 use nocturne_app::jobs::{self, JobCtx, JobSpec};
@@ -51,7 +53,7 @@ use crate::db;
 use crate::identify::{self, Context, Known};
 use crate::model::{Found, Scan, ToldBy};
 use crate::probe::Rate;
-use crate::scan::{finish_find, summarise};
+use crate::scan::{FLUSH_EVERY, FOUND_EVENTS, SNMP_PORT, finish_find};
 use crate::settings::DiscoverySettings;
 use crate::targets;
 
@@ -62,14 +64,15 @@ const ARP_PER_DEVICE: usize = 256;
 /// Next hops taken from one device's routing table, for the same reason.
 const ROUTES_PER_DEVICE: usize = 128;
 /// Candidates one crawl will probe, whatever its seeds hold.
-const MAX_CANDIDATES: usize = 4_096;
-const SNMP_PORT: u16 = 161;
+const MAX_CANDIDATES: u64 = 4_096;
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct CrawlRequest {
-    /// Devices to start from. Empty = every device in the inventory.
-    pub seed_device_ids: Vec<String>,
+    /// Devices to start from. Absent (or `null`) = every device in the
+    /// inventory. An empty list names none and is refused: a selection
+    /// filtered down to nothing must not become "everything".
+    pub seed_device_ids: Option<Vec<String>>,
     /// How many levels out from the seeds.
     pub depth: u32,
     /// SNMP credentials to try on candidates, in order. Nothing else is tried.
@@ -92,7 +95,7 @@ pub struct CrawlRequest {
 impl Default for CrawlRequest {
     fn default() -> Self {
         CrawlRequest {
-            seed_device_ids: Vec::new(),
+            seed_device_ids: None,
             depth: 2,
             credential_ids: Vec::new(),
             add: false,
@@ -122,33 +125,99 @@ struct Candidate {
 /// What a crawl may send to a candidate on the real network: a sweep's leash.
 struct Leash {
     never_scan: Vec<IpNet>,
+    /// Whether this crawl was asked to probe public space…
     allow_public: bool,
+    /// …and whether the settings would have let it.
+    public_allowed: bool,
 }
 
 impl Leash {
-    /// Why nothing may be sent to `address`, or `None` when it may be probed.
-    fn refuses(&self, address: IpAddr) -> Option<String> {
+    /// Why nothing may be sent to `address` — what the refusal rests on (an
+    /// evidence source) and a sentence — or `None` when it may be probed.
+    fn refuses(&self, address: IpAddr) -> Option<(&'static str, String)> {
         if self.never_scan.iter().any(|block| block.contains(&address)) {
-            return Some(format!(
-                "{address} is in the never-scan list under Settings → Discovery, so nothing was sent to it"
+            return Some((
+                "settings",
+                format!(
+                    "{address} is in the never-scan list under Settings → Discovery, so nothing was sent to it"
+                ),
             ));
         }
-        if !targets::is_internal(address) && !self.allow_public {
-            return Some(format!(
-                "{address} is a public address, and this crawl did not ask to probe public space (`allow_public`), so nothing was sent to it"
-            ));
+        if targets::is_internal(address) || self.allow_public {
+            return None;
         }
-        None
+        Some(if self.public_allowed {
+            (
+                "user",
+                format!(
+                    "{address} is a public address, and this crawl was not asked to probe public address space (`allow_public`), so nothing was sent to it"
+                ),
+            )
+        } else {
+            (
+                "settings",
+                format!(
+                    "{address} is a public address, and Settings → Discovery does not allow probing public address space, so nothing was sent to it"
+                ),
+            )
+        })
     }
 }
 
 /// How far a crawl goes and what it may do on the way.
 struct Plan {
     depth: u32,
+    /// Candidates probed at the same time.
+    concurrency: usize,
     add: bool,
     use_arp: bool,
     use_routes: bool,
     leash: Leash,
+    /// Consoles of lab devices served on this machine, and the lab of each.
+    consoles: Vec<(SocketAddr, String)>,
+}
+
+impl Plan {
+    /// The lab a device lives in, `None` on the real network.
+    ///
+    /// A lab console can be served over real SSH or Telnet (`labs.expose`) and
+    /// joined to the inventory like any other device. Its record names no lab,
+    /// but what answers there is a simulated device, and the addresses in its
+    /// tables are as simulated as they are when it is read directly.
+    fn lab_of(&self, device: &Device) -> Option<String> {
+        identify::lab_of(device).or_else(|| {
+            let address: IpAddr = device.address.trim().parse().ok()?;
+            let port = device
+                .port
+                .and_then(|port| u16::try_from(port).ok())
+                .unwrap_or(match device.transport {
+                    Transport::Telnet => identify::TELNET_PORT,
+                    _ => identify::SSH_PORT,
+                });
+            self.consoles
+                .iter()
+                .find(|(served, _)| {
+                    served.port() == port
+                        && (served.ip() == address
+                            || (served.ip().is_unspecified() && address.is_loopback()))
+                })
+                .map(|(_, lab)| lab.clone())
+        })
+    }
+}
+
+/// Where the lab feature serves consoles of its devices on this machine. Asked
+/// by name: a build without labs has none, and serves none.
+async fn lab_consoles(app: &App) -> Vec<(SocketAddr, String)> {
+    let Ok(Value::Array(rows)) = app.rpc("labs.exposed", json!({})).await else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let served = row["address"].as_str()?.parse().ok()?;
+            Some((served, row["lab_id"].as_str()?.to_string()))
+        })
+        .collect()
 }
 
 pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
@@ -161,9 +230,10 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     let leash = Leash {
         never_scan: targets::never_scan_blocks(&settings.never_scan)?,
         allow_public: request.allow_public,
+        public_allowed: settings.allow_public,
     };
     let depth = request.depth.clamp(1, settings.max_crawl_depth);
-    let seeds = seed_devices(app, &request.seed_device_ids)?;
+    let seeds = seed_devices(app, request.seed_device_ids.as_deref())?;
     if seeds.is_empty() {
         return Err(AppError::invalid(
             "there is nothing to crawl from: add a device to the inventory first, or name the seeds",
@@ -211,10 +281,12 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     let add = request.add;
     let plan = Plan {
         depth,
+        concurrency: settings.concurrency as usize,
         add,
         use_arp: request.use_arp,
         use_routes: request.use_routes,
         leash,
+        consoles: lab_consoles(app).await,
     };
     let job = jobs::start(
         app,
@@ -235,9 +307,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
         },
     );
 
-    let mut scan = db::get_scan(app, &scan_id)?;
-    scan.job_id = job.id.clone();
-    db::put_scan(app, &scan)?;
+    db::update_scan(app, &scan_id, |scan| scan.job_id = job.id.clone())?;
     app.audit(
         "discovery.crawl",
         None,
@@ -247,12 +317,21 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
     Ok(json!({"job_id": job.id, "scan_id": scan_id}))
 }
 
-fn seed_devices(app: &App, ids: &[String]) -> AppResult<Vec<Device>> {
+/// The devices a crawl starts from: the ones named, or the whole inventory
+/// when the request names none at all.
+fn seed_devices(app: &App, ids: Option<&[String]>) -> AppResult<Vec<Device>> {
     let all: Vec<Device> = app.store().list(DEVICES)?;
-    if ids.is_empty() {
+    let Some(ids) = ids else {
         return Ok(all);
+    };
+    if ids.is_empty() {
+        return Err(AppError::invalid(
+            "no devices were named, so there is nothing to crawl from: list `seed_device_ids`, or leave it out to start from every device in the inventory",
+        ));
     }
+    let mut named: HashSet<&String> = HashSet::new();
     ids.iter()
+        .filter(|id| named.insert(id))
         .map(|id| {
             all.iter()
                 .find(|device| &device.id == id)
@@ -262,28 +341,180 @@ fn seed_devices(app: &App, ids: &[String]) -> AppResult<Vec<Device>> {
         .collect()
 }
 
+/// What a crawl has come to so far. It outlives the walk, so that a crawl
+/// stopped half way through still has what it had found, like a sweep.
+struct Crawl {
+    scan_id: String,
+    /// Devices met on the way, whether or not they could be read.
+    visited: HashSet<String>,
+    /// How many of them were read, and how many could not be.
+    read: u32,
+    failed: u32,
+    /// Every address reported so far, with the lab it is in: one find per
+    /// address and world, the first time it is met (by the shortest path).
+    reported: HashSet<(Option<String>, String)>,
+    /// Lab devices whose addresses this crawl has already tried to read.
+    lab_read: HashSet<String>,
+    /// Finds kept.
+    found: u64,
+    /// Candidates something was sent to, and whether one was a public address.
+    probed: u64,
+    public: bool,
+    /// When what it has so far was last written down.
+    flushed: tokio::time::Instant,
+}
+
+impl Crawl {
+    fn new(scan_id: &str) -> Crawl {
+        Crawl {
+            scan_id: scan_id.to_string(),
+            visited: HashSet::new(),
+            read: 0,
+            failed: 0,
+            reported: HashSet::new(),
+            lab_read: HashSet::new(),
+            found: 0,
+            probed: 0,
+            public: false,
+            flushed: tokio::time::Instant::now(),
+        }
+    }
+
+    /// Keep a find, and announce it one by one up to the cap a sweep has too:
+    /// finds nothing is sent to come as fast as a table is read, and a crawl
+    /// through a lab would otherwise flood a bus every window shares.
+    fn report(&mut self, ctx: &JobCtx, context: &Context, found: Found) {
+        let app = ctx.app();
+        db::state(app).push_live(&self.scan_id, found.clone());
+        self.found += 1;
+        if self.found <= FOUND_EVENTS {
+            app.publish(
+                "discovery.found",
+                &json!({"scan_id": self.scan_id, "host": found}),
+            );
+        } else if self.found == FOUND_EVENTS + 1 {
+            ctx.info(format!(
+                "more than {FOUND_EVENTS} addresses reported; the rest are in the crawl's results rather than in events"
+            ));
+        }
+        if self.flushed.elapsed() >= FLUSH_EVERY {
+            self.flush(app, context);
+        }
+    }
+
+    /// Write what the crawl has so far, and tell the screen to read it once
+    /// the finds have stopped streaming.
+    fn flush(&mut self, app: &App, context: &Context) {
+        self.flushed = tokio::time::Instant::now();
+        let hosts = db::state(app).live(&self.scan_id).unwrap_or_default();
+        let _ = db::put_hosts(app, &self.scan_id, &hosts);
+        let _ = db::update_scan(app, &self.scan_id, |record| {
+            self.count(record, context, &hosts);
+        });
+        if self.found > FOUND_EVENTS {
+            app.publish(
+                "discovery.progress",
+                &json!({
+                    "scan_id": self.scan_id,
+                    "probed": self.probed,
+                    "found": self.found,
+                    "streaming": false,
+                }),
+            );
+        }
+    }
+
+    /// The crawl's counters, on its record.
+    fn count(&self, record: &mut Scan, context: &Context, hosts: &[Found]) {
+        record.planned = hosts.len() as u32;
+        record.probed = self.probed as u32;
+        record.probes_sent = context.rate.sent();
+        record.allow_public = self.public;
+        record.devices_read = Some(self.read);
+        record.devices_failed = Some(self.failed);
+        record.count(hosts);
+    }
+}
+
 async fn run(
     ctx: JobCtx,
-    mut scan: Scan,
+    scan: Scan,
     context: Context,
     seeds: Vec<String>,
     plan: Plan,
 ) -> AppResult<Value> {
     let app = ctx.app().clone();
+    let mut crawl = Crawl::new(&scan.id);
+    // Stopped by the user, a crawl closes its record like one that ended: what
+    // it found is kept, and the record says it was stopped. Any other error is
+    // the job's, and `start` records it.
+    let cancelled = match walk(&ctx, &context, seeds, &plan, &mut crawl).await {
+        Ok(()) => false,
+        Err(error) if error.code == "cancelled" => true,
+        Err(error) => return Err(error),
+    };
+
     let state = db::state(&app);
+    let mut hosts = state.live(&scan.id).unwrap_or_default();
+    hosts.sort_by_key(|host| host.address.parse::<IpAddr>().ok());
+    db::put_hosts(&app, &scan.id, &hosts)?;
+    state.end_live(&scan.id);
+    // In place, so that the job id written after this task started is kept
+    // and a crawl deleted while it ran stays deleted.
+    let stored = db::update_scan(&app, &scan.id, |record| {
+        crawl.count(record, &context, &hosts);
+        record.finished_at = Some(util::now_ms());
+        record.state = if cancelled { "cancelled" } else { "finished" }.into();
+    })?;
+    let Some(scan) = stored else {
+        ctx.info("this crawl was deleted while it ran; its results were dropped");
+        return if cancelled {
+            Err(jobs::cancelled())
+        } else {
+            Ok(Value::Null)
+        };
+    };
+    db::prune(&app, DiscoverySettings::load(&app).keep_scans as usize)?;
+
+    let summary = json!({
+        "scan_id": scan.id,
+        "state": scan.state,
+        "seeds_read": crawl.read,
+        "probed": scan.probed,
+        "found": scan.found,
+        "identified": scan.identified,
+        "new": scan.new,
+        "probes_sent": scan.probes_sent,
+    });
+    app.publish(
+        "discovery.finished",
+        &json!({"scan_id": scan.id, "summary": summary}),
+    );
+    ctx.info(format!(
+        "{} device(s) read, {} could not be; {} address(es) reported, {} probed: {} identified, {} new (not in the inventory, not ignored, not inside a lab)",
+        crawl.read, crawl.failed, scan.found, scan.probed, scan.identified, scan.new
+    ));
+    if cancelled {
+        return Err(jobs::cancelled());
+    }
+    Ok(summary)
+}
+
+/// Read the seeds' tables, look at every address in them, and go on through
+/// the devices that led to, level by level.
+async fn walk(
+    ctx: &JobCtx,
+    context: &Context,
+    seeds: Vec<String>,
+    plan: &Plan,
+    crawl: &mut Crawl,
+) -> AppResult<()> {
+    let app = ctx.app().clone();
     let ignored = db::ignored_set(&app)?;
-    let mut visited: HashSet<String> = HashSet::new();
-    // Every address reported so far, with the lab it is in: one find per
-    // address and world, the first time it is met (by the shortest path).
-    let mut reported: HashSet<(Option<String>, String)> = HashSet::new();
-    let mut probed: HashSet<String> = HashSet::new();
-    // Lab devices whose addresses this crawl has already tried to read.
-    let mut lab_read: HashSet<String> = HashSet::new();
     // Each level carries, with every device to read, the chain of devices
     // that led to it — which is what `path` on a find reports.
     let mut frontier: Vec<(String, Vec<String>)> =
         seeds.into_iter().map(|id| (id, Vec::new())).collect();
-    let mut hosts: Vec<Found> = Vec::new();
 
     ctx.info(format!(
         "crawling {} level(s) from {} seed(s){}",
@@ -308,53 +539,55 @@ async fn run(
             "level {level}: reading {} device(s)",
             frontier.len()
         ));
-        ctx.set_total((visited.len() + frontier.len()) as u64);
+        ctx.set_total((crawl.visited.len() + frontier.len()) as u64);
 
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut next: Vec<(String, Vec<String>)> = Vec::new();
         for (device_id, path) in std::mem::take(&mut frontier) {
             ctx.check()?;
-            if !visited.insert(device_id.clone()) {
+            if !crawl.visited.insert(device_id.clone()) {
                 continue;
             }
             let device = match inventory::get(&app, &device_id) {
                 Ok(device) => device,
                 Err(error) => {
+                    crawl.failed += 1;
                     ctx.warn(error.message);
                     continue;
                 }
             };
             let mut chain = path.clone();
             chain.push(device.name.clone());
-            match read_tables(&ctx, &device, plan.use_arp, plan.use_routes).await {
+            let lab = plan.lab_of(&device);
+            let outcome = match read_tables(ctx, &device, lab, plan.use_arp, plan.use_routes).await
+            {
                 Ok(found) => {
+                    crawl.read += 1;
                     ctx.device(
                         &device.id,
                         "info",
                         format!("`{}` knows {} address(es)", device.name, found.len()),
                     );
-                    if identify::lab_of(&device).is_some() && !found.is_empty() {
-                        ctx.device(
-                            &device.id,
-                            "info",
-                            format!(
-                                "`{}` is a simulated device: the addresses it knows exist only inside its lab, and nothing is sent to them on the real network",
-                                device.name
-                            ),
-                        );
-                    }
                     for mut candidate in found {
                         candidate.path = chain.clone();
                         candidates.push(candidate);
                     }
+                    "read"
                 }
-                Err(error) => ctx.device(
-                    &device.id,
-                    "warn",
-                    format!("`{}` could not be read: {}", device.name, error.message),
-                ),
-            }
-            ctx.advance(format!("read `{}`", device.name));
+                // Stopped in the middle of the read: that says nothing about
+                // the device.
+                Err(error) if error.code == "cancelled" => return Err(error),
+                Err(error) => {
+                    crawl.failed += 1;
+                    ctx.device(
+                        &device.id,
+                        "warn",
+                        format!("`{}` could not be read: {}", device.name, error.message),
+                    );
+                    "could not read"
+                }
+            };
+            ctx.advance(format!("{outcome} `{}`", device.name));
         }
 
         // An address a lab device reports is matched to the lab's own
@@ -364,17 +597,26 @@ async fn run(
             .iter()
             .filter_map(|candidate| candidate.lab.clone())
             .collect();
+        if !labs.is_empty() && crawl.lab_read.is_empty() {
+            ctx.info(
+                "what a simulated device knows exists only inside its lab: nothing is sent to those addresses on the real network, and each is matched to the lab's own devices",
+            );
+        }
         for lab in &labs {
-            read_lab_addresses(&ctx, lab, &mut lab_read).await?;
+            read_lab_addresses(ctx, lab, &mut crawl.lab_read).await?;
         }
 
         // The inventory changes under us when `add` is on, so it is re-read
         // at every level rather than cached across the whole crawl.
         let known = Known::load(&app)?;
+        let mut to_probe: Vec<Candidate> = Vec::new();
         for candidate in candidates {
             ctx.check()?;
             let address = candidate.address.to_string();
-            if !reported.insert((candidate.lab.clone(), address.clone())) {
+            if !crawl
+                .reported
+                .insert((candidate.lab.clone(), address.clone()))
+            {
                 continue;
             }
             if let Some(hit) = known.get(candidate.lab.as_deref(), &address).cloned() {
@@ -384,9 +626,12 @@ async fn run(
                 // it becomes a seed for the next level instead.
                 let mut found = told(&candidate);
                 finish_find(&app, &mut found, &known, &ignored, "", &candidate.role, &[]);
-                state.push_live(&scan.id, found.clone());
-                hosts.push(found);
-                if !visited.contains(&hit.device_id) {
+                crawl.report(ctx, context, found);
+                // Two of its addresses can turn up in the same tables; it is
+                // read once.
+                if !crawl.visited.contains(&hit.device_id)
+                    && !next.iter().any(|(id, _)| id == &hit.device_id)
+                {
                     next.push((hit.device_id, candidate.path.clone()));
                 }
                 continue;
@@ -402,30 +647,51 @@ async fn run(
                         candidate.told_by.device_name
                     ));
                 }
-                report(&app, &scan.id, found, &mut hosts);
+                crawl.report(ctx, context, found);
                 continue;
             }
-            if let Some(reason) = plan.leash.refuses(candidate.address) {
+            if let Some((source, reason)) = plan.leash.refuses(candidate.address) {
                 let mut found = told(&candidate);
-                found.say("address", "settings", reason);
-                finish_find(&app, &mut found, &known, &ignored, "", &candidate.role, &[]);
                 if plan.add {
-                    ctx.info(format!(
-                        "`{address}` was not probed (the never-scan list or public address space), so it was neither added nor crawled"
-                    ));
+                    ctx.info(format!("{reason}, and it was neither added nor crawled"));
                 }
-                report(&app, &scan.id, found, &mut hosts);
+                found.say("address", source, reason);
+                finish_find(&app, &mut found, &known, &ignored, "", &candidate.role, &[]);
+                crawl.report(ctx, context, found);
                 continue;
             }
-            if probed.len() >= MAX_CANDIDATES {
+            if crawl.probed + to_probe.len() as u64 >= MAX_CANDIDATES {
                 ctx.warn(format!(
                     "stopping at {MAX_CANDIDATES} candidates; narrow the seeds or the depth to go further"
                 ));
                 break;
             }
-            probed.insert(address.clone());
+            to_probe.push(candidate);
+        }
 
-            let mut found = probe_candidate(&context, &candidate).await;
+        // As many at a time as a sweep may have in flight: an ARP table is
+        // mostly machines that answer nothing, and each of those takes every
+        // probe's timeout. The answers are taken in the order of the tables,
+        // whichever comes first, so that the same network gives the same paths.
+        let total = to_probe.len();
+        crawl.public |= to_probe
+            .iter()
+            .any(|candidate| !targets::is_internal(candidate.address));
+        let mut answers = futures::stream::iter(to_probe)
+            .map(|candidate| async move {
+                let found = probe_candidate(context, &candidate).await;
+                (candidate, found)
+            })
+            .buffered(plan.concurrency.max(1));
+        let mut done = 0usize;
+        while let Some((candidate, mut found)) =
+            ctx.race(async { Ok(answers.next().await) }).await?
+        {
+            done += 1;
+            ctx.status(format!(
+                "level {level}: {done} of {total} address(es) probed"
+            ));
+            crawl.probed += 1;
             finish_find(
                 &app,
                 &mut found,
@@ -437,13 +703,19 @@ async fn run(
             );
             if plan.add && found.identified() && !found.ignored {
                 match add_device(&app, &found, &candidate) {
-                    Ok(device_id) => {
+                    Ok(device) => {
                         ctx.info(format!(
                             "added `{}` ({}) found through `{}`",
-                            found.suggested.name, found.address, candidate.told_by.device_name
+                            device.name, found.address, candidate.told_by.device_name
                         ));
-                        found.device_id = Some(device_id.clone());
-                        next.push((device_id, candidate.path.clone()));
+                        found.say(
+                            "device_id",
+                            "inventory",
+                            format!("this crawl added it as `{}`", device.name),
+                        );
+                        found.device_id = Some(device.id.clone());
+                        found.device_name = Some(device.name);
+                        next.push((device.id, candidate.path.clone()));
                     }
                     Err(error) => ctx.warn(format!(
                         "`{}` could not be added: {}",
@@ -461,71 +733,13 @@ async fn run(
                     found.address
                 ));
             }
-            report(&app, &scan.id, found, &mut hosts);
+            crawl.report(ctx, context, found);
         }
+        drop(answers);
         frontier = next;
-        let _ = db::put_hosts(&app, &scan.id, &state.live(&scan.id).unwrap_or_default());
+        crawl.flush(&app, context);
     }
-
-    let hosts = {
-        let mut live = state.end_live(&scan.id);
-        if live.is_empty() {
-            live = hosts;
-        }
-        live.sort_by_key(|host| host.address.parse::<IpAddr>().ok());
-        live
-    };
-    db::put_hosts(&app, &scan.id, &hosts)?;
-    scan.planned = hosts.len() as u32;
-    scan.probed = probed.len() as u32;
-    summarise(&mut scan, &hosts);
-    scan.probes_sent = context.rate.sent();
-    scan.finished_at = Some(util::now_ms());
-    scan.state = "finished".into();
-    // In place, so that the job id written after this task started is kept
-    // and a crawl deleted while it ran stays deleted.
-    let summarised = &scan;
-    let stored = db::update_scan(&app, &scan.id, |record| {
-        record.planned = summarised.planned;
-        record.probed = summarised.probed;
-        record.found = summarised.found;
-        record.identified = summarised.identified;
-        record.new = summarised.new;
-        record.probes_sent = summarised.probes_sent;
-        record.finished_at = summarised.finished_at;
-        record.state = summarised.state.clone();
-    })?;
-    if stored.is_none() {
-        ctx.info("this crawl was deleted while it ran; its results were dropped");
-        return Ok(Value::Null);
-    }
-    db::prune(&app, DiscoverySettings::load(&app).keep_scans as usize)?;
-
-    let summary = json!({
-        "scan_id": scan.id,
-        "state": scan.state,
-        "seeds_read": visited.len(),
-        "probed": scan.probed,
-        "found": scan.found,
-        "identified": scan.identified,
-        "new": scan.new,
-        "probes_sent": scan.probes_sent,
-    });
-    app.publish(
-        "discovery.finished",
-        &json!({"scan_id": scan.id, "summary": summary}),
-    );
-    Ok(summary)
-}
-
-/// Announce a find, and keep it.
-fn report(app: &App, scan_id: &str, found: Found, hosts: &mut Vec<Found>) {
-    app.publish(
-        "discovery.found",
-        &json!({"scan_id": scan_id, "host": found}),
-    );
-    db::state(app).push_live(scan_id, found.clone());
-    hosts.push(found);
+    Ok(())
 }
 
 /// Read the interfaces of a lab's devices that nothing has read yet, through
@@ -570,9 +784,13 @@ async fn read_lab_addresses(ctx: &JobCtx, lab: &str, tried: &mut HashSet<String>
 }
 
 /// Read one device's neighbour, ARP and route tables through the core.
+///
+/// `lab` is the lab the device lives in, if it does: then so do the addresses
+/// it reports.
 async fn read_tables(
     ctx: &JobCtx,
     device: &Device,
+    lab: Option<String>,
     use_arp: bool,
     use_routes: bool,
 ) -> AppResult<Vec<Candidate>> {
@@ -587,7 +805,6 @@ async fn read_tables(
     // A device that cannot be read at all is reported by the caller; one that
     // could be read but has no table for a kind simply contributes nothing.
     let snapshot = ctx.race(collect::run(&app, &device.id, &kinds)).await?;
-    let lab = identify::lab_of(device);
     for problem in &snapshot.problems {
         ctx.device(
             &device.id,
@@ -818,7 +1035,7 @@ fn seed_site(app: &App, candidate: &Candidate) -> String {
 }
 
 /// Add a crawled device with the seed's credential and site.
-fn add_device(app: &App, found: &Found, candidate: &Candidate) -> AppResult<String> {
+fn add_device(app: &App, found: &Found, candidate: &Candidate) -> AppResult<Device> {
     let seed = inventory::get(app, &candidate.told_by.device_id)?;
     let existing: Vec<Device> = app.store().list(DEVICES)?;
     let mut name = found.suggested.name.clone();
@@ -833,7 +1050,7 @@ fn add_device(app: &App, found: &Found, candidate: &Candidate) -> AppResult<Stri
         "telnet" => Transport::Telnet,
         _ => Transport::None,
     };
-    let device = inventory::create(
+    let created = inventory::create(
         app,
         DeviceInput {
             name: Some(name),
@@ -857,7 +1074,7 @@ fn add_device(app: &App, found: &Found, candidate: &Candidate) -> AppResult<Stri
             ..DeviceInput::default()
         },
     )?;
-    Ok(device.device.id)
+    Ok(created.device)
 }
 
 fn parse_address(text: &str) -> Option<IpAddr> {

@@ -101,6 +101,11 @@ async fn a_sweep_reports_what_each_host_answered_and_nothing_else() {
     assert_eq!(scan["scan"]["identified"], 1);
     assert_eq!(scan["scan"]["new"], 3);
     assert_eq!(scan["scan"]["state"], "finished");
+    let last = &job.log.last().expect("the job wrote a log").message;
+    assert_eq!(
+        last,
+        "3 of 4 addresses answered: 1 identified, 3 new (neither in the inventory nor ignored)"
+    );
 }
 
 #[tokio::test]

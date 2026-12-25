@@ -33,6 +33,11 @@ pub struct DiscoveryState {
     pub probes: ProbeLayer,
     /// Finds of the scans that are running, newest write wins.
     live: Mutex<HashMap<String, Vec<Found>>>,
+    /// Held while a scan's documents are read, changed and written back, or
+    /// deleted. Three writers meet there: the call that started the scan adds
+    /// the job's id while the job, already running, may be writing how it
+    /// ended, and a person may be deleting it.
+    records: Mutex<()>,
 }
 
 impl DiscoveryState {
@@ -50,8 +55,10 @@ impl DiscoveryState {
         self.live.lock().get(scan_id).cloned()
     }
 
-    pub fn end_live(&self, scan_id: &str) -> Vec<Found> {
-        self.live.lock().remove(scan_id).unwrap_or_default()
+    /// Take the finds of a scan that is over. `None` when they were taken
+    /// already, or the scan was deleted.
+    pub fn end_live(&self, scan_id: &str) -> Option<Vec<Found>> {
+        self.live.lock().remove(scan_id)
     }
 }
 
@@ -75,7 +82,8 @@ pub fn list_scans(app: &App, limit: usize) -> AppResult<Vec<Scan>> {
     Ok(scans)
 }
 
-/// Change a scan's record, if it is still there.
+/// Change a scan's record, if it is still there. Every change to a record that
+/// exists goes through here, one at a time, so that none of them undoes another.
 ///
 /// A scan can be deleted while its job runs, and the job must not write the
 /// record back afterwards: `None` means "it was deleted, let it go".
@@ -84,6 +92,8 @@ pub fn update_scan(
     scan_id: &str,
     change: impl FnOnce(&mut Scan),
 ) -> AppResult<Option<Scan>> {
+    let state = state(app);
+    let _records = state.records.lock();
     let Some(mut scan) = app.store().get::<Scan>(SCANS, scan_id)? else {
         return Ok(None);
     };
@@ -95,6 +105,8 @@ pub fn update_scan(
 /// Write a running scan's finds so far, or its final set. Nothing is written
 /// for a scan that has been deleted.
 pub fn put_hosts(app: &App, scan_id: &str, hosts: &[Found]) -> AppResult<()> {
+    let state = state(app);
+    let _records = state.records.lock();
     if app.store().get::<Scan>(SCANS, scan_id)?.is_none() {
         return Ok(());
     }
@@ -120,20 +132,29 @@ pub fn hosts(app: &App, scan_id: &str) -> AppResult<Vec<Found>> {
         .unwrap_or_default())
 }
 
-/// Mark a scan whose job failed, with the reason.
+/// Mark a scan whose job failed, with the reason. What it had found by then
+/// is kept, and counted.
 pub fn fail_scan(app: &App, scan_id: &str, reason: &str) {
-    let Ok(mut scan) = get_scan(app, scan_id) else {
-        return;
-    };
     let hosts = state(app).end_live(scan_id);
-    let _ = put_hosts(app, scan_id, &hosts);
-    scan.found = hosts.len() as u32;
-    scan.state = "failed".into();
-    scan.error = Some(reason.to_string());
-    scan.finished_at = Some(util::now_ms());
-    if let Err(error) = put_scan(app, &scan) {
-        tracing::error!(%error, scan = scan_id, "a failed scan could not be recorded");
+    if let Some(hosts) = &hosts {
+        let _ = put_hosts(app, scan_id, hosts);
     }
+    let failed = update_scan(app, scan_id, |scan| {
+        if let Some(hosts) = &hosts {
+            scan.count(hosts);
+        }
+        scan.state = "failed".into();
+        scan.error = Some(reason.to_string());
+        scan.finished_at = Some(util::now_ms());
+    });
+    let scan = match failed {
+        Ok(Some(scan)) => scan,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::error!(%error, scan = scan_id, "a failed scan could not be recorded");
+            return;
+        }
+    };
     app.publish(
         "discovery.finished",
         &serde_json::json!({
@@ -147,11 +168,16 @@ pub fn fail_scan(app: &App, scan_id: &str, reason: &str) {
 }
 
 /// Scans that were running when the previous process ended did not finish.
+/// Their finds were written as they came in, so what they had found is known
+/// and is counted; it does not read as "nothing answered".
 pub fn close_interrupted(store: &nocturne_app::store::Store) {
     let Ok(scans) = store.list::<Scan>(SCANS) else {
         return;
     };
     for mut scan in scans.into_iter().filter(|scan| scan.state == "running") {
+        if let Ok(Some(kept)) = store.get::<HostDoc>(HOSTS, &scan.id) {
+            scan.count(&kept.hosts);
+        }
         scan.state = "failed".into();
         scan.error = Some("Nocturne was closed while this scan was running".into());
         scan.finished_at = Some(util::now_ms());
@@ -160,9 +186,11 @@ pub fn close_interrupted(store: &nocturne_app::store::Store) {
 }
 
 pub fn delete_scan(app: &App, scan_id: &str) -> AppResult<bool> {
+    let state = state(app);
+    let _records = state.records.lock();
     let existed = app.store().delete(SCANS, scan_id)?;
     app.store().delete(HOSTS, scan_id)?;
-    state(app).end_live(scan_id);
+    state.end_live(scan_id);
     Ok(existed)
 }
 
@@ -200,10 +228,19 @@ fn ignore_key(address: &str) -> AppResult<String> {
         })
 }
 
+/// The addresses of a request, or the first entry that is not one. All of them
+/// are read before anything is stored, so a list with one bad entry is refused
+/// whole instead of being carried out up to it with nothing on record.
+fn ignore_keys(addresses: &[String]) -> AppResult<Vec<String>> {
+    addresses
+        .iter()
+        .map(|address| ignore_key(address))
+        .collect()
+}
+
 pub fn ignore(app: &App, addresses: &[String], note: &str) -> AppResult<Vec<String>> {
     let mut stored = Vec::new();
-    for address in addresses {
-        let key = ignore_key(address)?;
+    for key in ignore_keys(addresses)? {
         app.store().put(
             IGNORED,
             &key,
@@ -220,8 +257,7 @@ pub fn ignore(app: &App, addresses: &[String], note: &str) -> AppResult<Vec<Stri
 
 pub fn unignore(app: &App, addresses: &[String]) -> AppResult<Vec<String>> {
     let mut removed = Vec::new();
-    for address in addresses {
-        let key = ignore_key(address)?;
+    for key in ignore_keys(addresses)? {
         if app.store().delete(IGNORED, &key)? {
             removed.push(key);
         }

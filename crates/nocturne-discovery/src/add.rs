@@ -18,6 +18,7 @@ use serde_json::json;
 
 use crate::db;
 use crate::model::{Evidence, Found};
+use crate::scan::SNMP_PORT;
 
 /// What the user wants every added device to have.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -62,9 +63,11 @@ pub struct PreviewRow {
     pub tags: Vec<String>,
     /// Whether the device will be monitored once added.
     pub monitor: bool,
-    /// Whether its monitoring will use SNMP (an agent answered the scan).
+    /// Whether its monitoring will use SNMP (an agent answered the scan), with
+    /// which credential, and on which UDP port when that is not the usual one.
     pub monitor_snmp: bool,
     pub snmp_credential_id: Option<String>,
+    pub snmp_port: Option<u16>,
     pub credential_id: Option<String>,
     /// `new`, or `skip` with a reason.
     pub status: String,
@@ -145,6 +148,7 @@ pub fn add(app: &App, params: &AddParams) -> AppResult<Added> {
                 icmp: true,
                 snmp: row.monitor_snmp,
                 snmp_credential_id: row.snmp_credential_id.clone(),
+                snmp_port: row.snmp_port,
                 ..MonitorSpec::default()
             }),
             ..DeviceInput::default()
@@ -311,6 +315,14 @@ fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> Previ
         .as_ref()
         .map(|snmp| snmp.credential_id.clone())
         .filter(|id| !id.is_empty());
+    // The device is asked where it answered: a scan of agents on another port
+    // than 161 must not leave devices behind that are polled on 161 and so
+    // reported down.
+    let snmp_port = found
+        .snmp
+        .as_ref()
+        .and_then(|snmp| snmp.port)
+        .filter(|port| *port != SNMP_PORT);
     PreviewRow {
         address: found.address.clone(),
         name,
@@ -322,6 +334,7 @@ fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> Previ
         monitor,
         monitor_snmp: snmp_credential_id.is_some(),
         snmp_credential_id,
+        snmp_port,
         credential_id: defaults.credential_id.clone(),
         status: status.to_string(),
         reason,
@@ -369,13 +382,16 @@ pub fn register(router: &mut Router) {
         "discovery.ignore",
         |app: App, params: IgnoreParams| async move {
             let stored = db::ignore(&app, &params.addresses, &params.note)?;
-            app.audit(
-                "discovery.ignore",
-                None,
-                format!("Ignored {} address(es) in discovery", stored.len()),
-                json!({"addresses": stored}),
-            );
-            app.publish("discovery.ignored_changed", &json!({"ignored": stored}));
+            // Nothing named, nothing changed: nothing to put on record.
+            if !stored.is_empty() {
+                app.audit(
+                    "discovery.ignore",
+                    None,
+                    format!("Ignored {} address(es) in discovery", stored.len()),
+                    json!({"addresses": stored}),
+                );
+                app.publish("discovery.ignored_changed", &json!({"ignored": stored}));
+            }
             Ok(json!({"ignored": stored}))
         },
     );
@@ -383,16 +399,18 @@ pub fn register(router: &mut Router) {
         "discovery.unignore",
         |app: App, params: IgnoreParams| async move {
             let removed = db::unignore(&app, &params.addresses)?;
-            app.audit(
-                "discovery.unignore",
-                None,
-                format!(
-                    "Stopped ignoring {} address(es) in discovery",
-                    removed.len()
-                ),
-                json!({"addresses": removed}),
-            );
-            app.publish("discovery.ignored_changed", &json!({"unignored": removed}));
+            if !removed.is_empty() {
+                app.audit(
+                    "discovery.unignore",
+                    None,
+                    format!(
+                        "Stopped ignoring {} address(es) in discovery",
+                        removed.len()
+                    ),
+                    json!({"addresses": removed}),
+                );
+                app.publish("discovery.ignored_changed", &json!({"unignored": removed}));
+            }
             Ok(json!({"unignored": removed}))
         },
     );

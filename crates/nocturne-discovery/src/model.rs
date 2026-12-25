@@ -82,6 +82,9 @@ pub struct SnmpFind {
     /// The credential that answered — never the community or passphrase itself.
     pub credential_id: String,
     pub credential_name: String,
+    /// The UDP port the agent answered on, which is where monitoring has to
+    /// ask it again. `None` in a find recorded before the port was kept.
+    pub port: Option<u16>,
     pub sys_name: Option<String>,
     pub sys_descr: Option<String>,
     pub sys_object_id: Option<String>,
@@ -109,7 +112,8 @@ pub struct Evidence {
     /// What the value rests on: a probe that was sent (`icmp`, `tcp/22`,
     /// `tcp`, `snmp`), a table (`arp` on this machine, `neighbor` on a managed
     /// device), a record (`dns`, `oui`, `inventory`, `lab`, `settings`), the
-    /// person's own choice (`user`), the address itself (`address`), or
+    /// person's own choice (`user`: what an import or a crawl was asked for,
+    /// or not asked for), the address itself (`address`), or
     /// `default` when nothing was measured and the value is the fallback.
     /// Never a probe that was not sent.
     pub source: String,
@@ -252,8 +256,25 @@ pub struct Scan {
     pub new: u32,
     /// Probes actually sent (echo, TCP connect, SNMP get).
     pub probes_sent: u64,
-    /// Whether public address space was swept, and said so in the job log.
+    /// Whether anything was sent to public address space, which the job log
+    /// says too.
     pub allow_public: bool,
+    /// Crawls only: devices whose tables were read, and devices that could not
+    /// be read. What those know is missing from the finds. `None` on a sweep,
+    /// and on a crawl recorded before they were counted.
+    pub devices_read: Option<u32>,
+    pub devices_failed: Option<u32>,
+}
+
+impl Scan {
+    /// Count the finds as they stand now. A scan's own record keeps what these
+    /// were when it ended: the inventory and the ignore list move on, and
+    /// `discovery.scan_get` re-reads each find against them.
+    pub fn count(&mut self, hosts: &[Found]) {
+        self.found = hosts.len() as u32;
+        self.identified = hosts.iter().filter(|host| host.identified()).count() as u32;
+        self.new = hosts.iter().filter(|host| host.is_new()).count() as u32;
+    }
 }
 
 /// An address the user never wants offered again.

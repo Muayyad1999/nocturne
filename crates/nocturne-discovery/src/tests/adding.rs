@@ -513,6 +513,82 @@ async fn monitoring_off_in_the_defaults_adds_the_devices_unmonitored() {
 }
 
 #[tokio::test]
+async fn an_agent_found_on_another_port_is_monitored_on_that_port() {
+    let (lab, probes) = support::lab(&[]).await;
+    let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    // It answers nothing but SNMP: polled on 161 it would be reported down.
+    probes.host(
+        "10.0.0.7",
+        FakeHost::default().snmp("public", support::ios_sysinfo("UPS-7")),
+    );
+    for (snmp_port, kept) in [(1161, json!(1161)), (161, json!(null))] {
+        let (scan_id, _) = support::scan(
+            &lab.app,
+            json!({"targets": "10.0.0.7", "ports": "", "snmp_credential_ids": [community], "snmp_port": snmp_port}),
+        )
+        .await
+        .unwrap();
+        let hosts = support::hosts(&lab.app, &scan_id).await;
+        let ups = support::host_at(&hosts, "10.0.0.7");
+        assert_eq!(ups["snmp"]["port"], snmp_port);
+        assert!(
+            support::evidence_for(ups, "snmp")[0].contains(&format!("UDP port {snmp_port}")),
+            "{:?}",
+            support::evidence_for(ups, "snmp")
+        );
+        let asked = json!({"scan_id": scan_id, "addresses": ["10.0.0.7"]});
+        let preview = lab
+            .app
+            .rpc("discovery.preview", asked.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            preview["rows"][0]["snmp_port"], kept,
+            "the usual port is not spelled out: {preview:#}"
+        );
+        let added = lab.app.rpc("discovery.add", asked).await.unwrap();
+        let id = added["created"][0].as_str().unwrap().to_string();
+        let device: Device = lab.app.store().get(DEVICES, &id).unwrap().unwrap();
+        assert!(device.monitor.snmp);
+        assert_eq!(json!(device.monitor.snmp_port), kept);
+        lab.app
+            .rpc("devices.delete", json!({"ids": [id]}))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_ignore_request_is_carried_out_whole_or_not_at_all() {
+    let (lab, _probes) = support::lab(&[]).await;
+    for method in ["discovery.ignore", "discovery.unignore"] {
+        let error = lab
+            .app
+            .rpc(
+                method,
+                json!({"addresses": ["10.0.0.7", "sw1.example", "10.0.0.8"]}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "invalid", "{method}");
+    }
+    assert_eq!(
+        lab.app.rpc("discovery.ignored", json!({})).await.unwrap(),
+        json!([]),
+        "nothing is ignored on the way to the entry that was refused"
+    );
+
+    // An empty list changes nothing, so nothing is put on record.
+    for method in ["discovery.ignore", "discovery.unignore"] {
+        lab.app.rpc(method, json!({"addresses": []})).await.unwrap();
+    }
+    assert_eq!(
+        support::audits(&lab.app, "discovery."),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
 async fn a_transport_nothing_can_be_made_of_is_refused_rather_than_turned_into_none() {
     let (lab, scan_id, _community) = scanned().await;
     for transport in ["serial", "sim", "carrier-pigeon"] {

@@ -180,7 +180,8 @@ async fn ask_snmp(context: &Context, address: IpAddr, found: &mut Found) {
                     "snmp",
                     "snmp",
                     format!(
-                        "the agent answered the credential `{}`{}",
+                        "the agent on UDP port {} answered the credential `{}`{}",
+                        context.snmp_port,
                         credential.name,
                         match &info.sys_descr {
                             Some(descr) => format!(" with sysDescr `{}`", clip(descr)),
@@ -191,6 +192,7 @@ async fn ask_snmp(context: &Context, address: IpAddr, found: &mut Found) {
                 found.snmp = Some(SnmpFind {
                     credential_id: credential.id.clone(),
                     credential_name: credential.name.clone(),
+                    port: Some(context.snmp_port),
                     sys_name: info.sys_name,
                     sys_descr: info.sys_descr,
                     sys_object_id: info.sys_object_id,

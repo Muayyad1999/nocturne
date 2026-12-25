@@ -87,6 +87,8 @@ pub struct FakeProbes {
     sent: Mutex<Vec<Sent>>,
     /// Added to every probe, so a test can make one take long enough to cancel.
     delay: Mutex<Duration>,
+    /// Echo requests waiting for their answer, now and at the most.
+    waiting: Mutex<(usize, usize)>,
 }
 
 impl FakeProbes {
@@ -139,6 +141,12 @@ impl FakeProbes {
         self.sent.lock().clone()
     }
 
+    /// The most addresses that were being asked for an echo at one moment:
+    /// how many were probed at once, whatever the clock did.
+    pub fn most_at_once(&self) -> usize {
+        self.waiting.lock().1
+    }
+
     pub fn sent_of(&self, kind: &str) -> Vec<Sent> {
         self.sent()
             .into_iter()
@@ -168,7 +176,13 @@ impl FakeProbes {
 impl Probes for FakeProbes {
     async fn echo(&self, address: IpAddr, _timeout: Duration) -> Option<f64> {
         self.record("echo", address, 0, "");
+        {
+            let mut waiting = self.waiting.lock();
+            waiting.0 += 1;
+            waiting.1 = waiting.1.max(waiting.0);
+        }
         self.pause().await;
+        self.waiting.lock().0 -= 1;
         self.hosts
             .lock()
             .get(&address.to_string())
@@ -293,8 +307,17 @@ collect:
 /// An app with the core, this feature, `names` as fake switches, and the
 /// fake probe layer in place of the network.
 pub async fn lab(names: &[&str]) -> (Lab, Arc<FakeProbes>) {
+    lab_with(names, |_| {}).await
+}
+
+/// [`lab`], with something more registered: another feature's method, say.
+pub async fn lab_with(
+    names: &[&str],
+    more: impl FnOnce(&mut nocturne_app::AppBuilder),
+) -> (Lab, Arc<FakeProbes>) {
     let mut builder = nocturne_app::testing::builder();
     crate::init(&mut builder);
+    more(&mut builder);
     let lab = nocturne_app::testing::lab(builder, names).await;
     // The base keeps everything the core's fake device needs; the override
     // adds detection rules and an ARP collector on top of it.
