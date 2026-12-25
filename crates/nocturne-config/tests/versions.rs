@@ -144,14 +144,22 @@ async fn a_version_has_a_number_in_the_history_of_its_own_device() {
 async fn versions_stored_by_the_change_engine_are_counted_in_the_order_they_came() {
     let lab = lab(&["SW1"]).await;
     let device = lab.id("SW1");
-    // Nobody has asked about any of these yet when the last one arrives.
+    // Nobody has asked about any of these yet when the last one arrives. A change that
+    // saves leaves one of each kind, and each kind is counted by itself.
     let ids: Vec<i64> = (1..=3)
-        .map(|n| store(&lab.app, &device, "running", &format!("{CONFIG}vlan {n}\n")))
+        .map(|n| {
+            let text = format!("{CONFIG}vlan {n}\n");
+            let running = store(&lab.app, &device, "running", &text);
+            store(&lab.app, &device, "startup", &text);
+            running
+        })
         .collect();
     let newest = rpc(&lab.app, "config.get", json!({"version_id": ids[2]})).await;
     assert_eq!(newest["version"]["number"], 3);
-    let rows = history(&lab.app, &device, "running").await;
-    assert_eq!(column(&rows, "number"), [json!(3), json!(2), json!(1)]);
+    for kind in ["running", "startup"] {
+        let rows = history(&lab.app, &device, kind).await;
+        assert_eq!(column(&rows, "number"), [json!(3), json!(2), json!(1)]);
+    }
 
     // Asked for by id, as the page of a change does: in the order asked, and
     // without the one that is no longer there.

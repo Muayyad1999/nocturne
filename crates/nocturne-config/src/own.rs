@@ -503,14 +503,21 @@ mod tests {
 
     #[test]
     fn a_name_in_the_wrong_role_is_a_difference() {
-        // Both descriptions name SW1: on SW1 itself that is a mistake.
-        let (left, own) = compared(
-            "description to SW1 port 1\n",
-            "description to SW1 port 2\n",
-            identity(&["SW1"], &[]),
-            identity(&["SW2"], &[]),
-        );
+        // Both descriptions name the first device, by its host name and by the name it
+        // has in the inventory: "to SW1" on SW1 itself is a mistake somebody looks for.
+        let two_names = || {
+            (
+                identity(&["SW1", "access-sw-1"], &[]),
+                identity(&["SW2", "access-sw-2"], &[]),
+            )
+        };
+        let (a, b) = two_names();
+        let (left, own) = compared("description to SW1\n", "description to access-sw-1\n", a, b);
         assert_eq!((left.len(), own.len()), (2, 0));
+        // Each naming the other, by whichever of its names, is what must differ.
+        let (a, b) = two_names();
+        let (left, own) = compared("description to access-sw-2\n", "description to SW1\n", a, b);
+        assert_eq!((left.len(), own.len()), (0, 1));
         let (left, own) = compared(
             "description link to SW2\n",
             "description link to SW2\nsnmp-server location SW2\n",

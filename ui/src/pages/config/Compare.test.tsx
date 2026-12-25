@@ -23,6 +23,7 @@ vi.mock('./data', () => ({
   },
   useUnsavedLines: () => ({ isFetching: false, refetch: () => undefined, ...answers.unsaved }),
 }));
+vi.mock('./reveal', () => ({ askToReveal: () => Promise.resolve(true) }));
 
 const AT = new Date(2026, 11, 22, 9, 14).getTime();
 
@@ -57,6 +58,7 @@ const COVERAGE = [
   row('d1', 'SW1'),
   row('d2', 'SW2'),
   row('d3', 'SW3', { running: undefined, versions: 0, last_error: 'authentication failed' }),
+  row('d4', 'SW4'),
 ];
 
 const DIFF: DiffResult = {
@@ -168,6 +170,27 @@ describe('two devices side by side', () => {
     answers.compare = { data: DIFF };
     compare({ other: 'd2', version: 200 }, version('d1', 2));
     expect(answers.asked.at(-1)).toMatchObject({ a: { version_id: 200 }, b: { device_id: 'd2' } });
+  });
+
+  it('hides secrets again when another device is chosen: nobody has asked for those', async () => {
+    answers.compare = {
+      data: {
+        ...DIFF,
+        diff: {
+          added: 1,
+          removed: 0,
+          lines: [{ tag: '+', text: 'snmp-server community <secret:1> ro', new_line: 7 }],
+        },
+      },
+    };
+    compare({ other: 'd2' });
+    await act(async () => {
+      [...host.querySelectorAll('button')].find((entry) => /Show/.test(entry.textContent ?? ''))!.click();
+      await Promise.resolve();
+    });
+    expect(answers.asked.at(-1)).toMatchObject({ b: { device_id: 'd2' }, redact: false });
+    compare({ other: 'd4' });
+    expect(answers.asked.at(-1)).toMatchObject({ b: { device_id: 'd4' }, redact: true });
   });
 
   it('has a way out when the other one was never captured', () => {

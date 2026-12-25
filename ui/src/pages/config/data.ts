@@ -77,37 +77,43 @@ export function useDevices() {
 const HISTORY_PAGE = 100;
 
 /** Backups of many devices report in bursts; one refetch answers a burst. */
-const HISTORY_WINDOW_MS = 100;
+const BURST_MS = 100;
 
-/**
- * A device's history, newest first, a page at a time. All loaded pages are
- * one query, so a backup that lands anywhere refreshes everything on screen.
- */
-export function useHistory(deviceId: string | null, kind: ConfigKind) {
+/** For a query `useRpc` cannot make: refetches it when one of `topics` fires. */
+function useRefreshOn(topics: readonly string[], queryKey: QueryKey) {
   const queryClient = useQueryClient();
-  const params = { device_id: deviceId, kind, limit: HISTORY_PAGE };
-  // Not the key of the plain call: what is cached here has another shape.
-  const queryKey: QueryKey = ['config.versions', { ...params, pages: true }];
-
   const refresh = useEffectEvent(() => {
     void queryClient.invalidateQueries({ queryKey, exact: true });
   });
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // A version carries the name and the state of its change.
-    const unsubscribes = [...STORED, 'changes.changed'].map((topic) =>
+    const unsubscribes = topics.map((topic) =>
       subscribe(topic, () => {
         timer ??= setTimeout(() => {
           timer = undefined;
           refresh();
-        }, HISTORY_WINDOW_MS);
+        }, BURST_MS);
       }),
     );
     return () => {
       clearTimeout(timer);
       for (const unsubscribe of unsubscribes) unsubscribe();
     };
-  }, []);
+  }, [topics]);
+}
+
+/** A version carries the name and the state of its change. */
+const HISTORY_TOPICS = [...STORED, 'changes.changed'];
+
+/**
+ * A device's history, newest first, a page at a time. All loaded pages are
+ * one query, so a backup that lands anywhere refreshes everything on screen.
+ */
+export function useHistory(deviceId: string | null, kind: ConfigKind) {
+  const params = { device_id: deviceId, kind, limit: HISTORY_PAGE };
+  // Not the key of the plain call: what is cached here has another shape.
+  const queryKey: QueryKey = ['config.versions', { ...params, pages: true }];
+  useRefreshOn(HISTORY_TOPICS, queryKey);
 
   return useInfiniteQuery<
     ConfigVersion[],
@@ -170,8 +176,10 @@ export function useUnsavedLines(deviceId: string, redact: boolean) {
  */
 export function useCompare(params: Pick<ConfigCompareParams, 'a' | 'b' | 'kind' | 'hide_own' | 'redact'> | null) {
   const asked = { ...params, context: CONTEXT };
+  const queryKey = rpcQueryKey('config.compare', asked);
+  useRefreshOn(STORED, queryKey);
   return useQuery<DiffResult, RpcError>({
-    queryKey: rpcQueryKey('config.compare', asked),
+    queryKey,
     queryFn: () => rpc<DiffResult>('config.compare', asked),
     enabled: params !== null,
     placeholderData: keepPreviousData,

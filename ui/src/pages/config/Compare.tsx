@@ -31,12 +31,13 @@ import { VersionDiff } from './VersionDiff';
 import type { Go } from './VersionPane';
 import { KIND_LABEL, textOf } from './vocab';
 
-/** Secrets are asked for once, and then belong to this view until it is left. */
-function useSecrets(): [boolean, () => void] {
-  const [revealed, setRevealed] = useState(false);
+/** Whether the secrets of `what` are shown. Choosing another device hides them again. */
+function useSecrets(what: string): [boolean, () => void] {
+  const [shownOf, setShownOf] = useState<string | null>(null);
+  const revealed = shownOf === what;
   const toggle = async () => {
-    if (revealed) setRevealed(false);
-    else if (await askToReveal()) setRevealed(true);
+    if (revealed) setShownOf(null);
+    else if (await askToReveal()) setShownOf(what);
   };
   return [revealed, () => void toggle()];
 }
@@ -68,8 +69,8 @@ export function DevicePane({
   onBackUp,
   backingUp,
 }: DevicePaneProps) {
-  const [revealed, toggleSecrets] = useSecrets();
   const other = place.other;
+  const [revealed, toggleSecrets] = useSecrets(`${deviceId} and ${other}`);
   const otherRow = coverage?.find((row) => row.device_id === other);
   const otherName = otherRow?.name ?? 'the other device';
   const nothingStored = otherRow !== undefined && otherRow[kind] === undefined;
@@ -247,7 +248,7 @@ export interface UnsavedPaneProps {
 }
 
 export function UnsavedPane({ deviceId, deviceName, go, onBackUp, backingUp }: UnsavedPaneProps) {
-  const [revealed, toggleSecrets] = useSecrets();
+  const [revealed, toggleSecrets] = useSecrets(deviceId);
   const unsaved = useUnsavedLines(deviceId, !revealed);
   const data = unsaved.data;
   const { added, removed } = data?.diff ?? { added: 0, removed: 0 };

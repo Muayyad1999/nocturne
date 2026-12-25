@@ -43,9 +43,10 @@ vi.mock('./data', () => {
   const idle = { isPending: false, isError: false, isFetching: false, refetch: () => undefined };
   const mutation = () => ({ isPending: false, mutate: () => undefined });
   return {
-    useHistory: () => ({
+    useHistory: (deviceId: string | null) => ({
       ...idle,
-      data: { pages: [engine.listed] },
+      isPending: deviceId === null,
+      data: deviceId === null ? undefined : { pages: [engine.listed] },
       hasNextPage: false,
       isFetchingNextPage: false,
       fetchNextPage: () => undefined,
@@ -135,7 +136,9 @@ function Page({ unsaved }: { unsaved?: UnsavedReport }) {
       loading={false}
       place={place}
       go={(changes, how) =>
-        void navigate(historyPath({ ...place, ...changes, device: 'd1' }), { replace: how === 'refine' })
+        void navigate(historyPath({ ...place, ...changes, device: changes.device ?? place.device ?? '' }), {
+          replace: how === 'refine',
+        })
       }
       unsaved={unsaved}
       onBackUp={onBackUp}
@@ -226,9 +229,31 @@ describe('a version', () => {
 
   it('that has been deleted since is said to be, instead of another one shown in its place', async () => {
     await open('/config/history?device=d1&version=777');
-    expect(words()).toContain('That version is no longer stored');
+    expect(words()).toContain('That version is not in this history');
     await click(button(/^Open the newest one$/));
     expect(title()).toContain('Version 4');
+  });
+
+  it('is shown in the history it belongs to, whatever the link says beside it', async () => {
+    engine.byId = {
+      200: version(2),
+      900: version(9, { device_id: 'd2', kind: 'startup' }),
+    };
+    await open('/config/history?version=200');
+    expect(address).toBe('/config/history?device=d1&version=200');
+    expect(title()).toContain('Version 2');
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open('/config/history?device=d1&version=900&view=text');
+    // Its text under the name of SW1 would be a lie.
+    expect(address).toBe('/config/history?device=d2&kind=startup&version=900&view=text');
+  });
+
+  it('is not compared with a version of another device as if that were an older one of its own', async () => {
+    engine.byId = { 900: version(1, { id: 900, device_id: 'd2' }) };
+    await open('/config/history?device=d1&version=400&against=900');
+    expect(words()).toContain('That version is not in this history');
+    expect(engine.diffs).toEqual([]);
   });
 });
 

@@ -21,7 +21,7 @@
  */
 
 import { Camera, FileClock, FileX, GitCompare, SaveOff, Trash } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ConfigKind, ConfigVersion, Coverage, UnsavedReport } from '@/api/types/config';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
@@ -66,6 +66,16 @@ export function HistoryTab({
   const history = useHistory(deviceId, kind);
   const versions = useMemo(() => history.data?.pages.flat() ?? [], [history.data]);
   const name = row?.name ?? 'this device';
+
+  // A version belongs to one history. An address that names only the version, or the
+  // wrong device beside it, is put right: its text must not stand under another name.
+  const listed = versions.some((entry) => entry.id === place.version);
+  const settled = deviceId === null || !history.isPending;
+  const named = useVersion(settled && !listed ? place.version : null).data?.[0];
+  const strayed = named !== undefined && (named.device_id !== deviceId || named.kind !== kind);
+  useEffect(() => {
+    if (strayed) go({ device: named.device_id, kind: named.kind }, 'refine');
+  }, [strayed, named, go]);
 
   // Another device, or the other configuration: nothing of the old place is about it.
   const another = (changes: Partial<HistoryPlace>) =>
@@ -129,7 +139,7 @@ export function HistoryTab({
           title="Pick a device"
           description="Every capture Nocturne has taken of a device is kept, so you can read what it says now and see what changed since last week."
         />
-      ) : loading || history.isPending ? (
+      ) : loading || history.isPending || strayed ? (
         <div className={styles.loading}>
           <Skeleton shape="block" height={28} />
           <Skeleton shape="block" height={320} />
@@ -251,7 +261,9 @@ function Loaded({
   const { kind } = place;
   const newest = versions[0];
   const version = useListed(versions, place.version ?? newest?.id ?? null);
-  const against = useListed(versions, place.against);
+  const asked = useListed(versions, place.against);
+  const against =
+    asked.version?.device_id === deviceId && asked.version.kind === kind ? asked.version : undefined;
   /** One version ticked, and nothing to compare it with yet. */
   const [ticked, setTicked] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<'old' | ConfigVersion | null>(null);
@@ -351,7 +363,7 @@ function Loaded({
             onBackUp={onBackUp}
             backingUp={backingUp}
           />
-        ) : version.version ? (
+        ) : version.version && (against || place.against === null) ? (
           <VersionPane
             key={version.version.id}
             deviceName={deviceName}
@@ -359,12 +371,12 @@ function Loaded({
             version={version.version}
             newest={version.version.id === newest?.id}
             before={beside < 0 ? undefined : versions[beside + 1]}
-            against={against.version}
+            against={against}
             place={place}
             go={go}
             onDelete={() => setDeleting(version.version ?? null)}
           />
-        ) : version.loading ? (
+        ) : version.loading || asked.loading ? (
           <div className={styles.pane}>
             <Skeleton shape="block" height={28} />
             <Skeleton shape="block" height={320} />
@@ -373,8 +385,8 @@ function Loaded({
           <div className={styles.pane}>
             <EmptyState
               icon={FileX}
-              title="That version is no longer stored"
-              description="It was deleted, by hand or because newer versions took its place."
+              title="That version is not in this history"
+              description="It was deleted, by hand or because newer versions took its place, or it was never one of this device."
               action={
                 <Button onClick={() => go({ version: null, against: null, line: null })}>
                   Open the newest one
@@ -408,5 +420,8 @@ function Loaded({
 function useListed(versions: readonly ConfigVersion[], id: number | null) {
   const listed = id === null ? undefined : versions.find((entry) => entry.id === id);
   const asked = useVersion(id !== null && listed === undefined ? id : null);
-  return { version: listed ?? asked.data?.[0], loading: listed === undefined && asked.isPending };
+  return {
+    version: listed ?? asked.data?.[0],
+    loading: id !== null && listed === undefined && asked.isPending,
+  };
 }
