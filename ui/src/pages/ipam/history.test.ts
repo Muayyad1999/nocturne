@@ -6,10 +6,13 @@ import {
   endText,
   fromLocalInput,
   gapText,
+  holdersBefore,
+  holdersNow,
   holderTitle,
   keptText,
   makerText,
   momentWords,
+  portWords,
   readByText,
   seenByText,
   spanText,
@@ -105,6 +108,52 @@ describe('from when until when', () => {
   it('writes the day once when it is the same day', () => {
     expect(spanText(NOON, NOON + 2 * HOUR)).toBe('2026-12-24 12:00:00 to 14:00:00');
     expect(spanText(NOON, NOON + DAY)).toBe('2026-12-24 12:00:00 to 2026-12-25 12:00:00');
+  });
+});
+
+describe('where it is plugged in', () => {
+  const port = {
+    device_id: 'as1',
+    device: 'AS1',
+    interface: 'Fa0/2',
+    vlan: 10,
+    kind: 'access',
+    seen_at: NOON,
+  };
+
+  it('says "plugged into" only of the port it is on', () => {
+    expect(portWords(port)).toEqual({ before: 'plugged into', after: 'Fa0/2, VLAN 10' });
+  });
+
+  it('a port that leads to another switch is one it is somewhere behind', () => {
+    const uplink = { ...port, interface: 'Gi0/1', vlan: undefined, kind: 'uplink' };
+    expect(portWords(uplink)).toEqual({ before: 'somewhere behind', after: 'Gi0/1' });
+  });
+});
+
+describe('who has it now', () => {
+  const reader = holder({ mac: '02:00:00:00:00:02', name: 'Reader2' });
+  const laptop = holder({ mac: '02:00:00:00:00:01', name: 'Staff-Laptop', current: false });
+
+  it('names whoever the last reading showed, and the others are who had it', () => {
+    const known = history({ holders: [reader, { ...laptop, until: NOON }] });
+    expect(holdersNow(known, [])).toEqual({ holders: [reader], nobody: null });
+    expect(holdersBefore(known).map((one) => one.name)).toEqual(['Staff-Laptop']);
+  });
+
+  it('in a dispute both are named, also the one the last reading did not show', () => {
+    const known = history({ holders: [reader, { ...laptop, until: NOON }] });
+    expect(holdersNow(known, [reader, laptop]).holders).toHaveLength(2);
+  });
+
+  it('nobody, nobody has looked since, and nobody ever looked are three answers', () => {
+    const gone = history({ holders: [{ ...laptop, until: NOON }] });
+    expect(holdersNow(gone, []).nobody).toBe('Nobody, at the last reading.');
+    const unwatched = history({ holders: [{ ...laptop, until: null }] });
+    expect(holdersNow(unwatched, []).nobody).toBe(
+      'Nobody has looked since 2026-12-24 12:00:00. It was Staff-Laptop then.',
+    );
+    expect(holdersNow(history({ kept_since: null }), []).nobody).toContain('ever been read');
   });
 });
 

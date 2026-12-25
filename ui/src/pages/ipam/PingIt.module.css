@@ -1,0 +1,66 @@
+.ping {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.from {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.answer:empty {
+  display: none;
+}
+
+.answer p {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+.answer p > svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.answer p[data-tone='ok'] > svg {
+  color: var(--ok);
+}
+
+.answer p[data-tone='warn'] > svg {
+  color: var(--warn);
+}
+
+.answer p[data-tone='crit'] {
+  color: var(--crit);
+}
+
+.said {
+  overflow: auto;
+  max-height: 160px;
+  margin: 0;
+  padding: var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}

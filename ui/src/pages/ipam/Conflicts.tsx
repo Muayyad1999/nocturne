@@ -1,28 +1,41 @@
 /**
  * Conflicts: things that cannot be true at the same time.
  *
- * `ipam.conflicts` is a list of findings. Nothing in it is resolved by the
- * backend — it never picks a side — so there is no "fix this" button here
- * either. Each finding shows the backend's own sentence and then every piece
- * of evidence behind it, labelled as a record or as a sighting, because which
- * of the two it is decides what a person should do about it.
+ * Nothing in here is resolved by the engine, which never picks a side, so
+ * there is no button that would. What there is instead is what somebody needs
+ * to go and settle it: for an address with two holders both of them, each with
+ * its MAC, its maker, its name and the port it is plugged into; for the rest
+ * every piece of evidence, marked as written down or as seen on the network,
+ * because which of the two it is decides what a person does about it.
+ *
+ * A conflict somebody knows about can be put aside until a day, with a name
+ * and a reason. It is then in a list of its own, and not gone.
  */
 
-import { CircleCheck, ShieldAlert } from 'lucide-react';
+import { CircleCheck, EyeOff, ShieldAlert } from 'lucide-react';
+import { useState } from 'react';
 import type { Conflict, ConflictKind, Involved } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
+import { ErrorState } from '@/design/ErrorState';
 import { Icon } from '@/design/Icon';
+import { Skeleton } from '@/design/Skeleton';
+import { LabPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
-import { formatCount } from '@/lib/format';
+import { formatCount, plural } from '@/lib/format';
+import { useNow } from '@/lib/useNow';
 import styles from './Conflicts.module.css';
+import { useAllConflicts } from './data';
+import { HolderCard } from './HolderCard';
+import { asideText, changesText, splitConflicts } from './put-aside';
+import { labLabel } from './tree';
 
 const KIND_WORDS: Record<ConflictKind, { label: string; about: string }> = {
   duplicate_ip: {
-    label: 'Duplicate address',
+    label: 'Two holders',
     about:
-      'One address configured on two devices, or answering with two different MAC addresses inside the window. Virtual router MACs (HSRP, VRRP, GLBP) are recognised and are not counted.',
+      'One address with two holders at once. One that was handed on is not counted, and neither are the shared addresses of HSRP, VRRP and GLBP.',
   },
   overlap: {
     label: 'Overlapping blocks',
@@ -30,75 +43,118 @@ const KIND_WORDS: Record<ConflictKind, { label: string; about: string }> = {
   },
   outside_any_prefix: {
     label: 'Outside its block',
-    about: 'An address record that sits outside the block it claims, or outside every block on record.',
+    about: 'A record of an address that sits outside the block it claims, or outside every block on record.',
   },
   gateway_mismatch: {
     label: 'Gateway mismatch',
     about:
-      'A block documents a gateway address that nothing inside it is configured with. Only raised where something in the block really was read.',
+      'A block documents a gateway that nothing inside it is configured with. Only raised where something in the block really was read.',
   },
 };
 
 export interface ConflictsProps {
   conflicts: readonly Conflict[];
+  /** Goes to the address or the block it is about. */
   onOpenSubject: (conflict: Conflict) => void;
+  onFindMac: (mac: string) => void;
+  onPutAside: (conflict: Conflict) => void;
 }
 
-export function Conflicts({ conflicts, onOpenSubject }: ConflictsProps) {
+export function Conflicts({ conflicts, onOpenSubject, onFindMac, onPutAside }: ConflictsProps) {
   if (conflicts.length === 0) {
     return (
       <EmptyState
         icon={CircleCheck}
+        size="compact"
         title="Nothing contradicts itself"
-        description="No duplicate address, no overlapping block, no record outside the block it claims and no documented gateway that is missing from the network — in what has been collected so far."
+        description="No address with two holders, no overlapping block, no record outside the block it claims and no documented gateway that is missing from the network — in what has been collected so far."
       />
     );
   }
 
   return (
-    <div className={styles.list}>
+    <>
       <p className={styles.about}>
-        {formatCount(conflicts.length)} finding{conflicts.length === 1 ? '' : 's'}. Each one is
-        reported, never resolved: which side is wrong is a decision, and the engine does not make
-        it for you.
+        {plural(conflicts.length, 'finding')}. Each one is reported, never resolved: which side is
+        wrong is a decision, and the engine does not make it for you.
       </p>
-      {conflicts.map((conflict, index) => {
-        const words = KIND_WORDS[conflict.kind];
-        return (
-          <article key={`${conflict.kind}-${conflict.subject}-${index}`} className={styles.card}>
-            <header className={styles.head}>
-              <Icon icon={ShieldAlert} size={14} />
-              <Badge tone="crit" variant="soft">
-                {words.label}
-              </Badge>
-              <span className={styles.subject}>{conflict.subject}</span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className={styles.open}
-                onClick={() => onOpenSubject(conflict)}
-              >
-                Look at it
-              </Button>
-            </header>
-            {/* The backend's sentence, quoted. */}
-            <p className={styles.detail}>{conflict.detail}</p>
-            <p className={styles.about}>{words.about}</p>
-            <ul className={styles.involved}>
-              {conflict.involved.map((side, position) => (
-                <li key={`${side.kind}-${side.device_id ?? side.prefix_id ?? position}`}>
-                  <Evidence side={side} />
-                </li>
-              ))}
-            </ul>
-          </article>
-        );
-      })}
-    </div>
+      {conflicts.map((conflict) => (
+        <Card
+          key={conflict.id}
+          conflict={conflict}
+          onOpenSubject={onOpenSubject}
+          onFindMac={onFindMac}
+          onPutAside={onPutAside}
+        />
+      ))}
+    </>
   );
 }
 
-function Evidence({ side }: { side: Involved }) {
+function Card({
+  conflict,
+  onOpenSubject,
+  onFindMac,
+  onPutAside,
+}: Omit<ConflictsProps, 'conflicts'> & { conflict: Conflict }) {
+  const now = useNow(30_000);
+  const words = KIND_WORDS[conflict.kind];
+  const changes = changesText(conflict, now);
+  const holders = conflict.involved.filter((side) => side.holder !== undefined);
+  const others = conflict.involved.filter((side) => side.holder === undefined);
+
+  return (
+    <article className={styles.card} aria-label={`${words.label}: ${conflict.subject}`}>
+      <header className={styles.head}>
+        <Icon icon={ShieldAlert} size={14} />
+        <Badge tone="crit" variant="soft">
+          {words.label}
+        </Badge>
+        <span className={styles.subject}>{conflict.subject}</span>
+        {conflict.lab && (
+          <>
+            <LabPill />
+            <span className={styles.where}>{labLabel(conflict.lab)}</span>
+          </>
+        )}
+        <span className={styles.actions}>
+          <Button size="sm" variant="ghost" onClick={() => onOpenSubject(conflict)}>
+            Look at it
+          </Button>
+          <Button size="sm" variant="ghost" icon={EyeOff} onClick={() => onPutAside(conflict)}>
+            Put aside…
+          </Button>
+        </span>
+      </header>
+      {/* The engine's sentence, quoted. */}
+      <p className={styles.detail}>{conflict.detail}</p>
+      {changes !== null && <p className={styles.where}>{changes}</p>}
+      <p className={styles.about}>{words.about}</p>
+      {holders.length > 0 && (
+        <ul className={styles.holders}>
+          {holders.map(({ holder }) =>
+            holder ? (
+              <li key={`${holder.mac ?? holder.device_id ?? ''}-${holder.first_seen}`}>
+                <HolderCard holder={holder} inLab={conflict.scope !== ''} onFindMac={onFindMac} />
+              </li>
+            ) : null,
+          )}
+        </ul>
+      )}
+      {others.length > 0 && (
+        <ul className={styles.involved}>
+          {others.map((side, position) => (
+            <li key={`${side.kind}-${side.device_id ?? side.prefix_id ?? position}`}>
+              <Side side={side} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </article>
+  );
+}
+
+function Side({ side }: { side: Involved }) {
   const isRecord = side.kind === 'record';
   return (
     <>
@@ -120,5 +176,120 @@ function Evidence({ side }: { side: Involved }) {
         </span>
       )}
     </>
+  );
+}
+
+/**
+ * The same finding where its address is open already: what it says, and what
+ * can be done about hearing it. The holders stand below it there.
+ */
+export function ConflictNote({
+  conflict,
+  onPutAside,
+  onTakeUp,
+}: {
+  conflict: Conflict;
+  onPutAside: (conflict: Conflict) => void;
+  onTakeUp: (conflict: Conflict) => void;
+}) {
+  const now = useNow(30_000);
+  const changes = changesText(conflict, now);
+  const aside = conflict.dismissed;
+  return (
+    <section
+      className={styles.note}
+      data-aside={aside !== undefined || undefined}
+      aria-label={KIND_WORDS[conflict.kind].label}
+    >
+      <p className={styles.detail}>
+        <Badge tone={aside ? 'idle' : 'crit'} variant="soft">
+          {KIND_WORDS[conflict.kind].label}
+        </Badge>{' '}
+        {conflict.detail}
+      </p>
+      {changes !== null && <p className={styles.where}>{changes}</p>}
+      {aside && (
+        <p className={styles.where}>
+          {asideText(aside)}
+          {aside.note !== '' && `: ${aside.note}`}
+        </p>
+      )}
+      {aside ? (
+        <Button size="sm" variant="secondary" onClick={() => onTakeUp(conflict)}>
+          Take it up again
+        </Button>
+      ) : (
+        <Button size="sm" variant="secondary" icon={EyeOff} onClick={() => onPutAside(conflict)}>
+          Put aside…
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/** The ones somebody knows about already, looked up when they are asked for. */
+export function PutAsideList({
+  count,
+  onOpenSubject,
+  onTakeUp,
+}: {
+  count: number;
+  onOpenSubject: (conflict: Conflict) => void;
+  onTakeUp: (conflict: Conflict) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const all = useAllConflicts(open);
+  if (count === 0) return null;
+  const { aside } = splitConflicts(all.data ?? []);
+
+  return (
+    <section className={styles.asides} aria-label="Put aside">
+      <button
+        type="button"
+        className={styles.asideHead}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon icon={EyeOff} size={13} />
+        {`Put aside: ${formatCount(count)}`}
+        <span className={styles.where}>{open ? 'hide them' : 'show them'}</span>
+      </button>
+      {open && all.isError && (
+        <ErrorState
+          title="Those put aside could not be read"
+          error={all.error}
+          onRetry={() => void all.refetch()}
+          size="compact"
+        />
+      )}
+      {open && all.isPending && <Skeleton shape="block" height={64} />}
+      {open &&
+        aside.map((conflict) => (
+          <article key={conflict.id} className={styles.card} data-aside>
+            <header className={styles.head}>
+              <Badge tone="idle" variant="soft">
+                {KIND_WORDS[conflict.kind].label}
+              </Badge>
+              <span className={styles.subject}>{conflict.subject}</span>
+              {conflict.lab && <span className={styles.where}>{labLabel(conflict.lab)}</span>}
+              <span className={styles.actions}>
+                <Button size="sm" variant="ghost" onClick={() => onOpenSubject(conflict)}>
+                  Look at it
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => onTakeUp(conflict)}>
+                  Take it up again
+                </Button>
+              </span>
+            </header>
+            {conflict.dismissed && (
+              <p className={styles.detail}>
+                {asideText(conflict.dismissed)}
+                {conflict.dismissed.note !== '' && `: ${conflict.dismissed.note}`}
+              </p>
+            )}
+            <p className={styles.where}>{conflict.detail}</p>
+          </article>
+        ))}
+    </section>
   );
 }

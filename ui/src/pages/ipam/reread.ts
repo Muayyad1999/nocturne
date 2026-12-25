@@ -14,6 +14,9 @@ import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { formatRelative } from '@/lib/time';
 
+/** One device and why it is on a list. */
+type Reasoned = Pick<RereadOutcome, 'device_id' | 'device' | 'reason'>;
+
 /** Devices that share a reason. */
 export interface ReasonGroup {
   reason: string;
@@ -35,7 +38,7 @@ export interface RereadWords {
   sections: RereadSection[];
 }
 
-export function groupByReason(rows: readonly RereadOutcome[]): ReasonGroup[] {
+export function groupByReason(rows: readonly Reasoned[]): ReasonGroup[] {
   const groups = new Map<string, ReasonGroup>();
   for (const row of rows) {
     const device = { id: row.device_id, name: row.device };

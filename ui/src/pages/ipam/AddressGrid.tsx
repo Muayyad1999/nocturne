@@ -2,12 +2,13 @@
  * The addresses of one block: documented, seen, both, or nothing known.
  *
  * The grid is the classic one — sixteen columns of a /24 — but the colours do
- * not mean what they usually do. They are not "free / used": they are the four
+ * not mean what they usually do. They are not "free / used": they are the
  * combinations of a record and a sighting, which is the only honest reading of
- * two tables that are deliberately kept apart. A cell with nothing in it says
- * "no record, nothing seen", and the sentence under the legend is the
- * backend's own `note` about what that does and does not mean, next to what
- * was actually collected.
+ * two tables that are deliberately kept apart, and one state more for what a
+ * configuration speaks for although nobody wrote it down and nobody answers. A
+ * cell with nothing in it says "no record, nothing seen", and the sentence
+ * under the legend is the backend's own `note` about what that does and does
+ * not mean, next to what was actually collected.
  *
  * A block too large to list address by address gets a table of the addresses
  * something is known about, and says that is what it is.
@@ -30,7 +31,6 @@ import {
   gridScopeText,
   PLAN_MARK_WORDS,
   planMarks,
-  seenText,
   STATE_WORDS,
   STATUS_LABEL,
   type AddressState,
@@ -39,7 +39,14 @@ import {
 import styles from './AddressGrid.module.css';
 
 /** The order the legend and the grid use. `conflict` is last: it is loudest. */
-const STATES: readonly AddressState[] = ['both', 'documented', 'observed', 'unknown', 'conflict'];
+const STATES: readonly AddressState[] = [
+  'both',
+  'documented',
+  'observed',
+  'taken',
+  'unknown',
+  'conflict',
+];
 
 const COLUMNS = 16;
 
@@ -62,6 +69,8 @@ function cellTitle(address: Address, mark: PlanMark | null): string {
   if (mark) parts.push(PLAN_MARK_WORDS[mark]);
   if (address.hostname) parts.push(address.hostname);
   if (address.documented) parts.push(`record: ${STATUS_LABEL[address.status]}`);
+  const reason = address.taken[0];
+  if (reason) parts.push(reason.says);
   if (address.observations.length > 0) {
     const first = address.observations[0];
     if (first) {
@@ -353,13 +362,10 @@ function KnownTable({ detail, onSelect }: KnownTableProps) {
         <EmptyState
           icon={Search}
           size="compact"
-          title="No address in this block has a record or a sighting"
-          description="Nothing has been documented here and no device has reported an address inside it."
+          title="Nothing is known about any address in this block"
+          description="Nothing has been documented here, no device has reported an address inside it, and no stored configuration uses one."
         />
       }
     />
   );
 }
-
-/** What `seenText` says, for the row the panel is showing. */
-export { seenText };

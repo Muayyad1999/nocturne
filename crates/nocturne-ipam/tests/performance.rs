@@ -131,6 +131,7 @@ async fn fifty_thousand_addresses_stay_quick_to_list_and_to_search() {
                     last_seen: nocturne_app::util::now_ms(),
                     answered_at: None,
                     fixed: false,
+                    left_over: false,
                     admin_up: None,
                     oper_up: None,
                     collected_at: nocturne_app::util::now_ms(),

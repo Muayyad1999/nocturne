@@ -13,7 +13,7 @@
  *    ({@link momentWords}).
  */
 
-import type { AddressHistory, Holder, Moment, MomentState, SeenBy } from '@/api/types/ipam';
+import type { AddressHistory, Holder, Moment, MomentState, Port, SeenBy } from '@/api/types/ipam';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { formatDate, formatDateTime, formatRelative, formatTime } from '@/lib/time';
@@ -39,6 +39,19 @@ export function makerText(holder: Holder, inLab: boolean): string {
   return 'maker unknown';
 }
 
+/**
+ * Where it is plugged in, in two halves with the switch between them, so that
+ * the switch can be a link. A MAC on an uplink is somewhere behind that port,
+ * and saying "on" would send somebody to the wrong cable.
+ */
+export function portWords(port: Port): { before: string; after: string } {
+  const vlan = port.vlan === undefined ? '' : `, VLAN ${port.vlan}`;
+  return {
+    before: port.kind === 'access' ? 'plugged into' : 'somewhere behind',
+    after: `${port.interface}${vlan}`,
+  };
+}
+
 /** `2026-12-24 04:32:09 to 06:10:00`: the day once when it is the same. */
 export function spanText(from: number, to: number): string {
   if (from === to) return formatDateTime(from);
@@ -59,6 +72,30 @@ export function endText(holder: Holder, now: number = Date.now()): string {
   if (holder.until === null) return 'nobody has looked since';
   return `gone at the reading of ${formatDateTime(holder.until)}`;
 }
+
+/**
+ * Who has it now, or why there is nobody to name. In a dispute those are the
+ * two it is about, whoever of them the last reading happened to show.
+ */
+export function holdersNow(
+  history: AddressHistory,
+  disputed: readonly Holder[],
+): { holders: Holder[]; nobody: string | null } {
+  const holders =
+    disputed.length > 0 ? [...disputed] : history.holders.filter((holder) => holder.current);
+  if (holders.length > 0) return { holders, nobody: null };
+  const last = history.holders[0];
+  if (history.kept_since === null) return { holders, nobody: NEVER_READ };
+  if (last !== undefined && last.until === null) {
+    return {
+      holders,
+      nobody: `Nobody has looked since ${formatDateTime(last.last_seen)}. It was ${holderTitle(last)} then.`,
+    };
+  }
+  return { holders, nobody: 'Nobody, at the last reading.' };
+}
+
+const NEVER_READ = 'Nobody can say: no table that would show this address has ever been read.';
 
 /** Where it was seen: `in the table of DS1 (Vlan10)`, `configured on DS1 (Vlan10)`. */
 export function seenByText(seen: SeenBy): string {
@@ -111,10 +148,13 @@ export function fromLocalInput(text: string): number | null {
 
 /** How far back the list can go, and why no further. */
 export function keptText(history: AddressHistory): string {
-  if (history.kept_since === null) {
-    return 'No table that would show this address has ever been read, so there is nobody to name.';
-  }
+  if (history.kept_since === null) return NEVER_READ;
   return `Kept since ${formatDate(history.kept_since)}, and for ${plural(history.keep_days, 'day')}.`;
+}
+
+/** Those who had it and have it no more, newest first. */
+export function holdersBefore(history: AddressHistory): Holder[] {
+  return history.holders.filter((holder) => !holder.current);
 }
 
 /** What an older version knew: that it was in use, and not by whom. */

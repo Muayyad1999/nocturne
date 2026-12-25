@@ -183,6 +183,15 @@ export function observationText(observation: Observation, now: number = Date.now
   return `${where}, read ${when}${state}`;
 }
 
+/** What has to be known about a sighting before it is believed, or null. */
+export function sightingNote(sighting: Observation): string | null {
+  if (sighting.admin_up === false) return 'the interface is shut down';
+  if (sighting.left_over) return 'from before the interface was shut down';
+  if (!sighting.current) return 'no longer in that table';
+  if (sighting.fixed) return 'an entry that never ages';
+  return null;
+}
+
 /** The devices that have shown an address, newest sighting first. */
 export function sightingsNewestFirst(address: Address): Observation[] {
   return [...address.observations].sort((a, b) => b.collected_at - a.collected_at);

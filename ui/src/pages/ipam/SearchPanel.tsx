@@ -15,28 +15,34 @@
  * empty row when nothing knows the address anywhere, because that is the
  * answer to that search. Each hit is labelled with its namespace, so a lab
  * and production never read as a duplicate of each other.
+ *
+ * An address that two machines have shows both of them. One MAC in the row
+ * would be whichever of the two the engine heard last, and whoever searched
+ * for it would go to the wrong desk half of the time.
  */
 
 import { SearchX } from 'lucide-react';
-import type { SearchResult } from '@/api/types/ipam';
+import type { Address, SearchResult } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
 import { LabPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { formatCount } from '@/lib/format';
-import { addressHits, addressScope, addressState, STATE_WORDS } from './addresses';
+import { addressHits, addressState, STATE_WORDS } from './addresses';
+import { HolderCard } from './HolderCard';
 import styles from './SearchPanel.module.css';
-import { recordState, scopeOfSite, siteLabel } from './tree';
+import { recordState, scopeOfSite, siteLabel, type LabNames } from './tree';
 
 export interface SearchPanelProps {
   query: string;
   result: SearchResult;
   labNames: LabNames;
-  /** The site of a block by id, so an address row knows its namespace. */
-  siteOf: (prefixId: string) => string | null | undefined;
+  /** The block of an address, by the id its row carries. */
+  cidrOf: (prefixId: string) => string | undefined;
   onOpenPrefix: (id: string) => void;
-  onOpenAddress: (ip: string, scope: string) => void;
+  onOpenAddress: (address: Address) => void;
+  onFindMac: (mac: string) => void;
   onClear: () => void;
 }
 
@@ -44,12 +50,13 @@ export function SearchPanel({
   query,
   result,
   labNames,
-  siteOf,
+  cidrOf,
   onOpenPrefix,
   onOpenAddress,
+  onFindMac,
   onClear,
 }: SearchPanelProps) {
-  const hits = addressHits(result.addresses, (address) => addressScope(address, siteOf));
+  const hits = addressHits(result.addresses);
   const nothing =
     result.prefixes.length === 0 && hits.length === 0 && result.vlans.length === 0;
 
@@ -110,15 +117,18 @@ export function SearchPanel({
           </p>
         ) : (
           <ul className={styles.list}>
-            {hits.map(({ address, scope }) => {
+            {hits.map(({ address }) => {
               const words = STATE_WORDS[addressState(address)];
-              const namespace = scope === '' ? null : scopeOfSite(scope, labNames);
+              const namespace =
+                address.scope === '' ? null : scopeOfSite(address.scope, labNames);
+              const block = address.prefix_id === null ? undefined : cidrOf(address.prefix_id);
+              const several = address.holders.length > 1;
               return (
-                <li key={`${scope}-${address.ip}`}>
+                <li key={`${address.scope}-${address.ip}`}>
                   <button
                     type="button"
                     className={styles.row}
-                    onClick={() => onOpenAddress(address.ip, scope)}
+                    onClick={() => onOpenAddress(address)}
                   >
                     <span className={styles.mono}>{address.ip}</span>
                     <Badge tone={words.tone} variant="outline">
@@ -131,7 +141,10 @@ export function SearchPanel({
                       </>
                     )}
                     {address.hostname && <span className={styles.name}>{address.hostname}</span>}
-                    {address.mac && <span className={styles.mono}>{address.mac}</span>}
+                    {address.mac && !several && (
+                      <span className={styles.mono}>{address.mac}</span>
+                    )}
+                    {block !== undefined && <span className={styles.quiet}>in {block}</span>}
                     <span className={styles.meta}>
                       {address.last_seen === null ? (
                         'never seen'
@@ -142,6 +155,19 @@ export function SearchPanel({
                       )}
                     </span>
                   </button>
+                  {several && (
+                    <div className={styles.holders}>
+                      {address.holders.map((holder) => (
+                        <HolderCard
+                          key={`${holder.mac ?? holder.device_id ?? ''}-${holder.first_seen}`}
+                          holder={holder}
+                          inLab={address.scope !== ''}
+                          onFindMac={onFindMac}
+                          brief
+                        />
+                      ))}
+                    </div>
+                  )}
                 </li>
               );
             })}

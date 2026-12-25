@@ -6,9 +6,14 @@
  * rather than a bare badge. Utilisation is a percentage only where a
  * percentage can mean something; for a block larger than 64 bits it is what is
  * known to be in use, in the backend's own exact figure.
+ *
+ * What is spoken for without answering has a list of its own: those are the
+ * addresses that look free in every table and break two routers when somebody
+ * takes one.
  */
 
 import {
+  ArrowLeft,
   CircleDot,
   Pencil,
   Plus,
@@ -17,7 +22,8 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
-import type { PrefixDetail } from '@/api/types/ipam';
+import { Link } from 'react-router';
+import type { NotRead, PrefixDetail, Taken } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button, IconButton } from '@/design/Button';
 import { Icon } from '@/design/Icon';
@@ -27,10 +33,19 @@ import { LabPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { formatCount, formatPercent, plural } from '@/lib/format';
-import { dhcpText } from './addresses';
+import { dhcpText, rangeText } from './addresses';
 import { AddressGrid } from './AddressGrid';
+import { devicePath } from './HolderCard';
 import styles from './PrefixPanel.module.css';
-import { recordState, siteLabel, sightingText, utilisation } from './tree';
+import { groupByReason } from './reread';
+import {
+  contentsText,
+  recordState,
+  siteLabel,
+  sightingText,
+  utilisation,
+  type LabNames,
+} from './tree';
 
 export interface PrefixPanelProps {
   detail: PrefixDetail;
@@ -43,6 +58,8 @@ export interface PrefixPanelProps {
   onReserve: () => void;
   onDelete: () => void;
   onAddRecord: () => void;
+  /** Back to the list, where there is only room for one of the two. */
+  onBack: () => void;
 }
 
 export function PrefixPanel({
@@ -56,6 +73,7 @@ export function PrefixPanel({
   onReserve,
   onDelete,
   onAddRecord,
+  onBack,
 }: PrefixPanelProps) {
   const row = detail.prefix;
   const record = recordState(row);
@@ -85,6 +103,9 @@ export function PrefixPanel({
 
   return (
     <div className={styles.panel}>
+      <Button size="sm" variant="ghost" icon={ArrowLeft} className={styles.back} onClick={onBack}>
+        All blocks
+      </Button>
       <header className={styles.head}>
         <div className={styles.title}>
           <h2 className={styles.cidr}>{row.cidr}</h2>
@@ -108,7 +129,7 @@ export function PrefixPanel({
             Split…
           </Button>
           <Button size="sm" variant="ghost" icon={Plus} onClick={onReserve}>
-            Reserve
+            Reserve…
           </Button>
           <IconButton
             size="sm"
@@ -163,10 +184,13 @@ export function PrefixPanel({
               <span className={styles.fill} style={{ width: `${Math.min(100, used.pct)}%` }} />
             </span>
             <p className={styles.useDetail}>
-              {formatCount(row.documented)} documented · {formatCount(row.observed)} seen on the
-              network · {formatCount(row.reserved)} reserved · {formatCount(used.free)} with no
-              record and nothing seen
+              {contentsText(row)} · {formatCount(used.free)} with no record and nothing seen
             </p>
+            {used.meantFull && (
+              <p className={styles.useDetail}>
+                A link or a loopback: a block of this size is meant to be full.
+              </p>
+            )}
           </>
         ) : (
           <>
@@ -189,6 +213,10 @@ export function PrefixPanel({
         <AddressGrid detail={detail} selected={selectedAddress} onSelect={onSelectAddress} />
       </Panel>
 
+      {(detail.taken.length > 0 || detail.not_read.length > 0) && (
+        <SpokenFor taken={detail.taken} notRead={detail.not_read} onSelect={onSelectAddress} />
+      )}
+
       <Panel
         title="Runs with no record and nothing seen"
         padding="md"
@@ -198,15 +226,14 @@ export function PrefixPanel({
       >
         {detail.free_ranges.length === 0 ? (
           <p className={styles.quiet}>
-            Every address in this block either has a record or has been seen.
+            Every address in this block has a record, has been seen, or is spoken for.
           </p>
         ) : (
           <ul className={styles.ranges}>
             {detail.free_ranges.map((range) => (
               <li key={`${range.start}-${range.end}`}>
                 <span className={styles.mono}>
-                  {range.start}
-                  {range.end !== range.start && ` – ${range.end}`}
+                  {rangeText(range.start, range.end)}
                 </span>
                 <span className={styles.rangeCount}>{range.count_text}</span>
               </li>
@@ -240,7 +267,7 @@ export function PrefixPanel({
                 <Icon icon={Server} size={12} />
                 <span className={styles.mono}>{device.ip}</span>
                 <span className={styles.deviceName}>
-                  {device.device} ({device.interface})
+                  <Link to={devicePath(device.device_id)}>{device.device}</Link> ({device.interface})
                 </span>
                 {device.lab && <LabPill />}
                 {device.prefix_len !== null && (
@@ -255,6 +282,83 @@ export function PrefixPanel({
         )}
       </Panel>
     </div>
+  );
+}
+
+/**
+ * What answers nobody and is not free, each with who says so. The devices
+ * whose configuration could not be asked stand below it: what they would have
+ * said is missing here, and a free address may be one of theirs.
+ */
+function SpokenFor({
+  taken,
+  notRead,
+  onSelect,
+}: {
+  taken: readonly Taken[];
+  notRead: readonly NotRead[];
+  onSelect: (ip: string) => void;
+}) {
+  return (
+    <Panel
+      title="Spoken for without answering"
+      padding="md"
+      collapsible
+      storageId="ipam.spoken-for"
+      actions={<span className={styles.count}>{formatCount(taken.length)}</span>}
+    >
+      {taken.length === 0 ? (
+        <p className={styles.quiet}>
+          No stored configuration uses an address of this block without answering on it.
+        </p>
+      ) : (
+        <ul className={styles.taken}>
+          {taken.map((claim) => (
+            <li key={`${claim.why}-${claim.first}-${claim.last}-${claim.device_id ?? ''}`}>
+              <button
+                type="button"
+                className={styles.takenAddress}
+                onClick={() => onSelect(claim.first)}
+              >
+                {rangeText(claim.first, claim.last)}
+              </button>
+              <span className={styles.says}>
+                {claim.says}
+                {claim.read_at !== undefined && (
+                  <span className={styles.quiet}>
+                    {' '}
+                    · configuration read <TimeAgo at={claim.read_at} />
+                  </span>
+                )}
+              </span>
+              {claim.device_id && claim.device && (
+                <Link className={styles.takenBy} to={devicePath(claim.device_id)}>
+                  {claim.device}
+                </Link>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {notRead.length > 0 && (
+        <div className={styles.notRead}>
+          <p>What these would add is not known:</p>
+          <ul>
+            {groupByReason(notRead).map(({ reason, devices }) => (
+              <li key={reason}>
+                {devices.map(({ id, name }, index) => (
+                  <span key={id}>
+                    {index > 0 && ', '}
+                    <Link to={devicePath(id)}>{name}</Link>
+                  </span>
+                ))}
+                : {reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Panel>
   );
 }
 

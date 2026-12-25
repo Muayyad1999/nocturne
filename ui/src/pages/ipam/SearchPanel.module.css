@@ -4,7 +4,15 @@
   flex-direction: column;
   gap: var(--sp-16);
   min-height: 0;
-  padding-bottom: var(--sp-16);
+  padding: var(--sp-12) var(--sp-12) var(--sp-16);
+}
+
+/* Both of them, under the address they share. */
+.holders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--sp-6);
+  margin: var(--sp-4) 0 var(--sp-6) var(--sp-12);
 }
 
 .section {

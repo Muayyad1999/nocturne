@@ -1,6 +1,6 @@
 /*
- * The grid's four states are four different fills *and* four different words
- * in the key: colour is never the only signal (spec-ui.md). The one that
+ * The grid's states are different fills *and* different words in the key:
+ * colour is never the only signal (spec-ui.md). The one that
  * matters most is the empty one — "no record, nothing seen" — so it is the
  * quietest fill on screen and the only one whose meaning is spelt out twice,
  * in the key and in the backend's own note under it.
@@ -162,6 +162,16 @@
   border-color: color-mix(in srgb, var(--warn) 55%, transparent);
   background: var(--warn-soft);
   color: var(--warn);
+}
+
+/* Spoken for by a configuration: nobody wrote it down, and nobody answers. A
+   dashed edge as well as a colour, because it is easily taken for free. */
+.cell[data-state='taken'],
+.swatch[data-state='taken'] {
+  border-style: dashed;
+  border-color: var(--maint);
+  background: var(--maint-soft);
+  color: var(--maint);
 }
 
 /* Nothing known. Deliberately the quietest thing here. */

@@ -1,12 +1,3 @@
-.list {
-  display: flex;
-  overflow: auto;
-  flex-direction: column;
-  gap: var(--sp-12);
-  min-height: 0;
-  padding-bottom: var(--sp-16);
-}
-
 .about {
   max-width: 88ch;
   margin: 0;
@@ -17,6 +8,7 @@
 
 .card {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--sp-6);
   padding: var(--sp-12);
@@ -24,6 +16,10 @@
   border-left: 2px solid var(--crit);
   border-radius: var(--radius-card);
   background: var(--bg-1);
+}
+
+.card[data-aside] {
+  border-left-color: var(--line-strong);
 }
 
 .head {
@@ -37,9 +33,13 @@
   color: var(--text-1);
   font-family: var(--font-mono);
   font-size: var(--fs-13);
+  overflow-wrap: anywhere;
 }
 
-.open {
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
   margin-left: auto;
 }
 
@@ -49,6 +49,16 @@
   color: var(--text-1);
   font-size: var(--fs-12);
   line-height: 1.5;
+}
+
+/* Side by side where there is room: the two are read against each other. */
+.holders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--sp-8);
+  margin: var(--sp-4) 0 0;
+  padding: 0;
+  list-style: none;
 }
 
 .involved {
@@ -78,11 +88,64 @@
 }
 
 .where {
+  margin: 0;
   color: var(--text-2);
+  font-size: var(--fs-11);
+  line-height: 1.5;
 }
 
 .when {
   margin-left: auto;
   color: var(--text-3);
   white-space: nowrap;
+}
+
+/* ------------------------------------------- in the drawer of the address */
+
+.note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--crit) 35%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--crit-soft);
+}
+
+.note[data-aside] {
+  border-color: var(--line);
+  background: var(--bg-2);
+}
+
+/* ------------------------------------------------------------- put aside */
+
+.asides {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.asideHead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  align-self: flex-start;
+  padding: var(--sp-4) var(--sp-8);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-1);
+  cursor: pointer;
+  font-size: var(--fs-12);
+}
+
+.asideHead:hover {
+  background: var(--bg-2);
+}
+
+.asideHead:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
