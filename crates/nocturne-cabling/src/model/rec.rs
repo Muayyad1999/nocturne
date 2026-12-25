@@ -151,6 +151,16 @@ pub struct Secret {
     pub by: Who,
 }
 
+impl Secret {
+    /// Whether both stand for one text, written once: a merge hands it on
+    /// under the name the other place has for it.
+    pub fn is_the_text_of(&self, other: &Secret) -> bool {
+        self.changed_at == other.changed_at
+            && self.by == other.by
+            && crate::ident::same_name(&self.name, &other.name)
+    }
+}
+
 /// Fields of one's own (Settings → Places → Fields), by their key.
 pub type Fields = Map<String, Value>;
 

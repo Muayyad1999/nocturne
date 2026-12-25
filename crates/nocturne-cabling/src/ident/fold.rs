@@ -180,6 +180,43 @@ fn two_letters(ch: char) -> Option<[char; 2]> {
     })
 }
 
+/// The same text in the letters every device and every old program has: `ä`
+/// is `ae`, an accent goes, and what has no such letter is left out.
+pub(crate) fn in_ascii(text: &str) -> String {
+    let normal = DecomposingNormalizerBorrowed::new_nfkd();
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut before = false;
+    while let Some(ch) = chars.next() {
+        let loud = ch.is_uppercase();
+        let after = chars.peek().is_some_and(|next| next.is_uppercase());
+        let letters = if ch.is_ascii() {
+            ch.to_string()
+        } else if let Some(two) = two_letters(ch) {
+            String::from_iter(two)
+        } else {
+            normal
+                .normalize(&ch.to_lowercase().collect::<String>())
+                .chars()
+                .map(|part| match in_letters(part) {
+                    Some(letters) => letters.to_owned(),
+                    None => plain_digit(part).to_string(),
+                })
+                .collect::<String>()
+        };
+        for (n, letter) in letters.chars().filter(char::is_ascii).enumerate() {
+            // `GEBÄUDE` is `GEBAEUDE`, and `Ämter` is `Aemter`.
+            out.push(if loud && (n == 0 || before || after) {
+                letter.to_ascii_uppercase()
+            } else {
+                letter
+            });
+        }
+        before = loud;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

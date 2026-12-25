@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::ident::Ref;
 
-use super::{GearKind, Rec};
+use super::{GearKind, Rec, Src};
 
 /// "It has no place" is an answer too. Such things are listed apart and are
 /// not counted as missing.
@@ -284,4 +284,19 @@ pub struct Gear {
     pub dates: Option<Dates>,
     #[serde(flatten)]
     pub rest: Map<String, Value>,
+}
+
+impl Gear {
+    /// Whether anything is written about it at all. The inventory has its
+    /// devices without any record here.
+    pub fn is_blank(&self) -> bool {
+        let written = Gear {
+            rec: Rec {
+                src: Src::default(),
+                ..self.rec.clone()
+            },
+            ..self.clone()
+        };
+        written == Gear::default()
+    }
 }
