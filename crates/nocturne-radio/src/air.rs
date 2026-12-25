@@ -1003,6 +1003,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_slave_whose_peers_were_not_read_whole_is_not_said_to_be_alone() {
+        let says = |unreadable: usize| {
+            let reads = Reads {
+                radios: Some(table(5, vec![radio("wlan1", "slave", B)])),
+                peers: Some(Table {
+                    unreadable,
+                    ..table(5, vec![])
+                }),
+                ..Reads::default()
+            };
+            reads.says("wlan1")
+        };
+        assert_eq!(says(0), Says::Nobody { at: 5 });
+        // The row that was not understood may be its master's.
+        assert_eq!(says(1), Says::Nothing);
+    }
+
+    #[test]
     fn a_read_of_the_peers_is_counted_by_the_roles_of_its_own_moment() {
         // The radio became a master after its peers were read: they were
         // those of a slave, and nothing was registered on it.
@@ -1151,6 +1169,26 @@ pub(crate) mod tests {
         );
         let elsewhere = air.index().find(&World::Lab("lab".into()), mac(A));
         assert_eq!(elsewhere, Found::Nowhere);
+    }
+
+    #[test]
+    fn an_access_point_with_the_address_of_its_radio_does_not_hide_the_radio() {
+        let find = |of_the_guests: &str| {
+            let mut guests = radio("guests", "master", of_the_guests);
+            guests["virtual_of"] = json!("wlan1");
+            let mut air = network(&["R1"]);
+            let read = Generations {
+                radios: Some(table(1, vec![guests, radio("wlan1", "master", A)])),
+                ..Generations::default()
+            };
+            air.absorb("R1", read);
+            match air.index().find(&World::Real, mac(of_the_guests)) {
+                Found::At { interface, .. } => interface,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(find(A).as_deref(), Some("wlan1"));
+        assert_eq!(find(B).as_deref(), Some("guests"), "one of its own");
     }
 
     #[test]

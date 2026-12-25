@@ -89,6 +89,7 @@ async fn a_refresh_reads_every_radio_there_is_and_pairs_them() {
         );
     }
     let job = refresh(&lab.app, json!({})).await;
+    assert_eq!((job.done, job.total), (2, 2), "it does not stop short");
     let page = list(&lab.app).await;
     let link = &page["rows"][0];
     assert_eq!(link["name"], "TOWER – HOUSE");
@@ -112,6 +113,10 @@ async fn a_refresh_reads_every_radio_there_is_and_pairs_them() {
         );
     }
     assert_eq!(lab.fake("SWITCH").seen(), Vec::<String>::new());
+
+    // A link is made once.
+    let result = refresh(&lab.app, json!({})).await.result.expect("a result");
+    assert_eq!((&result["made"], &result["links"]), (&json!([]), &json!(1)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -271,6 +276,60 @@ async fn only_devices_whose_radios_can_be_read_are_asked() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_device_is_asked_what_it_is_and_one_without_a_command_line_is_not() {
+    let lab = network().await;
+    let camera = json!({"name": "CAMERA", "address": "camera.example.net",
+                        "transport": "none", "profile": "test_radio"});
+    let camera = call(&lab.app, "devices.create", camera).await;
+    let refused = lab
+        .app
+        .rpc("radio.links.refresh", json!({"device_ids": ["CAMERA"]}))
+        .await
+        .expect_err("refused");
+    assert_eq!(
+        (refused.code, refused.message.as_str()),
+        (
+            "invalid",
+            "none of these devices has radios that can be read (CAMERA: it has no command line to \
+             ask it on)"
+        )
+    );
+
+    // Nobody has said what this one is. It says so itself, and that it is
+    // nothing with a radio is not left out of the answer.
+    let new = json!({"name": "NEW", "profile": "", "credential_id": lab.credential_id,
+                     "lab": {"lab_id": "testlab", "node": "SWITCH"}});
+    let new = call(&lab.app, "devices.create", new).await;
+    let job = refresh(&lab.app, json!({"device_ids": ["CAMERA", "NEW"]})).await;
+    let result = job.result.expect("a result");
+    assert_eq!(
+        (&result["asked"], &result["failed"]),
+        (&json!(1), &json!([]))
+    );
+    assert_eq!(
+        result["skipped"],
+        json!([
+            {"device_id": camera["id"], "name": "CAMERA",
+             "why": "it has no command line to ask it on"},
+            {"device_id": new["id"], "name": "NEW",
+             "why": "it turned out to be of no type whose radios are read"},
+        ])
+    );
+    let page = list(&lab.app).await;
+    let covered = page["coverage"]["devices"].as_array().expect("devices");
+    let states: Vec<(&Value, &Value)> = covered
+        .iter()
+        .filter(|entry| [&camera["id"], &new["id"]].contains(&&entry["device_id"]))
+        .map(|entry| (&entry["device_id"], &entry["state"]))
+        .collect();
+    let unsupported = json!("unsupported");
+    assert_eq!(
+        states,
+        [(&camera["id"], &unsupported), (&new["id"], &unsupported)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn whoever_asked_is_on_the_job_and_on_the_reading_it_starts() {
     let lab = network().await;
     refresh(&lab.app, json!({"origin": "schedule"})).await;
@@ -401,6 +460,29 @@ async fn a_reading_that_somebody_stopped_is_not_passed_off_as_one_that_worked() 
     assert_eq!(
         job.error.as_deref(),
         Some("the radios were not read: the reading was stopped before it was done")
+    );
+}
+
+/// A connector that breaks down, and the reading with it.
+struct Broken;
+
+#[async_trait]
+impl SimConnector for Broken {
+    async fn open(&self, _: &App, _: &LabRef, _: u16, _: u16) -> AppResult<Connection> {
+        panic!("a fault in the connector, which this test is about");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reading_that_broke_down_is_not_a_refresh_that_worked() {
+    let lab = network().await;
+    let connect = lab.app.state::<ConnectState>();
+    connect.set_sim_connector(Arc::new(Broken));
+    let job = refresh(&lab.app, json!({})).await;
+    assert_eq!((job.state, job.result), (JobState::Failed, None));
+    assert_eq!(
+        job.error.as_deref(),
+        Some("the radios were not read: the operation stopped unexpectedly (internal error)")
     );
 }
 

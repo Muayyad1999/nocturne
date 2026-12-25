@@ -77,12 +77,14 @@ async fn the_list_is_in_the_order_of_names_and_its_pages_join_up() {
     assert_eq!(names(&first), names(&whole)[..2]);
     let cursor = &first["next_cursor"];
     assert!(cursor.is_string(), "{first:#}");
-    // The row the page ended with is gone by the time the next is asked for.
+    let next = json!({"limit": 2, "cursor": cursor});
+    let second = net.call("radio.links", next.clone()).await;
+    assert_eq!(names(&second), names(&whole)[2..]);
+    // The same when the row the page ended with is gone by the time the next
+    // is asked for.
     let last = &rows(&first)[1]["id"];
     net.call("radio.link.delete", json!({"id": last})).await;
-    let second = net
-        .call("radio.links", json!({"limit": 2, "cursor": cursor}))
-        .await;
+    let second = net.call("radio.links", next).await;
     assert_eq!(names(&second), names(&whole)[2..]);
     assert_eq!(second["next_cursor"], json!(null));
     // What is beside the rows is the same on every page.
@@ -220,6 +222,53 @@ async fn a_row_holds_what_each_end_hears_by_its_own_account_or_the_others() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_an_end_hears_of_somebody_else_is_not_the_links() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    // The slave's own account is of no use here: it hears nobody.
+    net.read(&pair.slave, &[slave("wlan1", B, A)], &[]).await;
+    let barn = with(peer("wlan1", C, "barn"), json!({"signal_dbm": -40}));
+    let house = with(peer("wlan1", B, "HOUSE"), json!({"signal_dbm": -58}));
+    net.read_peers(&pair.master, &[barn.clone(), house]).await;
+    let row = net.links().await.remove(0);
+    assert_eq!(row["master"]["signal_dbm"], -58);
+    net.read_peers(&pair.master, &[barn]).await;
+    let row = net.links().await.remove(0);
+    assert_eq!(row["master"]["signal_dbm"], json!(null));
+    let tower = &net.detail(&row).await["ends"][0];
+    assert_eq!(tower["peer"], json!(null));
+    assert_eq!(
+        row["master"]["read_at"], tower["peers_read_at"],
+        "that it does not hear it was read then"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_link_whose_devices_have_all_left_is_there_until_somebody_deletes_it() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.call("devices.delete", json!({"ids": [pair.master, pair.slave]}))
+        .await;
+    let row = net.links().await.remove(0);
+    assert_eq!(
+        (&row["name"], &row["control"]),
+        (&json!("TOWER-A – HOUSE-7"), &json!("none"))
+    );
+    assert_eq!(
+        sentences(&row["held_by"]),
+        [
+            "TOWER-A is no longer in the inventory",
+            "HOUSE-7 is no longer in the inventory"
+        ]
+    );
+    let of_a_site = net.call("radio.links", json!({"site": "North hill"})).await;
+    assert_eq!(of_a_site["rows"], json!([]), "it is at no place any more");
+    net.call("radio.link.delete", json!({"id": row["id"]}))
+        .await;
+    assert_eq!(net.links().await, Vec::<Value>::new());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_channel_that_was_not_read_whole_is_not_filled_in() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;
@@ -313,6 +362,26 @@ async fn a_device_type_that_learns_to_read_radios_counts_from_then_on() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_type_that_was_found_counts_only_where_nobody_chose_one() {
+    let net = Net::start().await;
+    let chosen = net.device("1-chosen").await;
+    let of_no_type = json!({"address": "2.example.net", "profile": ""});
+    let found = net.add("2-found", of_no_type).await;
+    let states = async |detected: &str| {
+        for device in [&chosen, &found] {
+            nocturne_app::inventory::update_state(&net.app, device, |state| {
+                state.detected_profile = Some(detected.to_string());
+            })
+            .expect("a device");
+        }
+        let covered = net.list().await["coverage"]["devices"].clone();
+        [0, 1].map(|device| covered[device]["state"].clone())
+    };
+    assert_eq!(states("cisco_ios").await, ["never", "unsupported"]);
+    assert_eq!(states("test_radio").await, ["never", "never"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_monitors_word_on_a_device_counts_where_it_is_the_later() {
     let net = Net::start().await;
     let [read_since, failed, held, not_watched] = [
@@ -377,22 +446,25 @@ async fn what_an_unverified_device_type_read_says_so_everywhere() {
     assert_eq!(net.links().await[0]["unverified"], false);
     // As the core stores it for a device type that lists this read as one
     // that has met no real device.
-    let stored = Stored {
-        device_id: pair.master.clone(),
-        kind: Kind::Radio,
-        collected_at: nocturne_app::util::now_ms(),
-        source: "cli".into(),
-        rows: vec![master("wlan1", A)],
-        unverified: true,
+    let read = |device: &str, kind: Kind, rows: Vec<Value>, unverified: bool| {
+        let stored = Stored {
+            device_id: device.to_string(),
+            kind,
+            collected_at: nocturne_app::util::now_ms(),
+            source: "cli".into(),
+            rows,
+            unverified,
+        };
+        put_and_announce(&net, kind.as_str(), device, &json!(stored));
     };
-    net.app
-        .store()
-        .put("collected.radio", &pair.master, &stored)
-        .expect("stored");
-    net.app.publish(
-        "collect.updated",
-        &json!({"device_id": pair.master, "kinds": ["radio"], "at": 1, "source": "cli"}),
-    );
+    // Who is registered can be such a read as well as the radios can.
+    let mark = |page: &Value| page["rows"][0]["unverified"].clone();
+    let registered = vec![peer("wlan1", B, "HOUSE")];
+    read(&pair.master, Kind::RadioPeers, registered.clone(), true);
+    assert_eq!(mark(&net.list().await), true);
+    read(&pair.master, Kind::RadioPeers, registered, false);
+    assert_eq!(mark(&net.list().await), false);
+    read(&pair.master, Kind::Radio, vec![master("wlan1", A)], true);
     let page = net.list().await;
     assert_eq!(page["rows"][0]["unverified"], true);
     let marked: Vec<&Value> = page["coverage"]["devices"]
@@ -445,6 +517,156 @@ async fn a_row_that_does_not_fit_the_model_leaves_the_count_unknown() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_radio_that_was_not_understood_this_time_is_not_said_to_be_gone() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.read_radios(&pair.master, &[json!({"interface": "wlan1"})])
+        .await;
+    let page = net.list().await;
+    let row = &page["rows"][0];
+    assert_eq!(
+        (&row["state"], &row["held_by"]),
+        (&json!("observing"), &json!([]))
+    );
+    assert_eq!(
+        page["coverage"]["devices"][1]["state"], "failed",
+        "TOWER-A, whose read said nothing"
+    );
+}
+
+/// Put something into the store as the latest read of a device, and announce
+/// it as the core does.
+fn put_and_announce(net: &Net, kind: &str, device: &str, document: &Value) {
+    let store = net.app.store();
+    store
+        .put(&format!("collected.{kind}"), device, document)
+        .expect("stored");
+    net.app.publish(
+        "collect.updated",
+        &json!({"device_id": device, "kinds": [kind], "at": 1, "source": "test"}),
+    );
+}
+
+/// Two devices in the order the feature goes through them, whichever ids they
+/// were given.
+async fn two_devices(net: &Net, extra: Value) -> [String; 2] {
+    let mut ids = Vec::new();
+    for name in ["ONE", "TWO"] {
+        let at = json!({"address": address(name), "transport": "ssh"});
+        ids.push(net.add(name, with(at, extra.clone())).await);
+    }
+    ids.sort();
+    ids.try_into().expect("two of them")
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_wrong_with_one_devices_reads_hides_no_other_and_is_made_up_for() {
+    let net = Net::start().await;
+    let [broken, other] = two_devices(&net, json!({})).await;
+    // What is stored of the first of them is no read.
+    net.read_unseen(&broken, &[master("wlan1", A)], &[]);
+    let stored = |id: &str| -> Value {
+        let found = net.app.store().get("collected.radio", id);
+        found.expect("it is read").expect("it is there")
+    };
+    let whole = stored(&broken);
+    let spoilt = json!({"device_id": broken});
+    put_and_announce(&net, "radio", &broken, &spoilt);
+    net.read_unseen(&other, &[master("wlan1", B)], &[]);
+    let shown = |page: &Value| -> Vec<Value> {
+        let radios = page["unpaired"].as_array().expect("a list").iter();
+        radios.map(|radio| radio["device_id"].clone()).collect()
+    };
+    let page = net.list().await;
+    assert_eq!(shown(&page), [json!(other)]);
+    let gaps = sentences(&page["gaps"]);
+    assert!(
+        gaps.len() == 1
+            && gaps[0].starts_with(
+                "some radios are shown as they were read before, or are missing: `collect.get` \
+                 failed: "
+            ),
+        "{gaps:?}"
+    );
+    // It is there again, and nobody announces that.
+    let store = net.app.store();
+    store
+        .put("collected.radio", &broken, &whole)
+        .expect("stored");
+    let page = net.list().await;
+    assert_eq!(shown(&page).len(), 2);
+    assert_eq!(page["gaps"], json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interface_table_that_cannot_be_had_hides_no_other_and_is_made_up_for() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let of_a_type = json!({"profile": "cisco_ios"});
+    let [broken, house] = two_devices(&net, of_a_type).await;
+    let table = json!([{"name": "radio1", "mac": B}]);
+    net.read_interfaces(&house, table.as_array().expect("rows"))
+        .await;
+    let spoilt = json!({"device_id": broken});
+    put_and_announce(&net, "interfaces", &broken, &spoilt);
+    for _ in 0..3 {
+        net.read(&tower, &[master("wlan1", A)], &[peer("wlan1", B, "house")])
+            .await;
+    }
+    let page = net.list().await;
+    assert_eq!(page["rows"][0]["slave"]["device_id"], json!(house));
+    let gaps = sentences(&page["gaps"]);
+    assert!(
+        gaps.len() == 1
+            && gaps[0]
+                .starts_with("whose some addresses are may not be known: `collect.get` failed: "),
+        "{gaps:?}"
+    );
+    let store = net.app.store();
+    store
+        .delete("collected.interfaces", &broken)
+        .expect("deleted");
+    assert_eq!(net.list().await["gaps"], json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_the_inventory_no_device_is_said_to_be_gone() {
+    let net = Net::start().await;
+    // One record that cannot be read, and none can be listed.
+    let spoil = || {
+        let store = net.app.store();
+        let device = json!({"id": "broken", "name": 5});
+        store.put("devices", "broken", &device).expect("stored");
+        net.app.publish("devices.changed", &json!({}));
+    };
+    let repair = || {
+        let store = net.app.store();
+        store.delete("devices", "broken").expect("deleted");
+    };
+    spoil();
+    let refused = net.refused("radio.links", json!({})).await;
+    assert_eq!(refused.code, "unavailable", "there is nothing to show yet");
+    assert!(refused.message.starts_with("`devices.list` failed: "));
+    repair();
+    net.pair("TOWER-A", "HOUSE-7").await;
+    let before = net.list().await;
+    assert_eq!(before["gaps"], json!([]));
+
+    spoil();
+    let page = net.list().await;
+    assert_eq!(page["rows"], before["rows"]);
+    let gaps = sentences(&page["gaps"]);
+    assert!(
+        gaps.len() == 1
+            && gaps[0]
+                .starts_with("the devices are shown as they were before: `devices.list` failed: "),
+        "{gaps:?}"
+    );
+    repair();
+    assert_eq!(net.list().await, before);
+}
+
 // ------------------------------------------------------------- what others say
 
 #[tokio::test(start_paused = true)]
@@ -488,6 +710,15 @@ async fn how_an_end_is_reached_is_the_change_engines_word() {
     let row = &net.links().await[0];
     assert_eq!(row["master"]["reach"], "direct");
     assert_eq!(row["slave"]["reach"], "behind_link");
+
+    // What the page has just been told the list says as well.
+    net.others.reach(
+        &pair.slave,
+        "wlan1",
+        json!({"reach": "direct", "evidence": [], "not_seen": [], "as_of": 81}),
+    );
+    net.detail(row).await;
+    assert_eq!(net.links().await[0]["slave"]["reach"], "direct");
 }
 
 #[tokio::test(start_paused = true)]
@@ -598,24 +829,38 @@ async fn while_one_answer_waits_for_a_neighbour_others_are_given() {
     let net = Net::start().await;
     net.pair("TOWER-A", "HOUSE-7").await;
     let row = net.links().await.remove(0);
+    let waits = |method: &'static str, params: Value| {
+        let app = net.app.clone();
+        tokio::spawn(async move { app.rpc(method, params).await })
+    };
+    let nobody_else_waits = async |name: &str| {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let began = tokio::time::Instant::now();
+        net.call("radio.link.save", json!({"id": row["id"], "name": name}))
+            .await;
+        assert_eq!(net.history(&row).await.len(), 1);
+        assert_eq!(began.elapsed(), Duration::ZERO);
+    };
     net.others.is_stuck("changes.proofs");
-    let waiting = tokio::spawn({
-        let (app, id) = (net.app.clone(), row["id"].clone());
-        async move { app.rpc("radio.link.get", json!({"id": id})).await }
-    });
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let began = tokio::time::Instant::now();
-    assert_eq!(net.links().await.len(), 1);
-    net.call(
-        "radio.link.save",
-        json!({"id": row["id"], "name": "to the house"}),
-    )
-    .await;
-    assert_eq!(began.elapsed(), Duration::ZERO, "nobody waited");
-    let detail = waiting.await.expect("it ends").expect("it is answered");
+    let page = waits("radio.link.get", json!({"id": row["id"]}));
+    nobody_else_waits("to the house").await;
+    assert_eq!(net.links().await.len(), 1, "nor does the list");
+    let page = page.await.expect("it ends").expect("it is answered");
     assert_eq!(
-        detail["ladder"][3]["missing"],
+        page["ladder"][3]["missing"],
         "cannot be told: `changes.proofs` failed: no answer within 10 seconds"
+    );
+
+    net.others.is_stuck("monitor.radio");
+    let list = waits("radio.links", json!({}));
+    nobody_else_waits("to the barn").await;
+    let list = list.await.expect("it ends").expect("it is answered");
+    assert_eq!(
+        sentences(&list["gaps"]),
+        [
+            "why a radio was not read lately may be missing: `monitor.radio` failed: no answer \
+             within 10 seconds"
+        ]
     );
 }
 
@@ -673,6 +918,7 @@ async fn an_end_that_nobody_can_be_asked_about_says_so() {
     let detail = net.detail(&net.links().await[0]).await;
     let far = &detail["ends"][1];
     assert_eq!((&far["radio"], &far["peer"]), (&json!(null), &json!(null)));
+    assert_eq!(detail["ladder"][0]["done"], true, "one end has been read");
     assert_eq!(detail["reach"][1]["reach"], "unknown");
     assert_eq!(
         sentences(&detail["reach"][1]["not_seen"]),
@@ -726,6 +972,8 @@ async fn a_device_that_does_not_answer_is_said_and_holds_nothing() {
     assert_eq!(row["control"], "master_only");
     assert_eq!(row["slave"]["manageable"], "unreachable");
     assert_eq!(sentences(&row["problems"]), ["HOUSE-7 does not answer"]);
+    let with_one = net.call("radio.links", json!({"problem_only": true})).await;
+    assert_eq!(rows(&with_one).len(), 1, "and is something to look at");
     // A change on the engine's side is not this link's business here.
     net.others
         .change(change("c1", "applied", &pair.master, json!({}), None));

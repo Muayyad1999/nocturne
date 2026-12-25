@@ -18,6 +18,10 @@ fn at(device: &str, interface: &str) -> Value {
     json!({"device_id": device, "interface": interface})
 }
 
+/// Addresses beside those of the two radios of a link.
+const GUESTS: &str = "4C:5E:0C:00:01:01";
+const TWINS: &str = "4C:5E:0C:00:01:02";
+
 // -------------------------------------------------------------- making a link
 
 #[tokio::test(start_paused = true)]
@@ -63,6 +67,11 @@ async fn a_link_made_by_hand_is_checked_against_the_reads_and_never_rewritten() 
         "Created radio link `TOWER-A – HOUSE-7`"
     );
     assert_eq!(audited[0]["device_id"], json!(tower));
+    assert_eq!(
+        net.audited("radio.link.pair").await,
+        Vec::<Value>::new(),
+        "nobody but the person paired them"
+    );
 
     // The reads bear it out: the addresses are filled in.
     net.read(&tower, &[master("wlan1", A)], &[peer("wlan1", B, "house")])
@@ -205,10 +214,17 @@ async fn what_could_only_be_a_slip_is_refused_with_what_to_do() {
     let tower = net.device("TOWER-A").await;
     let house = net.device("HOUSE-7").await;
     let empty = net.device("SWITCH").await;
+    let unread = net.device("UNREAD").await;
     net.read(&tower, &[master("wlan1", A), master("wlan2", C)], &[])
         .await;
-    net.read_radios(&house, &[slave("wlan1", B, A)]).await;
+    let guests = with(master("guests", GUESTS), json!({"virtual_of": "wlan1"}));
+    net.read_radios(&house, &[slave("wlan1", B, A), guests])
+        .await;
     net.read_radios(&empty, &[]).await;
+    for twin in ["TWIN 1", "TWIN 2"] {
+        let twin = net.device(twin).await;
+        net.read_radios(&twin, &[slave("wlan1", TWINS, A)]).await;
+    }
     let far = json!({"mac": D, "seen_as": "far"});
     let one = at(&tower, "wlan1");
     for (ends, code, why) in [
@@ -256,6 +272,21 @@ async fn what_could_only_be_a_slip_is_refused_with_what_to_do() {
             json!([at(&empty, "wlan1"), far]),
             "invalid",
             "SWITCH had no radio when it was last read",
+        ),
+        (
+            json!([{"device_id": unread}, far]),
+            "invalid",
+            "name the radio interface of UNREAD: its radios have not been read",
+        ),
+        (
+            json!([one, {"mac": TWINS}]),
+            "invalid",
+            "is on several devices (TWIN ",
+        ),
+        (
+            json!([with(at(&unread, "wlan1"), json!({"mac": D})), far]),
+            "invalid",
+            "both ends have the address 4c:5e:0c:00:00:0d: a link is between two radios",
         ),
         (
             json!([one, at(&tower, "wlan2")]),
@@ -321,8 +352,9 @@ async fn what_could_only_be_a_slip_is_refused_with_what_to_do() {
         "nothing of it was kept"
     );
 
-    // Where there is only one radio it can be, it need not be named, and an
-    // interface may be written as its short or its long name.
+    // Where there is only one radio it can be, it need not be named (an
+    // access point on top of it is not another one), and an interface may be
+    // written as its short or its long name.
     let saved = net
         .call(
             "radio.link.save",
@@ -331,6 +363,19 @@ async fn what_could_only_be_a_slip_is_refused_with_what_to_do() {
         .await;
     assert_eq!(saved["ends"][0]["interface"], "wlan1");
     assert_eq!(saved["ends"][1]["interface"], "wlan1");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_radio_whose_row_was_not_understood_can_be_named_all_the_same() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    // Its second radio came in a form that says less than a radio is.
+    let radios = [master("wlan1", A), json!({"interface": "wlan2"})];
+    net.read_radios(&tower, &radios).await;
+    let ends = json!([at(&tower, "wlan2"), {"mac": B, "seen_as": "house"}]);
+    let saved = net.call("radio.link.save", json!({"ends": ends})).await;
+    assert_eq!(saved["ends"][0]["interface"], "wlan2");
+    assert_eq!(saved["held_by"], json!([]), "it is not said to be gone");
 }
 
 #[tokio::test(start_paused = true)]
@@ -372,8 +417,13 @@ async fn what_is_not_given_stays_as_it_is_and_null_takes_it_away() {
         net.call("radio.link.save", params).await
     };
     let policy = json!({"committed_down_bps": 80_000_000, "exclude_mhz": [[5250, 5330]]});
+    let mut heard = net.listen();
     let saved =
         save(json!({"name": " North  hill ", "sync_group": "mast", "policy": policy})).await;
+    assert_eq!(
+        heard.of("radio.link.changed"),
+        [json!({"id": id, "change": "updated"})]
+    );
     assert_eq!(saved["name"], "North  hill");
     assert_eq!(saved["sync_group"], "mast");
     let whole = json!({"committed_down_bps": 80_000_000, "committed_up_bps": null,
@@ -411,8 +461,14 @@ async fn what_is_not_given_stays_as_it_is_and_null_takes_it_away() {
                "evaluate": false})
     );
     // The reads go on, and none of it is lost.
+    let mut heard = net.listen();
     net.reads_of(&pair, 2, 5180).await;
     assert_eq!(net.link().await, saved);
+    assert_eq!(
+        heard.of("radio.link.changed"),
+        Vec::<Value>::new(),
+        "nor is anything new"
+    );
     assert_eq!(net.audited("radio.link.save").await.len(), 3);
     let refused = net
         .refused("radio.link.save", json!({"id": "nowhere", "name": "x"}))
@@ -467,6 +523,45 @@ async fn naming_other_ends_makes_it_a_persons_link_and_keeps_its_past() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_was_seen_of_two_radios_is_not_said_of_two_others_in_their_place() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let two = [peer("wlan1", B, "HOUSE"), peer("wlan1", C, "barn")];
+    net.read_peers(&pair.master, &two).await;
+    net.reads_of(&pair, 1, 5180).await;
+    let made = net.link().await;
+    assert!(made["pairing"]["seen_many_at"].is_i64(), "{made:#}");
+    assert_eq!(net.links().await[0]["one_sided"], false);
+
+    // The link is between two other radios from now on.
+    let hill = net.device("TOWER-B").await;
+    let tuned = json!({"frequency_mhz": 5745, "configured_frequency": "5745"});
+    net.read_radios(&hill, &[with(master("wlan1", C), tuned)])
+        .await;
+    let mut heard = net.listen();
+    let ends = json!([at(&hill, "wlan1"), {"mac": D, "seen_as": "mill"}]);
+    let saved = net
+        .call("radio.link.save", json!({"id": made["id"], "ends": ends}))
+        .await;
+    assert_eq!(saved["name"], "TOWER-B – mill");
+    assert_eq!(saved["pairing"]["seen_many_at"], json!(null));
+    let links = net.links().await;
+    let row = links.iter().find(|row| row["id"] == made["id"]);
+    let row = row.expect("the link");
+    assert_eq!(row["one_sided"], true, "the mill has not been read");
+    let first = &net.history(&made).await[0];
+    assert_eq!(
+        (&first["from_mhz"], &first["to_mhz"], &first["note"]),
+        (
+            &json!(null),
+            &json!(5745),
+            &json!("the first read that shows this link's channel")
+        )
+    );
+    assert_eq!(heard.of("radio.moved"), Vec::<Value>::new());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_person_can_say_where_the_same_radio_is_and_what_it_is_called() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;
@@ -508,6 +603,9 @@ async fn a_person_can_say_where_the_same_radio_is_and_what_it_is_called() {
         ),
         (&json!(house), &json!("wlan1"))
     );
+    // What is not said again stays known: nothing else has its address.
+    let saved = save(at(&house, "wlan1")).await;
+    assert_eq!(saved["ends"][1]["mac"], json!(B.to_lowercase()));
 
     // And that it is on none any more, which ends the hold.
     net.call("devices.delete", json!({"ids": [house]})).await;
@@ -575,7 +673,8 @@ async fn a_link_is_not_deleted_while_a_change_of_it_is_applying() {
         json!({"type": "radio_retune", "interface": interface, "peer_mac": B,
                "to": {"control_mhz": 5745, "width_mhz": 20, "offset_mhz": 0}})
     };
-    let applying = |intent: Value, device: &str| change("c1", "applying", device, intent, None);
+    let applying =
+        |id: &str, intent: Value, device: &str| change(id, "applying", device, intent, None);
     let leftover = json!({"type": "radio_guard_remove", "name": "nocturne-guard-1"});
     for (intent, device) in [
         (retune("wlan1"), &pair.master),
@@ -584,7 +683,7 @@ async fn a_link_is_not_deleted_while_a_change_of_it_is_applying() {
         (leftover, &pair.slave),
     ] {
         net.others.forget_changes();
-        net.others.change(applying(intent, device));
+        net.others.change(applying("c1", intent, device));
         let refused = net.refused("radio.link.delete", id.clone()).await;
         assert_eq!(refused.code, "conflict", "{refused:?}");
         assert!(refused.message.contains("change c1"), "{refused:?}");
@@ -600,9 +699,10 @@ async fn a_link_is_not_deleted_while_a_change_of_it_is_applying() {
     // Another radio of the device, another kind of change, one that is over:
     // none of them is a change of this link.
     net.others.forget_changes();
-    net.others.change(applying(retune("wlan2"), &pair.master));
+    net.others
+        .change(applying("c1", retune("wlan2"), &pair.master));
     let lines = json!({"type": "lines", "lines": ["/system identity set name=x"]});
-    net.others.change(applying(lines, &pair.master));
+    net.others.change(applying("c2", lines, &pair.master));
     net.others.change(change(
         "c3",
         "applied",

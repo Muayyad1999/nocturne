@@ -418,3 +418,45 @@ pub fn put_removed(app: &App, removed: &Removed) -> AppResult<()> {
 pub fn delete_removed(app: &App, id: &str) -> AppResult<bool> {
     Collection::Removed.delete(app, id)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_that_stays_where_it_is_is_written_once_an_hour_and_anything_new_at_once() {
+        let stored = LinkRecord {
+            on: Some(Sighting {
+                since: 0,
+                last: 0,
+                frequency_mhz: 5180,
+                channel: None,
+                configured_frequency: None,
+                configured_width: None,
+                from_master: true,
+            }),
+            ..LinkRecord::new(&World::Real, Default::default(), 0)
+        };
+        let seen = |last: i64, frequency_mhz: u32| {
+            let mut link = stored.clone();
+            let on = link.on.as_mut().expect("a sighting");
+            (on.last, on.frequency_mhz) = (last, frequency_mhz);
+            link
+        };
+        assert!(seen(60_000, 5180).is_stored_as(&stored));
+        assert!(seen(3_599_999, 5180).is_stored_as(&stored));
+        assert!(!seen(3_600_000, 5180).is_stored_as(&stored));
+
+        assert!(!seen(60_000, 5745).is_stored_as(&stored));
+        let held = LinkRecord {
+            held_by: vec!["a reason".to_string()],
+            ..seen(60_000, 5180)
+        };
+        assert!(!held.is_stored_as(&stored));
+        let unseen = LinkRecord {
+            on: None,
+            ..stored.clone()
+        };
+        assert!(!stored.is_stored_as(&unseen) && !unseen.is_stored_as(&stored));
+    }
+}

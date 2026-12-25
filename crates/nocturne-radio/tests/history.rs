@@ -110,6 +110,14 @@ async fn a_channel_that_was_set_somewhere_else_is_from_outside() {
             &json!("its configuration changed, and not through Nocturne")
         )
     );
+
+    // Set first and taken up later, as by a radio that listens for radar
+    // before it goes there: what was set is still what moved it.
+    net.tuned(&pair, 5745, "5500").await;
+    let link = net.link().await;
+    assert_eq!(net.history(&link).await.len(), 2, "it is where it was");
+    net.tuned(&pair, 5500, "5500").await;
+    assert_eq!(net.latest().await["by"], "outside");
 }
 
 #[tokio::test(start_paused = true)]
@@ -156,6 +164,19 @@ async fn a_move_a_person_approved_names_its_change() {
             &json!("a channel change of Nocturne's that did not stay: change c2")
         )
     );
+
+    // One that is still at work when the read comes in: what it did there is
+    // written down when it has ended.
+    let mut under_way = retune("c3", "applying", &pair, 5300, (0, now_ms()));
+    under_way["targets"][0]["result"] =
+        json!({"state": "pending", "started_at": 0, "finished_at": null});
+    net.others.change(under_way);
+    net.tuned(&pair, 5300, "5300").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["by"], &moved["change_id"]),
+        (&json!("person"), &json!("c3"))
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -180,7 +201,39 @@ async fn what_does_not_decide_who_did_it_leaves_it_unknown_and_says_why() {
         )
     );
 
-    // The change engine does not say.
+    // One of another radio of the device was, and to the very same channel.
+    net.others.forget_changes();
+    let mut of_the_other = retune("c2", "applied", &pair, 5220, (now_ms(), now_ms() + 50));
+    of_the_other["targets"][0]["intent"]["interface"] = json!("wlan2");
+    net.others.change(of_the_other);
+    net.tuned(&pair, 5220, "5220").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["by"], &moved["change_id"], &moved["note"]),
+        (
+            &json!("unknown"),
+            &json!(null),
+            &json!("another change of Nocturne's ran on this device at the time: change c2")
+        )
+    );
+
+    // The change engine does not say: neither of one change whether it ran,
+    // nor anything at all.
+    net.others.forget_changes();
+    let ran = (now_ms(), now_ms() + 50);
+    net.others.change(retune("c3", "", &pair, 5260, ran));
+    net.tuned(&pair, 5260, "5260").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["by"], &moved["note"]),
+        (
+            &json!("unknown"),
+            &json!(
+                "whether Nocturne did it is not known: `changes.list` failed: a change came back \
+                 without an id or a state"
+            )
+        )
+    );
     net.others.forget_changes();
     net.others
         .fails("changes.list", AppError::internal("the database is locked"));
@@ -255,6 +308,29 @@ async fn the_change_that_moved_a_link_is_found_among_many_or_not_denied() {
             &json!("unknown"),
             &json!("more of Nocturne's changes ran on this device at the time than were looked at")
         )
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_is_found_behind_a_full_page_of_later_ones() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.link().await;
+    // It was made before all the others and approved today.
+    let at = now_ms();
+    net.others
+        .change(retune("c1", "applied", &pair, 5745, (at, at)));
+    for n in 0..500 {
+        let lines = json!({"type": "lines", "lines": ["/ip address ..."]});
+        let id = format!("later-{n}");
+        net.others
+            .change(change(&id, "applied", &pair.master, lines, Some((1, 2))));
+    }
+    net.tuned(&pair, 5745, "5745").await;
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["by"], &moved["change_id"]),
+        (&json!("person"), &json!("c1"))
     );
 }
 
@@ -364,6 +440,95 @@ async fn a_link_seen_from_its_slave_alone_is_followed_while_it_is_connected() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn nobody_is_named_for_a_move_that_only_the_slave_has_shown() {
+    let net = Net::start().await;
+    // Its master is a device whose radios cannot be read.
+    let of_a_type = json!({"address": "core.example.net", "profile": "cisco_ios"});
+    let core = net.add("CORE", of_a_type).await;
+    let house = net.device("HOUSE-7").await;
+    let ends = json!([
+        {"device_id": core, "interface": "radio1", "mac": A},
+        {"device_id": house, "interface": "wlan1"},
+    ]);
+    net.call("radio.link.save", json!({"ends": ends})).await;
+    for mhz in [5180, 5745] {
+        let on = with(slave("wlan1", B, A), json!({"frequency_mhz": mhz}));
+        net.read_radios(&house, &[on]).await;
+    }
+    let moved = net.latest().await;
+    assert_eq!(
+        (&moved["from_mhz"], &moved["to_mhz"]),
+        (&json!(5180), &json!(5745))
+    );
+    assert_eq!(
+        (&moved["by"], &moved["note"]),
+        (
+            &json!("unknown"),
+            &json!("seen from the slave, which only follows its master")
+        ),
+        "that a slave's configuration stayed as it was says nothing"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_master_that_is_off_or_is_none_any_more_is_on_no_channel() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.link().await;
+    for no_master in [
+        json!({"enabled": false}),
+        json!({"role": "slave", "mode": "station-bridge", "bssid": C}),
+    ] {
+        let elsewhere = json!({"frequency_mhz": 5300, "configured_frequency": "5300"});
+        let radio = with(with(master("wlan1", A), elsewhere), no_master.clone());
+        net.read_radios(&pair.master, &[radio]).await;
+        // Its slave was read before that, and said that it was connected.
+        let row = net.links().await.remove(0);
+        assert_eq!(row["frequency_mhz"], json!(null), "{no_master}");
+        assert_eq!(net.history(&row).await.len(), 1, "{no_master}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_one_end_said_before_the_other_was_heard_is_not_where_the_link_is() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    net.link().await;
+    // The master moved after its slave was read, and has left since.
+    net.tuned(&pair, 5745, "5745").await;
+    net.call("devices.delete", json!({"ids": [pair.master]}))
+        .await;
+    let row = net.links().await.remove(0);
+    assert_eq!(row["frequency_mhz"], json!(null), "the slave's 5180 is old");
+    assert_eq!(net.history(&row).await.len(), 2, "and no way back");
+    let on = |mhz: u32| with(slave("wlan1", B, A), json!({"frequency_mhz": mhz}));
+    net.read_radios(&pair.slave, &[on(5300)]).await;
+    assert_eq!(net.links().await[0]["frequency_mhz"], 5300);
+    assert_eq!(net.latest().await["to_mhz"], 5300);
+
+    // The other way round: a person says which device the master is, and that
+    // was read before the slave was. It does not give its address, so nobody
+    // knew.
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let house = net.device("HOUSE-7").await;
+    let nameless = json!({"mac": null, "frequency_mhz": 5745});
+    net.read_radios(&tower, &[with(master("wlan1", A), nameless)])
+        .await;
+    let slave_end = json!({"device_id": house, "interface": "wlan1"});
+    let ends = json!([{"mac": A}, slave_end]);
+    let made = net.call("radio.link.save", json!({"ends": ends})).await;
+    net.read_radios(&house, &[on(5180)]).await;
+    let ends = json!([{"device_id": tower, "interface": "wlan1", "mac": A}, slave_end]);
+    let named = json!({"id": made["id"], "ends": ends});
+    net.call("radio.link.save", named).await;
+    let row = net.links().await.remove(0);
+    assert_eq!(row["master"]["device_id"], json!(tower));
+    assert_eq!(row["frequency_mhz"], 5180);
+    assert_eq!(net.history(&row).await.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn another_width_is_a_move_and_one_that_was_not_read_is_not() {
     let net = Net::start().await;
     let pair = net.pair("TOWER-A", "HOUSE-7").await;
@@ -375,12 +540,22 @@ async fn another_width_is_a_move_and_one_that_was_not_read_is_not() {
     };
     wide(json!(null), json!(null)).await;
     assert_eq!(net.history(&link).await.len(), 1);
+    // Set, and taken up a read later.
+    wide(json!(20), json!("20/40mhz-ce")).await;
+    assert_eq!(net.history(&link).await.len(), 1);
     wide(json!(40), json!("20/40mhz-ce")).await;
     let moved = net.latest().await;
     assert_eq!(
         (&moved["from"], &moved["to"], &moved["by"]),
         (&channel(5180, 20), &channel(5180, 40), &json!("outside"))
     );
+
+    // Nor does it keep a frequency that moved while the configured one
+    // stayed from having moved by itself.
+    let radar = json!({"frequency_mhz": 5500, "width_mhz": null, "configured_width": null});
+    net.read_radios(&pair.master, &[with(master("wlan1", A), radar)])
+        .await;
+    assert_eq!(net.latest().await["by"], "device");
 }
 
 #[tokio::test(start_paused = true)]

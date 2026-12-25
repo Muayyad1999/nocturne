@@ -797,8 +797,8 @@ fn learn(link: &mut LinkRecord, judged: &Judgement, now: i64) {
 /// Take in where a link was seen. Answers a move, for somebody to explain.
 fn sight(app: &App, link: &mut LinkRecord, seen: Sighting) -> AppResult<Option<Step>> {
     let before = link.on.as_ref();
-    // The same read looked at twice, or an older one of the other end.
-    if before.is_some_and(|before| seen.last <= before.last) {
+    // The same read, looked at twice.
+    if before.is_some_and(|before| seen.last == before.last) {
         return Ok(None);
     }
     if let Some(before) = before

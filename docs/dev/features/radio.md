@@ -173,7 +173,9 @@ rows are kept for each link, and they go with it.
 
 The channel is the master's. When only the slave can be read it is the
 slave's, as long as it is connected: a slave that is looking for its master
-walks over other people's channels.
+walks over other people's channels. What one end said before the link was
+last seen from the other is not where it is now: it is no move back, and the
+list shows no channel until that end has been read again.
 
 `by` says who moved it, `note` from what that was concluded:
 
@@ -298,8 +300,9 @@ device's coverage until a later read answers them. A device the reading did
 not come to, because somebody stopped it, is among them as well, and its
 coverage stays what it was: it has not failed. When nothing at all was read
 the job fails. `incomplete` are reads that worked and left rows out.
-`skipped` are devices that were named and cannot be asked. When none can be
-asked it is refused.
+`skipped` are devices that were named and whose radios there is no way to
+read: they are not asked, or nobody knew what they are and that is what
+asking has shown. When none can be asked it is refused.
 
 ## Events, settings, audit
 

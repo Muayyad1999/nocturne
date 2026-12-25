@@ -95,11 +95,17 @@ pub fn seen(air: &Air, link: &LinkRecord, slave_connected: bool) -> Option<Sight
         let record = &link.ends[end];
         let spot = record.spot()?;
         let radio = air.radio(&spot)?;
+        let at = air.reads(&spot.device_id)?.radios.as_ref()?.at;
+        // What this end said before the link was last seen from the other
+        // one is not where it is now.
+        let overtaken = |on: &Sighting| on.from_master != (end == MASTER) && at < on.last;
+        if link.on.as_ref().is_some_and(overtaken) {
+            return None;
+        }
         // An address that was not read this time is not another address.
         let is = air.mac_of(&spot);
         let same = is.zip(record.mac).is_none_or(|(is, was)| is == was);
         let working = radio.role == role && radio.enabled != Some(false) && same;
-        let at = air.reads(&spot.device_id)?.radios.as_ref()?.at;
         Some((working, radio, at))
     };
     if let Some((working, radio, at)) = read(MASTER, RadioRole::Master) {

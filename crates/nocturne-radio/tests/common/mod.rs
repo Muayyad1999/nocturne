@@ -390,12 +390,21 @@ impl Others {
                     state.is_none_or(|state| change["state"] == state)
                         && targets.iter().any(of_device)
                 });
-                // The list is of summaries, which name no intent.
-                let rows = changes.map(|change| {
+                // The list is of summaries, which name no intent, and comes
+                // in pages: what follows the change the last one ended with.
+                let summary = |change: Value| {
                     json!({"id": change["id"], "title": change["title"], "state": change["state"],
                            "created_at": change["created_at"], "updated_at": change["updated_at"]})
-                });
-                Ok(rows.collect())
+                };
+                let mut rows: Vec<Value> = changes.map(summary).collect();
+                if let Some(cursor) = params["cursor"].as_str() {
+                    let last = rows.iter().position(|row| row["id"] == cursor);
+                    let last = last.ok_or_else(|| AppError::invalid("a cursor of no change"))?;
+                    rows.drain(..=last);
+                }
+                let limit = params["limit"].as_u64().unwrap_or(50).clamp(1, 500);
+                rows.truncate(limit as usize);
+                Ok(rows.into())
             }
             "changes.get" => all(&self.changes)
                 .into_iter()

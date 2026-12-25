@@ -202,6 +202,15 @@ mod tests {
                 "the revert test on TOWER-A wlan1 no longer counts: it runs 7.16 now, and 7.14 was tested"
             )
         );
+        // One the engine says nothing of is not one it vouches for.
+        let unsaid =
+            json!([{"kind": "guard", "at": 1, "stages": {"frame": true, "real_line": true}}]);
+        assert_eq!(
+            second(unsaid),
+            says(
+                "the revert test on TOWER-A wlan1 no longer counts: the change engine does not say why"
+            )
+        );
         // The slave's drill proves nothing about the master.
         assert_eq!(
             missing(&known(json!([]), drill(true, true, Value::Null))).swap_remove(2),

@@ -28,7 +28,7 @@ pub struct RefreshParams {
     origin: Option<String>,
 }
 
-/// A device that is not asked, and why.
+/// A device whose radios are not read because there is no way to, and why.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 struct Skipped {
     device_id: String,
@@ -156,6 +156,13 @@ impl OfDevice {
         (!problems.is_empty()).then(|| problems.join("; "))
     }
 
+    /// Its type, which may only have been found out by asking, has no read
+    /// of the radios.
+    fn reads_no_radios(&self) -> bool {
+        let of = |problem: &Problem| problem.code == "unsupported" && problem.kind == "radio";
+        self.problems.iter().any(of)
+    }
+
     /// Why its radios could not be read, by an attempt that began at `at`.
     fn failure(&self, at: i64) -> Option<Failure> {
         // Without a session neither of the two was read.
@@ -177,7 +184,7 @@ const STOPPED: &str = "the reading was stopped before it was done";
 async fn read_and_pair(
     ctx: &JobCtx,
     asked: &[String],
-    skipped: Vec<Skipped>,
+    mut skipped: Vec<Skipped>,
     origin: &str,
 ) -> AppResult<Value> {
     let app = ctx.app();
@@ -222,6 +229,13 @@ async fn read_and_pair(
             failed.push(entry(&failure.message));
             hub.failed(&device.device_id, failure);
         }
+        if device.reads_no_radios() {
+            skipped.push(Skipped {
+                device_id: device.device_id.clone(),
+                name: device.name.clone(),
+                why: "it turned out to be of no type whose radios are read",
+            });
+        }
     }
     // These have not failed: nobody found out how they would have answered.
     for id in asked.iter().filter(|id| !told.contains(id)) {
@@ -252,10 +266,10 @@ async fn follow(ctx: &JobCtx, reading: &str) -> AppResult<Job> {
     let app = ctx.app();
     loop {
         let job = jobs::get(app, reading)?;
+        ctx.progress(job.done, job.message.clone());
         if job.state.is_finished() {
             return Ok(job);
         }
-        ctx.progress(job.done, job.message);
         tokio::select! {
             _ = ctx.token().cancelled() => {
                 jobs::cancel(app, reading)?;
