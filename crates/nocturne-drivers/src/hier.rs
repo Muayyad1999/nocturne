@@ -3064,17 +3064,18 @@ fn make_room(running: &[Node], intended: &[Node], _: &mut Vec<String>) -> Vec<St
             else {
                 continue;
             };
-            // A priority class takes no shaper: it gives that up first, in
-            // its own place.
-            if line_of(class, "priority").is_some() {
-                continue;
-            }
             let line = match (rate_line(class, "shape"), rate_line(other, "shape")) {
                 (_, Some((_, new))) => new.to_string(),
                 (Some((_, old)), None) => format!("no {old}"),
                 (None, None) => continue,
             };
-            lines.extend([class.text.clone(), line, "exit".into()]);
+            lines.push(class.text.clone());
+            // A class that is served first takes no shaper: one that gives
+            // that up for a shaper does so before the shaper goes on.
+            if line_of(class, "priority").is_some() && line_of(other, "priority").is_none() {
+                lines.push("no priority".into());
+            }
+            lines.extend([line, "exit".into()]);
         }
         if !lines.is_empty() {
             commands.push(policy.text.clone());
@@ -5082,6 +5083,26 @@ interface GigabitEthernet0/1
         let gone = place(&commands, "policy-map PARENT", "no shape average 10000000");
         let more = place(&commands, "policy-map P", "bandwidth 15000");
         assert!(raised < gone && gone < more, "{commands:#?}");
+    }
+
+    #[test]
+    fn a_class_gives_up_being_served_first_before_the_shaper_it_gets_for_it() {
+        // The shaper gives the policy inside the class more than the port has,
+        // so it goes on before a share in there grows; and a class that still
+        // has its priority takes no shaper.
+        let around = |class: &str, share: &str| {
+            format!(
+                "class-map match-any VOICE\n match dscp ef\nclass-map match-any BULK\n match dscp cs1\npolicy-map P\n class BULK\n  {share}\npolicy-map PARENT\n class VOICE\n  {class}\n  service-policy P\ninterface GigabitEthernet0/1\n bandwidth 4000\n service-policy output PARENT\n"
+            )
+        };
+        let commands = reaches(
+            &around("priority 1000", "bandwidth 500"),
+            &around("shape average 10000000", "bandwidth 6000"),
+        );
+        let last = place(&commands, "class VOICE", "no priority");
+        let shaped = place(&commands, "class VOICE", "shape average 10000000");
+        let more = place(&commands, "class BULK", "bandwidth 6000");
+        assert!(last < shaped && shaped < more, "{commands:#?}");
     }
 
     #[test]
