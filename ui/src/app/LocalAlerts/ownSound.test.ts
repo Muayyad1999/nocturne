@@ -107,12 +107,23 @@ describe('a sound of your own', () => {
     expect(await ownSoundBuffer(context, browser)).toEqual({ duration: 0.005 });
     expect(decode).toHaveBeenCalledTimes(2);
 
-    // Made louder and chosen again: the same name, the same size, the same length, another sound.
-    for (const times of [3, 4]) {
+    // Made louder and chosen again: the same name, the same size, the same length, another sound. The other tabs hear
+    // of it only when the choice they share changes.
+    const choice = () => localStorage.getItem('nocturne.screen');
+    for (const times of [3, 4, 5]) {
+      const before = choice();
       await keepOwnSound(file('horn.ogg', '12.34'), ['critical'], browser);
+      expect(choice()).not.toBe(before);
       await ownSoundBuffer(context, browser);
       expect(decode).toHaveBeenCalledTimes(times);
     }
+
+    // Taken away in another tab, and one that looks the same chosen there.
+    const horn = getThisScreen().own_sound!;
+    setThisScreen({ own_sound: null });
+    setThisScreen({ own_sound: horn });
+    await ownSoundBuffer(context, browser);
+    expect(decode).toHaveBeenCalledTimes(6);
   });
 
   it('that no longer decodes, or that the browser threw away, is null, and the settings can say why', async () => {
@@ -130,8 +141,11 @@ describe('a sound of your own', () => {
       "This browser no longer has “gong.ogg”, so the channel's sound plays instead. Choose the file again.",
     );
 
-    // Another file, or none: nothing is wrong with it any more.
+    // Another file, or none: nothing is wrong with it any more — also when it was chosen in another tab.
     await keepOwnSound(file('horn.ogg', '2'), ['critical'], browser);
+    expect(useOwnSoundProblem.getState().problem).toBeNull();
+    useOwnSoundProblem.setState({ problem: 'It no longer plays.' });
+    expect(await ownSoundBuffer(new audio.Context(), browser)).toEqual({ duration: 0.001 });
     expect(useOwnSoundProblem.getState().problem).toBeNull();
     useOwnSoundProblem.setState({ problem: 'It no longer plays.' });
     await removeOwnSound();
@@ -150,12 +164,14 @@ describe("this browser's own database", () => {
 
   it('keeps the file over a reload, until it is taken away', async () => {
     expect(canKeepOwnSound()).toBe(false);
-    const { count, indexedDB } = fakeIndexedDb();
+    const { count, databases, stores, indexedDB } = fakeIndexedDb();
     vi.stubGlobal('indexedDB', indexedDB);
     vi.stubGlobal('OfflineAudioContext', Offline);
     expect(canKeepOwnSound()).toBe(true);
     const info = await saveOwnSound(chosen, ['critical']);
     expect(info).toEqual({ name: 'gong.ogg', bytes: 1, duration_ms: 2_000, severities: ['critical'] });
+    // Where the specification says it is kept.
+    expect([[...databases], [...stores.keys()]]).toEqual([['nocturne.screen 1'], ['sound']]);
     expect(await afterReload()).toEqual({ duration: 0.001 });
     await removeOwnSound();
     // Another tab that has not heard of it yet.
@@ -167,7 +183,7 @@ describe("this browser's own database", () => {
 
   it('that does not open, or has no room left, is said to be the reason, and keeps nobody waiting', async () => {
     vi.stubGlobal('OfflineAudioContext', Offline);
-    for (const refuses of ['open', 'blocked', 'commit'] as const) {
+    for (const refuses of ['open', 'blocked', 'request', 'commit'] as const) {
       vi.stubGlobal('indexedDB', fakeIndexedDb(refuses).indexedDB);
       await expect(saveOwnSound(chosen, ['critical'])).rejects.toThrow('This browser would not keep the sound: it may have no room left for this page.');
       expect(getThisScreen().own_sound).toBeNull();

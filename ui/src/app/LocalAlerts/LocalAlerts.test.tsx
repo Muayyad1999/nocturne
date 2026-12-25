@@ -11,8 +11,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConnectionState } from '@/api/client';
 import type { AppEvent } from '@/api/events';
-import type { Alert } from '@/api/types/monitor';
+import type { Alert, Severity } from '@/api/types/monitor';
 import { fakeActivation, fakeAudio, fakeBroadcast, fakeSpeech, LOCAL_VOICE } from './fakes.fixture';
 import { firing, quietAroundT0, screenChannel, T0 } from './harness.fixture';
 import { DEFAULT_PREFS } from './prefs';
@@ -52,10 +53,10 @@ function Address() {
 }
 
 /** The page: every module of its own state is loaded afresh, as a page load does. */
-async function openPage(transport: 'http' | 'tauri' = 'http') {
+async function openPage(transport: 'http' | 'tauri' = 'http', state: ConnectionState = 'online') {
   vi.resetModules();
   const { useConnection } = await import('@/api/connection');
-  useConnection.setState({ transport, state: 'online' });
+  useConnection.setState({ transport, state });
   const { createQueryClient } = await import('@/api/queryClient');
   const { LocalAlerts } = await import('./LocalAlerts');
   const { StatusBar } = await import('@/app/StatusBar');
@@ -98,6 +99,7 @@ async function emit(topic: string, payload: unknown): Promise<void> {
 const announce = (alert: Alert) => emit('alerts.changed', { alert, notification: 'firing' });
 
 const strip = () => document.querySelector('section[aria-label="Alerts that need attention"]');
+const button = (name: string) => [...(strip()?.querySelectorAll('button') ?? [])].find((found) => found.textContent === name);
 const soundItem = () => [...document.querySelectorAll('footer button')].find((item) => /sound|muted|quiet/i.test(item.textContent ?? ''));
 
 /** A mouse click, with every event a browser sends for one. */
@@ -143,12 +145,13 @@ afterEach(() => {
 
 describe('local alerts in the shell', () => {
   it('render nothing and ask for nothing until the build is known to have notification channels', async () => {
-    for (const methods of [undefined, ['app.methods', 'devices.list']]) {
+    const unknown = Object.assign(new Error('unknown method: app.methods'), { code: 'unknown_method' });
+    for (const methods of [undefined, ['app.methods', 'devices.list'], unknown]) {
       engine.calls = [];
       engine.answers['app.methods'] = methods;
       await openPage();
       await announce(firing());
-      await pass(5_000);
+      await pass(60_000);
       expect(engine.calls).toEqual(['app.methods']);
       expect(strip()).toBeNull();
       expect(soundItem()).toBeUndefined();
@@ -160,7 +163,12 @@ describe('local alerts in the shell', () => {
   });
 
   it('the click that turns sound on does not open the settings as well; the next one does', async () => {
+    /** Something on the page keeps presses to itself, as menus and editors do: they are heard on their way down. */
+    const kept = () => {
+      for (const type of ['pointerdown', 'keydown']) soundItem()!.addEventListener(type, (event) => event.stopPropagation());
+    };
     await openPage();
+    kept();
     expect(soundItem()?.textContent).toBe('Sound waits for a click');
     expect(audio.made).toHaveLength(0);
     await click(soundItem()!);
@@ -177,6 +185,7 @@ describe('local alerts in the shell', () => {
       act(() => root?.unmount());
       Object.assign(activation, { hasBeenActive: false, isActive: false });
       await openPage();
+      kept();
       expect(soundItem()?.textContent).toBe('Sound waits for a click');
       activation.use();
       if (key) soundItem()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
@@ -192,13 +201,32 @@ describe('local alerts in the shell', () => {
     await openPage();
     await announce(firing());
     await pass(3_000);
-    const offer = () => [...(strip()?.querySelectorAll('button') ?? [])].find((found) => found.textContent === 'Turn on sound here');
     expect(audio.made).toHaveLength(0);
     activation.use();
-    await act(async () => void offer()!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    await act(async () => void button('Turn on sound here')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
     await pass(0);
     expect(audio.frequencies().slice(0, 2)).toEqual([960, 770]);
-    expect(offer()).toBeUndefined();
+    expect(button('Turn on sound here')).toBeUndefined();
+    expect(strip()?.textContent).toContain('Rang here 1 of 10 times');
+    await pass(1_000);
+    await click(button('Silence here')!);
+    expect(strip()?.textContent).toContain('Silenced here');
+  });
+
+  it('what sounded here before the page was loaded again does not sound twice', async () => {
+    await openPage();
+    await click(document.body);
+    const alert = firing();
+    await announce(alert);
+    await pass(3_000);
+    const rings = audio.frequencies().length;
+    expect(rings).toBeGreaterThan(0);
+    act(() => root?.unmount());
+    engine.answers['alerts.list'] = [alert];
+    await openPage();
+    await click(document.body);
+    await pass(5_000);
+    expect(audio.frequencies()).toHaveLength(rings);
     expect(strip()?.textContent).toContain('Rang here 1 of 10 times');
   });
 
@@ -258,12 +286,14 @@ describe('local alerts in the shell', () => {
     await pass(3_000);
     expect(speech.lines).toEqual(['Critical alert: Device down.']);
 
-    // The page goes to the background: the tab carries a count and no name.
-    expect(document.title).toBe('Devices · Nocturne');
+    // The page goes to the background: the tab carries a count and no name, by turns with its own title.
+    const titles: string[] = [document.title];
     act(() => visibility('hidden'));
-    expect(document.title).toBe('(!) 1 alert — Nocturne');
+    for (let turn = 0; turn < 3; turn += 1, await pass(1_000)) titles.push(document.title);
     act(() => visibility('visible'));
-    expect(document.title).toBe('Devices · Nocturne');
+    titles.push(document.title);
+    const [own, marked] = ['Devices · Nocturne', '(!) 1 alert — Nocturne'];
+    expect(titles).toEqual([own, marked, own, marked, own]);
 
     // What the settings write, the running screen follows.
     const rings = audio.frequencies().length;
@@ -276,6 +306,40 @@ describe('local alerts in the shell', () => {
     expect(strip()).toBeNull();
     expect(soundItem()).toBeUndefined();
     expect(JSON.parse(window.localStorage.getItem('nocturne.screen') ?? '{}')).toEqual(getThisScreen());
+  });
+
+  it('for somebody who asked for less motion the tab’s title does not take turns', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: /reduce/.test(query), addEventListener() {}, removeEventListener() {} }));
+    await openPage();
+    await announce(firing());
+    act(() => visibility('hidden'));
+    for (let turn = 0; turn < 3; turn += 1, await pass(1_000)) expect(document.title).toBe('(!) 1 alert — Devices · Nocturne');
+  });
+
+  it('the bell has every alert that rang here in the tone of its severity, with its device when it has one', async () => {
+    const { useToasts } = await openPage();
+    for (const severity of ['critical', 'high', 'medium', 'low', 'info', 'dire'] as Severity[]) {
+      await announce(firing({ severity, title: `${severity} one`, device: severity === 'high' ? 'CORE-SW1' : null, lab: false }));
+    }
+    expect(useToasts.getState().history.map(({ tone, title, description }) => [tone, title, description]).reverse()).toEqual([
+      ['error', 'Critical alert: critical one', 'Device down'],
+      ['error', 'High alert: high one', 'CORE-SW1 · Device down'],
+      ['warning', 'Medium alert: medium one', 'Device down'],
+      ['info', 'Low alert: low one', 'Device down'],
+      ['info', 'Info alert: info one', 'Device down'],
+      // Of an engine newer than this page.
+      ['info', 'Unknown alert: dire one', 'Device down'],
+    ]);
+  });
+
+  it('an alert on a channel made a moment ago has the list of channels read again, and nothing else', async () => {
+    await openPage();
+    engine.calls = [];
+    engine.answers['notify.channels.list'] = [screenChannel('builtin.screens'), screenChannel('night')];
+    await announce(firing({ screens: ['night'], title: 'Core switch is not answering' }));
+    await pass(100);
+    expect(engine.calls).toEqual(['notify.channels.list']);
+    expect(strip()?.textContent).toContain('Core switch is not answering');
   });
 
   it('a mute that runs out is shown as over, though nothing happens that says so', async () => {
@@ -302,6 +366,7 @@ describe('local alerts in the shell', () => {
     await change(screenChannel('builtin.screens', {}, { quiet }));
     expect(strip()?.textContent).toContain('Quiet hours');
     expect(soundItem()?.textContent).toBe(`Quiet hours until ${quiet.to}`);
+    expect(soundItem()?.getAttribute('title')).toBe('In their quiet hours: Nocturne screens. Alerts are still shown.');
     await change(screenChannel('builtin.screens', { enabled: false }));
     expect(strip()).toBeNull();
     expect(document.querySelector('footer button')).toBeNull();
@@ -332,18 +397,26 @@ describe('local alerts in the shell', () => {
     expect(engine.calls.filter((method) => method === 'app.methods')).toHaveLength(asked);
   });
 
-  it('after a break in the connection the alerts are read again', async () => {
-    const { useConnection } = await openPage();
+  it('the alerts are read again after a break in the connection, and when it opens after the page had read them', async () => {
+    const { useConnection } = await openPage('http', 'connecting');
     const reads = () => engine.calls.filter((method) => method === 'alerts.list').length;
+    const goes = async (...states: ConnectionState[]) => {
+      for (const state of states) act(() => useConnection.setState({ state }));
+      await pass(0);
+    };
     expect(reads()).toBe(1);
-    engine.answers['alerts.list'] = [firing({ title: 'Announced meanwhile' })];
-    await act(async () => {
-      useConnection.setState({ state: 'offline' });
-      useConnection.setState({ state: 'online' });
-      await vi.advanceTimersByTimeAsync(0);
-    });
+    // Raised before there was a stream of events to tell of it.
+    engine.answers['alerts.list'] = [firing({ title: 'Announced in between' })];
+    await goes('online');
     expect(reads()).toBe(2);
+    expect(strip()?.textContent).toContain('Announced in between');
+
+    engine.answers['alerts.list'] = [firing({ title: 'Announced meanwhile' })];
+    await goes('offline', 'connecting', 'online');
+    expect(reads()).toBe(3);
     expect(strip()?.textContent).toContain('Announced meanwhile');
+    await goes('online');
+    expect(reads()).toBe(3);
   });
 
   it('a click on the notification of an alert brings the window forward and opens the alert', async () => {
@@ -377,6 +450,12 @@ describe('local alerts in the shell', () => {
     await act(async () => shown[0]?.onclick?.());
     expect(forward).toHaveBeenCalledTimes(1);
     expect(address).toBe(`/monitoring/alerts?alert=${alert.id}`);
+
+    // A test is about no alert.
+    await emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    expect(shown).toHaveLength(2);
+    await act(async () => shown[1]?.onclick?.());
+    expect(address).toBe('/monitoring/alerts');
   });
 
   it('the desktop asks for no click, listens to every channel and leaves the title and Notification alone', async () => {

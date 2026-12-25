@@ -308,12 +308,15 @@ export function fakeStorage(): Storage {
  * An `indexedDB` that keeps what it is given, as much of it as a page that
  * keeps one thing uses: a request succeeds in one task, and its transaction
  * completes in a later one. `refuses`: the database does not open (`open`),
- * another page holds it open (`blocked`), or what was written is not kept in
- * the end (`commit`: no room left).
+ * another page holds it open (`blocked`), a request to write fails
+ * (`request`), or what was written is not kept in the end (`commit`: no room
+ * left).
  */
-export function fakeIndexedDb(refuses: 'open' | 'blocked' | 'commit' | null = null) {
+export function fakeIndexedDb(refuses: 'open' | 'blocked' | 'request' | 'commit' | null = null) {
   const stores = new Map<string, Map<unknown, unknown>>();
   const count = { opened: 0, closed: 0 };
+  /** The name and version of each database opened, once each. */
+  const databases = new Set<string>();
 
   const transactionOn = (name: string, mode: IDBTransactionMode) => {
     const kept = stores.get(name);
@@ -324,7 +327,10 @@ export function fakeIndexedDb(refuses: 'open' | 'blocked' | 'commit' | null = nu
       oncomplete: null as (() => void) | null,
       onabort: null as (() => void) | null,
       objectStore: () => ({
-        put: (value: unknown, key: unknown) => request(() => void draft.set(key, structuredClone(value))),
+        put: (value: unknown, key: unknown) => {
+          if (typeof key !== 'string') throw new DOMException('The store has no keys of its own, and none was given.', 'DataError');
+          return request(() => void draft.set(key, structuredClone(value)));
+        },
         get: (key: unknown) => request(() => draft.get(key)),
         delete: (key: unknown) => request(() => void draft.delete(key)),
       }),
@@ -339,8 +345,19 @@ export function fakeIndexedDb(refuses: 'open' | 'blocked' | 'commit' | null = nu
       transaction.oncomplete?.();
     };
     const request = (work: () => unknown) => {
-      const asked = { result: undefined as unknown, onsuccess: null as (() => void) | null };
+      const asked = {
+        result: undefined as unknown,
+        error: null as DOMException | null,
+        onsuccess: null as (() => void) | null,
+        onerror: null as (() => void) | null,
+      };
       setTimeout(() => {
+        if (refuses === 'request' && mode === 'readwrite') {
+          asked.error = new DOMException('The disk could not be written.', 'UnknownError');
+          asked.onerror?.();
+          transaction.onabort?.();
+          return;
+        }
         asked.result = work();
         asked.onsuccess?.();
         setTimeout(end);
@@ -350,7 +367,7 @@ export function fakeIndexedDb(refuses: 'open' | 'blocked' | 'commit' | null = nu
     return transaction;
   };
 
-  const open = () => {
+  const open = (name: string, version: number) => {
     const asked = {
       result: {
         createObjectStore: (name: string) => void stores.set(name, new Map()),
@@ -370,6 +387,7 @@ export function fakeIndexedDb(refuses: 'open' | 'blocked' | 'commit' | null = nu
         asked.onerror?.();
       } else {
         count.opened += 1;
+        databases.add(`${name} ${version}`);
         if (stores.size === 0) asked.onupgradeneeded?.();
         asked.onsuccess?.();
       }
@@ -377,5 +395,5 @@ export function fakeIndexedDb(refuses: 'open' | 'blocked' | 'commit' | null = nu
     return asked;
   };
 
-  return { count, indexedDB: { open } as unknown as IDBFactory };
+  return { count, databases, stores, indexedDB: { open } as unknown as IDBFactory };
 }

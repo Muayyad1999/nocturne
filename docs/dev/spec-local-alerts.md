@@ -655,12 +655,14 @@ page remembers itself until it is closed.
 On start, on reconnect and after `events.lagged`, the screen reads
 `alerts.list {state: "firing", limit: 2000}` and the channels again and
 rebuilds what rings; a read that fails is made again, after two seconds and
-then less and less often, up to once a minute. It plays only the slot engine
-time is in, and an alert without repeats only if its notice went out in the
-last two minutes and `nocturne.screen.heard` says this screen has not played
-it. Everything else is on the strip in silence, marked "announced at 03:12
-while this screen was closed". Opening Nocturne never sets off every open
-alert.
+then less and less often, up to once a minute. A page may have read the list
+before its event stream was open, and no event tells it of an alert raised in
+between, so it reads the list again when the stream opens for the first time
+too. It plays only the slot engine time is in, and an alert without repeats
+only if its notice went out in the last two minutes and
+`nocturne.screen.heard` says this screen has not played it. Everything else
+is on the strip in silence, marked "announced at 03:12 while this screen was
+closed". Opening Nocturne never sets off every open alert.
 
 ### A person's own sound
 
@@ -887,6 +889,8 @@ export interface OwnSoundInfo {
   bytes: number;
   duration_ms: number;
   severities: Severity[];
+  /** How often a file of the same name, size and length has taken its place; the tabs of a browser could not tell them apart otherwise. */
+  again?: number;
 }
 
 export type SoundState =
