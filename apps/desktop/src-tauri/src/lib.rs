@@ -97,11 +97,6 @@ impl notify::Window for MainWindow {
         let (handle, state) = (self.handle.clone(), self.state.clone());
         let _ = self.handle.run_on_main_thread(move || {
             if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
-                if KEEP.load(std::sync::atomic::Ordering::SeqCst)
-                    && !window.is_visible().unwrap_or(true)
-                {
-                    return;
-                }
                 state.attention.ask(&window, wanted);
             }
         });
@@ -276,48 +271,10 @@ fn start(
     tauri::async_runtime::spawn(tray::count_alerts(&state.app, move |firing| {
         tray::show_count(&count_handle, &signs, firing);
     }));
-    by_hand(&state.app);
     if let Err(err) = open_main_window(handle, &state) {
         tracing::error!(%err, "the window could not be created");
         cannot_start(handle, &format!("the window could not be created: {err}"));
     }
-}
-
-/// For one commit: whether the change being tried is on.
-static KEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// For one commit, and out again with the next: calls that a script leaves
-/// as files in a folder of its own, so that a look at the program on a
-/// Windows desktop can change a setting and raise an alert.
-fn by_hand(app: &App) {
-    let Ok(door) = std::env::var("NOCTURNE_BY_HAND") else {
-        return;
-    };
-    let (app, door) = (app.clone(), PathBuf::from(door));
-    tauri::async_runtime::spawn(async move {
-        for n in 1_u32.. {
-            let ask = door.join(format!("do-{n}.json"));
-            let asked = loop {
-                if let Ok(text) = std::fs::read_to_string(&ask) {
-                    break serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            };
-            let method = asked["method"].as_str().unwrap_or_default();
-            let answer = if method == "by_hand.keep" {
-                KEEP.store(true, std::sync::atomic::Ordering::SeqCst);
-                serde_json::json!({ "ok": null })
-            } else {
-                match app.rpc(method, asked["params"].clone()).await {
-                    Ok(answer) => serde_json::json!({ "ok": answer }),
-                    Err(err) => serde_json::json!({ "error": err.to_string() }),
-                }
-            };
-            let part = door.join(format!("done-{n}.part"));
-            let _ = std::fs::write(&part, answer.to_string());
-            let _ = std::fs::rename(&part, door.join(format!("done-{n}.json")));
-        }
-    });
 }
 
 /// What the dialogs and messages call this program: the edition's own name.
@@ -336,11 +293,6 @@ fn bring_forward(handle: &AppHandle) -> bool {
     let Some(window) = handle.get_webview_window(MAIN_WINDOW) else {
         return false;
     };
-    if KEEP.load(std::sync::atomic::Ordering::SeqCst)
-        && let Some(state) = handle.try_state::<Arc<State>>()
-    {
-        state.attention.take_back(&window);
-    }
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
