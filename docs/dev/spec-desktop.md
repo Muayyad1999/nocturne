@@ -581,10 +581,10 @@ the free edition's identifier and name.
    asked for and taken back (`src/attention.rs`), what the tray setting makes
    closing do, how many alerts the tray and the badge count, when their signs
    are painted again and what the marked icons look like (`src/tray.rs`), and
-   that quitting waits for a job
-   to record that it was stopped (`src/stopping.rs`). What the tests about
-   alerts share is `src/testing.rs`: the engine, and a window that writes
-   down what is done to it.
+   that quitting waits for a job to record that it was stopped
+   (`src/stopping.rs`). What the tests about alerts share is
+   `src/testing.rs`: the engine, and a window that writes down what is done
+   to it.
 5. What only Windows compiles is linted there in both editions, and the
    crate's tests run there: `ci.yml` does it for every change, and `try.yml`
    with its input `desktop` for a branch that is being worked on. Passing on
