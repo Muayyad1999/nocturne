@@ -342,10 +342,11 @@ impl World {
             }
             listed.push((node, source));
         }
-        self.air = Arc::new(Air {
-            listed,
-            heard: BTreeMap::new(),
-        });
+        // What was heard until now stays beside the new list until it is put
+        // together again: a radio that has lost its last source is told too.
+        let mut air = Air::clone(&self.air);
+        air.listed = listed;
+        self.air = Arc::new(air);
         self.refresh_air();
         Ok(())
     }

@@ -732,7 +732,12 @@ mod tests {
             (5745, 20, 0, 0),
             (5180, 80, 30, 0),
             (5260, 20, 0, 60),
+            // Three channels take the long wait, and their neighbours do not.
+            (5580, 20, 0, 60),
             (5600, 20, 0, 600),
+            (5620, 20, 0, 600),
+            (5640, 20, 0, 600),
+            (5660, 20, 0, 60),
             // The upper half of 5240 lies on 5260, which is a radar channel.
             (5240, 40, 10, 60),
             (5240, 40, -10, 0),

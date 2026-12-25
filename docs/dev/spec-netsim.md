@@ -907,8 +907,9 @@ channel it is set to and listens for radar once more where it has to.
   that second (*The air*), the row's own transmitter left out of it.
 * Refused, with nothing changed: `% unknown radio`, `% radio is off`, `% a
   scan is running on this radio`, `% the scan list holds no channel this
-  radio may use`. A radio that is turned off in the middle ends its scan with
-  what it heard and `% the radio was turned off during the scan`.
+  radio may use`. A radio that is off when one of these seconds is over ends
+  its scan there, with what it heard before and `% the radio was turned off
+  during the scan`.
 * `Fault::ScanNeverEnds {node}`: the scans of the node go on after their last
   round until the fault is cleared (or the console closes).
 * `Lab::exec` returns when the scan ends; one without `rounds` it stops, as it
@@ -927,7 +928,8 @@ nothing is marked and nothing is waited for.
   the root got there, during its wait as well, for the next channel down
   **its own** effective list, from its end round to its top, that its table
   allows at its width. A station finds it there only if its own list holds
-  the channel.
+  the channel. Radar at a station's radio changes nothing: only a root
+  listens for it.
 * The channel it left, over its whole width, is barred to that radio for
   1800 s: it goes to nothing that shares spectrum with it, whether the fault
   still stands or not, and a restart does not make it forget. It stays where
@@ -973,14 +975,17 @@ other than what predicted it.
   port's speed (`show interfaces`, `speed_bps`) is the best rate any link of
   the same root reaches in quiet air, in whole Mbit/s rounded up, the same on
   all its radios; 54 while there is no link.
-* **A link drops** when for ten seconds on end one of its directions has
-  carried nothing, exactly ten seconds after that began. The station logs
-  `%RADIO-4-LOST: Interface Dot11Radio0, link to TOWER-A lost: nothing got
-  through for 10 seconds` and searches from there.
+* **A link drops** when in each second of ten on end one of its directions,
+  not always the same one, has carried nothing: what holds a link is that each
+  end hears the other. It goes exactly ten seconds after the first of them
+  began. The station logs `%RADIO-4-LOST: Interface Dot11Radio0, link to
+  TOWER-A lost: nothing got through for 10 seconds` and searches from there.
 * `Fault::Interferer {source}` adds a source while it stands. One with the
   node and the `address` of a source that is there takes its place: with
   `busy` 0 that source falls silent (a scan still finds it, idle), and with
-  `decodable` false as well it is gone.
+  `decodable` false as well it is gone. One that gives no `address` or no
+  `name` gets them from the number of its fault: the seventh is
+  `02:5e:00:00:00:07`, `fault-7`.
 * A source that gives no `address` or no `name` gets them from its place in
   the list, or from a number that no source has where another one has the
   address of that place, and both are written into the list when it is taken.
