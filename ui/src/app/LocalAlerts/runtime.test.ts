@@ -1149,7 +1149,8 @@ describe('what goes wrong around it', () => {
     expect(untouched.lines()[0]).toMatchObject({ kind: 'test', heldBack: true });
   });
 
-  it('a test that another tab has played is not played again by the first click on this one', async () => {
+  // After the first test this tab has only just asked who plays; at the second it knows from the start.
+  it.each([1, 2])('a test that another tab has played is not played again by the first click on this one: %i', async (tests) => {
     const locks = fakeLocks();
     const tab = (id: string) =>
       screenHarness({ election: createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() }) });
@@ -1157,11 +1158,10 @@ describe('what goes wrong around it', () => {
     const untouched = await started(tab('untouched'));
     clicked.click();
     await pass(0);
-    // The second time this one knows from the start that the other plays.
-    for (const times of [1, 2]) {
+    for (let test = 1; test <= tests; test += 1) {
       for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
       await pass(3_000);
-      expect(clicked.sirens()).toBe(times);
+      expect(clicked.sirens()).toBe(test);
     }
     untouched.click();
     await pass(3_000);
