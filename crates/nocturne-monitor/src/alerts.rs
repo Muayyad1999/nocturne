@@ -399,10 +399,8 @@ struct Look {
     quiet_lab: bool,
     /// The screen channels that are switched on, which an announcement
     /// chooses the alert's `screens` from. Shared, because the scheduler's
-    /// pass reads them once for every alert it looks at. `None` when the
-    /// channels could not be read: who would hear the notice is then not
-    /// known, and it is not sent.
-    screens: Option<Arc<[Channel]>>,
+    /// pass reads them once for every alert it looks at.
+    screens: Arc<[Channel]>,
 }
 
 impl Look {
@@ -415,19 +413,23 @@ impl Look {
             in_maintenance: maintenance::covers(app, device, now)?,
             // The setting is only read for the devices it is about.
             quiet_lab: device.is_some_and(is_lab) && !MonitorSettings::load(app).notify_for_lab,
-            // Not an error of the look. A single channel this build cannot
-            // read — a later one wrote it — would otherwise keep every alert
-            // from being recorded, when all that is wrong is that nobody can
-            // be told about it yet.
-            screens: match notify::enabled_screens(app) {
-                Ok(screens) => Some(screens.into()),
-                Err(err) => {
-                    tracing::warn!(%err, "the notification channels could not be read, so the notice of an alert waits");
-                    None
-                }
-            },
+            screens: screens_to_choose_from(app),
         })
     }
+}
+
+/// The screen channels an announcement chooses from: none, said in the log,
+/// when they cannot be read. A later build that stored a sound this one does
+/// not know is enough for that, and it must not cost more than the screens:
+/// not the alert, which is recorded all the same, nor the notice of anybody
+/// else.
+fn screens_to_choose_from(app: &App) -> Arc<[Channel]> {
+    notify::enabled_screens(app)
+        .unwrap_or_else(|err| {
+            tracing::warn!(%err, "the screen channels could not be read, so no screen is told of an alert");
+            Vec::new()
+        })
+        .into()
 }
 
 /// Mark the alert announced if its firing notice is owed and may go out now.
@@ -443,12 +445,10 @@ impl Look {
 /// * it is about a lab device and `notify_for_lab` is off. A lab is where
 ///   things are broken on purpose; which feature raised the alert and which
 ///   channels it named make no difference to that;
-/// * it was raised for nobody (`notify: []`);
-/// * the channels could not be read. Marked announced then, the alert would
-///   say that somebody had been told, and nobody ever would be.
+/// * it was raised for nobody (`notify: []`).
 ///
-/// All but "for nobody" can change, and the notice goes out at the first
-/// look after they have.
+/// All but the last can change, and the notice goes out at the first look
+/// after they have.
 ///
 /// When it goes out, which screens it reaches is fixed with it
 /// ([`Alert::screens`]): the screen channels of its audience — whoever
@@ -465,11 +465,8 @@ fn announce_if_due(alert: &mut Alert, look: &Look, rule_channels: &[String]) -> 
     if held {
         return false;
     }
-    let Some(screens) = &look.screens else {
-        return false;
-    };
     alert.notified_at = Some(look.now);
-    alert.screens = notify::screens_for(alert, &audience(alert, rule_channels), screens);
+    alert.screens = notify::screens_for(alert, &audience(alert, rule_channels), &look.screens);
     true
 }
 
@@ -704,7 +701,7 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
 
     let settings = MonitorSettings::load(app);
     let windows = maintenance::list(app)?;
-    let screens: Arc<[Channel]> = notify::enabled_screens(app)?.into();
+    let screens = screens_to_choose_from(app);
     let mut devices: HashMap<String, Option<Device>> = HashMap::new();
     let mut announced = Vec::new();
     for owing in page {
@@ -725,7 +722,7 @@ pub fn announce_owed(app: &App, now: i64) -> AppResult<Vec<Alert>> {
             in_maintenance: maintenance::covers_among(&windows, device.as_ref(), now),
             quiet_lab: (owing.lab || device.as_ref().is_some_and(is_lab))
                 && !settings.notify_for_lab,
-            screens: Some(screens.clone()),
+            screens: screens.clone(),
         };
         if look.in_maintenance
             || look.quiet_lab

@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 
 use crate::db::{
     channel_secret_id,
-    collections::{CHANNELS, RULES},
+    collections::{CHANNELS, RULES, SCREENS},
     record_delivery,
 };
 use crate::model::{
@@ -550,7 +550,38 @@ impl Audience {
     }
 }
 
-/// The channels an alert goes to: the enabled ones among its audience.
+/// Where channels of this kind are kept ([`SCREENS`] says why there are two
+/// places). A channel stays in its own: a kind changes only within a family.
+fn kept_in(kind: ChannelKind) -> &'static str {
+    match kind {
+        ChannelKind::Screen => SCREENS,
+        ChannelKind::Webhook
+        | ChannelKind::Slack
+        | ChannelKind::Teams
+        | ChannelKind::Discord
+        | ChannelKind::Email => CHANNELS,
+    }
+}
+
+/// Every channel there is, whatever its kind.
+fn every_channel(app: &App) -> AppResult<Vec<Channel>> {
+    let mut channels: Vec<Channel> = app.store().list(CHANNELS)?;
+    channels.extend(app.store().list::<Channel>(SCREENS)?);
+    Ok(channels)
+}
+
+/// The channel with this id, whatever its kind; `not_found` when there is
+/// none.
+fn require_channel(app: &App, id: &str) -> AppResult<Channel> {
+    match app.store().get(CHANNELS, id)? {
+        Some(channel) => Ok(channel),
+        None => app.store().require(SCREENS, id, "channel"),
+    }
+}
+
+/// The channels a notice is delivered to: the enabled ones among its
+/// audience that send something somewhere. Never a screen channel, which is
+/// marked from the alert's `screens` instead ([`mark_screens`]).
 pub fn targets(app: &App, audience: &Audience) -> AppResult<Vec<Channel>> {
     let all: Vec<Channel> = app.store().list(CHANNELS)?;
     Ok(all
@@ -565,7 +596,7 @@ pub fn targets(app: &App, audience: &Audience) -> AppResult<Vec<Channel>> {
 
 /// The first of `wanted` that is not the id of a notification channel.
 pub fn unknown_channel(app: &App, wanted: &[String]) -> AppResult<Option<String>> {
-    let known: Vec<Channel> = app.store().list(CHANNELS)?;
+    let known = every_channel(app)?;
     Ok(wanted
         .iter()
         .find(|id| !known.iter().any(|channel| &channel.id == *id))
@@ -575,11 +606,9 @@ pub fn unknown_channel(app: &App, wanted: &[String]) -> AppResult<Option<String>
 /// The screen channels that are switched on: what [`screens_for`] chooses
 /// from and what `alerts.summary` counts against.
 pub fn enabled_screens(app: &App) -> AppResult<Vec<Channel>> {
-    let all: Vec<Channel> = app.store().list(CHANNELS)?;
-    Ok(all
-        .into_iter()
-        .filter(|channel| channel.kind == ChannelKind::Screen && channel.enabled)
-        .collect())
+    let mut screens: Vec<Channel> = app.store().list(SCREENS)?;
+    screens.retain(|channel| channel.enabled);
+    Ok(screens)
 }
 
 /// The screen channels an alert's firing notice reaches ([`Alert::screens`]):
@@ -625,11 +654,9 @@ pub fn screens_for(alert: &Alert, audience: &Audience, channels: &[Channel]) -> 
 /// deleted since is skipped.
 fn mark_screens(app: &App, alert: &Alert, stage: Stage) {
     for id in &alert.screens {
-        match app.store().get::<Channel>(CHANNELS, id) {
-            Ok(Some(channel)) if channel.kind == ChannelKind::Screen => {
-                record(app, &channel, alert, stage, Ok(1));
-            }
-            Ok(_) => {}
+        match app.store().get::<Channel>(SCREENS, id) {
+            Ok(Some(channel)) => record(app, &channel, alert, stage, Ok(1)),
+            Ok(None) => {}
             Err(err) => tracing::warn!(%err, "a screen channel could not be read"),
         }
     }
@@ -653,9 +680,7 @@ pub fn send(app: &App, alert: &Alert, stage: Stage, audience: &Audience) {
         }
     };
     for channel in channels {
-        // A screen channel is marked above, from the alert's `screens`, and
-        // never delivered to by audience.
-        if channel.kind == ChannelKind::Screen || alert.severity < channel.min_severity {
+        if alert.severity < channel.min_severity {
             continue;
         }
         let app = app.clone();
@@ -679,7 +704,13 @@ fn record(
         Ok(_) => (Some(now), None),
         Err(undelivered) => (None, Some(undelivered.to_string())),
     };
-    let name = match record_delivery(app.store(), &channel.id, sent_at, error.as_deref()) {
+    let name = match record_delivery(
+        app.store(),
+        kept_in(channel.kind),
+        &channel.id,
+        sent_at,
+        error.as_deref(),
+    ) {
         Ok(Some(name)) => name,
         // Deleted while the notice was on its way: nothing is left to say it
         // about.
@@ -878,9 +909,7 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
     validate(&params)?;
     let now = app.state::<MonitorState>().now();
     let existing = match &params.id {
-        Some(id) if !id.is_empty() => {
-            Some(app.store().require::<Channel>(CHANNELS, id, "channel")?)
-        }
+        Some(id) if !id.is_empty() => Some(require_channel(app, id)?),
         _ => None,
     };
     if let Some(existing) = &existing {
@@ -981,7 +1010,8 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
         builtin: existing.as_ref().is_some_and(|channel| channel.builtin),
         screen,
     };
-    app.store().put(CHANNELS, &channel.id, &channel)?;
+    app.store()
+        .put(kept_in(channel.kind), &channel.id, &channel)?;
     app.audit(
         "notify.channel.save",
         None,
@@ -1101,7 +1131,7 @@ pub fn builtin_screens(now: i64) -> Channel {
 pub fn ensure_builtin_screens(app: &App) -> AppResult<()> {
     if app
         .store()
-        .get::<Channel>(CHANNELS, BUILTIN_SCREENS)?
+        .get::<Channel>(SCREENS, BUILTIN_SCREENS)?
         .is_some()
     {
         return Ok(());
@@ -1133,7 +1163,7 @@ pub fn ensure_builtin_screens(app: &App) -> AppResult<()> {
         app.publish("monitor.status_changed", &json!({"what": "rules"}));
     }
     app.store()
-        .put(CHANNELS, BUILTIN_SCREENS, &builtin_screens(now))?;
+        .put(SCREENS, BUILTIN_SCREENS, &builtin_screens(now))?;
     app.publish(
         "monitor.status_changed",
         &json!({"what": "channel", "channel_id": BUILTIN_SCREENS}),
@@ -1185,7 +1215,7 @@ pub fn register(router: &mut Router) {
     router.add(
         "notify.channels.list",
         |app: App, _: nocturne_app::NoParams| async move {
-            let mut channels: Vec<Channel> = app.store().list(CHANNELS)?;
+            let mut channels = every_channel(&app)?;
             channels.sort_by_key(|channel| channel.name.to_lowercase());
             channels
                 .into_iter()
@@ -1205,7 +1235,7 @@ pub fn register(router: &mut Router) {
     router.add(
         "notify.channels.delete",
         |app: App, params: IdParams| async move {
-            let channel: Channel = app.store().require(CHANNELS, &params.id, "channel")?;
+            let channel = require_channel(&app, &params.id)?;
             // As a built-in alert rule: its existence is the record that the
             // first start of this version joined it to the rules, so it is
             // switched off rather than deleted.
@@ -1215,7 +1245,7 @@ pub fn register(router: &mut Router) {
                     channel.name
                 )));
             }
-            app.store().delete(CHANNELS, &params.id)?;
+            app.store().delete(kept_in(channel.kind), &params.id)?;
             match channel.kind {
                 // Nothing of it was ever in the vault.
                 ChannelKind::Screen => {}
@@ -1241,7 +1271,7 @@ pub fn register(router: &mut Router) {
     router.add(
         "notify.channels.test",
         |app: App, params: IdParams| async move {
-            let channel: Channel = app.store().require(CHANNELS, &params.id, "channel")?;
+            let channel = require_channel(&app, &params.id)?;
             if channel.kind == ChannelKind::Screen {
                 return Ok(test_screens(&app, &channel));
             }

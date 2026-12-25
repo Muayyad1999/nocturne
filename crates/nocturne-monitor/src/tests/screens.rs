@@ -13,7 +13,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::notifications::{MINUTES, listen, window};
-use crate::db::{channel_secret_id, collections::CHANNELS};
+use crate::db::{
+    channel_secret_id,
+    collections::{CHANNELS, SCREENS},
+};
 use crate::model::{Alert, Channel, Severity};
 use crate::notify::BUILTIN_SCREENS;
 use crate::testing::{Harness, ManualClock};
@@ -967,7 +970,7 @@ async fn a_screen_channel_is_marked_sent_for_both_notices_without_a_delivery_or_
     let stored: Channel = harness
         .app
         .store()
-        .get(CHANNELS, BUILTIN_SCREENS)
+        .get(SCREENS, BUILTIN_SCREENS)
         .unwrap()
         .unwrap();
     assert_eq!(stored.last_sent_at, Some(harness.now()));
@@ -980,7 +983,7 @@ async fn a_screen_channel_is_marked_sent_for_both_notices_without_a_delivery_or_
     let stored: Channel = harness
         .app
         .store()
-        .get(CHANNELS, BUILTIN_SCREENS)
+        .get(SCREENS, BUILTIN_SCREENS)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -1046,7 +1049,7 @@ async fn a_screen_channel_sends_nothing_even_with_a_url_in_the_vault_under_its_i
     let stored: Channel = harness
         .app
         .store()
-        .get(CHANNELS, BUILTIN_SCREENS)
+        .get(SCREENS, BUILTIN_SCREENS)
         .unwrap()
         .unwrap();
     crate::notify::deliver(
@@ -1391,7 +1394,7 @@ async fn the_first_start_adds_the_builtin_channel_to_rules_that_name_channels_on
     harness
         .app
         .store()
-        .delete(CHANNELS, BUILTIN_SCREENS)
+        .delete(SCREENS, BUILTIN_SCREENS)
         .unwrap();
     let mut events = harness.app.subscribe();
 
@@ -1532,7 +1535,7 @@ async fn deleting_a_screen_channel_leaves_the_alerts_that_rang_on_it_as_they_wer
         harness
             .app
             .store()
-            .get::<Channel>(CHANNELS, &wall)
+            .get::<Channel>(SCREENS, &wall)
             .unwrap()
             .is_none(),
         "a deleted channel is not written back by its mark"
@@ -1991,7 +1994,7 @@ async fn restarting_never_adds_the_builtin_channel_twice_nor_joins_a_rule_to_it_
         )
         .await;
     }
-    app.store().delete(CHANNELS, BUILTIN_SCREENS).unwrap();
+    app.store().delete(SCREENS, BUILTIN_SCREENS).unwrap();
     stop(app).await;
 
     // The first start of this version joins it to both, audited once.
@@ -2072,7 +2075,7 @@ async fn a_start_cut_short_among_the_rules_is_finished_by_the_next_and_leaves_no
             .await;
     }
     let store = harness.app.store();
-    store.delete(CHANNELS, BUILTIN_SCREENS).unwrap();
+    store.delete(SCREENS, BUILTIN_SCREENS).unwrap();
     let joined = || async {
         let mut joined: Vec<String> = harness
             .rpc("alerts.rules.list", json!({}))
@@ -2121,7 +2124,7 @@ async fn a_start_cut_short_among_the_rules_is_finished_by_the_next_and_leaves_no
     );
     assert!(
         store
-            .get::<Channel>(CHANNELS, BUILTIN_SCREENS)
+            .get::<Channel>(SCREENS, BUILTIN_SCREENS)
             .unwrap()
             .is_none(),
         "the channel says that the step is done, so it is not there yet"
@@ -2139,54 +2142,133 @@ async fn a_start_cut_short_among_the_rules_is_finished_by_the_next_and_leaves_no
     assert_eq!(channel(&harness, BUILTIN_SCREENS).await["builtin"], true);
 }
 
-// ------------------------------------------------ a channel in the way of itself
+// ------------------------------------------ builds that do not know each other
 
 #[tokio::test]
-async fn an_alert_is_recorded_while_the_channels_cannot_be_read_and_announced_once_they_can() {
-    // A channel this build cannot read — a later one wrote it, with a kind
-    // that did not exist yet — is a fault of the notices. The alert is not
-    // to go missing with them: an outage nobody can be told about is still
-    // an outage, and the list is where somebody will find it.
+async fn a_build_from_before_screen_channels_can_still_read_every_channel_it_knows() {
+    // Both editions open one data folder and are updated apart. A document a
+    // build cannot read is the whole list it cannot read, and with the list
+    // go its webhooks and its mail: so nothing of a kind it does not know may
+    // be where it looks. This is what it reads of a channel, and where.
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum KindThen {
+        Webhook,
+        Slack,
+        Teams,
+        Discord,
+        Email,
+    }
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    struct ChannelThen {
+        name: String,
+        kind: KindThen,
+    }
     let (harness, clock) = harness().await;
-    harness.only_rule("builtin.device_down").await;
+    let (_, _hears) = webhook(&harness, "hook").await;
     harness
+        .rpc(
+            "notify.channels.save",
+            json!({"name": "mail", "kind": "email",
+                   "email": {"host": "127.0.0.1", "port": 9, "starttls": "never", "username": "",
+                             "from": "nocturne@example.net", "to": ["noc@example.net"]}}),
+        )
+        .await;
+
+    // Everything that writes a screen channel: the first start, a save of a
+    // new one and of the built-in one, a mark, a test.
+    screen_channel(&harness, "Wall", json!({"min_severity": "info"})).await;
+    harness
+        .rpc(
+            "notify.channels.save",
+            json!({"id": BUILTIN_SCREENS, "name": "NOC wall", "kind": "screen"}),
+        )
+        .await;
+    let raised = raise(&harness, "k1", "critical", json!({})).await;
+    clock.advance(MINUTES);
+    harness
+        .rpc("alerts.resolve", json!({"id": raised["id"]}))
+        .await;
+    harness
+        .rpc("notify.channels.test", json!({"id": BUILTIN_SCREENS}))
+        .await;
+
+    let mut read: Vec<ChannelThen> = harness
         .app
         .store()
+        .list("monitor_channels")
+        .expect("every channel there is of a kind it knows");
+    read.sort_by(|a, b| a.name.cmp(&b.name));
+    let then = |name: &str, kind: KindThen| ChannelThen {
+        name: name.into(),
+        kind,
+    };
+    assert_eq!(
+        read,
+        [
+            then("hook", KindThen::Webhook),
+            then("mail", KindThen::Email)
+        ]
+    );
+    // And this build lists them all, by name.
+    let names: Vec<Value> = channels(&harness)
+        .await
+        .iter()
+        .map(|channel| channel["name"].clone())
+        .collect();
+    assert_eq!(names, ["hook", "mail", "NOC wall", "Wall"]);
+}
+
+#[tokio::test]
+async fn channels_a_later_build_wrote_cost_only_their_own_notices_and_never_an_alert() {
+    let (harness, clock) = harness().await;
+    let (_, hook_hears) = webhook(&harness, "hook").await;
+    harness.only_rule("builtin.device_down").await;
+    // A sound this build does not know, stored by a later one.
+    let store = harness.app.store();
+    store
+        .put(
+            SCREENS,
+            "later",
+            &json!({"id": "later", "name": "Gong", "kind": "screen", "enabled": true,
+                    "screen": {"resolved": "gong"}}),
+        )
+        .unwrap();
+
+    // The alerts are recorded, by hand, by a rule and at the scheduler's
+    // pass, and the webhook is told of each. No screen is, and none is
+    // named.
+    window(&harness, Duration::ZERO, 60 * MINUTES).await;
+    let held = raise(&harness, "k-held", "critical", json!({})).await;
+    clock.advance(61 * MINUTES);
+    let paid = crate::alerts::announce_owed(&harness.app, harness.now()).unwrap();
+    assert_eq!(paid.len(), 1, "{paid:?}");
+    let by_hand = raise(&harness, "k-hand", "critical", json!({})).await;
+    let device = a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
+    let the_rules = open_about(&harness, &device).await;
+    for alert in [&get(&harness, &held).await, &by_hand, &the_rules] {
+        assert_eq!(alert["state"], "firing");
+        assert!(alert["notified_at"].is_number(), "{alert}");
+        assert!(screens(alert).is_empty(), "{alert}");
+    }
+    assert_eq!(hook_hears.events(3).await, ["firing"; 3]);
+    store.delete(SCREENS, "later").unwrap();
+
+    // The other way round, a kind this build does not know among those that
+    // send something: the screens ring all the same.
+    store
         .put(
             CHANNELS,
             "later",
-            &json!({"id": "later", "name": "Pager", "kind": "pager"}),
+            &json!({"id": "later", "name": "Pager", "kind": "pager", "enabled": true}),
         )
         .unwrap();
-    let mut events = harness.app.subscribe();
-
-    let by_hand = raise(&harness, "k1", "critical", json!({})).await;
-    let device = a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
-    let the_rules = open_about(&harness, &device).await;
-    // Nobody was told, and neither the alert nor its event says that
-    // somebody was: both notices are still owed.
-    for owing in [&by_hand, &the_rules] {
-        assert_eq!(owing["state"], "firing");
-        assert!(owing["notified_at"].is_null(), "{owing}");
-        assert!(screens(owing).is_empty(), "{owing}");
-    }
-    crate::alerts::announce_owed(&harness.app, harness.now())
-        .expect_err("a pass that cannot tell who would hear a notice sends none");
-    let changes: Vec<Value> = drain(&mut events)
-        .into_iter()
-        .filter(|(topic, _)| topic == "alerts.changed")
-        .map(|(_, payload)| payload["notification"].clone())
-        .collect();
-    assert_eq!(changes, [Value::Null, Value::Null]);
-
-    harness.app.store().delete(CHANNELS, "later").unwrap();
-    clock.advance(MINUTES);
-    let paid = crate::alerts::announce_owed(&harness.app, harness.now()).unwrap();
-    assert_eq!(paid.len(), 2);
-    for alert in paid {
-        assert_eq!(alert.notified_at, Some(harness.now()));
-        assert_eq!(alert.screens, [BUILTIN_SCREENS]);
-    }
+    let rang = raise(&harness, "k-rang", "critical", json!({})).await;
+    assert_eq!(screens(&rang), [BUILTIN_SCREENS]);
+    assert_eq!(
+        harness.rpc("alerts.summary", json!({})).await["on_screens"],
+        json!({"firing": 1, "worst": "critical"})
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2249,7 +2331,7 @@ async fn marking_a_screen_channel_as_sent_never_undoes_what_a_person_just_did_to
             .collect();
         if left != [json!([BUILTIN_SCREENS, "NOC wall", false])] {
             undone.push(json!({"round": round, "left": left}));
-            harness.app.store().delete(CHANNELS, &wall).unwrap();
+            harness.app.store().delete(SCREENS, &wall).unwrap();
         }
     }
     over.store(true, std::sync::atomic::Ordering::Relaxed);
