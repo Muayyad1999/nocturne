@@ -1,0 +1,65 @@
+[
+ {
+  "name": "alerts: only what still fires is looked for at a start",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "WHERE state IN ('firing', 'acknowledged') AND device_id IS NOT NULL",
+  "new": "WHERE state = 'firing' AND device_id IS NOT NULL",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::deleting_a_rule_ends"
+ },
+ {
+  "name": "alerts: an acknowledged alert forgets whom its deleted rule told",
+  "file": "crates/nocturne-monitor/src/alerts.rs",
+  "old": "WHERE state IN ('firing', 'acknowledged')\n               AND json_extract(body, '$.rule_id') = ?2",
+  "new": "WHERE state = 'firing'\n               AND json_extract(body, '$.rule_id') = ?2",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::deleting_a_rule_ends"
+ },
+ {
+  "name": "notify: a renamed channel is logged by the name it had",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        Ok(Some(name)) => name,\n",
+  "new": "        Ok(Some(_)) => channel.name.clone(),\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::delivery::a_failure_is_logged"
+ },
+ {
+  "name": "notify: a deleted channel is still said to have failed",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "        Ok(None) => return,\n        Err(err) => {\n            tracing::warn!(%err, \"what became",
+  "new": "        Ok(None) => channel.name.clone(),\n        Err(err) => {\n            tracing::warn!(%err, \"what became",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::delivery::a_failure_is_logged"
+ },
+ {
+  "name": "rules: switching one rule off drops the waits of all",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": ".retain(|key, _| !key.starts_with(&ours));",
+  "new": ".retain(|key, _| ours.is_empty() && key.is_empty());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::switching_one_rule"
+ },
+ {
+  "name": "rules: one device off drops the waits of all",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": ".retain(|key, _| !key.contains(&ours));",
+  "new": ".retain(|key, _| ours.is_empty() && key.is_empty());",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::check_watching::switching_one_rule"
+ },
+ {
+  "name": "rules: a deleted rule forgets whom it told",
+  "file": "crates/nocturne-monitor/src/rules.rs",
+  "old": "            alerts::keep_audience(&app, &rule)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::deleting_a_rule_ends"
+ },
+ {
+  "name": "scheduler: nothing is looked for at a start",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "    // What went by while the application was closing the last time.\n    catch_up(&app);\n",
+  "new": "    // What went by while the application was closing the last time.\n",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::deleting_a_rule_ends"
+ },
+ {
+  "name": "scheduler: a rule's change goes unheard",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "if event.payload[\"what\"] == \"rules\" => catch_up(&app),",
+  "new": "if event.payload[\"what\"] == \"rules\" => {}",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::screens::switching_a_rule_off"
+ }
+]
