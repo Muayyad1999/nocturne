@@ -599,7 +599,7 @@ async fn unsaved(
         Ok(saved) => saved,
         Err(err) => {
             return Some(format!(
-                "Nocturne could not read what `{device}` has saved ({err}). If its {} fires, that is what it comes back with, and it may be nothing: save its configuration before this change if it has never been.",
+                "Nocturne could not read the saved configuration of `{device}` ({err}). If its {} fires, the device comes back with whatever is saved, which may be nothing: save its configuration before this change if it never was.",
                 guard.name
             ));
         }

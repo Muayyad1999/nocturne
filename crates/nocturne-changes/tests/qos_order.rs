@@ -417,7 +417,7 @@ fn there_and_back(a: &str, b: &str) -> Result<(), String> {
 #[test]
 fn between_any_two_policies_the_router_takes_no_line_of_the_way_is_refused_there_or_back() {
     let mut rng = Rng(0x5eed_0515_0dde_0001);
-    for round in 0..150_u32 {
+    for round in 0..400_u32 {
         let seed = rng.0;
         let (a, b) = pair(&mut rng);
         if let Err(problem) = there_and_back(&a, &b) {
@@ -465,7 +465,7 @@ fn back_from_half_way(a: &str, b: &str, sent: usize) -> Result<bool, String> {
 #[test]
 fn from_anywhere_between_two_policies_the_router_is_put_back_as_it_was() {
     let mut rng = Rng(0x5eed_0515_0dde_0002);
-    for round in 0..100_u32 {
+    for round in 0..200_u32 {
         let seed = rng.0;
         let (a, b) = pair(&mut rng);
         let lines = hier::remediate(&a, &b, Syntax::Ios).commands.len() as u64;
@@ -640,7 +640,7 @@ fn typed_change(rng: &mut Rng) -> (String, Vec<String>) {
 fn lines_typed_in_any_order_are_planned_in_one_the_router_takes_when_their_end_fits() {
     let mut rng = Rng(0x5eed_0515_0dde_0003);
     let mut changed = 0;
-    for round in 0..150_u32 {
+    for round in 0..400_u32 {
         let seed = rng.0;
         let (on, typed) = typed_change(&mut rng);
         match typed_goes(&on, &typed) {

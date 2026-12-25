@@ -10,14 +10,19 @@
 //! that was left. Here, through `App::rpc`:
 //!
 //! * a rollback that moves share back lowers before it raises, and puts the
-//!   router back exactly — also when a share leaves percent for kbit/s, and
-//!   when what a share is carved from (a port's `bandwidth`, a shaper) was
-//!   cut or set, which goes back first when the share needs it; a shaper is
-//!   taken away by its whole line;
-//! * lines that would take a policy over 99 percent are refused before
-//!   anything is sent, with the way past them: the reproduction itself, whose
-//!   shares end over 99, and a re-run whose order is the only thing wrong
-//!   (the two changes it names then go through);
+//!   router back exactly — also when shares change unit between percent and
+//!   kbit/s, and when what a share is carved from (a port's `bandwidth`, a
+//!   shaper) was cut or set, which goes back first when the share needs it; a
+//!   shaper is taken away by its whole line;
+//! * the way there is put in such an order too: an intended configuration's
+//!   commands, and the lines of a template run again, whose order is the only
+//!   thing wrong with them;
+//! * lines no order helps are refused before anything is sent, with the way
+//!   past them: the reproduction itself, whose shares end over 99 percent, and
+//!   shares given in another unit one class at a time;
+//! * what a share in kbit/s has to fit in is the device's to say: a plan that
+//!   does not fit by the rates the configuration gives warns, the router
+//!   refuses the line, and the change is undone;
 //! * a rollback that cannot finish leaves the dead-man switch armed, saves
 //!   nothing and says when the device will reload — by Nocturne's clock, and
 //!   by the device's own where it said — on a lab router, whose reload then
@@ -596,9 +601,12 @@ async fn a_rollback_takes_a_rate_away_before_it_raises_a_share_that_needs_the_ro
 /// A priority class may give its rate in kbit/s beside bandwidth in percent.
 /// A change that moved voice from percent to kbit/s and video the other way
 /// was undone in class order — voice back to 60 percent while video still
-/// held 40 — which the router refuses, and the plan said so.
+/// held 40 — which the router refuses, and the plan said so. Which of the two
+/// has to move first depends on the port's rate, which this configuration does
+/// not give, so video's share is off while voice changes: voice is served all
+/// along.
 #[tokio::test]
-async fn a_rollback_frees_a_percentage_given_up_for_kbit_s_before_another_class_takes_one() {
+async fn a_rollback_takes_a_share_off_while_another_crosses_from_kbit_s_to_percent() {
     let r = routers(&["R1"]).await;
     let app = r.app();
     r.by_hand(
@@ -633,7 +641,13 @@ async fn a_rollback_frees_a_percentage_given_up_for_kbit_s_before_another_class_
     )
     .await;
     let warnings = plan(&change)["warnings"].to_string();
-    assert!(!warnings.contains("Undoing this change"), "{warnings}");
+    assert!(!warnings.contains("would be refused"), "{warnings}");
+    assert!(
+        warnings.contains(
+            "Undoing this change: `policy-map P` gives shares in another unit (percent or kbit/s) than it did"
+        ) && warnings.contains("`class VIDEO` is without its share for a moment"),
+        "{warnings}"
+    );
     let back = rollback(&change);
     let at = |line: &str| {
         back.iter()
@@ -641,14 +655,226 @@ async fn a_rollback_frees_a_percentage_given_up_for_kbit_s_before_another_class_
             .unwrap_or_else(|| panic!("`{line}` is not in {back:#?}"))
     };
     assert!(
-        at("bandwidth 3000") < at("priority percent 60"),
+        at("no bandwidth") < at("priority percent 60")
+            && at("priority percent 60") < at("bandwidth 3000"),
         "{back:#?}"
     );
+    assert!(!back.contains(&"no priority".to_string()), "{back:#?}");
 
     let change = apply(app, &change).await;
     assert_eq!(target_state(&change), "rolled_back", "{}", story(&change));
     pretty_assertions::assert_eq!(canonical(&r.running("R1")), canonical(&before));
     assert_eq!(r.exec("R1", "show reload"), "No reload is scheduled.\n");
+}
+
+/// A policy given in kbit/s instead of percent. The router takes one unit for
+/// the bandwidth of a policy's classes, so the first class set in the new one
+/// was refused beside the others — there, and on the way back, in the plan's
+/// rollback and in the pass worked out from the router. The old shares go off
+/// first, voice's excepted.
+#[tokio::test]
+async fn a_policy_moved_from_percent_to_kbit_s_gets_there_and_is_undone_without_a_line_refused() {
+    let r = routers(&["R1", "R2"]).await;
+    let app = r.app();
+    let in_kbps = |config: &str| {
+        let mut out = config.to_string();
+        for (percent, kbps) in [
+            ("priority percent 30", "priority 30000"),
+            ("bandwidth percent 10", "bandwidth 10000"),
+            ("bandwidth percent 20", "bandwidth 20000"),
+        ] {
+            assert!(out.contains(percent), "`{percent}` is not in {out}");
+            out = out.replace(percent, kbps);
+        }
+        out
+    };
+    for (name, options, state) in [
+        ("R1", json!({"guard_minutes": 5}), "applied"),
+        // Nothing answers there: undone once the shares are in.
+        (
+            "R2",
+            json!({"guard_minutes": 5, "verify": {"pings": ["192.0.2.250"]}}),
+            "rolled_back",
+        ),
+    ] {
+        r.by_hand(name, &wan_policy(30, 10, 10, Some(20)));
+        let before = r.running(name);
+        let wanted = in_kbps(&before);
+        let change = planned(
+            app,
+            &r.id(name),
+            json!({"type": "intended", "config": wanted, "exact": true}),
+            options,
+        )
+        .await;
+        assert!(
+            !commands(&change).contains(&"no priority".to_string()),
+            "voice keeps its priority: {:#?}",
+            commands(&change)
+        );
+        let change = apply(app, &change).await;
+        assert_eq!(target_state(&change), state, "{name}:{}", story(&change));
+        let refused: Vec<String> = change["targets"][0]["result"]["sent"]
+            .as_array()
+            .expect("the lines sent")
+            .iter()
+            .filter(|line| !line["error"].is_null())
+            .map(|line| line.to_string())
+            .collect();
+        assert!(refused.is_empty(), "{name}: {refused:#?}");
+        let now = r.running(name);
+        let expected = if state == "applied" { &wanted } else { &before };
+        pretty_assertions::assert_eq!(canonical(&now), canonical(expected));
+    }
+}
+
+/// The same typed by hand, class by class: no order of those lines works, so
+/// it is refused before anything is sent, naming the change to make first —
+/// and that one, then the lines as they were, go through. A class the lines
+/// leave in the old unit is named instead.
+#[tokio::test]
+async fn shares_typed_in_another_unit_are_refused_with_the_change_that_goes_first() {
+    let r = routers(&["R1"]).await;
+    let app = r.app();
+    r.by_hand("R1", &wan_policy(30, 10, 10, Some(20)));
+    let before = r.running("R1");
+    let typed = |classes: &[(&str, u32)]| {
+        let mut out = vec!["policy-map WAN-EDGE".to_string()];
+        for (class, kbps) in classes {
+            out.push(format!(" class {class}"));
+            out.push(format!("  bandwidth {kbps}"));
+            out.push("  exit".into());
+        }
+        out
+    };
+    let preview = |typed: Vec<String>| {
+        let intent = lines(&typed);
+        let id = r.id("R1");
+        async move {
+            app.rpc(
+                "changes.preview",
+                json!({"device_id": id, "intent": intent}),
+            )
+            .await
+        }
+    };
+
+    // Somebody's class stays in percent.
+    let refused = preview(typed(&[
+        ("WAN-EDGE-VIDEO", 10_000),
+        ("WAN-EDGE-CRITICAL", 10_000),
+    ]))
+    .await
+    .expect_err("two units in one policy");
+    assert_eq!(refused.code, "invalid", "{refused}");
+    for says in [
+        "`bandwidth 10000` would be refused by `R1`",
+        "the device takes one unit, percent or kbit/s, for the bandwidth of all the classes of a policy",
+        "once every line of this change is in, `class OTHER` keeps `bandwidth percent 20`",
+        "give all of them their bandwidth in one unit",
+    ] {
+        assert!(
+            refused.message.contains(says),
+            "`{says}` is not in: {}",
+            refused.message
+        );
+    }
+
+    let all = typed(&[
+        ("WAN-EDGE-VIDEO", 10_000),
+        ("WAN-EDGE-CRITICAL", 10_000),
+        ("OTHER", 20_000),
+    ]);
+    let refused = preview(all.clone()).await.expect_err("one at a time");
+    for says in [
+        "no order of these lines works",
+        "first `policy-map WAN-EDGE / class WAN-EDGE-CRITICAL / no bandwidth`, `policy-map WAN-EDGE / class OTHER / no bandwidth`, then this one",
+    ] {
+        assert!(
+            refused.message.contains(says),
+            "`{says}` is not in: {}",
+            refused.message
+        );
+    }
+    pretty_assertions::assert_eq!(canonical(&r.running("R1")), canonical(&before));
+
+    for step in [
+        texts(&[
+            "policy-map WAN-EDGE",
+            " class WAN-EDGE-CRITICAL",
+            "  no bandwidth",
+            "  exit",
+            " class OTHER",
+            "  no bandwidth",
+        ]),
+        all,
+    ] {
+        let change = planned(app, &r.id("R1"), lines(&step), json!({"guard_minutes": 5})).await;
+        let change = apply(app, &change).await;
+        assert_eq!(target_state(&change), "applied", "{}", story(&change));
+    }
+    assert_eq!(
+        shares(&r.running("R1")),
+        [
+            ("WAN-EDGE-VOICE", "priority percent 30"),
+            ("WAN-EDGE-VIDEO", "bandwidth 10000"),
+            ("WAN-EDGE-CRITICAL", "bandwidth 10000"),
+            ("OTHER", "bandwidth 20000"),
+        ]
+        .map(|(class, line)| (class.to_string(), line.to_string()))
+    );
+}
+
+/// What a share in kbit/s has to fit in is the rate of the place it applies
+/// in, and what counts there is the device's own. So a plan that does not fit
+/// by the configuration's figures is not refused: it says what does not fit,
+/// and the router's own refusal — which the driver knows — undoes the change.
+#[tokio::test]
+async fn a_share_in_kbit_s_that_does_not_fit_is_said_in_the_plan_and_undone_when_the_router_refuses_it()
+ {
+    let r = routers(&["R1"]).await;
+    let app = r.app();
+    r.by_hand(
+        "R1",
+        &texts(&[
+            "class-map match-any BULK",
+            " match dscp cs1",
+            "policy-map P",
+            " class BULK",
+            "  bandwidth 5000",
+            "interface GigabitEthernet0/1",
+            " bandwidth 10000",
+            " service-policy output P",
+        ]),
+    );
+    let before = r.running("R1");
+    let typed = |kbps: u32| {
+        lines(&texts(&[
+            "policy-map P",
+            " class BULK",
+            &format!("  bandwidth {kbps}"),
+        ]))
+    };
+    let fits = planned(app, &r.id("R1"), typed(9_000), json!({"guard_minutes": 5})).await;
+    let warnings = plan(&fits)["warnings"].to_string();
+    assert!(!warnings.contains("needs"), "{warnings}");
+
+    let change = planned(app, &r.id("R1"), typed(12_000), json!({"guard_minutes": 5})).await;
+    let warnings = plan(&change)["warnings"].to_string();
+    for says in [
+        "`policy-map P / class BULK / bandwidth 12000` needs 12000 kbit/s where `interface GigabitEthernet0/1 / bandwidth 10000` leaves 9900",
+        "`R1` may refuse that line, and the change is then rolled back",
+    ] {
+        assert!(warnings.contains(says), "`{says}` is not in: {warnings}");
+    }
+    let change = apply(app, &change).await;
+    assert_eq!(target_state(&change), "rolled_back", "{}", story(&change));
+    assert!(
+        error_of(&change).contains("requested bandwidth 12000 (kbps) Available only 9900 (kbps)"),
+        "{}",
+        error_of(&change)
+    );
+    pretty_assertions::assert_eq!(canonical(&r.running("R1")), canonical(&before));
 }
 
 /// A shaper put on a class that stays is taken off again by its whole line.
@@ -760,66 +986,73 @@ async fn the_wan_template_run_again_over_a_class_added_by_hand_is_refused_at_pla
 }
 
 /// The WAN template run again to move share from critical data to voice: it
-/// ends at 90 percent, but it sets voice first and passes through 130. It is
-/// refused with the two changes to make instead — and those go through.
+/// ends at 90 percent, but it sets voice first and would pass through 130. The
+/// plan sends critical data's line first and says so; its checks fail, and
+/// the way back moves the share back without going over either.
 #[tokio::test]
-async fn a_re_run_whose_order_passes_through_more_than_99_percent_names_the_two_changes_that_go_through()
- {
+async fn a_re_run_that_moves_share_to_an_earlier_class_is_put_in_order_and_undone_exactly() {
     let r = routers(&["R1"]).await;
     let app = r.app();
     r.by_hand("R1", &wan_policy(10, 20, 60, None));
+    let before = r.running("R1");
 
     let typed = wan_template(50, 20, 20);
-    let refused = app
-        .rpc(
-            "changes.preview",
-            json!({"device_id": r.id("R1"), "intent": lines(&typed)}),
-        )
-        .await
-        .expect_err("130 percent once voice is raised");
-    assert_eq!(refused.code, "invalid", "{refused}");
-    let first = "`policy-map WAN-EDGE / class WAN-EDGE-CRITICAL / bandwidth percent 20`";
-    for says in [
-        "`priority percent 50` would be refused by `R1`",
-        "would reserve 130 percent (WAN-EDGE-VOICE 50, WAN-EDGE-VIDEO 20, WAN-EDGE-CRITICAL 60)",
-        "it ends at 90 percent",
-        "run it as two changes, first",
-        first,
-    ] {
-        assert!(
-            refused.message.contains(says),
-            "`{says}` is not in: {}",
-            refused.message
-        );
-    }
-
-    // What the refusal says to send first, as a change of its own…
-    let lower = planned(
+    let change = planned(
         app,
         &r.id("R1"),
-        lines(&texts(&[
-            "policy-map WAN-EDGE",
-            " class WAN-EDGE-CRITICAL",
-            "  bandwidth percent 20",
-        ])),
-        json!({"guard_minutes": 5}),
+        lines(&typed),
+        json!({"guard_minutes": 5, "verify": {"pings": ["192.0.2.250"]}}),
     )
     .await;
-    let lower = apply(app, &lower).await;
-    assert_eq!(target_state(&lower), "applied", "{}", story(&lower));
-    // …and then the template's lines as they were.
-    let raise = planned(app, &r.id("R1"), lines(&typed), json!({"guard_minutes": 5})).await;
-    let raise = apply(app, &raise).await;
-    assert_eq!(target_state(&raise), "applied", "{}", story(&raise));
+    let sent = commands(&change);
     assert_eq!(
-        shares(&r.running("R1")),
-        [
-            ("WAN-EDGE-VOICE", "priority percent 50"),
-            ("WAN-EDGE-VIDEO", "bandwidth percent 20"),
-            ("WAN-EDGE-CRITICAL", "bandwidth percent 20"),
-        ]
-        .map(|(class, line)| (class.to_string(), line.to_string()))
+        sent[..5],
+        texts(&[
+            "policy-map WAN-EDGE",
+            "class WAN-EDGE-CRITICAL",
+            "bandwidth percent 20",
+            "exit",
+            "exit",
+        ]),
+        "what makes room goes first"
     );
+    // The same lines, none more and none less.
+    let setting = |lines: &[String]| {
+        let mut kept: Vec<String> = lines
+            .iter()
+            .map(|line| line.trim().to_string())
+            .filter(|line| {
+                line != "exit" && !line.starts_with("policy-map ") && !line.starts_with("class ")
+            })
+            .collect();
+        kept.sort();
+        kept
+    };
+    pretty_assertions::assert_eq!(setting(&sent), setting(&typed));
+    let warnings = plan(&change)["warnings"].to_string();
+    for says in [
+        "These lines are sent in another order than they were given",
+        "after `priority percent 50` `policy-map WAN-EDGE` would reserve 130 percent (WAN-EDGE-VOICE 50, WAN-EDGE-VIDEO 20, WAN-EDGE-CRITICAL 60), and the device takes 99 percent at most",
+        "what makes room goes first (`policy-map WAN-EDGE / class WAN-EDGE-CRITICAL / bandwidth percent 20`)",
+    ] {
+        assert!(warnings.contains(says), "`{says}` is not in: {warnings}");
+    }
+
+    let change = apply(app, &change).await;
+    assert_eq!(target_state(&change), "rolled_back", "{}", story(&change));
+    assert_eq!(
+        step(&change, "apply")["ok"],
+        true,
+        "every line was taken: {}",
+        story(&change)
+    );
+    assert_eq!(
+        step(&change, "rollback")["detail"],
+        "the running configuration is back to what it was before the change",
+        "{}",
+        story(&change)
+    );
+    pretty_assertions::assert_eq!(canonical(&r.running("R1")), canonical(&before));
     assert_eq!(r.exec("R1", "show reload"), "No reload is scheduled.\n");
 }
 

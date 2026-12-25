@@ -13,9 +13,11 @@
 //!   says is not an uplink is one — failed at "arm guard" before sending.
 //! * A run that moves share between the WAN classes sets them in the
 //!   template's order, voice first, without knowing the shares the device
-//!   has, and can pass through more than 99 percent, which the device refuses
-//!   half way: it is refused at planning, before anything is sent, naming the
-//!   share to lower first, and once that is lowered the run goes through.
+//!   has, and would pass through more than 99 percent, which the device
+//!   refuses half way: the plan sends the share that comes down first, says
+//!   so, and the run is applied as one change. One whose shares end over 99
+//!   percent is refused at planning, before anything is sent
+//!   (`tests/failed_rollback.rs`).
 //!
 //! A feature crate does not link another, so the template lines are written
 //! out here; `nocturne-automation`'s `tests/qos_templates.rs` holds the
@@ -210,14 +212,15 @@ enum Guard {
 
 /// Plan `lines` for `name`, apply them, and require that the change went
 /// through the whole pipeline with the dead-man switch armed and disarmed,
-/// and left the device exactly as the plan predicted.
+/// and left the device exactly as the plan predicted. The change as it then
+/// reads.
 async fn applied_with_the_guard(
     devices: &Devices,
     name: &str,
     lines: &[String],
     guard: Guard,
     label: &str,
-) {
+) -> Value {
     let app = devices.app();
     let options = match guard {
         Guard::Planned => json!({}),
@@ -261,6 +264,7 @@ async fn applied_with_the_guard(
         "No reload is scheduled.\n",
         "{label}: the dead-man switch was left armed"
     );
+    change
 }
 
 /// The template's own markings: (class suffix, markings as the router spells
@@ -371,12 +375,11 @@ async fn the_wan_template_run_again_with_moved_markings_leaves_each_in_one_class
 /// 130 percent. The device refuses a line after which a policy reserves more
 /// than 99 percent ("cannot exceed 99 percent of the total bandwidth
 /// available on the interface", Cisco, "Low Latency Queueing with Priority
-/// Percentage Support") — with the markings the run moves already in. Lines
-/// are sent in the order they are given, so planning refuses the run before
-/// anything is sent and names the share to lower first, as a change of its
-/// own; that change, and then the run as it was, go through as planned.
+/// Percentage Support") — with the markings the run moves already in. So the
+/// plan sends critical data's line first: the run goes through as one change,
+/// every line of it taken, and ends as it was rendered.
 #[tokio::test]
-async fn the_wan_template_run_again_to_move_share_to_voice_is_refused_at_planning_and_goes_through_once_the_share_it_names_is_lowered()
+async fn the_wan_template_run_again_to_move_share_to_voice_lowers_critical_data_first_and_is_applied()
  {
     let devices = lab_nodes(&[("R1", "router")]).await;
     applied_with_the_guard(
@@ -387,60 +390,30 @@ async fn the_wan_template_run_again_to_move_share_to_voice_is_refused_at_plannin
         "critical data at 60 percent",
     )
     .await;
-    let before = devices.running("R1");
-    let app = devices.app();
-
-    // Created and planned, as a template run is.
-    let rerun = wan_edge(MOVED_MARKINGS, [50, 20, 20]);
-    let created = app
-        .rpc(
-            "changes.create",
-            json!({"title": "WAN QoS again",
-                   "targets": [{"device_id": devices.id("R1"), "intent": {"type": "lines", "lines": rerun}}],
-                   "options": {"guard_minutes": 5}}),
-        )
-        .await
-        .expect("create");
-    let planning = try_job(app, "changes.plan", json!({"id": created["id"]}))
-        .await
-        .expect("a planning job");
-    assert_eq!(planning.state, nocturne_app::jobs::JobState::Failed);
-    let refusal = planning.error.clone().unwrap_or_default();
-    for says in [
-        "`priority percent 50` would be refused by `R1`",
-        "would reserve 130 percent (WAN-EDGE-VOICE 50, WAN-EDGE-VIDEO 20, WAN-EDGE-CRITICAL 60)",
-        "it ends at 90 percent",
-        "first `policy-map WAN-EDGE / class WAN-EDGE-CRITICAL / bandwidth percent 20`, then this one",
-    ] {
-        assert!(refusal.contains(says), "`{says}` is not in: {refusal}");
-    }
-    let draft = app
-        .rpc("changes.get", json!({"id": created["id"]}))
-        .await
-        .expect("get");
-    assert_eq!(draft["state"], "draft");
-    assert!(draft["targets"][0]["plan"].is_null(), "{draft}");
-    // Nothing reached the router: not a marking, not the reload timer.
-    pretty_assertions::assert_eq!(canonical(&devices.running("R1")), canonical(&before));
-    assert_eq!(
-        devices.exec("R1", "show reload"),
-        "No reload is scheduled.\n"
-    );
-
-    // The change it names, then the run as it was.
-    applied_with_the_guard(
+    let change = applied_with_the_guard(
         &devices,
         "R1",
-        &texts(&[
-            "policy-map WAN-EDGE",
-            " class WAN-EDGE-CRITICAL",
-            "  bandwidth percent 20",
-        ]),
+        &wan_edge(MOVED_MARKINGS, [50, 20, 20]),
         Guard::Asked,
-        "critical data lowered first",
+        "share moved to voice",
     )
     .await;
-    applied_with_the_guard(&devices, "R1", &rerun, Guard::Asked, "the run again").await;
+    let sent = commands(&change);
+    let at = |line: &str| {
+        sent.iter()
+            .position(|sent| sent == line)
+            .unwrap_or_else(|| panic!("`{line}` is not in {sent:#?}"))
+    };
+    let lowered = at("class WAN-EDGE-CRITICAL");
+    assert_eq!(sent[lowered + 1], "bandwidth percent 20", "{sent:#?}");
+    assert!(lowered < at("priority percent 50"), "{sent:#?}");
+    let warnings = plan(&change)["warnings"].to_string();
+    assert!(
+        warnings.contains("These lines are sent in another order than they were given")
+            && warnings.contains("would reserve 130 percent"),
+        "the plan says its order is not the template's: {warnings}"
+    );
+
     let running = devices.running("R1");
     let tree = ConfigTree::parse(&running, Syntax::Ios);
     for (class, share) in [
@@ -462,6 +435,35 @@ async fn the_wan_template_run_again_to_move_share_to_voice_is_refused_at_plannin
     ] {
         assert_eq!(markings(&running, class), wanted, "{class} in:\n{running}");
     }
+}
+
+/// The same the other way: what a run takes from voice it takes first anyway,
+/// so its lines are sent as the template renders them, and nothing is said of
+/// their order.
+#[tokio::test]
+async fn the_wan_template_run_again_to_take_share_from_voice_is_sent_as_it_is_rendered() {
+    let devices = lab_nodes(&[("R1", "router")]).await;
+    applied_with_the_guard(
+        &devices,
+        "R1",
+        &wan_edge(DEFAULT_MARKINGS, [50, 20, 20]),
+        Guard::Planned,
+        "voice at 50 percent",
+    )
+    .await;
+    let lines = wan_edge(DEFAULT_MARKINGS, [10, 20, 60]);
+    let change = applied_with_the_guard(
+        &devices,
+        "R1",
+        &lines,
+        Guard::Asked,
+        "share taken from voice",
+    )
+    .await;
+    let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_string()).collect();
+    pretty_assertions::assert_eq!(commands(&change), trimmed);
+    let warnings = plan(&change)["warnings"].to_string();
+    assert!(!warnings.contains("another order"), "{warnings}");
 }
 
 #[tokio::test]

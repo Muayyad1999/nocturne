@@ -428,6 +428,96 @@ impl nocturne_app::connect::SimConnector for Tap {
     }
 }
 
+/// Serve the lab's fake device `name` through a connection that dies when
+/// `line` is typed to it, `times` times and then no more: the device never
+/// receives it, and what was typed before it stands. It is how a session is
+/// lost at one exact point; `reachable` says whether the device answers again
+/// afterwards.
+pub fn cut_at(lab: &Lab, name: &str, line: &str, times: u32, reachable: bool) {
+    lab.app
+        .state::<nocturne_app::connect::ConnectState>()
+        .set_sim_connector(std::sync::Arc::new(Cut {
+            fake: lab.fake(name).clone(),
+            line: line.to_string(),
+            left: std::sync::Arc::new(parking_lot::Mutex::new(times)),
+            was_cut: std::sync::Arc::default(),
+            reachable,
+        }));
+}
+
+struct Cut {
+    fake: nocturne_app::testing::FakeDevice,
+    line: String,
+    left: std::sync::Arc<parking_lot::Mutex<u32>>,
+    was_cut: std::sync::Arc<parking_lot::Mutex<bool>>,
+    reachable: bool,
+}
+
+#[async_trait::async_trait]
+impl nocturne_app::connect::SimConnector for Cut {
+    async fn open(
+        &self,
+        _app: &App,
+        _lab: &nocturne_app::model::LabRef,
+        _cols: u16,
+        _rows: u16,
+    ) -> AppResult<Connection> {
+        use nocturne_transport::{Backend, Input, Output};
+        if *self.was_cut.lock() && !self.reachable {
+            return Err(nocturne_app::AppError::unavailable("no answer"));
+        }
+        let device = self.fake.connection();
+        let (engine, Backend { mut input, output }) = Connection::pair(device.info().clone(), 256);
+        let (writer, mut reader) = device.split();
+        let (line, left, was_cut) = (self.line.clone(), self.left.clone(), self.was_cut.clone());
+        tokio::spawn(async move {
+            // Held back until its line is whole, so that a line that cuts the
+            // session does not reach the device at all.
+            let mut typed: Vec<u8> = Vec::new();
+            loop {
+                tokio::select! {
+                    item = input.recv() => match item {
+                        Some(Input::Data(bytes)) => {
+                            typed.extend_from_slice(&bytes);
+                            let Some(end) = typed.iter().rposition(|byte| matches!(byte, b'\n' | b'\r')) else {
+                                continue;
+                            };
+                            let whole: Vec<u8> = typed.drain(..=end).collect();
+                            let cuts = String::from_utf8_lossy(&whole)
+                                .lines()
+                                .any(|sent| sent.trim() == line);
+                            if cuts && *left.lock() > 0 {
+                                *left.lock() -= 1;
+                                *was_cut.lock() = true;
+                                writer.close().await;
+                                let _ = output.send(Output::Closed { reason: None }).await;
+                                break;
+                            }
+                            if writer.send(whole).await.is_err() {
+                                break;
+                            }
+                        }
+                        Some(Input::Close) | None => {
+                            writer.close().await;
+                            break;
+                        }
+                        Some(_) => {}
+                    },
+                    item = reader.recv() => match item {
+                        Some(item) => {
+                            if output.send(item).await.is_err() {
+                                break;
+                            }
+                        }
+                        None => break,
+                    },
+                }
+            }
+        });
+        Ok(engine)
+    }
+}
+
 /// What was typed between entering and leaving configuration mode, each
 /// time, in `typed` (the bytes a [`tap`] kept).
 pub fn configuration_sessions(typed: &str) -> Vec<String> {

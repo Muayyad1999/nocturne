@@ -1730,14 +1730,18 @@ fn shares_off(running: &[Node], intended: &[Node], warnings: &mut Vec<String>) -
             commands.extend([class.text.clone(), format!("no {verb}"), "exit".into()]);
         }
         commands.push("exit".into());
+        let classes: Vec<String> = off
+            .iter()
+            .map(|(class, _)| format!("`{}`", class.text))
+            .collect();
         warnings.push(format!(
-            "`{}` gives shares in another unit (percent or kbit/s) than it did, and the device would refuse them one at a time beside the old ones: {} without {} for a moment, until it is given back in the new unit",
+            "`{}` gives shares in another unit (percent or kbit/s) than it did, and the device would refuse them one at a time beside the old ones: {} without {} share for a moment, until it is given back in the new unit",
             node.text,
-            off.iter()
-                .map(|(class, _)| format!("`{}`", class.text))
-                .collect::<Vec<_>>()
-                .join(", "),
-            if off.len() == 1 { "is its share" } else { "are their share" }
+            match classes.as_slice() {
+                [one] => format!("{one} is"),
+                several => format!("{} are", several.join(", ")),
+            },
+            if classes.len() == 1 { "its" } else { "their" }
         ));
     }
     commands
@@ -2015,12 +2019,16 @@ pub fn qos_room_first(running: &str, commands: &[String]) -> Option<RoomFirst> {
         typed.push((path.clone(), raw.trim()));
         end.apply_line(&mut path, raw, &grammar, &mut report);
     }
-    let why = goes_over_on_the_way(&start, &end, commands, true)?;
+    let refused = goes_over_on_the_way(&start, &end, commands, false);
+    let certain = refused.is_some();
+    let why = refused.or_else(|| goes_over_on_the_way(&start, &end, commands, true))?;
 
     // A percentage given up for kbit/s makes room for another percentage and
-    // takes room from the kbit/s: it goes with them, after them, only where
-    // the others are not enough.
-    for with_percent_given_up in [false, true] {
+    // takes room from the kbit/s. So it goes first, after what only makes
+    // room, where a line would be refused for certain and that alone is not
+    // enough.
+    let attempts: &[bool] = if certain { &[false, true] } else { &[false] };
+    for &with_percent_given_up in attempts {
         let makes =
             |(path, line): &&(Vec<String>, &str)| makes_room(&start.roots, &end.roots, path, line);
         let gives_up = |(path, line): &&(Vec<String>, &str)| {
@@ -2053,8 +2061,8 @@ pub fn qos_room_first(running: &str, commands: &[String]) -> Option<RoomFirst> {
                 .map(|(_, raw)| raw.clone()),
         );
 
-        // It has to lead to the same place, on a way with nothing in it the
-        // device refuses for certain.
+        // It has to lead to the same place, on a way without what was wrong
+        // with the one given.
         let mut reached = start.clone();
         reached.apply(&reordered, Syntax::Ios);
         let same = same_lines(&reached.roots, &end.roots)
@@ -2063,7 +2071,7 @@ pub fn qos_room_first(running: &str, commands: &[String]) -> Option<RoomFirst> {
                 .iter()
                 .all(|policy| reached.qos_classes(policy) == end.qos_classes(policy));
         if same
-            && goes_over_on_the_way(&start, &end, &reordered, false).is_none()
+            && goes_over_on_the_way(&start, &end, &reordered, !certain).is_none()
             && qos_refusal(running, &reordered).is_none()
         {
             return Some(RoomFirst {
@@ -4550,24 +4558,141 @@ interface GigabitEthernet0/1
         assert_eq!(peak(&from, &commands, "WAN-EDGE"), 90, "{commands:#?}");
     }
 
-    #[test]
-    fn a_share_that_leaves_percent_for_kbit_s_frees_its_percentage_before_another_takes_one() {
-        // A priority class may give its rate in kbit/s beside bandwidth in
-        // percent. One class going from percent to kbit/s while another goes
-        // the other way were both taken for shares going up and sent in class
-        // order: the percentages passed through 100, which the device
-        // refuses, on the way there and on the way back.
-        let policy = |first: &str, second: &str| {
-            format!(
-                "class-map match-any A\n match dscp ef\nclass-map match-any B\n match dscp af41\npolicy-map P\n class A\n  {first}\n class B\n  {second}\ninterface GigabitEthernet0/1\n service-policy output P\n"
-            )
-        };
-        let in_kbps = policy("priority 5000", "bandwidth percent 40");
-        let in_percent = policy("priority percent 60", "bandwidth 3000");
-        for (from, to) in [(&in_kbps, &in_percent), (&in_percent, &in_kbps)] {
-            let commands = reaches(from, to);
-            assert_eq!(peak(from, &commands, "P"), 60, "{commands:#?}");
+    /// Where `line` stands in `commands`, at or after the first `section`.
+    fn place(commands: &[String], section: &str, line: &str) -> usize {
+        let start = commands
+            .iter()
+            .position(|sent| sent == section)
+            .unwrap_or_else(|| panic!("no `{section}` in {commands:#?}"));
+        start
+            + commands[start..]
+                .iter()
+                .position(|sent| sent == line)
+                .unwrap_or_else(|| panic!("no `{line}` after `{section}` in {commands:#?}"))
+    }
+
+    /// Two or three classes in a policy `P` on a port, each with one share.
+    fn policy_of(shares: &[(&str, &str)], port: &str) -> String {
+        let mut out = String::new();
+        for (class, _) in shares {
+            out.push_str(&format!("class-map match-any {class}\n match dscp ef\n"));
         }
+        out.push_str("policy-map P\n");
+        for (class, share) in shares {
+            out.push_str(&format!(" class {class}\n  {share}\n"));
+        }
+        out.push_str(&format!(
+            "interface GigabitEthernet0/1\n{port} service-policy output P\n"
+        ));
+        out
+    }
+
+    #[test]
+    fn of_two_shares_that_cross_between_percent_and_kbit_s_one_is_off_while_the_other_changes() {
+        // Which of the two has to move first depends on the rate they are
+        // carved from: at 10 000 kbit/s the first pair has to give up its 60
+        // percent first (60 and 40 are 100), the second its 6000 kbit/s (5000
+        // and 6000 are more than 9900). A policy does not say the rate of its
+        // port, so neither order is safe — and what is off reserves nothing.
+        for (one, other) in [
+            (
+                [("A", "priority percent 60"), ("B", "bandwidth 3000")],
+                [("A", "priority 5000"), ("B", "bandwidth percent 40")],
+            ),
+            (
+                [("A", "priority percent 10"), ("B", "bandwidth 6000")],
+                [("A", "priority 5000"), ("B", "bandwidth percent 40")],
+            ),
+        ] {
+            let (one, other) = (policy_of(&one, ""), policy_of(&other, ""));
+            for (from, to) in [(&one, &other), (&other, &one)] {
+                let commands = reaches(from, to);
+                let off = place(&commands, "class B", "no bandwidth");
+                let voice = place(&commands, "class A", "exit") - 1;
+                let back = commands
+                    .iter()
+                    .rposition(|line| line.starts_with("bandwidth "))
+                    .unwrap();
+                assert!(off < voice && voice < back, "{commands:#?}");
+                assert!(
+                    !commands.contains(&"no priority".to_string()),
+                    "a priority class is served all along: {commands:#?}"
+                );
+            }
+        }
+        // One that changes unit alone needs none of that.
+        let commands = reaches(
+            &policy_of(&[("A", "priority percent 10"), ("B", "bandwidth 3000")], ""),
+            &policy_of(&[("A", "priority 1000"), ("B", "bandwidth 3000")], ""),
+        );
+        assert_eq!(
+            commands,
+            strings(&["policy-map P", "class A", "priority 1000", "exit", "exit"])
+        );
+    }
+
+    #[test]
+    fn a_policy_given_in_the_other_unit_has_every_old_bandwidth_off_before_the_first_new_one() {
+        // "The bandwidth units within the same policy map must be identical":
+        // edited class by class, the first one was refused beside the others.
+        let percent = policy_of(
+            &[
+                ("VOICE", "priority percent 30"),
+                ("VIDEO", "bandwidth percent 20"),
+                ("BULK", "bandwidth percent 10"),
+            ],
+            "",
+        );
+        let kbps = policy_of(
+            &[
+                ("VOICE", "priority 30000"),
+                ("VIDEO", "bandwidth 20000"),
+                ("BULK", "bandwidth 10000"),
+            ],
+            "",
+        );
+        assert_eq!(
+            reaches(&percent, &kbps),
+            strings(&[
+                "policy-map P",
+                "class VIDEO",
+                "no bandwidth",
+                "exit",
+                "class BULK",
+                "no bandwidth",
+                "exit",
+                "exit",
+                "policy-map P",
+                "class VOICE",
+                "priority 30000",
+                "exit",
+                "class VIDEO",
+                "bandwidth 20000",
+                "exit",
+                "class BULK",
+                "bandwidth 10000",
+                "exit",
+                "exit",
+            ])
+        );
+        reaches(&kbps, &percent);
+        let said = remediate(&percent, &kbps, Syntax::Ios).warnings.join(" ");
+        assert!(
+            said.contains("`class VIDEO`, `class BULK` are without their share for a moment"),
+            "{said}"
+        );
+        // A class that takes the new unit in place of its priority does not
+        // meet the old one either.
+        let swapped = policy_of(
+            &[
+                ("VOICE", "bandwidth 3000"),
+                ("VIDEO", "priority percent 20"),
+                ("BULK", "bandwidth 10000"),
+            ],
+            "",
+        );
+        reaches(&percent, &swapped);
+        reaches(&swapped, &percent);
     }
 
     #[test]
@@ -4700,6 +4825,446 @@ interface GigabitEthernet0/1
         assert!(
             at(&back, port, "no bandwidth") < at(&back, "class B", "bandwidth percent 50"),
             "{back:#?}"
+        );
+    }
+
+    #[test]
+    fn a_rate_that_comes_in_goes_first_when_what_is_carved_from_it_fits_already() {
+        let port = "interface GigabitEthernet0/1";
+        // The port shares out what its `speed` says until it has a
+        // `bandwidth`: 5000 kbit/s fit in either.
+        let slow = policy_of(&[("BULK", "bandwidth 5000")], " speed 10\n");
+        let fast = policy_of(
+            &[("BULK", "bandwidth 30000")],
+            " bandwidth 50000\n speed 10\n",
+        );
+        let commands = reaches(&slow, &fast);
+        assert!(
+            place(&commands, port, "bandwidth 50000")
+                < place(&commands, "class BULK", "bandwidth 30000"),
+            "{commands:#?}"
+        );
+        // Shares that do not fit in it come down first: what the port shares
+        // out now is more than that.
+        let wide = policy_of(&[("BULK", "bandwidth 150000")], "");
+        let narrow = policy_of(&[("BULK", "bandwidth 5000")], " bandwidth 10000\n");
+        let commands = reaches(&wide, &narrow);
+        assert!(
+            place(&commands, "class BULK", "bandwidth 5000")
+                < place(&commands, port, "bandwidth 10000"),
+            "{commands:#?}"
+        );
+        // And a shaper put around a policy.
+        let around = |shaper: &str, share: &str| {
+            format!(
+                "class-map match-any BULK\n match dscp cs1\npolicy-map CHILD\n class BULK\n  {share}\npolicy-map PARENT\n class class-default\n{shaper}  service-policy CHILD\ninterface GigabitEthernet0/1\n bandwidth 10000\n service-policy output PARENT\n"
+            )
+        };
+        let commands = reaches(
+            &around("", "bandwidth 5000"),
+            &around("  shape average 50000000\n", "bandwidth 30000"),
+        );
+        assert!(
+            place(&commands, "class class-default", "shape average 50000000")
+                < place(&commands, "class BULK", "bandwidth 30000"),
+            "{commands:#?}"
+        );
+    }
+
+    #[test]
+    fn a_ports_speed_goes_up_before_the_shares_and_never_shows_through_a_bandwidth_that_goes() {
+        let port = "interface GigabitEthernet0/1";
+        let slow = policy_of(&[("BULK", "bandwidth 5000")], " speed 10\n");
+        let fast = policy_of(&[("BULK", "bandwidth 50000")], " speed 100\n");
+        let commands = reaches(&slow, &fast);
+        assert!(
+            place(&commands, port, "speed 100") < place(&commands, "class BULK", "bandwidth 50000"),
+            "{commands:#?}"
+        );
+        let commands = reaches(&fast, &slow);
+        assert!(
+            place(&commands, "class BULK", "bandwidth 5000") < place(&commands, port, "speed 10"),
+            "{commands:#?}"
+        );
+        // Without its `bandwidth` this port shares out 10 Mbit/s, until its
+        // `speed` is changed too: that goes first.
+        let held = policy_of(
+            &[("BULK", "bandwidth 15000")],
+            " bandwidth 20000\n speed 10\n",
+        );
+        for next in [" speed 100\n", " speed auto\n", ""] {
+            let commands = reaches(&held, &policy_of(&[("BULK", "bandwidth 15000")], next));
+            let speed = if next.is_empty() {
+                "no speed"
+            } else {
+                next.trim()
+            };
+            assert!(
+                place(&commands, port, speed) < place(&commands, port, "no bandwidth"),
+                "{commands:#?}"
+            );
+        }
+        // Nothing is moved on a port no policy shares out.
+        let plain = "interface GigabitEthernet0/1\n description a\n bandwidth 1000\n";
+        assert_eq!(
+            reaches(
+                plain,
+                &plain
+                    .replace("description a", "description b")
+                    .replace("1000", "2000")
+            ),
+            strings(&[port, "bandwidth 2000", "description b", "exit"])
+        );
+    }
+
+    #[test]
+    fn a_policy_is_taken_out_of_the_class_it_leaves_before_it_is_edited() {
+        // P goes from a class shaped to 20 Mbit/s to one that is not, and its
+        // share up with it: raised where it was, it did not fit.
+        let inside = |class: &str, shaper: &str, share: &str| {
+            format!(
+                "class-map match-any BULK\n match dscp cs1\npolicy-map P\n class BULK\n  {share}\npolicy-map PARENT\n class {class}\n{shaper}  service-policy P\ninterface GigabitEthernet0/1\n service-policy output PARENT\n"
+            )
+        };
+        let from = inside("BULK", "  shape average 20000000\n", "bandwidth 15000");
+        let to = inside("class-default", "", "bandwidth 80000");
+        let commands = reaches(&from, &to);
+        assert!(
+            place(&commands, "policy-map PARENT", "no service-policy P")
+                < place(&commands, "policy-map P", "bandwidth 80000"),
+            "{commands:#?}"
+        );
+        // Left as it is, it stays until its class goes.
+        let commands = reaches(&from, &inside("class-default", "", "bandwidth 15000"));
+        assert!(
+            !commands.contains(&"no service-policy P".to_string()),
+            "{commands:#?}"
+        );
+    }
+
+    #[test]
+    fn a_policy_inside_a_class_is_swapped_while_the_class_still_has_the_larger_rate() {
+        let shaped = |rate: u32, child: &str| {
+            format!(
+                "class-map match-any BULK\n match dscp cs1\npolicy-map BIG\n class BULK\n  bandwidth 15000\npolicy-map SMALL\n class BULK\n  bandwidth 5000\npolicy-map PARENT\n class class-default\n  shape average {rate}\n  service-policy {child}\ninterface GigabitEthernet0/1\n service-policy output PARENT\n"
+            )
+        };
+        let (wide, narrow) = (shaped(20_000_000, "BIG"), shaped(10_000_000, "SMALL"));
+        assert_eq!(
+            reaches(&wide, &narrow),
+            strings(&[
+                "policy-map PARENT",
+                "class class-default",
+                "service-policy SMALL",
+                "shape average 10000000",
+                "exit",
+                "exit",
+            ])
+        );
+        let commands = reaches(&narrow, &wide);
+        assert!(
+            place(&commands, "class class-default", "shape average 20000000")
+                < place(&commands, "class class-default", "service-policy BIG"),
+            "{commands:#?}"
+        );
+    }
+
+    #[test]
+    fn a_section_somebody_wrote_is_typed_with_the_policy_after_the_rate_it_shares_out() {
+        // A device prints them that way round; this was written by hand.
+        let written = "class-map match-any BULK\n match dscp cs1\npolicy-map P\n class BULK\n  bandwidth 15000\npolicy-map PARENT\n class class-default\n  service-policy P\n  shape average 20000000\ninterface GigabitEthernet0/1\n service-policy output PARENT\n speed 100\n bandwidth 20000\n";
+        let commands = reaches("interface GigabitEthernet0/1\n bandwidth 1000\n", written);
+        let port = "interface GigabitEthernet0/1";
+        assert!(
+            place(&commands, port, "bandwidth 20000") < place(&commands, port, "speed 100")
+                && place(&commands, port, "speed 100")
+                    < place(&commands, port, "service-policy output PARENT"),
+            "{commands:#?}"
+        );
+        assert!(
+            place(&commands, "class class-default", "shape average 20000000")
+                < place(&commands, "class class-default", "service-policy P"),
+            "{commands:#?}"
+        );
+        // A policy goes on after what the port loses, too.
+        let commands = reaches(
+            "policy-map Q\n class class-default\n  shape average 8000000\ninterface GigabitEthernet0/1\n bandwidth 1000\n",
+            "policy-map Q\n class class-default\n  shape average 8000000\ninterface GigabitEthernet0/1\n service-policy output Q\n",
+        );
+        assert_eq!(
+            commands,
+            strings(&[port, "no bandwidth", "service-policy output Q", "exit"])
+        );
+    }
+
+    #[test]
+    fn lines_are_put_in_order_when_the_one_they_are_in_is_all_that_is_wrong() {
+        let running = shares(10, 20, 60, 5);
+        let typed = strings(&[
+            "class-map match-any VOICE",
+            "match dscp cs5",
+            "policy-map WAN-EDGE",
+            "class VOICE",
+            "priority percent 50",
+            "exit",
+            "class VIDEO",
+            "bandwidth percent 20",
+            "class CRITICAL",
+            "no bandwidth",
+            "priority percent 20",
+            "interface GigabitEthernet0/1",
+            "service-policy output WAN-EDGE",
+        ]);
+        let order = qos_room_first(&running, &typed).expect("130 percent and more on the way");
+        assert_eq!(
+            order.commands,
+            strings(&[
+                "policy-map WAN-EDGE",
+                "class CRITICAL",
+                "no bandwidth",
+                "priority percent 20",
+                "exit",
+                "exit",
+                "class-map match-any VOICE",
+                "match dscp cs5",
+                "policy-map WAN-EDGE",
+                "class VOICE",
+                "priority percent 50",
+                "exit",
+                "class VIDEO",
+                "bandwidth percent 20",
+                "class CRITICAL",
+                "interface GigabitEthernet0/1",
+                "service-policy output WAN-EDGE",
+            ])
+        );
+        assert_eq!(
+            order.moved,
+            strings(&[
+                "policy-map WAN-EDGE / class CRITICAL / no bandwidth",
+                "policy-map WAN-EDGE / class CRITICAL / priority percent 20",
+            ])
+        );
+        assert!(
+            order.why.contains(
+                "after `priority percent 50` `policy-map WAN-EDGE` would reserve 135 percent (VOICE 50, VIDEO 20, CRITICAL 60, OTHER 5)"
+            ),
+            "{}",
+            order.why
+        );
+        assert_eq!(qos_refusal(&running, &order.commands), None);
+
+        // Fine as they are: nothing is moved, however little room there is.
+        let lowered_first = strings(&[
+            "policy-map WAN-EDGE",
+            "class CRITICAL",
+            "bandwidth percent 20",
+            "class VOICE",
+            "priority percent 50",
+        ]);
+        assert_eq!(qos_room_first(&running, &lowered_first), None);
+        // Over 99 percent at the end: no order helps, and the refusal stands.
+        let over = strings(&[
+            "policy-map WAN-EDGE",
+            "class VOICE",
+            "priority percent 50",
+            "class CRITICAL",
+            "bandwidth percent 30",
+        ]);
+        assert_eq!(qos_room_first(&running, &over), None);
+        assert!(qos_refusal(&running, &over).is_some());
+        // A class set twice goes over by itself; the change to make first is
+        // named instead.
+        let twice = strings(&[
+            "policy-map WAN-EDGE",
+            "class CRITICAL",
+            "bandwidth percent 70",
+            "class VOICE",
+            "priority percent 40",
+            "class CRITICAL",
+            "bandwidth percent 20",
+        ]);
+        assert_eq!(qos_room_first(&running, &twice), None);
+        let refused = qos_refusal(&running, &twice).expect("105 percent at 70");
+        assert!(
+            refused.message.contains(
+                "run it as two changes, first `policy-map WAN-EDGE / class CRITICAL / bandwidth percent 20`, then this one"
+            ),
+            "{}",
+            refused.message
+        );
+    }
+
+    #[test]
+    fn typed_shares_in_kbit_s_make_room_first_where_the_rate_is_too_small_or_not_known() {
+        let on = |port: &str| policy_of(&[("A", "bandwidth 2000"), ("B", "bandwidth 6000")], port);
+        let typed = strings(&[
+            "policy-map P",
+            "class A",
+            "bandwidth 5000",
+            "class B",
+            "bandwidth 3000",
+        ]);
+        // 11 000 kbit/s on the way: more than 10 000 has room for, and maybe
+        // more than the port's own rate, which nothing gives, has.
+        for (port, why) in [
+            (
+                " bandwidth 10000\n",
+                "needs 6000 kbit/s where `interface GigabitEthernet0/1 / bandwidth 10000` leaves 4900",
+            ),
+            (
+                "",
+                "would reserve 11000 kbit/s, more than before the change or after it",
+            ),
+        ] {
+            let order = qos_room_first(&on(port), &typed).expect("over on the way");
+            assert_eq!(
+                order.moved,
+                strings(&["policy-map P / class B / bandwidth 3000"])
+            );
+            assert!(order.why.contains(why), "{}", order.why);
+        }
+        // 20 000 has room for all of it: the lines stay as they were typed.
+        assert_eq!(qos_room_first(&on(" bandwidth 20000\n"), &typed), None);
+        // And a rate raised after the share that needs it goes before it.
+        let order = qos_room_first(
+            &on(" bandwidth 10000\n"),
+            &strings(&[
+                "policy-map P",
+                "class B",
+                "bandwidth 16000",
+                "exit",
+                "exit",
+                "interface GigabitEthernet0/1",
+                "bandwidth 20000",
+            ]),
+        )
+        .expect("16 000 do not fit in 10 000");
+        assert_eq!(
+            order.moved,
+            strings(&["interface GigabitEthernet0/1 / bandwidth 20000"])
+        );
+    }
+
+    #[test]
+    fn bandwidth_in_two_units_is_refused_with_what_to_take_off_first() {
+        let running = shares(30, 10, 10, 20);
+        let typed = |classes: &[&str]| -> Vec<String> {
+            let mut out = strings(&["policy-map WAN-EDGE"]);
+            for class in classes {
+                out.push(format!("class {class}"));
+                out.push("bandwidth 5000".into());
+            }
+            out
+        };
+        let refused = qos_refusal(&running, &typed(&["VIDEO", "CRITICAL", "OTHER"]))
+            .expect("the first in kbit/s beside two in percent");
+        assert_eq!(refused.index, 2);
+        for says in [
+            "`class CRITICAL` has `bandwidth percent 10`, `class OTHER` has `bandwidth percent 20`",
+            "no order of these lines works",
+            "first `policy-map WAN-EDGE / class CRITICAL / no bandwidth`, `policy-map WAN-EDGE / class OTHER / no bandwidth`, then this one",
+        ] {
+            assert!(
+                refused.message.contains(says),
+                "{says}: {}",
+                refused.message
+            );
+        }
+        let refused = qos_refusal(&running, &typed(&["VIDEO", "CRITICAL"])).expect("OTHER stays");
+        assert!(
+            refused
+                .message
+                .contains("`class OTHER` keeps `bandwidth percent 20`: give all of them their bandwidth in one unit"),
+            "{}",
+            refused.message
+        );
+        // The rate of a priority class may be in either.
+        assert_eq!(
+            qos_refusal(
+                &running,
+                &strings(&["policy-map WAN-EDGE", "class VOICE", "priority 5000"])
+            ),
+            None
+        );
+        // Lines that take the old shares off themselves, in between: those go
+        // first, and nothing is refused.
+        let mut by_class = strings(&["policy-map WAN-EDGE"]);
+        for class in ["VIDEO", "CRITICAL", "OTHER"] {
+            by_class.push(format!("class {class}"));
+            by_class.push("no bandwidth".into());
+            by_class.push("bandwidth 5000".into());
+        }
+        assert!(qos_refusal(&running, &by_class).is_some());
+        let order = qos_room_first(&running, &by_class).expect("the old shares off first");
+        assert_eq!(order.moved.len(), 3, "{:?}", order.moved);
+        assert!(
+            order
+                .why
+                .contains("at `bandwidth 5000` `class CRITICAL` of `policy-map WAN-EDGE` still has `bandwidth percent 10`"),
+            "{}",
+            order.why
+        );
+        assert_eq!(qos_refusal(&running, &order.commands), None);
+        // A device that holds a policy with both takes it.
+        let both = running.replace("bandwidth percent 20", "bandwidth 2000");
+        assert_eq!(qos_refusal(&both, &typed(&["VIDEO"])), None);
+    }
+
+    #[test]
+    fn a_device_that_holds_more_than_99_percent_is_not_held_to_99() {
+        // Some releases take 100. One that does could not be changed at all,
+        // not even to lower a share, had the documented limit the last word.
+        let full = shares(30, 30, 20, 20);
+        let set = |video: u32| {
+            strings(&[
+                "policy-map WAN-EDGE",
+                "class VOICE",
+                "priority percent 25",
+                "class VIDEO",
+                &format!("bandwidth percent {video}"),
+            ])
+        };
+        assert_eq!(qos_refusal(&full, &set(35)), None);
+        let refused = qos_refusal(&full, &set(36)).expect("101 percent");
+        assert!(
+            refused
+                .message
+                .contains("the device takes 100 percent at most"),
+            "{}",
+            refused.message
+        );
+    }
+
+    #[test]
+    fn what_does_not_fit_by_the_rates_a_configuration_gives_is_named() {
+        let short = |text: &str| ConfigTree::parse(text, Syntax::Ios).qos_short();
+        let shares = [("A", "priority 5000"), ("B", "bandwidth percent 50")];
+        assert_eq!(
+            short(&policy_of(&shares, " bandwidth 10000\n")).as_deref(),
+            Some(
+                "`policy-map P / class B / bandwidth percent 50` needs 5000 kbit/s where `interface GigabitEthernet0/1 / bandwidth 10000` leaves 4900"
+            )
+        );
+        assert_eq!(short(&policy_of(&shares, " bandwidth 20000\n")), None);
+        // A port's `speed` is what it shares out when it has no `bandwidth`.
+        assert!(short(&policy_of(&shares, " speed 10\n")).is_some());
+        // Nothing says what this port runs at.
+        assert_eq!(short(&policy_of(&shares, "")), None);
+        assert_eq!(short(&policy_of(&shares, " speed auto\n")), None);
+        // Inside a shaped class it is the shaper that counts, whatever the
+        // port says.
+        let shaped = "class-map match-any A\n match dscp ef\npolicy-map P\n class A\n  bandwidth 9000\npolicy-map PARENT\n class class-default\n  shape average 8000000\n  service-policy P\ninterface GigabitEthernet0/1\n service-policy output PARENT\n";
+        assert_eq!(
+            short(shaped).as_deref(),
+            Some(
+                "`policy-map P / class A / bandwidth 9000` needs 9000 kbit/s where `policy-map PARENT / class class-default / shape average 8000000` leaves 7920"
+            )
+        );
+        // Arriving traffic is not queued.
+        assert_eq!(
+            short(&policy_of(&shares, " bandwidth 10000\n").replace("output P", "input P")),
+            None
         );
     }
 

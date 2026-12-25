@@ -178,10 +178,9 @@ async fn lab_nodes(nodes: &[(&str, &str)]) -> Routers {
 /// Options for a change to a simulated router, `more` added to them. Nothing
 /// tells these routers' way in or their uplinks (they have no address and no
 /// neighbours were collected), so QoS on any port is taken the cautious way,
-/// as a protected hit, and that asks for the dead-man switch. The
-/// simulator's `reload` takes no `in N`, so the switch cannot be armed there
-/// and these changes go without one; the guard is tested on the fake switch,
-/// which knows `reload in`.
+/// as a protected hit, and that asks for the dead-man switch. These changes go
+/// without it, to keep them to what they are about; it is armed on lab
+/// routers in `tests/qos_template_reruns.rs` and `tests/failed_rollback.rs`.
 fn unguarded(more: Value) -> Value {
     let mut options = json!({"guard_minutes": 0});
     if let (Some(options), Value::Object(more)) = (options.as_object_mut(), more) {
