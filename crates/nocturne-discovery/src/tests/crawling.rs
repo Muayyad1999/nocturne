@@ -9,10 +9,10 @@
 //! devices, reached through the simulator, and what their tables name exists
 //! only inside the lab: nothing is ever sent to it.
 
-use nocturne_app::App;
 use nocturne_app::jobs::JobState;
 use nocturne_app::model::{Device, collections::DEVICES};
 use nocturne_app::testing::{FakeDevice, FakeNeighbor, Lab};
+use nocturne_app::{App, AppBuilder, AppError};
 use nocturne_transport::serve::ServerHandle;
 use serde_json::{Value, json};
 
@@ -1085,23 +1085,53 @@ async fn a_crawl_that_reports_a_great_many_addresses_stops_announcing_them_one_b
     );
 }
 
-/// What `labs.exposed` answers in these tests: rows as the lab feature lists
-/// them (`crates/nocturne-lab/src/expose.rs`, `ExposedRow`).
-#[derive(Default)]
-struct Exposed(parking_lot::Mutex<Vec<Value>>);
+/// Stands in for the lab feature's `labs.exposed`: rows as it lists them
+/// (`crates/nocturne-lab/src/expose.rs`, `ExposedRow`), or `None` for a lab
+/// feature that cannot say.
+struct Exposed(parking_lot::Mutex<Option<Vec<Value>>>);
+
+fn labs_exposed(builder: &mut AppBuilder) {
+    builder.state(Exposed(parking_lot::Mutex::new(Some(Vec::new()))));
+    builder.router.add(
+        "labs.exposed",
+        |app: App, _: nocturne_app::NoParams| async move {
+            app.state::<Exposed>()
+                .0
+                .lock()
+                .clone()
+                .ok_or_else(|| AppError::internal("the labs cannot be read"))
+        },
+    );
+}
+
+#[tokio::test]
+async fn a_crawl_that_cannot_tell_which_devices_are_simulated_does_not_start() {
+    let (lab, probes) = support::lab_with(&[], labs_exposed).await;
+    let fake = FakeDevice::new("SW1");
+    neighbours(
+        &fake,
+        &[("GigabitEthernet0/1", "SW2", "10.0.0.2", "Switch IGMP")],
+    );
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    *lab.app.state::<Exposed>().0.lock() = None;
+
+    let error = lab
+        .app
+        .rpc("discovery.crawl", json!({"seed_device_ids": [sw1]}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "internal");
+    assert_eq!(probes.sent(), []);
+    assert_eq!(
+        lab.app.rpc("discovery.scans", json!({})).await.unwrap(),
+        json!([]),
+        "nothing was started"
+    );
+}
 
 #[tokio::test]
 async fn a_lab_console_served_over_ssh_is_crawled_as_the_lab_device_it_is() {
-    let (lab, probes) = support::lab_with(&["SW2"], |builder| {
-        builder.state(Exposed::default());
-        builder.router.add(
-            "labs.exposed",
-            |app: App, _: nocturne_app::NoParams| async move {
-                Ok(app.state::<Exposed>().0.lock().clone())
-            },
-        );
-    })
-    .await;
+    let (lab, probes) = support::lab_with(&["SW2"], labs_exposed).await;
     support::readdress(lab.fake("SW2"), "10.0.0.2");
     // SW1's console is served on loopback with `labs.expose` and was joined to
     // the inventory like any SSH device: its record names no lab.
@@ -1114,10 +1144,10 @@ async fn a_lab_console_served_over_ssh_is_crawled_as_the_lab_device_it_is() {
         ],
     );
     let (console, server) = support::on_the_network(&lab, &fake, "HQ").await;
-    lab.app.state::<Exposed>().0.lock().push(json!({
+    *lab.app.state::<Exposed>().0.lock() = Some(vec![json!({
         "id": "exposed-1", "lab_id": "testlab", "lab": "testlab", "node": "SW1",
         "protocol": "ssh", "address": server.local_addr().to_string(), "opened_at": 1,
-    }));
+    })]);
     for address in ["10.0.0.2", "10.0.0.50"] {
         probes.host(address, FakeHost::alive().port(80, None));
     }
@@ -1146,7 +1176,7 @@ async fn a_lab_console_served_over_ssh_is_crawled_as_the_lab_device_it_is() {
 
     // Once the console is no longer served there, whatever answers at that
     // address and port is an ordinary device, and so are its neighbours.
-    lab.app.state::<Exposed>().0.lock().clear();
+    *lab.app.state::<Exposed>().0.lock() = Some(Vec::new());
     crawl(
         &lab,
         json!({"seed_device_ids": [console], "depth": 1, "use_arp": false}),

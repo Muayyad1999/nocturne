@@ -207,17 +207,24 @@ impl Plan {
 }
 
 /// Where the lab feature serves consoles of its devices on this machine. Asked
-/// by name: a build without labs has none, and serves none.
-async fn lab_consoles(app: &App) -> Vec<(SocketAddr, String)> {
-    let Ok(Value::Array(rows)) = app.rpc("labs.exposed", json!({})).await else {
-        return Vec::new();
+/// by name: a build without labs serves none. One that has them and cannot say
+/// is an error, because a crawl that does not know which of its seeds are
+/// simulated does not know what it may send packets to.
+async fn lab_consoles(app: &App) -> AppResult<Vec<(SocketAddr, String)>> {
+    let rows = match app.rpc("labs.exposed", json!({})).await {
+        Ok(rows) => rows,
+        Err(error) if error.code == "unknown_method" => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    rows.iter()
+    Ok(rows
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|row| {
             let served = row["address"].as_str()?.parse().ok()?;
             Some((served, row["lab_id"].as_str()?.to_string()))
         })
-        .collect()
+        .collect())
 }
 
 pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
@@ -239,6 +246,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
             "there is nothing to crawl from: add a device to the inventory first, or name the seeds",
         ));
     }
+    let consoles = lab_consoles(app).await?;
     let credentials = Arc::new(crate::snmp::resolve_all(app, &request.credential_ids)?);
     let ports = match request.ports.trim() {
         "" => settings.ports.clone(),
@@ -286,7 +294,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
         use_arp: request.use_arp,
         use_routes: request.use_routes,
         leash,
-        consoles: lab_consoles(app).await,
+        consoles,
     };
     let job = jobs::start(
         app,
