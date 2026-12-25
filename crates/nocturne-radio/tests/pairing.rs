@@ -356,6 +356,19 @@ async fn reads_that_went_by_unseen_do_not_count_as_running() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_read_whose_announcement_was_missed_is_seen_all_the_same() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let retuned = with(master("wlan1", A), json!({"frequency_mhz": 5745}));
+    net.read_unseen(&pair.master, &[retuned], &[peer("wlan1", B, "HOUSE")]);
+    // More than the event bus keeps for a reader that is behind.
+    for _ in 0..5_000 {
+        net.app.publish("terminal.output", &json!({}));
+    }
+    assert_eq!(net.links().await[0]["frequency_mhz"], 5745);
+}
+
+#[tokio::test(start_paused = true)]
 async fn how_many_reads_make_a_pair_is_a_setting() {
     let net = Net::start().await;
     let tower = net.device("TOWER-A").await;

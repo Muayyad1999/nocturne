@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::{A, B, C, Net, address, change, master, peer, rows, slave, with};
-use nocturne_app::AppError;
+use common::{A, B, C, Net, address, change, master, peer, radio_type, rows, slave, with};
+use nocturne_app::{AppError, profiles};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -298,6 +298,18 @@ async fn the_coverage_tells_no_radio_from_not_read_and_from_not_supported() {
         ],
         "in the order of their names"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_type_that_learns_to_read_radios_counts_from_then_on() {
+    let net = Net::start().await;
+    let of_the_type = json!({"address": "ap.example.net", "profile": "test_ios"});
+    net.add("AP", of_the_type).await;
+    let state = async || net.list().await["coverage"]["devices"][0]["state"].clone();
+    assert_eq!(state().await, "unsupported");
+    let taught = radio_type().replace("id: test_radio", "id: test_ios");
+    profiles::save(&net.app, &taught).expect("the device type loads");
+    assert_eq!(state().await, "never");
 }
 
 #[tokio::test(start_paused = true)]
