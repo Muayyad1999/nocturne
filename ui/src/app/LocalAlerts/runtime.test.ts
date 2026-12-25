@@ -829,6 +829,23 @@ describe('what goes wrong around it', () => {
     expect(screen.calls).toHaveLength(3);
   });
 
+  it('a list that could not be read, and has been read since, is not asked for again', async () => {
+    const screen = screenHarness({ desktop: true });
+    screen.setList(null);
+    await started(screen);
+    screen.setList([]);
+    screen.reconnect();
+    await pass(MINUTE);
+    expect(screen.calls).toHaveLength(2);
+    // Refused only after the next question has gone out: that one's answer counts.
+    screen.setList(null);
+    screen.reconnect();
+    screen.setList([]);
+    screen.reconnect();
+    await pass(MINUTE);
+    expect(screen.calls).toHaveLength(4);
+  });
+
   it('after a break in the connection, what was answered meanwhile is gone and what was announced meanwhile is there', async () => {
     const screen = await started(screenHarness({ desktop: true }));
     const answered = firing();
