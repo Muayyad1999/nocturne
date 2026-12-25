@@ -12,7 +12,7 @@
  * — is not on the page there.
  */
 
-import { BellOff, ChevronDown, FileUp, Moon, Play, Trash, Volume2, VolumeOff, VolumeX } from 'lucide-react';
+import { BellOff, Check, ChevronDown, FileUp, Moon, Play, Trash, Volume2, VolumeOff, VolumeX } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useRpc } from '@/api/hooks';
@@ -49,7 +49,7 @@ import { Checkbox } from '@/design/Checkbox';
 import { confirm } from '@/design/Dialog';
 import { DropdownMenu } from '@/design/DropdownMenu';
 import { ErrorState } from '@/design/ErrorState';
-import type { LucideIcon } from '@/design/Icon';
+import { Icon, type LucideIcon } from '@/design/Icon';
 import { RadioGroup } from '@/design/RadioGroup';
 import { SearchInput } from '@/design/SearchInput';
 import { Select } from '@/design/Select';
@@ -58,6 +58,7 @@ import { Slider } from '@/design/Slider';
 import { StatusPill } from '@/design/StatusPill';
 import { Switch } from '@/design/Switch';
 import type { StatusTone } from '@/design/tone';
+import { cx } from '@/lib/cx';
 import { formatBytes, formatDuration, formatPercent, plural } from '@/lib/format';
 import { storageKey } from '@/lib/storage';
 import { formatTime } from '@/lib/time';
@@ -69,14 +70,12 @@ import shared from './Settings.module.css';
 type ScreenChannel = ChannelRow & { screen: ScreenSettings };
 type Choices = Omit<ThisScreenPrefs, 'v'>;
 
-/** Changes some of this screen's choices, and says so beside the first of them. */
-type Change = (patch: Partial<Choices>) => void;
-
 /** What every part of the section is given. */
 interface Part {
   prefs: ThisScreenPrefs;
-  change: Change;
-  /** The choice just kept, for the quiet "Saved" beside it. */
+  /** Changes some of this screen's choices, and says "Saved" beside the first of them. */
+  change: (patch: Partial<Choices>) => void;
+  /** The choice just kept. */
   saved: keyof Choices | null;
   desktop: boolean;
 }
@@ -84,42 +83,45 @@ interface Part {
 export function Screen() {
   const desktop = useIsDesktop();
   const [prefs, setPrefs] = useThisScreen();
-  // The query Monitoring and the shell read, so all three always agree.
+  // The query Monitoring and the shell read: one list, so all of them agree.
   const query = useRpc<ChannelRow[]>('notify.channels.list', undefined, { invalidateOn: ['monitor.status_changed'] });
   const channels = query.data && screenChannels(query.data);
   const state = useSoundState();
   const gate = useGate();
-  const now = useSteadyWhilePressed<Moment>({ state, gate, prefs, channels });
+  const now = useSteadyWhilePressed({ state, gate, prefs, channels });
   const [kept] = useState(browserKeepsChoices);
   const [saved, confirmSaved] = useQuietConfirmation();
 
-  const change: Change = (patch) => {
-    setPrefs(patch);
-    if (kept) confirmSaved(Object.keys(patch)[0] as keyof Choices);
+  const part: Part = {
+    prefs,
+    change: (patch) => {
+      setPrefs(patch);
+      if (kept) confirmSaved(Object.keys(patch)[0] as keyof Choices);
+    },
+    saved,
+    desktop,
   };
-  const part: Part = { prefs, change, saved, desktop };
+  /** The channels that ring here; undefined while the engine has not said which there are. */
   const ringing = channels && listened(channels, prefs, desktop).filter((channel) => channel.enabled);
 
   return (
-    <div className={shared.stack}>
+    <div className={cx(shared.stack, styles.screen)}>
       <Kept desktop={desktop} kept={kept} />
-
       {query.isError && (
         <ErrorState
           size="compact"
-          title={channels ? 'The screen channels could not be read again' : 'The screen channels could not be read'}
+          title={
+            channels
+              ? `The screen channels could not be read again. They are shown as they were at ${formatTime(query.dataUpdatedAt)}`
+              : 'The screen channels could not be read'
+          }
           error={query.error}
           onRetry={() => void query.refetch()}
         />
       )}
-      {channels ? (
-        <Now now={now} desktop={desktop} />
-      ) : (
-        query.isPending && <Skeleton height={54} shape="block" />
-      )}
-
+      {channels ? <Now now={now} desktop={desktop} /> : query.isPending && <Skeleton height={54} shape="block" />}
       {!desktop && <Listening {...part} channels={channels} />}
-      <Sound {...part} gate={now.gate} />
+      <Sound {...part} gate={gate} />
       <Speech {...part} ringing={ringing} />
       {!desktop && <OutOfSight {...part} ringing={ringing} />}
       <OwnSound {...part} />
@@ -141,7 +143,7 @@ function listened(channels: readonly ScreenChannel[], { listen }: ThisScreenPref
   return channels.filter(({ id }) => desktop || listen === 'all' || listen.includes(id));
 }
 
-/** Names in a sentence — "Night shift or Workshop" — or their number, when nobody would read them. */
+/** Names in a sentence — "Night shift or Workshop" — or their number, where nobody would read them. */
 function anyOf(channels: readonly ScreenChannel[]): string {
   if (channels.length > 3) return `any of ${plural(channels.length, 'channel')}`;
   return new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(channels.map(({ name }) => name));
@@ -151,9 +153,9 @@ function RulesLink() {
   return <Link to="/monitoring/rules">Monitoring → Rules</Link>;
 }
 
-// ----------------------------------------------------------------- where kept
+// ---------------------------------------------------------------- where kept
 
-/** Whether this browser keeps anything for the page: with site data blocked it does not, nor in some private windows. */
+/** Whether anything is kept for the page: with site data blocked it is not, nor in some private windows. */
 function browserKeepsChoices(): boolean {
   const key = storageKey('screen.kept');
   try {
@@ -171,13 +173,19 @@ function Kept({ desktop, kept }: { desktop: boolean; kept: boolean }) {
     return (
       <p className={shared.note} data-tone="warn">
         This {keeper} keeps nothing for this page{!desktop && ' (a private window may not)'}, so these choices last only
-        until it is closed; they change nothing for anybody else.
+        until it is closed. They change nothing for anybody else.
       </p>
     );
   }
   return (
     <p className={styles.kept}>
       These choices are kept by this {keeper} on this computer and change nothing for anybody else.
+      {desktop && (
+        <>
+          {' '}
+          The desktop application listens to every screen channel; the channels are set up in <RulesLink />.
+        </>
+      )}
     </p>
   );
 }
@@ -210,22 +218,17 @@ interface Moment {
   channels: readonly ScreenChannel[] | undefined;
 }
 
-/** How long after a release its click may still come: a finger's follows by a moment. */
-const CLICK_GRACE_MS = 400;
-/** A press whose end the page never hears of (the list of a `<select>` takes it) counts as over by then. */
-const PRESS_MAX_MS = 2_000;
-
 /**
- * `value`, held as it was while a press is on the page. The first press
- * anywhere turns sound on at its very start: the card would change, and with
- * a line of text less move everything under it, before the release — and the
- * click would miss what was pressed.
+ * What the card shows, held from a press until its click. The first press
+ * anywhere on the page turns sound on at its very start: the card would
+ * change under the finger, everything below it move, and the click miss what
+ * was pressed.
  */
-function useSteadyWhilePressed<T>(value: T): T {
-  const [held, setHeld] = useState<{ value: T } | null>(null);
-  const latest = useRef(value);
+function useSteadyWhilePressed(moment: Moment): Moment {
+  const [held, setHeld] = useState<Moment | null>(null);
+  const latest = useRef(moment);
   useEffect(() => {
-    latest.current = value;
+    latest.current = moment;
   });
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -233,27 +236,26 @@ function useSteadyWhilePressed<T>(value: T): T {
       clearTimeout(timer);
       timer = setTimeout(() => setHeld(null), ms);
     };
-    const onPress = () => {
-      setHeld({ value: latest.current });
-      letGoIn(PRESS_MAX_MS);
+    const listeners: Record<string, () => void> = {
+      pointerdown: () => {
+        if (latest.current.state !== 'waiting_for_click') return;
+        setHeld(latest.current);
+        // For a press whose end the page never hears of: the list of a `<select>` takes it.
+        letGoIn(2_000);
+      },
+      // A finger's click follows its release by a moment.
+      pointerup: () => letGoIn(400),
+      pointercancel: () => letGoIn(400),
+      click: () => letGoIn(0),
     };
-    const onRelease = () => letGoIn(CLICK_GRACE_MS);
-    const onClick = () => letGoIn(0);
-    // On the window, which hears a press before the document, where the sound gate listens.
     const options = { capture: true, passive: true };
-    window.addEventListener('pointerdown', onPress, options);
-    window.addEventListener('pointerup', onRelease, options);
-    window.addEventListener('pointercancel', onRelease, options);
-    window.addEventListener('click', onClick, options);
+    for (const [type, listener] of Object.entries(listeners)) window.addEventListener(type, listener, options);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener('pointerdown', onPress, options);
-      window.removeEventListener('pointerup', onRelease, options);
-      window.removeEventListener('pointercancel', onRelease, options);
-      window.removeEventListener('click', onClick, options);
+      for (const [type, listener] of Object.entries(listeners)) window.removeEventListener(type, listener, options);
     };
   }, []);
-  return held ? held.value : value;
+  return held ?? moment;
 }
 
 /** A time of day, as the status bar writes it: `14:30`. */
@@ -269,7 +271,7 @@ interface Line {
   tone: StatusTone;
   icon: LucideIcon;
   label: string;
-  text: string;
+  text: ReactNode;
 }
 
 /** What this screen's sound does now, and why: the status bar's words, with room for the reason. */
@@ -277,8 +279,15 @@ function lineOf({ state, gate, prefs, channels = [] }: Moment, desktop: boolean)
   const mine = listened(channels, prefs, desktop);
   const ringing = mine.filter((channel) => channel.enabled);
   switch (state) {
-    case 'on':
-      return { tone: 'ok', icon: Volume2, label: 'Sound on', text: `An alert on ${anyOf(ringing)} makes its sound here.` };
+    case 'on': {
+      const quietAtTimes = ringing.some((channel) => channel.screen.quiet);
+      return {
+        tone: 'ok',
+        icon: Volume2,
+        label: 'Sound on',
+        text: `An alert on ${anyOf(ringing)} makes its sound here${quietAtTimes ? ', outside its channel’s quiet hours' : ''}.`,
+      };
+    }
     case 'waiting_for_click':
       return {
         tone: 'warn',
@@ -316,11 +325,11 @@ function lineOf({ state, gate, prefs, channels = [] }: Moment, desktop: boolean)
         text: `${desktop ? 'This computer’s web view cannot play sound.' : 'This browser cannot play sound from a page.'} Alerts are shown either way.`,
       };
     case 'no_channel':
-      return { tone: 'warn', icon: BellOff, label: 'Nothing rings here', text: whyNothingRings(channels, mine, desktop) };
+      return { tone: 'warn', icon: BellOff, label: 'Nothing rings here', text: whyNothingRings(channels, mine) };
   }
 }
 
-/** Every channel here is in its quiet hours, so each ends its own at the time it was given. */
+/** For the hours in which every channel here is quiet: each until its own end of them. */
 function quietNow(channels: readonly ScreenChannel[]): string {
   if (channels.length > 3) return `All ${plural(channels.length, 'channel')} this screen listens to are in their quiet hours.`;
   const each = channels.map(
@@ -329,13 +338,22 @@ function quietNow(channels: readonly ScreenChannel[]): string {
   return `Quiet now: ${each.join(', ')}.`;
 }
 
-function whyNothingRings(channels: readonly ScreenChannel[], mine: readonly ScreenChannel[], desktop: boolean): string {
+function whyNothingRings(channels: readonly ScreenChannel[], mine: readonly ScreenChannel[]): ReactNode {
   const so = 'so no alert makes a sound or shows its strip here.';
-  if (channels.length === 0) return `There is no screen channel, ${so} Add one, of the kind Screens, in Monitoring → Rules.`;
-  if (!channels.some((channel) => channel.enabled)) return `Every screen channel is switched off in Monitoring → Rules, ${so}`;
-  if (desktop) return `No screen channel is switched on, ${so}`;
-  if (mine.length > 0) return `Every channel ticked below is switched off in Monitoring → Rules, ${so}`;
-  return `No channel is ticked below, ${so}`;
+  if (channels.length === 0) {
+    return (
+      <>
+        There is no screen channel, {so} Add one, of the kind Screens, in <RulesLink />.
+      </>
+    );
+  }
+  if (mine.length === 0) return `No channel is ticked below, ${so}`;
+  return (
+    <>
+      {mine.length === channels.length ? 'Every screen channel' : 'Every channel ticked below'} is switched off in{' '}
+      <RulesLink />, {so}
+    </>
+  );
 }
 
 /** The card at the top: what sound does here now, and what can be done about it at once. */
@@ -344,8 +362,10 @@ function Now({ now, desktop }: { now: Moment; desktop: boolean }) {
   const [refused, setRefused] = useState(false);
   const { tone, icon, label, text } = lineOf(now, desktop);
   const waiting = now.state === 'waiting_for_click';
-  const muted = mutedUntil(now.prefs);
   if (refused && !waiting) setRefused(false);
+  const muted = mutedUntil(now.prefs);
+  // Where nothing would sound anyway, there is nothing to mute.
+  const mutable = !(['unavailable', 'off_here', 'no_channel'] as SoundState[]).includes(now.state);
 
   const turnOn = async () => {
     setTurningOn(true);
@@ -354,19 +374,18 @@ function Now({ now, desktop }: { now: Moment; desktop: boolean }) {
   };
 
   return (
-    <Place className={styles.now} data-tone={tone}>
+    <Place label="Sound on this screen now" className={styles.now} tone={tone}>
       <div role="status" className={styles.nowText}>
         <StatusPill tone={tone} icon={icon}>
           {label}
         </StatusPill>
         <p>
-          {refused ? NO_SOUND_STILL[desktop ? 'desktop' : 'browser'] : text}
+          {refused ? stillNoSound(desktop) : text}
           {muted && now.state !== 'muted' && ` This screen is also muted ${muted}.`}
         </p>
       </div>
-      {/* Where nothing can sound, there is nothing to mute. */}
-      {now.state !== 'unavailable' && (
-        <div className={styles.nowActions}>
+      {(mutable || muted) && (
+        <div className={styles.actions}>
           {waiting && (
             <Button variant="primary" icon={Volume2} loading={turningOn} onClick={() => void turnOn()}>
               Turn on sound here
@@ -377,36 +396,46 @@ function Now({ now, desktop }: { now: Moment; desktop: boolean }) {
               Unmute
             </Button>
           )}
-          <DropdownMenu
-            aria-label="Mute this screen"
-            placement="bottom-end"
-            items={MUTE_CHOICES.map((choice) => ({ label: choice.label, onSelect: () => muteThisScreen(choice.ms) }))}
-            trigger={
-              <Button icon={VolumeX} trailingIcon={ChevronDown}>
-                Mute here
-              </Button>
-            }
-          />
+          {mutable && (
+            <DropdownMenu
+              aria-label="Mute this screen"
+              placement="bottom-end"
+              items={MUTE_CHOICES.map((choice) => ({ label: choice.label, onSelect: () => muteThisScreen(choice.ms) }))}
+              trigger={
+                <Button icon={VolumeX} trailingIcon={ChevronDown}>
+                  Mute here
+                </Button>
+              }
+            />
+          )}
         </div>
       )}
     </Place>
   );
 }
 
-const NO_SOUND_STILL = {
-  browser:
-    'This browser still does not let the page play sound. Allow sound for this site in the browser’s own settings, then try again. Alerts are shown either way.',
-  desktop: 'This window still cannot play sound. Check this computer’s sound output, then try again. Alerts are shown either way.',
-};
+const stillNoSound = (desktop: boolean) =>
+  desktop
+    ? 'This window still cannot play sound. Check this computer’s sound output, then try again. Alerts are shown either way.'
+    : 'This browser still does not let the page play sound. Allow sound for this site in the browser’s own settings, then try again. Alerts are shown either way.';
 
 /**
- * A place whose control can go away under the person's finger: "Unmute" has
- * nothing left to do once it was pressed. The browser would drop the focus on
- * the page, and the next Tab start at its top. The place takes it itself, and
- * a screen reader reads what it says now; not the control next to it, which a
- * key still held down would press.
+ * A place one of whose buttons goes away once it was pressed: "Unmute" has
+ * nothing left to do. The browser would drop the focus on the page, whose top
+ * the next Tab starts from; the place takes it, and a screen reader reads what
+ * it says now. Not the button beside it: a key still held down would press it.
  */
-function Place({ children, ...rest }: { children: ReactNode; className?: string; 'data-tone'?: StatusTone }) {
+function Place({
+  label,
+  className,
+  tone,
+  children,
+}: {
+  label: string;
+  className?: string;
+  tone?: StatusTone;
+  children: ReactNode;
+}) {
   const place = useRef<HTMLDivElement>(null);
   const focused = useRef<Element | null>(null);
   useLayoutEffect(() => {
@@ -416,8 +445,11 @@ function Place({ children, ...rest }: { children: ReactNode; className?: string;
   });
   return (
     <div
-      {...rest}
       ref={place}
+      role="group"
+      aria-label={label}
+      className={className}
+      data-tone={tone}
       tabIndex={-1}
       onFocus={(event) => {
         focused.current = event.target;
@@ -433,33 +465,32 @@ function Place({ children, ...rest }: { children: ReactNode; className?: string;
 
 // ------------------------------------------------------------- what it hears
 
-/** Above this many channels a person looks one up by name rather than down the list. */
+/** Above this many channels a person looks one up by its name rather than down the list. */
 const MANY_CHANNELS = 10;
 
 function Listening({ prefs, change, saved, channels }: Part & { channels: readonly ScreenChannel[] | undefined }) {
   const [find, setFind] = useState('');
-  /** The ticks as they were before "Every screen channel" was chosen, for whoever changes their mind. */
-  const ticksBefore = useRef<string[] | null>(null);
+  /** The ticks there were before "Every screen channel" was chosen, for whoever changes their mind. */
+  const [ticksBefore, setTicksBefore] = useState<string[]>([]);
   const { listen } = prefs;
   const every = listen === 'all';
   const ticked = (id: string) => every || listen.includes(id);
+  // Written from the channels there are: the id of a deleted one goes with the next change.
+  const idsWhere = (keep: (id: string) => boolean) => (channels ?? []).map(({ id }) => id).filter(keep);
 
   const choose = (choice: string) => {
     if (choice === 'every') {
-      if (!every) ticksBefore.current = listen;
+      if (!every) setTicksBefore(listen);
       change({ listen: 'all' });
-    } else {
-      // From every one to the same ones by name: what is heard changes with the first tick, not before.
-      change({ listen: ticksBefore.current ?? (channels ?? []).map(({ id }) => id) });
+      return;
     }
+    const before = idsWhere((id) => ticksBefore.includes(id));
+    // From every one to the same ones by name: what rings changes with the first tick, not before.
+    change({ listen: before.length > 0 ? before : idsWhere(() => true) });
   };
-  // Written from the channels there are, so the id of a deleted one goes with the next change.
-  const tick = (id: string, on: boolean) =>
-    change({ listen: (channels ?? []).map((channel) => channel.id).filter((other) => (other === id ? on : ticked(other))) });
 
   const many = (channels?.length ?? 0) > MANY_CHANNELS;
   const shown = (channels ?? []).filter(({ name }) => !many || name.toLowerCase().includes(find.trim().toLowerCase()));
-  const deaf = channels?.some(({ enabled }) => enabled) && !channels.some(({ id, enabled }) => enabled && ticked(id));
 
   return (
     <Group
@@ -470,7 +501,15 @@ function Listening({ prefs, change, saved, channels }: Part & { channels: readon
           in <RulesLink />.
         </>
       }
-      actions={<Saved show={saved === 'listen'} />}
+      actions={
+        <span className={shared.saved} data-show={saved === 'listen' || undefined} aria-live="polite">
+          {saved === 'listen' && (
+            <>
+              <Icon icon={Check} size={12} /> Saved
+            </>
+          )}
+        </span>
+      }
     >
       <div className={shared.stack}>
         <RadioGroup
@@ -484,77 +523,57 @@ function Listening({ prefs, change, saved, channels }: Part & { channels: readon
               label: 'Only those ticked here',
               description:
                 'An alert on another channel makes no sound here and does not show on the strip. It is in Monitoring → Alerts all the same.',
-              // Without the list there is nothing to tick.
-              disabled: !channels && every,
+              // There is nothing to tick while the channels are not known.
+              disabled: !channels,
             },
           ]}
         />
-        {channels ? (
-          <>
-            {many && (
-              <SearchInput aria-label="Find a channel" value={find} onChange={setFind} className={styles.find} />
-            )}
-            {channels.length > 0 && (
-              <ul className={styles.channels} aria-label="Screen channels">
-                {shown.map((channel) => (
-                  <li key={channel.id}>
-                    <Checkbox
-                      className={styles.channel}
-                      checked={ticked(channel.id)}
-                      onChange={(event) => tick(channel.id, event.target.checked)}
-                    >
-                      <span className={styles.channelName}>{channel.name}</span>
-                      <span className={styles.channelFacts}>{channelFacts(channel).join(' · ')}</span>
-                    </Checkbox>
-                  </li>
-                ))}
-                {shown.length === 0 && <li className={styles.noMatch}>No screen channel is called “{find.trim()}”.</li>}
-              </ul>
-            )}
-            {deaf && (
-              <p className={shared.note} data-tone="warn">
-                Nothing rings on this screen: no channel that is switched on is ticked.
-              </p>
-            )}
-          </>
-        ) : (
-          !every && (
-            <p className={shared.muted}>
-              {plural(listen.length, 'channel is', 'channels are')} ticked. They can be shown and changed once the screen
-              channels have been read.
-            </p>
-          )
+        {many && <SearchInput aria-label="Find a channel" className={styles.find} value={find} onChange={setFind} />}
+        {channels && channels.length > 0 && (
+          <ul className={styles.channels} aria-label="Screen channels">
+            {shown.map((channel) => (
+              <li key={channel.id}>
+                <Checkbox
+                  className={styles.channel}
+                  checked={ticked(channel.id)}
+                  onChange={(event) =>
+                    change({ listen: idsWhere((id) => (id === channel.id ? event.target.checked : ticked(id))) })
+                  }
+                >
+                  {channel.name}
+                  <span className={styles.channelFacts}>{channelFacts(channel).join(' · ')}</span>
+                </Checkbox>
+              </li>
+            ))}
+            {shown.length === 0 && <li className={styles.noMatch}>No screen channel is called “{find.trim()}”.</li>}
+          </ul>
+        )}
+        {!channels && !every && (
+          <p className={shared.muted}>
+            {plural(listen.length, 'channel is', 'channels are')} ticked. They are shown here once the screen channels have
+            been read.
+          </p>
         )}
       </div>
     </Group>
   );
 }
 
-/** What a person choosing a channel wants to know of it, in the words Monitoring → Rules uses. */
-function channelFacts({ enabled, min_severity: floor, screen }: ScreenChannel): string[] {
+/** What a person choosing among channels wants to know of one, in the words of Monitoring → Rules. */
+function channelFacts({ enabled, min_severity: floor, screen: { speak, quiet } }: ScreenChannel): string[] {
   const facts = [
     floor === 'critical' ? 'Critical only' : floor === 'info' ? 'Every severity' : `${severityLabel(floor)} and above`,
   ];
-  if (screen.speak) facts.push('Speaks');
-  if (screen.quiet) {
-    const { from, to, days, keep } = screen.quiet;
-    const on = days.length < 7 ? ` on ${days.map((day) => WEEKDAY[day]).join(', ')}` : '';
-    facts.push(`Quiet ${from} to ${to}${on}${keep === 'critical' ? ', critical alerts excepted' : ''}`);
+  if (speak) facts.push('Speaks');
+  if (quiet) {
+    const on = quiet.days.length < 7 ? ` on ${quiet.days.map((day) => WEEKDAY[day]).join(', ')}` : '';
+    facts.push(`Quiet ${quiet.from} to ${quiet.to}${on}${quiet.keep === 'critical' ? ', but for critical alerts' : ''}`);
   }
   if (!enabled) facts.push('Switched off');
   return facts;
 }
 
 const WEEKDAY: Record<Weekday, string> = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
-
-/** The quiet confirmation of `parts.tsx`, for a choice that is not one row. */
-function Saved({ show }: { show: boolean }) {
-  return (
-    <span className={shared.saved} data-show={show || undefined} aria-live="polite">
-      {show && 'Saved'}
-    </span>
-  );
-}
 
 // -------------------------------------------------------------------- sound
 
@@ -565,25 +584,36 @@ const SAMPLES: readonly { value: Exclude<ScreenSound, 'none'>; label: string }[]
   { value: 'chime', label: 'Chime' },
 ];
 
+/** What a browser needs before it lets a page sound by itself. Chrome's per-site Sound was tried in Chromium 159. */
+const ALLOWED_BY =
+  'In Chrome, set Sound to Allow in this site’s settings; in Firefox, set Autoplay to allow audio; for many computers there is the policy AutoplayAllowlist (Chrome and Edge).';
+
 function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnapshot }) {
-  const [sample, setSample] = useState<Exclude<ScreenSound, 'none'>>('siren');
+  const [sample, setSample] = useState(SAMPLES[0]!.value);
   const [heard, play] = useSample(prefs, desktop);
   const tabs = useElectionMode();
+  // The first click ends the wait; that the browser refused stays true until the page loads again.
+  const [refusedAtLoad, setRefusedAtLoad] = useState(false);
+  if (gate.reason === 'policy' && !refusedAtLoad) setRefusedAtLoad(true);
 
   return (
     <Group title="Sound">
       <Setting
         narrow
-        label="Sound"
-        help="Off, this screen plays and says nothing. Alerts are still shown on it."
+        label="Sound on this screen"
+        help="With it off nothing is played or spoken here. Alerts are still shown."
         saved={saved === 'sound'}
       >
-        <Switch aria-label="Sound" checked={prefs.sound} onChange={(event) => change({ sound: event.target.checked })} />
+        <Switch
+          aria-label="Sound on this screen"
+          checked={prefs.sound}
+          onChange={(event) => change({ sound: event.target.checked })}
+        />
       </Setting>
 
       <Setting
         label="Volume"
-        help="For sounds and spoken lines on this screen, within this computer’s own volume. A sample plays here and nowhere else, muted or not."
+        help="For sounds and spoken lines here, within this computer’s own volume. A sample plays on this screen only, muted or not."
         saved={saved === 'volume'}
       >
         <Slider
@@ -593,7 +623,7 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
           formatValue={formatPercent}
           onChange={(volume) => change({ volume })}
         />
-        <div className={shared.row}>
+        <div className={styles.actions}>
           <Select
             aria-label="Sample"
             className={styles.sample}
@@ -612,17 +642,11 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
         <Setting
           narrow
           label="Play sound without waiting for a click"
-          help={
-            <>
-              For a wall screen that has to sound after it reloads by itself. The browser decides: in Chrome and Edge the
-              administrator’s policy <code>AutoplayAllowlist</code> has to list <code>{window.location.origin}</code>, in
-              Firefox this site’s permission “Autoplay” has to allow audio. It takes effect the next time this page loads.
-            </>
-          }
+          help={`For a wall screen, which nobody clicks after it reloads. The browser has to allow it. ${ALLOWED_BY} It takes effect when this page next loads.`}
           error={
-            prefs.start_without_click &&
-            gate.reason === 'policy' &&
-            'This browser did not allow it when this page loaded: sound waits for a click. In Chrome and Edge the administrator’s policy AutoplayAllowlist allows it, in Firefox this site’s permission “Autoplay”.'
+            prefs.start_without_click && refusedAtLoad
+              ? `This browser did not allow it when this page loaded. ${ALLOWED_BY} Then load this page again.`
+              : undefined
           }
           saved={saved === 'start_without_click'}
         >
@@ -636,42 +660,36 @@ function Sound({ prefs, change, saved, desktop, gate }: Part & { gate: GateSnaps
 
       {tabs === 'every_tab' && (
         <p className={shared.note}>
-          This browser gives its tabs no way to agree on which one plays: every tab with Nocturne open makes the sound. Keep
-          one open.
+          This browser gives its tabs no way to agree on which of them plays, so each one with Nocturne open makes the sound.
+          Keep one open.
         </p>
       )}
     </Group>
   );
 }
 
-/** Plays a sample on this screen, and what became of it, in words that say what to do about it. */
+/** Plays a sample on this screen, and what became of it, in words that say where to look next. */
 function useSample(prefs: ThisScreenPrefs, desktop: boolean): [string | null, (sound: ScreenSound | 'own') => Promise<void>] {
   const [words, setWords] = useState<string | null>(null);
-  return [
-    words,
-    async (sound) => {
-      const { volume } = prefs;
-      setWords(sampleWords(await playSample(sound), sound, volume, desktop));
-    },
-  ];
+  return [words, async (sound) => setWords(sampleWords(await playSample(sound), sound, prefs.volume, desktop))];
 }
 
 function sampleWords(result: SampleResult, sound: ScreenSound | 'own', volume: number, desktop: boolean): string {
   switch (result) {
     case 'played':
-      return heardAt(volume, desktop, 'Played');
+      return heardAt('Played', volume, desktop);
     case 'waiting_for_click':
       return desktop
         ? 'This window could not play it. Check this computer’s sound output, then try again.'
         : 'This browser did not let the page play it. Allow sound for this site in the browser’s own settings, then try again.';
     case 'unavailable':
-      if (sound === 'own') return 'It could not be played here. Choose the file again.';
+      if (sound === 'own') return 'It could not be played. Choose the file again.';
       return desktop ? 'This computer’s web view cannot play sound.' : 'This browser cannot play sound from a page.';
   }
 }
 
 /** The page cannot know whether anybody heard it; it can say where else to look. */
-function heardAt(volume: number, desktop: boolean, done: 'Played' | 'Said'): string {
+function heardAt(done: 'Played' | 'Said', volume: number, desktop: boolean): string {
   if (volume === 0) return 'The volume is 0, so there was nothing to hear.';
   return `${done} at ${formatPercent(volume)}. Heard nothing? Check this computer’s own volume${desktop ? '' : ', and that this tab is not muted'}.`;
 }
@@ -690,20 +708,20 @@ function Result({ children }: { children: ReactNode }) {
 /** Browsers load their voices late and never say that there are none: an empty list is believed after this long. */
 const VOICES_LATE_MS = 1_500;
 
-/** `voiceURI` cannot be empty, so this stands for "no choice of one's own". */
+/** No voice's `voiceURI` is empty, so this stands for "none chosen". */
 const AUTOMATIC = '';
 
+const isEnglish = (lang: string) => /^en(?:[-_]|$)/i.test(lang);
+
 /**
- * The voice used while none is chosen: the first local English one, since
- * Nocturne's lines are English, else the first. The rule of `chooseVoice` in
- * `LocalAlerts/speech.ts`, which is not exported; `Screen.test.tsx` holds the
- * two together.
+ * The voice that speaks while none is chosen: the first local English one,
+ * Nocturne's lines being English, else the first. It is the rule of
+ * `chooseVoice` (`LocalAlerts/speech.ts`), which is not exported;
+ * `Screen.test.tsx` holds the two together.
  */
 export function automaticVoice<V extends { lang: string }>(voices: readonly V[]): V | undefined {
   return voices.find(({ lang }) => isEnglish(lang)) ?? voices[0];
 }
-
-const isEnglish = (lang: string) => /^en(?:[-_]|$)/i.test(lang);
 
 function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: readonly ScreenChannel[] | undefined }) {
   const voices = useLocalVoices();
@@ -719,15 +737,13 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
   const chosen = voices?.find(({ voiceURI }) => voiceURI === prefs.voice);
   const gone = prefs.voice !== null && Boolean(voices?.length) && !chosen;
   const voice = chosen ?? automaticVoice(voices ?? []);
-  const speaking = ringing?.filter((channel) => channel.screen.speak);
 
   const say = async () => {
     if (!voice) return;
-    const { volume } = prefs;
     setSaying(true);
-    const said = await sayHere(testSpokenLine(ringing?.[0]?.name ?? ''), voice, volume);
+    const said = await sayHere(testSpokenLine(ringing?.[0]?.name ?? 'Nocturne screens'), voice, prefs.volume);
     setSaying(false);
-    setHeard(said ? heardAt(volume, desktop, 'Said') : 'This voice did not speak. Choose another one.');
+    setHeard(said ? heardAt('Said', prefs.volume, desktop) : 'This voice did not speak. Choose another one.');
   };
 
   return (
@@ -735,25 +751,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
       <Setting
         narrow
         label="Say alerts aloud"
-        help={
-          !prefs.sound ? (
-            'Sound is off on this screen, so nothing is said either.'
-          ) : !speaking ? (
-            'An alert is said once, when it arrives, if its channel speaks.'
-          ) : speaking.length > 0 ? (
-            `An alert on ${anyOf(speaking)} is said once, when it arrives.`
-          ) : (
-            <>
-              None of the channels this screen listens to speaks. Turn on Speak for one in <RulesLink />.
-            </>
-          )
-        }
-        error={
-          none &&
-          (voices === null
-            ? `${desktop ? 'This computer’s web view' : 'This browser'} cannot speak, so nothing is said on this screen.`
-            : 'No voice on this computer speaks without sending the words to an online service, so nothing is said on this screen. Voices are added in this computer’s own speech settings.')
-        }
+        help={none ? whyNoVoice(voices === null, desktop) : <WhatIsSaid prefs={prefs} ringing={ringing} />}
         saved={saved === 'speech'}
       >
         <Switch
@@ -767,8 +765,8 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
       {!none && voices && (
         <Setting
           label="Voice"
-          help="Only voices that speak on this computer: an online one would be sent the words."
-          error={gone && 'The voice chosen here is no longer on this computer, so the automatic one speaks. Choose another.'}
+          help="Only voices that speak on this computer itself: an online one would be sent the words."
+          error={gone ? 'The voice chosen here is no longer on this computer, so the automatic one speaks. Choose another.' : undefined}
           saved={saved === 'voice'}
         >
           <Select
@@ -783,7 +781,7 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
               <VoiceOptions voices={voices} gone={gone ? prefs.voice : null} />
             )}
           </Select>
-          <div>
+          <div className={styles.actions}>
             <Button icon={Play} loading={saying} disabled={!voice} onClick={() => void say()}>
               Hear it here
             </Button>
@@ -795,35 +793,52 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
   );
 }
 
+function whyNoVoice(cannotSpeak: boolean, desktop: boolean): string {
+  const here = desktop ? 'This computer’s web view' : 'This browser';
+  if (cannotSpeak) return `${here} cannot speak, so nothing is said on this screen.`;
+  return `${here} offers no voice that speaks on this computer itself, and Nocturne never sends an alert to an online one. Voices are added in this computer’s speech settings.`;
+}
+
+/** Whether an alert is said is its channel's choice as well: which of those that ring here speak. */
+function WhatIsSaid({ prefs, ringing }: { prefs: ThisScreenPrefs; ringing: readonly ScreenChannel[] | undefined }) {
+  if (!prefs.sound || prefs.volume === 0) return 'Nothing is said while sound is off on this screen.';
+  const speaking = ringing?.filter((channel) => channel.screen.speak);
+  if (!speaking) return 'An alert is said once, when it arrives, if its channel speaks.';
+  if (speaking.length > 0) return `An alert on ${anyOf(speaking)} is said once, when it arrives.`;
+  return (
+    <>
+      None of the channels that ring here speaks. Turn on Speak for one in <RulesLink />.
+    </>
+  );
+}
+
 function VoiceOptions({ voices, gone }: { voices: readonly SpeechSynthesisVoice[]; gone: string | null }) {
-  const automatic = automaticVoice(voices);
   const groups = [
     { label: 'English', voices: voices.filter(({ lang }) => isEnglish(lang)) },
     { label: 'Other languages', voices: voices.filter(({ lang }) => !isEnglish(lang)) },
   ];
   return (
     <>
-      <option value={AUTOMATIC}>Automatic{automatic && ` (${automatic.name})`}</option>
+      <option value={AUTOMATIC}>Automatic ({automaticVoice(voices)?.name})</option>
       {gone !== null && (
         <option value={gone} disabled>
           The voice chosen before
         </option>
       )}
-      {groups.map(
-        (group) =>
-          group.voices.length > 0 && (
-            <optgroup key={group.label} label={group.label}>
-              {[...group.voices]
-                .sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name))
-                .map((voice, index) => (
-                  // Two voices of one computer can share a `voiceURI`.
-                  <option key={`${index} ${voice.voiceURI}`} value={voice.voiceURI}>
-                    {voice.name} ({voice.lang.replace('_', '-')})
-                  </option>
-                ))}
-            </optgroup>
-          ),
-      )}
+      {groups
+        .filter((group) => group.voices.length > 0)
+        .map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            {[...group.voices]
+              .sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name))
+              .map((voice, index) => (
+                // Two voices of one computer can share a `voiceURI`.
+                <option key={`${index} ${voice.voiceURI}`} value={voice.voiceURI}>
+                  {voice.name} ({voice.lang.replace('_', '-')})
+                </option>
+              ))}
+          </optgroup>
+        ))}
     </>
   );
 }
@@ -833,8 +848,9 @@ let saidHere: SpeechSynthesisUtterance | null = null;
 
 /**
  * Says a line on this computer with `voice` — always one of the local ones —
- * and answers, when it is over, whether it was said. An alert that arrives
- * meanwhile waits for its end to be said; its sound does not.
+ * and answers, when it is over, whether it was said. It cuts nothing short: an
+ * alert's line that is being said ends first, and one that comes meanwhile
+ * follows.
  */
 function sayHere(text: string, voice: SpeechSynthesisVoice, volume: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -842,15 +858,20 @@ function sayHere(text: string, voice: SpeechSynthesisVoice, volume: number): Pro
     line.voice = voice;
     line.lang = voice.lang;
     line.volume = volume / 100;
+    let late: ReturnType<typeof setTimeout>;
     const over = (said: boolean) => {
       clearTimeout(late);
       saidHere = null;
       resolve(said);
     };
-    // Some engines never report the end of a line.
-    const late = setTimeout(() => over(true), Math.max(4_000, text.length * 120));
+    late = setTimeout(() => over(false), 15_000);
+    line.onstart = () => {
+      clearTimeout(late);
+      // Some engines never say that a line has ended.
+      late = setTimeout(() => over(true), text.length * 120);
+    };
     line.onend = () => over(true);
-    // Cut short — this screen was muted, say — is not a voice that does not work.
+    // Cut short, by a mute for one, is not a voice that does not work.
     line.onerror = ({ error }) => over(error === 'canceled' || error === 'interrupted');
     saidHere = line;
     speechSynthesis.speak(saidHere);
@@ -865,7 +886,7 @@ function OutOfSight({ prefs, change, saved, ringing }: Part & { ringing: readonl
       <Setting
         narrow
         label="Mark the tab"
-        help="While alerts ring here and another tab is in front, this one’s title counts them and its icon changes."
+        help="While alerts ring here and the page is hidden, the tab’s title counts them and its icon changes."
         saved={saved === 'title_mark'}
       >
         <Switch
@@ -874,33 +895,23 @@ function OutOfSight({ prefs, change, saved, ringing }: Part & { ringing: readonl
           onChange={(event) => change({ title_mark: event.target.checked })}
         />
       </Setting>
-      <BrowserNotifications prefs={prefs} change={change} saved={saved} channel={ringing?.[0]?.name ?? ''} />
+      <BrowserNotifications
+        prefs={prefs}
+        change={change}
+        saved={saved}
+        channel={ringing?.[0]?.name ?? 'Nocturne screens'}
+      />
     </Group>
   );
 }
 
-/** Never on the page in the desktop application, whose `Notification` is a stand-in the page may not use. */
-function BrowserNotifications({ prefs, change, saved, channel }: Pick<Part, 'prefs' | 'change' | 'saved'> & { channel: string }) {
+/** Not for the desktop application, whose `Notification` is a stand-in that the page may not touch. */
+function BrowserNotifications({ prefs, change, saved, channel }: Omit<Part, 'desktop'> & { channel: string }) {
   const access = useNotificationAccess();
   const [asking, setAsking] = useState(false);
   const [unanswered, setUnanswered] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
   const label = 'Browser notifications';
-
-  if (access === 'insecure') {
-    return (
-      <Setting label={label} help="None here: a browser shows them only for a page opened over HTTPS, and this one came over plain HTTP.">
-        {null}
-      </Setting>
-    );
-  }
-  if (access === 'desktop' || access === 'unsupported') {
-    return (
-      <Setting label={label} help="None here: this browser has no notifications for pages.">
-        {null}
-      </Setting>
-    );
-  }
 
   const ask = async () => {
     setAsking(true);
@@ -910,7 +921,11 @@ function BrowserNotifications({ prefs, change, saved, channel }: Pick<Part, 'pre
   const showOne = () => {
     const { title, body } = testNotificationWords(channel);
     try {
-      new Notification(title, { body });
+      const notification = new Notification(title, { body });
+      notification.onclick = () => {
+        window.focus();
+        notification.close();
+      };
       setShown('One is on its way. If none appears, allow this browser’s notifications in this computer’s own settings.');
     } catch {
       // Chrome on Android lets only an installed application show them.
@@ -919,17 +934,8 @@ function BrowserNotifications({ prefs, change, saved, channel }: Pick<Part, 'pre
   };
 
   return (
-    <Setting
-      narrow={access === 'granted'}
-      label={label}
-      help={
-        access === 'denied'
-          ? 'This browser was told to show none for this site. That is changed in the site’s settings, beside the address; it is noticed here when you come back.'
-          : 'The channel says when: while this window is not in front, unless it is set otherwise. The computer may keep them in its history and show them on its locked screen.'
-      }
-      saved={saved === 'browser_notifications'}
-    >
-      <Place className={styles.place}>
+    <Setting narrow={access === 'granted'} label={label} help={ABOUT_NOTIFICATIONS[access]} saved={saved === 'browser_notifications'}>
+      <Place label={label} className={styles.actions}>
         {access === 'default' && (
           <Button loading={asking} onClick={() => void ask()}>
             Allow browser notifications…
@@ -946,14 +952,32 @@ function BrowserNotifications({ prefs, change, saved, channel }: Pick<Part, 'pre
           </>
         )}
       </Place>
-      <Result>{access === 'default' ? unanswered && 'The browser’s question was closed without an answer.' : shown}</Result>
+      <Result>
+        {access === 'granted' && shown}
+        {access === 'default' && asking && 'Answer the browser’s question, beside the address.'}
+        {access === 'default' && !asking && unanswered && 'The browser’s question was closed without an answer.'}
+      </Result>
     </Setting>
   );
 }
 
+const WHEN_NOTIFIED =
+  'The channel says when: while this window is not in front, unless it is set otherwise. This computer may keep them in its history and show them on its locked screen.';
+
+const ABOUT_NOTIFICATIONS: Record<ReturnType<typeof useNotificationAccess>, string> = {
+  default: WHEN_NOTIFIED,
+  granted: WHEN_NOTIFIED,
+  denied:
+    'This browser was told to show none for this site. Allow them in the site’s settings, beside the address; this page notices by itself.',
+  insecure:
+    'None here: a browser shows them only for a page opened over HTTPS, and this one came over plain HTTP. The server offers HTTPS when it is started with --tls-cert and --tls-key.',
+  unsupported: 'None here: this browser has no notifications for pages.',
+  desktop: '',
+};
+
 // --------------------------------------------------------- a sound of one's own
 
-/** What a sound of one's own replaces unless the person says otherwise. */
+/** What a sound of one's own is for, until the person says otherwise. */
 const OWN_SOUND_FOR: readonly Severity[] = ['critical', 'high'];
 
 function OwnSound({ prefs, change, saved, desktop }: Part) {
@@ -966,14 +990,14 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
   const own = prefs.own_sound;
   const keeper = desktop ? 'installation' : 'browser';
 
+  /** Both of these reject with the sentence to show. */
+  const attempt = async (work: Promise<unknown>) => {
+    setRefusal(null);
+    await work.catch((error: Error) => setRefusal(error.message));
+  };
   const choose = async (file: File) => {
     setReading(true);
-    setRefusal(null);
-    try {
-      await saveOwnSound(file, own?.severities ?? OWN_SOUND_FOR);
-    } catch (error) {
-      setRefusal(sentence(error));
-    }
+    await attempt(saveOwnSound(file, own?.severities ?? OWN_SOUND_FOR));
     setReading(false);
   };
   const remove = async (name: string) => {
@@ -983,96 +1007,85 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
       confirmLabel: 'Remove',
       tone: 'danger',
     });
-    if (!sure) return;
-    setRefusal(null);
-    await removeOwnSound().catch((error: unknown) => setRefusal(sentence(error)));
+    if (sure) await attempt(removeOwnSound());
   };
 
   return (
     <Group
       title="A sound of your own"
-      description="Plays on this screen instead of the channel’s sound, for the severities you tick. Where the channel’s sound is None it stays silent."
+      description="Plays on this screen instead of a channel’s sound, for the severities you tick. Where a channel’s sound is None, nothing plays."
     >
       {!canKeep && !own ? (
         <p className={shared.note}>
           This {keeper} does not keep files for this page{!desktop && ' (a private window may not)'}, so a sound of your own
-          cannot be kept here.
+          cannot be used here.
         </p>
       ) : (
-        <>
-          <Setting
-            label={own ? own.name : 'No sound of your own'}
-            help={
-              own
-                ? `${formatDuration(own.duration_ms)}, ${formatBytes(own.bytes)}. It is kept by this ${keeper} and never leaves it.`
-                : `At most ${formatDuration(OWN_SOUND_MAX_MS)} and ${formatBytes(OWN_SOUND_MAX_BYTES)}. It is kept by this ${keeper} and never leaves it.`
-            }
-            error={refusal ?? problem}
-          >
-            <div className={shared.row}>
-              {own && (
-                <Button icon={Play} onClick={() => void play('own')}>
-                  Play it here
-                </Button>
-              )}
-              <Button icon={FileUp} loading={reading} onClick={() => input.current?.click()}>
-                {own ? 'Choose another…' : 'Choose a sound…'}
+        <Setting
+          label="Sound file"
+          help={
+            own
+              ? `${own.name}: ${formatDuration(own.duration_ms)}, ${formatBytes(own.bytes)}. This ${keeper} keeps a copy, which never leaves it.`
+              : `None yet. At most ${formatDuration(OWN_SOUND_MAX_MS)} and ${formatBytes(OWN_SOUND_MAX_BYTES)}. This ${keeper} keeps a copy, which never leaves it.`
+          }
+          error={refusal ?? problem ?? undefined}
+        >
+          <div className={styles.actions}>
+            {own && (
+              <Button icon={Play} onClick={() => void play('own')}>
+                Play it here
               </Button>
-              {own && (
-                <Button icon={Trash} onClick={() => void remove(own.name)}>
-                  Remove…
-                </Button>
-              )}
-            </div>
-            <Result>{own && heard}</Result>
-            <input
-              ref={input}
-              hidden
-              type="file"
-              // Some systems call an Ogg file a video or nothing at all.
-              accept="audio/*,.ogg,.oga,.opus,.mp3,.wav,.flac,.m4a,.aac"
-              aria-label="Sound file"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                // Emptied, or the same file chosen again would be no change.
-                event.target.value = '';
-                if (file) void choose(file);
-              }}
-            />
-          </Setting>
-          {own && (
-            <Setting
-              label="Plays for"
-              help="An alert of another severity keeps its channel’s sound."
-              error={own.severities.length === 0 && 'No severity is ticked, so it never plays.'}
-              saved={saved === 'own_sound'}
-            >
-              <div role="group" aria-label="Severities it plays for" className={styles.severities}>
-                {SEVERITIES.map((severity) => (
-                  <Checkbox
-                    key={severity}
-                    checked={own.severities.includes(severity)}
-                    onChange={(event) =>
-                      change({
-                        own_sound: {
-                          ...own,
-                          severities: SEVERITIES.filter((other) =>
-                            other === severity ? event.target.checked : own.severities.includes(other),
-                          ),
-                        },
-                      })
-                    }
-                  >
-                    {severityLabel(severity)}
-                  </Checkbox>
-                ))}
-              </div>
-            </Setting>
-          )}
-        </>
+            )}
+            <Button icon={FileUp} loading={reading} onClick={() => input.current?.click()}>
+              {own ? 'Choose another…' : 'Choose a sound…'}
+            </Button>
+            {own && (
+              <Button icon={Trash} onClick={() => void remove(own.name)}>
+                Remove…
+              </Button>
+            )}
+          </div>
+          <Result>{own && heard}</Result>
+          <input
+            ref={input}
+            hidden
+            type="file"
+            // By name as well: some systems call an Ogg file a video, or nothing at all.
+            accept="audio/*,.ogg,.oga,.opus,.mp3,.wav,.flac,.m4a,.aac"
+            aria-label="Sound file"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              // Emptied, or the same file chosen again would be no change.
+              event.target.value = '';
+              if (file) void choose(file);
+            }}
+          />
+        </Setting>
+      )}
+      {own && (
+        <Setting
+          label="Plays for"
+          help="Everything else keeps its channel’s sound: other severities, resolved alerts and tests."
+          error={own.severities.length === 0 ? 'No severity is ticked, so it never plays.' : undefined}
+          saved={saved === 'own_sound'}
+        >
+          <div role="group" aria-label="Severities it plays for" className={styles.severities}>
+            {SEVERITIES.map((severity) => (
+              <Checkbox
+                key={severity}
+                checked={own.severities.includes(severity)}
+                onChange={(event) => {
+                  const on = event.target.checked;
+                  const severities = SEVERITIES.filter((other) => (other === severity ? on : own.severities.includes(other)));
+                  change({ own_sound: { ...own, severities } });
+                }}
+              >
+                {severityLabel(severity)}
+              </Checkbox>
+            ))}
+          </div>
+        </Setting>
       )}
     </Group>
   );
 }
-
-const sentence = (error: unknown) => (error instanceof Error ? error.message : String(error));

@@ -1,5 +1,10 @@
 /* Settings → This screen. Rows, groups and notes are the page's own (Settings.module.css). */
 
+.screen {
+  /* Channels and files are named by people. */
+  overflow-wrap: anywhere;
+}
+
 .kept {
   margin: 0;
   color: var(--text-2);
@@ -32,23 +37,30 @@
 
 .nowText p {
   flex: 1 1 260px;
-  min-width: 0;
   color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-
-.nowActions,
-.place {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-8);
 }
 
 @media (max-width: 640px) {
   .now {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Buttons side by side; where not even one fits, its words wrap. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.actions > button {
+  flex-shrink: 1;
+  height: auto;
+  min-height: var(--control-md);
+  white-space: normal;
+  text-align: start;
 }
 
 /* The channels to listen to: a list of its own height, however many there are. */
@@ -77,13 +89,8 @@
   background: var(--bg-3);
 }
 
-.channelName,
 .channelFacts {
   display: block;
-  overflow-wrap: anywhere;
-}
-
-.channelFacts {
   color: var(--text-2);
   font-size: var(--fs-12);
 }
@@ -97,16 +104,11 @@
 /* A sample's name beside its button. */
 .sample {
   flex: 1 1 110px;
-  width: auto;
 }
 
 .result {
   color: var(--text-2);
   font-size: var(--fs-12);
-}
-
-.result:empty {
-  display: none;
 }
 
 .severities {
