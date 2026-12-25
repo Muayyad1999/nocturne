@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo check -p nocturne-suite --all-targets", "cargo check -p nocturne-suite --features isp", "cargo test -p nocturne-suite --lib"], "tests": [], "keep": []}
