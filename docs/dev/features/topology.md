@@ -60,7 +60,9 @@ Building rules:
 * **Endpoints** (`include_endpoints`): MAC-table entries on access ports
   (ports with no network neighbour and ≤ 3 MACs) become `host` nodes named
   from ARP/IPAM/DNS when known, else by vendor + MAC suffix; `kind: mac`,
-  `confidence: inferred`.
+  `confidence: inferred`. Only a network device makes an uplink: a camera, a
+  telephone or a server that announces itself is what is plugged in there,
+  and its port stays the port it is found on.
 * Stale data is flagged, not hidden: a device whose neighbour data is older
   than 24 h (setting) contributes links marked in `warnings`/`stale_devices`.
 * Manual links and annotations fill what discovery cannot see (unmanaged

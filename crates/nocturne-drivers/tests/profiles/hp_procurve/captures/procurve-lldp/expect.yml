@@ -6,6 +6,7 @@ kinds:
       # the device, and there is no port name to report.
       - local_interface: A2
         device: c025a5-aabb01
+        chassis: c0:25:a5:aa:bb:01
         remote_interface: ""
         platform: ""
         address: ""
@@ -33,6 +34,7 @@ kinds:
       # a truncated location string, not a MAC address.
       - local_interface: A17
         device: Generic-AP-12
+        chassis: AC_AP_GenericLoc...
         remote_interface: emac0
         platform: Cisco 1200 Series AP 12.01T1
         address: 192.0.2.11

@@ -25,6 +25,8 @@ kinds:
         address: 10.1.1.232
         capabilities: Host
       - device: vIOS-L2-1
+        # CDP has no chassis id.
+        chassis: ""
         protocol: cdp
         local_interface: GigabitEthernet0/3
         remote_interface: GigabitEthernet0/3
@@ -33,6 +35,7 @@ kinds:
       # LLDP: "System Name - not advertised", so the chassis id stands in for the name;
       # "Port id: 502" is an index, so the port description is the interface.
       - device: 7c25.86c9.aaaa
+        chassis: 7c:25:86:c9:aa:aa
         protocol: lldp
         local_interface: GigabitEthernet1/0/2
         remote_interface: ge-0/0/0.0
@@ -41,6 +44,7 @@ kinds:
         capabilities: B,R
       # "Port id" is the neighbour's MAC address; its port is "Port Description: 13".
       - device: HpSwitch
+        chassis: 94:f1:28:79:55:55
         protocol: lldp
         local_interface: GigabitEthernet1/0/1
         remote_interface: "13"

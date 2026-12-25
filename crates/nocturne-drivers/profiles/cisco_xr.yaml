@@ -210,6 +210,7 @@ collect:
       parser: {ntc: auto}
       map:
         device: NEIGHBOR or CHASSIS_ID
+        chassis: CHASSIS_ID | mac
         local_interface: LOCAL_INTERFACE
         # The port id is the neighbour's own spelling of its port; the port
         # description is a sentence about the link, so it is only a fallback.

@@ -279,6 +279,7 @@ collect:
       parser: {ntc: auto}
       map:
         device: NEIGHBOR_NAME or CHASSIS_ID
+        chassis: CHASSIS_ID | mac
         local_interface: LOCAL_INTERFACE
         # ProVision says outright what the port id is. When it is a MAC
         # address the neighbour's port *description* is the port name

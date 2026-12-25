@@ -89,6 +89,7 @@ async fn a_neighbour_is_on_its_port_with_what_it_says_it_is_and_where_to_reach_i
             {
                 "local_interface": "GigabitEthernet1/0/2",
                 "device": "CAM-GATE-3",
+                "chassis": A_CAMERA.mac,
                 "remote_interface": "eth0",
                 "platform": "Dahua IPC-HFW5442E",
                 "address": "10.20.0.33",
@@ -98,6 +99,7 @@ async fn a_neighbour_is_on_its_port_with_what_it_says_it_is_and_where_to_reach_i
             {
                 "local_interface": "GigabitEthernet1/0/3",
                 "device": "CORE1",
+                "chassis": AN_UPLINK.mac,
                 "remote_interface": "Gi2/0/24",
                 "platform": "Synthetic core switch",
                 "address": "10.0.0.1",

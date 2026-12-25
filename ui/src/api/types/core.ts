@@ -505,7 +505,13 @@ export interface Interface {
 /** A row of `neighbors`. */
 export interface Neighbor {
   local_interface: string;
+  /** What it calls itself, or its `chassis` when it gives no name. */
   device: string;
+  /**
+   * LLDP's chassis id, a MAC address where it is one. Empty when the listing
+   * does not carry it; absent from a row stored before there was one.
+   */
+  chassis?: string;
   remote_interface: string;
   platform: string;
   address: string;

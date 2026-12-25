@@ -328,7 +328,7 @@ fn summarise(names: &[&str]) -> String {
 
 /// What a managed device is: its role first, then what its neighbours say
 /// about it, then its platform.
-fn device_kind(
+pub(crate) fn device_kind(
     collected: &Collected,
     device: &nocturne_app::model::Device,
     capabilities: Option<&String>,

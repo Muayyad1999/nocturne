@@ -371,6 +371,8 @@ impl Reader {
             found.push(Neighbor {
                 local_interface: local.unwrap_or_default().to_string(),
                 device: row.text(0).unwrap_or_default(),
+                // CDP has nothing else to tell one box from another by.
+                chassis: String::new(),
                 remote_interface: row.cells[1]
                     .as_ref()
                     .and_then(text::name)
@@ -415,10 +417,11 @@ fn announced(row: &Row<8>) -> Neighbor {
         local_interface: String::new(),
         device: row
             .text(5)
-            .or(chassis)
+            .or_else(|| chassis.clone())
             // Something that says nothing but the address of its card.
             .or_else(|| port.mac())
             .unwrap_or_default(),
+        chassis: chassis.unwrap_or_default(),
         remote_interface: port.name(),
         platform: row.text(6).unwrap_or_default(),
         address: address

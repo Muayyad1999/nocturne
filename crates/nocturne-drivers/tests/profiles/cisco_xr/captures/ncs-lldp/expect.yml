@@ -28,6 +28,7 @@ kinds:
         protocol: lldp
       # Two Nexus 7700s that share a management address.
       - device: otter-buffy
+        chassis: 24:7e:32:bb:00:00
         local_interface: HundredGigE0/0/0/30
         remote_interface: Eth1/4
         address: 172.1.1.158

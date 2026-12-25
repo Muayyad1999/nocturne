@@ -306,6 +306,7 @@ collect:
       parser: {ntc: auto}
       map:
         device: NEIGHBOR_NAME or CHASSIS_ID
+        chassis: CHASSIS_ID | mac
         local_interface: LOCAL_INTERFACE
         remote_interface: NEIGHBOR_INTERFACE
         protocol: "'lldp'"

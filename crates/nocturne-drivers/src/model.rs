@@ -247,8 +247,14 @@ pub struct Counters {
 pub struct Neighbor {
     #[serde(deserialize_with = "lenient::string")]
     pub local_interface: String,
+    /// What it calls itself, or its `chassis` when it gives no name.
     #[serde(deserialize_with = "lenient::string")]
     pub device: String,
+    /// What it tells its box from every other by: LLDP's chassis id, a MAC
+    /// address where it is one. Two that have the same name have two of
+    /// these. Empty when the listing does not carry it.
+    #[serde(deserialize_with = "lenient::string")]
+    pub chassis: String,
     #[serde(deserialize_with = "lenient::string")]
     pub remote_interface: String,
     #[serde(deserialize_with = "lenient::string")]

@@ -5,6 +5,7 @@ kinds:
     rows:
       - local_interface: xe-0/1/1
         device: core01.sjc01
+        chassis: 00:1c:73:ee:c0:46
         remote_interface: Ethernet3/29/1
         protocol: lldp
         # The summary listing carries none of these.

@@ -85,6 +85,11 @@ impl Mib {
         self
     }
 
+    /// How long the device says it has been running, in seconds.
+    pub fn up_for(&mut self, seconds: u32) -> &mut Mib {
+        self.scalar(oids::SYS_UP_TIME, Value::TimeTicks(seconds * 100))
+    }
+
     /// One cell of a table.
     pub fn cell(&mut self, col: &str, index: &[u32], value: impl Into<Value>) -> &mut Mib {
         self.objects.insert(column(col).join(index), value.into());

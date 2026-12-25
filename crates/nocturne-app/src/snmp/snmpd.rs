@@ -305,7 +305,8 @@ async fn a_neighbour_served_by_net_snmp_is_on_the_port_the_agent_calls_by_that_n
     assert_eq!(
         rows(&app, &id, "neighbors").await,
         [json!({
-            "local_interface": name, "device": "CAM-GATE-3", "remote_interface": "eth0",
+            "local_interface": name, "device": "CAM-GATE-3",
+            "chassis": "3c:ef:8c:10:20:30", "remote_interface": "eth0",
             "platform": "IP Camera", "address": "10.20.0.33", "protocol": "lldp",
             "capabilities": "Station Only",
         })]

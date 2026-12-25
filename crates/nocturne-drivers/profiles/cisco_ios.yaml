@@ -217,6 +217,7 @@ collect:
       parser: {ntc: auto}
       map:
         device: NEIGHBOR_NAME or CHASSIS_ID
+        chassis: CHASSIS_ID | mac
         local_interface: LOCAL_INTERFACE
         # The port id is the interface name for most neighbours. When it is
         # a MAC address or a bare index, the port description is the name.

@@ -165,10 +165,24 @@ pub fn build(collected: &Collected, scope: &BTreeSet<String>) -> Reported {
     }
 
     let links = pair(&observations);
+    // A camera, a telephone or a server that announces itself is what is
+    // plugged in there, and its port is no way to anything else.
+    let is_station = |node: &str| {
+        let kind = match (unmanaged.get(node), collected.device(node)) {
+            (Some(neighbour), _) => neighbour.kind,
+            (None, Some(row)) => {
+                crate::graph::device_kind(collected, &row.device, capabilities.get(node))
+            }
+            (None, None) => NodeKind::Unknown,
+        };
+        matches!(kind, NodeKind::Host | NodeKind::Server)
+    };
     let mut network_ports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for link in &links {
-        for end in [&link.a, &link.b] {
-            if let Some(interface) = &end.interface {
+        for (end, other) in [(&link.a, &link.b), (&link.b, &link.a)] {
+            if let Some(interface) = &end.interface
+                && !is_station(&other.node)
+            {
                 network_ports
                     .entry(end.node.clone())
                     .or_default()

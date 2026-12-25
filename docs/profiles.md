@@ -511,6 +511,16 @@ What happens when things go wrong is fixed, and worth knowing:
 * the message of a problem quotes what the device printed, up to 2 000
   characters of it.
 
+### The `neighbors` kind
+
+One row per neighbour per protocol: `local_interface`, `device`, `chassis`,
+`remote_interface`, `platform`, `address`, `protocol` and `capabilities`.
+`device` is what the neighbour calls itself, or its chassis id when it gives
+no name; `chassis` is that id and nothing else, through the `mac` filter so
+that it is spelled like every other MAC address. Two cameras left at the
+maker's name are told apart by it. Leave it out where the listing does not
+have it.
+
 ### The `qos` kind
 
 One row per class, per direction, per interface — the per-class statistics of

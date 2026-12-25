@@ -14,6 +14,7 @@ mod exports;
 mod graph_tests;
 mod layout_tests;
 mod locating;
+mod over_snmp;
 mod paths;
 mod rates;
 mod rpc;
