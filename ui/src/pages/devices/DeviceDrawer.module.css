@@ -85,6 +85,7 @@
 
 .inlineActions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-8);
 }
 
@@ -111,4 +112,106 @@
 .grow {
   flex: 1 1 220px;
   min-width: 0;
+}
+
+/* What belongs to the switch above it starts where its label does. */
+.under {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding: var(--sp-4) 0 var(--sp-8) 42px;
+}
+
+.short {
+  max-width: 320px;
+}
+
+.kept {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.caution {
+  margin: 0;
+  padding: var(--sp-6) var(--sp-8);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+/* The eye in a field that hides what is typed. */
+.reveal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.reveal:hover {
+  color: var(--text-1);
+}
+
+.reveal:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-badge);
+}
+
+.reveal:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
+/* An answer for the few who need it, closed for everybody else. */
+.aside {
+  margin-top: calc(-1 * var(--sp-4));
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.asideSummary {
+  width: fit-content;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.asideSummary:hover {
+  color: var(--text-1);
+}
+
+.asideSummary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-badge);
+}
+
+.asideBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin-top: var(--sp-6);
+  padding: var(--sp-8) var(--sp-12);
+  border-left: 2px solid var(--line-strong);
+}
+
+.asideBody p {
+  margin: 0;
+}
+
+@media (max-width: 560px) {
+  /* A phone has no room for the indent and the fields both. */
+  .under {
+    padding-left: 0;
+  }
 }

@@ -4,12 +4,14 @@
  * what will change and on how many devices.
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { Plus } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
-  CountResult,
+  BulkUpdateResult,
   Credential,
   DeviceBulkUpdateParams,
+  DeviceRow,
   ProfileList,
 } from '@/api/types/core';
 import { Button } from '@/design/Button';
@@ -21,43 +23,33 @@ import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
-import { formatCount } from '@/lib/format';
+import { plural } from '@/lib/format';
+import {
+  consequences,
+  describe,
+  editProblems,
+  namesOf,
+  NOTHING,
+  paramsOf,
+  type Edits,
+} from './bulk';
+import { draftTouched, holdsSnmp, INTERVAL_S, SNMP_PORT, snmpWords } from './monitoring';
+import { SnmpLoginBox, useSnmpDraft } from './SnmpLogin';
 import styles from './BulkEditDialog.module.css';
 
-/** `null` means "leave this field as it is on every device". */
-interface Edits {
-  site: string | null;
-  role: string | null;
-  profile: string | null;
-  credential_id: string | null;
-  monitor_enabled: boolean | null;
-  protected: boolean | null;
-  add_tags: string[];
-  remove_tags: string[];
-}
-
-const NOTHING: Edits = {
-  site: null,
-  role: null,
-  profile: null,
-  credential_id: null,
-  monitor_enabled: null,
-  protected: null,
-  add_tags: [],
-  remove_tags: [],
-};
-
-type TextKey = 'site' | 'role' | 'profile' | 'credential_id';
-type FlagKey = 'monitor_enabled' | 'protected';
+type TextKey = 'site' | 'role' | 'profile' | 'credential_id' | 'snmp_credential_id' | 'snmp_port';
+type FlagKey = 'monitor_enabled' | 'monitor_snmp' | 'protected';
 
 interface ArmedRowProps {
   label: string;
   armed: boolean;
   onArm: (armed: boolean) => void;
+  /** What is wrong with the value, said under it. */
+  error?: string;
   children: ReactNode;
 }
 
-function ArmedRow({ label, armed, onArm, children }: ArmedRowProps) {
+function ArmedRow({ label, armed, onArm, error, children }: ArmedRowProps) {
   return (
     <div className={styles.row}>
       <Checkbox checked={armed} onChange={(event) => onArm(event.target.checked)}>
@@ -65,43 +57,14 @@ function ArmedRow({ label, armed, onArm, children }: ArmedRowProps) {
       </Checkbox>
       <div className={styles.control} data-off={!armed}>
         {children}
+        {armed && error && (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        )}
       </div>
     </div>
   );
-}
-
-/** One phrase per change, so the user reads what they are about to do. */
-function describe(
-  edits: Edits,
-  profileName: (id: string) => string,
-  credentialName: (id: string) => string,
-): string[] {
-  const lines: string[] = [];
-  if (edits.site !== null) lines.push(edits.site === '' ? 'clear the site' : `set the site to “${edits.site}”`);
-  if (edits.role !== null) lines.push(edits.role === '' ? 'clear the role' : `set the role to “${edits.role}”`);
-  if (edits.profile !== null) {
-    lines.push(
-      edits.profile === ''
-        ? 'detect the device type again on the next connection'
-        : `set the device type to ${profileName(edits.profile)}`,
-    );
-  }
-  if (edits.credential_id !== null) {
-    lines.push(
-      edits.credential_id === ''
-        ? 'remove the credential'
-        : `use the credential “${credentialName(edits.credential_id)}”`,
-    );
-  }
-  if (edits.monitor_enabled !== null) {
-    lines.push(edits.monitor_enabled ? 'turn monitoring on' : 'turn monitoring off');
-  }
-  if (edits.protected !== null) {
-    lines.push(edits.protected ? 'mark them protected' : 'remove their protection');
-  }
-  if (edits.add_tags.length > 0) lines.push(`add the tags ${edits.add_tags.join(', ')}`);
-  if (edits.remove_tags.length > 0) lines.push(`remove the tags ${edits.remove_tags.join(', ')}`);
-  return lines;
 }
 
 export interface BulkEditDialogProps {
@@ -111,53 +74,86 @@ export interface BulkEditDialogProps {
 }
 
 export function BulkEditDialog({ open, onClose, ids }: BulkEditDialogProps) {
-  const [edits, setEdits] = useState<Edits>(NOTHING);
-  useEffect(() => {
-    if (open) setEdits(NOTHING);
-  }, [open]);
+  return open ? <OpenDialog onClose={onClose} ids={ids} /> : null;
+}
 
-  const credentials = useRpc<Credential[]>('credentials.list', undefined, { enabled: open });
-  const profiles = useRpc<ProfileList>('profiles.list', undefined, { enabled: open });
-  const bulk = useRpcMutation<CountResult, DeviceBulkUpdateParams>('devices.bulk_update', {
+/** Stands for a login that has no id yet. */
+const TYPED = 'typed';
+
+/** Mounted anew every time it is opened: what was ticked last time is not ticked now. */
+function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
+  const [edits, setEdits] = useState<Edits>(NOTHING);
+
+  const credentials = useRpc<Credential[]>('credentials.list', undefined, {
+    invalidateOn: ['credentials.changed'],
+  });
+  const profiles = useRpc<ProfileList>('profiles.list');
+  const devices = useRpc<DeviceRow[]>('devices.list', undefined, {
+    invalidateOn: ['devices.changed'],
+  });
+  const snmp = useSnmpDraft(credentials.data ?? []);
+  const bulk = useRpcMutation<BulkUpdateResult, DeviceBulkUpdateParams>('devices.bulk_update', {
     invalidates: ['devices.'],
     errorToast: 'The devices were not changed',
   });
 
   const profileName = (id: string) =>
     profiles.data?.profiles.find((profile) => profile.id === id)?.name ?? id;
+  /** A login that is being typed for them: it is kept when the edit is applied. */
+  const typed =
+    snmp.draft && edits.snmp_credential_id !== null && draftTouched(snmp.draft) ? snmp.draft : null;
   const credentialName = (id: string) =>
-    credentials.data?.find((credential) => credential.id === id)?.name ?? id;
+    typed && id === TYPED
+      ? typed.name.trim()
+      : (credentials.data?.find((credential) => credential.id === id)?.name ?? id);
 
   const armText = (key: TextKey, armed: boolean) =>
     setEdits((state) => ({ ...state, [key]: armed ? '' : null }));
   const armFlag = (key: FlagKey, armed: boolean) =>
     setEdits((state) => ({ ...state, [key]: armed ? true : null }));
 
-  const changes = describe(edits, profileName, credentialName);
-  const count = formatCount(ids.length);
-  const plural = ids.length === 1 ? '' : 's';
+  const changes = describe(
+    typed ? { ...edits, snmp_credential_id: TYPED } : edits,
+    profileName,
+    credentialName,
+  );
+  const wrong = editProblems(edits);
+  const size = plural(ids.length, 'device');
+  const selected = (devices.data ?? []).filter(({ id }) => ids.includes(id));
+  // Nothing is said about what the devices will lack until the logins are known.
+  const { simulated, unreadable } = consequences(selected, edits, credentials.data ?? []);
+  const lacking = credentials.data && !typed ? unreadable : [];
 
   const apply = async () => {
-    const params: DeviceBulkUpdateParams = { ids: [...ids] };
-    if (edits.site !== null) params.site = edits.site;
-    if (edits.role !== null) params.role = edits.role;
-    if (edits.profile !== null) params.profile = edits.profile;
-    if (edits.credential_id !== null) params.credential_id = edits.credential_id;
-    if (edits.monitor_enabled !== null) params.monitor_enabled = edits.monitor_enabled;
-    if (edits.protected !== null) params.protected = edits.protected;
-    if (edits.add_tags.length > 0) params.add_tags = edits.add_tags;
-    if (edits.remove_tags.length > 0) params.remove_tags = edits.remove_tags;
-    const result = await bulk.mutateAsync(params);
-    toast.success(`Changed ${formatCount(result.count)} device${result.count === 1 ? '' : 's'}`);
-    onClose();
+    let sent = edits;
+    // A login that was typed and not kept yet is what the devices are to be
+    // asked with; leaving it behind would switch them on with nothing.
+    if (typed) {
+      const kept = await snmp.keep();
+      if (!kept) return;
+      sent = { ...edits, snmp_credential_id: kept.id };
+      setEdits(sent);
+    }
+    try {
+      const result = await bulk.mutateAsync(paramsOf(ids, sent));
+      toast.success(`Changed ${plural(result.count, 'device')}`, {
+        description:
+          result.without_snmp > 0
+            ? `${plural(result.without_snmp, 'simulated device')} kept what ${result.without_snmp === 1 ? 'it has' : 'they have'} for SNMP.`
+            : undefined,
+      });
+      onClose();
+    } catch {
+      // Told as a toast; nothing was changed, and what was ticked is still here.
+    }
   };
 
   return (
     <Dialog
-      open={open}
+      open
       onClose={onClose}
       size="lg"
-      title={`Edit ${count} device${plural}`}
+      title={`Edit ${size}`}
       description="Only the fields you tick are changed; everything else is left exactly as it is."
       dismissible={!bulk.isPending}
       footer={
@@ -167,11 +163,11 @@ export function BulkEditDialog({ open, onClose, ids }: BulkEditDialogProps) {
           </Button>
           <Button
             variant="primary"
-            loading={bulk.isPending}
-            disabled={changes.length === 0}
+            loading={bulk.isPending || snmp.saving}
+            disabled={changes.length === 0 || Object.keys(wrong).length > 0}
             onClick={() => void apply()}
           >
-            Apply to {count} device{plural}
+            Apply to {size}
           </Button>
         </>
       }
@@ -259,6 +255,103 @@ export function BulkEditDialog({ open, onClose, ids }: BulkEditDialogProps) {
         </ArmedRow>
 
         <ArmedRow
+          label="SNMP"
+          armed={edits.monitor_snmp !== null}
+          onArm={(armed) => armFlag('monitor_snmp', armed)}
+        >
+          <Select
+            aria-label="SNMP"
+            disabled={edits.monitor_snmp === null}
+            value={edits.monitor_snmp === false ? 'off' : 'on'}
+            options={[
+              { value: 'on', label: 'Read counters and health over SNMP' },
+              { value: 'off', label: 'Do not ask over SNMP' },
+            ]}
+            onChange={(event) => setEdits({ ...edits, monitor_snmp: event.target.value === 'on' })}
+          />
+        </ArmedRow>
+
+        <ArmedRow
+          label="SNMP login"
+          armed={edits.snmp_credential_id !== null}
+          onArm={(armed) => {
+            armText('snmp_credential_id', armed);
+            if (!armed) snmp.close();
+          }}
+        >
+          <div className={styles.withButton}>
+            <Combobox
+              aria-label="SNMP login"
+              disabled={edits.snmp_credential_id === null}
+              options={[
+                { value: '', label: 'The credential each device logs in with' },
+                ...(credentials.data ?? []).filter(holdsSnmp).map((login) => ({
+                  value: login.id,
+                  label: login.name,
+                  description: snmpWords(login),
+                })),
+              ]}
+              value={edits.snmp_credential_id}
+              onChange={(value) => setEdits({ ...edits, snmp_credential_id: value ?? '' })}
+              emptyText="No login with a community or a version 3 user"
+            />
+            <Button
+              icon={Plus}
+              disabled={edits.snmp_credential_id === null || snmp.draft !== null}
+              onClick={snmp.openNew}
+            >
+              New…
+            </Button>
+          </div>
+        </ArmedRow>
+        {snmp.draft && edits.snmp_credential_id !== null && (
+          <SnmpLoginBox
+            state={snmp}
+            onKept={(login) => setEdits({ ...edits, snmp_credential_id: login.id })}
+            onCancel={snmp.close}
+          />
+        )}
+
+        <ArmedRow
+          label="SNMP port"
+          armed={edits.snmp_port !== null}
+          onArm={(armed) => armText('snmp_port', armed)}
+          error={wrong.snmp_port}
+        >
+          <Input
+            aria-label="SNMP port"
+            mono
+            inputMode="numeric"
+            disabled={edits.snmp_port === null}
+            invalid={wrong.snmp_port !== undefined}
+            value={edits.snmp_port ?? ''}
+            placeholder={String(SNMP_PORT)}
+            onChange={(event) => setEdits({ ...edits, snmp_port: event.target.value })}
+          />
+        </ArmedRow>
+
+        <ArmedRow
+          label="Ask every"
+          armed={edits.interval_s !== null}
+          onArm={(armed) =>
+            setEdits((state) => ({ ...state, interval_s: armed ? String(INTERVAL_S) : null }))
+          }
+          error={wrong.interval_s}
+        >
+          <Input
+            aria-label="Ask every"
+            mono
+            inputMode="numeric"
+            disabled={edits.interval_s === null}
+            invalid={wrong.interval_s !== undefined}
+            value={edits.interval_s ?? ''}
+            placeholder={String(INTERVAL_S)}
+            trailing="s"
+            onChange={(event) => setEdits({ ...edits, interval_s: event.target.value })}
+          />
+        </ArmedRow>
+
+        <ArmedRow
           label="Protected"
           armed={edits.protected !== null}
           onArm={(armed) => armFlag('protected', armed)}
@@ -294,10 +387,26 @@ export function BulkEditDialog({ open, onClose, ids }: BulkEditDialogProps) {
 
         {changes.length > 0 ? (
           <p className={styles.summary}>
-            This will {changes.join(', ')} on {count} device{plural}.
+            This will {changes.join(', ')} on {size}.
           </p>
         ) : (
           <p className={styles.nothing}>Tick a field to change it. Nothing is changed yet.</p>
+        )}
+        {simulated.length > 0 && (
+          <p className={styles.nothing}>
+            {simulated.length === ids.length
+              ? 'All of them are simulated. A simulated device has no SNMP and keeps what it has for it.'
+              : `${plural(simulated.length, 'of them is', 'of them are')} simulated, ${
+                  simulated.length === 1 ? 'has' : 'have'
+                } no SNMP and ${simulated.length === 1 ? 'keeps' : 'keep'} what ${
+                  simulated.length === 1 ? 'it has' : 'they have'
+                } for it.`}
+          </p>
+        )}
+        {lacking.length > 0 && (
+          <p className={styles.caution} role="note">
+            {`${plural(lacking.length, 'device')} would be switched on for SNMP and have no login to be asked with: ${namesOf(lacking)}. Choose an SNMP login for them here.`}
+          </p>
         )}
       </div>
     </Dialog>

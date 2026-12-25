@@ -351,7 +351,7 @@ export interface AppErrorBody {
 export type TestStage = 'connect' | 'login';
 
 /** What came of asking a device over SNMP with the login it is monitored with. */
-export interface SnmpTest {
+export interface SnmpAnswer {
   ok: boolean;
   /** What the device calls itself (`sysName`), when it has a name. */
   sys_name?: string | null;
@@ -398,7 +398,7 @@ export interface ConnectionTest {
   /** Plain sentences: legacy crypto, a profile that only half fits, … */
   warnings: string[];
   /** Whether it answers SNMP; `null` when that is not switched on for it. */
-  snmp?: SnmpTest | null;
+  snmp?: SnmpAnswer | null;
 }
 
 /** `devices.test` {@link DeviceIdParams} → {@link ConnectionTest} */

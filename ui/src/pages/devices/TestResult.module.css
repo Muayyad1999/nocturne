@@ -1,3 +1,10 @@
+/* The command line and SNMP each have their own answer. */
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
 .result {
   display: flex;
   flex-direction: column;
@@ -18,9 +25,17 @@
   background: var(--crit-soft);
 }
 
+.result[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--line));
+}
+
 .verdictIcon {
   flex: none;
   color: var(--text-2);
+}
+
+.result[data-tone='warn'] .verdictIcon {
+  color: var(--warn);
 }
 
 .result[data-tone='ok'] .verdictIcon {
@@ -39,6 +54,9 @@
 }
 
 .headline {
+  /* A name a device gives itself has no spaces to break at. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--fs-14);
   font-weight: var(--fw-semibold);
@@ -61,6 +79,23 @@
   margin: 0;
   color: var(--text-2);
   font-size: var(--fs-12);
+}
+
+/* Several makers put a licence text behind the first line of theirs. */
+.description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
 }
 
 /* The stages a connection goes through, so a failure says where it stopped. */

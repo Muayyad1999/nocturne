@@ -8,19 +8,19 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectionTest } from '@/api/types/core';
-import { TestResult } from './TestResult';
+import { TestResult, type TestResultProps } from './TestResult';
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 
-function render(result: ConnectionTest): string {
+function render(result: ConnectionTest, props: Partial<TestResultProps> = {}): string {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   act(() => {
-    root?.render(<TestResult result={result} profileName={(id) => `Named ${id}`} />);
+    root?.render(<TestResult result={result} profileName={(id) => `Named ${id}`} {...props} />);
   });
   return host.textContent ?? '';
 }
@@ -106,5 +106,124 @@ describe('a failed test', () => {
     expect(text).not.toContain('Device type');
     expect(text).not.toContain('Calls itself');
     expect(text).toContain('check the address and port');
+  });
+});
+
+describe('what SNMP answers', () => {
+  const ANSWERED: ConnectionTest = {
+    ok: true,
+    elapsed_ms: 14,
+    profile_detected: false,
+    warnings: [],
+    snmp: {
+      ok: true,
+      sys_name: 'AS1',
+      sys_descr: 'ONV-H3108PLS-I Managed Industrial PoE Switch',
+      warnings: [],
+      elapsed_ms: 14,
+    },
+  };
+  const boxes = () => host?.querySelectorAll('[data-tone]').length;
+
+  it('is the whole answer of a device that is only monitored: its name, and nothing about a login', () => {
+    const text = render(ANSWERED, { login: false });
+    expect(text).toContain('SNMP answers: it calls itself AS1');
+    expect(text).toContain('14');
+    expect(text).toContain('ONV-H3108PLS-I Managed Industrial PoE Switch');
+    expect(text).not.toContain('Connected and logged in');
+    expect(boxes()).toBe(1);
+  });
+
+  it('stands beside the login and is not hidden by one that failed', () => {
+    const text = render({
+      ...ANSWERED,
+      ok: false,
+      failed_at: 'login',
+      error: { code: 'auth', message: 'core-sw1: authentication failed.' },
+    });
+    expect(text).toContain('Could not connect');
+    expect(text).toContain('SNMP answers: it calls itself AS1');
+    expect(boxes()).toBe(2);
+    // One region to be read out, not one for each.
+    expect(host?.querySelectorAll('[role="status"]')).toHaveLength(1);
+  });
+
+  it('calls silence silence, and says where to look', () => {
+    const text = render(
+      {
+        ok: false,
+        failed_at: 'snmp',
+        elapsed_ms: 6000,
+        profile_detected: false,
+        warnings: [],
+        snmp: {
+          ok: false,
+          warnings: [],
+          elapsed_ms: 6000,
+          error: { code: 'timeout', message: '`AS1` does not answer SNMP at 10.0.0.1:161' },
+        },
+      },
+      { login: false },
+    );
+    expect(text).toContain('SNMP does not answer');
+    expect(text).toContain('which community may read?');
+    expect(text).not.toContain('Could not connect');
+  });
+
+  it('is not called fine when the login may read nothing but the name', () => {
+    render(
+      { ...ANSWERED, snmp: { ...ANSWERED.snmp!, warnings: ['shows this login none of its ports'] } },
+      { login: false },
+    );
+    expect(host?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('warn');
+    expect(host?.textContent).toContain('none of its ports');
+  });
+
+  it('does not make up a name for a device that has none', () => {
+    const text = render(
+      { ...ANSWERED, snmp: { ok: true, warnings: [], elapsed_ms: 3 } },
+      { login: false },
+    );
+    expect(text).toContain('The device has no name of its own');
+  });
+
+  it('offers the type it was recognised as only where that is news', () => {
+    const recognised: ConnectionTest = {
+      ...ANSWERED,
+      snmp: {
+        ...ANSWERED.snmp!,
+        detection: { profile_id: 'cisco_ios', method: 'snmp', evidence: 'Cisco IOS' },
+      },
+    };
+    const use = vi.fn();
+    render(recognised, { login: false, profile: '', onUseProfile: use });
+    act(() => host?.querySelector('button')?.click());
+    expect(use).toHaveBeenCalledWith('cisco_ios');
+    act(() => root?.unmount());
+
+    // Chosen already: it says so and offers nothing.
+    expect(render(recognised, { login: false, profile: 'cisco_ios', onUseProfile: use })).toContain(
+      'the device type chosen for it',
+    );
+    expect(host?.querySelector('button')).toBeNull();
+    act(() => root?.unmount());
+
+    // The command line has said what it is.
+    expect(render(recognised, { onUseProfile: use })).not.toContain('Named cisco_ios');
+  });
+
+  it('says that there is nothing to test when nothing was asked', () => {
+    const text = render(
+      {
+        ok: false,
+        elapsed_ms: 0,
+        profile_detected: false,
+        warnings: [],
+        error: { code: 'invalid', message: '`sw1` is monitor-only and SNMP is not switched on for it' },
+      },
+      { login: false },
+    );
+    expect(text).toContain('There is nothing to test');
+    expect(text).not.toContain('Could not connect');
   });
 });

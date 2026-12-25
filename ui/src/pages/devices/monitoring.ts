@@ -145,12 +145,16 @@ export function intervalProblem(text: string): string | null {
 
 // ----------------------------------------------------------- the address
 
+/** The host of an address that may carry a port: `10.0.0.1:2222`, `[2001:db8::1]:161`. */
+export function hostOf(text: string): string {
+  const trimmed = text.trim();
+  const withPort = /^(?:\[([^\]]+)\]|([^:[\]]+)):\d{1,5}$/.exec(trimmed);
+  return withPort?.[1] ?? withPort?.[2] ?? trimmed;
+}
+
 /** Whether the engine can send SNMP to this: an address, perhaps with a port. */
 export function isAddress(text: string): boolean {
-  const trimmed = text.trim();
-  if (parseIp(trimmed)) return true;
-  const withPort = /^(?:\[([^\]]+)\]|([^:[\]]+)):(\d{1,5})$/.exec(trimmed);
-  return withPort !== null && parseIp(withPort[1] ?? withPort[2] ?? '') !== null;
+  return parseIp(hostOf(text)) !== null;
 }
 
 /** Said of a device whose address SNMP cannot be sent to, though a login can. */

@@ -199,3 +199,11 @@
 .testSlot {
   max-width: 760px;
 }
+
+/* Something that is missing, with the way to put it right beside it. */
+.lacking {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}

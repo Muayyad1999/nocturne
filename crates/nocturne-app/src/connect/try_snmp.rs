@@ -38,7 +38,7 @@ const LONGEST_TEXT: usize = 255;
 
 /// What came of asking a device over SNMP.
 #[derive(Clone, Debug, Serialize)]
-pub struct SnmpTest {
+pub struct SnmpAnswer {
     pub ok: bool,
     /// What the device calls itself (`sysName`). `None` when it has no name.
     pub sys_name: Option<String>,
@@ -97,12 +97,12 @@ pub(super) async fn whole_test(app: &App, device: &Device) -> ConnectionTest {
 ///
 /// `None` when it is not — and for a simulated device, which has no agent and
 /// whose address, if it has one, is somebody else's on the real network.
-pub(super) async fn ask(app: &App, device: &Device) -> Option<SnmpTest> {
+pub(super) async fn ask(app: &App, device: &Device) -> Option<SnmpAnswer> {
     if !device.monitor.snmp || device.lab.is_some() {
         return None;
     }
     let started = Instant::now();
-    let failed = |err: AppError| SnmpTest {
+    let failed = |err: AppError| SnmpAnswer {
         ok: false,
         sys_name: None,
         sys_descr: None,
@@ -142,7 +142,7 @@ pub(super) async fn ask(app: &App, device: &Device) -> Option<SnmpTest> {
             device.name
         ));
     }
-    Some(SnmpTest {
+    Some(SnmpAnswer {
         ok: true,
         sys_name: answer.name,
         sys_descr: answer.description,

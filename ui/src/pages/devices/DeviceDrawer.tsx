@@ -1,15 +1,20 @@
 /**
  * Adding a device, and editing one. The same form either way: what Nocturne
- * needs to reach the device, who it logs in as, and where the device belongs.
+ * needs to reach the device, who it logs in as, how it is watched, and where
+ * the device belongs.
  *
- * **Test connection** is the moment a user decides whether to trust the
+ * **Check it works** is the moment a user decides whether to trust the
  * product, so it is here rather than two screens away. `devices.test` works on
- * a device that exists, so a new device is saved first; the button says so.
+ * a device that exists, so what was typed is saved first; the button says so.
+ * It asks what is switched on: the command line, SNMP, or both, and a device
+ * that has neither is pinged.
  */
 
-import { KeyRound, Plug, Plus } from 'lucide-react';
+import { KeyRound, Plug, Plus, Radio } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useRpc, useRpcMutation } from '@/api/hooks';
+import { Link } from 'react-router';
+import { toRpcError, type RpcError } from '@/api/errors';
+import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   ConnectionTest,
   Credential,
@@ -20,102 +25,36 @@ import type {
   ProfileList,
   Transport,
 } from '@/api/types/core';
+import { destination } from '@/app/destinations';
 import { Button } from '@/design/Button';
 import { Combobox, type ComboboxOption } from '@/design/Combobox';
 import { Drawer } from '@/design/Drawer';
 import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { Select } from '@/design/Select';
-import { Switch } from '@/design/Switch';
 import { TagInput } from '@/design/TagInput';
 import { toast } from '@/design/Toast';
-import { defaultPort, TRANSPORT_OPTIONS } from './device';
+import { defaultPort, TRANSPORT_LABEL, TRANSPORT_OPTIONS } from './device';
+import {
+  BLANK,
+  fromDevice,
+  merge,
+  problemsOf,
+  sameForm,
+  toInput,
+  unreadable,
+  type DeviceForm,
+  type FormField,
+} from './form';
+import { checkOf, draftTouched, loginProblem, monitoredOf, type Check } from './monitoring';
+import { MonitoringFields } from './MonitoringFields';
+import { PingAnswer, usePing } from './Ping';
+import { useSnmpDraft } from './SnmpLogin';
 import { TestResult, TestResultPending } from './TestResult';
 import styles from './DeviceDrawer.module.css';
 
-/** The form's own state: strings, because that is what the controls hold. */
-interface FormState {
-  name: string;
-  address: string;
-  transport: Transport;
-  port: string;
-  profile: string;
-  credential_id: string;
-  jump_device_id: string;
-  site: string;
-  role: string;
-  tags: string[];
-  notes: string;
-  monitor_enabled: boolean;
-  monitor_icmp: boolean;
-  monitor_snmp: boolean;
-  protected: boolean;
-}
-
-const BLANK: FormState = {
-  name: '',
-  address: '',
-  transport: 'ssh',
-  port: '',
-  profile: '',
-  credential_id: '',
-  jump_device_id: '',
-  site: '',
-  role: '',
-  tags: [],
-  notes: '',
-  monitor_enabled: true,
-  monitor_icmp: true,
-  monitor_snmp: false,
-  protected: false,
-};
-
-function fromDevice(device: DeviceRow): FormState {
-  return {
-    name: device.name,
-    address: device.address,
-    transport: device.transport === 'sim' ? 'ssh' : device.transport,
-    port: device.port == null ? '' : String(device.port),
-    profile: device.profile,
-    credential_id: device.credential_id ?? '',
-    jump_device_id: device.jump_device_id ?? '',
-    site: device.site,
-    role: device.role,
-    tags: device.tags,
-    notes: device.notes,
-    monitor_enabled: device.monitor.enabled,
-    monitor_icmp: device.monitor.icmp,
-    monitor_snmp: device.monitor.snmp,
-    protected: device.protected,
-  };
-}
-
-/** Only what the backend asked for: `port: 0` is how a port is cleared. */
-function toInput(form: FormState, device: DeviceRow | null): DeviceInput {
-  const monitor = device?.monitor;
-  return {
-    name: form.name.trim(),
-    address: form.address.trim(),
-    transport: form.transport,
-    port: form.port.trim() === '' ? 0 : Number(form.port),
-    profile: form.profile,
-    credential_id: form.credential_id,
-    jump_device_id: form.jump_device_id,
-    site: form.site.trim(),
-    role: form.role.trim(),
-    tags: form.tags,
-    notes: form.notes,
-    protected: form.protected,
-    monitor: {
-      enabled: form.monitor_enabled,
-      icmp: form.monitor_icmp,
-      snmp: form.monitor_snmp,
-      snmp_credential_id: monitor?.snmp_credential_id ?? null,
-      snmp_port: monitor?.snmp_port ?? null,
-      interval_s: monitor?.interval_s ?? 60,
-    },
-  };
-}
+/** The parts of the form a link can open it at. */
+export type DeviceFormPart = 'monitoring';
 
 export interface DeviceDrawerProps {
   open: boolean;
@@ -124,42 +63,79 @@ export interface DeviceDrawerProps {
   device: DeviceRow | null;
   /** Every device, for the jump-host list. */
   devices: readonly DeviceRow[];
+  /** Opens the form at one part of it, for a problem that is put right there. */
+  at?: DeviceFormPart;
   /** Called with the id of a device that was just created. */
   onCreated?: (device: DeviceRow) => void;
 }
 
-export function DeviceDrawer({ open, onClose, device, devices, onCreated }: DeviceDrawerProps) {
-  const [form, setForm] = useState<FormState>(BLANK);
-  /** The device this form is bound to: set once a new device has been saved. */
-  const [saved, setSaved] = useState<DeviceRow | null>(null);
-  const [test, setTest] = useState<ConnectionTest | null>(null);
-  const [newCredential, setNewCredential] = useState<CredentialInput | null>(null);
-  /** The test result is below the fold on a long form: bring it into view. */
-  const resultRef = useRef<HTMLDivElement>(null);
-  /** And a refusal is usually at the top: bring that into view instead. */
+/**
+ * Mounted anew for every device and every time it is opened, so a second "Add
+ * device" never shows the previous device's details.
+ */
+export function DeviceDrawer({ open, device, ...rest }: DeviceDrawerProps) {
+  return open ? <OpenDrawer key={device?.id ?? 'new'} device={device} {...rest} /> : null;
+}
+
+/** A login for the command line that is being typed. */
+type LoginDraft = Pick<CredentialInput, 'name' | 'username' | 'password'>;
+
+/** The parameters whose refusal has a place of its own in the form. */
+const FIELDS: readonly string[] = [
+  'name',
+  'address',
+  'port',
+  'credential_id',
+  'jump_device_id',
+  'monitor.snmp_credential_id',
+] satisfies FormField[];
+
+/** The field a refusal is about, or null when it is about none of them. */
+function fieldOf(refusal: RpcError | null): string | null {
+  if (!refusal) return null;
+  if (refusal.code === 'conflict') return 'name';
+  const { field } = (refusal.details ?? {}) as { field?: unknown };
+  return typeof field === 'string' && FIELDS.includes(field) ? field : null;
+}
+
+/** The later of what is known about a device. */
+function newer(a: DeviceRow | null, b: DeviceRow | null | undefined): DeviceRow | null {
+  if (!a || !b || a.id !== b.id) return a;
+  return b.updated_at > a.updated_at ? b : a;
+}
+
+function OpenDrawer({
+  onClose,
+  device,
+  devices,
+  at,
+  onCreated,
+}: Omit<DeviceDrawerProps, 'open'>) {
+  /** The device as it is stored, once there is one: an added one after its first save. */
+  const [stored, setStored] = useState<DeviceRow | null>(device);
+  const [form, setForm] = useState<DeviceForm>(() => (device ? fromDevice(device) : BLANK));
+  /** Whether somebody tried to save: what is missing is not held against them before that. */
+  const [tried, setTried] = useState(false);
+  const [refusal, setRefusal] = useState<RpcError | null>(null);
+  const [test, setTest] = useState<{ result: ConnectionTest; login: boolean } | null>(null);
+  const [newLogin, setNewLogin] = useState<LoginDraft | null>(null);
+  /** Counts up to show the first thing that keeps the form from being saved. */
+  const [reveal, setReveal] = useState(0);
   const formRef = useRef<HTMLDivElement>(null);
-
-  const target = device ?? saved;
-  const editing = target !== null;
-
-  // The form is filled when the drawer opens, and cleared when it closes, so
-  // a second "Add device" never shows the previous device's details.
-  useEffect(() => {
-    if (!open) return;
-    setForm(device ? fromDevice(device) : BLANK);
-    setSaved(null);
-    setTest(null);
-    setNewCredential(null);
-  }, [open, device]);
+  const monitoringRef = useRef<HTMLElement>(null);
+  /** The answer is below the fold on a long form: bring it into view. */
+  const resultRef = useRef<HTMLDivElement>(null);
 
   const credentials = useRpc<Credential[]>('credentials.list', undefined, {
-    enabled: open,
     invalidateOn: ['credentials.changed'],
   });
   const profiles = useRpc<ProfileList>('profiles.list', undefined, {
-    enabled: open,
     invalidateOn: ['profiles.changed'],
   });
+  const logins = credentials.data ?? null;
+  const snmp = useSnmpDraft(logins ?? []);
+  const ping = usePing();
+  const canPing = useHasMethod('probe.ping') === true;
 
   const create = useRpcMutation<DeviceRow, DeviceInput>('devices.create', {
     invalidates: ['devices.'],
@@ -177,8 +153,55 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
     errorToast: 'The test could not be run',
   });
 
-  const saving = create.isPending || update.isPending;
-  const error = create.error ?? update.error;
+  // Devices are read again at every poll. Only a change to the device itself
+  // reaches the form, and only the fields nobody has typed in.
+  const latest = newer(newer(stored, device), devices.find(({ id }) => id === stored?.id));
+  useEffect(() => {
+    if (!stored || !latest || latest.updated_at <= stored.updated_at) return;
+    setForm((current) => merge(current, fromDevice(stored), fromDevice(latest)));
+    setStored(latest);
+  }, [stored, latest]);
+
+  // Opened for how it is monitored: that part first, not the name.
+  useEffect(() => {
+    if (at === 'monitoring') monitoringRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [at]);
+
+  // The first field that is wrong takes the focus, wherever it is.
+  useEffect(() => {
+    if (reveal === 0) return;
+    const wrong = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"], [role="alert"]');
+    wrong?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    wrong?.focus({ preventScroll: true });
+  }, [reveal]);
+
+  const simulated = stored?.lab != null;
+  const editing = stored !== null;
+  const changed = stored === null || !sameForm(form, fromDevice(stored));
+  const saving =
+    create.isPending || update.isPending || createCredential.isPending || snmp.saving;
+  const monitorOnly = form.transport === 'none';
+  const serial = form.transport === 'serial';
+  const problems = problemsOf(form, stored, logins);
+  const broken = logins !== null && unreadable(stored, logins);
+  const check = checkOf(form, simulated);
+
+  const edit = (patch: Partial<DeviceForm>) => {
+    setForm((current) => ({ ...current, ...patch }));
+    setRefusal(null);
+  };
+
+  const said = (field: FormField): string | undefined => {
+    if (refusal && fieldOf(refusal) === field) return refusal.message;
+    if (tried) {
+      if (problems[field] !== undefined) return problems[field];
+    }
+    // What brought somebody here is said without their having to save first.
+    if (field === 'monitor.snmp_credential_id' && broken && form.monitor_enabled && logins) {
+      return loginProblem(form, logins) ?? undefined;
+    }
+    return undefined;
+  };
 
   const profileOptions: ComboboxOption[] = [
     { value: '', label: 'Detect automatically', description: 'On the first connection' },
@@ -191,80 +214,143 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
   const profileName = (id: string) =>
     profiles.data?.profiles.find((profile) => profile.id === id)?.name ?? id;
 
-  const credentialOptions: ComboboxOption[] = (credentials.data ?? []).map((credential) => ({
+  const credentialOptions: ComboboxOption[] = (logins ?? []).map((credential) => ({
     value: credential.id,
     label: credential.name,
     description: credential.username || 'no user name',
   }));
 
   const jumpOptions: ComboboxOption[] = devices
-    .filter((candidate) => candidate.id !== target?.id && candidate.transport === 'ssh')
+    .filter((candidate) => candidate.id !== stored?.id && candidate.transport === 'ssh')
     .map((candidate) => ({
       value: candidate.id,
       label: candidate.name,
       description: candidate.address,
     }));
 
-  /** Saves the device and returns it, or null when the backend refused. */
-  const save = async (): Promise<DeviceRow | null> => {
-    const input = toInput(form, target);
+  const keepLogin = async (): Promise<Credential | null> => {
+    if (!newLogin?.name?.trim()) return null;
     try {
-      if (target) return await update.mutateAsync({ id: target.id, ...input });
-      const created = await create.mutateAsync(input);
-      setSaved(created);
-      onCreated?.(created);
-      return created;
+      const kept = await createCredential.mutateAsync(newLogin);
+      edit({ credential_id: kept.id });
+      setNewLogin(null);
+      return kept;
     } catch {
-      // The message is shown under the field it belongs to, which may be
-      // above the fold on a long form.
-      formRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      // Said under the name of the login.
       return null;
     }
   };
 
-  const onSave = async () => {
-    const result = await save();
-    if (!result) return;
-    toast.success(target ? `Saved ${result.name}` : `Added ${result.name}`);
-    onClose();
-  };
+  /**
+   * Saves what the form says and returns the device, or null when something is
+   * missing or refused. A login that was typed and not kept yet is kept first:
+   * it would be lost without a word.
+   */
+  const save = async (): Promise<DeviceRow | null> => {
+    const stop = () => {
+      setTried(true);
+      setReveal((count) => count + 1);
+      return null;
+    };
+    setRefusal(null);
+    let sent = form;
+    let known = logins;
+    const kept = (login: Credential) => {
+      known = known && [...known.filter(({ id }) => id !== login.id), login];
+    };
 
-  const onTest = async () => {
-    const subject = target ?? (await save());
-    if (!subject) return;
-    setTest(null);
-    const result = await runTest.mutateAsync({ id: subject.id });
-    setTest(result);
-    requestAnimationFrame(() =>
-      resultRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }),
-    );
-  };
+    if (newLogin && !monitorOnly && (newLogin.username || newLogin.password)) {
+      const login = await keepLogin();
+      if (!login) return stop();
+      kept(login);
+      sent = { ...sent, credential_id: login.id };
+    }
+    if (snmp.draft && !simulated && sent.monitor_enabled && sent.monitor_snmp) {
+      const needed = problemsOf(sent, stored, known)['monitor.snmp_credential_id'] !== undefined;
+      if (needed || draftTouched(snmp.draft)) {
+        const changing = snmp.draft.of !== null;
+        const login = await snmp.keep();
+        if (!login) return stop();
+        kept(login);
+        if (!changing) {
+          sent = { ...sent, snmp_credential_id: login.id };
+          edit({ snmp_credential_id: login.id });
+        }
+      }
+    }
+    if (Object.keys(problemsOf(sent, stored, known)).length > 0) return stop();
 
-  const onCreateCredential = async () => {
-    if (!newCredential?.name?.trim()) return;
     try {
-      const created = await createCredential.mutateAsync(newCredential);
-      setForm((state) => ({ ...state, credential_id: created.id }));
-      setNewCredential(null);
-      toast.success(`Credential “${created.name}” saved`);
-    } catch {
-      // Shown under the credential name field.
+      const input = toInput(sent, stored, known);
+      const saved = stored
+        ? await update.mutateAsync({ id: stored.id, ...input })
+        : await create.mutateAsync(input);
+      // What was typed while it was being saved is still to be saved.
+      setForm((current) => merge(current, sent, fromDevice(saved)));
+      setStored(saved);
+      setTried(false);
+      if (!stored) onCreated?.(saved);
+      return saved;
+    } catch (error) {
+      const refused = toRpcError(error);
+      setRefusal(refused);
+      // The field it is said at is not there while a login is being typed.
+      if (fieldOf(refused) === 'monitor.snmp_credential_id') snmp.close();
+      return stop();
     }
   };
 
-  const monitorOnly = form.transport === 'none';
-  const serial = form.transport === 'serial';
+  const onSave = async () => {
+    const saved = await save();
+    if (!saved) return;
+    const title = editing ? `Saved ${saved.name}` : `Added ${saved.name}`;
+    const missing = saved.monitor.enabled && !saved.lab && logins
+      ? loginProblem(monitoredOf(saved), logins)
+      : null;
+    if (missing && broken) {
+      toast.warning(title, { description: `It still cannot be read over SNMP. ${missing}` });
+    } else toast.success(title);
+    onClose();
+  };
+
+  const showResult = () =>
+    requestAnimationFrame(() =>
+      resultRef.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }),
+    );
+
+  const onTest = async (login: boolean) => {
+    setTest(null);
+    ping.clear();
+    const subject = stored && !changed && !snmp.draft ? stored : await save();
+    if (!subject) return;
+    showResult();
+    try {
+      setTest({ result: await runTest.mutateAsync({ id: subject.id }), login });
+      showResult();
+    } catch {
+      // Told as a toast: the test never ran.
+    }
+  };
+
+  const onPing = async () => {
+    setTest(null);
+    showResult();
+    await ping.start(form.address);
+    showResult();
+  };
 
   return (
     <Drawer
-      open={open}
+      open
       onClose={onClose}
       size="lg"
-      title={device ? `Edit ${device.name}` : saved ? `Edit ${saved.name}` : 'Add device'}
+      title={stored ? `Edit ${stored.name}` : 'Add device'}
       description={
         editing
           ? 'Changes take effect on the next connection.'
-          : 'Nocturne connects to it as soon as it is saved — nothing is changed on the device.'
+          : monitorOnly
+            ? 'Nocturne starts watching it as soon as it is saved, and never logs in to it.'
+            : 'Nocturne connects to it as soon as it is saved — nothing is changed on the device.'
       }
       footer={
         <>
@@ -283,66 +369,83 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
           <Field
             label="Name"
             hint="What you will call it here. Left empty, the address is used."
-            error={error?.code === 'conflict' ? error.message : undefined}
+            error={said('name')}
           >
             <Input
-              data-autofocus
+              data-autofocus={at === undefined || undefined}
               value={form.name}
               placeholder="core-sw1"
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
+              onChange={(event) => edit({ name: event.target.value })}
             />
           </Field>
 
-          <div className={styles.row}>
+          <div className={monitorOnly ? undefined : styles.row}>
             <Field
               label={serial ? 'Serial port' : 'Address'}
-              required={!monitorOnly}
+              required={!simulated}
               hint={serial ? 'COM3 or /dev/ttyUSB0' : 'Hostname or IP address'}
-              error={
-                error && error.code === 'invalid' && /address|port/i.test(error.message)
-                  ? error.message
-                  : undefined
-              }
+              error={said('address')}
             >
               <Input
                 mono
                 value={form.address}
                 placeholder={serial ? '/dev/ttyUSB0' : '10.0.0.1'}
-                onChange={(event) => setForm({ ...form, address: event.target.value })}
+                onChange={(event) => edit({ address: event.target.value })}
               />
             </Field>
-            <Field label={serial ? 'Baud rate' : 'Port'} hint="Default">
-              <Input
-                mono
-                inputMode="numeric"
-                value={form.port}
-                placeholder={defaultPort(form.transport)}
-                onChange={(event) => setForm({ ...form, port: event.target.value })}
-              />
-            </Field>
+            {!monitorOnly && (
+              <Field
+                label={serial ? 'Baud rate' : 'Port'}
+                hint="Default"
+                error={said('port')}
+              >
+                <Input
+                  mono
+                  inputMode="numeric"
+                  value={form.port}
+                  placeholder={defaultPort(form.transport)}
+                  onChange={(event) => edit({ port: event.target.value })}
+                />
+              </Field>
+            )}
           </div>
+          {!editing && !serial && <NoAddress />}
 
           <Field
             label="Connection"
-            hint={TRANSPORT_OPTIONS.find((option) => option.value === form.transport)?.hint}
+            hint={
+              simulated
+                ? 'It belongs to a lab, and Nocturne reaches it there.'
+                : TRANSPORT_OPTIONS.find((option) => option.value === form.transport)?.hint
+            }
           >
             <Select
+              disabled={simulated}
               value={form.transport}
-              options={TRANSPORT_OPTIONS.map(({ value, label }) => ({ value, label }))}
-              onChange={(event) =>
-                setForm({ ...form, transport: event.target.value as FormState['transport'] })
+              options={
+                simulated
+                  ? [{ value: 'sim', label: TRANSPORT_LABEL.sim }]
+                  : TRANSPORT_OPTIONS.map(({ value, label }) => ({ value, label }))
               }
+              onChange={(event) => {
+                edit({ transport: event.target.value as Transport });
+                setTest(null);
+              }}
             />
           </Field>
 
           <Field
             label="Device type"
-            hint="Left on “Detect automatically”, Nocturne works it out on the first connection and remembers it."
+            hint={
+              monitorOnly
+                ? 'Processor and memory are read over SNMP when the type is known. The check below offers the one it recognises.'
+                : 'Left on “Detect automatically”, Nocturne works it out on the first connection and remembers it.'
+            }
           >
             <Combobox
               options={profileOptions}
               value={form.profile}
-              onChange={(value) => setForm({ ...form, profile: value ?? '' })}
+              onChange={(value) => edit({ profile: value ?? '' })}
               placeholder="Detect automatically"
             />
           </Field>
@@ -351,14 +454,15 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
         {!monitorOnly && (
           <section className={styles.section}>
             <h4 className={styles.sectionTitle}>How to log in</h4>
-            {newCredential === null ? (
+            {newLogin === null ? (
               <Field
                 label="Credential"
                 hint={
-                  credentials.data?.length === 0
+                  logins?.length === 0
                     ? 'No credential exists yet. Create one here, or under Settings → Credentials.'
                     : 'The stored login Nocturne uses for this device.'
                 }
+                error={said('credential_id')}
               >
                 <div className={styles.testBar}>
                   <div className={styles.grow}>
@@ -366,7 +470,7 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
                       clearable
                       options={credentialOptions}
                       value={form.credential_id === '' ? null : form.credential_id}
-                      onChange={(value) => setForm({ ...form, credential_id: value ?? '' })}
+                      onChange={(value) => edit({ credential_id: value ?? '' })}
                       placeholder="No credential"
                       emptyText="No credential matches"
                     />
@@ -374,7 +478,7 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
                   <Button
                     size="sm"
                     icon={Plus}
-                    onClick={() => setNewCredential({ name: '', username: '', password: '' })}
+                    onClick={() => setNewLogin({ name: '', username: '', password: '' })}
                   >
                     New credential
                   </Button>
@@ -388,13 +492,18 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
                     Secrets go straight into the vault and are never shown again.
                   </span>
                 </div>
-                <Field label="Name" required error={createCredential.error?.message}>
+                <Field
+                  label="Name"
+                  required
+                  error={
+                    createCredential.error?.message ??
+                    (tried && !newLogin.name?.trim() ? 'Give the login a name.' : undefined)
+                  }
+                >
                   <Input
-                    value={newCredential.name ?? ''}
+                    value={newLogin.name ?? ''}
                     placeholder="Campus switches"
-                    onChange={(event) =>
-                      setNewCredential({ ...newCredential, name: event.target.value })
-                    }
+                    onChange={(event) => setNewLogin({ ...newLogin, name: event.target.value })}
                   />
                 </Field>
                 <div className={styles.pair}>
@@ -402,9 +511,9 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
                     <Input
                       mono
                       autoComplete="off"
-                      value={newCredential.username ?? ''}
+                      value={newLogin.username ?? ''}
                       onChange={(event) =>
-                        setNewCredential({ ...newCredential, username: event.target.value })
+                        setNewLogin({ ...newLogin, username: event.target.value })
                       }
                     />
                   </Field>
@@ -412,15 +521,15 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
                     <Input
                       type="password"
                       autoComplete="new-password"
-                      value={newCredential.password ?? ''}
+                      value={newLogin.password ?? ''}
                       onChange={(event) =>
-                        setNewCredential({ ...newCredential, password: event.target.value })
+                        setNewLogin({ ...newLogin, password: event.target.value })
                       }
                     />
                   </Field>
                 </div>
                 <div className={styles.inlineActions}>
-                  <Button size="sm" onClick={() => setNewCredential(null)}>
+                  <Button size="sm" onClick={() => setNewLogin(null)}>
                     Cancel
                   </Button>
                   <Button
@@ -428,7 +537,11 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
                     variant="primary"
                     icon={KeyRound}
                     loading={createCredential.isPending}
-                    onClick={() => void onCreateCredential()}
+                    onClick={() =>
+                      void keepLogin().then((kept) => {
+                        if (kept) toast.success(`Credential “${kept.name}” saved`);
+                      })
+                    }
                   >
                     Save credential
                   </Button>
@@ -439,12 +552,13 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
             <Field
               label="Jump host"
               hint="Reach this device through another one over SSH. Up to five hops."
+              error={said('jump_device_id')}
             >
               <Combobox
                 clearable
                 options={jumpOptions}
                 value={form.jump_device_id === '' ? null : form.jump_device_id}
-                onChange={(value) => setForm({ ...form, jump_device_id: value ?? '' })}
+                onChange={(value) => edit({ jump_device_id: value ?? '' })}
                 placeholder="Connect directly"
                 emptyText="No other SSH device"
               />
@@ -459,105 +573,150 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
               <Input
                 value={form.site}
                 placeholder="HQ"
-                onChange={(event) => setForm({ ...form, site: event.target.value })}
+                onChange={(event) => edit({ site: event.target.value })}
               />
             </Field>
             <Field label="Role" hint="core, distribution, access, edge, firewall…">
               <Input
                 value={form.role}
                 placeholder="access"
-                onChange={(event) => setForm({ ...form, role: event.target.value })}
+                onChange={(event) => edit({ role: event.target.value })}
               />
             </Field>
           </div>
           <Field label="Tags" hint="Enter or a comma ends a tag.">
             <TagInput
               value={form.tags}
-              onChange={(tags) => setForm({ ...form, tags })}
+              onChange={(tags) => edit({ tags })}
               placeholder="critical, l3"
             />
           </Field>
         </section>
 
-        <section className={styles.section}>
+        <section className={styles.section} ref={monitoringRef}>
           <h4 className={styles.sectionTitle}>Monitoring and safety</h4>
-          <div className={styles.switches}>
-            <div className={styles.switchRow}>
-              <Switch
-                checked={form.monitor_enabled}
-                onChange={(event) => setForm({ ...form, monitor_enabled: event.target.checked })}
-              >
-                Monitor this device
-              </Switch>
-              <p className={styles.switchHint}>
-                Check regularly that it answers, and keep its history.
-              </p>
-            </div>
-            <div className={styles.switchRow}>
-              <Switch
-                checked={form.monitor_icmp}
-                disabled={!form.monitor_enabled}
-                onChange={(event) => setForm({ ...form, monitor_icmp: event.target.checked })}
-              >
-                Reachability by ping
-              </Switch>
-            </div>
-            <div className={styles.switchRow}>
-              <Switch
-                checked={form.monitor_snmp}
-                disabled={!form.monitor_enabled}
-                onChange={(event) => setForm({ ...form, monitor_snmp: event.target.checked })}
-              >
-                Interface counters and health over SNMP
-              </Switch>
-              <p className={styles.switchHint}>
-                Needs a credential with an SNMP community or a v3 user.
-              </p>
-            </div>
-            <div className={styles.switchRow}>
-              <Switch
-                checked={form.protected}
-                onChange={(event) => setForm({ ...form, protected: event.target.checked })}
-              >
-                Protected
-              </Switch>
-              <p className={styles.switchHint}>
-                Nothing automated and nothing the assistant proposes is applied to it without a
-                person approving that change.
-              </p>
-            </div>
-          </div>
+          <MonitoringFields
+            form={form}
+            onChange={edit}
+            said={said}
+            logins={logins}
+            loginsError={
+              credentials.error
+                ? `The logins could not be read: ${credentials.error.message}`
+                : undefined
+            }
+            draft={snmp}
+            simulated={simulated}
+            others={devices.filter(({ id }) => id !== stored?.id)}
+            autoFocus={at === 'monitoring'}
+          />
         </section>
 
-        {!monitorOnly && (
-          <section className={styles.section}>
-            <h4 className={styles.sectionTitle}>Check it works</h4>
-            <div className={styles.testBar}>
+        <section className={styles.section}>
+          <h4 className={styles.sectionTitle}>Check it works</h4>
+          <div className={styles.testBar}>
+            {check.by === 'test' && (
               <Button
                 icon={Plug}
                 loading={runTest.isPending || saving}
-                onClick={() => void onTest()}
+                onClick={() => void onTest(check.login)}
+                disabled={!simulated && form.address.trim() === ''}
+              >
+                {testLabel(check, changed)}
+              </Button>
+            )}
+            {check.by === 'ping' && canPing && (
+              <Button
+                icon={Radio}
+                loading={ping.running}
+                onClick={() => void onPing()}
                 disabled={form.address.trim() === ''}
               >
-                {editing ? 'Test connection' : 'Save and test connection'}
+                Ping it
               </Button>
-              <p className={styles.testHint}>
-                {editing
-                  ? 'Logs in, reads the prompt, and disconnects. Nothing is changed on the device.'
-                  : 'The device is added first, then Nocturne logs in, reads the prompt and disconnects.'}
-              </p>
-            </div>
-            <div ref={resultRef}>
-              {runTest.isPending && <TestResultPending />}
-              {!runTest.isPending && test && <TestResult result={test} profileName={profileName} />}
-            </div>
-          </section>
-        )}
+            )}
+            <p className={styles.testHint}>{checkHint(check, changed, editing, canPing)}</p>
+          </div>
+          <div ref={resultRef} className={styles.section}>
+            {runTest.isPending && <TestResultPending />}
+            {!runTest.isPending && test && (
+              <TestResult
+                result={test.result}
+                login={test.login}
+                profileName={profileName}
+                profile={form.profile}
+                onUseProfile={(profile) => edit({ profile })}
+                onPing={canPing && !ping.asked ? () => void ping.start(form.address) : undefined}
+              />
+            )}
+            <PingAnswer ping={ping} />
+          </div>
+        </section>
 
-        {error && error.code !== 'conflict' && !/address|port/i.test(error.message) && (
-          <p className={styles.error}>{error.message}</p>
+        {refusal && fieldOf(refusal) === null && (
+          <p className={styles.error} role="alert" tabIndex={-1}>
+            {refusal.message}
+          </p>
         )}
       </div>
     </Drawer>
+  );
+}
+
+/** What the button of a test does, and whether it saves first. */
+function testLabel(check: Extract<Check, { by: 'test' }>, saves: boolean): string {
+  const subject = check.login ? 'connection' : 'SNMP';
+  return saves ? `Save and test ${subject}` : `Test ${subject}`;
+}
+
+function checkHint(check: Check, saves: boolean, exists: boolean, canPing: boolean): string {
+  if (check.by === 'nothing') {
+    return 'Nothing is switched on that could be tried. Switch on the ping or SNMP above, or choose a connection Nocturne can log in with.';
+  }
+  if (check.by === 'ping') {
+    return canPing
+      ? 'Sends three pings to the address above. Nothing has to be saved for it.'
+      : 'Only the ping is switched on, and this build cannot send one by hand.';
+  }
+  const first = saves
+    ? exists
+      ? 'What you changed is saved first. '
+      : 'The device is added first. '
+    : '';
+  if (!check.login) {
+    return `${first}Nocturne asks it for its name over SNMP. Nothing is changed on the device.`;
+  }
+  return check.snmp
+    ? `${first}Nocturne logs in, reads the prompt, disconnects, and asks for its name over SNMP. Nothing is changed on the device.`
+    : `${first}Nocturne logs in, reads the prompt and disconnects. Nothing is changed on the device.`;
+}
+
+/**
+ * For somebody with a switch that has nothing to type here. Most networks have
+ * more of these than of the others, and the wrong thing to do with one is to
+ * make up an address for it.
+ */
+function NoAddress() {
+  return (
+    <details className={styles.aside}>
+      <summary className={styles.asideSummary}>Does it have no address?</summary>
+      <div className={styles.asideBody}>
+        <p>
+          A switch without management has no address, no web page and no SNMP. There is nothing to
+          add here, because nothing could ask it anything.
+        </p>
+        <p>
+          Put it on the map instead: “Links drawn by hand” on{' '}
+          <Link to={destination('topology').path}>{destination('topology').label}</Link> draws it on
+          the port of the managed switch it hangs on, under any name you give it. That port is what
+          can be watched: whether the link is up, its traffic and its errors.
+        </p>
+        <p>
+          How to tell: a socket marked CONSOLE, or a light marked SYS that is on or blinks, means
+          that it can be managed. An ONV switch says it in the model name: with an M after the
+          number (POE33108PFM) it can be managed, without one (POE33108P) it cannot.
+        </p>
+      </div>
+    </details>
   );
 }

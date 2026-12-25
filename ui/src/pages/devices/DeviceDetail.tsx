@@ -18,12 +18,13 @@ import {
   Ellipsis,
   Pencil,
   Plug,
+  Radio,
   RefreshCw,
   Server,
   Trash,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   ConnectionTest,
@@ -71,6 +72,8 @@ import {
 } from './device';
 import { DeviceDrawer } from './DeviceDrawer';
 import { InterfaceDrawer } from './InterfaceDrawer';
+import { checkOfDevice, monitoredOf, snmpLogin } from './monitoring';
+import { PingAnswer, usePing } from './Ping';
 import { TestResult, TestResultPending } from './TestResult';
 import { useHasMethod } from '@/api/hooks';
 import { useBackup, useCollect } from './useCollect';
@@ -91,8 +94,16 @@ export default function DeviceDetail({ id }: { id: string }) {
   /** Set while one collected kind is open from the Data tab. */
   const [openKind, setOpenKind] = useState<Kind | null>(null);
   const [editing, setEditing] = useState(false);
-  const [test, setTest] = useState<ConnectionTest | null>(null);
+  /** The last test, and whether logging in was part of it. */
+  const [test, setTest] = useState<{ result: ConnectionTest; login: boolean } | null>(null);
   const [openInterface, setOpenInterface] = useState<Interface | null>(null);
+
+  /**
+   * `?edit=monitoring` opens the form at how the device is monitored, so that
+   * whoever says "SNMP cannot be read" can link to where that is put right.
+   */
+  const [search, setSearch] = useSearchParams();
+  const editAt = search.get('edit');
 
   const inventory = useRpc<DeviceRow[]>('devices.list', undefined, {
     invalidateOn: ['devices.changed'],
@@ -121,6 +132,13 @@ export default function DeviceDetail({ id }: { id: string }) {
   const canBackUp = useHasMethod('config.backup') === true;
   const runTest = useRpcMutation<ConnectionTest, { id: string }>('devices.test', {
     errorToast: 'The test could not be run',
+  });
+  const ping = usePing();
+  const canPing = useHasMethod('probe.ping') === true;
+  const setType = useRpcMutation<DeviceRow, DeviceUpdateParams>('devices.update', {
+    invalidates: ['devices.'],
+    successToast: 'Its device type is set',
+    errorToast: 'The device type was not set',
   });
   const remove = useRpcMutation<CountResult, { ids: string[] }>('devices.delete', {
     invalidates: ['devices.'],
@@ -152,8 +170,10 @@ export default function DeviceDetail({ id }: { id: string }) {
   });
 
   // A fresh test result belongs to the device it was run on.
+  const forgetPing = useEffectEvent(() => ping.clear());
   useEffect(() => {
     setTest(null);
+    forgetPing();
     setOpenKind(null);
   }, [id]);
 
@@ -174,9 +194,33 @@ export default function DeviceDetail({ id }: { id: string }) {
   };
 
   const onTest = async () => {
+    if (!data) return;
     setTest(null);
+    ping.clear();
     setTab('summary');
-    setTest(await runTest.mutateAsync({ id }));
+    const check = checkOfDevice(data);
+    if (check.by === 'ping') {
+      await ping.start(data.address);
+      return;
+    }
+    try {
+      const result = await runTest.mutateAsync({ id });
+      setTest({ result, login: check.by === 'test' && check.login });
+    } catch {
+      // Told as a toast: the test never ran.
+    }
+  };
+
+  const closeForm = () => {
+    setEditing(false);
+    if (editAt === null) return;
+    setSearch(
+      (now) => {
+        now.delete('edit');
+        return now;
+      },
+      { replace: true },
+    );
   };
 
   if (device.isError) {
@@ -206,6 +250,10 @@ export default function DeviceDetail({ id }: { id: string }) {
 
   const state = deviceStatus(data);
   const facts = data.state.facts;
+  const check = checkOfDevice(data);
+  const monitored = monitoredOf(data);
+  const logins = credentials.data;
+  const snmpWith = logins ? snmpLogin(monitored, logins) : null;
 
   const identity: KeyValueItem[] = [
     { label: 'Address', value: data.address || null, mono: true },
@@ -244,7 +292,27 @@ export default function DeviceDetail({ id }: { id: string }) {
       label: 'Round trip',
       value: data.state.rtt_ms == null ? null : `${data.state.rtt_ms.toFixed(1)} ms`,
     },
-    { label: 'Monitoring', value: data.monitor.enabled ? `Every ${formatDuration(data.monitor.interval_s * 1000)}` : 'Off' },
+    {
+      label: 'Monitoring',
+      value: data.monitor.enabled ? `Every ${formatDuration(data.monitor.interval_s * 1000)}` : 'Off',
+    },
+    ...(data.monitor.snmp && !data.lab
+      ? [
+          {
+            label: 'SNMP login',
+            value: snmpWith ? (
+              `${snmpWith.name}${data.monitor.snmp_port == null ? '' : ` · port ${data.monitor.snmp_port}`}`
+            ) : logins ? (
+              <span className={styles.lacking}>
+                <span className={styles.warnText}>None it can be asked with</span>
+                <Button size="sm" onClick={() => setSearch({ edit: 'monitoring' })}>
+                  Give it one…
+                </Button>
+              </span>
+            ) : null,
+          },
+        ]
+      : []),
     { label: 'Added', value: <TimeAgo at={data.created_at} /> },
   ];
 
@@ -275,12 +343,17 @@ export default function DeviceDetail({ id }: { id: string }) {
         </div>
         <div className={styles.actions}>
           <Button
-            icon={Plug}
-            loading={runTest.isPending}
-            disabled={data.transport === 'none'}
+            icon={check.by === 'ping' ? Radio : Plug}
+            loading={runTest.isPending || ping.running}
+            disabled={check.by === 'nothing' || (check.by === 'ping' && !canPing)}
+            title={
+              check.by === 'nothing'
+                ? 'Nothing is switched on for it that could be tried'
+                : undefined
+            }
             onClick={() => void onTest()}
           >
-            Test
+            {check.by === 'ping' ? 'Ping' : 'Test'}
           </Button>
           <Button
             variant="primary"
@@ -355,7 +428,23 @@ export default function DeviceDetail({ id }: { id: string }) {
           )}
           {!runTest.isPending && test && (
             <div className={styles.testSlot}>
-              <TestResult result={test} profileName={profileName} />
+              <TestResult
+                result={test.result}
+                login={test.login}
+                profileName={profileName}
+                profile={data.profile}
+                onUseProfile={
+                  setType.isPending
+                    ? undefined
+                    : (type) => setType.mutate({ id: data.id, profile: type })
+                }
+                onPing={canPing && !ping.asked ? () => void ping.start(data.address) : undefined}
+              />
+            </div>
+          )}
+          {ping.asked && (
+            <div className={styles.testSlot}>
+              <PingAnswer ping={ping} />
             </div>
           )}
 
@@ -498,10 +587,11 @@ export default function DeviceDetail({ id }: { id: string }) {
       )}
 
       <DeviceDrawer
-        open={editing}
+        open={editing || editAt !== null}
+        at={editAt === 'monitoring' ? 'monitoring' : undefined}
         device={data}
         devices={inventory.data ?? []}
-        onClose={() => setEditing(false)}
+        onClose={closeForm}
       />
     </Page>
   );

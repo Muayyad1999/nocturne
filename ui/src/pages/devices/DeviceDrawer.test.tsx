@@ -1,0 +1,396 @@
+// @vitest-environment happy-dom
+/**
+ * The device form as somebody uses it who has a switch that can only be
+ * watched: what is asked for, what is sent, and what is said when something is
+ * missing. The engine is replaced by a small one that keeps what it is given;
+ * the real one is driven in Chromium by `tests/device-login.spec.ts`.
+ */
+
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RpcError } from '@/api/errors';
+import { createQueryClient } from '@/api/queryClient';
+import type {
+  ConnectionTest,
+  Credential,
+  CredentialInput,
+  DeviceInput,
+  DeviceRow,
+} from '@/api/types/core';
+import { DeviceDrawer, type DeviceDrawerProps } from './DeviceDrawer';
+import { COMMUNITY, deviceRow, login } from './fixtures';
+
+type Params = Record<string, unknown>;
+
+const backend = vi.hoisted(() => ({
+  rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>(),
+}));
+
+vi.mock('@/api/client', () => ({
+  rpc: backend.rpc,
+  subscribe: () => () => undefined,
+}));
+
+/** What the small engine holds and answers. */
+let logins: Credential[];
+let answers: Record<string, (params: Params) => unknown>;
+
+const TESTED: ConnectionTest = {
+  ok: true,
+  elapsed_ms: 14,
+  profile_detected: false,
+  warnings: [],
+  snmp: {
+    ok: true,
+    sys_name: 'block-c',
+    sys_descr: 'Cisco IOS Software, C2960X Software',
+    detection: { profile_id: 'cisco_ios', method: 'snmp', evidence: 'Cisco IOS Software' },
+    warnings: [],
+    elapsed_ms: 14,
+  },
+};
+
+let queryClient: QueryClient;
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+const onClose = vi.fn();
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await new Promise((done) => setTimeout(done, 0));
+  });
+}
+
+async function show(props: Partial<DeviceDrawerProps> = {}): Promise<void> {
+  act(() =>
+    root?.render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <DeviceDrawer open device={null} devices={[]} onClose={onClose} {...props} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  );
+  await settle();
+}
+
+/** The control a label belongs to, by what the label says. */
+function field(label: string): HTMLInputElement {
+  const found = [...document.querySelectorAll('label')].find(
+    (candidate) => candidate.childNodes[0]?.textContent === label || candidate.textContent === label,
+  );
+  const control = found?.htmlFor ? document.getElementById(found.htmlFor) : found?.querySelector('input');
+  if (!control) throw new Error(`there is no field called “${label}”`);
+  return control as HTMLInputElement;
+}
+
+const said = (control: HTMLElement) =>
+  document.getElementById(control.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
+
+async function type(label: string, value: string): Promise<void> {
+  const control = field(label);
+  const prototype = control instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(prototype.prototype, 'value')?.set?.call(control, value);
+    control.dispatchEvent(
+      new Event(control instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }),
+    );
+  });
+  await settle();
+}
+
+function button(name: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll('button')].find(
+    (candidate) => candidate.textContent?.trim() === name,
+  );
+  if (!found) throw new Error(`there is no button “${name}”`);
+  return found;
+}
+
+async function press(name: string): Promise<void> {
+  act(() => button(name).click());
+  await settle();
+}
+
+async function flip(label: string): Promise<void> {
+  act(() => field(label).click());
+  await settle();
+}
+
+const sent = (method: string) =>
+  backend.rpc.mock.calls.filter(([name]) => name === method).map(([, params]) => params as Params);
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  logins = [];
+  onClose.mockReset();
+  answers = {
+    'app.methods': () => ['devices.test', 'probe.ping'],
+    'credentials.list': () => logins,
+    'profiles.list': () => ({ profiles: [{ id: 'cisco_ios', name: 'Cisco IOS' }], problems: [] }),
+    'credentials.create': (params) => {
+      const input = params as CredentialInput;
+      const made = login(input.name ?? '', {
+        version: input.snmp_version ?? '',
+        has_community: Boolean(input.snmp_community),
+      });
+      logins = [...logins, made];
+      return made;
+    },
+    'devices.create': (params) => {
+      const { monitor, ...input } = params as DeviceInput;
+      return deviceRow({ ...input, id: 'new', port: null, monitor: monitor as DeviceRow['monitor'] });
+    },
+    'devices.update': (params) => {
+      const { monitor, ...input } = params as unknown as DeviceInput & { id: string };
+      return deviceRow({ ...input, port: null, monitor: monitor as DeviceRow['monitor'], updated_at: 2 });
+    },
+    'devices.test': () => TESTED,
+  };
+  backend.rpc.mockReset();
+  backend.rpc.mockImplementation(async (method, params) => {
+    const answer = answers[method];
+    if (!answer) throw new RpcError('unknown_method', `no such method: ${method}`);
+    return answer((params ?? {}) as Params);
+  });
+  queryClient = createQueryClient();
+  host = document.createElement('div');
+  host.id = 'root';
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  queryClient.clear();
+});
+
+const SNMP = 'Interface counters and health over SNMP';
+
+describe('a device that is only monitored', () => {
+  it('can be given a community where SNMP is switched on, and it is kept with the device', async () => {
+    await show();
+    await type('Connection', 'none');
+    await type('Address', '10.0.4.2');
+    await flip(SNMP);
+    // There is no login that could be chosen, so one is asked for at once.
+    await type('Community', 'campusread');
+    await type('SNMP port', '1161');
+    // Not "Save this login" first: what was typed must not be lost.
+    await press('Add device');
+
+    expect(sent('credentials.create')).toEqual([
+      { name: 'SNMP', snmp_version: 'v2c', snmp_community: 'campusread' },
+    ]);
+    const [added] = sent('devices.create') as DeviceInput[];
+    expect(added).toMatchObject({ transport: 'none', address: '10.0.4.2', credential_id: '' });
+    expect(added?.monitor).toMatchObject({
+      snmp: true,
+      snmp_credential_id: 'snmp',
+      snmp_port: 1161,
+      interval_s: 60,
+    });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('is not saved with SNMP switched on and nothing to ask it with', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    await show();
+    await type('Connection', 'none');
+    await type('Address', '10.0.4.2');
+    await flip(SNMP);
+    expect(field('SNMP login').getAttribute('aria-invalid')).toBeNull();
+    await press('Add device');
+
+    expect(sent('devices.create')).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(said(field('SNMP login'))).toContain('Choose one or make a new one');
+    expect(document.activeElement).toBe(field('SNMP login'));
+  });
+
+  it('says what is missing in the login that is being typed', async () => {
+    await show();
+    await type('Connection', 'none');
+    await type('Address', '10.0.4.2');
+    await flip(SNMP);
+    await press('Add device');
+    expect(sent('credentials.create')).toEqual([]);
+    expect(said(field('Community'))).toContain('Type the community');
+    expect(document.activeElement).toBe(field('Community'));
+  });
+
+  it('has no second port and no login above, which nothing would use', async () => {
+    await show();
+    expect(field('Port')).toBeDefined();
+    await type('Connection', 'none');
+    expect(() => field('Port')).toThrow();
+    expect(() => field('Credential')).toThrow();
+  });
+});
+
+describe('a device that is logged in to', () => {
+  it('uses the community of its own login without being asked for another', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    const device = deviceRow({ credential_id: 'campus' });
+    await show({ device, devices: [device] });
+    await flip(SNMP);
+    expect(field('SNMP login').value).toBe('The same as above');
+    await press('Save changes');
+    const [change] = sent('devices.update') as DeviceInput[];
+    expect(change?.credential_id).toBe('campus');
+    expect(change?.monitor).toMatchObject({ snmp: true, snmp_credential_id: null });
+  });
+
+  it('keeps the SNMP login it has when something else is edited', async () => {
+    logins = [login('Plain'), login('Campus', COMMUNITY)];
+    const device = deviceRow({
+      credential_id: 'plain',
+      monitor: {
+        enabled: true,
+        icmp: true,
+        snmp: true,
+        snmp_credential_id: 'campus',
+        snmp_port: 1161,
+        interval_s: 300,
+      },
+    });
+    await show({ device, devices: [device] });
+    expect(field('SNMP login').value).toBe('Campus');
+    await type('Site', 'Annex');
+    await press('Save changes');
+    const [change] = sent('devices.update') as DeviceInput[];
+    expect(change).toMatchObject({ site: 'Annex', credential_id: 'plain', monitor: device.monitor });
+  });
+});
+
+describe('an open form', () => {
+  it('is not put back by a poll, and takes what was changed elsewhere in the rest', async () => {
+    const device = deviceRow({ site: 'HQ', role: 'access' });
+    await show({ device, devices: [device] });
+    await type('Site', 'Annex');
+
+    // The same device a poll later: another object, the same settings.
+    const polled = { ...device, state: { ...device.state, reachable: true, last_checked: 5 } };
+    await show({ device: polled, devices: [polled] });
+    expect(field('Site').value).toBe('Annex');
+
+    const elsewhere = { ...polled, site: 'Cellar', role: 'core', updated_at: 9 };
+    await show({ device: elsewhere, devices: [elsewhere] });
+    expect(field('Site').value).toBe('Annex');
+    expect(field('Role').value).toBe('core');
+  });
+
+  it('says a refusal at the field it is about', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    answers['devices.update'] = () => {
+      throw new RpcError('invalid', 'the selected SNMP login no longer exists', {
+        field: 'monitor.snmp_credential_id',
+      });
+    };
+    const device = deviceRow({
+      transport: 'none',
+      monitor: { enabled: true, icmp: true, snmp: true, snmp_credential_id: 'campus', interval_s: 60 },
+    });
+    await show({ device, devices: [device] });
+    await type('Site', 'Annex');
+    await press('Save changes');
+    expect(said(field('SNMP login'))).toBe('the selected SNMP login no longer exists');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('opened for how a device is monitored starts at the login that is missing', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    const device = deviceRow({
+      transport: 'none',
+      monitor: { enabled: true, icmp: true, snmp: true, interval_s: 60 },
+    });
+    await show({ device, devices: [device], at: 'monitoring' });
+    expect(document.activeElement).toBe(field('SNMP login'));
+    // Somebody was sent here by "SNMP cannot be read": it says why at once.
+    expect(said(field('SNMP login'))).toContain('There is no login to ask it with');
+  });
+});
+
+describe('“Check it works”', () => {
+  const monitored = deviceRow({
+    transport: 'none',
+    monitor: { enabled: true, icmp: true, snmp: true, snmp_credential_id: 'campus', interval_s: 60 },
+  });
+
+  it('asks SNMP of a device that is only monitored, and offers the type it was recognised as', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    await show({ device: monitored, devices: [monitored] });
+    await press('Test SNMP');
+    expect(sent('devices.test')).toEqual([{ id: 'sw1' }]);
+    const answer = document.querySelector('[role="status"]')?.textContent ?? '';
+    expect(answer).toContain('SNMP answers: it calls itself block-c');
+    expect(answer).not.toContain('Log in');
+
+    await press('Use this device type');
+    expect(field('Device type').value).toBe('Cisco IOS');
+    await press('Save changes');
+    expect(sent('devices.update')[0]).toMatchObject({ profile: 'cisco_ios' });
+  });
+
+  it('says that it saves first when something was changed', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    await show({ device: monitored, devices: [monitored] });
+    await type('SNMP port', '1161');
+    await press('Save and test SNMP');
+    expect(sent('devices.update')).toHaveLength(1);
+    expect(sent('devices.test')).toHaveLength(1);
+    // Saved now: the next press only tests.
+    expect(button('Test SNMP')).toBeDefined();
+  });
+
+  it('pings a device that is only watched for being there, before it is saved', async () => {
+    answers['probe.ping'] = () => ({ job_id: 'j1', run_id: 'r1' });
+    answers['jobs.get'] = () => ({
+      id: 'j1',
+      state: 'succeeded',
+      result: { address: '10.0.4.9', sent: 3, received: 3, avg_ms: 0.42 },
+    });
+    await show();
+    await type('Connection', 'none');
+    await type('Address', '10.0.4.9');
+    await press('Ping it');
+    expect(sent('probe.ping')).toEqual([{ host: '10.0.4.9', count: 3 }]);
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('It answers: 3 of 3, 0.4 ms');
+    expect(sent('devices.create')).toEqual([]);
+  });
+
+  it('offers a ping when SNMP is silent, to tell a dead switch from a wrong community', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    answers['devices.test'] = (): ConnectionTest => ({
+      ok: false,
+      failed_at: 'snmp',
+      elapsed_ms: 6000,
+      profile_detected: false,
+      warnings: [],
+      snmp: {
+        ok: false,
+        warnings: [],
+        elapsed_ms: 6000,
+        error: { code: 'timeout', message: '`sw1` does not answer SNMP at 10.0.0.1:161' },
+      },
+    });
+    answers['probe.ping'] = () => ({ job_id: 'j1', run_id: 'r1' });
+    answers['jobs.get'] = () => ({
+      id: 'j1',
+      state: 'succeeded',
+      result: { address: '10.0.0.1', sent: 3, received: 0, avg_ms: null },
+    });
+    await show({ device: monitored, devices: [monitored] });
+    await press('Test SNMP');
+    expect(document.body.textContent).toContain('SNMP does not answer');
+    await press('Ping it');
+    expect(document.body.textContent).toContain('No answer to 3 pings');
+  });
+});

@@ -51,3 +51,28 @@
   color: var(--text-3);
   font-size: var(--fs-12);
 }
+
+.withButton {
+  display: flex;
+  gap: var(--sp-8);
+}
+
+.withButton > :first-child {
+  flex: 1 1 0;
+}
+
+.error {
+  margin: var(--sp-4) 0 0;
+  color: var(--crit);
+  font-size: var(--fs-12);
+}
+
+.caution {
+  margin: 0;
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}

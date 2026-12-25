@@ -805,7 +805,7 @@ fn login_error(device: &Device, err: DriverError) -> AppError {
 // ----------------------------------------------------------------------- rpc
 
 mod try_snmp;
-pub use try_snmp::SnmpTest;
+pub use try_snmp::SnmpAnswer;
 
 /// The outcome of "Test connection".
 ///
@@ -828,7 +828,7 @@ pub struct ConnectionTest {
     pub detection: Option<Detection>,
     pub warnings: Vec<String>,
     /// Whether it answers SNMP; `None` when that is not switched on for it.
-    pub snmp: Option<SnmpTest>,
+    pub snmp: Option<SnmpAnswer>,
 }
 
 /// Try what is switched on for a device: its command line, SNMP, or both.
