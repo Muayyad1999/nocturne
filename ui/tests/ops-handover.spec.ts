@@ -155,6 +155,10 @@ async function handovers(rpc: Rpc): Promise<HandoverListResult['handovers']> {
   return (await rpc<HandoverListResult>('handover.list')).handovers;
 }
 
+/** The way back that the notice with these words offers. */
+const undo = (page: Page, words: string): Locator =>
+  page.getByRole('status').filter({ hasText: words }).getByRole('button', { name: 'Undo' });
+
 /** Who sits at this browser, as if they had typed it here before. */
 async function sitsDown(page: Page, name: string): Promise<void> {
   await page.addInitScript((who) => {
@@ -223,7 +227,7 @@ test('a note for the shift is one key and one line, and knows what the page is a
   const before = (await rpc<LogListResult>('ops.log.list')).lines;
   await lines.last().getByRole('button', { name: /^Remove the line of/ }).click();
   await expect(lines).toHaveCount(1, { timeout: 30_000 });
-  await page.getByRole('button', { name: 'Undo' }).last().click();
+  await undo(page, 'The line is removed').click();
   await expect(lines).toHaveCount(2, { timeout: 30_000 });
   const after = (await rpc<LogListResult>('ops.log.list')).lines;
   expect(after.map((entry) => [entry.at, entry.text, entry.author, entry.device?.id])).toEqual(
@@ -263,7 +267,7 @@ test('a handover survives a look at an alert', async ({ page, request, context }
   // Thrown away by mistake, and back.
   await page.getByRole('button', { name: 'Throw it away' }).click();
   await expect(notesBox(page)).toHaveValue('');
-  await page.getByRole('button', { name: 'Undo' }).last().click();
+  await undo(page, 'What you wrote is thrown away').click();
   await expect(notesBox(page)).toHaveValue(/the pump is loud/);
   await notesBox(page).fill(HASANS_WORDS);
 
@@ -418,6 +422,13 @@ test('the Overview asks until somebody has taken over, by name', async ({ page, 
   });
   await expect(form).toHaveCount(0);
 
+  // Pressed too early: the notice has the way back, and it waits again.
+  await undo(page, 'Omar has taken over').click();
+  await expect(form).toBeVisible({ timeout: 30_000 });
+  await form.getByRole('textbox', { name: 'Your name' }).fill('Omar');
+  await page.keyboard.press('Enter');
+  await expect(form).toHaveCount(0, { timeout: 30_000 });
+
   // A second one does not take his place.
   await expect(rpc('handover.take_over', { id: written.sara, author: 'Ali' })).rejects.toThrow(
     /conflict.*Omar/,
@@ -545,7 +556,16 @@ test('a link from the audit trail opens its note, its handover and its report', 
   await rpc('notes.delete', { id: note.id });
   await goTo(page, `/ops/notes?note=${note.id}`);
   await expect(page.getByText('That note is not here any more')).toBeVisible({ timeout: 30_000 });
-  await goTo(page, link('nosuchhandover00'));
+  // Deleting one from its own page leads back to where the next is written.
+  const third = await rpc<SavedHandover>('handover.save', { since: night.began, author: 'Ali' });
+  await goTo(page, link(third.id));
+  await page.getByRole('button', { name: 'More for this handover' }).click();
+  await page.getByRole('menuitem', { name: 'Delete it…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete it' }).click();
+  await expect(notesBox(page)).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/\/ops\/handover$/);
+  expect((await handovers(rpc)).map((one) => one.id)).not.toContain(third.id);
+  await goTo(page, link(third.id));
   await expect(page.getByText('That handover is not here any more')).toBeVisible({ timeout: 30_000 });
   await goTo(page, '/ops/reports?report=nosuchreport0000');
   await expect(page.getByText('That report is not kept any more')).toBeVisible({ timeout: 30_000 });

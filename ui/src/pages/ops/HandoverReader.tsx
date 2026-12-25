@@ -37,6 +37,7 @@ import {
   useGiveBack,
   useLastHandover,
   useSavedHandover,
+  useStillHere,
   useTakeOver,
 } from './data';
 import { ExportDialog } from './ExportDialog';
@@ -53,6 +54,10 @@ export function HandoverReader({ id, onChange }: { id: string; onChange: () => v
   const saved = useSavedHandover(id);
   const last = useLastHandover();
   const newest = last.data?.handovers[0];
+  const stillHere = useStillHere();
+  const remove = useDeleteHandover(() => {
+    if (stillHere()) void navigate('/ops/handover');
+  });
 
   if (saved.isError) {
     return (
@@ -89,6 +94,7 @@ export function HandoverReader({ id, onChange }: { id: string; onChange: () => v
       // is still waiting for somebody.
       isNewest={newest === undefined || newest.id === id}
       onChange={onChange}
+      onDelete={() => remove.mutate({ id })}
     />
   );
 }
@@ -97,16 +103,26 @@ function Read({
   saved,
   isNewest,
   onChange,
+  onDelete,
 }: {
   saved: SavedHandover;
   isNewest: boolean;
   onChange: () => void;
+  onDelete: () => void;
 }) {
   const navigate = useNavigate();
   const [exporting, setExporting] = useState(false);
-  const giveBack = useGiveBack();
   const takeOver = useTakeOver();
-  const remove = useDeleteHandover();
+  const by = saved.taken_over?.by;
+  const giveBack = useGiveBack(() =>
+    toast.success('Nobody has taken it over', {
+      description: 'It waits on the Overview again.',
+      action:
+        by === undefined
+          ? undefined
+          : { label: 'Undo', onSelect: () => takeOver.mutate({ id: saved.id, author: by }) },
+    }),
+  );
   const title = titleOf(saved);
 
   const mineFromThere = () => {
@@ -123,23 +139,6 @@ function Read({
     void navigate('/ops/handover');
   };
 
-  const notTaken = () => {
-    const by = saved.taken_over?.by;
-    giveBack.mutate(
-      { id: saved.id },
-      {
-        onSuccess: () =>
-          toast.success('Nobody has taken it over', {
-            description: 'It waits on the Overview again.',
-            action:
-              by === undefined
-                ? undefined
-                : { label: 'Undo', onSelect: () => takeOver.mutate({ id: saved.id, author: by }) },
-          }),
-      },
-    );
-  };
-
   const takeAway = async () => {
     const sure = await confirm({
       title: `Delete the ${title.replace(/^H/, 'h')}?`,
@@ -148,8 +147,7 @@ function Read({
       confirmLabel: 'Delete it',
       tone: 'danger',
     });
-    if (!sure) return;
-    remove.mutate({ id: saved.id }, { onSuccess: () => void navigate('/ops/handover') });
+    if (sure) onDelete();
   };
 
   return (
@@ -178,7 +176,13 @@ function Read({
           items={[
             { label: 'Change it…', icon: PenLine, onSelect: onChange },
             ...(saved.taken_over
-              ? [{ label: 'Nobody has taken it over', icon: Undo2, onSelect: notTaken }]
+              ? [
+                  {
+                    label: 'Nobody has taken it over',
+                    icon: Undo2,
+                    onSelect: () => giveBack.mutate({ id: saved.id }),
+                  },
+                ]
               : []),
             {
               label: 'Delete it…',
@@ -276,8 +280,14 @@ function TakeOver({ saved }: { saved: SavedHandover }) {
   const [name, setName] = useState(author === saved.author ? '' : author);
   const [unsigned, setUnsigned] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  const takeOver = useTakeOver();
   const giveBack = useGiveBack();
+  const takeOver = useTakeOver((stored) => {
+    const by = stored.taken_over?.by ?? '';
+    setAuthor(by);
+    toast.success(`${by} has taken over`, {
+      action: { label: 'Undo', onSelect: () => giveBack.mutate({ id: stored.id }) },
+    });
+  });
   const before = handoverInConflict(takeOver.error);
 
   const take = (event: FormEvent) => {
@@ -289,17 +299,7 @@ function TakeOver({ saved }: { saved: SavedHandover }) {
       field.current?.focus();
       return;
     }
-    takeOver.mutate(
-      { id: saved.id, author: by },
-      {
-        onSuccess: () => {
-          setAuthor(by);
-          toast.success(`${by} has taken over`, {
-            action: { label: 'Undo', onSelect: () => giveBack.mutate({ id: saved.id }) },
-          });
-        },
-      },
-    );
+    takeOver.mutate({ id: saved.id, author: by });
   };
 
   return (

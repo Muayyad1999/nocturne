@@ -56,7 +56,11 @@ export function LogComposer({
   const time = useRef<HTMLInputElement>(null);
   const field = useMergedRefs(text, ref);
 
-  const add = useAddLogLine(() => typed.forget());
+  const add = useAddLogLine((stored) => {
+    typed.forget();
+    setNaming(false);
+    onWritten?.(stored);
+  });
   const line = typed.value;
   const calling = line.called !== null;
 
@@ -73,13 +77,7 @@ export function LogComposer({
       return;
     }
     setMissing(null);
-    add.mutate(ready.send, {
-      onSuccess: (stored) => {
-        setNaming(false);
-        text.current?.focus();
-        onWritten?.(stored);
-      },
-    });
+    add.mutate(ready.send, { onSuccess: () => text.current?.focus() });
   };
 
   const change = (part: Partial<typeof line>) => {

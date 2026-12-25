@@ -1627,7 +1627,10 @@ impl Composer {
                     &removed.item.name,
                     Target {
                         device_id: Some(id.clone()),
-                        ..Target::new("audit", removed.item.from.trim_start_matches("audit entry "))
+                        ..Target::new(
+                            "audit",
+                            removed.item.from.trim_start_matches("audit entry "),
+                        )
                     },
                 ),
                 None => Say::default().words(text::one_line(&removed.item.name)),

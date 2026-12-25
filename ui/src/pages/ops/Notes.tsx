@@ -36,7 +36,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { plural } from '@/lib/format';
 import { useAuthor } from './author';
-import { useDeleteNote, useNote, useNotes, useSaveNote } from './data';
+import { useDeleteNote, useNote, useNotes, useSaveNote, useStillHere } from './data';
 import styles from './Notes.module.css';
 import opsStyles from './Ops.module.css';
 import { instant } from './ops';
@@ -180,7 +180,11 @@ function Editor({
 }) {
   const existing = useNote(id);
   const save = useSaveNote();
-  const remove = useDeleteNote();
+  // Another note can be open by the time this one is gone.
+  const stillHere = useStillHere();
+  const remove = useDeleteNote(() => {
+    if (stillHere()) onCancel();
+  });
   const [author, setAuthor] = useAuthor();
 
   const note = existing.data;
@@ -252,7 +256,7 @@ function Editor({
                   confirmLabel: 'Delete it',
                   tone: 'danger',
                 });
-                if (sure) remove.mutate({ id }, { onSuccess: () => onCancel() });
+                if (sure) remove.mutate({ id });
               }}
             />
           )}

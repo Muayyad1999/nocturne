@@ -250,8 +250,39 @@ export function useSavedHandover(id: string | null) {
 
 const HANDOVER_WRITES = ['handover.', 'overview.', 'audit.'];
 
+/**
+ * A write whose answer can take away what it was pressed on: the row of a line
+ * that is removed, the form that is filled in. What follows it — the Undo, the
+ * way back to the list — is `arrived` and no callback of `mutate`: those go
+ * with the button and are then never called.
+ */
+function useWrite<T, P>(
+  method: string,
+  {
+    invalidates,
+    errorToast,
+    arrived,
+  }: {
+    invalidates: string[];
+    errorToast: string | false;
+    arrived?: (answer: T, params: P) => void;
+  },
+): UseMutationResult<T, RpcError, P> {
+  const queryClient = useQueryClient();
+  return useMutation<T, RpcError, P>({
+    mutationFn: (params) => rpc<T>(method, params),
+    onSuccess: async (answer, params) => {
+      arrived?.(answer, params);
+      await invalidateMethods(queryClient, invalidates);
+    },
+    onError: (error) => {
+      if (errorToast !== false) toast.error(errorToast, { description: error.message });
+    },
+  });
+}
+
 /** Is whoever asked still looking? What arrives later is told in a toast. */
-function useStillHere(): () => boolean {
+export function useStillHere(): () => boolean {
   const here = useRef(true);
   useEffect(() => {
     here.current = true;
@@ -296,24 +327,27 @@ export function handoverInConflict(error: unknown): SavedHandover | null {
   return details?.handover ?? null;
 }
 
-export function useTakeOver() {
-  return useRpcMutation<SavedHandover, HandoverTakeOverParams>('handover.take_over', {
+export function useTakeOver(arrived?: (stored: SavedHandover) => void) {
+  return useWrite<SavedHandover, HandoverTakeOverParams>('handover.take_over', {
     invalidates: HANDOVER_WRITES,
     errorToast: false,
+    arrived,
   });
 }
 
-export function useGiveBack() {
-  return useRpcMutation<SavedHandover, { id: string }>('handover.give_back', {
+export function useGiveBack(arrived?: () => void) {
+  return useWrite<SavedHandover, { id: string }>('handover.give_back', {
     invalidates: HANDOVER_WRITES,
     errorToast: 'That could not be taken back',
+    arrived,
   });
 }
 
-export function useDeleteHandover() {
-  return useRpcMutation<{ deleted: boolean }, { id: string }>('handover.delete', {
+export function useDeleteHandover(arrived: () => void) {
+  return useWrite<{ deleted: boolean }, { id: string }>('handover.delete', {
     invalidates: HANDOVER_WRITES,
     errorToast: 'That saved handover could not be deleted',
+    arrived,
   });
 }
 
@@ -336,9 +370,11 @@ export function useAddLogLine(arrived: (line: LogLine) => void) {
   const stillHere = useStillHere();
   return useMutation<LogLine, RpcError, LogAddParams>({
     mutationFn: (params) => rpc<LogLine>('ops.log.add', params),
-    onSuccess: async (line) => {
+    onSuccess: (line) => {
       arrived(line);
-      await invalidateMethods(queryClient, LOG_WRITES);
+      // Not waited for: the next line can be typed while the whole handover
+      // is read again.
+      void invalidateMethods(queryClient, LOG_WRITES);
     },
     onError: (error) => {
       if (stillHere()) return;
@@ -349,10 +385,11 @@ export function useAddLogLine(arrived: (line: LogLine) => void) {
   });
 }
 
-export function useDeleteLogLine() {
-  return useRpcMutation<{ deleted: boolean }, { id: string }>('ops.log.delete', {
+export function useDeleteLogLine(arrived: () => void) {
+  return useWrite<{ deleted: boolean }, { id: string }>('ops.log.delete', {
     invalidates: LOG_WRITES,
     errorToast: 'That line could not be removed',
+    arrived,
   });
 }
 
@@ -423,10 +460,11 @@ export function useSaveNote() {
   });
 }
 
-export function useDeleteNote() {
-  return useRpcMutation<{ deleted: boolean }, { id: string }>('notes.delete', {
+export function useDeleteNote(arrived: () => void) {
+  return useWrite<{ deleted: boolean }, { id: string }>('notes.delete', {
     invalidates: ['notes.', 'audit.'],
     errorToast: 'The note could not be deleted',
+    arrived,
   });
 }
 

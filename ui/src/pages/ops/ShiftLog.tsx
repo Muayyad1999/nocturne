@@ -80,28 +80,21 @@ export function ShiftLog({ since, until }: { since: number; until: number | null
 }
 
 function Row({ line }: { line: LogLine }) {
-  const remove = useDeleteLogLine();
-  const today = formatDate(line.at) === formatDate(Date.now());
-
-  const take = () =>
-    remove.mutate(
-      { id: line.id },
-      {
-        onSuccess: () =>
-          toast.success('The line is removed', {
-            action: {
-              label: 'Undo',
-              onSelect: () => {
-                rpc('ops.log.add', lineAgain(line)).catch((error: unknown) =>
-                  toast.error('The line could not be put back', {
-                    description: error instanceof Error ? error.message : undefined,
-                  }),
-                );
-              },
-            },
-          }),
+  const remove = useDeleteLogLine(() =>
+    toast.success('The line is removed', {
+      action: {
+        label: 'Undo',
+        onSelect: () => {
+          rpc('ops.log.add', lineAgain(line)).catch((error: unknown) =>
+            toast.error('The line could not be put back', {
+              description: error instanceof Error ? error.message : undefined,
+            }),
+          );
+        },
       },
-    );
+    }),
+  );
+  const today = formatDate(line.at) === formatDate(Date.now());
 
   return (
     <li className={styles.line} data-testid="log-line">
@@ -148,7 +141,7 @@ function Row({ line }: { line: LogLine }) {
         className={styles.remove}
         aria-label={`Remove the line of ${clock(line.at)}`}
         loading={remove.isPending}
-        onClick={take}
+        onClick={() => remove.mutate({ id: line.id })}
       />
     </li>
   );
