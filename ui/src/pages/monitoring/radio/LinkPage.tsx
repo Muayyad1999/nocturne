@@ -65,9 +65,17 @@ export interface RadioLinkPageProps {
 
 export function RadioLinkPage({ id, onBack }: RadioLinkPageProps) {
   const link = useRadioLink(id);
+  // Held here because the news that a link was deleted can be faster than the
+  // answer to whoever deleted it, and takes everything below away, with what
+  // was still to be done there.
+  const remove = useRpcMutation<unknown, { id: string }>('radio.link.delete', {
+    invalidates: ['radio.links', 'radio.status'],
+    errorToast: 'The link was not deleted',
+  });
+  const leaving = remove.variables?.id === id && (remove.isPending || remove.isSuccess);
 
   // Deleted while the page was open: what was read before is of nothing now.
-  const gone = link.error?.code === 'not_found';
+  const gone = link.error?.code === 'not_found' && !leaving;
   if (!link.data || gone) {
     return (
       <Page>
@@ -103,8 +111,10 @@ export function RadioLinkPage({ id, onBack }: RadioLinkPageProps) {
   return (
     <LinkView
       detail={link.data}
-      stale={link.error ? { message: link.error.message, at: link.dataUpdatedAt } : null}
+      stale={link.error && !leaving ? { message: link.error.message, at: link.dataUpdatedAt } : null}
+      leaving={leaving}
       onBack={onBack}
+      onDelete={() => remove.mutate({ id }, { onSuccess: onBack })}
     />
   );
 }
@@ -112,12 +122,17 @@ export function RadioLinkPage({ id, onBack }: RadioLinkPageProps) {
 function LinkView({
   detail,
   stale,
+  leaving,
   onBack,
+  onDelete,
 }: {
   detail: LinkDetail;
   /** The latest read of the page itself failed: what is shown is from `at`. */
   stale: { message: string; at: number } | null;
+  /** The link is being deleted from here. */
+  leaving: boolean;
   onBack: () => void;
+  onDelete: () => void;
 }) {
   const { link } = detail;
   const queryClient = useQueryClient();
@@ -135,10 +150,6 @@ function LinkView({
   const canDelete = useHasMethod('radio.link.delete') === true;
   const { data: methods } = useRpc<string[]>('app.methods');
   const plans = methods === undefined || REQUESTS.some((method) => methods.includes(method));
-  const remove = useRpcMutation<unknown, { id: string }>('radio.link.delete', {
-    invalidates: ['radio.links', 'radio.status'],
-    errorToast: 'The link was not deleted',
-  });
 
   const names: Names = [endName(link.ends[0], inventory), endName(link.ends[1], inventory)];
   const ours = link.ends.map((end) => end.device_id).filter((device) => device != null);
@@ -152,7 +163,7 @@ function LinkView({
     if (ours.includes(device_id)) void invalidateMethods(queryClient, ['metrics.query_many', 'metrics.series']);
   });
 
-  const onDelete = async () => {
+  const askToDelete = async () => {
     const ok = await confirm({
       title: `Delete the link ${airText(link.name)}?`,
       description:
@@ -160,7 +171,7 @@ function LinkView({
       confirmLabel: 'Delete the link',
       tone: 'danger',
     });
-    if (ok) remove.mutate({ id: link.id }, { onSuccess: onBack });
+    if (ok) onDelete();
   };
 
   return (
@@ -201,11 +212,11 @@ function LinkView({
             {canDelete && (
               <DropdownMenu
                 aria-label="More for this link"
-                trigger={<IconButton size="sm" icon={Ellipsis} aria-label="More" loading={remove.isPending} />}
+                trigger={<IconButton size="sm" icon={Ellipsis} aria-label="More" loading={leaving} />}
                 items={[
                   link.state === 'executing'
                     ? { label: 'Not deleted while a change of it runs', disabled: true, onSelect: () => undefined }
-                    : { label: 'Delete the link…', icon: Trash, tone: 'danger', onSelect: () => void onDelete() },
+                    : { label: 'Delete the link…', icon: Trash, tone: 'danger', onSelect: () => void askToDelete() },
                 ]}
               />
             )}

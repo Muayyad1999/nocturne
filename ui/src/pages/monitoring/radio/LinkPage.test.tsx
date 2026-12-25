@@ -655,6 +655,45 @@ describe('what a person says about the link', () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
+  /** A deletion that everybody hears of before whoever asked for it is answered. */
+  const newsFirst = (answer: () => null) => {
+    world.overrides['radio.link.delete'] = async () => {
+      world.links = world.links.filter((entry) => entry.detail.link.id !== 'rl-tower');
+      emit('radio.link.changed', { id: 'rl-tower' });
+      await new Promise((done) => setTimeout(done, 5_000));
+      return answer();
+    };
+  };
+
+  it('is deleted for whoever deletes it without the words for somebody who finds it gone', async () => {
+    newsFirst(() => null);
+    await open();
+    await press('More');
+    await press('Delete the link…');
+    await press('Delete the link');
+    await later(4_000);
+    expect(world.asked('radio.link.get').length).toBeGreaterThan(1);
+    expect(text()).not.toContain('This link is no longer there');
+    expect(text()).not.toContain('could not be brought up to date');
+    expect(back).not.toHaveBeenCalled();
+    await later(2_000);
+    expect(back).toHaveBeenCalledOnce();
+    expect(text()).not.toContain('This link is no longer there');
+  });
+
+  it('is gone all the same when somebody else was faster in deleting it', async () => {
+    newsFirst(() => {
+      throw new Refusal('not_found', 'there is no radio link rl-tower');
+    });
+    await open();
+    await press('More');
+    await press('Delete the link…');
+    await press('Delete the link');
+    await later(6_000);
+    expect(back).not.toHaveBeenCalled();
+    expect(text()).toContain('This link is no longer there');
+  });
+
   it('is not deleted under a change that is being applied, and the menu says why', async () => {
     world.find('rl-tower').detail.link.state = 'executing';
     await open();

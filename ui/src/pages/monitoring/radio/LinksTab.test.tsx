@@ -410,4 +410,28 @@ describe('an evaluation of a link that proposes nothing', () => {
       ['error', 'BTS-0000 to CPE-0000 could not be evaluated', 'no traffic was read'],
     ]);
   });
+
+  it('is told for every link when several are asked for before the first has ended', async () => {
+    world.links = manyLinks(3);
+    world.overrides['radio.evaluate'] = async ({ link_id }) => {
+      if (link_id === 'rl-2') throw new Refusal('internal', 'the store is busy');
+      await new Promise((done) => setTimeout(done, link_id === 'rl-0' ? 3_000 : 1_000));
+      return evaluation(String(link_id));
+    };
+    await open();
+    for (const id of ['rl-0', 'rl-1', 'rl-2']) {
+      await press('Row actions', document.querySelector(`[data-row="${id}"]`)!);
+      await press('Evaluate now');
+    }
+    await later(4_000);
+    const said = useToasts.getState().history.map(({ tone, title, description }) => [tone, title, description]);
+    expect(said).toHaveLength(3);
+    expect(said).toEqual(
+      expect.arrayContaining([
+        ['success', 'BTS-0000 to CPE-0000 was evaluated', undefined],
+        ['success', 'BTS-0001 to CPE-0001 was evaluated', undefined],
+        ['error', 'BTS-0002 to CPE-0002 could not be evaluated', 'the store is busy'],
+      ]),
+    );
+  });
 });

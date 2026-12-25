@@ -14,6 +14,7 @@
 import { Link2, RadioTower, RefreshCw, SearchX } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import type { RpcError } from '@/api/errors';
 import { useHasMethod, useRpcMutation } from '@/api/hooks';
 import type { RadioDeviceCoverage } from '@/api/types/monitor';
 import type {
@@ -344,8 +345,16 @@ function LinksTable({
   const canEvaluate = useHasMethod('radio.evaluate') === true;
   const evaluate = useRpcMutation<Evaluation, { link_id: string }>('radio.evaluate', {
     invalidates: ['radio.'],
-    errorToast: 'The link could not be evaluated',
+    errorToast: false,
   });
+  /** Several can be asked for one after the other, and each is told by its name. */
+  const askToEvaluate = async ({ id, name }: LinkSummary) => {
+    const { ok, error } = await evaluate
+      .mutateAsync({ link_id: id })
+      .catch(({ message }: RpcError) => ({ ok: false, error: message }));
+    if (ok) toast.success(`${airText(name)} was evaluated`);
+    else toast.error(`${airText(name)} could not be evaluated`, { description: error ?? undefined });
+  };
   const open = (row: LinkSummary) => void navigate({ search: linkSearch(search, row.id) });
 
   const columns: TableColumn<LinkSummary>[] = [
@@ -446,18 +455,7 @@ function LinksTable({
           ? [
               {
                 label: 'Evaluate now',
-                onSelect: () =>
-                  evaluate.mutate(
-                    { link_id: row.id },
-                    {
-                      onSuccess: (result) =>
-                        result.ok
-                          ? toast.success(`${airText(row.name)} was evaluated`)
-                          : toast.error(`${airText(row.name)} could not be evaluated`, {
-                              description: result.error ?? undefined,
-                            }),
-                    },
-                  ),
+                onSelect: () => void askToEvaluate(row),
               },
             ]
           : []),
