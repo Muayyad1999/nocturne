@@ -129,6 +129,99 @@ pub fn plain_numbers(text: &str) -> String {
     out
 }
 
+/// A line that names an interface to do something with it: `interface X …`,
+/// `no interface X`, `default interface X`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    /// What stands in front of `interface`: `no`, `undo`, `default`, or
+    /// nothing.
+    pub verb: &'static str,
+    /// The name in one word: `vlan 99` is `vlan99`.
+    pub name: String,
+    /// What follows the name: the `point-to-point` of `interface
+    /// Serial0/0/0.1 point-to-point`.
+    pub rest: String,
+}
+
+pub fn header(line: &str) -> Option<Header> {
+    let mut words = line.split_whitespace().peekable();
+    let verb = ["no", "undo", "default"].into_iter().find(|verb| {
+        words
+            .peek()
+            .is_some_and(|word| word.eq_ignore_ascii_case(verb))
+    });
+    if verb.is_some() {
+        words.next();
+    }
+    if !words.next()?.eq_ignore_ascii_case("interface") {
+        return None;
+    }
+    let mut name = words.next()?.to_string();
+    let digit = |c: char| c.is_ascii_digit();
+    // The kind apart from its number: `vlan 99`, `GigabitEthernet 0/1`.
+    if !name.contains(digit)
+        && let Some(number) = words.next_if(|word| word.starts_with(digit))
+    {
+        name.push_str(number);
+    }
+    Some(Header {
+        verb: verb.unwrap_or_default(),
+        name,
+        rest: words.collect::<Vec<_>>().join(" "),
+    })
+}
+
+/// What every spelling of a configuration line has in common: its words, one
+/// blank between them, and every interface it names by its [`key`]. `None` for
+/// a line that names none.
+pub fn line_key(line: &str) -> Option<String> {
+    let line = line.trim();
+    if let Some(Header { verb, name, rest }) = header(line) {
+        let words = [verb, "interface", &key(&name), &rest].map(str::to_string);
+        let said = words.into_iter().filter(|word| !word.is_empty());
+        return Some(said.collect::<Vec<_>>().join(" "));
+    }
+    let mentions = mentions(line);
+    if mentions.is_empty() {
+        return None;
+    }
+    Some(respelled(line, &mentions, key))
+}
+
+/// `line` with the names in `mentions` written as `spell` has them, and one
+/// blank between the words in front of whatever somebody chose.
+pub fn respelled(
+    line: &str,
+    mentions: &[Range<usize>],
+    mut spell: impl FnMut(&str) -> String,
+) -> String {
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut at = 0;
+    for mention in mentions {
+        for name in names_in(&line[mention.clone()]) {
+            let name = mention.start + name.start..mention.start + name.end;
+            out.push_str(&line[at..name.start]);
+            out.push_str(&spell(&line[name.clone()]));
+            at = name.end;
+        }
+    }
+    out.push_str(&line[at..]);
+    tidy(&out)
+}
+
+/// A line with one blank between the words of its command. What somebody chose
+/// (a description, a password) stays as it is.
+pub fn tidy(line: &str) -> String {
+    let line = line.trim();
+    let (command, text) = line.split_at(text_from(line));
+    let mut out = command.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !text.trim_start().is_empty() {
+        out.push(' ');
+        out.push_str(text.trim_start());
+    }
+    out
+}
+
 /// The kinds of interface whose long form is known here.
 pub fn kinds() -> impl Iterator<Item = &'static str> {
     KINDS.iter().map(|(kind, _)| *kind)
@@ -442,6 +535,14 @@ pub fn names_in(mention: &str) -> Vec<Range<usize>> {
 /// More than any device has: a slip of the hand, not a list.
 const LONGEST_LIST: u64 = 4096;
 
+/// Whether a text names more than one interface: the first name in it is
+/// followed by a comma or a hyphen.
+pub fn is_list(text: &str) -> bool {
+    let text = text.trim_start();
+    let first = name_at(text).unwrap_or_else(|| number_at(text));
+    first > 0 && text[first..].trim_start().starts_with([',', '-'])
+}
+
 /// Every interface a list names, in its order and each once: `fa0/1 - 3,
 /// gi0/1`, `Ethernet1/1-4,1/6`, `vlan 10 , vlan 20`, `A1-A4`. An error says
 /// what in it cannot be read for certain.
@@ -741,6 +842,113 @@ mod tests {
             ("switchport mode access", "switchport mode access"),
         ] {
             assert_eq!(&line[..text_from(line)], command, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_header_is_a_name_and_what_is_done_with_it() {
+        let read = |line: &str| {
+            header(line).map(|header| (header.verb, header.name.clone(), header.rest.clone()))
+        };
+        for (line, verb, name, rest) in [
+            ("interface fa0/1", "", "fa0/1", ""),
+            ("interface vlan 99", "", "vlan99", ""),
+            (
+                "INTERFACE GigabitEthernet  0/1",
+                "",
+                "GigabitEthernet0/1",
+                "",
+            ),
+            ("no interface Vlan99", "no", "Vlan99", ""),
+            ("default interface gi 0/1", "default", "gi0/1", ""),
+            (
+                "interface Serial0/0/0.1 point-to-point",
+                "",
+                "Serial0/0/0.1",
+                "point-to-point",
+            ),
+            ("interface range fa0/1 - 4", "", "range", "fa0/1 - 4"),
+        ] {
+            assert_eq!(
+                read(line),
+                Some((verb, name.to_string(), rest.to_string())),
+                "{line}"
+            );
+        }
+        for line in ["interface", "vlan 99", "description interface gi0/1", ""] {
+            assert_eq!(read(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn every_spelling_of_a_line_has_the_same_key() {
+        for (one, other) in [
+            ("interface fa0/1", "interface  FastEthernet 0/1"),
+            ("no interface vlan 99", "no interface Vlan99"),
+            (
+                "passive-interface gi0/1",
+                "passive-interface GigabitEthernet0/1",
+            ),
+            (
+                "monitor session 1 source  interface Gi1/0/1 rx",
+                "monitor session 1 source interface GigabitEthernet 1/0/1 rx",
+            ),
+            (
+                "ip route 10.0.0.0 255.0.0.0 vlan 10 name To  gi0/1",
+                "ip route 10.0.0.0 255.0.0.0 Vlan10 name To  gi0/1",
+            ),
+        ] {
+            assert!(line_key(one).is_some(), "{one}");
+            assert_eq!(line_key(one), line_key(other), "{one}");
+        }
+        assert_ne!(
+            line_key("passive-interface gi0/1"),
+            line_key("passive-interface gi0/10")
+        );
+        // What somebody chose is part of the line as it stands.
+        assert_ne!(
+            line_key("ip route 10.0.0.0 255.0.0.0 vlan 10 name To gi0/1"),
+            line_key("ip route 10.0.0.0 255.0.0.0 vlan 10 name To Gi0/1")
+        );
+        assert_eq!(line_key("switchport access vlan 10"), None);
+    }
+
+    #[test]
+    fn blanks_are_tidied_in_the_command_and_kept_in_the_text() {
+        for (line, tidied) in [
+            (
+                "  switchport   access\tvlan 10 ",
+                "switchport access vlan 10",
+            ),
+            ("description   a  b   c", "description a  b   c"),
+            ("name \"AP  01\"", "name \"AP  01\""),
+            ("exit", "exit"),
+        ] {
+            assert_eq!(tidy(line), tidied, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_is_told_from_a_name() {
+        for text in [
+            "fa0/1 - 4",
+            "fa0/1-4",
+            "Ethernet1/1,Ethernet1/2",
+            "1-24",
+            "vlan 10 , vlan 20",
+            "A1-A4",
+        ] {
+            assert!(is_list(text), "{text}");
+        }
+        for text in [
+            "Port-channel1",
+            "Serial0/0/0.1 point-to-point",
+            "gi0/1",
+            "Bundle-Ether1.100",
+            "24",
+            "",
+        ] {
+            assert!(!is_list(text), "{text}");
         }
     }
 

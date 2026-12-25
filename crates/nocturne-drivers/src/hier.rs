@@ -16,13 +16,17 @@
 //!   `ip address` on the interface you are managing the device through is how
 //!   people lock themselves out);
 //! * which sections are **order-sensitive** (access lists) and so are rebuilt
-//!   rather than patched.
+//!   rather than patched, unless what they lose and what they gain at the end
+//!   makes the whole difference: a list that is in force is not taken away to
+//!   take one entry out of it.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+
+use crate::ifname;
 
 /// Configuration grammar family.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +67,7 @@ impl ConfigTree {
                     // device prints, so the two compare as equal.
                     canonical_qos(&mut roots);
                     canonical_vlans(&mut roots);
+                    canonical_mirrors(&mut roots);
                 }
                 ConfigTree { roots }
             }
@@ -188,6 +193,7 @@ fn is_noise(line: &str, syntax: Syntax) -> bool {
                 || line.starts_with("Current configuration")
                 || line.starts_with("Last configuration change")
                 || line.starts_with("NVRAM config last updated")
+                || closed_by(line).is_some()
         }
         Syntax::Vrp => line == "return",
         _ => false,
@@ -340,13 +346,6 @@ impl Grammar {
                     (r"^line (?:con|vty|aux|console) ", ""),
                     (r"^crypto key ", ""),
                     (r"^crypto pki ", ""),
-                    (
-                        r"^(interface (?:Loopback|Vlan|Tunnel|Port-channel|BVI|Dialer|Virtual-Template|nve|Bundle-Ether|port-channel|loopback|vlan)\S*)$",
-                        "no $1",
-                    ),
-                    // Sub-interfaces are created by configuration, so they can be removed.
-                    (r"^(interface \S+\.\d+)$", "no $1"),
-                    (r"^interface (\S+)$", "default interface $1"),
                     (r"^(username \S+)\b.*", "no $1"),
                     (r"^(enable (?:secret|password))\b.*", "no $1"),
                     (r"^(banner \S+)\b[\s\S]*", "no $1"),
@@ -463,6 +462,20 @@ impl Grammar {
             .and_then(|rest| rest.strip_prefix(' '))
         {
             return Negation::Command(positive.to_string());
+        }
+        // What configuration made, configuration removes; a port of the
+        // hardware stays and is emptied.
+        if self.syntax == Syntax::Ios
+            && let Some(name) = line
+                .strip_prefix("interface ")
+                .and_then(|header| header.split_whitespace().next())
+                .filter(|name| name.contains(|c: char| c.is_ascii_digit()))
+        {
+            return Negation::Command(if ifname::is_made(name) {
+                format!("no interface {name}")
+            } else {
+                format!("default interface {name}")
+            });
         }
         for (pattern, replacement) in &self.negations {
             if let Some(caps) = pattern.captures(line) {
@@ -687,13 +700,31 @@ fn add_level(
     trunk_handled: bool,
 ) {
     let is_trunk_line = |text: &str| trunk_handled && text.starts_with(TRUNK_ALLOWED);
+    let ios = out.grammar.syntax == Syntax::Ios;
     for node in intended {
         if is_trunk_line(&node.text) {
             continue;
         }
-        match running.iter().find(|other| other.text == node.text) {
+        if ios && path.is_empty() && numbered_entry(&node.text).is_some() {
+            numbered_list(running, intended, node, out);
+            continue;
+        }
+        let there = running
+            .iter()
+            .find(|other| other.text == node.text)
+            .or_else(|| {
+                other_action(running.iter(), &node.text).filter(|_| ios && path.is_empty())
+            });
+        match there {
             None => out.add(path, node),
-            Some(existing) if existing.children == node.children => {}
+            Some(existing) if existing.children == node.children => {
+                if existing.text != node.text {
+                    // `route-map X deny 10` is said by its header alone.
+                    path.push(node.text.clone());
+                    out.enter(path);
+                    path.pop();
+                }
+            }
             Some(existing) => {
                 let patchable = if out.grammar.syntax == Syntax::Ios
                     && path.is_empty()
@@ -730,14 +761,34 @@ fn remove_level(
     trunk_handled: bool,
 ) {
     let is_trunk_line = |text: &str| trunk_handled && text.starts_with(TRUNK_ALLOWED);
+    let ios = out.grammar.syntax == Syntax::Ios;
+    let mut lists_gone: BTreeSet<&str> = BTreeSet::new();
     let mut order: Vec<&Node> = running.iter().collect();
-    if out.grammar.syntax == Syntax::Ios && is_port(path) {
+    if ios && is_port(path) {
         // Without its `bandwidth` a port shares out what its `speed` says: a
         // `speed` that goes too is gone by then.
         order.sort_by_key(|line| first_word(&line.text) == "bandwidth");
     }
     for node in order {
         if is_trunk_line(&node.text) || intended.iter().any(|other| other.text == node.text) {
+            continue;
+        }
+        if ios && path.is_empty() && other_action(intended.iter(), &node.text).is_some() {
+            // The entry stays, and does something else now.
+            continue;
+        }
+        if ios
+            && path.is_empty()
+            && let Some((number, _)) = numbered_entry(&node.text)
+        {
+            // Removing one entry removes the list on a real device, and what
+            // stays of it was seen to with what comes in (`numbered_list`).
+            let stays = intended
+                .iter()
+                .any(|other| numbered_entry(&other.text).is_some_and(|(n, _)| n == number));
+            if !stays && lists_gone.insert(number) {
+                out.emit(path, format!("no access-list {number}"));
+            }
             continue;
         }
         let replaced = out.grammar.slot(&node.text).is_some_and(|slot| {
@@ -752,7 +803,8 @@ fn remove_level(
 }
 
 /// An ordered section can be edited in place when every entry carries its own
-/// sequence number, or when the new version only appends entries.
+/// sequence number, or when the new version only appends entries — an access
+/// list also when entries go out of it.
 fn is_patchable_in_place(existing: &Node, intended: &Node) -> bool {
     let numbered = |node: &Node| {
         node.children.iter().all(|child| {
@@ -765,6 +817,19 @@ fn is_patchable_in_place(existing: &Node, intended: &Node) -> bool {
     };
     if numbered(existing) && numbered(intended) {
         return true;
+    }
+    if is_access_list(&existing.text) {
+        let entries = |node: &Node| -> Vec<String> {
+            node.children
+                .iter()
+                .map(|child| child.text.clone())
+                .collect()
+        };
+        let (old, new) = (entries(existing), entries(intended));
+        // `10 permit …` and `permit …` may be one entry: typed again beside
+        // the other it is refused, and then taken out with it.
+        let has_number = |entry: &String| first_word(entry).parse::<u32>().is_ok();
+        return !old.iter().chain(&new).any(has_number) && keeps_its_order(&old, &new);
     }
     intended.children.len() >= existing.children.len()
         && existing
@@ -965,10 +1030,14 @@ pub struct ApplyReport {
 pub fn opens_section(line: &str, syntax: Syntax) -> bool {
     let line = line.trim();
     match syntax {
-        Syntax::Ios => IOS_SECTION.is_match(line) || IOS_NESTED.is_match(line),
+        Syntax::Ios => opens_ios_section(line) || IOS_NESTED.is_match(line),
         Syntax::Vrp => VRP_SECTION.is_match(line),
         _ => false,
     }
+}
+
+fn opens_ios_section(line: &str) -> bool {
+    IOS_SECTION.is_match(line) && !IOS_SETTING.is_match(line)
 }
 
 /// Does this line only make sense at the top level, so that typing it inside
@@ -980,7 +1049,7 @@ pub fn is_global(line: &str, syntax: Syntax) -> bool {
         .or_else(|| line.strip_prefix("undo "))
         .unwrap_or(line);
     match syntax {
-        Syntax::Ios => IOS_GLOBAL.is_match(line) || IOS_SECTION.is_match(line),
+        Syntax::Ios => IOS_GLOBAL.is_match(line) || opens_ios_section(line),
         Syntax::Vrp => VRP_GLOBAL.is_match(line) || VRP_SECTION.is_match(line),
         _ => false,
     }
@@ -994,14 +1063,44 @@ pub fn opens_nested(line: &str, syntax: Syntax) -> bool {
 
 static IOS_SECTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:interface \S|router \S|line (?:con|vty|aux|console)\b|vlan \d|ip(?:v6)? access-list \S|class-map \S|policy-map \S|route-map \S|vrf definition \S|ip vrf \S|key chain \S|ip dhcp pool \S|crypto map \S|archive$|spanning-tree mst configuration$|control-plane(?: host)?$)",
+        r"(?i)^(?:interface \S|router \S|line (?:con|vty|aux|console)\b|vlan \d|ip(?:v6)? access-list \S|class-map \S|policy-map \S|route-map \S|vrf definition \S|vrf context \S|ip vrf \S|key chain \S|ip dhcp pool \S|crypto map \S+ \d|archive$|spanning-tree mst configuration$|control-plane(?: host)?$|monitor session \d+(?: type \S.*)?$|(?:radius|tacacs) server \S|aaa group server \S+ \S|crypto isakmp (?:policy \d|profile \S)|crypto ipsec profile \S|crypto keyring \S|crypto ikev2 (?:proposal|policy|keyring|profile) \S|crypto pki trustpoint \S|ip sla \d+$|event manager applet \S|time-range \S|object-group \S|flow (?:record|exporter|monitor) \S|ipv6 router \S|mac access-list extended \S|vpc domain \d|vlan configuration \d|management (?:api|ssh|telnet|console|security)\b)",
     )
     .expect("ios section pattern")
 });
 
-static IOS_NESTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:address-family \S|class \S|template \S)").expect("ios nested pattern")
+/// What only starts like a section: `ip vrf forwarding RED` puts an interface
+/// into a VRF.
+static IOS_SETTING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^ip vrf (?:forwarding|receive|select|sitemap|autoclassify)\b")
+        .expect("ios setting pattern")
 });
+
+static IOS_NESTED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(?:address-family \S|class \S|template \S|af-interface \S|service-family \S|topology \S|service instance \d)",
+    )
+    .expect("ios nested pattern")
+});
+
+/// The lines the IOS family prints (and takes) at the end of some nested
+/// sections, with how the section starts that each closes. They are how a
+/// section ends and nothing it holds: a device prints them whoever typed them.
+const CLOSES: &[(&str, &str)] = &[
+    ("exit-address-family", "address-family"),
+    ("exit-af-interface", "af-interface"),
+    ("exit-af-topology", "topology"),
+    ("exit-service-family", "service-family"),
+    ("exit-peer-policy", "template"),
+    ("exit-peer-session", "template"),
+    ("exit-vrf", "vrf"),
+];
+
+fn closed_by(line: &str) -> Option<&'static str> {
+    CLOSES
+        .iter()
+        .find(|(closes, _)| *closes == line)
+        .map(|(_, opened)| *opened)
+}
 
 /// Commands that unambiguously belong at the top level: none of them is also
 /// a sub-command of an interface, a line or a routing process.
@@ -1058,13 +1157,28 @@ fn set_line(nodes: &mut Vec<Node>, line: &str, grammar: &Grammar) -> bool {
         nodes[position].text = line.to_string();
         return true;
     }
-    if !nodes.iter().any(|node| node.text == line) {
+    if !nodes.iter().any(|node| node.text == line) && !says(nodes, line) {
         nodes.push(Node {
             text: line.to_string(),
             children: Vec::new(),
         });
     }
     true
+}
+
+/// Whether one of these lines says the same with an interface in it spelled
+/// another way: `passive-interface Gi0/1`. A device keeps some lines with
+/// short names in them (the ports of a mirror session) and most with long
+/// ones.
+fn says(nodes: &[Node], line: &str) -> bool {
+    let Some(key) = ifname::line_key(line) else {
+        return false;
+    };
+    let first = first_word(line);
+    nodes
+        .iter()
+        .filter(|node| first_word(&node.text) == first)
+        .any(|node| ifname::line_key(&node.text).is_some_and(|other| other == key))
 }
 
 /// `switchport trunk allowed vlan …` edits one list, wherever the device
@@ -1184,12 +1298,48 @@ impl ConfigTree {
             path.clear();
             return;
         }
+        if syntax == Syntax::Ios {
+            if let Some(opened) = closed_by(line) {
+                if let Some(at) = path.iter().rposition(|open| first_word(open) == opened) {
+                    path.truncate(at);
+                }
+                return;
+            }
+            if let Some(ports) = one_port_each(line, path.first().is_some_and(|open| mirrors(open)))
+            {
+                for port in ports {
+                    self.apply_line(path, &port, grammar, report);
+                }
+                return;
+            }
+            if let [open] = path.as_slice()
+                && let Some(number) = open.strip_prefix("access-list ")
+            {
+                let number = number.to_string();
+                if self.edit_numbered(&number, line, report) {
+                    return;
+                }
+                // Not an entry: the device looks for it in the mode above.
+                path.clear();
+            }
+        }
         if let Some(target) = line
             .strip_prefix(grammar.negate_word)
             .and_then(|rest| rest.strip_prefix(' '))
         {
             let target = target.trim();
             if syntax == Syntax::Ios && remove_qos(&mut self.roots, path, target) {
+                return;
+            }
+            if syntax == Syntax::Ios
+                && let Some(entry) = route_map_entry(target)
+            {
+                let before = self.roots.len();
+                self.roots
+                    .retain(|node| route_map_entry(&node.text) != Some(entry));
+                if self.roots.len() != before {
+                    path.clear();
+                }
                 return;
             }
             remove_line(&mut self.roots, path, target);
@@ -1239,27 +1389,115 @@ impl ConfigTree {
             report.unmodelled.push(raw.trim().to_string());
         }
     }
+
+    /// A line typed in `ip access-list extended 101` where the device prints
+    /// that list as `access-list 101 …`, a line for each entry. `false` for a
+    /// line that is no entry.
+    fn edit_numbered(&mut self, number: &str, line: &str, report: &mut ApplyReport) -> bool {
+        let (removes, entry) = match line.strip_prefix("no ") {
+            Some(entry) => (true, entry.trim()),
+            None => (false, line),
+        };
+        let first = first_word(entry);
+        if !first.is_empty() && first.chars().all(|c| c.is_ascii_digit()) {
+            // Which entry has which number is not printed for such a list.
+            report.unmodelled.push(line.to_string());
+            return true;
+        }
+        if !matches!(first, "permit" | "deny" | "remark") {
+            return false;
+        }
+        let text = format!("access-list {number} {entry}");
+        if removes {
+            self.roots.retain(|node| node.text != text);
+        } else if !self.roots.iter().any(|node| node.text == text) {
+            let after = self
+                .roots
+                .iter()
+                .rposition(|node| numbered_entry(&node.text).is_some_and(|(n, _)| n == number))
+                .map_or(self.roots.len(), |last| last + 1);
+            self.roots.insert(
+                after,
+                Node {
+                    text,
+                    children: Vec::new(),
+                },
+            );
+        }
+        true
+    }
 }
 
-/// Open the section `line` starts, the way the device moves between modes.
-fn enter_section(roots: &mut Vec<Node>, path: &mut Vec<String>, line: &str, syntax: Syntax) {
+/// Where a list of typed lines has got to: the sections that are open, the
+/// outermost first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    open: Vec<String>,
+}
+
+impl Place {
+    pub fn open(&self) -> &[String] {
+        &self.open
+    }
+
+    /// Go where `line` leads: into the section it opens, out of the one it
+    /// leaves, or nowhere.
+    pub fn follow(&mut self, line: &str, syntax: Syntax) {
+        let line = line.trim();
+        let leaves = if syntax == Syntax::Vrp {
+            "quit"
+        } else {
+            "exit"
+        };
+        if line == leaves {
+            self.open.pop();
+        } else if line == "end" || line == "return" || line.starts_with("default interface ") {
+            self.open.clear();
+        } else if let Some(opened) = closed_by(line).filter(|_| syntax == Syntax::Ios) {
+            if let Some(at) = self
+                .open
+                .iter()
+                .rposition(|open| first_word(open) == opened)
+            {
+                self.open.truncate(at);
+            }
+        } else if opens_section(line, syntax) {
+            enter(&mut self.open, line, syntax);
+        }
+    }
+}
+
+/// Go from the open sections `path` into the one `line` opens. Whether that
+/// is one inside them.
+fn enter(path: &mut Vec<String>, line: &str, syntax: Syntax) -> bool {
     // Only a BGP peer template is a template inside another section; an
     // interface template typed from an interface opens at the top level, as
     // the device reads a command its mode does not have in the mode above.
     let nests = !(first_word(line) == "template"
         && !path.first().is_some_and(|open| open.starts_with("router ")));
-    if opens_nested(line, syntax) && !path.is_empty() && nests {
-        // A section of the kind that is open already is its sibling: `class
-        // VIDEO` typed in class VOICE of a policy map moves to class VIDEO,
-        // because IOS reads a command its mode does not have in the mode
-        // above. (`address-family` under `router bgp` alike.)
-        if path
-            .last()
-            .is_some_and(|open| opens_nested(open, syntax) && first_word(open) == first_word(line))
-        {
-            path.pop();
-        }
+    if !opens_nested(line, syntax) || path.is_empty() || !nests {
+        path.clear();
         path.push(line.to_string());
+        return false;
+    }
+    // A section of the kind that is open already is its sibling: `class
+    // VIDEO` typed in class VOICE of a policy map moves to class VIDEO,
+    // because IOS reads a command its mode does not have in the mode
+    // above. (`address-family` under `router bgp` alike.)
+    if let Some(at) = path
+        .iter()
+        .skip(1)
+        .rposition(|open| first_word(open) == first_word(line))
+    {
+        path.truncate(at + 1);
+    }
+    path.push(line.to_string());
+    true
+}
+
+/// Open the section `line` starts, the way the device moves between modes.
+fn enter_section(roots: &mut Vec<Node>, path: &mut Vec<String>, line: &str, syntax: Syntax) {
+    if enter(path, line, syntax) {
         // IOS keeps `class class-default` the last class of a policy map,
         // wherever a new class is typed.
         if syntax == Syntax::Ios
@@ -1287,6 +1525,26 @@ fn enter_section(roots: &mut Vec<Node>, path: &mut Vec<String>, line: &str, synt
     }
     path.clear();
     let mut header = line.to_string();
+    if syntax == Syntax::Ios
+        && let Some(number) = numbered_section(line)
+        && roots
+            .iter()
+            .any(|node| numbered_entry(&node.text).is_some_and(|(n, _)| n == number))
+    {
+        // The list is there, as lines of its own: see `edit_numbered`.
+        path.push(format!("access-list {number}"));
+        return;
+    }
+    if syntax == Syntax::Ios
+        && let Some(entry) = route_map_entry(line)
+        && let Some(existing) = roots
+            .iter_mut()
+            .find(|node| route_map_entry(&node.text) == Some(entry))
+    {
+        // An entry of a route map is one per number: naming it again with
+        // the other action changes that and keeps its statements.
+        existing.text = header.clone();
+    }
     if syntax == Syntax::Ios
         && let Some(name) = class_map_name(line)
     {
@@ -1408,24 +1666,224 @@ fn one_vlan_at_a_time(commands: &[String]) -> Vec<String> {
     out
 }
 
+// ------------------------------------- lines that are one thing in many words
+
+/// `access-list 101 permit ip any any` → (`101`, `permit ip any any`).
+fn numbered_entry(text: &str) -> Option<(&str, &str)> {
+    let (number, entry) = text.strip_prefix("access-list ")?.split_once(' ')?;
+    let is_number = number.parse::<u32>().is_ok();
+    (is_number && !entry.trim().is_empty()).then_some((number, entry.trim()))
+}
+
+/// Which kind of list a number is, by the ranges the IOS family has.
+fn numbered_kind(number: &str) -> Option<&'static str> {
+    match number.parse::<u32>().ok()? {
+        1..=99 | 1300..=1999 => Some("standard"),
+        100..=199 | 2000..=2699 => Some("extended"),
+        _ => None,
+    }
+}
+
+/// `ip access-list extended 101` → `101`: the section in which the entries of
+/// a numbered list are edited one by one.
+fn numbered_section(header: &str) -> Option<&str> {
+    let words: Vec<&str> = header.split_whitespace().collect();
+    match words.as_slice() {
+        ["ip", "access-list", kind, number] if numbered_kind(number) == Some(*kind) => Some(number),
+        _ => None,
+    }
+}
+
+fn is_access_list(header: &str) -> bool {
+    header.starts_with("ip access-list ") || header.starts_with("ipv6 access-list ")
+}
+
+/// Whether `no permit ip any any` takes this entry out of an access list: that
+/// one, by its number where it has one, and not `permit ip any any log`.
+fn entry_is(entry: &str, target: &str) -> bool {
+    entry == target
+        || entry.split_once(' ').is_some_and(|(number, rest)| {
+            number.parse::<u32>().is_ok() && (number == target || rest == target)
+        })
+}
+
+/// Whether what `old` loses, and what `new` has after everything that stays,
+/// is the whole difference between two lists whose order counts.
+fn keeps_its_order(old: &[String], new: &[String]) -> bool {
+    let stays: Vec<&String> = old.iter().filter(|entry| new.contains(entry)).collect();
+    new.len() >= stays.len()
+        && stays.iter().zip(new).all(|(stays, entry)| *stays == entry)
+        // A remark can stand in a list twice; which of them a line means
+        // that says it again cannot be told.
+        && !new[stays.len()..].iter().any(|entry| old.contains(entry))
+}
+
+/// Make a numbered access list what it should be. A device prints it as a
+/// line for each entry, and takes `no access-list 101 permit …` for `no
+/// access-list 101`: "You cannot delete an entry from a numbered access list;
+/// trying to do so will delete the entire access list" (Cisco, IP Access List
+/// Overview, IOS 15M&T). Entries are taken out of it where they can be, in
+/// `ip access-list extended 101`.
+fn numbered_list(running: &[Node], intended: &[&Node], node: &Node, out: &mut Output<'_>) {
+    let Some((number, _)) = numbered_entry(&node.text) else {
+        return;
+    };
+    fn entries<'a>(nodes: impl Iterator<Item = &'a Node>, number: &str) -> Vec<String> {
+        nodes
+            .filter_map(|node| numbered_entry(&node.text))
+            .filter(|(other, _)| *other == number)
+            .map(|(_, entry)| entry.to_string())
+            .collect()
+    }
+    // The list is dealt with once, where its first entry stands.
+    let first = intended
+        .iter()
+        .find(|other| numbered_entry(&other.text).is_some_and(|(n, _)| n == number));
+    if !first.is_some_and(|first| std::ptr::eq(*first, node)) {
+        return;
+    }
+    let old = entries(running.iter(), number);
+    let new = entries(intended.iter().copied(), number);
+    let line = |entry: &String| format!("access-list {number} {entry}");
+    if new.starts_with(&old) {
+        for entry in &new[old.len()..] {
+            out.emit(&[], line(entry));
+        }
+        return;
+    }
+    if keeps_its_order(&old, &new)
+        && let Some(kind) = numbered_kind(number)
+    {
+        let section = [format!("ip access-list {kind} {number}")];
+        for entry in new.iter().filter(|entry| !old.contains(entry)) {
+            out.emit(&section, entry.clone());
+        }
+        for entry in old.iter().filter(|entry| !new.contains(entry)) {
+            out.emit(&section, format!("no {entry}"));
+        }
+        return;
+    }
+    out.warnings.push(format!(
+        "`access-list {number}` is order-sensitive and is rebuilt from scratch; it is briefly absent while the new entries are applied"
+    ));
+    out.emit(&[], format!("no access-list {number}"));
+    for entry in &new {
+        out.emit(&[], line(entry));
+    }
+}
+
+/// `route-map NAME permit 10` → (`NAME`, `10`). The entry of that number is
+/// the same one whatever it does.
+fn route_map_entry(text: &str) -> Option<(&str, &str)> {
+    let mut words = text.strip_prefix("route-map ")?.split_whitespace();
+    let (name, action, number) = (words.next()?, words.next()?, words.next()?);
+    (matches!(action, "permit" | "deny") && number.parse::<u32>().is_ok() && words.next().is_none())
+        .then_some((name, number))
+}
+
+/// The line among `nodes` that is the same entry of a route map as `text`, in
+/// other words than those.
+fn other_action<'a>(mut nodes: impl Iterator<Item = &'a Node>, text: &str) -> Option<&'a Node> {
+    let entry = route_map_entry(text)?;
+    nodes.find(|node| route_map_entry(&node.text) == Some(entry))
+}
+
+/// Whether the lines of this section may name the ports of a mirror session
+/// (NX-OS has them in one).
+fn mirrors(header: &str) -> bool {
+    header.starts_with("monitor session ")
+}
+
+/// A line that gives a mirror session several ports, or takes them from it,
+/// as a line for each. Which of them a device prints together depends on
+/// which were given together, and not on what is mirrored.
+fn one_port_each(line: &str, in_session: bool) -> Option<Vec<String>> {
+    let target = line.strip_prefix("no ").unwrap_or(line);
+    if !(mirrors(target) || in_session && matches!(first_word(target), "source" | "destination")) {
+        return None;
+    }
+    let mentions = ifname::mentions(line);
+    let [at] = mentions.as_slice() else {
+        return None;
+    };
+    let ports = ifname::list(&line[at.clone()]).ok()?;
+    (ports.len() > 1).then(|| {
+        ports
+            .iter()
+            .map(|port| format!("{}{port}{}", &line[..at.start], &line[at.end..]))
+            .collect()
+    })
+}
+
+fn canonical_mirrors(roots: &mut Vec<Node>) {
+    fn each(nodes: &mut Vec<Node>, in_session: bool) {
+        for node in std::mem::take(nodes) {
+            let lines = one_port_each(&node.text, in_session).unwrap_or_default();
+            if lines.is_empty() {
+                nodes.push(node);
+                continue;
+            }
+            for text in lines {
+                if !nodes.iter().any(|other| other.text == text) {
+                    nodes.push(Node {
+                        text,
+                        children: Vec::new(),
+                    });
+                }
+            }
+        }
+    }
+    if !roots.iter().any(|node| mirrors(&node.text)) {
+        return;
+    }
+    each(roots, false);
+    for node in roots.iter_mut().filter(|node| mirrors(&node.text)) {
+        each(&mut node.children, true);
+    }
+}
+
 /// `no …` / `undo …`: inside the open section first, as the device does, then
 /// at the top level.
 fn remove_line(roots: &mut Vec<Node>, path: &mut Vec<String>, target: &str) {
     let matches = |text: &str| text == target || text.starts_with(&format!("{target} "));
+    // Spelled another way than the device has it (see `says`).
+    let key = ifname::line_key(target);
+    let first = first_word(target);
+    let means = |text: &str| {
+        key.as_deref().is_some_and(|key| {
+            first_word(text) == first
+                && ifname::line_key(text)
+                    .and_then(|other| other.strip_prefix(key).map(str::to_string))
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+    };
     if !path.is_empty() {
+        let in_list = is_access_list(&path[0]);
         let nodes = children_at(roots, path);
         if target.starts_with(TRUNK_ALLOWED.trim_end()) {
             nodes.retain(|node| !node.text.starts_with(TRUNK_ALLOWED));
             return;
         }
         let before = nodes.len();
-        nodes.retain(|node| !matches(&node.text));
+        nodes.retain(|node| {
+            !if in_list {
+                entry_is(&node.text, target)
+            } else {
+                matches(&node.text)
+            }
+        });
+        if nodes.len() == before {
+            nodes.retain(|node| !means(&node.text));
+        }
         if nodes.len() != before || target == "shutdown" {
             return;
         }
     }
     let before = roots.len();
     roots.retain(|node| !matches(&node.text));
+    if roots.len() == before {
+        roots.retain(|node| !means(&node.text));
+    }
     if roots.len() != before {
         path.clear();
     }
@@ -4068,6 +4526,347 @@ end
             ),
             "interface Serial0/0/0.10 point-to-point\n ip address 10.0.0.9 255.255.255.252\ninterface Serial0/0/0.1 point-to-point\n"
         );
+    }
+
+    #[test]
+    fn entries_go_out_of_an_access_list_where_they_stand() {
+        // Taken away and typed again, the list is gone for a moment and then
+        // short: whoever is let in by its last line is out.
+        let running = "ip access-list extended MGMT\n permit tcp host 10.0.0.5 any eq 22\n permit tcp host 10.0.0.6 any eq 22\n remark the rest\n deny ip any any\n";
+        let without = running.replace(" permit tcp host 10.0.0.6 any eq 22\n", "");
+        assert_eq!(
+            reaches(running, &without),
+            strings(&[
+                "ip access-list extended MGMT",
+                "no permit tcp host 10.0.0.6 any eq 22",
+                "exit"
+            ])
+        );
+        let other_end = without.replace(" deny ip any any\n", " deny ip any any log\n");
+        assert_eq!(
+            reaches(running, &other_end),
+            strings(&[
+                "ip access-list extended MGMT",
+                "deny ip any any log",
+                "no permit tcp host 10.0.0.6 any eq 22",
+                "no deny ip any any",
+                "exit"
+            ])
+        );
+        // An entry that belongs before one that stays has no place without
+        // a number: the list is typed again.
+        let between = running.replace(
+            " remark the rest\n",
+            " permit udp host 10.0.0.7 any eq 161\n remark the rest\n",
+        );
+        assert_eq!(
+            remediate(running, &between, Syntax::Ios).commands[0],
+            "no ip access-list extended MGMT"
+        );
+        // With numbers on one side only it cannot be told what is new.
+        let numbered = "ip access-list extended MGMT\n 10 permit tcp host 10.0.0.5 any eq 22\n";
+        assert_eq!(
+            remediate(numbered, running, Syntax::Ios).commands[0],
+            "no ip access-list extended MGMT"
+        );
+    }
+
+    #[test]
+    fn a_numbered_access_list_is_not_taken_away_for_one_of_its_entries() {
+        let running = "access-list 10 permit 10.0.0.0 0.0.0.255\naccess-list 101 permit tcp any any eq 22\naccess-list 101 permit tcp any any eq 443\naccess-list 101 deny ip any any\nip route 0.0.0.0 0.0.0.0 10.0.0.1\n";
+        let without = running.replace("access-list 101 permit tcp any any eq 443\n", "");
+        assert_eq!(
+            reaches(running, &without),
+            strings(&[
+                "ip access-list extended 101",
+                "no permit tcp any any eq 443",
+                "exit"
+            ])
+        );
+        // One more at the end is a line of its own.
+        let more = running.replace(
+            "access-list 101 deny ip any any\n",
+            "access-list 101 deny ip any any\naccess-list 101 remark end\n",
+        );
+        assert_eq!(
+            reaches(running, &more),
+            strings(&["access-list 101 remark end"])
+        );
+        let other = without.replace(
+            "access-list 10 permit 10.0.0.0",
+            "access-list 10 permit 10.9.0.0",
+        );
+        assert_eq!(
+            reaches(running, &other),
+            strings(&[
+                "ip access-list standard 10",
+                "permit 10.9.0.0 0.0.0.255",
+                "no permit 10.0.0.0 0.0.0.255",
+                "exit",
+                "ip access-list extended 101",
+                "no permit tcp any any eq 443",
+                "exit"
+            ])
+        );
+        // The whole list goes with one line, not with one for each entry.
+        let gone = "access-list 10 permit 10.0.0.0 0.0.0.255\nip route 0.0.0.0 0.0.0.0 10.0.0.1\n";
+        assert_eq!(reaches(running, gone), strings(&["no access-list 101"]));
+        // In another order it is another list.
+        let turned = "access-list 10 permit 10.0.0.0 0.0.0.255\naccess-list 101 deny ip any any\naccess-list 101 permit tcp any any eq 22\naccess-list 101 permit tcp any any eq 443\nip route 0.0.0.0 0.0.0.0 10.0.0.1\n";
+        let result = remediate(running, turned, Syntax::Ios);
+        assert_eq!(result.commands[0], "no access-list 101");
+        assert_eq!(result.commands.len(), 4, "{:?}", result.commands);
+        assert!(
+            result.warnings[0].contains("`access-list 101` is order-sensitive"),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    #[test]
+    fn a_numbered_access_list_edited_in_a_section_is_still_the_same_list() {
+        let running = "access-list 101 permit tcp any any eq 22\naccess-list 101 permit tcp any any eq 443\nip route 0.0.0.0 0.0.0.0 10.0.0.1\n";
+        assert_eq!(
+            apply_to(
+                running,
+                &[
+                    "ip access-list extended 101",
+                    "no permit tcp any any eq 443",
+                    "permit icmp any any",
+                    "exit",
+                    "hostname R1",
+                ],
+            ),
+            "access-list 101 permit tcp any any eq 22\naccess-list 101 permit icmp any any\nip route 0.0.0.0 0.0.0.0 10.0.0.1\nhostname R1\n"
+        );
+        // By the number the device prints, or by what the entry says.
+        let with_numbers = "ip access-list extended WEB\n 10 permit tcp any any eq 80\n 20 permit tcp any any eq 443\n 30 permit tcp any any eq 443 log\n";
+        assert_eq!(
+            apply_to(
+                with_numbers,
+                &[
+                    "ip access-list extended WEB",
+                    "no 10",
+                    "no permit tcp any any eq 443",
+                ],
+            ),
+            "ip access-list extended WEB\n 30 permit tcp any any eq 443 log\n"
+        );
+        // Another command ends the section, as it does on the device.
+        assert_eq!(
+            apply_to(running, &["ip access-list extended 101", "hostname R1"]),
+            format!("{running}hostname R1\n")
+        );
+        // Where an entry of a number belongs is not printed.
+        let mut tree = ConfigTree::parse(running, Syntax::Ios);
+        let report = tree.apply(
+            &strings(&["ip access-list extended 101", "5 permit icmp any any"]),
+            Syntax::Ios,
+        );
+        assert_eq!(report.unmodelled, strings(&["5 permit icmp any any"]));
+        assert_eq!(tree.render(), running);
+    }
+
+    #[test]
+    fn an_entry_of_a_route_map_is_the_same_one_whatever_it_does() {
+        let running = "route-map OUT permit 10\n match ip address 101\n set metric 5\nroute-map OUT permit 20\n";
+        let denied = running.replace("OUT permit 10", "OUT deny 10");
+        assert_eq!(
+            apply_to(running, &["route-map OUT deny 10"]),
+            denied,
+            "what it matches stays"
+        );
+        assert_eq!(
+            reaches(running, &denied),
+            strings(&["route-map OUT deny 10", "exit"])
+        );
+        // Back again, and never with a line that removes the entry.
+        let less = denied.replace(" set metric 5\n", "");
+        assert_eq!(
+            reaches(&less, running),
+            strings(&["route-map OUT permit 10", "set metric 5", "exit"])
+        );
+        assert_eq!(
+            apply_to(running, &["no route-map OUT deny 10"]),
+            "route-map OUT permit 20\n"
+        );
+        assert_eq!(apply_to(running, &["no route-map OUT"]), "");
+    }
+
+    #[test]
+    fn a_mirror_session_has_a_line_for_each_port_it_is_given() {
+        let running = "monitor session 1 source interface Gi1/0/1 - 3 , Gi1/0/7 rx\nmonitor session 1 destination interface Gi1/0/24\nmonitor session 2 source vlan 10 , 20\n";
+        let each = "monitor session 1 source interface Gi1/0/1 rx\nmonitor session 1 source interface Gi1/0/2 rx\nmonitor session 1 source interface Gi1/0/3 rx\nmonitor session 1 source interface Gi1/0/7 rx\nmonitor session 1 destination interface Gi1/0/24\nmonitor session 2 source vlan 10 , 20\n";
+        assert_eq!(ConfigTree::parse(running, Syntax::Ios).render(), each);
+        assert_eq!(remediate(running, each, Syntax::Ios).commands, strings(&[]));
+        assert_eq!(
+            apply_to(
+                running,
+                &[
+                    "no monitor session 1 source interface Gi1/0/2 - 3 rx",
+                    "monitor session 1 source interface Gi1/0/8 , Gi1/0/9 rx",
+                ],
+            ),
+            "monitor session 1 source interface Gi1/0/1 rx\nmonitor session 1 source interface Gi1/0/7 rx\nmonitor session 1 destination interface Gi1/0/24\nmonitor session 2 source vlan 10 , 20\nmonitor session 1 source interface Gi1/0/8 rx\nmonitor session 1 source interface Gi1/0/9 rx\n"
+        );
+        // NX-OS has the ports of a session in a section of its own.
+        assert_eq!(
+            ConfigTree::parse(
+                "monitor session 1\n  source interface Ethernet1/1-2 both\n  destination interface Ethernet1/9\n  no shut\n",
+                Syntax::Ios
+            )
+            .render(),
+            "monitor session 1\n source interface Ethernet1/1 both\n source interface Ethernet1/2 both\n destination interface Ethernet1/9\n no shut\n"
+        );
+    }
+
+    #[test]
+    fn a_line_is_the_same_one_with_a_port_in_it_spelled_another_way() {
+        let running = "monitor session 1 source interface Gi1/0/1 rx\nrouter ospf 1\n passive-interface GigabitEthernet1/0/1\n network 10.0.0.0 0.0.0.255 area 0\n";
+        assert_eq!(
+            apply_to(
+                running,
+                &[
+                    "monitor session 1 source interface GigabitEthernet1/0/1 rx",
+                    "router ospf 1",
+                    "passive-interface Gi1/0/1",
+                ],
+            ),
+            running
+        );
+        assert_eq!(
+            apply_to(
+                running,
+                &[
+                    "no monitor session 1 source interface GigabitEthernet1/0/1",
+                    "router ospf 1",
+                    "no passive-interface gi1/0/1",
+                ],
+            ),
+            "router ospf 1\n network 10.0.0.0 0.0.0.255 area 0\n"
+        );
+        // Another port is another line.
+        assert_eq!(
+            apply_to(
+                running,
+                &["no monitor session 1 source interface GigabitEthernet1/0/10"],
+            ),
+            running
+        );
+    }
+
+    #[test]
+    fn what_configuration_made_is_removed_and_a_port_is_emptied_in_any_makers_words() {
+        for (header, undone) in [
+            ("interface Port-channel7", "no interface Port-channel7"),
+            // EOS, NX-OS
+            ("interface Port-Channel7", "no interface Port-Channel7"),
+            ("interface port-channel7", "no interface port-channel7"),
+            ("interface loopback1", "no interface loopback1"),
+            ("interface Vlan30", "no interface Vlan30"),
+            ("interface Bundle-Ether1", "no interface Bundle-Ether1"),
+            (
+                "interface GigabitEthernet0/0.30",
+                "no interface GigabitEthernet0/0.30",
+            ),
+            (
+                "interface Serial0/0/0.1 point-to-point",
+                "no interface Serial0/0/0.1",
+            ),
+            (
+                "interface GigabitEthernet0/9",
+                "default interface GigabitEthernet0/9",
+            ),
+            ("interface Ethernet1/9", "default interface Ethernet1/9"),
+        ] {
+            let new = format!("{header}\n description new\n");
+            assert_eq!(
+                remediate(&new, "", Syntax::Ios).commands,
+                strings(&[undone]),
+                "{header}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_line_that_ends_a_section_is_no_line_of_it() {
+        let running = "router bgp 65000\n neighbor 10.0.0.2 remote-as 65001\n !\n address-family ipv4\n  neighbor 10.0.0.2 activate\n exit-address-family\n";
+        let typed = [
+            "router bgp 65000",
+            "address-family ipv4 vrf RED",
+            "neighbor 10.1.0.2 remote-as 65002",
+            "exit-address-family",
+            "neighbor 10.0.0.3 remote-as 65003",
+        ];
+        assert_eq!(
+            apply_to(running, &typed),
+            "router bgp 65000\n neighbor 10.0.0.2 remote-as 65001\n address-family ipv4\n  neighbor 10.0.0.2 activate\n address-family ipv4 vrf RED\n  neighbor 10.1.0.2 remote-as 65002\n neighbor 10.0.0.3 remote-as 65003\n"
+        );
+    }
+
+    #[test]
+    fn a_setting_of_an_interface_that_reads_like_a_section_stays_in_it() {
+        let running = "ip vrf RED\n rd 1:1\ncrypto map VPN 10 ipsec-isakmp\n set peer 10.9.9.9\ninterface GigabitEthernet0/1\n description to-isp\n";
+        assert_eq!(
+            apply_to(
+                running,
+                &[
+                    "interface GigabitEthernet0/1",
+                    "ip vrf forwarding RED",
+                    "crypto map VPN",
+                    "ip address 10.1.0.1 255.255.255.0",
+                ],
+            ),
+            format!(
+                "{running} ip vrf forwarding RED\n crypto map VPN\n ip address 10.1.0.1 255.255.255.0\n"
+            )
+        );
+        for section in ["ip vrf BLUE", "crypto map VPN 20 ipsec-isakmp"] {
+            assert!(opens_section(section, Syntax::Ios), "{section}");
+        }
+    }
+
+    #[test]
+    fn where_typed_lines_have_got_to_is_where_the_device_is() {
+        let mut place = Place::default();
+        for (line, open) in [
+            ("router bgp 65000", &["router bgp 65000"][..]),
+            ("neighbor 10.0.0.2 remote-as 1", &["router bgp 65000"]),
+            (
+                "address-family ipv4",
+                &["router bgp 65000", "address-family ipv4"],
+            ),
+            (
+                "address-family ipv6",
+                &["router bgp 65000", "address-family ipv6"],
+            ),
+            ("exit-address-family", &["router bgp 65000"]),
+            (
+                "address-family ipv4",
+                &["router bgp 65000", "address-family ipv4"],
+            ),
+            ("exit", &["router bgp 65000"]),
+            ("interface Gi0/1", &["interface Gi0/1"]),
+            ("ip vrf forwarding RED", &["interface Gi0/1"]),
+            (
+                "service instance 1 ethernet",
+                &["interface Gi0/1", "service instance 1 ethernet"],
+            ),
+            ("policy-map WAN", &["policy-map WAN"]),
+            ("class VOICE", &["policy-map WAN", "class VOICE"]),
+            ("class VIDEO", &["policy-map WAN", "class VIDEO"]),
+            ("end", &[]),
+            ("radius server R1", &["radius server R1"]),
+            ("default interface Gi0/2", &[]),
+        ] {
+            place.follow(line, Syntax::Ios);
+            assert_eq!(place.open(), strings(open), "after `{line}`");
+        }
+        place.follow("interface Vlanif10", Syntax::Vrp);
+        place.follow("exit", Syntax::Vrp);
+        assert_eq!(place.open().len(), 1);
+        place.follow("quit", Syntax::Vrp);
+        assert_eq!(place.open().len(), 0);
     }
 
     #[test]
