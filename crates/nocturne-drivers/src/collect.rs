@@ -54,6 +54,9 @@
 //!   Nothing else is run: it would add to a table that is not stored, or list
 //!   the same stack in another way, and be shown what the first one had asked
 //!   to be left out.
+//! * So does a stack that was listed and none of whose rows can be read into
+//!   the model. Every item of a listing is such a row, also one `map` finds
+//!   nothing in.
 //! * A step that adds to rows adds to those of its own stack, and is not run
 //!   where that stack gave none: the device may not know the menu.
 //! * A `per: row` step runs its command once for each radio of its stack, with
@@ -440,13 +443,13 @@ impl Collector {
         };
         let mut facts: Option<Value> = None;
         for kind in order {
-            let Some(rows) = self
+            let Some((rows, stacks)) = self
                 .collect_kind(&mut outputs, platform, kind, facts.as_ref(), &mut snapshot)
                 .await
             else {
                 continue;
             };
-            store(&mut snapshot, kind, rows, &|text| {
+            store(&mut snapshot, kind, rows, &stacks, &|text| {
                 outputs.secrets(platform).hide(text)
             });
             if kind == Kind::Facts {
@@ -569,23 +572,26 @@ impl Collector {
                     }
                 }
             }
-            if !row.is_empty() {
+            // What is listed is there, whether or not anything of it was
+            // found: the model refuses such a row, and it is counted.
+            if !row.is_empty() || step.lists_stack().is_some() {
                 mapped.rows.push(row);
             }
         }
         Ok(mapped)
     }
 
-    /// Run the steps of one kind. `None` when the kind could not be collected
-    /// (the reason is added to `snapshot.problems`).
-    async fn collect_kind(
+    /// Run the steps of one kind: its rows, and the radio stack each was
+    /// listed in. `None` when the kind could not be collected (the reason is
+    /// added to `snapshot.problems`).
+    async fn collect_kind<'p>(
         &self,
         outputs: &mut Outputs<'_>,
-        platform: &Platform,
+        platform: &'p Platform,
         kind: Kind,
         facts: Option<&Value>,
         snapshot: &mut Snapshot,
-    ) -> Option<Vec<Row>> {
+    ) -> Option<(Vec<Row>, Vec<Option<&'p str>>)> {
         let steps = match platform.profile.collect.get(&kind) {
             Some(steps) if !steps.is_empty() => steps,
             _ => {
@@ -605,8 +611,8 @@ impl Collector {
         let single = kind.is_single_row();
 
         let mut rows: Vec<Row> = Vec::new();
-        // The radio stack each of them was listed in: what a step adds, it
-        // adds to the rows of its own. In the other kinds nothing has one.
+        // The radio stack each of them was listed in (`None` in other kinds):
+        // what a step adds, it adds to the rows of its own.
         let mut stacks: Vec<Option<&str>> = Vec::new();
         // Whether a step that creates rows has succeeded.
         let mut created = false;
@@ -909,7 +915,7 @@ impl Collector {
                 ),
             });
         }
-        Some(rows)
+        Some((rows, stacks))
     }
 
     /// The radios a `per: row` step is for, by their place in `rows` and their
@@ -1428,18 +1434,36 @@ impl Names {
 
 /// Read rows into the model and put them in the snapshot. Rows that do not
 /// fit are dropped and counted in one `Partial` problem; when none of them
-/// fits, the kind is `None` and the problem is `Failed`. `hide` takes the
-/// secrets out of the row the problem quotes.
-fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>, hide: &dyn Fn(&str) -> String) {
-    fn typed<T: DeserializeOwned>(
+/// fits, or none of those of one radio stack (`stacks` has each row's), the
+/// kind is `None` and the problem is `Failed`. `hide` takes the secrets out of
+/// the row the problem quotes.
+fn store(
+    snapshot: &mut Snapshot,
+    kind: Kind,
+    rows: Vec<Row>,
+    stacks: &[Option<&str>],
+    hide: &dyn Fn(&str) -> String,
+) {
+    /// What became of the rows of one radio stack, or of all of them where
+    /// there are no stacks.
+    #[derive(Default)]
+    struct Judged {
+        rows: usize,
+        dropped: usize,
+        /// Why the first of those was.
+        first: String,
+    }
+    fn typed<'s, T: DeserializeOwned>(
         rows: Vec<Row>,
+        stacks: &[Option<&'s str>],
         model: &Row,
         hide: &dyn Fn(&str) -> String,
-    ) -> (Vec<T>, usize, Option<String>) {
+    ) -> (Vec<T>, IndexMap<Option<&'s str>, Judged>) {
         let mut out = Vec::with_capacity(rows.len());
-        let mut dropped = 0;
-        let mut first = None;
-        for mut row in rows {
+        let mut judged: IndexMap<Option<&str>, Judged> = IndexMap::new();
+        for (at, mut row) in rows.into_iter().enumerate() {
+            let judged = judged.entry(stacks.get(at).copied().flatten()).or_default();
+            judged.rows += 1;
             stringify_free_form(&mut row, model);
             // Only the model's own fields can be why a row does not fit, so
             // only they are quoted. A row passed through whole (an empty
@@ -1455,38 +1479,41 @@ fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>, hide: &dyn Fn(&str
             match serde_json::from_value::<T>(Value::Object(row)) {
                 Ok(item) => out.push(item),
                 Err(err) => {
-                    dropped += 1;
-                    first.get_or_insert_with(|| {
+                    judged.dropped += 1;
+                    if judged.dropped == 1 {
                         // Before the cut: half a secret is not found any more.
                         let shown: String = hide(&shown).chars().take(300).collect();
-                        format!("{err} in {shown}")
-                    });
+                        judged.first = format!("{err} in {shown}");
+                    }
                 }
             }
         }
-        (out, dropped, first)
+        (out, judged)
     }
 
     let model = kind.empty_row();
-    let total = rows.len();
     // Rows were read and not one of them could be understood: that is not a
     // device with none, and storing an empty table would say it is (a radio
-    // whose every row lacks its role would vanish from the reach walk).
+    // whose every row lacks its role would vanish from the reach walk). Nor is
+    // it when the rows of another stack could be.
     macro_rules! many {
         ($field:ident) => {{
-            let (items, dropped, first) = typed(rows, &model, hide);
-            snapshot.$field = (!items.is_empty() || dropped == 0).then_some(items);
-            (dropped, first)
+            let (items, judged) = typed(rows, stacks, &model, hide);
+            snapshot.$field = judged
+                .values()
+                .all(|judged| judged.dropped < judged.rows)
+                .then_some(items);
+            judged
         }};
     }
     macro_rules! one {
         ($field:ident) => {{
-            let (mut items, dropped, first) = typed(rows, &model, hide);
+            let (mut items, judged) = typed(rows, stacks, &model, hide);
             snapshot.$field = items.pop();
-            (dropped, first)
+            judged
         }};
     }
-    let (dropped, first) = match kind {
+    let judged = match kind {
         Kind::Facts => one!(facts),
         Kind::Health => one!(health),
         Kind::Interfaces => many!(interfaces),
@@ -1500,31 +1527,52 @@ fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>, hide: &dyn Fn(&str
         Kind::Radio => many!(radio),
         Kind::RadioPeers => many!(radio_peers),
     };
-    if let Some(first) = first {
-        let single = kind.is_single_row();
-        snapshot.problems.push(Problem {
-            kind,
-            code: if single || dropped == total {
-                ProblemCode::Failed
-            } else {
-                ProblemCode::Partial
-            },
-            message: if single {
-                format!("the collected values do not fit the model: {first}")
-            } else if dropped == total {
-                format!(
-                    "no row fits the model ({} read), so nothing was stored; first: {first}",
-                    plural(total, "row"),
-                )
-            } else {
-                format!(
-                    "{dropped} of {} did not fit the model and {} dropped; first: {first}",
-                    plural(total, "row"),
-                    if dropped == 1 { "was" } else { "were" },
-                )
-            },
-        });
-    }
+    let lost = judged
+        .iter()
+        .find(|(_, judged)| judged.dropped == judged.rows);
+    let Some((stack, Judged { rows, first, .. })) =
+        lost.or_else(|| judged.iter().find(|(_, judged)| judged.dropped > 0))
+    else {
+        return;
+    };
+    let total = judged.values().map(|judged| judged.rows).sum();
+    let dropped: usize = judged.values().map(|judged| judged.dropped).sum();
+    let (code, message) = if kind.is_single_row() {
+        (
+            ProblemCode::Failed,
+            format!("the collected values do not fit the model: {first}"),
+        )
+    } else if dropped == total {
+        (
+            ProblemCode::Failed,
+            format!(
+                "no row fits the model ({} read), so nothing was stored; first: {first}",
+                plural(total, "row"),
+            ),
+        )
+    } else if let (Some(_), Some(stack)) = (lost, stack) {
+        (
+            ProblemCode::Failed,
+            format!(
+                "no row of the radio stack `{stack}` fits the model ({} read), so nothing was stored (a table without it would say that it is empty); first: {first}",
+                plural(*rows, "row"),
+            ),
+        )
+    } else {
+        (
+            ProblemCode::Partial,
+            format!(
+                "{dropped} of {} did not fit the model and {} dropped; first: {first}",
+                plural(total, "row"),
+                if dropped == 1 { "was" } else { "were" },
+            ),
+        )
+    };
+    snapshot.problems.push(Problem {
+        kind,
+        code,
+        message,
+    });
 }
 
 /// Free-form string maps (`extra`) take whatever the expressions produced, as text.
@@ -2308,6 +2356,7 @@ collect:
                 json!({"interface": "wlan1", "stack": "wireless", "mode": "ap-bridge"}),
                 json!({"interface": "wlan2", "stack": "wireless", "mode": "station"}),
             ]),
+            &[],
             &str::to_string,
         );
         assert!(!snapshot.has(Kind::Radio), "{:?}", snapshot.radio);
@@ -2322,7 +2371,13 @@ collect:
 
         // No row at all is an answer: no peer is registered.
         let mut snapshot = Snapshot::default();
-        store(&mut snapshot, Kind::RadioPeers, Vec::new(), &str::to_string);
+        store(
+            &mut snapshot,
+            Kind::RadioPeers,
+            Vec::new(),
+            &[],
+            &str::to_string,
+        );
         assert_eq!(snapshot.radio_peers, Some(vec![]));
         assert_eq!(snapshot.problems, vec![]);
     }
@@ -2343,6 +2398,7 @@ collect:
             &mut snapshot,
             Kind::Radio,
             vec![row.as_object().cloned().unwrap()],
+            &[],
             &str::to_string,
         );
         let message = &snapshot.problems[0].message;
@@ -2601,7 +2657,7 @@ collect:
         .into_iter()
         .filter_map(|row| row.as_object().cloned())
         .collect();
-        store(&mut snapshot, Kind::Interfaces, rows, &str::to_string);
+        store(&mut snapshot, Kind::Interfaces, rows, &[], &str::to_string);
         let interfaces = snapshot.interfaces.as_ref().unwrap();
         assert_eq!(interfaces.len(), 1);
         assert_eq!(interfaces[0].counters.in_errors, Some(7));
@@ -2624,6 +2680,7 @@ collect:
             &mut snapshot,
             Kind::Facts,
             vec![facts.as_object().cloned().unwrap()],
+            &[],
             &str::to_string,
         );
         let extra = &snapshot.facts.as_ref().unwrap().extra;

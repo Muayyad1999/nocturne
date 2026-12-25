@@ -10,8 +10,9 @@
 //!   lists a stack may declare the answers that mean the device has no such
 //!   menu (`absent`). They name the menu, because a device gives the same
 //!   answer to any wrong word, and a mistyped sub-command must not read as
-//!   "no radio" ([`says_absent`]). A stack that could not be listed fails the
-//!   whole read: a table without it would say that it is empty.
+//!   "no radio" ([`says_absent`]). A stack that could not be listed, or none
+//!   of whose rows could be understood, fails the whole read: a table without
+//!   it would say that it is empty.
 //! * **A command may be run once for each radio** (`per: row`), with the
 //!   radio's `{interface}` in it. What it reads, and what any other step adds,
 //!   goes to the rows of the step's own stack.
@@ -1031,6 +1032,35 @@ collect:
                     );
                 }
             }
+        }
+    }
+
+    /// Every peer is there; the device calls their properties something else.
+    #[tokio::test]
+    async fn a_stack_whose_items_say_nothing_the_step_asks_for_is_not_an_empty_one() {
+        for (other_stack, says) in [
+            (
+                "",
+                "no row fits the model (1 row read), so nothing was stored",
+            ),
+            (
+                "0 interface=\"wlan60-1\" mac-address=02:00:00:00:00:02\n",
+                "no row of the radio stack `wireless` fits the model (1 row read), so nothing was stored",
+            ),
+        ] {
+            let mut device = Recorded::new()
+                .with(
+                    WIRELESS_PEERS,
+                    "0 radio=\"wlan1\" station=02:00:00:00:00:01\n",
+                )
+                .with(W60G_PEERS, other_stack);
+            let snapshot = collect(STACKS, &mut device, &[Kind::RadioPeers]).await;
+            assert_eq!(snapshot.radio_peers, None, "wlan1 has a peer");
+            let (code, message) = problem(&snapshot);
+            assert!(
+                code == ProblemCode::Failed && message.starts_with(says),
+                "{message}"
+            );
         }
     }
 

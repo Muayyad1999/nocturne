@@ -156,7 +156,10 @@ Semantics (write them into the module docs and `docs/profiles.md`):
     would say it is empty. The `Failed` problem names every stack that could
     not be listed. The other stacks are still listed, for that; no other step
     is run, so a listing with `proplist=` that is refused never falls back to
-    an unrestricted one of the same stack.
+    an unrestricted one of the same stack. A stack that was listed and none of
+    whose rows deserialises fails the kind too, and names itself. A row of a
+    listing that `map` finds nothing in is one of those: it is not passed over
+    as in the other kinds.
   * A listing read with the `kv` parser that gives no rows and yet prints
     something other than its legend and echoed log lines has failed. The other
     parsers cannot tell a header from a refusal; there `cli.errors` must know

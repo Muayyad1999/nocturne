@@ -718,7 +718,10 @@ what everything built on these rows depends on:
   say that the device has none of its radios. Nothing is stored, what was read
   before stays, and the problem names every stack that failed. An answer
   nobody declared counts as a failure with the `kv` parser; with another
-  parser, make sure `cli.errors` knows how the device refuses.
+  parser, make sure `cli.errors` knows how the device refuses. A stack none
+  of whose rows fits the model fails the kind as well, and every item listed
+  is a row, also one `map` finds nothing in: what is no radio, leave out with
+  `when`.
 * **A listing that asks for certain properties never falls back to one that
   asks for all of them.** Once a listing of a stack is refused, no other step
   of that stack is run: the full listing is the one with the passphrase in it.
