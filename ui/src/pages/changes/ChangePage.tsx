@@ -216,6 +216,8 @@ export default function ChangePage({ id }: ChangePageProps) {
     if (firstHashes.current !== hashes) {
       firstHashes.current = hashes;
       setReplaced(true);
+      // A name was typed for what the old plan found, not for what this one did.
+      setTyped(new Map());
     }
   }, [hashes, planned]);
 

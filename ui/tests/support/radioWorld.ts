@@ -276,6 +276,13 @@ export async function serve(page: Page, world: World): Promise<void> {
       'jobs.get': ({ id }) =>
         state.jobs.find((job) => job.id === id) ?? fail('not_found', `there is no job \`${String(id)}\``),
       'jobs.list': () => state.jobs,
+      'jobs.cancel': ({ id }) => {
+        const job = state.jobs.find((entry) => entry.id === id) ?? fail('not_found', `there is no job \`${String(id)}\``);
+        job.state = 'cancelled';
+        job.finished_at = Date.now();
+        controls?.emit('jobs.changed', job);
+        return { cancelled: true };
+      },
     };
     for (const name of state.absent) delete answers[name];
     answers['app.methods'] = () => Object.keys(answers);

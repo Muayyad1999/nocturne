@@ -275,12 +275,16 @@ function ReadAgain({ deviceId, name, refreshing }: { deviceId: string; name: str
         variant="ghost"
         icon={RefreshCw}
         loading={reading}
+        // A button does not wrap, and the device's name may be longer than the
+        // card is wide. It stands on the device's own line; who hears only the
+        // button gets the name from here.
+        aria-label={`Read again: ${name}`}
         onClick={() => {
           setJobId(undefined);
           check.mutate({ device_id: deviceId }, { onSuccess: (started) => setJobId(started.job_id) });
         }}
       >
-        Read {name} again
+        Read again
       </Button>
     </>
   );

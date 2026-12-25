@@ -81,12 +81,12 @@ export function Checks({ checks, label }: ChecksProps) {
   return (
     <>
       <ul className={styles.checks} aria-label={label}>
-        {checks.map((check) => {
+        {checks.map((check, index) => {
           const state = checkState(check);
           const CheckIcon = CHECK_ICON[state];
           return (
             <li
-              key={check.name}
+              key={`${index}-${check.name}`}
               className={styles.check}
               data-ok={check.ok}
               data-state={state}
