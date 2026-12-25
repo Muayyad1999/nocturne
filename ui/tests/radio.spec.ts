@@ -215,7 +215,7 @@ test('a thousand links are one list: found, sorted and scrolled to the end', asy
   const table = page.getByRole('table', { name: 'Radio links' });
   await expect(page.getByText(/^1\s000 links$/)).toBeVisible();
   await expect(table).toHaveAttribute('aria-rowcount', '1001');
-  await expect(table.getByText('None recorded').first()).toBeVisible();
+  await expect(table.getByText('recorded', { exact: true }).first()).toBeVisible();
   expect(world.asked('radio.history').length).toBeLessThan(100);
 
   await table.locator('tbody tr[data-row]').first().focus();

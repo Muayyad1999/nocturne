@@ -190,7 +190,7 @@ describe('the recommendation', () => {
     const { sentence: said, grounds } = recommendation(PROPOSAL);
     expect(said).toBe('Try 5795/40: a trial, because the evidence for it has gaps.');
     expect(grounds[0]).toBe(
-      'Expected gain: +22% of its need, in the direction that does worse and less what the move would take from your other links; a move is proposed from +20% of its need.',
+      'Expected gain: +22% of the link’s need, in the direction that does worse and less what the move would take from your other links; a move is proposed from +20%.',
     );
     expect(grounds.join(' ')).toContain('That is the most 5795/40 can be from what is known');
     expect(grounds.join(' ')).toContain('Computed from the master end only');
@@ -240,7 +240,7 @@ describe('the recommendation', () => {
     const { grounds } = recommendation(
       changed({ why: undefined, decision: 'stay', best: channel(5805), gain: 0.02, required: 0.1 }),
     );
-    expect(grounds[0]).toBe('The best other channel, 5815/40, is at +2% of its need; a move is proposed from +10% of its need.');
+    expect(grounds[0]).toBe('The best other channel, 5815/40, is at +2% of the link’s need; a move is proposed from +10%.');
   });
 
   it('is there although the channel in use could not be scored', () => {
@@ -297,7 +297,7 @@ describe('the recommendation', () => {
 
   it('does not call a share of the top rate a share of the need', () => {
     const { grounds } = recommendation(changed({ need: { source: 'unknown', ref_bps: 300_000_000 } }));
-    expect(grounds[0]).toContain('+22% of its top rate, in the direction');
+    expect(grounds[0]).toContain('+22% of the link’s top rate, in the direction');
     expect(grounds).toContain('On 5755/40 the link gets 71% of its top rate now.');
     expect(grounds.join(' ')).not.toContain('need');
   });

@@ -15,7 +15,7 @@ import shared from '../Monitoring.module.css';
 import type { Moves } from './data';
 import { Two } from './parts';
 import styles from './Radio.module.css';
-import { airText, gainFigure, isFirstSeen, MOVED_BY, movedFrom, movedTo, OF_ITS_NEED } from './words';
+import { airText, gainFigure, isFirstSeen, MOVED_BY, movedFrom, movedTo, THE_NEED } from './words';
 
 /**
  * What a move was worth, or why no such figure is there: nobody predicted
@@ -66,14 +66,14 @@ const COLUMNS: readonly TableColumn<Move>[] = [
   {
     id: 'predicted',
     header: 'Gain predicted',
-    width: 132,
+    width: 146,
     sortValue: (move) => move.predicted_gain ?? null,
     cell: (move) => <Gain move={move} gain={move.predicted_gain} absent="None claimed" />,
   },
   {
     id: 'realised',
     header: 'Gain realised',
-    width: 132,
+    width: 140,
     sortValue: (move) => move.realised_gain ?? null,
     cell: (move) => <Gain move={move} gain={move.realised_gain} absent="Not known yet" />,
   },
@@ -92,7 +92,7 @@ export function HistoryPanel({ moves }: { moves: Moves }) {
   const { rows, error, retry, older, isReadingOlder } = moves;
   const said = [
     error ? `The history could not be read again (${error.message}).` : older && `The latest ${formatCount(rows?.length ?? 0)} are shown.`,
-    rows?.some((move) => move.predicted_gain != null || move.realised_gain != null) && `A gain is a share of ${OF_ITS_NEED}.`,
+    rows?.some((move) => move.predicted_gain != null || move.realised_gain != null) && `A gain is a share of ${THE_NEED}.`,
   ].filter(Boolean);
 
   return (

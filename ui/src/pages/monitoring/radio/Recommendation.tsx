@@ -143,21 +143,21 @@ function Verdict({ evaluation, names, control }: { evaluation: Evaluation; names
       {evaluation.ok && (
         <div className={styles.standing}>
           {held_by.length > 0 && (
-            <section>
+            <section className={styles.wide}>
               <h4>What the evidence lacks</h4>
               <Lines items={held_by} say={heldRow} />
+            </section>
+          )}
+          {findings.length > 0 && (
+            <section className={styles.wide}>
+              <h4>Found on the way</h4>
+              <Lines items={findings.map((finding) => finding.text)} />
             </section>
           )}
           {basis.assumed.length > 0 && (
             <section>
               <h4>Assumed, because nobody measured it</h4>
               <Lines items={basis.assumed} />
-            </section>
-          )}
-          {findings.length > 0 && (
-            <section>
-              <h4>Found on the way</h4>
-              <Lines items={findings.map((finding) => finding.text)} />
             </section>
           )}
           {radar.length > 0 && (

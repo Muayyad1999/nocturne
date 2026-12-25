@@ -75,9 +75,9 @@ test('the other links', async ({ page }) => {
   const world = new RadioWorld();
   world.status = {
     ...world.status,
-    planned: [{ link_id: 'rl-tower', change_id: 'ch-90', what: 'move TOWER-A back to 5745/40', why: 'On 5795/40 the link did worse in 3 of 3 comparable busy hours' }],
-    refused: [{ link_id: 'rl-school', what: 'move MAST-2 back to 5560/40', why: '5560 MHz is a radar channel, and Nocturne plans no return to one', what_to_do: 'Set the frequency of MAST-2 back to 5560 by hand' }],
-    alerts: [{ link_id: 'rl-school', severity: 'high', text: 'The link moved by itself from 5560/40 to 5500/40', at: NOW - 3 * 3_600_000 }],
+    planned: [{ link_id: 'rl-tower', change_id: 'ch-90', what: 'move TOWER-A back to 5755/40', why: 'On 5795/40 the link did worse in 3 of 3 comparable busy hours' }],
+    refused: [{ link_id: 'rl-school', what: 'move MAST-2 back to 5570/40', why: '5570/40 is a radar channel, and Nocturne plans no return to one', what_to_do: 'Set the frequency of MAST-2 back to 5560 by hand' }],
+    alerts: [{ link_id: 'rl-school', severity: 'high', text: 'The link moved by itself from 5570/40 to 5510/40', at: NOW - 3 * 3_600_000 }],
   };
   const backend = await world.serve(page);
   for (const [id, name] of [

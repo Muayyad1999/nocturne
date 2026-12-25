@@ -403,7 +403,7 @@ describe('the history of moves', () => {
       ['9d ago', '5755/40 to 5805/40', 'a change approved in Nocturne', '+18%', '+11%', 'held up over 48 hours'],
       ['1mo ago', 'First seen on 5755/40', '', '', '', ''],
     ]);
-    expect(text(panel('Moves'))).toContain('A gain is a share of its need, or of its top rate where that is not known.');
+    expect(text(panel('Moves'))).toContain('A gain is a share of the link’s need, or of its top rate where that is not known.');
   });
 
   it('explains no figure where there is none', async () => {

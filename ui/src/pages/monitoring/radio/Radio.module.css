@@ -418,6 +418,12 @@
   gap: var(--sp-16);
 }
 
+/* Whole sentences of the engine's, some of three lines: a column of their own
+   would be a narrow tower beside three short ones. */
+.standing .wide {
+  grid-column: 1 / -1;
+}
+
 .standing h4 {
   margin: 0 0 var(--sp-4);
   color: var(--text-2);

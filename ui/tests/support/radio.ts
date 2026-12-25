@@ -666,12 +666,24 @@ export function smallWorld(): StoredLink[] {
           one_sided: false,
           surveys: [
             { end: 'master', survey_id: 'sv-3', at: NOW - 22 * HOUR, hours: 'busy', measures: 'networks', coverage_known: true, unverified: false },
+            { end: 'slave', survey_id: 'sv-4', at: NOW - 21 * HOUR, hours: 'busy', measures: 'networks', coverage_known: true, unverified: false },
           ],
           assumed: [],
           unverified: [],
         },
       }),
-      surveys: [survey('sv-3', 'rl-depot', { device_id: 'd-hq', removed: ['48:8f:5a:00:00:08'], unverified: false })],
+      surveys: [
+        survey('sv-3', 'rl-depot', { device_id: 'd-hq', removed: ['48:8f:5a:00:00:08'], unverified: false }),
+        survey('sv-4', 'rl-depot', { device_id: 'd-depot', end: 'slave', started_at: NOW - 21 * HOUR, finished_at: NOW - 21 * HOUR + 16_000, outage_s: 16, removed: ['48:8f:5a:00:00:07'], unverified: false }),
+      ],
+      // Moved here once already, so every step was passed on the way.
+      proofs: [
+        proof('pr-4', { device_id: 'd-hq', at: NOW - 8 * DAY }),
+        proof('pr-5', { kind: 'retune', device_id: 'd-hq', measured: { follow_s: 9, management_return_s: 6 } }),
+        proof('pr-6', { kind: 'survey', device_id: 'd-hq', at: NOW - 22 * HOUR, measured: { outage_s: 14 } }),
+        proof('pr-7', { kind: 'survey', device_id: 'd-depot', role: 'slave', at: NOW - 21 * HOUR, measured: { outage_s: 16 } }),
+      ],
+      ladder: ladder(null, null, null, null),
       moves: [{ at: NOW - 6 * DAY, from: channel(5180), to: channel(5745), by: 'person', change_id: 'ch-61', predicted_gain: 0.31, realised_gain: 0.29, outcome: 'held up over 48 hours', to_mhz: 5745 }],
     }),
     link({

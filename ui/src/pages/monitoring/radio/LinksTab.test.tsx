@@ -59,7 +59,7 @@ describe('a row of the list', () => {
     expect(row('TOWER-A to TOWER-B')[1]).toMatch(/one end, assumptions, unchecked, 8h ago$/);
     const said = [...document.querySelectorAll('[title]')].map((element) => element.getAttribute('title') ?? '');
     expect(said).toContain(
-      'A trial of 5795/40, with an expected gain of +22% of its need, or of its top rate where that is not known. Computed from one end only. It rests on assumptions. It was computed from reads that have not been checked against a real device. Evaluated 8h ago.',
+      'A trial of 5795/40, with an expected gain of +22% of the link’s need, or of its top rate where that is not known. Computed from one end only. It rests on assumptions. It was computed from reads that have not been checked against a real device. Evaluated 8h ago.',
     );
   });
 
@@ -106,7 +106,7 @@ describe('a row of the list', () => {
   it('does not call the read that found a link a move', async () => {
     await open();
     expect(row('GATE-N to barn-cpe')[7]).toBe('None seensince 12d ago');
-    expect(row('lab-w1 to lab-w2')[7]).toBe('None recorded');
+    expect(row('lab-w1 to lab-w2')[7]).toBe('Nonerecorded');
   });
 
   it('opens its link and keeps the filters it was opened from', async () => {

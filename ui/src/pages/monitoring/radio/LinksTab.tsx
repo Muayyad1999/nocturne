@@ -66,7 +66,6 @@ import {
   dbm,
   decibels,
   gainText,
-  OF_ITS_NEED,
   isFirstSeen,
   isOld,
   megahertz,
@@ -81,6 +80,7 @@ import {
   sentence,
   STATE,
   stateDetail,
+  THE_NEED,
   UNVERIFIED,
 } from './words';
 
@@ -582,7 +582,7 @@ function State({ row }: { row: LinkSummary }) {
   if (row.state === 'proposal' && evaluation?.best) {
     const { short, full } = qualifiers(evaluation);
     const said = [
-      `${evaluation.trial ? 'A trial of' : 'A move to'} ${channelText(evaluation.best)}, with an expected gain of ${gainText(evaluation.gain, OF_ITS_NEED)}.`,
+      `${evaluation.trial ? 'A trial of' : 'A move to'} ${channelText(evaluation.best)}, with an expected gain of ${gainText(evaluation.gain, THE_NEED)}.`,
       ...(row.control === 'slave_only' ? ['It is for whoever controls the master: Nocturne cannot write that radio.'] : []),
       ...full,
       `Evaluated ${formatRelative(evaluation.at)}.`,
@@ -649,7 +649,7 @@ function LastMove({ row }: { row: LinkSummary }) {
       <Skeleton width={80} />
     );
   }
-  if (move === null) return <span className={styles.absent}>None recorded</span>;
+  if (move === null) return <Two first={<span className={styles.absent}>None</span>} second="recorded" />;
   if (isFirstSeen(move)) {
     const since = `Found on ${movedTo(move)}, ${formatDateTime(move.at)}. It has not been seen to move since.`;
     return (

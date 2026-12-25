@@ -280,11 +280,11 @@ export function isFirstSeen(move: Move): boolean {
 }
 
 /** What a gain is a share of, where the page cannot tell whether the need was known. */
-export const OF_ITS_NEED = 'its need, or of its top rate where that is not known';
+export const THE_NEED = 'the link’s need, or of its top rate where that is not known';
 
 /** What the shares of an evaluation are shares of: without a need the engine takes the top rate for it. */
 function yardstick({ need }: Pick<Evaluation, 'need'>): string {
-  return need && need.source !== 'unknown' ? 'its need' : 'its top rate';
+  return need && need.source !== 'unknown' ? 'need' : 'top rate';
 }
 
 /** `+22%`, for a table that says below itself what of. */
@@ -294,7 +294,7 @@ export function gainFigure(gain: Numeric): string {
   return `${gain > 0 && text !== '0%' ? '+' : ''}${text}`;
 }
 
-/** `+22% of its need`: a gain is a share, and is never printed without what of. */
+/** `+22% of the link’s need`: a gain is a share, and is never printed without what of. */
 export function gainText(gain: Numeric, of: string): string {
   const figure = gainFigure(gain);
   return figure === 'not known' ? figure : `${figure} of ${of}`;
@@ -442,6 +442,7 @@ export function recommendation(evaluation: Evaluation, control: LinkControl = 'b
   const scored = bestScored(evaluation);
   const oneSided = oneSidedText(basis);
   const share = yardstick(evaluation);
+  const gained = (gain: Numeric) => gainText(gain, `the link’s ${share}`);
   const grounds: string[] = [];
 
   // Of a proposal everything the engine's own sentence holds is told here, in
@@ -451,16 +452,16 @@ export function recommendation(evaluation: Evaluation, control: LinkControl = 'b
     grounds.push(sentence(why));
     if (scored && why.includes(channelText(scored.channel))) grounds.push(predictionText(scored));
   } else if (best && evaluation.gain != null) {
-    const required = evaluation.required == null ? '' : `; a move is proposed from ${gainText(evaluation.required, share)}`;
+    const required = evaluation.required == null ? '' : `; a move is proposed from ${gainFigure(evaluation.required)}`;
     grounds.push(
       decision === 'proposal'
-        ? `Expected gain: ${gainText(evaluation.gain, share)}, in the direction that does worse and less what the move would take from your other links${required}.`
-        : `The best other channel, ${channelText(best)}, is at ${gainText(evaluation.gain, share)}${required}.`,
+        ? `Expected gain: ${gained(evaluation.gain)}, in the direction that does worse and less what the move would take from your other links${required}.`
+        : `The best other channel, ${channelText(best)}, is at ${gained(evaluation.gain)}${required}.`,
     );
     if (scored) grounds.push(predictionText(scored));
   }
   if (achieved != null && !why?.includes(`achieves ${achieved.toFixed(3)}`)) {
-    grounds.push(`On ${here} the link gets ${formatPercent(achieved, { fromRatio: true })} of ${share} now.`);
+    grounds.push(`On ${here} the link gets ${formatPercent(achieved, { fromRatio: true })} of its ${share} now.`);
   }
   if (oneSided) grounds.push(oneSided);
 
