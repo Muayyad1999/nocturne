@@ -22,13 +22,16 @@ What is missing was found in three ways, and each piece says which:
   a finding was seen in the running application it says *seen*; where it
   comes from reading the code it says *read*.
 
-**What this is not.** Radio links (`spec-radio-links.md`), local alerts
+**What this is not.** Radio links (`spec-radio.md`), local alerts
 (`spec-local-alerts.md`), Discovery's screen, reading tables over SNMP, the
-dead-man switch after a failed rollback, racks and places, cameras, and people
-with roles are specified or being built elsewhere. This document says where
-it touches them and assumes no name of theirs that is not in the tree. It
-adds no second way to a device, to an alert or to a person: every write to a
-device goes through the change pipeline, every notice through the monitor.
+dead-man switch after a failed rollback, the way back in
+(`spec-way-back-in.md`), racks, ports and places (`spec-physical.md`),
+cameras, and people with roles (`spec-people.md`) are specified or being
+built elsewhere. Where a part touches one of them it says so, in the names
+their specifications had on 25 December, and part 13 says who comes first
+where two plans change one file. It adds no second way to a device, to an
+alert or to a person: every write to a device goes through the change
+pipeline, every notice through the monitor.
 
 It is long because it is a set. A builder reads "Rules every part keeps", the
 part their delivery names, and that delivery's row in the build plan. Nothing
@@ -103,7 +106,33 @@ this work.
 * **Every change a person makes is audited**, with the name of what changed
   and never a secret, a pattern typed by a person, or a value read from a
   device.
-* **Lists have a cap and say when they reach it.**
+* **Windows first.** For now Nocturne is built, tested and released for
+  Windows. What a person sees and does is specified for Windows: paths, keys,
+  notifications, services, file dialogs. The code stays portable; nothing
+  here waits for Linux or macOS, and what is said about them is marked
+  *later*. The server is a Windows program too, and a browser on any computer
+  may open it.
+* **A list that was cut says so, and goes on.** One line under it, always the
+  same piece (`design/CutLine`, written by `base`): "500 of 1,204" [More]
+  where the method pages (`cursor`, `before_id`), "The first 500 are shown.
+  Narrow the filters" where it does not. A number in a heading, a chip or a
+  badge comes from the engine; one that was counted in the browser says of
+  what ("4 of the 200 shown"). **Today** (read) Compliance asks for 500 rows,
+  Changes for 200 and its badge for the same 200, a change's history for the
+  newest 300 entries of the whole audit trail, of which it keeps its own, and
+  none of them says so.
+* **What the engine reads, a screen can say.** A parameter a method takes is
+  sent by some screen or stands in the list of those that need none, with the
+  reason (part 11.13); a test compares the two (part 11.13, *What no screen
+  sends*).
+* **A name is a link.** Wherever a screen writes a device, a port or an
+  address, it writes it with `app/Named` (part 11.3): a click opens the
+  thing, the right button and the menu key show what can be done with it. No
+  message shows the name of a method.
+* **Ask before what can be lost, not before what only reads.** Something that
+  can change a device, or lose something a person made, asks. Something that
+  only reads asks from 20 devices on, naming the number; below that it starts
+  at once and its message has [Stop] (part 11.17).
 * **Screens** follow `docs/dev/spec-ui-pages.md`: a skeleton shaped like the
   content, an empty state with the one action that fills it, an error with
   its message and Retry; everything by keyboard; both themes; 1280 × 720, and
@@ -136,7 +165,32 @@ from an exact history, alerts — and no screen uses any of it. A person cannot
 add a check. The rule editor shows three built-in rules about checks and
 cannot make a fourth: `vocab.ts` leaves `check_state` out of its list.
 
-Nothing changes in the engine for this part.
+### What the engine gains (contract)
+
+* **`checks.list`** (read: `checks/store.rs`) orders by device and name only,
+  looks for `filter` in the check's name although its comment promises the
+  device's too, and cannot say which checks nobody is running. It gains
+  * `sort: "device" (as today) | "state"`: down, warning, cannot run, not run
+    yet, up, and last what nobody is watching; then by name;
+  * `filter` over the check's name, its `host` and the device's name;
+  * in every row `watched: bool`, the answer of `checks::watched`, which
+    already decides the counts: false when the check is off, its device is
+    not monitored, or monitoring or checks as a whole are off; and as a
+    parameter, `watched?: bool`, only those.
+
+  Names and watching are the inventory's, not the table's: the ids that match
+  go into the query as one JSON list (`json_each`), so paging stays in SQL.
+* **`checks.save {address, …}`** in place of `device_id`: for what is not in
+  the list of devices, a web page at a provider or a name server on the
+  Internet. A device that has this address already is used. Otherwise one is
+  made: named after the address, `transport: "none"`, monitoring on, SNMP
+  off. The check is looked at first, so a refusal leaves no device behind.
+  The answer's `made_device: {id, name} | null` says which it was; both are
+  audited.
+* **A rule about one check** holds the check's id
+  (`Condition::CheckState { check_id?, check, kinds, state }`; `base` writes
+  the field), so that a new name does not leave the rule watching nothing.
+  With `check_id` the other two stay empty.
 
 ### Monitoring → Services
 
@@ -147,9 +201,9 @@ A tab after Health (icon `ListChecks`), offered when the build answers
 Address: `/monitoring/services?status=&kind=&dev=&q=&check=`. (`device=` is
 taken: Monitoring opens a device's page with it.)
 
-**The list** reads `checks.list` with the filters, 200 rows at a time
-(`cursor` is the number of rows already there; a shorter page is the last),
-with "Show more" below; and again on `checks.ran` and on
+**The list** reads `checks.list` with the filters and `sort: "state"`, 200
+rows at a time (`cursor` is the number of rows already there; a shorter page
+is the last), the cut line below; and again on `checks.ran` and on
 `monitor.status_changed {what: "checks"}`.
 
 | Column | Shows |
@@ -173,10 +227,10 @@ with "Show more" below; and again on `checks.ran` and on
 | any, check off | Off | idle | |
 | any, device not monitored | Not watched | idle | "Monitoring is off for this device" |
 
-Order: down, warning, cannot run, not run, up, off; then by name. Filters
-above it: state chips with counts (All · Down · Warning · Cannot run · Up ·
-Off, from `monitor.status.checks`), kind, and a search box (`filter`: name,
-device or host). `/` focuses it.
+Filters above it: state chips with counts (All · Down · Warning · Cannot run
+· Up · Off, from `monitor.status.checks`), kind, and a search box (`filter`).
+`/` focuses it. A chip sends `status` with `watched: true`, *Off* sends
+`watched: false`, so a chip's number is the number of its rows.
 
 *Row*: one click selects and opens the check at the side (part 11.6); Enter
 does the same. Its menu: Run now · Edit… · Switch off (or on) · Copy to other
@@ -204,9 +258,14 @@ One form, top to bottom; nothing is hidden behind steps.
 
 1. **What to ask** — eight choices, each with its line from `checks.kinds`.
    On an edit the kind is fixed ("Make a new check to ask something else").
-2. **Where** — the device picker, one or many. With one device, "Ask another
-   host instead" opens a field (`host`): for a service behind the device. A
-   lab device needs it, and the form says so before the engine refuses.
+2. **Where** — *a device* (the picker, one or many), or *an address of its
+   own*. With one device, "Ask another host instead" opens a field (`host`):
+   for a service behind the device. A lab device needs it, and the form says
+   so before the engine refuses. An address of its own takes a name or an IP
+   address (from `https://portal.example.net/login` it takes the host, the
+   port, the path and *HTTPS* as what to ask) and says what the save will do:
+   "Adds *portal.example.net* to Devices, monitored only, and watches it
+   there", or "*WEB-1* has this address: the check goes there".
 3. **What answers** — the fields of the kind, below.
 4. **Name** — filled in from the kind and the port ("HTTPS 443", "DNS
    example.net") until a person types one.
@@ -278,21 +337,31 @@ ports" is an answer, with the ports listed. **Add 7 checks** makes them.
 
 ### On a device's page
 
-`DeviceServices` (used by Monitoring's page of a device): the checks of that
-device in the same rows without the device column, [Add a check] with the
-device filled in, [Find services…]. Empty: "Nothing but the device itself is
-watched here."
+`DeviceServices` (on the *Monitoring* tab of a device's page, part 11.3): the
+checks of that device in the same rows without the device column, [Add a
+check] with the device filled in, [Find services…]. Empty: "Nothing but the
+device itself is watched here."
 
 ### Rules about checks
 
 `RuleDrawer` gains the condition "A service check": *which* — any, any of
-these kinds, or one check — and *finds it* down / with a warning / cannot run
-(`Condition::CheckState { check, kinds, state }`). `conditionText` says it
-back: "An HTTPS check finds the service down". "Test this rule" already works
-in the engine.
+these kinds, or one check — and *finds it* down / with a warning / cannot
+run. `conditionText` says it back: "An HTTPS check finds the service down",
+"*portal* on WEB-1 cannot run", with the name the check has now; of a deleted
+check it says "a check that was deleted", and the rule's row offers [Delete
+the rule]. "Test this rule" already works in the engine. *Tell me when…* on a
+check opens the editor with that check, its device as the scope and, for a
+lab device, *Include simulated lab devices* on: a scope leaves labs out
+otherwise, and the rule would never fire (read: `Scope.include_lab`).
 
 ### Tests
 
+Engine: `the_worst_check_comes_first_on_every_page`,
+`a_check_is_found_by_its_device`,
+`a_check_nobody_runs_is_listed_as_not_watched`,
+`a_check_on_an_address_of_its_own_makes_the_device_or_uses_the_one_there_is`,
+`a_refused_check_leaves_no_device_behind`,
+`a_rule_about_one_check_survives_a_new_name`.
 Unit: `an_empty_field_is_left_out_of_the_call`,
 `a_name_is_suggested_until_one_is_typed`,
 `every_open_port_becomes_the_check_of_the_table`,
@@ -302,6 +371,7 @@ Unit: `an_empty_field_is_left_out_of_the_call`,
 `more_than_fifty_checks_run_in_several_calls`.
 End to end (`ui/tests/services.spec.ts`, against a listener the test starts on
 loopback): `a_check_is_added_run_and_seen_to_go_down`,
+`a_web_site_is_watched_in_one_form`,
 `a_check_that_goes_down_raises_the_built_in_alert`,
 `services_are_found_on_a_device_and_added_together`,
 `a_rule_about_one_check_is_made_from_the_check`,
@@ -329,26 +399,32 @@ A record per device in the collection `monitor_parents`, its id the device's:
 ```rust
 struct Hangs {
     device_id: String,
-    parents: Vec<Parent>,        // at most 8; empty = nothing is known
+    parents: Vec<Parent>,        // at most 8; empty = hangs on nothing
+    source: ParentSource,        // who says so, for the record as a whole
+    since: i64,                  // since when this has been the answer
+    seen_at: Option<i64>,        // source map: when the map last said it
     updated_at: i64,
 }
 struct Parent {
     device_id: String,
     interface: Option<String>,   // the parent's port towards this device, spelled as the parent spells it
     via: Option<String>,         // what stands between them and cannot be asked: "switch in the gatehouse", at most 64
-    source: ParentSource,        // who says so
-    since: i64,
 }
-enum ParentSource { Typed, Map, Feature }   // snake_case; `feature`: another feature wrote it by method name
+enum ParentSource { Typed, Feature, Map }   // snake_case, the stronger first; `feature`: another feature wrote it by method name
 ```
 
 Seen from where Nocturne runs: the parent is the *nearer* one. A device with
 two uplinks has two parents and is cut off only when both are out.
 
+Three answers, and they are not the same: **no record** is *not known*; a
+record **without parents** is *hangs on nothing*, which somebody decided; a
+record with parents names them. A stronger source replaces a weaker one and
+never the other way round.
+
 | Method | Params → Result |
 |---|---|
 | `monitor.parents.list` | `{device_ids?, filter?, limit?: 500, cursor?}` → `{rows: [ParentRow], next_cursor?, root: {device_id?, device?, how: "chosen"\|"own_port"\|"gateway"\|"unknown"}, without: n}` |
-| `monitor.parents.save` | `{device_ids: [..], parents: [{device_id, interface?, via?}], mode?: "replace"\|"add"\|"remove", source?: "typed"\|"feature"}` → `{rows: [ParentRow]}`; 1 to 500 devices; `replace` with an empty list says "hangs on nothing", which the map does not fill again |
+| `monitor.parents.save` | `{device_ids: [..], parents?: [{device_id, interface?, via?}], mode?: "replace"\|"add"\|"remove"\|"forget", source?: "typed"\|"feature"}` → `{rows: [ParentRow], skipped: [{device_id, device, why}]}`; 1 to 500 devices. `replace` with an empty list says "hangs on nothing", and the map does not fill that again. `forget` deletes the record, and where the map may fill in, its answer is there at once: the rows say it. Taking the last parent away with `remove` is a `forget`, not a "hangs on nothing". With `source: "feature"` a device about which a person said something is left as it is and named in `skipped`; its `forget` deletes only what a feature wrote |
 | `monitor.parents.suggest` | `{device_ids?}` → `{suggestions: [Suggestion], not_on_the_map: [device_id], root, warnings: [..]}`; nothing is written |
 | `monitor.parents.below` | `{device_id, interface?}` → `{devices: [{device_id, name}], total, also_unasked: n}`: the asked devices that would be cut off if this alone were out |
 | `monitor.outages` | `{}` → `{outages: [Outage], generated_at}` |
@@ -356,12 +432,14 @@ two uplinks has two parents and is cut off only when both are out.
 ```rust
 struct ParentRow { device_id, device, lab: bool, asked: bool,
     status: Option<Status>,                 // up | silent | cut_off | not_polled; None when not asked
+    said_by: Option<ParentSource>,          // None: not known. With parents: [] it means "hangs on nothing"
+    since: Option<i64>, seen_at: Option<i64>,
     parents: Vec<ParentView>,               // Parent + { device, asked, port_up: Option<bool>, port_read_at,
                                             //   doubted_at: when this device answered although that parent was out }
     below: u32 }                            // asked devices that hang on it, at any depth
 struct Suggestion { device_id, device, parents: Vec<Parent>, why: String,
     confidence: Confidence,                 // of the weakest link it rests on, as in the topology
-    replaces: Vec<Parent> }                 // what a person typed and this would change; empty for a new one
+    replaces: Option<Hangs> }               // what a person or a feature said and this would change
 struct Outage { alert_id, what: "device"|"port"|"not_asked",
     device_id, device, interface: Option<String>, via: Option<String>,
     since, devices: Vec<{device_id, name, since}>, /* at most 200 */ total: u32 }
@@ -413,10 +491,14 @@ root:
 
 `parents_from_map: fill` (the default) applies the suggestions by itself: at
 start, and at most every five minutes after `topology.changed`. It writes only
-where nobody typed anything (`source: map`, or no record at all), replaces its
-own earlier answers when the map says something new, and leaves one audit entry
-a run ("Filled in what 14 devices hang on, from the map"). `off` waits for a
-person.
+where there is no record or one of its own, replaces its own earlier answer
+when the map says something else, and leaves one audit entry a run ("Filled in
+what 14 devices hang on, from the map"). `off` waits for a person.
+
+**An answer the map no longer gives is kept.** A link that is missing from the
+last tables may be the very outage somebody is about to be told of. So the
+record stays as it is and `seen_at` says how old it is ("from the map, last
+seen on 3 December"); only another answer, or a person, replaces it.
 
 **A wrong guess corrects itself.** A device that answered after its parent was
 judged down can be reached without it, whatever the map or a person says. Its
@@ -453,7 +535,9 @@ struct Cause { device_id, device, interface: Option<String>, via: Option<String>
   them is silent, two at least, or three or more of them, half at least, fell
   silent within two minutes of each other. The parent answers; what sits on
   that port does not. The first is an unmanaged switch that lost its power, the
-  second one that stopped powering what hangs on it.
+  second one that stopped powering what hangs on it. Where the port of a
+  parent is not known there is no group: "somewhere on SW-CORE" is no place
+  two devices share.
 * **A device is behind** a cause when every one of its parents is out, and its
   own last answer is older than the moment each of them was judged down
   (`DeviceRecord` gains `down_since`). Among several causes the one that began
@@ -467,32 +551,44 @@ device is judged down, before anybody is told:
 
 * its *witnesses* are its asked parents (looking through those that are not)
   and up to 50 devices that share its port. Each one that has not been polled
-  since this device's first unanswered poll — `DeviceRecord` gains
-  `failing_since` — is asked at the next tick whether it answers (the first
-  part of a poll, without counters), and again every two seconds until it has
-  answered or is judged down, through the same gate as every other poll;
+  since this device's first unanswered poll — `first_failed_at` in the
+  `DeviceRecord`, a field `spec-physical.md` wants as well (its D2, with
+  `last_ok_at`): whoever comes first writes both — is asked at the next tick
+  whether it answers (the first part of a poll, without counters), and again
+  every two seconds until it has answered or is judged down, through the same
+  gate as every other poll;
 * the notice waits, `Asking`, until every witness is decided, or for
   `outage_wait_s` (60 s) after the device was judged down. With the shipped
-  settings that is two or three seconds: an unanswered ping takes one.
+  settings that is two or three seconds: an unanswered ping takes one;
+* nothing waits longer than that for a clock. A witness that is decided looks
+  at the alerts waiting for it at once, and the pass that pays held-back
+  notices (`announce_owed`, every 15 s today) also comes at the earliest
+  `waits_until`. That pass leaves out alerts with `behind`: they owe nobody
+  anything, and a thousand of them would fill the page it reads (200) and keep
+  others waiting.
 
 **Somebody is always told.** `Behind` names an open alert, never just a
 device. If the cause has none:
 
 * a silent device outside every `device_down` rule's scope gets its alert
   under the rule of the device behind it, with the key that rule would use for
-  it, so a later evaluation finds the same alert;
-* a silent group uses the open `interface_down` alert of that port if there is
-  one. Else one is raised under the rule of the devices in it, key
-  `dedup_key(rule, parent, "behind:<port>")`, about the parent, instance the
-  port: "10 devices behind SW-CORE Gi1/0/5 do not answer", or, with a `via`,
-  "10 devices behind the switch in the gatehouse (SW-CORE Gi1/0/5) do not
-  answer"; for a part of them "9 of 11 devices behind … fell silent within 40
-  s". The detail names the first ten and says what is known of the port: "The
-  port is down." / "The port is up, so whatever is on it has lost its power or
-  failed." / "The port was last read 40 min ago." It resolves when one of them
-  answers, or, for a part, when half of that part does. (The sweep in
-  `rules.rs` that resolves an alert whose instance no finding names leaves
-  keys with `behind:` to this module.)
+  it, so a later evaluation finds the same alert. This module also resolves
+  it when the device answers: an evaluation passes over a device its rule does
+  not cover (read: `rules.rs`), so nothing else ever would;
+* a silent group uses the open `interface_down` alert of that port, if that
+  one tells at least the same people at least as loudly: its severity is not
+  lower than the group's, and its rule's channels hold those of the group's
+  rule (no channels named: everybody). Else one is raised under the rule of
+  the devices in it, key `dedup_key(rule, parent, "behind:<port>")`, about the
+  parent, instance the port: "10 devices behind SW-CORE Gi1/0/5 do not
+  answer", or, with a `via`, "10 devices behind the switch in the gatehouse
+  (SW-CORE Gi1/0/5) do not answer"; for a part of them "9 of 11 devices behind
+  … fell silent within 40 s". The detail names the first ten and says what is
+  known of the port: "The port is down." / "The port is up, so whatever is on
+  it has lost its power or failed." / "The port was last read 40 min ago." It
+  resolves when one of them answers, or, for a part, when half of that part
+  does. (The sweep in `rules.rs` that resolves an alert whose instance no
+  finding names leaves keys with `behind:` to this module.)
 
 **When the cause ends** every device that was behind it is due at once and
 every 15 s, and its notice waits for `outage_settle_s` (180 s): a switch powers
@@ -554,8 +650,15 @@ use. Where a feature keeps such switches as devices of the inventory (without
 an address, `transport: none`), they are parents like any other, not asked and
 looked through, and the group is on the device itself. A feature that knows
 places or cables writes what it knows with `monitor.parents.save {source:
-"feature"}`; that ranks above the map and below a person. Rules and
-maintenance windows by place belong to the feature that owns places.
+"feature"}`; that ranks above the map and below a person, and `skipped` tells
+it where a person knows better. Rules and maintenance windows by place belong
+to the feature that owns places.
+
+There is one question about what an outage would take along, *What if this
+fails…*, in the menu of a device and of a port. This part answers it with the
+devices that would be cut off; where places are built, the same entry adds
+what has no address (`trace.dark` of `spec-physical.md`: a door, a camera's
+feed, a clock) instead of a second one beside it.
 
 ### Screens
 
@@ -573,15 +676,17 @@ maintenance windows by place belong to the feature that owns places.
   under DS2", and not opened again;
 * a device behind an outage reads **Cut off**, in the idle tone with its own
   icon, never red: "Cut off: SW-CORE is down since 14:02";
-* at the bottom, "Not placed (14)": devices that hang on nothing known.
+* at the bottom two folded rows: "Not placed (14)", of which nothing is known,
+  and "On nothing (2)", of which somebody said so.
 
 Keys: the tree's own (arrows, Enter opens the device), `H` *Hangs on…* for the
 selected rows, `F2` names the port's row. The row menu: Open · Hangs on… · What
-if this fails… · Mark as hanging on nothing · Go by the map again. *Hangs on…*
-is a dialog: a device, its port (from its interface table, or typed), "What is
-between them, if anything" and "Also hangs on…" for a second one. Dragging a
-row onto another opens it filled in. *What if this fails…* marks the rows of
-`monitor.parents.below` and says "31 devices would be cut off".
+if this fails… · It hangs on nothing · Go by the map again (`forget`; where a
+person or a feature said something). *Hangs on…* is a dialog: a device, its
+port (from its interface table, or typed), "What is between them, if anything"
+and "Also hangs on…" for a second one. Dragging a row onto another opens it
+filled in. *What if this fails…* marks the rows of `monitor.parents.below` and
+says "31 devices would be cut off".
 
 **From the map…** (toolbar of the tree) opens `SuggestDrawer`: each suggestion
 with its reason ("one step nearer: LLDP between SW-A Gi1/0/48 and SW-CORE
@@ -600,10 +705,11 @@ Nobody was told of this one separately." [Open the outage]. While
 first; people are told by 14:03:10 at the latest", or "SW-CORE is back and
 this one may still be starting. People are told at 14:25 if it stays silent."
 
-**A device's page** (`parents/HangsOn.tsx`, on Monitoring's page of a device):
-"Hangs on SW-CORE, port Gi1/0/5 (from the map)" [Change…]; "31 devices hang on
-it" [Show]; with nothing known: "What this hangs on is not known, so if
-something nearer fails, this device is announced for itself" [Choose…].
+**A device's page** (`parents/HangsOn.tsx`, on the *Monitoring* tab of a
+device's page, part 11.3): "Hangs on SW-CORE, port Gi1/0/5 (from the map)"
+[Change…]; "31 devices hang on it" [Show]; "Hangs on nothing (you said so on 3
+December)" [Change…]; with nothing known: "What this hangs on is not known, so
+if something nearer fails, this device is announced for itself" [Choose…].
 
 **Status strip**: "Devices answering 5 of 36", and under it "30 cut off by one
 outage" where there is one.
@@ -623,14 +729,25 @@ transports): `thirty_devices_behind_one_switch_are_one_notice`,
 `ten_devices_on_one_port_are_one_alert_about_the_port`,
 `one_device_on_a_port_is_its_own_alert`,
 `the_open_alert_of_the_port_is_used_instead_of_a_second_one`,
+`an_alert_of_the_port_that_would_tell_fewer_people_is_not_used` (a channel for
+critical alerts only, a port's rule of severity high),
+`a_parent_without_a_port_never_makes_a_group`,
 `a_group_alert_is_not_swept_away_by_the_parents_own_evaluation`,
 `a_device_that_does_not_come_back_with_its_switch_is_announced_after_the_settling`,
 `one_that_comes_back_in_time_is_never_mentioned`,
 `somebody_is_told_even_when_no_rule_covers_the_parent`,
+`a_device_no_rule_covers_is_resolved_when_it_answers`,
 `the_wait_ends_when_a_parent_cannot_be_asked_in_time`,
+`people_are_told_the_second_the_last_witness_is_decided` (decided after 3 s:
+told after 3, not after 15 or 60),
+`a_thousand_devices_behind_an_outage_do_not_hold_up_another_alert`,
 `a_window_over_the_parent_keeps_the_children_quiet`,
 `a_restart_in_the_middle_of_an_outage_announces_nothing_twice`,
 `a_loop_is_refused_and_named`, `the_map_never_overwrites_what_a_person_typed`,
+`hanging_on_nothing_is_not_the_same_as_not_known`,
+`going_by_the_map_again_brings_the_maps_answer_at_once`,
+`a_link_that_left_the_map_keeps_its_parent_and_says_how_old_it_is`,
+`a_feature_is_told_where_a_person_knows_better`,
 `a_shared_subnet_is_not_a_parent`,
 `a_host_is_placed_at_the_port_its_mac_was_learnt_on`,
 `the_summary_counts_an_outage_once`,
