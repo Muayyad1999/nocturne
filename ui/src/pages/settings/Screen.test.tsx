@@ -456,7 +456,9 @@ describe('Settings → This screen', () => {
     await click(toggle('Mark the tab'));
     expect(saved()).toHaveLength(1);
     expect(saved()[0]?.parentElement?.contains(toggle('Mark the tab') ?? null)).toBe(true);
-    await pass(2_000);
+    await pass(1_500);
+    expect(saved()).toHaveLength(1);
+    await pass(500);
     expect(saved()).toHaveLength(0);
   });
 
@@ -491,12 +493,26 @@ describe('Settings → This screen', () => {
   });
 
   it('a press whose click never comes does not hold the card for good', async () => {
-    await open();
-    await act(async () => {
-      activation.use();
-      main().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      await vi.advanceTimersByTimeAsync(1_900);
-    });
+    const press = async (ms: number, ended?: 'pointerup' | 'pointercancel') => {
+      activation = fakeActivation();
+      Object.defineProperty(navigator, 'userActivation', { value: activation, configurable: true });
+      await open();
+      await act(async () => {
+        activation.use();
+        main().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        if (ended) main().dispatchEvent(new PointerEvent(ended, { bubbles: true }));
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+    // Let go elsewhere, or the start of a scroll.
+    for (const ended of ['pointerup', 'pointercancel'] as const) {
+      await press(350, ended);
+      expect(cardSays()[0]).toBe('Sound waits for a click');
+      await pass(100);
+      expect(cardSays()[0], ended).toBe('Sound on');
+    }
+    // An end the page never hears of.
+    await press(1_900);
     expect(cardSays()[0]).toBe('Sound waits for a click');
     await pass(200);
     expect(cardSays()[0]).toBe('Sound on');
@@ -511,12 +527,13 @@ describe('Settings → This screen', () => {
   it('turn on sound here says what to do where the browser still refuses', async () => {
     audio = fakeAudio({ allowed: false });
     vi.stubGlobal('AudioContext', audio.Context);
-    for (const [desktop, advice] of [
-      [false, 'Allow sound for this site in the browser’s own settings, then try again.'],
-      [true, 'Check this computer’s sound output, then try again.'],
+    for (const [desktop, waiting, advice] of [
+      [false, 'This browser lets a page play sound only after', 'Allow sound for this site in the browser’s own settings, then try again.'],
+      [true, 'This window can play sound only after', 'Check this computer’s sound output, then try again.'],
     ] as const) {
       await open({ desktop });
       await pass(1_100);
+      expect(cardSays()[1]).toContain(waiting);
       await click(button('Turn on sound here'));
       expect(button('Turn on sound here')?.getAttribute('aria-busy')).toBe('true');
       await pass(1_100);
@@ -536,6 +553,7 @@ describe('Settings → This screen', () => {
     const cases: [Partial<ThisScreenPrefs>, ChannelRow[], string, string][] = [
       [{}, [builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
       [{}, [builtin, night], 'Sound on', 'An alert on Night shift or Nocturne screens makes its sound here, outside its channel’s quiet hours.'],
+      [{}, [1, 2, 3].map((n) => screenChannel(`c${n}`)), 'Sound on', 'An alert on c1, c2 or c3 makes its sound here.'],
       [{}, [1, 2, 3, 4].map((n) => screenChannel(`c${n}`)), 'Sound on', 'An alert on any of 4 channels makes its sound here.'],
       [{ muted_until: NOW + 3_600_000 }, [builtin], 'Muted until 04:00', `No sound and no spoken line on this screen. ${off}`],
       [{ muted_until: 'manual' }, [builtin], 'Muted', `No sound and no spoken line on this screen. ${off}`],
@@ -550,6 +568,12 @@ describe('Settings → This screen', () => {
       [{ muted_until: NOW + 5 * 3_600_000 }, [builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
       [{ muted_until: NOW - 1 }, [builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
       [{}, [night], 'Quiet hours', `Quiet now: Night shift until 07:00 (critical alerts still sound). ${off}`],
+      [
+        {},
+        [night, screenChannel('shop', { name: 'Workshop' }, { quiet: { from: '00:00', to: '06:00', days: ['sat'], keep: 'none' } })],
+        'Quiet hours',
+        `Quiet now: Night shift until 07:00 (critical alerts still sound), Workshop until 06:00. ${off}`,
+      ],
       [
         {},
         [1, 2, 3, 4].map((n) => screenChannel(`c${n}`, {}, { quiet: { ...quiet, days: ['fri'] } })),
@@ -588,8 +612,14 @@ describe('Settings → This screen', () => {
 
     vi.stubGlobal('AudioContext', undefined);
     channels(builtin);
-    await open({ prefs: {} });
-    expect(cardSays()).toEqual(['No sound in this browser', 'This browser cannot play sound from a page. Alerts are shown either way.']);
+    for (const [desktop, label, text] of [
+      [false, 'No sound in this browser', 'This browser cannot play sound from a page.'],
+      [true, 'No sound in this window', 'This computer’s web view cannot play sound.'],
+    ] as const) {
+      await open({ desktop, prefs: {} });
+      expect(cardSays()).toEqual([label, `${text} Alerts are shown either way.`]);
+      expect(button('Mute here')).toBeUndefined();
+    }
   });
 
   it('mutes and unmutes this screen from the card, which keeps the focus of the button that goes', async () => {
@@ -626,7 +656,11 @@ describe('Settings → This screen', () => {
     channels(
       screenChannel('builtin.screens'),
       screenChannel('night', { name: 'Night shift', min_severity: 'critical' }, { speak: true, quiet: { from: '08:00', to: '20:00', days: ['mon', 'sat'], keep: 'critical' } }),
-      screenChannel('shop', { name: 'Workshop', min_severity: 'info', enabled: false }),
+      screenChannel(
+        'shop',
+        { name: 'Workshop', min_severity: 'info', enabled: false },
+        { quiet: { from: '12:00', to: '12:30', days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], keep: 'none' } },
+      ),
       { ...screenChannel('mail', { name: 'E-mail', kind: 'email' }), screen: null },
     );
     await open();
@@ -634,7 +668,7 @@ describe('Settings → This screen', () => {
     expect(list()).toEqual([
       'Night shiftCritical only · Speaks · Quiet 08:00 to 20:00 on Mon, Sat, but for critical alerts',
       'Nocturne screensHigh and above',
-      'WorkshopEvery severity · Switched off',
+      'WorkshopEvery severity · Quiet 12:00 to 12:30 · Switched off',
     ]);
     expect(radio('Every screen channel')?.checked).toBe(true);
     expect(['Night shift', 'Nocturne screens', 'Workshop'].map((name) => box(name)?.checked)).toEqual([true, true, true]);
@@ -675,7 +709,7 @@ describe('Settings → This screen', () => {
     const shown = () => main().querySelectorAll('[aria-label="Screen channels"] input').length;
     expect(shown()).toBe(40);
     const find = control<HTMLInputElement>('input[type="search"]', 'Find a channel');
-    await set(find, 'depot');
+    await set(find, ' depot ');
     expect(shown()).toBe(1);
     await click(box('Depot Zuid'));
     expect(kept()?.listen).toHaveLength(39);
@@ -693,7 +727,9 @@ describe('Settings → This screen', () => {
   it('while the channels are not known nothing is said about them, and no tick can be lost', async () => {
     delete engine.answers['notify.channels.list'];
     await open({ prefs: { listen: ['night', 'shop'] } });
+    const loading = () => main().querySelectorAll('[data-shape="block"]').length;
     expect(card()).toBeNull();
+    expect(loading()).toBe(1);
     expect(words(main())).toContain('2 channels are ticked. They are shown here once the screen channels have been read.');
     expect(radio('Only those ticked here')?.disabled).toBe(true);
 
@@ -703,6 +739,7 @@ describe('Settings → This screen', () => {
     expect(alert()).toContain('The screen channels could not be read');
     expect(alert()).toContain('the database is locked');
     expect(card()).toBeNull();
+    expect(loading()).toBe(0);
     // The rest of the section does not need them.
     await click(toggle('Mark the tab'));
     expect(kept()).toMatchObject({ title_mark: false, listen: ['night', 'shop'] });
@@ -802,6 +839,10 @@ describe('Settings → This screen', () => {
     speaks([voice('Google UK English Female', 'en-GB', false), voice('Anna', 'de-DE'), voice('Samantha', 'en_US'), voice('Daniel', 'en-GB')]);
     await open();
     expect(options('Voice')).toEqual(['Automatic (Samantha)', 'Daniel (en-GB)', 'Samantha (en-US)', 'Anna (de-DE)']);
+    expect([...(select('Voice')?.querySelectorAll('optgroup') ?? [])].map((group) => [group.label, group.children.length])).toEqual([
+      ['English', 2],
+      ['Other languages', 1],
+    ]);
     await set(select('Voice'), 'voice:Anna');
     expect(kept()?.voice).toBe('voice:Anna');
     await set(select('Voice'), '');
