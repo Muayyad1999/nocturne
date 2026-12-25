@@ -333,7 +333,8 @@ pub struct Others {
     proofs: Mutex<Vec<Value>>,
     /// The rows and the coverage `monitor.radio` answers from.
     monitored: Mutex<(Vec<Value>, Vec<Value>)>,
-    /// Methods that fail, and with what.
+    /// Methods that fail, and with what: by name, or by name and the device
+    /// or the change they are asked about (`changes.get c1`).
     failing: Mutex<BTreeMap<String, AppError>>,
     /// Methods that never answer.
     stuck: Mutex<BTreeSet<String>>,
@@ -366,8 +367,10 @@ impl Others {
         if self.stuck.lock().expect("the stub's lock").contains(method) {
             std::future::pending::<()>().await;
         }
+        let about = params["device_id"].as_str().or(params["id"].as_str());
         let failing = self.failing.lock().expect("the stub's lock");
-        if let Some(err) = failing.get(method) {
+        let of_it = about.and_then(|about| failing.get(&format!("{method} {about}")));
+        if let Some(err) = failing.get(method).or(of_it) {
             return Err(err.clone());
         }
         drop(failing);

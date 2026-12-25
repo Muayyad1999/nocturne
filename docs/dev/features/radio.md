@@ -134,8 +134,9 @@ not vanish and nobody rewrites it. It is held as long as one of these is so:
   who knows better saves the link, which accepts it until it happens again;
 * another station is registered in place of its slave, or the slave is
   connected to another master, or another master has it registered;
-* one of its radios has another address than the link was made with, reads in
-  the other role, or is not among the radios its device reports;
+* one of its radios has another address than the link was made with (one that
+  was not read is not another), reads in the other role, or is not among the
+  radios its device reports;
 * one of its devices has left the inventory, or its world.
 
 The two ends are read at different moments. Where they disagree the later
@@ -252,9 +253,14 @@ Refused with `conflict`: a radio that is an end of another link. What the
 reads merely do not support is taken, and the link says what speaks against
 it.
 
-Naming the same two radios again changes nothing about them. Naming others
-makes the link `manual` and keeps its id and its history. Any save accepts
-the link: what had been seen of its master until then has been answered.
+Naming the same two radios again leaves the pairing as it is and takes over
+what is now said of them: the device an address turned out to be on, or an
+address alone where the device has left the inventory (which ends that
+hold). `seen_as` is what a person calls an address; it holds until the ends
+are named without one, and then the end goes by the name the other end
+reports. Naming other radios makes the link `manual` and keeps its id and
+its history. Any save accepts the link: what had been seen of its master
+until then has been answered.
 
 `policy` can only narrow what will be recommended; nothing in it is a
 permission. Nothing reads it yet.
@@ -272,9 +278,12 @@ pairs again. Cancelling it cancels the reading. Its result:
 [{device_id, name, why}], made: [{id, name}], links}`
 
 `failed` are reads that did not work; they are kept as the state of that
-device's coverage until a later read answers them. `incomplete` are reads
-that worked and left rows out. `skipped` are devices that were named and
-cannot be asked. When none can be asked it is refused.
+device's coverage until a later read answers them. A device the reading did
+not come to, because somebody stopped it, is among them as well, and its
+coverage stays what it was: it has not failed. When nothing at all was read
+the job fails. `incomplete` are reads that worked and left rows out.
+`skipped` are devices that were named and cannot be asked. When none can be
+asked it is refused.
 
 ## Events, settings, audit
 
@@ -294,9 +303,13 @@ The other keys of the specification are declared by the pieces that read
 them: a setting nothing reads is a switch that does nothing.
 
 Audit: `radio.link.pair` (a link made by itself, with its evidence),
-`radio.link.save`, `radio.link.delete`.
+`radio.link.save`, `radio.link.delete` (also of a lab's link that went with
+its devices).
 
 Collections: `radio.links`, `radio.links.removed`, `radio.moves.<link id>`.
+A document in one of them that this version cannot read hides no other:
+`gaps` counts the links and the removed pairs among them, and the page of a
+history that would hold such a row fails and names it.
 
 ## How it keeps up
 

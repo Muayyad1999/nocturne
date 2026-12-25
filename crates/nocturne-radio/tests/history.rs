@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{A, B, Net, Pair, change, crash_copy, master, peer, slave, with};
+use common::{A, B, C, D, Net, Pair, change, crash_copy, master, peer, rows, slave, with};
 use nocturne_app::AppError;
 use nocturne_app::util::now_ms;
 use pretty_assertions::assert_eq;
@@ -211,6 +211,64 @@ async fn what_does_not_decide_who_did_it_leaves_it_unknown_and_says_why() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_is_not_known_of_one_move_is_not_passed_on_to_the_next() {
+    let net = Net::start().await;
+    let first = net.pair("TOWER-A", "HOUSE-7").await.master;
+    let second = net.device("TOWER-B").await;
+    let on = |mac: &str, mhz: u32| {
+        let tuned = json!({"frequency_mhz": mhz, "configured_frequency": mhz.to_string()});
+        [with(master("wlan1", mac), tuned)]
+    };
+    for _ in 0..3 {
+        net.read(&second, &on(C, 5180), &[peer("wlan1", D, "barn")])
+            .await;
+    }
+    // Both have moved by the time anybody looks.
+    let who_moved = async |mhz: u32| {
+        net.read_unseen(&first, &on(A, mhz), &[peer("wlan1", B, "HOUSE")]);
+        net.read_unseen(&second, &on(C, mhz), &[peer("wlan1", D, "barn")]);
+        let links = net.links().await;
+        let by = |link: &Value| {
+            link["last_move"]["by"]
+                .as_str()
+                .expect("a word")
+                .to_string()
+        };
+        links.iter().map(by).collect::<Vec<_>>()
+    };
+    let locked = || AppError::internal("the database is locked");
+    // Which of the two is asked about first is not said, so each fails once.
+    net.others.fails(&format!("changes.list {first}"), locked());
+    assert_eq!(who_moved(5745).await, ["unknown", "outside"]);
+    net.others.works_again(&format!("changes.list {first}"));
+    net.others
+        .fails(&format!("changes.list {second}"), locked());
+    assert_eq!(who_moved(5200).await, ["outside", "unknown"]);
+    net.others.works_again(&format!("changes.list {second}"));
+
+    // An engine that does not come back is waited for once.
+    net.others.is_stuck("changes.list");
+    let began = tokio::time::Instant::now();
+    assert_eq!(who_moved(5500).await, ["unknown", "unknown"]);
+    assert_eq!(began.elapsed().as_secs(), 10);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_that_does_not_give_the_address_is_still_of_the_same_radio() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let nameless = json!({"mac": null, "frequency_mhz": 5500, "configured_frequency": "5180"});
+    net.read_radios(&pair.master, &[with(master("wlan1", A), nameless)])
+        .await;
+    let row = net.links().await.remove(0);
+    assert_eq!(
+        (&row["state"], &row["frequency_mhz"]),
+        (&json!("observing"), &json!(5500))
+    );
+    assert_eq!(net.latest().await["to_mhz"], 5500);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_link_seen_from_its_slave_alone_is_followed_while_it_is_connected() {
     let net = Net::start().await;
     let house = net.device("HOUSE-7").await;
@@ -308,6 +366,73 @@ async fn a_history_is_given_in_pages_newest_first() {
         .refused("radio.history", json!({"link_id": "nowhere"}))
         .await;
     assert_eq!(refused.code, "not_found");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_oldest_moves_go_when_there_are_more_than_a_thousand() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let link = net.link().await;
+    let collection = format!("radio.moves.{}", link["id"].as_str().expect("an id"));
+    let store = net.app.store();
+    let id = |number: u32| format!("{number:013}-earlier");
+    for number in 0..1_000 {
+        let row = json!({"id": id(number), "at": number, "to_mhz": 5180, "by": "device"});
+        store.put(&collection, &id(number), &row).expect("stored");
+    }
+    // One was there already, and this is one more.
+    net.tuned(&pair, 5500, "5180").await;
+    assert_eq!(store.count(&collection).expect("counted"), 1_000);
+    let mut page = net
+        .call(
+            "radio.history",
+            json!({"link_id": link["id"], "limit": 500}),
+        )
+        .await;
+    assert_eq!(rows(&page)[0]["to_mhz"], 5500);
+    page = net
+        .call(
+            "radio.history",
+            json!({"link_id": link["id"], "limit": 500, "cursor": page["next_cursor"]}),
+        )
+        .await;
+    assert_eq!(page["next_cursor"], json!(null));
+    assert_eq!(
+        rows(&page).last().expect("a row")["at"],
+        2,
+        "0 and 1 are gone"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stored_move_this_version_cannot_read_is_said_and_stops_nothing() {
+    let net = Net::start().await;
+    let pair = net.pair("TOWER-A", "HOUSE-7").await;
+    let link = net.link().await;
+    let collection = format!("radio.moves.{}", link["id"].as_str().expect("an id"));
+    let row = json!({"id": "0-from-the-future", "to_mhz": "north"});
+    net.app
+        .store()
+        .put(&collection, "0-from-the-future", &row)
+        .expect("stored");
+    net.tuned(&pair, 5500, "5180").await;
+    assert_eq!(net.links().await[0]["last_move"]["to_mhz"], 5500);
+    let latest = net
+        .call("radio.history", json!({"link_id": link["id"], "limit": 2}))
+        .await;
+    assert_eq!(rows(&latest).len(), 2, "those it can read");
+    let refused = net
+        .refused("radio.history", json!({"link_id": link["id"]}))
+        .await;
+    assert!(
+        refused
+            .message
+            .contains("`0-from-the-future` cannot be read"),
+        "{refused:?}"
+    );
+    net.call("radio.link.delete", json!({"id": link["id"]}))
+        .await;
+    assert_eq!(net.app.store().count(&collection).expect("counted"), 0);
 }
 
 #[tokio::test]

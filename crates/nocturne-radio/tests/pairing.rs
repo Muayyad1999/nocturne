@@ -716,6 +716,12 @@ async fn a_lab_takes_its_links_with_it_when_it_is_deleted() {
         heard.of("radio.link.changed"),
         [json!({"id": link["id"], "change": "deleted"})]
     );
+    let audited = net.audited("radio.link.delete").await;
+    assert_eq!(audited.len(), 1, "nobody deleted it, and it is gone");
+    assert_eq!(
+        audited[0]["message"],
+        "Deleted radio link `R1 – R2` with the lab devices it was between"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -746,6 +752,17 @@ async fn a_link_that_is_down_or_was_not_read_is_not_another_link() {
     );
     let filtered = net.call("radio.links", json!({"problem_only": true})).await;
     assert_eq!(rows(&filtered).len(), 1);
+
+    // It is back, and its master was last read before that.
+    net.read_radios(&pair.slave, &[slave("wlan1", B, A)]).await;
+    assert_eq!(problems(net.links().await), json!([]));
+    assert_eq!(
+        sentences(&net.link().await["pairing"]["evidence"])[1..],
+        [
+            "HOUSE-7 wlan1 says it is connected to TOWER-A wlan1",
+            "seen from one end only: TOWER-A was read earlier, and said otherwise then",
+        ]
+    );
 
     // A master that is switched off is not a master that was replaced.
     let off = with(master("wlan1", A), json!({"enabled": false}));

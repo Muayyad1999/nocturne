@@ -909,6 +909,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn every_master_of_one_radio_counts_and_no_figure_is_too_large_to_add() {
+        let on_top = |of: &str| {
+            let mut guests = radio("guests", "master", B);
+            guests["virtual_of"] = json!(of);
+            guests
+        };
+        let masters = |mut rows: Vec<Value>, figures: [u32; 2]| {
+            for (row, figure) in rows.iter_mut().zip(figures) {
+                row["peers"] = json!(figure);
+            }
+            let reads = Reads {
+                radios: Some(table(5, rows)),
+                ..Reads::default()
+            };
+            let counted = |(on, master): (&str, Master)| (on.to_string(), master.stations.count);
+            reads.masters().into_iter().map(counted).collect::<Vec<_>>()
+        };
+        let wlan1 = radio("wlan1", "master", A);
+        assert_eq!(
+            masters(vec![on_top("wlan1"), wlan1.clone()], [1, 1]),
+            [("wlan1".to_string(), Some(2))]
+        );
+        assert_eq!(
+            masters(vec![on_top("wlan1"), wlan1.clone()], [u32::MAX, 1]),
+            [("wlan1".to_string(), Some(u32::MAX))]
+        );
+        assert_eq!(
+            masters(vec![on_top("none"), wlan1], [1, 0]).len(),
+            2,
+            "two radios of one device"
+        );
+    }
+
+    #[test]
     fn a_failure_is_answered_by_a_later_read_of_what_failed_and_by_no_other() {
         let mut air = network(&["R1"]);
         let failure = |radios, peers| Failure {
