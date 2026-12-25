@@ -216,6 +216,27 @@ describe('a device that is only monitored', () => {
     expect(document.activeElement).toBe(field('SNMP login'));
   });
 
+  it('does not make a login twice when the device is refused after it', async () => {
+    answers['devices.create'] = () => {
+      throw new RpcError('conflict', 'a device called `PoE-SW-05` already exists');
+    };
+    await show();
+    await type('Name', 'PoE-SW-05');
+    await type('Connection', 'none');
+    await type('Address', '10.0.4.2');
+    await flip(SNMP);
+    await type('Community', 'campusread');
+    await press('Add device');
+    expect(said(field('Name'))).toContain('already exists');
+    expect(document.activeElement).toBe(field('Name'));
+
+    // It is in the vault and chosen here, so only the device is left to add.
+    expect(field('SNMP login').value).toBe('SNMP');
+    await press('Add device');
+    expect(sent('credentials.create')).toHaveLength(1);
+    expect(sent('devices.create')).toHaveLength(2);
+  });
+
   it('has no second port and no login above, which nothing would use', async () => {
     await show();
     expect(field('Port')).toBeDefined();

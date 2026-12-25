@@ -200,9 +200,7 @@ function OpenDrawer({
 
   const said = (field: FormField): string | undefined => {
     if (refusal && fieldOf(refusal) === field) return refusal.message;
-    if (tried) {
-      if (problems[field] !== undefined) return problems[field];
-    }
+    if (tried && problems[field] !== undefined) return problems[field];
     // What brought somebody here is said without their having to save first.
     if (field === 'monitor.snmp_credential_id' && broken && form.monitor_enabled && logins) {
       return loginProblem(form, logins) ?? undefined;

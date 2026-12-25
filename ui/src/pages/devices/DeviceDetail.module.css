@@ -52,17 +52,16 @@
   margin-left: auto;
 }
 
+/* Two beside each other where there is room for them, which the assistant's
+   dock takes away as much as a small window does. */
 .panels {
   display: grid;
-  grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(300px, calc(50% - var(--sp-12)))), 1fr)
+  );
   gap: var(--sp-12);
   align-items: start;
-}
-
-@media (max-width: 1100px) {
-  .panels {
-    grid-template-columns: 1fr;
-  }
 }
 
 .wide {

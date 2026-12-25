@@ -81,12 +81,8 @@
   font-size: var(--fs-12);
 }
 
-/* Several makers put a licence text behind the first line of theirs. */
+/* As the device wrote it: many use more than one line. */
 .description {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
   overflow-wrap: anywhere;
   white-space: pre-line;
 }

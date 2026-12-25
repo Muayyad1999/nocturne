@@ -201,7 +201,7 @@ function refusedByDevice({ error }: SnmpAnswer): boolean {
   return error?.code === 'unauthorized' && field !== undefined;
 }
 
-/** What the first look at a failure over SNMP says. */
+/** The line above an answer over SNMP, or above what stood in its place. */
 function snmpHeadline(snmp: SnmpAnswer) {
   if (snmp.ok) {
     return snmp.sys_name ? (
@@ -281,6 +281,8 @@ function SnmpResult({
       {snmp.sys_descr && (
         <KeyValue
           className={styles.facts}
+          // A sentence, not a value: beside its label it has no room on a phone.
+          layout="stacked"
           items={[
             {
               label: 'Describes itself as',
