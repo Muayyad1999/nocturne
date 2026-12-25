@@ -221,6 +221,7 @@ export function screenHarness(options: HarnessOptions = {}) {
     /** Starts the screen before the engine has answered which channels there are. */
     startWithoutChannels(): void {
       runtime.start({ ...prefs });
+      runtime.setChannels(undefined);
     },
     /** What `alerts.list` answers from now on, and how long that takes; null: it fails. */
     setList(alerts: Alert[] | null, takes = 0) {

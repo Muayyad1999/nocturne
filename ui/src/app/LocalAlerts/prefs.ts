@@ -107,7 +107,7 @@ export function getThisScreen(): ThisScreenPrefs {
 export function setThisScreen(change: PrefsChange): void {
   const current = getThisScreen();
   const next: ThisScreenPrefs = { ...current, ...(typeof change === 'function' ? change(current) : change) };
-  if (typeof next.volume === 'number') next.volume = Math.round(Math.min(100, Math.max(0, next.volume)));
+  next.volume = Math.round(Math.min(100, Math.max(0, next.volume)));
   if (!isPrefs(next)) return;
   usePrefsStore.setState({ prefs: next });
   writePrefs(next);

@@ -1068,6 +1068,26 @@ describe('what goes wrong around it', () => {
     expect(screen.refreshes).toBe(4);
     await pass(0);
     expect(screen.refreshes).toBe(5);
+
+    // A list that takes longer than the news is worth: the alert is on the strip, and nobody is told of it as if it were new.
+    const slow = firing({ screens: ['slow'] });
+    screen.announce(slow);
+    await pass(11_000);
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('slow')]);
+    expect(screen.lines().map((line) => line.key)).toContain(slow.id);
+    expect(notified).toHaveLength(3);
+  });
+
+  it('a channel made while the page was loading is asked for too', async () => {
+    const screen = screenHarness({ desktop: true, firing: [firing({ screens: ['night'] })] });
+    screen.startWithoutChannels();
+    await pass(0);
+    // The list of alerts was read after the channel was made, and that of the channels before.
+    expect(screen.refreshes).toBe(0);
+    screen.setChannels([screenChannel('builtin.screens')]);
+    expect(screen.refreshes).toBe(1);
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night')]);
+    expect([screen.refreshes, screen.lines().length]).toEqual([1, 1]);
   });
 
   it('without Web Audio the strip still names the alert, and says that this browser has no sound', async () => {
@@ -1271,6 +1291,15 @@ describe('when it is closed', () => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     waiting.runtime.dispose();
     expect(vi.getTimerCount()).toBe(0);
+
+    // A click on the page takes no other tab's turn any more.
+    const left = await started(screenHarness());
+    const clicked = vi.spyOn(left.election, 'clicked');
+    left.click();
+    expect(clicked).toHaveBeenCalledTimes(1);
+    left.runtime.dispose();
+    left.click();
+    expect(clicked).toHaveBeenCalledTimes(1);
 
     // The list was on its way: neither its answer nor its failure starts anything.
     const asking = await started(screenHarness({ desktop: true }));

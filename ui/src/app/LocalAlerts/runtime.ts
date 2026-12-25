@@ -252,9 +252,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   let channels = new Map<string, ScreenChannel>();
   let channelsKnown = false;
-  /** Channel ids that were not in the list, asked for again; and those that were still not there: channels deleted since. */
+  /** Channel ids that were not in the list, for which it was asked for again: one still not in it then was deleted. */
   const asked = new Set<string>();
-  const gone = new Set<string>();
   /** Notices and tests about channels this screen has not read yet. Each says whether it could be decided. */
   let pending: { decide: () => boolean; until: number }[] = [];
 
@@ -644,11 +643,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   // ------------------------------------------------------------- listening
 
-  /** Asks for the channel list again for ids this screen has not read, once each: one still missing then was deleted. */
+  /** Asks for the channel list again for ids this screen has not read, once each. */
   const lookUp = (ids: Iterable<string>): void => {
     // The first list is on its way already.
     if (!channelsKnown) return;
-    const unread = [...new Set(ids)].filter((id) => !channels.has(id) && !asked.has(id) && !gone.has(id));
+    const unread = [...new Set(ids)].filter((id) => !channels.has(id) && !asked.has(id));
     if (unread.length === 0) return;
     for (const id of unread) asked.add(id);
     apis.refreshChannels();
@@ -844,9 +843,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       if (rows === undefined) return;
       channels = screenChannels(rows);
       channelsKnown = true;
-      for (const id of asked) if (!channels.has(id)) gone.add(id);
-      asked.clear();
-      for (const id of channels.keys()) gone.delete(id);
       lookUp(everyScreen());
       const local = apis.localNow();
       pending = pending.filter((entry) => stillUp(entry.until, PENDING_MS, local) && !entry.decide());
