@@ -2097,6 +2097,14 @@ pub struct RoomFirst {
     pub why: String,
 }
 
+/// A line somebody typed: the section it was typed in, and the one the device
+/// is in after it.
+struct Typed<'a> {
+    path: Vec<String>,
+    line: &'a str,
+    then: Vec<String>,
+}
+
 /// The same change in an order the device takes, when the one the lines were
 /// given in is all that is wrong with them: `None` when it is fine as it is,
 /// or when no order helps (`qos_refusal` then says why).
@@ -2105,38 +2113,72 @@ pub struct RoomFirst {
 /// template run again, does not know the shares the device has: a share that
 /// goes up is typed before the one that makes room for it, and the device
 /// refuses it although the policy as a whole fits. So the lines that make
-/// room are sent first — a share that comes down or is taken off, a class that
-/// goes, a rate that has to be the larger one — and all the others follow in
-/// the order they were given: the same lines, none more and none less.
+/// room are sent first — a share that comes down or is taken off, a rate that
+/// has to be the larger one, then the classes that go — and all the others
+/// follow in the order they were given: the same lines, none more and none
+/// less.
+///
+/// What is typed in a class that goes is sent just before that class goes:
+/// typed after it, it would make the class again.
 pub fn qos_room_first(running: &str, commands: &[String]) -> Option<RoomFirst> {
     let grammar = Grammar::for_syntax(Syntax::Ios);
     let start = ConfigTree::parse(running, Syntax::Ios);
     let mut end = start.clone();
     let mut report = ApplyReport::default();
     let mut path: Vec<String> = Vec::new();
-    let mut typed: Vec<(Vec<String>, &str)> = Vec::new();
+    let mut typed: Vec<Typed<'_>> = Vec::new();
     for raw in commands {
-        typed.push((path.clone(), raw.trim()));
+        let before = path.clone();
         end.apply_line(&mut path, raw, &grammar, &mut report);
+        typed.push(Typed {
+            path: before,
+            line: raw.trim(),
+            then: path.clone(),
+        });
     }
     let refused = goes_over_on_the_way(&start, &end, commands, false);
     let certain = refused.is_some();
     let why = refused.or_else(|| goes_over_on_the_way(&start, &end, commands, true))?;
+
+    let goes = |path: &[String]| {
+        is_policy_class(path)
+            && section(&start.roots, path).is_some()
+            && section(&end.roots, &path[..1]).is_some()
+            && section(&end.roots, path).is_none()
+    };
+    // The lines that only lead into a class that goes, and out of it again:
+    // with what was typed in there sent earlier, they would make an empty one.
+    let mut leads: Vec<&Typed<'_>> = Vec::new();
+    let mut came_from: &[String] = &[];
+    for line in &typed {
+        if goes(&line.then) && line.path != line.then {
+            if !goes(&line.path) {
+                came_from = &line.path;
+            }
+            leads.push(line);
+        } else if goes(&line.path) && line.then == line.path[..1] && came_from == line.then {
+            leads.push(line);
+        }
+    }
 
     // A percentage given up for kbit/s makes room for another percentage and
     // takes room from the kbit/s. So it goes first, after what only makes
     // room, where a line would be refused for certain and that alone is not
     // enough.
     let attempts: &[bool] = if certain { &[false, true] } else { &[false] };
+    let makes = |line: &&Typed<'_>| makes_room(&start.roots, &end.roots, &line.path, line.line);
     for &with_percent_given_up in attempts {
-        let makes =
-            |(path, line): &&(Vec<String>, &str)| makes_room(&start.roots, &end.roots, path, line);
-        let gives_up = |(path, line): &&(Vec<String>, &str)| {
-            with_percent_given_up && gives_up_a_percentage(&start.roots, &end.roots, path, line)
+        let gives_up = |line: &&Typed<'_>| {
+            with_percent_given_up
+                && gives_up_a_percentage(&start.roots, &end.roots, &line.path, line.line)
         };
-        let first: Vec<&(Vec<String>, &str)> = typed
+        let first: Vec<&Typed<'_>> = typed
             .iter()
-            .filter(makes)
+            .filter(|line| !is_policy_map(&line.path) && makes(line))
+            .chain(typed.iter().filter(|line| {
+                (is_policy_map(&line.path) && makes(line))
+                    || (goes(&line.path) && line.then == line.path)
+            }))
             .chain(typed.iter().filter(gives_up))
             .collect();
         if first.is_empty() {
@@ -2148,16 +2190,20 @@ pub fn qos_room_first(running: &str, commands: &[String]) -> Option<RoomFirst> {
             warnings: Vec::new(),
             open: Vec::new(),
         };
-        for (path, line) in &first {
-            out.emit(path, (*line).to_string());
+        for line in &first {
+            out.emit(&line.path, line.line.to_string());
         }
         out.leave_to(0);
         let mut reordered = out.commands;
+        let sent = |line: &Typed<'_>| {
+            let mut sent = first.iter().chain(&leads);
+            sent.any(|sent| std::ptr::eq(*sent, line))
+        };
         reordered.extend(
             typed
                 .iter()
                 .zip(commands)
-                .filter(|(line, _)| !first.iter().any(|moved| std::ptr::eq(*moved, *line)))
+                .filter(|(line, _)| !sent(line))
                 .map(|(_, raw)| raw.clone()),
         );
 
@@ -2178,7 +2224,7 @@ pub fn qos_room_first(running: &str, commands: &[String]) -> Option<RoomFirst> {
                 commands: reordered,
                 moved: first
                     .iter()
-                    .map(|(path, line)| format!("{} / {line}", path.join(" / ")))
+                    .map(|line| format!("{} / {}", line.path.join(" / "), line.line))
                     .collect(),
                 why,
             });
@@ -3064,17 +3110,18 @@ fn make_room(running: &[Node], intended: &[Node], _: &mut Vec<String>) -> Vec<St
             else {
                 continue;
             };
-            // A priority class takes no shaper: it gives that up first, in
-            // its own place.
-            if line_of(class, "priority").is_some() {
-                continue;
-            }
             let line = match (rate_line(class, "shape"), rate_line(other, "shape")) {
                 (_, Some((_, new))) => new.to_string(),
                 (Some((_, old)), None) => format!("no {old}"),
                 (None, None) => continue,
             };
-            lines.extend([class.text.clone(), line, "exit".into()]);
+            lines.push(class.text.clone());
+            // A class that is served first takes no shaper: one that gives
+            // that up for a shaper does so before the shaper goes on.
+            if line_of(class, "priority").is_some() && line_of(other, "priority").is_none() {
+                lines.push("no priority".into());
+            }
+            lines.extend([line, "exit".into()]);
         }
         if !lines.is_empty() {
             commands.push(policy.text.clone());
@@ -5085,6 +5132,26 @@ interface GigabitEthernet0/1
     }
 
     #[test]
+    fn a_class_gives_up_being_served_first_before_the_shaper_it_gets_for_it() {
+        // The shaper gives the policy inside the class more than the port has,
+        // so it goes on before a share in there grows; and a class that still
+        // has its priority takes no shaper.
+        let around = |class: &str, share: &str| {
+            format!(
+                "class-map match-any VOICE\n match dscp ef\nclass-map match-any BULK\n match dscp cs1\npolicy-map P\n class BULK\n  {share}\npolicy-map PARENT\n class VOICE\n  {class}\n  service-policy P\ninterface GigabitEthernet0/1\n bandwidth 4000\n service-policy output PARENT\n"
+            )
+        };
+        let commands = reaches(
+            &around("priority 1000", "bandwidth 500"),
+            &around("shape average 10000000", "bandwidth 6000"),
+        );
+        let last = place(&commands, "class VOICE", "no priority");
+        let shaped = place(&commands, "class VOICE", "shape average 10000000");
+        let more = place(&commands, "class BULK", "bandwidth 6000");
+        assert!(last < shaped && shaped < more, "{commands:#?}");
+    }
+
+    #[test]
     fn a_rate_that_comes_in_goes_first_when_what_is_carved_from_it_fits_already() {
         let port = "interface GigabitEthernet0/1";
         // The port shares out what its `speed` says until it has a
@@ -5309,6 +5376,53 @@ interface GigabitEthernet0/1
             order.why
         );
         assert_eq!(qos_refusal(&running, &order.commands), None);
+
+        // A class that is given something and taken out all the same: typed
+        // after it is gone, the shaper would make it again. It is entered from
+        // another class, as somebody does who leaves out the `exit`.
+        let given_and_gone = strings(&[
+            "policy-map WAN-EDGE",
+            "class VOICE",
+            "priority percent 60",
+            "class CRITICAL",
+            "shape average 5000000",
+            "exit",
+            "no class CRITICAL",
+            "class VIDEO",
+            "bandwidth percent 15",
+            "class OTHER",
+            "set dscp cs1",
+        ]);
+        let order = qos_room_first(&running, &given_and_gone).expect("145 percent on the way");
+        assert_eq!(
+            order.commands,
+            strings(&[
+                "policy-map WAN-EDGE",
+                "class VIDEO",
+                "bandwidth percent 15",
+                "exit",
+                "class CRITICAL",
+                "shape average 5000000",
+                "exit",
+                "no class CRITICAL",
+                "exit",
+                "policy-map WAN-EDGE",
+                "class VOICE",
+                "priority percent 60",
+                "exit",
+                "class VIDEO",
+                "class OTHER",
+                "set dscp cs1",
+            ])
+        );
+        assert_eq!(
+            order.moved,
+            strings(&[
+                "policy-map WAN-EDGE / class VIDEO / bandwidth percent 15",
+                "policy-map WAN-EDGE / class CRITICAL / shape average 5000000",
+                "policy-map WAN-EDGE / no class CRITICAL",
+            ])
+        );
 
         // Fine as they are: nothing is moved, however little room there is.
         let lowered_first = strings(&[

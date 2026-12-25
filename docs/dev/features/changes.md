@@ -840,10 +840,11 @@ ends: a way back refused half way is how a rollback failed.
   own is 1544 kbit/s; a class's policy gets the rate above it): it goes first
   when what will be carved from it does not fit in the figure taken away —
   what it leaves is then the larger. One that comes in goes first when what is
-  carved from it now has room in it. Every other change of a rate stays where
-  it falls, after the shares, which is safe whichever is the larger. A port
-  that loses both has its `speed` changed before its `bandwidth` goes, or the
-  old `speed` would show through.
+  carved from it now has room in it; a class that is given a shaper in place of
+  its priority gives that up just before, because it takes no shaper beside it.
+  Every other change of a rate stays where it falls, after the shares, which is
+  safe whichever is the larger. A port that loses both has its `speed` changed
+  before its `bandwidth` goes, or the old `speed` would show through.
 * **The classes of a policy** then: those that go (`no class C`), those whose
   share comes down, those whose share stays, the one that changes unit where
   it is, those whose share goes up, and the new ones last, in their order. In
