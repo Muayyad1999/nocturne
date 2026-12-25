@@ -82,9 +82,10 @@ under which output went missing and Paste and links did nothing.
   pasted text, and never add a `paste` listener of your own.
 * **A line's class is the policy's, and so is its reason.** `disruptive` (a
   radio survey) ranks between a change and `dangerous`; two devices that
-  disagree about a line give it the worse one (`worstClasses`). What both
-  questions say and colour comes from `paste.ts`, so that the sheet and the
-  plain dialog cannot disagree.
+  disagree about a line give it the worse one (`worstClasses`), in a snippet
+  and in a paste while typing is broadcast. What both questions say and colour
+  comes from `paste.ts`, so that the sheet and the plain dialog cannot
+  disagree.
 * **Paste chords are the browser's.** Ctrl+Shift+V / ⌘V are not handled:
   xterm is told to ignore the key and the browser's `paste` event does the
   rest, with no clipboard permission. Reading the clipboard is only for the

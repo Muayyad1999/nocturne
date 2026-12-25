@@ -489,6 +489,8 @@ against a real `nocturne-server` and a console that records what it ran and
 the bytes it was sent): a browser paste is held until answered and sent once;
 "Cancel" sends nothing; a survey is told apart from a change and a reload by
 its class and in the policy's words, and is asked about when it is one line;
+a paste while typing is broadcast is judged by every device it reaches; the
+question fits the window however long a command is;
 CRLF arrives as one CR per line; a program that asked
 for bracketed paste gets brackets and runs nothing; a hole in the numbering
 stops the screen and re-attaches; editing a snippet keeps its tags and device
