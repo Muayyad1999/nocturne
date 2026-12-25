@@ -142,7 +142,8 @@ not vanish and nobody rewrites it. It is held as long as one of these is so:
   connected to another master, or another master has it registered;
 * one of its radios has another address than the link was made with (one that
   was not read is not another), reads in the other role, or is not among the
-  radios its device reports;
+  radios its device reports. The other end may go on naming the old address
+  or name the new one: neither is somebody else;
 * one of its devices has left the inventory, or its world.
 
 The two ends are read at different moments, and a radio can go or come back

@@ -21,9 +21,9 @@ use serde_json::{Value, json};
 /// are of a type whose radios can be read.
 async fn network() -> Lab {
     let mut builder = testing::builder();
+    profiles::register(&mut builder, &radio_type());
     nocturne_radio::init(&mut builder);
     let lab = testing::lab(builder, &["TOWER", "HOUSE", "SWITCH"]).await;
-    profiles::save(&lab.app, &radio_type()).expect("the device type loads");
     for name in ["TOWER", "HOUSE"] {
         let update = json!({"id": lab.id(name), "profile": "test_radio"});
         call(&lab.app, "devices.update", update).await;

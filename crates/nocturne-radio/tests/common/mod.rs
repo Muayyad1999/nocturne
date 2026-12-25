@@ -68,15 +68,16 @@ impl Net {
     fn build(config: AppConfig, others: bool) -> Net {
         let mut builder = AppBuilder::new(config).expect("an app");
         nocturne_app::init(&mut builder);
+        // Shipped and not saved: every save builds all the device types
+        // twice, which would be most of what these tests do.
+        profiles::register(&mut builder, &radio_type());
         nocturne_radio::init(&mut builder);
         let stubs = Arc::new(Others::default());
         if others {
             stubs.clone().register(&mut builder);
         }
         let app = builder.build();
-        for profile in [LAB_IOS, &radio_type()] {
-            profiles::save(&app, profile).expect("the test device type loads");
-        }
+        profiles::platform(&app, "test_radio").expect("the test device type loads");
         Net { app, others: stubs }
     }
 

@@ -189,12 +189,14 @@ impl<'a> Judge<'a> {
         self.link.ends[end].title(self.air)
     }
 
-    /// The address of an end's radio: as last read, or as the link has it.
-    fn mac(&self, end: usize) -> Option<Mac> {
+    /// The addresses an end's radio goes by: the one it was last read with,
+    /// and the one the link was made with. That it has changed is told by
+    /// [`radio`](Self::radio), and the other end may have been read before it
+    /// did.
+    fn addresses(&self, end: usize) -> Vec<Mac> {
         let end = &self.link.ends[end];
-        end.spot()
-            .and_then(|spot| self.air.mac_of(&spot))
-            .or(end.mac)
+        let read = end.spot().and_then(|spot| self.air.mac_of(&spot));
+        read.into_iter().chain(end.mac).collect()
     }
 
     fn run(mut self) -> Judgement {
@@ -307,7 +309,11 @@ impl<'a> Judge<'a> {
             }),
             1 => {
                 let (peer, mac) = on.stations.sole()?;
-                if mac == self.mac(SLAVE)? {
+                let slave = self.addresses(SLAVE);
+                if slave.is_empty() {
+                    return None;
+                }
+                if slave.contains(&mac) {
                     let reads = air.reads(&spot.device_id)?;
                     return Some(Word {
                         at,
@@ -370,14 +376,17 @@ impl<'a> Judge<'a> {
                 running: &[],
             }),
             Says::To { masters, at } => {
-                let master = self.mac(MASTER)?;
-                if masters.contains(&master) {
+                let ours = self.addresses(MASTER);
+                if ours.is_empty() {
+                    return None;
+                }
+                if let Some(master) = masters.iter().find(|master| ours.contains(master)) {
                     let slave = self.link.ends[SLAVE].spot()?;
                     let reads = air.reads(&slave.device_id)?;
                     return Some(Word {
                         at,
                         says: Verdict::Yes,
-                        running: reads.naming(&slave.interface, master),
+                        running: reads.naming(&slave.interface, *master),
                     });
                 }
                 let other = who(air, self.index, &self.world, masters[0], None);

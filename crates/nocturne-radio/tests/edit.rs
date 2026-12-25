@@ -170,7 +170,7 @@ async fn an_address_a_person_names_is_looked_for_on_every_interface() {
     let tower = net.device("TOWER-A").await;
     // A type of device that reads no radios, and nothing has asked for its
     // interfaces so far.
-    let of_a_type = json!({"address": "cpe.example.net", "profile": "test_ios"});
+    let of_a_type = json!({"address": "cpe.example.net", "profile": "cisco_ios"});
     let house = net.add("HOUSE-7", of_a_type).await;
     net.read_interfaces(&house, &[json!({"name": "radio1", "mac": B})])
         .await;

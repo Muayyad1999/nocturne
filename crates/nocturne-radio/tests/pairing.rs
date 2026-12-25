@@ -100,7 +100,7 @@ async fn a_station_whose_own_radio_cannot_be_read_makes_a_one_sided_link() {
     // the address of one of its interfaces.
     let house = net.add(
         "HOUSE-7",
-        json!({"address": "house", "profile": "test_ios"}),
+        json!({"address": "house", "profile": "cisco_ios"}),
     );
     let house = house.await;
     net.read_interfaces(&house, &[json!({"name": "wlan1", "mac": B})])
@@ -613,6 +613,20 @@ async fn a_radio_that_was_exchanged_holds_the_link() {
         )]
     );
     assert_eq!(held["ends"][1]["mac"], json!(B.to_lowercase()));
+
+    // The tower has the new one registered now, and is exchanged itself
+    // while the station still names the old one. Neither is somebody else.
+    let station = [peer("wlan1", C, "HOUSE")];
+    net.read(&pair.master, &[master("wlan1", A)], &station)
+        .await;
+    assert_eq!(net.link().await["held_by"], held["held_by"]);
+    net.read(&pair.master, &[master("wlan1", D)], &station)
+        .await;
+    let both = net.link().await;
+    let told = sentences(&both["held_by"]);
+    assert_eq!(told.len(), 2, "{told:#?}");
+    assert!(told[0].starts_with("TOWER-A wlan1 has another address"));
+    assert_eq!(told[1], sentences(&held["held_by"])[0]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1046,7 +1060,7 @@ async fn two_radios_of_one_device_are_no_link() {
 #[tokio::test(start_paused = true)]
 async fn a_master_whose_type_reads_no_radios_is_not_said_to_be_missing() {
     let net = Net::start().await;
-    let of_a_type = json!({"address": "core.example.net", "profile": "test_ios"});
+    let of_a_type = json!({"address": "core.example.net", "profile": "cisco_ios"});
     let core = net.add("CORE", of_a_type).await;
     net.read_interfaces(&core, &[json!({"name": "radio1", "mac": A})])
         .await;

@@ -260,7 +260,7 @@ async fn the_coverage_tells_no_radio_from_not_read_and_from_not_supported() {
     let router = net.device("2-router").await;
     let new = net.device("3-new").await;
     let switch = net
-        .add("4-switch", json!({"address": "sw", "profile": "test_ios"}))
+        .add("4-switch", json!({"address": "sw", "profile": "cisco_ios"}))
         .await;
     let camera = net
         .add("5-camera", json!({"address": "cam", "transport": "none"}))
@@ -303,11 +303,11 @@ async fn the_coverage_tells_no_radio_from_not_read_and_from_not_supported() {
 #[tokio::test(start_paused = true)]
 async fn a_device_type_that_learns_to_read_radios_counts_from_then_on() {
     let net = Net::start().await;
-    let of_the_type = json!({"address": "ap.example.net", "profile": "test_ios"});
+    let of_the_type = json!({"address": "ap.example.net", "profile": "cisco_ios"});
     net.add("AP", of_the_type).await;
     let state = async || net.list().await["coverage"]["devices"][0]["state"].clone();
     assert_eq!(state().await, "unsupported");
-    let taught = radio_type().replace("id: test_radio", "id: test_ios");
+    let taught = radio_type().replace("id: test_radio", "id: cisco_ios");
     profiles::save(&net.app, &taught).expect("the device type loads");
     assert_eq!(state().await, "never");
 }
