@@ -11,6 +11,7 @@ use nocturne_snmp::{
     Agent, Auth, AuthProtocol, Client, ClientConfig, Oid, SnmpError, Value, VarBind, names, oids,
 };
 use tokio::net::UdpSocket;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 type View = BTreeMap<Oid, Value>;
@@ -599,11 +600,44 @@ async fn timeouts_and_wrong_credentials() {
     );
 }
 
+/// The timeout of the clients behind a [`Relay`].
+const TIMEOUT: Duration = Duration::from_millis(200);
+
+/// The clock of a test, stopped: it moves when the test moves it and at no other time.
+///
+/// What happens to a reply that is late is a question of before and after, and a client that
+/// waits by a running clock lets the machine answer it: one that stalls for longer than a
+/// timeout turns a reply that is on its way into one that never came, or into an extra
+/// transmission nobody counted on.
+///
+/// Paused, tokio's clock still runs on to the next timer whenever there is nothing to do, and
+/// a datagram between two sockets is nothing to do. It stands while a blocking task runs, so
+/// one runs for as long as this lives.
+struct StoppedClock {
+    _runs: std::sync::mpsc::Sender<()>,
+}
+
+impl StoppedClock {
+    fn stop() -> StoppedClock {
+        let (runs, over) = std::sync::mpsc::channel::<()>();
+        drop(tokio::task::spawn_blocking(move || over.recv()));
+        tokio::time::pause();
+        StoppedClock { _runs: runs }
+    }
+}
+
+/// Time for datagrams to arrive in, which the stopped clock knows nothing of.
+async fn a_moment() {
+    tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(3)))
+        .await
+        .unwrap();
+}
+
 /// A UDP relay between a client and the agent that loses requests and holds back replies.
 struct Relay {
     addr: SocketAddr,
-    /// Requests that arrived from the client.
-    seen: Arc<AtomicUsize>,
+    /// How many requests have arrived from the client.
+    arrived: watch::Receiver<usize>,
     /// Replies sent back to the client.
     answered: Arc<AtomicUsize>,
     task: JoinHandle<()>,
@@ -613,29 +647,22 @@ impl Relay {
     /// Requests are numbered from 0 as they arrive. Those in `lost` vanish. For each
     /// `(request, until)` in `held`, the reply to `request` is held back until request `until`
     /// has arrived.
-    ///
-    /// Late means after something, not after a while: a reply held for a fixed time raced the
-    /// client's own timeout, and a machine that stalls for longer than the difference gets
-    /// both at once, in no particular order.
     async fn start(agent: SocketAddr, lost: &[usize], held: &[(usize, usize)]) -> Relay {
         let (lost, held) = (lost.to_vec(), held.to_vec());
         let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let addr = front.local_addr().unwrap();
-        let seen = Arc::new(AtomicUsize::new(0));
         let answered = Arc::new(AtomicUsize::new(0));
-        let (counter, replies) = (Arc::clone(&seen), Arc::clone(&answered));
-        // How many requests have arrived, for the replies that wait for one.
-        let (arrived, _) = tokio::sync::watch::channel(0usize);
+        let replies = Arc::clone(&answered);
+        let (count, arrived) = watch::channel(0usize);
         let task = tokio::spawn(async move {
             let mut buf = vec![0u8; 65_535];
-            loop {
+            for number in 0.. {
                 let Ok((len, client)) = front.recv_from(&mut buf).await else {
                     return;
                 };
-                let number = counter.fetch_add(1, Ordering::SeqCst);
                 // Counted before anything it releases is sent: whoever gets that reply finds
                 // this request counted.
-                arrived.send_replace(number + 1);
+                count.send_replace(number + 1);
                 if lost.contains(&number) {
                     continue;
                 }
@@ -645,18 +672,14 @@ impl Relay {
                     .iter()
                     .find(|(request, _)| *request == number)
                     .map(|(_, until)| *until);
-                let mut arrived = arrived.subscribe();
+                let mut arrived = count.subscribe();
                 // Each request gets its own socket towards the agent, so its reply finds the
                 // way back without any bookkeeping.
                 tokio::spawn(async move {
                     let back = UdpSocket::bind("127.0.0.1:0").await.unwrap();
                     back.send_to(&request, agent).await.unwrap();
                     let mut reply = vec![0u8; 65_535];
-                    let wait =
-                        tokio::time::timeout(Duration::from_secs(2), back.recv_from(&mut reply));
-                    let Ok(Ok((len, _))) = wait.await else {
-                        return;
-                    };
+                    let (len, _) = back.recv_from(&mut reply).await.unwrap();
                     if let Some(until) = until {
                         // Numbered from 0: request `until` is in once more than `until` are.
                         let released = arrived.wait_for(|count| *count > until).await.is_ok();
@@ -672,14 +695,37 @@ impl Relay {
         });
         Relay {
             addr,
-            seen,
+            arrived,
             answered,
             task,
         }
     }
 
+    /// A client that gives each transmission one [`TIMEOUT`].
+    async fn client(&self, retries: u32) -> Client {
+        client(self.addr, v2c(), TIMEOUT.as_millis() as u64, retries).await
+    }
+
+    /// Lets a timeout pass after each of these requests, once it has arrived: the client waits
+    /// for an answer to it in vain. Until the timeout is over it waits, and sends nothing.
+    async fn time_out_after(&self, requests: &[usize]) {
+        for &request in requests {
+            let mut moments = 0;
+            while self.seen() <= request {
+                moments += 1;
+                assert!(moments < 10_000, "request {request} never came");
+                a_moment().await;
+            }
+            tokio::time::advance(TIMEOUT - Duration::from_millis(1)).await;
+            a_moment().await;
+            assert_eq!(self.seen(), request + 1, "sent again before the timeout");
+            // Two: tokio's timers go off at whole milliseconds, the next one after their time.
+            tokio::time::advance(Duration::from_millis(2)).await;
+        }
+    }
+
     fn seen(&self) -> usize {
-        self.seen.load(Ordering::SeqCst)
+        *self.arrived.borrow()
     }
 
     fn answered(&self) -> usize {
@@ -696,18 +742,15 @@ impl Drop for Relay {
 #[tokio::test]
 async fn retries_recover_lost_datagrams() {
     let running = Running::start(switch_view(8)).await;
+    let _clock = StoppedClock::stop();
     let sys_name = [oid(oids::SYS_NAME)];
     let lab_sw1 = Value::from("lab-sw1");
 
     // Two transmissions lost, two retries configured: the third one gets through.
     let relay = Relay::start(running.addr(), &[0, 1], &[]).await;
-    let mut patient = client(relay.addr, v2c(), 200, 2).await;
-    let started = Instant::now();
-    assert_eq!(patient.get(&sys_name).await.unwrap()[0].value, lab_sw1);
-    assert!(
-        started.elapsed() >= Duration::from_millis(400),
-        "two timeouts were sat out"
-    );
+    let mut patient = relay.client(2).await;
+    let (got, ()) = tokio::join!(patient.get(&sys_name), relay.time_out_after(&[0, 1]));
+    assert_eq!(got.unwrap()[0].value, lab_sw1);
     assert_eq!(relay.seen(), 3);
     // The link is clean now: a whole walk goes through without further retransmissions.
     let walked = patient
@@ -719,50 +762,54 @@ async fn retries_recover_lost_datagrams() {
 
     // The same loss with one retry fewer is a timeout.
     let relay = Relay::start(running.addr(), &[0, 1], &[]).await;
-    let mut impatient = client(relay.addr, v2c(), 200, 1).await;
-    assert!(matches!(
-        impatient.get(&sys_name).await,
-        Err(SnmpError::Timeout)
-    ));
+    let mut impatient = relay.client(1).await;
+    let (got, ()) = tokio::join!(impatient.get(&sys_name), relay.time_out_after(&[0, 1]));
+    assert!(matches!(got, Err(SnmpError::Timeout)), "{got:?}");
+    assert_eq!(relay.seen(), 2);
     // The next request has a retry to spare again.
     assert_eq!(impatient.get(&sys_name).await.unwrap()[0].value, lab_sw1);
-    // Two transmissions for the request that timed out and one for the next. Counted only
-    // now: when the client gives up, the relay may not have read the retry off its socket
-    // yet, and by the time the next request is answered it has read everything before it.
     assert_eq!(relay.seen(), 3);
 
-    // Losses in the middle of a walk are ridden out as well.
-    let relay = Relay::start(running.addr(), &[1, 3, 4, 7], &[]).await;
+    // Losses in the middle of a walk are ridden out as well: three requests of three rows
+    // each, the second sent twice and the third three times.
+    let relay = Relay::start(running.addr(), &[1, 3, 4], &[]).await;
     let mut config = ClientConfig::new(relay.addr, v2c());
-    config.timeout = Duration::from_millis(200);
+    config.timeout = TIMEOUT;
     config.retries = 2;
     config.max_repetitions = 3;
     let mut walker = Client::connect(config).await.unwrap();
-    let walked = walker.walk(&oid(oids::IF_DESCR), usize::MAX).await.unwrap();
+    let (walked, ()) = tokio::join!(
+        walker.walk(&oid(oids::IF_DESCR), usize::MAX),
+        relay.time_out_after(&[1, 3, 4])
+    );
+    let walked = walked.unwrap();
     assert_eq!(walked.len(), 8);
     assert!(walked.windows(2).all(|pair| pair[0].oid < pair[1].oid));
+    assert_eq!(relay.seen(), 6);
 }
 
 #[tokio::test]
 async fn late_replies_are_matched_or_ignored() {
     let running = Running::start(switch_view(8)).await;
+    let _clock = StoppedClock::stop();
+    let sys_name = [oid(oids::SYS_NAME)];
 
     // The reply to the first transmission is held back until the retry has arrived, and the
     // retry is lost: the late reply arrives while the client waits for the retry's answer. It
     // carries the request id of this very request, and is taken.
     let relay = Relay::start(running.addr(), &[1], &[(0, 1)]).await;
-    let mut client_a = client(relay.addr, v2c(), 300, 1).await;
-    let got = client_a.get(&[oid(oids::SYS_NAME)]).await.unwrap();
-    assert_eq!(got[0].value, Value::from("lab-sw1"));
+    let mut client_a = relay.client(1).await;
+    let (got, ()) = tokio::join!(client_a.get(&sys_name), relay.time_out_after(&[0]));
+    assert_eq!(got.unwrap()[0].value, Value::from("lab-sw1"));
     assert_eq!(relay.seen(), 2);
 
     // Here the retry is answered at once, and the held-back first reply turns up when the
     // third of the requests that follow arrives, ahead of that request's own answer. It must
     // not be taken for the answer to that one or to any other.
     let relay = Relay::start(running.addr(), &[], &[(0, 4)]).await;
-    let mut client_b = client(relay.addr, v2c(), 300, 1).await;
-    let got = client_b.get(&[oid(oids::SYS_NAME)]).await.unwrap();
-    assert_eq!(got[0].value, Value::from("lab-sw1"));
+    let mut client_b = relay.client(1).await;
+    let (got, ()) = tokio::join!(client_b.get(&sys_name), relay.time_out_after(&[0]));
+    assert_eq!(got.unwrap()[0].value, Value::from("lab-sw1"));
     for port in 1..=8 {
         let wanted = oid(oids::IF_DESCR).child(port);
         let got = client_b.get(std::slice::from_ref(&wanted)).await.unwrap();
@@ -773,8 +820,8 @@ async fn late_replies_are_matched_or_ignored() {
         );
     }
     assert_eq!(
-        relay.answered(),
-        relay.seen(),
+        (relay.seen(), relay.answered()),
+        (10, 10),
         "every request was answered, the held-back one in the middle of the others"
     );
 }
