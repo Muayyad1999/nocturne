@@ -4165,3 +4165,216 @@ channels:
 
 limits: {streams: 16, films: 1, assumed: true}
 ```
+
+## Appendix: wire facts
+
+What a builder must know bit by bit and finds in no single document. Each part
+is carried into the engine's own page under `docs/dev/features/` by whoever
+builds it, and corrected there when a test or a device says otherwise. Marks:
+*std* a standard, *doc* a maker's published text, *project* an independent open
+project's description (the facts, not its code), *measured* tried here against
+ffmpeg, Chromium and WebKitGTK with streams we wrote ourselves.
+
+### The parameter set that makes a decoder wait (S4; *measured*)
+
+H.264 may send pictures in another order than they are shown. A stream that does
+not say how far that goes obliges a careful decoder to keep back as many
+pictures as its level allows: `min(16, floor(MaxDpbMbs(level) / (blocks across ×
+blocks down)))` with MaxDpbMbs 8,100 for level 3.0, 18,000 for 3.1, 32,768 for
+4.0 and 4.1, 34,816 for 4.2, 110,400 for 5.0, 184,320 for 5.1. Cameras send no
+such pictures and many do not say so: a 704×480 light stream was held back six
+pictures, 400 ms at 15 a second.
+
+**The rule**, before anything leaves the engine: when an H.264 stream does not
+say `max_num_reorder_frames`, whatever its order type, and no B slice has been
+seen (slice type 1 or 6), write a new SPS: everything up to the end of the VUI
+copied bit for bit, then `bitstream_restriction_flag` 1,
+`motion_vectors_over_pic_boundaries_flag` 1, `max_bytes_per_pic_denom` 2,
+`max_bits_per_mb_denom` 1, both `log2_max_mv_length` 16,
+`max_num_reorder_frames` 0, `max_dec_frame_buffering` = max(1,
+`max_num_ref_frames`). Without a VUI: VUI flag 1, eight zero bits, then the
+same. Stop bit, zero bits, emulation bytes. The new set goes into the
+description, into recordings, and in place of the set inside the stream. If a B
+slice appears later, the stream's own set is sent again with a new description
+and the stream is marked *reordered*. **H.265 is left as it is**: it always says
+how much it reorders. Test vectors (the first is what a real camera's light
+stream says):
+
+```
+in   6764001eac2c6a82c0f69b828082a0000003002000000303d08000
+out  6764001eac2c6a82c0f69b828082a0000003002000000303d1b41108d4
+in   674d001ee5405017fca8                                        (no VUI at all)
+out  674d001ee5405017fcb00da08846a0
+```
+
+In the page always `optimizeForLatency: true`; the worker counts pictures in and
+out and says so when more than two stay inside for a second.
+
+### Names for the decoder and the head of the file (S4; *std*, *measured*)
+
+* `avc1.` and bytes 1 to 3 of the SPS in hex: `avc1.64001E`. `hvc1.` profile `.`
+  compatibility flags with their bits reversed, in hex `.` `L` or `H` and the
+  level `.` the constraint bytes in hex without trailing zeros:
+  `hvc1.1.6.L90.B0`. In files always `hvc1`, never `hev1`: some players refuse
+  it.
+* `avcC`: 1, profile, compatibility, level, 0xFF, 0xE1, length and SPS, 1,
+  length and PPS; for profiles 100, 110, 122, 144 also 0xFC | chroma format,
+  0xF8 | (depth − 8) twice, 0.
+* `hvcC`: 1, the 12 bytes of the general profile, tier, constraints and level
+  (bytes 3 to 14 of the SPS without emulation bytes), 0xF0 0x00, 0xFC, 0xFC |
+  chroma format, 0xF8 | (depth − 8) for brightness and for colour, 0 0,
+  (sub-layers << 3) | 4 | 3, 3, then for 32, 33, 34: 0x80 | type, 0 1, length
+  and unit.
+
+### The film file (S4 writes it, S18 uses it; *std*, *measured*)
+
+A plain MP4 written in pieces, so that a power cut leaves a good file, and
+finished into one index. `[ ]` is a full box with version and flags; big endian.
+
+```
+ftyp  'isom' 0x200  'isom' 'iso2' 'iso5' 'iso6' 'mp41'
+free  8 zero bytes                                      16 bytes in all: becomes the head of one large mdat when finished
+moov  [mvhd 0,0]  created, changed (seconds since 1904, UTC), timescale 1000, duration 0, rate 0x00010000, volume 0x0100, 10 zero bytes, matrix, 24 zero bytes, next track
+      trak  [tkhd 0,3]  created, changed, track, 0, duration 0, 8 zero bytes, layer 0, group 0, volume (picture 0, sound 0x0100), 0, matrix, width<<16, height<<16
+            mdia  [mdhd 0,0]  created, changed, timescale (picture 90000, sound its rate), duration 0, language 0x55C4, 0
+                  [hdlr 0,0]  0, 'vide' | 'soun', 12 zero bytes, name, 0
+                  minf  [vmhd 0,1] 8 zero bytes | [smhd 0,0] 4 zero bytes
+                        dinf → [dref 0,0] 1 → [url  0,1]
+                        stbl  [stsd 0,0] 1, sample entry   [stts] 0   [stsc] 0   [stsz] 0,0   [stco] 0
+      mvex  [trex 0,0]  track, 1, default duration, default size, 0        (picture 0,0; 16-bit sound 1,2)
+── once a second and at every key picture:
+moof  [mfhd 0,0] number from 1
+      traf  [tfhd 0,0x020000] track   [tfdt 1,0] time of the first sample (64 bit)
+            [trun 0,0x000701] count, offset, then per picture: duration, size, flags (key 0x02000000, other 0x01010000)
+      traf  [tfhd 0,0x020000] track   [tfdt 1,0] …   [trun 0,0x000001] count, offset          (16-bit sound: all samples alike)
+mdat  the pictures, then the sound
+```
+
+* `offset` counts from the start of the `moof`. Picture entry: 6 zero bytes, 1,
+  16 zero bytes, width, height, 0x00480000 twice, 0, 1, 32 zero bytes, 0x18,
+  0xFFFF, then `avcC` or `hvcC`. Sound: AAC goes in as it comes; G.711, G.726
+  and L16 become 16-bit samples with the entry `sowt`: 6 zero bytes, 1, 8 zero
+  bytes, channels, 16, 0, 0, rate << 16. It plays everywhere we tried; `ipcm`
+  was silent in one engine without an error.
+* **Finishing**: write a second `moov` at the end, without `mvex`, with
+  durations and full tables (`stts`, `stss` for key pictures, `stsc`, `stsz`,
+  `co64`: one chunk for each piece and track); sync. Then overwrite `free` with
+  `00 00 00 01 'mdat'` and, in 64 bits, the length from there to the second
+  `moov`; sync. If the power fails between the two, the file is still a good one
+  in pieces. **Repair** at the next start: walk the boxes, drop a last piece
+  that is not whole, build the tables, finish.
+* **Time** comes from the stream's own clock, `created` from ours. In a lost
+  stretch the last picture stands until the next; over 30 s, or when the
+  parameter set changes, a new part begins. Never an invented picture.
+
+### `.dav` (S4 reads it; *project*, *measured* with files of our own)
+
+Little endian. After rubbish, look for the next `DHAV`; some files begin with
+`DAHUA` and 1,024 bytes of head.
+
+| At | Size | Field |
+|---|---|---|
+| 0 | 4 | `DHAV` |
+| 4 | u8 | 0xFD key picture, 0xFC other picture, 0xF0 sound, 0xF1 information (its head is 20 bytes; skipped by its length) |
+| 5, 6, 7 | u8 | sub-kind, channel, sub-number |
+| 8 · 12 | u32 | number of the frame · length of the whole frame with its tail |
+| 16 | u32 | date: seconds 6 bits, minutes 6, hours 5, day 5, month 4, year − 2000 6: **the device's local time** |
+| 20 | u16 | a running count of milliseconds that runs over: the date gives the second, the differences of this count place the pictures inside it |
+| 22 · 23 | u8 | length of the extension · sum of the 23 bytes before |
+| 24 | … | extension, then units with start codes, or sound |
+| end | 8 | `dhav`, length again: a file can be read from behind |
+
+Extension: 0x81 (4 bytes: –, codec, pictures a second; codec 2, 4, 8 H.264, 0x0C
+H.265, 3 JPEG); 0x82 (8: –, –, –, width u16, height u16); 0x80 (4: –, width/8,
+height/8); 0x83 (4: channels, codec, index of the rate; 0x0E A-law, 0x0A and
+0x16 µ-law, 0x1A AAC, 0x0C and 0x10 16-bit), 0x8C the same in 8 bytes; 0x88,
+0x91 to 0x93, 0x95, 0x9A, 0x9B, 0xB3 are 8 bytes long, 0x84, 0x85, 0x8B, 0x94,
+0x96, 0xA0, 0xB2, 0xB4 are 4; anything else: skip the rest. Rates by index:
+8000, 4000, 8000, 11025, 16000, 20000, 22050, 32000, 44100, 48000, 96000,
+192000,
+64000. Encrypted recordings exist: then say so.
+
+### Film from a recorder that follows the standard (S4, S17; *std*)
+
+`Require: onvif-replay` in `SETUP` and `PLAY` (551: not offered). `Range:
+clock=20261225T093000.000Z-` in UTC; the stream begins at the key picture at or
+before that moment, in a gap at the next stretch. `Rate-Control: no`: as fast as
+the wire allows, we pace. `Scale: -1.0` backwards where offered: groups come
+newest first, pictures inside a group forwards. `Frames: intra` or `intra/4000`:
+key pictures only. `Immediate: yes`: jump and drop what is under way. The first
+packet of a picture carries the extension **0xABAC**, length 3: 64 bits NTP time
+of the picture, then the bits C (key), E (end of a stretch), D (a gap lies
+before), T (nothing more), then the low byte of the `PLAY`'s `CSeq`. Sender
+reports hold zeros then, and answers to a keep-alive may wait behind unread
+film: go on reading while paused, or send `PAUSE`. Dahua, Uniview and Hikvision
+play over addresses of their own instead (their files, `playback`).
+
+### Speaking back over RTSP (S23; *std*, *project*)
+
+`Require: www.onvif.org/ver20/backchannel` in `DESCRIBE`, `SETUP`, `PLAY`,
+`TEARDOWN`; `551`: not this way. The answer holds one more sound section with
+`a=sendonly`, written from our side. Take **one** of its formats, set up that
+section too, play, and send only after the 200: 20 ms of G.711 are 160 bytes a
+packet, marker on the first, our own source number, real pace; silence is not
+sent, or as 0xFF (µ-law), 0xD5 (A-law). With Dahua a second talk fails while one
+is open, and the button of a door station is dead until it is closed: open late,
+close at once.
+
+### Uniview's key for passwords (S5; *project*)
+
+`GET /LAPI/V1.0/System/Security/RSA`, without a login, answers `{RSAPublicKeyE,
+RSAPublicKeyN}` in hex; some recorders write `E` in decimal instead: the text
+`65537` is that spelling, `010001` the usual one, and any third is refused. The
+field carries the base64 of the RSA text (PKCS#1 v1.5), and the key goes along
+as `RSAPublicKey`. The key changes at every restart: it is read just before it
+is used.
+
+### Pictures we write ourselves (S4, feature `testing`; *std*, *measured*)
+
+Legal streams without a codec: a key picture of raw blocks, later pictures of
+*nothing changed* blocks and raw ones where something did change. Blocks of
+16×16. The top row is 20 cells, bit k of the picture's number white (235) or
+black (16), each ⌊blocks across ÷ 20⌋ blocks wide; the second row holds one
+white block that walks; the rest are grey steps with a little colour, the
+camera's name and time in block letters, and "LAB". A page reads the number back
+by drawing the top 16 lines on a canvas and taking the middle of each cell at
+line 8.
+
+* **H.264** (fields in order; ue, se are Exp-Golomb). SPS: `66, 0xE0, level,
+  ue0, ue0, ue2 (order type 2), ue1 (one reference), 0, ue(w−1), ue(h−1), 1, 1,
+  cropping, VUI: 1, 0,0,0,0, timing 1, 1:32, 2·fps:32, 1, 0,0,0, restriction 1:
+  1, ue0, ue0, ue16, ue16, ue0, ue1`. PPS: `ue0, ue0, 0, 0, ue0, ue0, ue0, 0,
+  00, se0, se0, se0, 1, 0, 0`. Slice: `ue0, ue7 (key) | ue5, ue0, frame number 4
+  bits, [key: ue(group mod 2), 0, 0 | other: 0, 0, 0], se0, ue1`. Blocks of a
+  key picture: `ue25`, zero bits to the byte, 256 + 64 + 64 bytes; of others:
+  `ue(run of unchanged blocks)`, `ue30`, zero bits, 384 bytes, a last run if
+  any. Unit heads 0x67, 0x68, 0x65, 0x41.
+* **H.265**: tree block = smallest coding block = 16, so no split is coded;
+  `pcm_enabled`, 8 bits, size 16 only, not loop filtered; one reference, no
+  temporal vectors, one merge candidate, deblocking off in the PPS, qp 26. For
+  each block, in the arithmetic coder of 9.3.4: in other pictures `cu_skip_flag`
+  (contexts by left and upper neighbour, start values 197, 185, 201), 1 for
+  unchanged and nothing else, else `pred_mode_flag` 1 (149); then `part_mode` 1
+  (start 184 in key pictures, 154 in others), `pcm_flag` 1 by the terminating
+  bin, flush, zero bits to the byte, 384 raw bytes, the coder started anew,
+  contexts kept; after every block `end_of_slice_segment_flag`. Unit heads 0x40
+  01, 0x42 01, 0x44 01, 0x26 01, 0x02 01.
+* One whole and one following picture of each, at 352×288, written once and
+  judged by an outside decoder sample by sample, lie beside the tests as files
+  with their SHA-256; the test compares the writer's bytes with them. Variants
+  for one test each: no VUI, H.265 that announces reordering, another size in
+  the middle, a missing picture, a slice marked B.
+
+### What a simulated device answers (S5 delivers, S11 serves)
+
+For every request of a file there is one documented answer with its source under
+`crates/nocturne-drivers/tests/web/<id>/<request>.txt`; the simulated camera
+serves these with the lab's own values put in. Beyond them:
+
+| Device | Also |
+|---|---|
+| Dahua camera | search on 37810 (one address, and the group), states 0, 1, 2; the challenge with the three kinds of realm; `configManager` over a store with the names of its file; `OK`, `Error` with status 200, an empty 200; the lock after five, by account and address, for five minutes; `setConfig&Network…` that drops the connection and moves; `reboot`; `resetSystemEx` back to the factory address and *not set up*; `snapshot`; `attach` with its beat; `mediaFileFind` with unsorted short pages; the states of `upgrader` |
+| Dahua recorder | `RemoteDevice` in both spellings with a MAC of all `ff`; `getCameraState` with each reason; cameras on 10.1.1.x that nothing else can reach; one that sets a new camera's password behind our back |
+| Uniview camera | the answer to the standard's search; a challenge with the MAC as realm, and code 3; `DeviceInfo`; `Network/Interfaces` with DHCP on; whole objects only; the lock by account; the single picture switched off; a key that changes at every restart |
+| Uniview recorder | `ChannelDetailInfos` with and without MACs, PoE states and every `OffReason`; an events subscription that ends; 599 for an address it does not know; recordings in UTC with a clock that drifts |
+| any, badly behaved | a second answer stuck behind the first; an answer cut in the middle; ten seconds of silence; a used nonce; MD5 switched off (500); SHA-256 only; HTTPS only with its own certificate; a redirect to another address (never followed with a login); the wrong device at the address; the request repeated in its own error page |
