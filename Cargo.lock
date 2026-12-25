@@ -3895,8 +3895,8 @@ dependencies = [
 name = "nocturne-identify"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hex",
- "nocturne-tools",
  "quick-xml 0.42.0",
  "regex",
  "serde",

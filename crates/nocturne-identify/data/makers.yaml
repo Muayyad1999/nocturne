@@ -1,122 +1,653 @@
+# Makers: one entry each, with every name it is known by.
+#
+#   says     how its devices write it          mac      the names its MAC blocks are registered under, whole
+#   numbers  its enterprise numbers            arcs     object numbers its devices answer with although they belong to nobody, or to others
+#   mostly   what it makes above all: a habit  own      what carries its name was also built by it
+#   module   it makes parts others build in    models   how it names its models; of several patterns that fit the first says the kind
+#
+# A pattern is tried on the models of things that anything else says are this maker's. `anywhere: true`: also on a model nobody knows the
+# maker of, which only a pattern may that no other thing is named by. `match` lists models it is meant for; each is tried when the pack
+# is checked. What nobody can tell from the name is left out: MikroTik's RB912UAG may be a router or half of a radio link.
 makers:
+  # ---- pictures
+
   - {id: dahua, own: true, name: Dahua, says: [Dahua, Dahua Technology, Zhejiang Dahua Technology],
      mac: [Zhejiang Dahua Technology, ZHEJIANG DAHUA TECHNOLOGYCO, ZHEJIANG DAHUA ZHILIAN], numbers: [37496],
      arcs: ['1.3.6.1.4.1.1004849'], mostly: [camera, recorder],
-     models: [{re: '^DHI?-', only_this_maker: true},
-        {re: '^(?:DH-|DHI-)?(?:IPC|SD|PTZ|PSD|MPTZ|TPC)', kind: camera},
-        {re: '^(?:DH-|DHI-)?(?:NVR|XVR|HCVR|DVR|EVS|IVSS)', kind: recorder},
-        {re: '^(?:DH-|DHI-)?VTO', kind: intercom},
-        {re: '^(?:DH-|DHI-)?AS[IC]', kind: access_control},
-        {re: '^(?:DH-|DHI-)?PFS', kind: switch}]}
+     models: [{re: '^DHI?-', only_this_maker: true, match: [DH-IPC-HFW2431S-S-S2, DHI-NVR4216-16P-4KS2]},
+        {re: '^(?:DH-|DHI-)?(?:IPC|SD[0-9T]|PTZ|PSD|MPTZ|TPC|ITC)', kind: camera, anywhere: true,
+         match: [IPC-HFW2431S, DH-SD49225XA-HNR, DH-TPC-BF2221-B3F4, DH-PSDW5631S-B360, ITC215-PW6M-IRLZF]},
+        {re: '^(?:DH-|DHI-)?(?:NVR|XVR|HCVR|DVR|EVS|IVSS)', kind: recorder, anywhere: true,
+         match: [DHI-NVR4216-16P-4KS2, DH-XVR5108HS-I3, DHI-IVSS7008]},
+        {re: '^(?:DH-|DHI-)?VT[OH][0-9]', kind: intercom, anywhere: true, match: [VTO2000A, DHI-VTO2202F-P, DHI-VTH5422HB-W]},
+        {re: '^(?:DH-|DHI-)?AS[IC][0-9]', kind: access_control, match: [DHI-ASI7213X, DHI-ASC2204C-H]},
+        {re: '^(?:DH-|DHI-)?ARC[0-9]', kind: alarm_panel, match: [DHI-ARC3000H-FW2]},
+        {re: '^(?:DH-|DHI-)?PFS[0-9]', kind: switch, match: [DH-PFS3010-8ET-96]}]}
   - {id: imou, name: Imou, says: [Imou], mac: [Hangzhou Huacheng Network Technology, hangzhou huacheng network technology],
      mostly: [camera], remark: "Dahua's consumer brand"}
   - {id: uniview, own: true, name: Uniview, says: [Uniview, UNV, UNIVIEW, Zhejiang Uniview Technologies],
      mac: [Zhejiang Uniview Technologies], numbers: [39747, 54999], mostly: [camera, recorder],
-     models: [{re: '^IPC', kind: camera}, {re: '^(?:NVR|XVR|HNVR)', kind: recorder}]}
+     models: [{re: '^IPC', kind: camera, anywhere: true, match: [IPC2324LB-SF40K-G, IPC6322SR-X22P-D]},
+        {re: '^(?:NVR|XVR|HNVR)', kind: recorder, anywhere: true, match: [NVR301-08S3-P8, XVR301-16G]},
+        {re: '^OET-', kind: access_control, match: [OET-213H-NB]}]}
   - {id: hikvision, own: true, name: Hikvision,
      says: [Hikvision, HIKVISION, HIKVISION DIGITAL TECHNOLOGY, Hangzhou Hikvision Digital Technology],
      mac: [Hangzhou Hikvision Digital Technology, Prama Hikvision India], numbers: [39165], arcs: ['1.3.6.1.4.1.50001'],
      mostly: [camera, recorder],
-     models: [{re: '^i?DS-(?:2[A-Z]{2}|[789][0-9]{3}|K[1-9A-Z])', only_this_maker: true},
-        {re: '^i?DS-2(?:CD|DE|DF|TD|SE|XE|DP|PT|DY|DC)', kind: camera},
-        {re: '^i?DS-(?:7[0-9]|8[0-9]|9[0-9])[0-9]{2}', kind: recorder},
-        {re: '^DS-K[DVH]', kind: intercom},
-        {re: '^DS-K[1-5]', kind: access_control},
-        {re: '^DS-3[ET]', kind: switch}]}
-  - {id: ezviz, name: EZVIZ, says: [EZVIZ], mac: [Hangzhou Ezviz Software], mostly: [camera],
-     remark: "Hikvision's consumer brand"}
+     models: [{re: '^i?DS-(?:2[A-Z]{2}|[789][0-9]{3}|K[1-9A-Z])', only_this_maker: true, match: [DS-2CD2143G0-I, DS-7608NI-K2]},
+        {re: '^i?DS-2(?:CD|DE|DF|TD|SE|XE|DP|PT|DY|DC)', kind: camera, anywhere: true,
+         match: [DS-2CD2143G0-I, iDS-2DE4A425IW-DE, DS-2TD2137-4]},
+        {re: '^i?DS-(?:7[0-9]|8[0-9]|9[0-9])[0-9]{2}', kind: recorder, anywhere: true,
+         match: [DS-7608NI-K2/8P, iDS-7208HQHI-M1/S, DS-9632NI-I8]}, {re: '^DS-67', kind: encoder, match: [DS-6708HWI]},
+        {re: '^DS-K[DVH]', kind: intercom, match: [DS-KV6113-WPE1, DS-KD8003-IME1, DS-KH6320-WTE1]},
+        {re: '^DS-K[1-5]', kind: access_control, match: [DS-K1T671M, DS-K2604]},
+        {re: '^DS-P(?:W[AM]|HA)', kind: alarm_panel, match: [DS-PWA64-L-WE]},
+        {re: '^DS-3[ET]', kind: switch, match: [DS-3E0318P-E/M]}]}
+  - {id: ezviz, name: EZVIZ, says: [EZVIZ], mac: [Hangzhou Ezviz Software], mostly: [camera], remark: "Hikvision's consumer brand"}
   - {id: axis, own: true, name: Axis, says: [AXIS, Axis Communications, Axis Communications AB], mac: [Axis Communications],
-     numbers: [368], mostly: [camera]}
+     numbers: [368], mostly: [camera],
+     models: [{re: '^(?:M7[0-9]|P7[0-3]|Q74)[0-9]{2}', kind: encoder, match: [M7104, P7304, Q7411]},
+        {re: '^(?:[MPQ][1-69][0-9]{3}|Q8[0-9]{3}|V5[0-9]{3}|F(?:34|41|44|91[0-9]{2}))(?:[^0-9]|$)', kind: camera,
+         match: [M1065-LW, P3245-LVE, Q6155-E, P3225-LV Mk II, Q8752-E, V5925, F9114, P1435-LE]},
+        {re: '^(?:A8|I[78])[0-9]{3}', kind: intercom, match: [A8207-VE, I8116-E]},
+        {re: '^A1[0-9]{3}', kind: access_control, match: [A1601, A1210]},
+        {re: '^S[1-4][0-9]{3}', kind: recorder, match: [S3008, S2212]},
+        {re: '^C[1-3][0-9]{3}', kind: speaker, match: [C1310-E, C2005, C3003-E]},
+        {re: '^T85[0-9]{2}', kind: switch, match: [T8504-E, T8508]}, {re: '^D2[0-9]{3}', kind: sensor, match: [D2110-VE]}]}
   - {id: hanwha, name: Hanwha Vision, says: [Hanwha, Hanwha Vision, Hanwha Techwin, Samsung Techwin, Wisenet],
-     mac: [HANWHA VISION VIETNAM COMPANY, Hanwha Vision VietNam, SAMSUNG TECHWIN], numbers: [36849],
-     mostly: [camera, recorder]}
+     mac: [HANWHA VISION VIETNAM COMPANY, Hanwha Vision VietNam, SAMSUNG TECHWIN], numbers: [36849], mostly: [camera, recorder],
+     models: [{re: '^[AXQPTLS]N[DOVBPZFE]-', kind: camera, match: [XND-6080R, QNO-7080R, PNV-A9081R, SND-6084R]},
+        {re: '^(?:[XQPLSAW]RN|HR[XD]|SRD)-', kind: recorder, match: [XRN-2010, QRN-410S, HRX-421]},
+        {re: '^SPE-', kind: encoder, match: [SPE-1630]}, {re: '^TID-', kind: intercom, match: [TID-600R]}]}
   - {id: bosch, name: Bosch, says: [Bosch, BOSCH, Bosch Security Systems, KEENFINITY],
      mac: [Bosch Security Systems, Bosch Sicherheitssysteme, Keenfinity, VCS Video Communication Systems], numbers: [3967],
-     mostly: [camera]}
+     mostly: [camera],
+     models: [{re: '^(?:N[A-Z]{2}-[0-9]|FLEXIDOME|DINION|AUTODOME)', kind: camera,
+         match: [NBN-73023-BA, NDE-5503-AL, FLEXIDOME IP starlight 8000i, AUTODOME IP 5000i]},
+        {re: '^(?:DIVAR|DIP-|DRN-|DDN-)', kind: recorder, match: [DIVAR IP 5000, DIP-7280-00N]},
+        {re: '^(?:VIP X|VIDEOJET)', kind: encoder, match: [VIDEOJET multi 4000]}]}
   - {id: reolink, own: true, name: Reolink, says: [Reolink, Reolink Innovation Limited], mac: [Reolink Innovation],
-     numbers: [63214], mostly: [camera, recorder]}
+     numbers: [63214], mostly: [camera, recorder], models: [{re: '^RLN[0-9]', kind: recorder, match: [RLN8-410, RLN16-410]},
+        {re: Doorbell, kind: intercom, match: [Video Doorbell PoE, Reolink Video Doorbell WiFi]},
+        {re: '^(?:RLC-|E1|Argus|Duo|TrackMix|CX[0-9]|Lumus|Elite)', kind: camera,
+         match: [RLC-810A, E1 Zoom, Argus 3 Pro, TrackMix PoE]}]}
   - {id: tiandy, own: true, name: Tiandy, says: [Tiandy, TIANDY], mac: [Tiandy Technologies], numbers: [60913],
-     mostly: [camera, recorder]}
-  - {id: vivotek, own: true, name: Vivotek, says: [VIVOTEK], mac: [Vivotek], numbers: [23465], mostly: [camera]}
-  - {id: mobotix, own: true, name: Mobotix, says: [MOBOTIX, MOBOTIX AG], mac: [Mobotix], numbers: [21701], mostly: [camera]}
-  - {id: avigilon, name: Avigilon, says: [Avigilon, Avigilon Corporation], mac: [Avigilon Alta], numbers: [46202],
-     mostly: [camera], remark: older blocks are registered to Motorola Solutions}
-  - {id: pelco, name: Pelco, says: [Pelco], numbers: [25066], mostly: [camera],
-     remark: blocks are registered to Motorola Solutions}
+     mostly: [camera, recorder], models: [{re: '^TC-C', kind: camera, match: [TC-C32QN]},
+        {re: '^TC-R', kind: recorder, match: [TC-R3110]}]}
+  - {id: vivotek, own: true, name: Vivotek, says: [VIVOTEK], mac: [Vivotek], numbers: [23465], mostly: [camera],
+     models: [{re: '^(?:IP|IB|FD|SD|IT|CC|MS|FE|IZ|MD|VC|MA)[0-9]{4}', kind: camera,
+         match: [IP8362, FD9189-HT-v2, IB9389-EH-v2, SD9364-EHL]}, {re: '^N[DRV][0-9]{4}', kind: recorder, match: [ND9541P]},
+        {re: '^VS[0-9]{4}', kind: encoder, match: [VS8100-v2]}]}
+  - {id: mobotix, own: true, name: Mobotix, says: [MOBOTIX, MOBOTIX AG], mac: [Mobotix], numbers: [21701], mostly: [camera],
+     models: [{re: '^T2[4-6]', kind: intercom, match: [T26]},
+        {re: '^[MSDQVPIC][0-9]{2}', kind: camera, match: [M16, S15, Q26, D25]}]}
+  - {id: avigilon, name: Avigilon, says: [Avigilon, Avigilon Corporation], mac: [Avigilon Alta], numbers: [46202], mostly: [camera],
+     remark: older blocks are registered to Motorola Solutions}
+  - {id: pelco, name: Pelco, says: [Pelco], numbers: [25066], mostly: [camera], remark: blocks are registered to Motorola Solutions}
   - {id: geovision, name: GeoVision, says: [GeoVision], mac: [GeoVision], mostly: [camera, recorder]}
   - {id: amcrest, name: Amcrest, says: [Amcrest, AMCREST], mac: [Amcrest Technologies], mostly: [camera, recorder],
      remark: mostly built by Dahua}
   - {id: lorex, name: Lorex, says: [Lorex], mac: [Lorex Technology], mostly: [camera, recorder]}
   - {id: cpplus, name: CP Plus, says: [CP PLUS, CP-PLUS, CPPLUS], mac: [CP PLUS, Aditya Infotech], mostly: [camera, recorder],
      remark: often built by Dahua}
-  - {id: i_pro, name: i-PRO, says: [i-PRO, Panasonic i-PRO], mac: [i-PRO], mostly: [camera]}
+  - {id: i_pro, name: i-PRO, says: [i-PRO, Panasonic i-PRO], mac: [i-PRO], numbers: [57501], mostly: [camera]}
   - {id: tvt, name: TVT, says: [TVT], mac: [TVT], mostly: [camera, recorder]}
   - {id: raysharp, name: Raysharp, says: [Raysharp], mac: [Zhuhai Raysharp Technology], mostly: [recorder, camera]}
-  - {id: xiongmai, name: Xiongmai type, says: [Xiongmai], mostly: [recorder, camera],
-     remark: 'sold under very many names; no registry entry'}
+  - {id: xiongmai, name: Xiongmai type, says: [Xiongmai, Xiongmai Technology], mostly: [recorder, camera],
+     remark: sold under very many names; no registry entry}
   - {id: milesight, name: Milesight, says: [Milesight], mac: [Milesight Taiwan, Xiamen Milesight IoT]}
   - {id: verkada, own: true, name: Verkada, says: [Verkada], mac: [Verkada], mostly: [camera]}
-  - {id: '2n', name: '2N', says: ['2N'], mac: ['2N TELEKOMUNIKACE'], mostly: [intercom]}
-  - {id: akuvox, name: Akuvox, says: [Akuvox], mac: [AKUVOX (XIAMEN) NETWORKS], mostly: [intercom]}
-  - {id: cisco, name: Cisco, says: [Cisco, Cisco Systems, 'Cisco Systems, Inc.'],
-     mac: [Cisco Systems, Cisco Meraki, Cisco SPVTG, Cisco-Linksys], numbers: [9]}
-  - {id: mikrotik, own: true, name: MikroTik, says: [MikroTik, Mikrotik], mac: [Routerboard.com], numbers: [14988]}
+  - {id: lilin, name: LILIN, says: [LILIN, Merit LILIN], mac: [Merit Li-Lin Ent.], mostly: [camera, recorder]}
+  - {id: arecont, name: Arecont Vision, says: [Arecont Vision], mac: [Arecont Vision], mostly: [camera]}
+  - {id: flir, name: FLIR, says: [FLIR, FLIR Systems, Teledyne FLIR], mac: [FLIR Systems], mostly: [camera]}
+  - {id: foscam, name: Foscam, says: [Foscam], mostly: [camera], remark: no registry entry of its own}
+  - {id: wyze, name: Wyze, says: [Wyze, Wyze Labs], mac: [Wyze Labs], mostly: [camera, small_thing]}
+  - {id: arlo, name: Arlo, says: [Arlo], mac: [Arlo Technology], mostly: [camera]}
+  - {id: ring, name: Ring, mac: [Ring], mostly: [camera, intercom]}
+  - {id: blink, name: Blink, mac: [Blink by Amazon], mostly: [camera]}
+  - {id: swann, name: Swann, says: [Swann], mac: [Swann communications], mostly: [camera, recorder]}
+  - {id: sunell, name: Sunell, says: [Sunell], mac: [Sunell Electronics Co.], mostly: [camera]}
+  - {id: jovision, name: Jovision, says: [Jovision], mac: [Jovision Technology, Jinan Jovision Science & Technology],
+     mostly: [camera, recorder]}
+  - {id: juan, name: Juan,
+     mac: [Guangdong Juan Intelligent Technology Joint Stock, Guangzhou Juan Intelligent Tech Joint Stock,
+        Guangzhou Juan Optical and Electronical Tech Joint Stock], mostly: [camera, recorder]}
+  - {id: herospeed, name: Herospeed, says: [Herospeed], mac: [Herospeed Digital Technology], mostly: [camera, recorder]}
+  - {id: march_networks, name: March Networks, says: [March Networks], mac: [March Networks], mostly: [recorder, camera]}
+  - {id: genetec, name: Genetec, says: [Genetec], mac: [Genetec]}
+  - {id: motorola, name: Motorola Solutions, mac: [Motorola Solutions],
+     remark: 'also Avigilon and Pelco cameras, and radio telephones'}
+
+  # ---- doors and alarm
+
+  - {id: '2n', name: '2N', says: ['2N', '2N Telekomunikace'], mac: ['2N TELEKOMUNIKACE'], mostly: [intercom],
+     models: [{re: '^(?:2N )?Access ', kind: access_control, match: ['2N Access Unit 2.0']},
+        {re: '^(?:2N )?(?:Helios|IP (?:Verso|Style|Solo|Base|Force|Safety|Uni|Vario))', kind: intercom,
+         match: [Helios IP Vario, IP Verso 2.0]}]}
+  - {id: akuvox, name: Akuvox, says: [Akuvox], mac: [AKUVOX (XIAMEN) NETWORKS], mostly: [intercom],
+     models: [{re: '^A0[0-9]', kind: access_control, match: [A05]},
+        {re: '^(?:R2[0-9]|E1[0-9]|X91[0-9]|S5[0-9]{2}|C31[0-9])', kind: intercom, match: [R29C, E12W, X915S, C313W]}]}
+  - {id: doorbird, own: true, name: DoorBird, says: [DoorBird, Bird Home Automation], mac: [Bird Home Automation],
+     mostly: [intercom]}
+  - {id: commend, own: true, name: Commend, says: [Commend], mac: [Commend International], numbers: [37568, 41836],
+     mostly: [intercom]}
+  - {id: zenitel, own: true, name: Zenitel, says: [Zenitel, Vingtor-Stentofon], mac: [Zenitel Norway, Zenitel GB], numbers: [26122],
+     mostly: [intercom]}
+  - {id: siedle, own: true, name: Siedle, says: [Siedle], mac: [S. Siedle & Sohne], mostly: [intercom]}
+  - {id: comelit, name: Comelit, says: [Comelit], mac: [COMELIT GROUP], mostly: [intercom]}
+  - {id: fermax, name: Fermax, says: [Fermax], mac: [FERMAX ELECTRONICA S.A.U.], mostly: [intercom]}
+  - {id: aiphone, name: Aiphone, says: [Aiphone], mac: [Aiphone], mostly: [intercom]}
+  - {id: urmet, name: Urmet, says: [Urmet], mac: [Urmet, URMET TLC, URMET Home & Building Solutions], mostly: [intercom]}
+  - {id: algo, name: Algo, says: [Algo Communication Products], mac: [Algo Communication Products], numbers: [41738],
+     mostly: [speaker, intercom]}
+  - {id: hid, name: HID, says: [HID Global], mac: [HID, Crossmatch Technologies/HID Global], mostly: [access_control]}
+  - {id: assa_abloy, name: ASSA ABLOY, mac: [ASSA ABLOY], mostly: [access_control]}
+  - {id: salto, name: SALTO, says: [SALTO Systems], mac: [SALTO SYSTEMS], mostly: [access_control]}
+  - {id: paxton, name: Paxton, says: [Paxton Access], mac: [Paxton Access], mostly: [access_control]}
+  - {id: dormakaba, name: dormakaba, says: [Kaba], mac: [dormakaba Deutschland, dormakaba USA, dormakaba Canada Inc. - Keyscan],
+     mostly: [access_control, time_clock]}
+  - {id: suprema, name: Suprema, mac: [Suprema], mostly: [access_control]}
+  - {id: zkteco, name: ZKTeco, mac: [ZKTECO EUROPE], mostly: [access_control, time_clock]}
+  - {id: bodet, name: Bodet, mac: [BODET], mostly: [time_clock]}
+  - {id: jablotron, name: Jablotron, mac: [Jablotron], mostly: [alarm_panel]}
+  - {id: ajax, name: Ajax, says: [Ajax Systems], mac: [Ajax Systems], mostly: [alarm_panel]}
+  - {id: risco, name: RISCO, says: [RISCO Group], mac: [RISCO Group, RISCO], mostly: [alarm_panel]}
+  - {id: satel, name: Satel, mac: [SATEL sp. z o.o.], mostly: [alarm_panel]}
+
+  # ---- the network
+
+  - {id: cisco, name: Cisco, says: [Cisco, Cisco Systems, 'Cisco Systems, Inc.', Cisco Meraki, Meraki],
+     mac: [Cisco Systems, Cisco Meraki, Cisco SPVTG], numbers: [9, 29671],
+     models: [{re: '^(?:CP-|IP Phone |IP Conference Phone )(?:793[67]|883[12])', kind: conference,
+         match: [CP-7937G, CP-8832, IP Conference Phone 8832]},
+        {re: '^(?:CP-|(?:Unified )?IP Phone )(?:[0-9]{4}|DX)', kind: phone, match: [CP-8845, CP-7960G, IP Phone 8845]},
+        {re: '^SPA(?:[359][0-9]{2})(?:[^0-9]|$)', kind: phone, match: [SPA504G, SPA922]},
+        {re: '^(?:SPA(?:1[0-9]{2}|2[0-9]{2,3}|3102|8[0-9]{3})|ATA ?[0-9]{3}|VG[0-9]{2,3})', kind: voice_gateway,
+         match: [SPA112, ATA192, VG224]},
+        {re: '^(?:AIR-(?:CT|WLC)|C98[0-9]{2}-)', kind: wireless_controller, match: [AIR-CT5520-K9, C9800-40-K9]},
+        {re: '^(?:AIR-(?:C?AP|LAP|SAP|OEAP)|C91[0-9]{2}[A-Z]|CW9[0-9]{3}|MR[0-9]{2}(?:[^0-9]|$))', kind: access_point,
+         match: [AIR-AP3802I-E-K9, AIR-CAP2702I-E-K9, C9115AXI-E, MR46]},
+        {re: '^(?:WS-C|C9[2-6][0-9]{2}|C1[023]00-|IE-[0-9]|N[0-9]K-|CBS[0-9]{3}|S[FG][0-9]{3}|MS[0-9]{3}(?:[^0-9]|$))',
+         kind: switch, match: [WS-C2960X-48FPD-L, C9300-48P, C1000-24T-4G-L, N9K-C93180YC-EX, SG300-28, CBS350-24P-4G, MS225-48LP]},
+        {re: '^(?:ISR ?[0-9]|ASR[ -]?[0-9]|C(?:11|8[23])[0-9]{2}(?:[^0-9]|$)|CISCO[0-9]{3,4}|C8[0-9]{2}[A-Z]*-|RV[0-9]{3})',
+         kind: router, match: [ISR4331/K9, ASR1001-X, C1111-8P, C8300-1N1S-6T, CISCO2911/K9, C881-K9, RV340]},
+        {re: '^(?:ASA|FPR|MX(?:6[04578]|7[05]|8[045]|9[05]|1[05][05]|250|4[05]0|600)(?:C|W|CW|HW)?$)', kind: firewall,
+         match: [ASA5506, FPR-1010, MX68, MX250]},
+        {re: '^(?:CIVS-IPC|MV[0-9]{2}(?:[^0-9]|$))', kind: camera, match: [CIVS-IPC-2520V, MV12]},
+        {re: '^UCS', kind: server, match: [UCSC-C220-M5SX]}]}
+  - {id: linksys, name: Linksys, says: [Linksys], mac: [Cisco-Linksys, The Linksys Group, Linksys USA], numbers: [3955],
+     mostly: [router, access_point]}
+  - {id: mikrotik, own: true, name: MikroTik, says: [MikroTik, Mikrotik], mac: [Routerboard.com], numbers: [14988],
+     models: [{re: '^(?:CRS|CSS)[0-9]|^RB2[56]0', kind: switch, match: [CRS326-24G-2S+, CSS610-8G-2S+, RB260GS]},
+        {re: '^(?:RB)?(?:SXT|LHG|DISC|LDF|QRT|DynaDish|Cube|nRAY|wAPG-60ad)', kind: radio_bridge,
+         match: [SXTsq 5 ac, LHG 5 ac, RBLHGG-60ad]},
+        {re: '^(?:RB)?[cmw]AP', kind: access_point, match: [cAP ac, RBwAPG-5HacT2HnD, cAPGi-5HaxD2HaxD]},
+        {re: '^(?:hEX|hAP|CCR[0-9]|CHR|L009|LtAP|RB(?:75[0-9]|760|95[0-9]|20[0-9]{2}|30[0-9]{2}|40[0-9]{2}|5009|11[0-9]{2}))',
+         kind: router, match: [CCR1009-7G-1C-1S+, hEX S, 'hAP ac^2', RB5009UG+S+, RB4011iGS+, RB750Gr3, RB760iGS]}]}
   - {id: ubiquiti, own: true, name: Ubiquiti, says: [Ubiquiti, Ubiquiti Networks, Ubiquiti Inc., UniFi], mac: [Ubiquiti],
-     numbers: [41112]}
+     numbers: [41112], models: [{re: '^(?:UNVR|ENVR|UVC-NVR)', kind: recorder, match: [UNVR, UNVR-Pro]},
+        {re: '^UCK-?G2-?(?i:p)', kind: [recorder, wireless_controller], match: [UCK-G2-Plus]},
+        {re: '^UCK', kind: wireless_controller, match: [UCK-G2]},
+        {re: '^UVC.*(?i:doorbell)', kind: intercom, match: [UVC G4 Doorbell]},
+        {re: '^UVC[ -]', kind: camera, match: [UVC-G4-PRO, UVC G3 Flex]},
+        {re: '^(?:UAP|U[67]-|U7(?:PG2|LT|LR|MSH|MP|HD|NHD)|UAL6|UALR6|nanoHD|FlexHD)', kind: access_point,
+         match: [UAP-AC-Pro, U6-Lite, U6-LR, U7PG2, U7LT]}, {re: '^UA-', kind: access_control, match: [UA-Hub, UA-G2-Pro]},
+        {re: '^USP-PDU', kind: pdu, match: [USP-PDU-Pro]},
+        {re: '^(?:USW|US-?[0-9L]|ES-[0-9]|EdgeSwitch)', kind: switch, match: [USW-24-POE, US-8-60W, US8P60, ES-24-250W]},
+        {re: '^(?:UDM|UDR|UDW|UXG|UCG|USG|UGW|ER-|EdgeRouter|ERLite)', kind: router,
+         match: [UDM-Pro, USG-PRO-4, UGW3, ER-X, UCG-Ultra]},
+        {re: '^(?:LBE|NBE|PBE|LAP-|AF-?[0-9]|airFiber|Nano(?:Beam|Station|Bridge)|(?:Lite|Power)Beam|AirGrid|LTU|GBE|UBB|Rocket|Bullet)',
+         kind: radio_bridge, match: [LBE-5AC-Gen2, AF-5XHD, NanoStation M5, PowerBeam 5AC 400, UBB]}]}
   - {id: tp_link, name: TP-Link, says: [TP-LINK, TP-Link, VIGI, Tapo, Omada], mac: [TP-LINK TECHNOLOGIES, TP-Link Systems],
-     numbers: [11863]}
-  - {id: h3c, name: H3C, says: [H3C], mac: [Hangzhou H3C Technologies, New H3C Technologies], numbers: [25506]}
-  - {id: huawei, name: Huawei, says: [Huawei, HUAWEI], mac: [HUAWEI TECHNOLOGIES, Huawei Technologies], numbers: [2011]}
-  - {id: hpe, name: HPE, says: [HPE, Hewlett Packard Enterprise, Aruba], mac: [Hewlett Packard Enterprise], numbers: [14823]}
-  - {id: hp, name: HP, says: [HP, Hewlett-Packard, HP Inc.], mac: [Hewlett Packard], numbers: [11]}
-  - {id: juniper, name: Juniper, says: [Juniper, Juniper Networks], mac: [Juniper Networks], numbers: [2636]}
-  - {id: extreme, name: Extreme Networks, says: [Extreme Networks], mac: [Extreme Networks], numbers: [1916]}
-  - {id: fortinet, name: Fortinet, says: [Fortinet], mac: [Fortinet], numbers: [12356]}
-  - {id: paloalto, name: Palo Alto Networks, says: [Palo Alto Networks], mac: [Palo Alto Networks], numbers: [25461]}
-  - {id: zyxel, name: Zyxel, says: [Zyxel, ZyXEL], mac: [Zyxel Communications], numbers: [890]}
-  - {id: netgear, name: Netgear, says: [NETGEAR], mac: [NETGEAR], numbers: [4526]}
-  - {id: ruckus, name: Ruckus, says: [Ruckus, Ruckus Wireless], mac: [Ruckus Wireless], numbers: [25053]}
-  - {id: ruijie, name: Ruijie, says: [Ruijie, Reyee], mac: [Ruijie Networks]}
-  - {id: cambium, name: Cambium, says: [Cambium Networks], mac: [Cambium Networks]}
-  - {id: mimosa, name: Mimosa, says: [Mimosa], mac: [Mimosa Networks], mostly: [radio_bridge]}
-  - {id: brother, name: Brother, says: [Brother], mac: [Brother Industries, Brother industries], numbers: [2435],
-     mostly: [printer]}
+     numbers: [11863], models: [{re: '^EAP[0-9]', kind: access_point, match: [EAP245, EAP670(EU)]},
+        {re: '^(?:TL-WA|RE[0-9]{3})', kind: access_point, match: [TL-WA850RE, RE450]},
+        {re: '^(?:TL-S[GLXF][0-9]|T[0-9]{4}[A-Z]|SG[0-9]{4}|SX[0-9]{4})', kind: switch, match: [TL-SG3428X, T1600G-28TS, SG2008P]},
+        {re: '^(?:Archer|TL-WR|TL-R[0-9]|ER[0-9]{3,4})', kind: router, match: [Archer C7, ER605, TL-WR841N]},
+        {re: '^Deco', kind: [router, access_point], match: [Deco M5]}, {re: '^D[12][0-9]{2}', kind: intercom, match: [D230S1]},
+        {re: '^(?:C[0-9]{3}|TL-IPC|NC[0-9]{3}|InSight)', kind: camera, match: [C340, C200, NC450]},
+        {re: '^NVR[0-9]', kind: recorder, match: [NVR1008H-8MP]}, {re: '^OC[0-9]{3}', kind: wireless_controller, match: [OC200]},
+        {re: '^(?:HS|KP|EP|P1)[0-9]{2}', kind: small_thing, match: [HS100, KP115, P110]},
+        {re: '^(?:KL|LB|L5|L9)[0-9]{2}', kind: light, match: [KL130, L530E, L900-5]}]}
+  - {id: h3c, name: H3C, says: [H3C, Huawei-3com], mac: [Hangzhou H3C Technologies, New H3C Technologies], numbers: [25506],
+     models: [{re: '^WA[0-9]{4}', kind: access_point, match: [WA6320]},
+        {re: '^WX[0-9]{4}', kind: wireless_controller, match: [WX2560H]}, {re: '^MSR', kind: router, match: [MSR2600-10-X1]},
+        {re: '^F[0-9]{4}', kind: firewall, match: [F1000-AI-60]}, {re: '^S[1-9][0-9]{3}', kind: switch, match: [S5130S-28P-EI]}]}
+  - {id: huawei, name: Huawei, says: [Huawei, HUAWEI], mac: [HUAWEI TECHNOLOGIES, Huawei Technologies], numbers: [2011],
+     models: [{re: '^SUN2000', kind: inverter, match: [SUN2000-10KTL-M1]},
+        {re: '^(?:AP[0-9]{4}|AirEngine [5-8])', kind: access_point, match: [AP4050DN, AirEngine 5760-51]},
+        {re: '^(?:AC6[0-9]{3}|AirEngine 9)', kind: wireless_controller, match: [AC6605]},
+        {re: '^USG[0-9]', kind: firewall, match: [USG6305E]},
+        {re: '^(?:AR[0-9]|NE[0-9]{2}|EchoLife|HG[0-9]{3}|EG8)', kind: router, match: [AR651, NE40E-X8, HG8121H, EchoLife HG8245H]},
+        {re: '^(?:S[1-9][0-9]{3}|CE[0-9]{4})', kind: switch, match: [S5735-L24P4X-A1, CE6881-48S6CQ]}]}
+  - {id: hpe, name: HPE, says: [HPE, Hewlett Packard Enterprise, Aruba, Aruba Networks, HPE Aruba Networking],
+     mac: [Hewlett Packard Enterprise], numbers: [14823, 47196],
+     models: [{re: '^(?:ProLiant|Synergy|Apollo|Superdome|Integrity)', kind: server, match: [ProLiant DL360 Gen10]},
+        {re: '^(?:AP|IAP|RAP)-?[0-9]{3}', kind: access_point, match: [AP-515, IAP-305]},
+        {re: '^J(?:L[0-9]{3}|97[0-9]{2})A', kind: switch, match: [JL256A, J9772A]}]}
+  - {id: hp, name: HP, says: [HP, Hewlett-Packard, Hewlett Packard, HP Inc.], mac: [Hewlett Packard, HP], numbers: [11],
+     models: [{re: '(?i:laserjet|officejet|deskjet|designjet|pagewide|photosmart|smart tank|ink tank|jetdirect|envy (?:photo|inspire|[0-9]{4}))|^(?:Neverstop )?Laser ',
+         kind: printer,
+         match: [LaserJet M404dn, Color LaserJet MFP M479fdw, OfficeJet Pro 8710, DesignJet T630, ENVY 5540 series,
+         Laser MFP 137fnw]}, {re: '^(?:ScanJet|Scanjet|Digital Sender)', kind: scanner, match: [ScanJet Pro N4000 snw1]},
+        {re: '^(?:ProLiant|Integrity)', kind: server, match: [ProLiant DL380 G7]},
+        {re: '(?i)thin client', kind: thin_client, match: [t640 Thin Client]},
+        {re: '^(?:EliteDesk|ProDesk|EliteBook|ProBook|ZBook)', kind: computer, match: [EliteDesk 800 G5 Desktop Mini]},
+        {re: '^(?:J(?:L[0-9]{3}|97[0-9]{2})A|ProCurve)', kind: switch, match: [J9772A, ProCurve Switch 2510G-24]},
+        {re: '^(?:iLO|Integrated Lights-Out)', kind: management_processor, match: [iLO 4]}]}
+  - {id: juniper, name: Juniper, says: [Juniper, Juniper Networks], mac: [Juniper Networks, Mist Systems], numbers: [2636, 52845],
+     models: [{re: '^(?i:ex|qfx)[0-9]', kind: switch, match: [EX3400-48P, ex2300-c-12p, QFX5120-48Y]},
+        {re: '^(?i:mx|acx|ptx|ssr)[0-9]', kind: router, match: [MX204, ACX2100]},
+        {re: '^(?i:srx|ssg)[ -]?[0-9]', kind: firewall, match: [SRX345, SSG-140]},
+        {re: '^AP[1-6][0-9]', kind: access_point, match: [AP43]}]}
+  - {id: extreme, name: Extreme Networks, says: [Extreme Networks, Aerohive], mac: [Extreme Networks], numbers: [1916, 26928],
+     models: [{re: '^AP[0-9]{3,4}', kind: access_point, match: [AP410C, AP3965i]},
+        {re: '^(?:X[0-9]{3}|VSP|ERS)', kind: switch, match: [X440-G2-48p-10G4, VSP-4450GSX-PWR+]}]}
+  - {id: fortinet, name: Fortinet, says: [Fortinet], mac: [Fortinet], numbers: [12356], mostly: [firewall],
+     models: [{re: '^(?i:fortigate|fortiwifi|FGT|FG-|FWF)', kind: firewall, match: [FortiGate-60F, FGT_100D, FWF-61E]},
+        {re: '^(?i:fortiswitch|FS-)', kind: switch, match: [FortiSwitch-124E]},
+        {re: '^(?i:fortiap|FAP)', kind: access_point, match: [FAP-231F]}]}
+  - {id: paloalto, name: Palo Alto Networks, says: [Palo Alto Networks], mac: [Palo Alto Networks], numbers: [25461],
+     mostly: [firewall], models: [{re: '^PA-[0-9]', kind: firewall, match: [PA-220, PA-5220]}]}
+  - {id: zyxel, name: Zyxel, says: [Zyxel, ZyXEL], mac: [Zyxel Communications], numbers: [890],
+     models: [{re: '^(?:X?GS|XS|ES|XMG)[0-9]{4}', kind: switch, match: [GS1920-24HP, XGS4600-32]},
+        {re: '^(?:NWA|WAC|WAX|WBE)[0-9]', kind: access_point, match: [NWA1123-AC PRO, WAX650S]},
+        {re: '^(?:USG|ATP|ZyWALL|USG FLEX)', kind: firewall, match: [USG40, ATP200, ZyWALL 110]},
+        {re: '^(?:VMG|NBG|EMG|LTE)[0-9]', kind: router, match: [VMG8825-T50K, NBG6604]},
+        {re: '^NAS[0-9]', kind: storage, match: [NAS326]}]}
+  - {id: netgear, name: Netgear, says: [NETGEAR], mac: [NETGEAR], numbers: [4526],
+     models: [{re: '^(?:J?GS|FS|XS|MS|GSM|FSM)[0-9]{3}|^M4[0-9]{3}-', kind: switch,
+         match: [GS308E, GS724Tv4, XS708T, JGS524E, M4300-28G]},
+        {re: '^(?:WAC|WAX|WNDAP|WN[0-9]{3}|RBS)', kind: access_point, match: [WAX610, WNDAP360, RBS50]},
+        {re: '^(?:R[0-9]{4}|RAX|RBR|WNDR|WNR|DG[0-9])', kind: router, match: [R7000, WNDR3700, RBR50]},
+        {re: '^(?:ReadyNAS|RN[0-9]{3})', kind: storage, match: [ReadyNAS 104, RN42400]}]}
+  - {id: ruckus, name: Ruckus, says: [Ruckus, Ruckus Wireless], mac: [Ruckus Wireless], numbers: [25053],
+     models: [{re: '^(?:ICX|FCX)[0-9]', kind: switch, match: [ICX7150-24P]},
+        {re: '^(?:ZD|SZ)[0-9]{3,4}', kind: wireless_controller, match: [ZD1200, SZ100]},
+        {re: '^(?:R|T|H|ZF)[0-9]{3,4}', kind: access_point, match: [R710, T350, H510, ZF7372]}]}
+  - {id: ruijie, name: Ruijie, says: [Ruijie, Reyee, RUIJIE], mac: [Ruijie Networks],
+     models: [{re: '^(?:RG-)?R?AP[0-9]', kind: access_point, match: [RG-AP880-I, RAP2200(E)]},
+        {re: '^(?:RG-)?(?:S[0-9]{4}|NBS|ES[0-9])', kind: switch, match: [RG-S2910-24GT4XS-E, RG-NBS3100-24GT4SFP, RG-ES209GC-P]},
+        {re: '^(?:RG-)?(?:EG|RSR|NBR)[0-9]', kind: router, match: [RG-EG105G-P]}]}
+  - {id: cambium, name: Cambium, says: [Cambium Networks, Xirrus], mac: [Cambium Networks, Xirrus], numbers: [17713, 21013],
+     models: [{re: '^(?:PTP|PMP|ePMP|Force)', kind: radio_bridge, match: [PTP 550, ePMP 3000]},
+        {re: '^(?:cnPilot|XV[0-9]|XE[0-9])', kind: access_point, match: [cnPilot e410, XV2-2]},
+        {re: '^cnMatrix', kind: switch, match: [cnMatrix EX2010-P]}]}
+  - {id: mimosa, name: Mimosa, says: [Mimosa, Mimosa Networks], mac: [Mimosa Networks], mostly: [radio_bridge]}
+  - {id: siklu, name: Siklu, says: [Siklu], mac: [Siklu Communication], mostly: [radio_bridge]}
+  - {id: ceragon, name: Ceragon, says: [Ceragon], mac: [CERAGON NETWORKS], mostly: [radio_bridge]}
+  - {id: infinet, name: InfiNet, says: [InfiNet Wireless], mac: [InfiNet], numbers: [3942], mostly: [radio_bridge]}
+  - {id: radwin, name: RADWIN, mac: [RADWIN], numbers: [4458], mostly: [radio_bridge]}
+  - {id: proxim, name: Proxim, says: [Proxim Wireless], mac: [Proxim Wireless], numbers: [841],
+     mostly: [radio_bridge, access_point]}
+  - {id: arista, name: Arista, says: [Arista, Arista Networks], mac: [Arista Networks, Arista Network], numbers: [30065],
+     mostly: [switch]}
+  - {id: brocade, name: Brocade, says: [Brocade], mac: [Brocade Communications Systems], numbers: [1588, 1991], mostly: [switch]}
+  - {id: allied_telesis, name: Allied Telesis, says: [Allied Telesis, Allied Telesyn],
+     mac: [Allied Telesis, Allied Telesyn, Allied Telesis Labs], numbers: [207], mostly: [switch]}
+  - {id: edgecore, name: Edgecore, says: [Edgecore, Edgecore Networks, Edge-Core],
+     mac: [Edgecore Networks, Edgecore Americas Networking, Accton Technology], numbers: [259, 52587], mostly: [switch]}
+  - {id: planet, name: PLANET, says: [PLANET Technology], mac: [PLANET Technology], numbers: [10456], mostly: [switch]}
+  - {id: d_link, name: D-Link, says: [D-Link, D-LINK], mac: [D-Link, D-Link International, D-LINK SYSTEMS], numbers: [171],
+     models: [{re: '^(?:DGS|DES|DXS|DBS)-', kind: switch, match: [DGS-1210-28, DES-3200-28P]},
+        {re: '^(?:DAP|DWL|DBA)-', kind: access_point, match: [DAP-2680, DWL-6620APS]},
+        {re: '^(?:DIR|DSL|DWR|DSR)-', kind: router, match: [DIR-842, DSL-2750B, DWR-921]},
+        {re: '^DCS-', kind: camera, match: [DCS-2670L]}, {re: '^DNR-', kind: recorder, match: [DNR-322L]},
+        {re: '^DNS-', kind: storage, match: [DNS-320L]}]}
+  - {id: draytek, name: DrayTek, says: [DrayTek], mac: [DrayTek], numbers: [7367], mostly: [router],
+     models: [{re: '^(?i:vigor) ?AP', kind: access_point, match: [Vigor AP 903]},
+        {re: '^(?i:vigor ?(?:switch|[pg][12]))', kind: switch, match: [VigorSwitch P2280x]},
+        {re: '^(?i:vigor)', kind: router, match: [Vigor2927, Vigor 165]}]}
+  - {id: avm, own: true, name: AVM, says: [AVM, AVM Berlin, FRITZ!], mac: [AVM Audiovisuelles Marketing und Computersysteme],
+     numbers: [872], models: [{re: '^FRITZ!(?i:box)', kind: router, match: [FRITZ!Box 7590 AX]},
+        {re: '^FRITZ!(?:Repeater|WLAN Repeater|Powerline)', kind: access_point,
+         match: [FRITZ!Repeater 3000, FRITZ!WLAN Repeater 1750E]}]}
+  - {id: lancom, name: LANCOM, says: [LANCOM Systems], numbers: [2356],
+     models: [{re: '^(?:GS|XS|IGS)-[0-9]', kind: switch, match: [GS-3528X]},
+        {re: '^(?:LN|LW|OAP|IAP|L)-[0-9]', kind: access_point, match: [LN-862, LW-600, L-822acn]},
+        {re: '(?:^| )UF-[0-9]', kind: firewall, match: [UF-360, R&S Unified Firewall UF-360]},
+        {re: '^WLC-', kind: wireless_controller, match: [WLC-1000]},
+        {re: '^(?:1[6-9][0-9]{2}|7[0-9]{3}|9[0-9]{3})(?:[^0-9]|$)', kind: router, match: ['1790VAW', '1906VA']}]}
+  - {id: teltonika, name: Teltonika, says: [Teltonika, Teltonika Networks], mac: [UAB TELTONIKA NETWORKS, TELTONIKA NETWORKS UAB],
+     numbers: [48690], mostly: [router], models: [{re: '^(?:RUT|TRB)', kind: router, match: [RUTX11, RUT955, TRB140]},
+        {re: '^TSW', kind: switch, match: [TSW202]}]}
+  - {id: peplink, name: Peplink, says: [Peplink, Pepwave], mac: [Peplink International, Pepwave], numbers: [23695, 27662],
+     mostly: [router]}
+  - {id: sophos, name: Sophos, says: [Sophos, Astaro], mac: [Sophos], numbers: [2604, 9789, 21067], mostly: [firewall]}
+  - {id: watchguard, name: WatchGuard, says: [WatchGuard], mac: [WatchGuard Technologies], numbers: [3097], mostly: [firewall]}
+  - {id: sonicwall, name: SonicWall, says: [SonicWall, SonicWALL], mac: [SonicWall], numbers: [8741], mostly: [firewall]}
+  - {id: check_point, name: Check Point, says: [Check Point, Checkpoint], mac: [Check Point Software Technologies], numbers: [2620],
+     mostly: [firewall]}
+  - {id: deciso, name: Deciso, says: [Deciso], mac: [Deciso], mostly: [firewall]}
+  - {id: engenius, name: EnGenius, says: [EnGenius, enGenius, Senao],
+     mac: [EnGenius Technologies, Senao Networks, Senao International], numbers: [14125, 44194], mostly: [access_point]}
+  - {id: trendnet, name: TRENDnet, says: [TRENDnet], mac: [TRENDnet], numbers: [28866],
+     models: [{re: '^(?:TEG|TPE|TI)-', kind: switch, match: [TEG-082WS]}, {re: '^TV-IP', kind: camera, match: [TV-IP314PI]},
+        {re: '^TEW-[0-9]+D?AP', kind: access_point, match: [TEW-821DAP]}]}
+  - {id: tenda, name: Tenda, says: [Tenda],
+     mac: [Tenda Technology, SHEN ZHEN TENDA TECHNOLOGY, 'Tenda Technology Co.,Ltd.Dongguan branch'],
+     mostly: [router, access_point]}
+  - {id: threecom, name: '3Com', says: ['3Com'], mac: ['3Com', '3COM EUROPE'], numbers: [43]}
+  - {id: nokia, name: Nokia, says: [Nokia, Alcatel-Lucent], mac: [Nokia, Nokia Solutions and Networks, Nokia Shanghai Bell],
+     numbers: [94, 637]}
+  - {id: zte, name: ZTE, says: [ZTE], mac: [zte], numbers: [3902]}
+  - {id: commscope, name: ARRIS, says: [ARRIS, CommScope], mac: [Commscope, Arris], numbers: [1510, 4115]}
+  - {id: technicolor, name: Technicolor, says: [Technicolor, Thomson, Vantiva],
+     mac: [Vantiva USA, Vantiva Technologies Belgium, Vantiva - Connected Home, Technicolor (China) Technology], numbers: [2863],
+     mostly: [router]}
+  - {id: sagemcom, name: Sagemcom, says: [Sagemcom, SAGEMCOM], mac: [Sagemcom Broadband], numbers: [1038],
+     mostly: [router, media_player]}
+  - {id: nvidia, name: NVIDIA, says: [NVIDIA, Mellanox, Mellanox Technologies, Cumulus], mac: [NVIDIA, Mellanox Technologies],
+     numbers: [5703, 33049, 40310], models: [{re: '^(?:MSN?[0-9]|SN[0-9]{4})', kind: switch, match: [MSN2100-CB2F, SN2201]}]}
+
+  # ---- paper
+
+  - {id: brother, name: Brother, says: [Brother], mac: [Brother Industries, Brother industries], numbers: [2435], mostly: [printer],
+     models: [{re: '^(?:QL|TD|PT|RJ|TJ)-', kind: label_printer, match: [QL-820NWB, TD-4550DNWB]},
+        {re: '^ADS-', kind: scanner, match: [ADS-3600W]},
+        {re: '^(?:HL|MFC|DCP|FAX)-', kind: printer, match: [HL-L5200DW series, MFC-L8900CDW, DCP-7065DN]}]}
   - {id: lexmark, name: Lexmark, says: [Lexmark], mac: [LEXMARK INTERNATIONAL], numbers: [641], mostly: [printer]}
   - {id: ricoh, name: Ricoh, says: [RICOH, Ricoh], mac: [RICOH COMPANY], numbers: [367], mostly: [printer]}
-  - {id: kyocera, name: Kyocera, says: [KYOCERA, Kyocera], mac: [KYOCERA, KYOCERA Document Solutions], numbers: [1347]}
-  - {id: canon, name: Canon, says: [Canon, CANON], mac: [CANON], numbers: [1602]}
-  - {id: epson, name: Epson, says: [EPSON, Epson], mac: [Seiko Epson], numbers: [1248]}
+  - {id: kyocera, name: Kyocera, says: [KYOCERA, Kyocera, Kyocera Mita, KYOCERA Document Solutions],
+     mac: [KYOCERA, KYOCERA Document Solutions], numbers: [1347], mostly: [printer]}
+  - {id: canon, name: Canon, says: [Canon, CANON], mac: [CANON], numbers: [1602],
+     models: [{re: '^VB-', kind: camera, match: [VB-H43]}, {re: '^(?:DR-|imageFORMULA)', kind: scanner, match: [DR-S150]},
+        {re: '^(?i:iR|imageRUNNER|LBP|MF[0-9]|MG[0-9]|TS[0-9]|TR[0-9]|PIXMA|i-SENSYS|MAXIFY|imageCLASS|imagePROGRAF)',
+         kind: printer, match: [iR-ADV C5535 III, LBP712C, MF643C/645C, TS5000 series]}]}
+  - {id: epson, name: Epson, says: [EPSON, Epson], mac: [Seiko Epson], numbers: [1248],
+     models: [{re: '^(?:EB|EH)-', kind: projector, match: [EB-L200F]},
+        {re: '^(?:DS|GT|ES)-[0-9]', kind: scanner, match: [DS-790WN]},
+        {re: '^(?:WF|ET|XP|SC|AL|L|EW|PX|TM|EP|M)-?[A-Z]?[0-9]|^(?:WorkForce|EcoTank|Stylus|Expression|SureColor)', kind: printer,
+         match: [WF-C5790 Series, ET-2750 Series, XP-6000 Series, AL-M320, TM-T88V, L3150 Series, WorkForce Pro WF-4820]}]}
   - {id: xerox, name: Xerox, says: [Xerox], mac: [XEROX, Xerox], numbers: [253], mostly: [printer]}
-  - {id: konica, name: Konica Minolta, says: [KONICA MINOLTA], mac: [KONICA MINOLTA HOLDINGS], numbers: [18334],
+  - {id: fujifilm, name: FUJIFILM, says: [FUJIFILM, FUJIFILM Business Innovation, Fuji Xerox, FUJI XEROX],
+     mac: [FUJIFILM Business Innovation], numbers: [297], mostly: [printer]}
+  - {id: konica, name: Konica Minolta, says: [KONICA MINOLTA], mac: [KONICA MINOLTA HOLDINGS], numbers: [18334], mostly: [printer]}
+  - {id: oki, name: OKI, says: [OKI, Oki, OKI DATA CORP, Oki Data], mac: [Oki Electric Industry], numbers: [2001],
      mostly: [printer]}
-  - {id: zebra, name: Zebra, says: [Zebra, Zebra Technologies], mac: [Zebra Technologies], numbers: [10642]}
+  - {id: sharp, name: Sharp, says: [SHARP, Sharp], mac: [SHARP], numbers: [2385],
+     models: [{re: '^(?:MX|BP|AR|DX)-', kind: printer, match: [MX-3071, BP-50C26]}, {re: '^PN-', kind: signage, match: [PN-HW551]}]}
+  - {id: toshiba, name: Toshiba, says: [TOSHIBA, Toshiba, TOSHIBA TEC], mac: [Toshiba, Toshiba TEC], numbers: [186, 1129],
+     models: [{re: '^(?i:e-studio)', kind: printer, match: [e-STUDIO3515AC]}]}
+  - {id: pantum, name: Pantum, says: [Pantum], mac: [Zhuhai Pantum Electronics], mostly: [printer]}
+  - {id: zebra, name: Zebra, says: [Zebra, Zebra Technologies], mac: [Zebra Technologies], numbers: [10642],
+     models: [{re: '^(?:TC|MC|ET|WT)[0-9]{2}', kind: mobile, match: [TC21, MC3300]},
+        {re: '^(?:ZTC |ZT|ZD|ZQ|ZM|ZE|GK|GX|GC|QLn|105SL|[0-9]{3}Xi|S4M|LP|TLP)', kind: label_printer,
+         match: [ZT411, ZD420, GK420d, QLn320, ZTC ZT230-200dpi ZPL, '110Xi4']}]}
+  - {id: sato, name: SATO, says: [SATO], mac: [SATO], mostly: [label_printer]}
+  - {id: datamax, name: Datamax, says: [Datamax, "Datamax-O'Neil"], mac: [Datamax], numbers: [10917], mostly: [label_printer]}
+  - {id: godex, name: GoDEX, says: [GoDEX], mac: [GODEX INTERNATIONAL], mostly: [label_printer]}
+  - {id: intermec, name: Intermec, says: [Intermec], mac: [INTERMEC], numbers: [1963], mostly: [label_printer, mobile]}
+
+  # ---- telephones
+
   - {id: yealink, own: true, name: Yealink, says: [Yealink],
-     mac: [YEALINK(XIAMEN) NETWORK TECHNOLOGY, XIAMEN YEALINK NETWORK TECHNOLOGY], numbers: [37459], mostly: [phone]}
-  - {id: polycom, name: Poly, says: [Polycom, Poly], mac: [Polycom, Poly], numbers: [13885], mostly: [phone]}
-  - {id: grandstream, name: Grandstream, says: [Grandstream], mac: [Grandstream Networks], numbers: [42397]}
-  - {id: snom, name: Snom, says: [snom], mac: [snom technology], numbers: [7526], mostly: [phone]}
-  - {id: fanvil, name: Fanvil, says: [Fanvil], mac: [Fanvil Technology], mostly: [phone]}
-  - {id: apc, name: APC, says: [APC, American Power Conversion, Schneider Electric],
-     mac: [APC, APC by Schneider Electric, AMERICAN POWER CONVERSION], numbers: [318], mostly: [ups, pdu]}
-  - {id: eaton, name: Eaton, says: [EATON, Eaton], mac: [Eaton], numbers: [534]}
+     mac: [YEALINK(XIAMEN) NETWORK TECHNOLOGY, XIAMEN YEALINK NETWORK TECHNOLOGY], numbers: [37459], mostly: [phone],
+     models: [{re: '^(?:SIP-)?(?:CP[0-9]{3}|MVC|VC[0-9]|MeetingB|A[1-3]0)', kind: conference,
+         match: [CP960, MeetingBar A20, VC800]},
+        {re: '^(?:SIP-)?(?:[TW][0-9]{2}|VP[0-9]|MP[0-9]|AX[0-9])', kind: phone, match: [SIP-T46S, T54W, W60B, MP56]}]}
+  - {id: polycom, name: Poly, says: [Polycom, Poly], mac: [Polycom, Poly], numbers: [13885], mostly: [phone],
+     models: [{re: '^(?:RealPresence|SoundStation|Trio|Studio|HDX|G7500|X[357]0|VSX|ViewStation|IP ?[567]000)', kind: conference,
+         match: [RealPresence Trio 8800, SoundStation IP 6000, HDX 9006, Studio X50]},
+        {re: '^(?:VVX|SoundPoint|CCX|Edge [BE]|IP ?[3-6][0-9]{2}(?:[^0-9]|$))', kind: phone,
+         match: [VVX 350, SoundPoint IP 550, CCX 500, Edge E220]}]}
+  - {id: grandstream, name: Grandstream, says: [Grandstream], mac: [Grandstream Networks], numbers: [42397],
+     models: [{re: '^GDS3', kind: intercom, match: [GDS3710]},
+        {re: '^(?:GXV36|GSC36)', kind: camera, match: [GXV3611IR_HD, GSC3610]},
+        {re: '^(?:GXP|GRP|GXV3[1-4]|WP8|DP7)', kind: phone, match: [GXP2170, GRP2614, GXV3380, WP820, DP750]},
+        {re: '^(?:HT[0-9]{3}|GXW)', kind: voice_gateway, match: [HT801, GXW4108]},
+        {re: '^UCM', kind: phone_exchange, match: [UCM6202]}, {re: '^GWN70', kind: router, match: [GWN7003]},
+        {re: '^GWN76', kind: access_point, match: [GWN7660]}, {re: '^GWN78', kind: switch, match: [GWN7803P]},
+        {re: '^(?:GVC|GAC)', kind: conference, match: [GVC3210, GAC2500]}, {re: '^GSC35', kind: speaker, match: [GSC3510]}]}
+  - {id: snom, name: Snom, says: [snom], mac: [snom technology], numbers: [7526], mostly: [phone],
+     models: [{re: '^(?i:snom)? ?PA1', kind: speaker, match: [PA1]},
+        {re: '^(?i:snom)? ?(?:D[0-9]{3}|M[0-9]{2,3}|[378][0-9]{2})', kind: phone, match: [D785, snom720, '360', M700]}]}
+  - {id: fanvil, name: Fanvil, says: [Fanvil], mac: [Fanvil Technology], mostly: [phone],
+     models: [{re: '^i[0-9]{2}', kind: intercom, match: [i16V, i31S]},
+        {re: '^(?:X|V|H|C|FH|W)[0-9]', kind: phone, match: [X5U, X210, H5, V65]}]}
+  - {id: avaya, name: Avaya, says: [Avaya], mac: [Avaya, Avaya ECS], numbers: [6889, 14870], mostly: [phone]}
+  - {id: mitel, name: Mitel, says: [Mitel, Mitel Networks, Aastra, ShoreTel], mac: [Mitel Networks, Mitel, Aastra Telecom],
+     numbers: [1027, 11268], mostly: [phone]}
+  - {id: unify, name: Unify, says: [Unify, Siemens Enterprise], mac: [Unify Software and Solutions, Unify Networks],
+     numbers: [32804], mostly: [phone],
+     models: [{re: '^(?:OpenStage|optiPoint|OpenScape Desk)', kind: phone, match: [OpenStage 40]},
+        {re: '^(?:HiPath|OpenScape (?:Business|4000))', kind: phone_exchange, match: [HiPath 3000, OpenScape Business]}]}
+  - {id: gigaset, name: Gigaset, says: [Gigaset],
+     mac: [Gigaset Technologies, Gigaset Communications, Siemens Home & Office Comm. Devices], mostly: [phone]}
+  - {id: innovaphone, name: innovaphone, mac: [INNOVAPHONE], numbers: [6666], mostly: [phone, voice_gateway, phone_exchange]}
+  - {id: auerswald, name: Auerswald, says: [Auerswald], mac: [Auerswald], mostly: [phone_exchange, phone]}
+  - {id: agfeo, name: AGFEO, says: [AGFEO], mac: [AGFEO], mostly: [phone_exchange, phone]}
+  - {id: sangoma, name: Sangoma, says: [Sangoma, Digium], mac: [Sangoma Technologies, Digium],
+     mostly: [phone_exchange, voice_gateway, phone]}
+  - {id: audiocodes, name: AudioCodes, says: [AudioCodes, AUDC], mac: [Audiocodes USA], numbers: [5003, 4923],
+     mostly: [voice_gateway],
+     models: [{re: '^(?:MediaPack|MP-?[0-9]|Mediant|M[0-9]{3,4})', kind: voice_gateway,
+         match: [MediaPack 118, MP-112, Mediant 800B]},
+        {re: '^(?:4[0-9]{2}HD|C4[0-9]{2}HD)', kind: phone, match: ['420HD', C450HD]}]}
+
+  # ---- power
+
+  - {id: apc, name: APC, says: [APC, American Power Conversion, American Power Conversion Corp., APC by Schneider Electric],
+     mac: [APC, APC by Schneider Electric, AMERICAN POWER CONVERSION], numbers: [318], mostly: [ups, pdu],
+     models: [{re: '(?:Smart-UPS|Back-UPS|Symmetra)|^(?:SMT|SMX|SRT|SUA|SURT|SMC|SCL|SMTL|SRV)[0-9]|^AP96[34]', kind: ups,
+         match: [Smart-UPS 1500, Back-UPS XS 1300G, SRT3000XLI, AP9630]},
+        {re: '^(?:AP[78][0-9]{3}|APDU)', kind: pdu, match: [AP7921B, AP8959EU3]},
+        {re: '^NetBotz', kind: sensor, match: [NetBotz 200]}]}
+  - {id: eaton, name: Eaton, says: [EATON, Eaton, Powerware, PowerWare], mac: [Eaton], numbers: [534, 705], mostly: [ups, pdu],
+     models: [{re: '^(?:ePDU|EMA|EVMA|EILB|EMI)', kind: pdu, match: [ePDU G3]},
+        {re: '^(?:5P|5E|5S|9[0-9PS]|Ellipse)', kind: ups, match: ['5PX 1500i RT2U G2', '9PX 3000i RT 2U', Ellipse PRO 1600]}]}
   - {id: raritan, name: Raritan, says: [Raritan], mac: [Raritan Computer], numbers: [13742], mostly: [pdu]}
-  - {id: synology, own: true, name: Synology, says: [Synology], mac: [Synology], numbers: [6574], mostly: [storage]}
-  - {id: qnap, own: true, name: QNAP, says: [QNAP], mac: [QNAP Systems], numbers: [24681], mostly: [storage]}
-  - {id: vmware, name: VMware, says: [VMware], mac: [VMware], numbers: [6876], mostly: [virtual_machine]}
+  - {id: vertiv, name: Vertiv, says: [Vertiv, Liebert, Emerson Network Power, Geist],
+     mac: [Vertiv Industrial Systems, Emerson Network Power, Liebert-Hiross Spa], numbers: [476, 6302, 13400, 21239],
+     mostly: [ups, pdu]}
+  - {id: avocent, name: Avocent, says: [Avocent, Cyclades], mac: ['Emerson Network Power, Avocent Division'],
+     numbers: [10418, 2925], mostly: [management_processor]}
+  - {id: cyberpower, name: CyberPower, says: [CyberPower, Cyber Power], mac: [CyberPower Systems], numbers: [3808, 15446],
+     mostly: [ups, pdu], models: [{re: '^(?:PDU|CPDU)[0-9]', kind: pdu, match: [PDU41001]},
+        {re: '^(?:OL|OLS|PR|OR|CP|BR)[0-9]', kind: ups, match: [OL2000RTXL2U, PR1500ELCDRT2U]}]}
+  - {id: riello, name: Riello, says: [Riello UPS], numbers: [5491, 7783], mostly: [ups]}
+  - {id: socomec, name: Socomec, says: [SOCOMEC], mac: [SOCOMEC], numbers: [4555], mostly: [ups, meter]}
+  - {id: delta_electronics, name: Delta Electronics, mac: [Delta Electronics], numbers: [2254]}
+  - {id: server_technology, name: Server Technology, says: [ServerTech], mac: [Server Technology], numbers: [1718], mostly: [pdu]}
+  - {id: gude, name: Gude, says: [GUDE Systems], mac: [Gude Systems], numbers: [28507], mostly: [pdu]}
+  - {id: netio, name: NETIO, says: [NETIO products], mac: [NETIO products, Netio Technologies], numbers: [47952], mostly: [pdu]}
+  - {id: rittal, name: Rittal, says: [RITTAL], numbers: [2606]}
+  - {id: legrand, name: Legrand, says: [LEGRAND], mac: [LEGRAND, Legrand Electric, Legrand Home Systems]}
+  - {id: sma, name: SMA, says: [SMA Solar Technology, SMA Solar Technology Ag], mac: [SMA Solar Technology], numbers: [36013],
+     mostly: [inverter]}
+  - {id: fronius, name: Fronius, mac: [Fronius Schweissmaschinen], numbers: [52956], mostly: [inverter]}
+  - {id: solaredge, name: SolarEdge, mac: [SolarEdge Technologies, Solaredge], numbers: [54644], mostly: [inverter]}
+  - {id: kostal, name: KOSTAL, mac: [KOSTAL Industrie Elektrik], numbers: [34863, 61908], mostly: [inverter]}
+  - {id: enphase, name: Enphase, says: [Enphase Energy], mac: [Enphase Energy], numbers: [53862], mostly: [inverter]}
+  - {id: keba, name: KEBA, mac: [KEBA], numbers: [16470], mostly: [charger]}
+  - {id: wallbox, name: Wallbox, numbers: [61134], mostly: [charger]}
+  - {id: alfen, name: Alfen, mac: [Alfen], mostly: [charger]}
+
+  # ---- computers and storage
+
+  - {id: synology, own: true, name: Synology, says: [Synology, Synology Inc.], mac: [Synology], numbers: [6574], mostly: [storage],
+     models: [{re: '^(?:DVA|NVR)[0-9]{3,4}', kind: recorder, match: [DVA3221, NVR1218]},
+        {re: '^(?:BC|TC|CC)[0-9]{3}', kind: camera, match: [BC500]},
+        {re: '^(?:RT|MR|WRX)[0-9]{3,4}', kind: router, match: [RT2600ac]},
+        {re: '^(?:DS|RS|FS|SA|HD|UC)[0-9]', kind: storage, match: [DS920+, RS1221RP+]}]}
+  - {id: qnap, own: true, name: QNAP, says: [QNAP, QNAP Systems], mac: [QNAP Systems], numbers: [24681], mostly: [storage],
+     models: [{re: '^Q[SG][WD]-', kind: switch, match: [QSW-M408-4C, QGD-1600P]},
+        {re: '^(?:VS|QVP)-', kind: recorder, match: [VS-4116 Pro+, QVP-21A]},
+        {re: '^(?:TS|TVS|TBS|HS|TDS|ES|TES)-', kind: storage, match: [TS-453D, TVS-872XT]}]}
+  - {id: netapp, name: NetApp, says: [NetApp], mac: [NetApp], numbers: [789], mostly: [storage]}
+  - {id: western_digital, name: Western Digital, says: [WD, Western Digital], mac: [WESTERN DIGITAL, Western Digital Technologies],
+     numbers: [5127], mostly: [storage]}
+  - {id: seagate, name: Seagate, says: [Seagate], mac: [Seagate Technology, Seagate Cloud Systems], numbers: [3581],
+     mostly: [storage]}
+  - {id: buffalo, name: Buffalo, says: [BUFFALO], mac: [BUFFALO.INC], numbers: [5227]}
+  - {id: asustor, own: true, name: ASUSTOR, mac: [Asustor], numbers: [44738], mostly: [storage]}
+  - {id: vmware, name: VMware, says: [VMware, 'VMware, Inc.'], mac: [VMware], numbers: [6876], mostly: [virtual_machine]}
   - {id: proxmox, name: Proxmox, mac: [Proxmox Server Solutions], mostly: [virtual_machine]}
-  - {id: dell, name: Dell, says: [Dell, Dell Inc.], mac: [Dell, Dell EMC], numbers: [674]}
-  - {id: supermicro, name: Supermicro, says: [Supermicro], mac: [Super Micro Computer], numbers: [10876], mostly: [server]}
-  - {id: raspberry, name: Raspberry Pi, mac: [Raspberry Pi (Trading), Raspberry Pi Trading, Raspberry Pi Foundation],
-     mostly: [small_thing]}
-  - {id: apple, name: Apple, says: [Apple], mac: [Apple], numbers: [63]}
-  - {id: samsung, name: Samsung, says: [Samsung], mac: [Samsung Electronics, SAMSUNG ELECTRONICS]}
-  - {id: sonos, name: Sonos, says: [Sonos], mac: [Sonos, SONOS], mostly: [speaker]}
+  - {id: dell, name: Dell, says: [Dell, Dell Inc., Dell EMC, Dell Technologies], mac: [Dell, Dell EMC, WYSE TECHNOLOGY],
+     numbers: [674, 714, 6027], models: [{re: '^PowerEdge', kind: server, match: [PowerEdge R640]},
+        {re: '^iDRAC', kind: management_processor, match: [iDRAC9]},
+        {re: '^(?:OptiPlex|Latitude|Precision|XPS|Inspiron|Vostro)', kind: computer, match: [OptiPlex 7070, Latitude 5400]},
+        {re: '^(?:PowerConnect|PowerSwitch|(?:Networking )?(?:N[1-4]|S[3-6])[0-9]{3})', kind: switch,
+         match: [PowerConnect 5548, N1548P, Networking N1548P]}, {re: '^PowerVault', kind: storage, match: [PowerVault ME4024]},
+        {re: '^Wyse', kind: thin_client, match: [Wyse 5070]}]}
+  - {id: supermicro, name: Supermicro, says: [Supermicro, Super Micro], mac: [Super Micro Computer], numbers: [10876],
+     mostly: [server]}
+  - {id: lenovo, name: Lenovo, says: [Lenovo, LENOVO], mac: [Lenovo, Lenovo (Beijing)], numbers: [19046],
+     models: [{re: '^(?:ThinkSystem|System x)', kind: server, match: [ThinkSystem SR630]},
+        {re: '^(?:ThinkCentre|ThinkPad|ThinkStation|IdeaPad)', kind: computer, match: [ThinkCentre M720q]}]}
+  - {id: fujitsu, name: Fujitsu, says: [FUJITSU, Fujitsu, Fujitsu Siemens], mac: [FUJITSU, Fujitsu Technology Solutions],
+     numbers: [211, 231], models: [{re: '^PRIMERGY', kind: server, match: [PRIMERGY RX2540 M5]},
+        {re: '^(?:ESPRIMO|LIFEBOOK|CELSIUS)', kind: computer, match: [ESPRIMO Q558]},
+        {re: '^ETERNUS', kind: storage, match: [ETERNUS DX100]}, {re: '^FUTRO', kind: thin_client, match: [FUTRO S740]}]}
+  - {id: asus, name: ASUS, says: [ASUS, Asus, ASUSTeK, ASUSTeK COMPUTER INC.], mac: [ASUSTek COMPUTER], numbers: [2623],
+     models: [{re: '^(?:RT|GT|TUF|ZenWiFi|DSL)-', kind: router, match: [RT-AX88U, DSL-AC68U]}]}
+  - {id: acer, name: Acer, mac: [Acer], numbers: [1050], mostly: [computer]}
+  - {id: msi, name: MSI, says: ['Micro-Star International Co., Ltd.'],
+     mac: [Micro-Star INTL, "MICRO-STAR INT'L", MICRO-STAR INTERNATIONAL], numbers: [9091], mostly: [computer]}
+  - {id: gigabyte, name: Gigabyte, says: ['Gigabyte Technology Co., Ltd.'], mac: [GIGA-BYTE TECHNOLOGY], numbers: [15370],
+     mostly: [computer]}
+  - {id: intel, name: Intel, says: [Intel(R) Client Systems], mac: [Intel Corporate, Intel], numbers: [343], mostly: [computer]}
+  - {id: microsoft, name: Microsoft, says: [Microsoft Corporation], mac: [Microsoft], numbers: [311],
+     mostly: [computer, virtual_machine]}
+  - {id: ibm, name: IBM, says: [IBM], mac: [IBM], numbers: [2], mostly: [server]}
+  - {id: oracle, name: Oracle, says: [Oracle, Sun Microsystems, Sun], mac: [Oracle], numbers: [111, 42], mostly: [server]}
+  - {id: ncomputing, name: NComputing, mac: [NComputing], mostly: [thin_client]}
+  - {id: raspberry, name: Raspberry Pi, says: [Raspberry Pi Foundation],
+     mac: [Raspberry Pi (Trading), Raspberry Pi Trading, Raspberry Pi Foundation], numbers: [57253], mostly: [small_thing]}
+  - {id: apple, name: Apple, says: [Apple, Apple Inc.], mac: [Apple], numbers: [63], mostly: [mobile, computer],
+     models: [{re: '^(?:MacBook|Macmini|MacPro|iMac|Mac ?[0-9 msP]|Mac$|Xserve)', kind: computer,
+         match: ['MacBookPro18,3', iMac, 'Mac14,2', Mac mini]},
+        {re: '^(?:iPhone|iPad|iPod)', kind: mobile, match: ['iPhone14,5', iPad Air]},
+        {re: '^(?:Apple ?)?TV', kind: media_player, match: ['AppleTV11,1', Apple TV, TV 4K]},
+        {re: '^(?:AudioAccessory|HomePod)', kind: speaker, match: ['AudioAccessory5,1', HomePod mini]},
+        {re: '^(?:AirPort|TimeCapsule|Time Capsule)', kind: access_point, match: ['AirPort5,117', Time Capsule]}]}
+
+  # ---- show and sound
+
+  - {id: samsung, name: Samsung, says: [Samsung, Samsung Electronics],
+     mac: [Samsung Electronics, SAMSUNG ELECTRONICS, SAMSUNG Electronics.], numbers: [236],
+     models: [{re: '^(?:[QUGT][ENQU]|HG)[0-9]{2}', kind: tv, match: [UE48JU6400, QE55Q80AATXXC, UN55NU7100, GU50AU7199UXZG]},
+        {re: '^(?:LH|QM|QB|DB|DM)[0-9]{2}', kind: signage, match: [LH55QMREBGCXEN, QM43R]},
+        {re: '(?:SL-|CL[PX]-|ML-|SCX-|Xpress)', kind: printer, match: [SL-M4080FX, CLX-3300 Series, ML-3710ND]},
+        {re: '^SM-', kind: mobile, match: [SM-G991B]}]}
+  - {id: lg, name: LG, says: [LG, LG Electronics, LG Electronics Inc.],
+     mac: [LG Electronics, LG Electronics (Mobile Communications)], numbers: [7824],
+     models: [{re: '^(?:webOS TV|OLED[0-9]{2}|[0-9]{2}(?:(?:U[A-Z]|L[A-Z]|SM)[0-9]{3}|NANO|QNED))', kind: tv,
+         match: [OLED65C9PUA, '55UK6500PLA', webOS TV OLED65G1RLA]}]}
+  - {id: sony, name: Sony, says: [Sony, SONY, Sony Corporation],
+     mac: [Sony, Sony Interactive Entertainment, SONY Visual Products, Sony Home Entertainment&Sound Products], numbers: [122],
+     models: [{re: '^(?:KDL?|XR|XBR|K)-[0-9]{2}', kind: tv, match: [KD-55XE9005, XR-65A80J]},
+        {re: '^SNC-', kind: camera, match: [SNC-EB640]}, {re: '^VPL-', kind: projector, match: [VPL-FHZ75]}]}
+  - {id: philips, name: Philips, says: [Philips, PHILIPS, TP Vision], mac: [TPVision Europe, Philips],
+     models: [{re: '^[0-9]{2}(?:PUS|PFS|PFL|OLED|PML|HFL)', kind: tv, match: ['55PUS7304/12', '65OLED806/12']},
+        {re: '^[0-9]{2}BDL', kind: signage, match: ['55BDL4050D']}]}
+  - {id: panasonic, name: Panasonic, says: [Panasonic],
+     mac: [Panasonic Corporation AVC Networks Company, Panasonic Connect, Panasonic Communications, Panasonic Appliances Company],
+     numbers: [258], models: [{re: '^(?:WV|BB|BL|AW)-', kind: camera, match: [WV-S1131, BL-C131, AW-UE100]},
+        {re: '^KX-(?:HDV|UT|NT|TGP|UDT)', kind: phone, match: [KX-HDV230, KX-TGP600]},
+        {re: '^KX-(?:NS|NCP|TDE|TDA)', kind: phone_exchange, match: [KX-NS700]},
+        {re: '^(?:TX|TC)-[0-9]{2}', kind: tv, match: [TX-55FZ800E]}, {re: '^PT-', kind: projector, match: [PT-MZ770]}]}
+  - {id: vizio, name: VIZIO, says: [Vizio], mac: [Vizio], mostly: [tv]}
+  - {id: tcl, name: TCL, mac: [TCL King Electrical Appliances(Huizhou), TCL King Electrical Appliances (Huizhou)], mostly: [tv]}
+  - {id: hisense, name: Hisense, mac: [HISENSE VISUAL TECHNOLOGY, Hisense Electric, Qingdao Hisense Electronics], mostly: [tv]}
+  - {id: vestel, name: Vestel, mac: [Vestel Elektronik San ve Tic.], mostly: [tv]}
+  - {id: roku, own: true, name: Roku, says: [Roku], mac: [Roku], numbers: [47244], mostly: [media_player]}
+  - {id: google, name: Google, says: [Google, Google Inc., Nest Labs], mac: [Google, Nest Labs], numbers: [11129],
+     models: [{re: '^Chromecast', kind: media_player, match: [Chromecast Ultra]},
+        {re: '^Nest Cam', kind: camera, match: [Nest Cam]},
+        {re: '^(?:Home(?: Mini| Max)?|Nest (?:Audio|Mini|Hub).*)$', kind: speaker, match: [Home Mini, Nest Audio, Nest Hub Max]}]}
+  - {id: amazon, name: Amazon, says: [Amazon], mac: [Amazon Technologies], numbers: [4843]}
+  - {id: sonos, name: Sonos, says: [Sonos, 'Sonos, Inc.'], mac: [Sonos, SONOS], mostly: [speaker]}
+  - {id: bose, name: Bose, says: [Bose, Bose Corporation], mac: [Bose], numbers: [6036], mostly: [speaker]}
+  - {id: biamp, name: Biamp, mac: [Biamp, Biamp Systems], numbers: [44457], mostly: [speaker, conference]}
+  - {id: qsc, name: QSC, mac: [QSC], numbers: [1531], mostly: [speaker]}
+  - {id: shure, name: Shure, mac: [SHURE], numbers: [49563], mostly: [conference]}
+  - {id: crestron, name: Crestron, says: [Crestron, Crestron Electronics], mac: [CRESTRON ELECTRONICS], numbers: [3212]}
+  - {id: extron, name: Extron, says: [Extron, Extron Electronics], mac: [Extron Electronics], numbers: [18026]}
+  - {id: barco, name: Barco, says: [Barco], mac: [Barco, Barco Projection Systems], numbers: [12612, 58924],
+     models: [{re: '(?i)^ClickShare', kind: media_player, match: [ClickShare CSE-200]}]}
+  - {id: brightsign, name: BrightSign, says: [BrightSign], mac: [BrightSign], mostly: [signage]}
+  - {id: nec, name: NEC, says: [NEC], mac: [NEC, NEC Platforms], numbers: [119, 14399]}
+  - {id: benq, name: BenQ, mac: [BenQ], numbers: [3797], mostly: [projector]}
+  - {id: infocus, name: InFocus, mac: [InFocus], numbers: [33790], mostly: [projector]}
+  - {id: christie, name: Christie, says: [Christie Digital Systems], mac: [Christie Digital Systems], numbers: [25766],
+     mostly: [projector]}
+  - {id: viewsonic, name: ViewSonic, mac: [ViewSonic]}
+
+  # ---- controllers: left alone until a person allows more
+
+  - {id: siemens, name: Siemens, says: [Siemens, SIEMENS, Siemens AG],
+     mac: [Siemens, Siemens Industry Software, 'Siemens Industrial Automation Products Ltd., Chengdu'], numbers: [4329, 4196],
+     mostly: [industrial_controller, building_controller], models: [{re: '(?i)^SCALANCE X', kind: switch, match: [SCALANCE X208]},
+        {re: '(?i)^SCALANCE W', kind: access_point, match: [SCALANCE W774-1]},
+        {re: '(?i)^SCALANCE S', kind: firewall, match: [SCALANCE S615]},
+        {re: '^(?:SIMATIC|S7-|6ES7|6AV)', kind: industrial_controller, match: [SIMATIC S7-1200, '6ES7 315-2EH14-0AB0']},
+        {re: '^(?:Desigo|PXC)', kind: building_controller, match: [PXC001.D]}]}
+  - {id: sauter, name: Sauter, says: [SAUTER, Fr. Sauter AG], mac: [Fr. Sauter, Fr. SauterAG], numbers: [38514],
+     mostly: [building_controller]}
+  - {id: johnson_controls, name: Johnson Controls, mac: [Johnson Controls], numbers: [4399], mostly: [building_controller]}
+  - {id: honeywell, name: Honeywell, says: [Honeywell], mac: [Honeywell, Honeywell International], numbers: [20998]}
+  - {id: loxone, own: true, name: Loxone, says: [Loxone], mac: [Loxone Electronics], mostly: [building_controller]}
+  - {id: schneider, name: Schneider Electric, says: [Schneider Electric], mac: [Schneider Electric, Schneider Electric USA],
+     numbers: [3833], mostly: [industrial_controller, building_controller, meter],
+     models: [{re: '^(?:BMX|BMEP|TM[0-9]|140 ?CPU|Modicon|TSX)', kind: industrial_controller, match: [BMX P34 2020, TM221CE16T]},
+        {re: '^(?:PM[0-9]{4}|ION|PowerLogic)', kind: meter, match: [PM5560, ION7650]}]}
+  - {id: rockwell, name: Rockwell Automation, says: [Rockwell Automation, Allen-Bradley, Rockwell Automation/Allen-Bradley],
+     mac: [Rockwell Automation], numbers: [95], mostly: [industrial_controller]}
+  - {id: wago, name: WAGO, says: [WAGO], mac: [WAGO Kontakttechnik], numbers: [13576], mostly: [industrial_controller]}
+  - {id: beckhoff, name: Beckhoff, says: [Beckhoff], mac: [Beckhoff Automation], numbers: [25157], mostly: [industrial_controller]}
+  - {id: phoenix_contact, name: Phoenix Contact, says: [Phoenix Contact], mac: [Phoenix Contact], numbers: [4346],
+     mostly: [industrial_controller, switch]}
+  - {id: omron, name: Omron, mac: [OMRON], mostly: [industrial_controller]}
+  - {id: mitsubishi_electric, name: Mitsubishi Electric, mac: [Mitsubishi Electric], numbers: [409],
+     mostly: [industrial_controller]}
+  - {id: abb, name: ABB, mac: [ABB Switzerland, ABB SpA - DIN Rail], numbers: [27527],
+     mostly: [industrial_controller, building_controller]}
+  - {id: moxa, name: Moxa, says: [Moxa, MOXA], mac: [Moxa.Inc, MOXA TECHNOLOGIES], numbers: [8691],
+     models: [{re: '^(?:EDS|SDS|IKS|ICS|PT)-', kind: switch, match: [EDS-408A]},
+        {re: '^NPort', kind: small_thing, match: [NPort 5110]}, {re: '^EDR-', kind: router, match: [EDR-810]},
+        {re: '^AWK-', kind: access_point, match: [AWK-3131A]},
+        {re: '^ioLogik', kind: industrial_controller, match: [ioLogik E1212]}]}
+  - {id: hirschmann, name: Hirschmann, says: [Hirschmann, Belden], mac: [Hirschmann Automation and Control], numbers: [248],
+     mostly: [switch]}
+  - {id: westermo, name: Westermo, mac: [Westermo Network Technologies], numbers: [16177], mostly: [switch, router]}
+  - {id: ruggedcom, name: RUGGEDCOM, says: [RuggedCom], mac: [RuggedCom], numbers: [15004], mostly: [switch]}
+  - {id: draeger, name: Dräger, says: [Draeger, Drägerwerk], mac: [Drägerwerk AG & Co. KG aA], numbers: [3592], mostly: [medical]}
+  - {id: mindray, name: Mindray, mac: [Mindray, Mindray DS USA, Mindray North America], mostly: [medical]}
+  - {id: ge_healthcare, name: GE HealthCare, says: [GE Healthcare, GE Medical Systems], mac: [GE Healthcare], mostly: [medical]}
+
+  # ---- small things
+
+  - {id: signify, name: Philips Hue, says: [Signify, Signify Netherlands B.V.], mac: [Philips Lighting, Signify], numbers: [56314],
+     mostly: [light, small_thing]}
+  - {id: ikea, name: IKEA, says: [IKEA of Sweden], mac: [IKEA of Sweden], mostly: [light, small_thing]}
+  - {id: netatmo, name: Netatmo, says: [Netatmo], mac: [Netatmo], mostly: [sensor, camera]}
+  - {id: xiaomi, name: Xiaomi, says: [Xiaomi],
+     mac: [Xiaomi Communications, Beijing Xiaomi Mobile Software, Beijing Xiaomi Electronics, XIAOMI Electronics],
+     mostly: [mobile, small_thing]}
+  - {id: huawei_device, name: Huawei Device, mac: [Huawei Device], mostly: [mobile],
+     remark: "Huawei's company for telephones and tablets"}
+  - {id: honor, name: Honor, says: [HONOR], mac: [Honor Device], mostly: [mobile]}
+  - {id: shelly, name: Shelly, says: [Shelly, Allterco Robotics], mac: [Shelly Europe], numbers: [60685], mostly: [small_thing]}
+  - {id: lantronix, name: Lantronix, says: [Lantronix], mac: [Lantronix], numbers: [244], mostly: [small_thing],
+     remark: serial lines brought to the network; what hangs behind is another matter}
+  - {id: digi, name: Digi, says: [Digi, Digi International], mac: [DigiBoard], numbers: [332], mostly: [small_thing, router]}
+  - {id: verifone, name: Verifone, mac: [Verifone], numbers: [1236], mostly: [pos]}
+  - {id: ingenico, name: Ingenico, mac: [INGENICO, INGENICO TERMINALS, Ingenico International], numbers: [25431], mostly: [pos]}
+  - {id: pax, name: PAX, says: [PAX Technology], mac: [PAX Computer Technology(Shenzhen)], mostly: [pos]}
+
+  # ---- parts that others build in
+
   - {id: espressif, name: Espressif module, mac: [Espressif, Espressif Systems (Singapore)], mostly: [small_thing]}
   - {id: tuya, name: Tuya module, mac: [Tuya Smart], mostly: [small_thing]}
-  - {id: shelly, name: Shelly, says: [Shelly], mac: [Shelly Europe], mostly: [small_thing]}
-  - {id: gaoshengda, name: Gaoshengda (Wi-Fi module), mac: [Hui Zhou Gaoshengda Technology], module: true}
-  - {id: bilian, name: Bilian (Wi-Fi module), mac: [Shenzhen Bilian Electronic, 'SHENZHEN BILIAN ELECTRONIC CO.，LTD'],
-     module: true}
-  - {id: fn_link, name: FN-Link (Wi-Fi module), mac: [FN-LINK TECHNOLOGY, HUNAN FN-LINK TECHNOLOGY], module: true}
-  - {id: ampak, name: AMPAK (Wi-Fi module), mac: [AMPAK Technology], module: true}
-  - {id: motorola, name: Motorola Solutions, mac: [Motorola Solutions], remark: also Avigilon and Pelco cameras}
+  - {id: gaoshengda, module: true, name: Gaoshengda (Wi-Fi module), mac: [Hui Zhou Gaoshengda Technology]}
+  - {id: bilian, module: true, name: Bilian (Wi-Fi module), mac: [Shenzhen Bilian Electronic, SHENZHEN BILIAN ELECTRONIC CO.，LTD]}
+  - {id: fn_link, module: true, name: FN-Link (Wi-Fi module), mac: [FN-LINK TECHNOLOGY, HUNAN FN-LINK TECHNOLOGY]}
+  - {id: ampak, module: true, name: AMPAK (Wi-Fi module), mac: [AMPAK Technology]}
+  - {id: azurewave, module: true, name: AzureWave (Wi-Fi module), mac: [AzureWave Technology, AzureWave Technologies (Shanghai)]}
+  - {id: liteon, module: true, name: Lite-On (Wi-Fi module), mac: [Liteon Technology]}
+  - {id: murata, module: true, name: Murata (Wi-Fi module), mac: [Murata Manufacturing]}
+  - {id: lg_innotek, module: true, name: LG Innotek (Wi-Fi module), mac: [LG Innotek]}
+  - {id: usi, module: true, name: USI (Wi-Fi module), mac: [Universal Global Scientific Industrial]}
+  - {id: ai_link, module: true, name: AI-Link (Wi-Fi module), mac: [Sichuan AI-Link Technology]}
+  - {id: foxconn, module: true, name: Foxconn, says: [Hon Hai], mac: [Hon Hai Precision Ind., Hon Hai Precision Industry],
+     remark: builds what others sell}

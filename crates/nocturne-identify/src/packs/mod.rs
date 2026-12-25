@@ -196,6 +196,11 @@ pub(crate) struct ModelNames {
     pub kind: Vec<Kind>,
     /// Nobody else names them so, whatever label is on the box.
     pub only: bool,
+    /// It says the kind also of a thing whose maker nobody knows. "S3008" is a
+    /// recorder of one maker and a switch of another, so most do not.
+    pub anywhere: bool,
+    /// Models it is meant for.
+    pub matches: Vec<String>,
 }
 
 /// A whole device: what is seen of it, and what must come out.

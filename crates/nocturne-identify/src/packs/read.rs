@@ -363,7 +363,7 @@ fn maker(parts: &mut Parts, node: &Node<'_>, from: From<'_>) {
         for entry in list.entries("`models`") {
             if !entry.has_only(
                 "a pattern of model names",
-                &["re", "kind", "only_this_maker"],
+                &["re", "kind", "only_this_maker", "anywhere", "match"],
             ) {
                 continue;
             }
@@ -371,14 +371,24 @@ fn maker(parts: &mut Parts, node: &Node<'_>, from: From<'_>) {
                 .get("kind")
                 .map(|node| kinds(&node))
                 .unwrap_or_default();
-            let only = entry
-                .get("only_this_maker")
-                .and_then(|node| node.flag("`only_this_maker`"))
-                .unwrap_or_default();
+            let flag = |key: &str| {
+                entry
+                    .get(key)
+                    .and_then(|node| node.flag(&format!("`{key}`")))
+                    .unwrap_or_default()
+            };
+            let (only, anywhere) = (flag("only_this_maker"), flag("anywhere"));
             if kind.is_empty() && !only {
                 entry
                     .wrong("it says neither what these are nor that only this maker names them so");
             }
+            if kind.is_empty() && anywhere {
+                entry.wrong("`anywhere` lets it say the kind of a thing, and it has none: `kind` is missing");
+            }
+            let matches = entry
+                .get("match")
+                .map(|node| node.texts("a model it is meant for"))
+                .unwrap_or_default();
             let Some(at) = entry.get("re") else {
                 entry.wrong("it has no pattern: `re` is missing");
                 continue;
@@ -388,6 +398,8 @@ fn maker(parts: &mut Parts, node: &Node<'_>, from: From<'_>) {
                     pattern,
                     kind,
                     only,
+                    anywhere,
+                    matches,
                 });
             }
         }

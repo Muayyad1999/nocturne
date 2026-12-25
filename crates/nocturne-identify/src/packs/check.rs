@@ -23,6 +23,7 @@ pub(super) fn all(packs: &Packs, sheets: &[Sheet], name: &str) -> Result<(), Ref
     let trees = super::trees(name, sheets)?;
     for (sheet, tree) in sheets.iter().zip(&trees) {
         let top = Node::top(sheet, tree);
+        models_of(packs, &top);
         rules_of(packs, &top);
         each(&top, "cases", |node| {
             if let Some(case) = cases.next() {
@@ -44,6 +45,7 @@ pub(super) fn own(
     already: usize,
 ) -> Result<(), Refused> {
     let top = Node::top(sheet, tree);
+    models_of(packs, &top);
     rules_of(packs, &top);
     let by_name = nodes_of_rules(&top);
     for rule in &packs.parts.rules[already..] {
@@ -121,6 +123,56 @@ fn entry_of(top: &Node<'_>, at: usize, look: impl FnOnce(&Node<'_>)) {
     {
         look(node);
     }
+}
+
+/// Tries every model a pattern is meant for. Of several patterns that fit the
+/// first says the kind, so a wide one in front of a narrow one takes its
+/// models away, and that is told as well.
+fn models_of(packs: &Packs, top: &Node<'_>) {
+    each(top, "makers", |node| {
+        let id = node.get("id").and_then(|id| super::sheet::plain(id.value));
+        let Some(maker) = id.and_then(|id| packs.maker(&id)) else {
+            return;
+        };
+        // What a pack adds to a maker stands before what was there.
+        each(node, "models", |entry| {
+            let Some(list) = entry.get("match") else {
+                return;
+            };
+            let Some(at) = entry
+                .get("re")
+                .and_then(|re| super::sheet::plain(re.value))
+                .and_then(|re| {
+                    maker
+                        .models
+                        .iter()
+                        .position(|names| names.pattern.text == re)
+                })
+            else {
+                return;
+            };
+            let names = &maker.models[at];
+            for (entry, model) in list.entries("`match`").iter().zip(&names.matches) {
+                if !names.pattern.is_match(model) {
+                    entry.wrong(format!("the pattern should match “{model}” and does not"));
+                    continue;
+                }
+                let first = maker
+                    .models
+                    .iter()
+                    .find(|other| !other.kind.is_empty() && other.pattern.is_match(model));
+                if let Some(first) = first
+                    && !names.kind.is_empty()
+                    && first.kind != names.kind
+                {
+                    entry.wrong(format!(
+                        "“{model}” fits `{}` before, which says another kind",
+                        first.pattern.text
+                    ));
+                }
+            }
+        });
+    });
 }
 
 fn rules_of(packs: &Packs, top: &Node<'_>) {

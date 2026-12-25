@@ -7,9 +7,9 @@
 //! 2. Makers' names are put into one spelling. A maker that sells only what it
 //!    builds names the builder with the brand.
 //! 3. A model name gives the kind, by the way its maker names models: the
-//!    makers any other sign claims, or all of them when there is none. Where
-//!    only one maker names its models so, the name is a trace of the builder
-//!    too.
+//!    makers any other sign claims, or, when there is none, all who say that
+//!    nothing else is named so. Where only one maker names its models so, the
+//!    name is a trace of the builder too.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -641,7 +641,8 @@ fn model_names<'a>(packs: &'a Packs, all: &mut Claims<'a>) {
         // what that label sells anyway: "SD-10" is a projector of Epson's.
         let mut agreed: Option<Vec<Kind>> = None;
         for maker in packs.makers() {
-            if let Some(names) = matches(with_kind(maker), &model.answers) {
+            let anywhere = with_kind(maker).filter(|names| names.anywhere);
+            if let Some(names) = matches(anywhere, &model.answers) {
                 agreed = Some(match agreed {
                     None => names.kind.clone(),
                     Some(kinds) => kinds

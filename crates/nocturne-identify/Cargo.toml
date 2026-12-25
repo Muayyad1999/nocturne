@@ -20,8 +20,9 @@ hex.workspace = true
 quick-xml = "0.42"
 
 [dev-dependencies]
-# Whether the registered names in the packs are names the registry really has.
-nocturne-tools.workspace = true
+# Reads the MAC registry of `nocturne-tools`, to see whether the registered
+# names in the packs are names it really has.
+flate2.workspace = true
 
 [lints]
 workspace = true
