@@ -470,40 +470,36 @@ class World {
       expect(over, 'a question stayed on the screen after its end').toBe(false);
     }
 
-    // What has arrived of the turn that spoke last is on the screen as soon
-    // as the chat has been read at all, and until the history has its answer.
+    // And one that has arrived is there for as long as it waits, whatever else
+    // is going on.
+    for (const { event } of this.arrived) {
+      if (event.type !== 'approval_needed' || !state.view) continue;
+      const question = engine.waiting.find((waiting) => waiting.call_id === event.call_id);
+      if (question) expect(asking, 'a question that arrived is not shown').toContainEqual(question);
+    }
+
+    // The turn that spoke last is on the screen as soon as the chat has been
+    // read at all, and until the history has its answer.
+    const arrived = new Set(this.arrived);
+    const truth = (turn: string) => withHoles(engine.said.get(turn) ?? [], arrived);
     const speaking = this.arrived.at(-1)?.turn_id;
-    const answered = messages.some((message) => message.role === 'assistant' && message.turn_id === speaking);
-    if (state.view && speaking !== undefined && !answered) {
-      const shown = JSON.stringify(live?.turn_id === speaking ? live.blocks : []);
-      const started = new Set<string>();
-      for (const { turn_id, event } of this.arrived) {
-        if (turn_id !== speaking) continue;
-        if (event.type === 'tool_start') started.add(event.call_id);
-        const said = wordsOf(event, started);
-        if (said !== null) expect(shown, 'something that arrived is not shown').toContain(said);
+    if (state.view && speaking !== undefined && !messages.some((message) => message.role === 'assistant' && message.turn_id === speaking)) {
+      if (truth(speaking).some((block) => block.type !== 'missed')) {
+        expect(live?.turn_id, 'something that arrived is not shown').toBe(speaking);
       }
     }
     if (!live) return;
 
-    // The running turn is on the screen exactly as far as it has arrived, with
-    // a mark wherever some of it is missing: no sentence is made out of two
+    // And what is there is that turn exactly as far as it has arrived, with a
+    // mark wherever some of it is missing: no sentence is made out of two
     // pieces that do not belong together. Only that its beginning is missing
     // can take the next read to find out.
+    const drawn = drawnOf(live);
+    const expected = truth(live.turn_id);
     if (this.arrived.some(({ turn_id }) => turn_id === live.turn_id)) {
-      const drawn = drawnOf(live);
-      const expected = withHoles(engine.said.get(live.turn_id) ?? [], new Set(this.arrived));
       const unknown = expected[0]?.type === 'missed' && drawn[0]?.type !== 'missed';
       expect(drawn).toEqual(unknown ? expected.slice(1) : expected);
     } else expect(live.blocks, 'more is shown than a read can bring').toEqual([]);
-
-    // A question that has arrived is on the screen for as long as it waits,
-    // whatever else is going on.
-    for (const { turn_id, event } of this.arrived) {
-      if (event.type !== 'approval_needed' || turn_id !== live.turn_id) continue;
-      const question = engine.waiting.find((waiting) => waiting.call_id === event.call_id);
-      if (question) expect(live.approvals).toContainEqual(question);
-    }
   }
 
   /** Lets chance decide until the engine has nothing more to say. */
@@ -546,25 +542,6 @@ class World {
       }
       await this.happen(['a second', () => vi.advanceTimersByTime(1_000)]);
     }
-  }
-}
-
-/** What an event puts on the screen: the end of a call only where its start is there to be ended. */
-function wordsOf(event: AiEvent, started: ReadonlySet<string>): string | null {
-  switch (event.type) {
-    case 'text':
-    case 'thinking':
-      return event.delta;
-    case 'notice':
-      return event.text;
-    case 'error':
-      return event.message;
-    case 'tool_start':
-      return event.input_summary;
-    case 'tool_end':
-      return started.has(event.call_id) ? event.result_summary : null;
-    default:
-      return null;
   }
 }
 
