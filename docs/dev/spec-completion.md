@@ -1174,7 +1174,13 @@ algorithm, on both layers. (Read: the force layout throws them as far as 58,994
 
 **Export**: SVG, PNG and draw.io carry the scene, a picture embedded at its
 medium size; Mermaid, DOT and JSON say in their first comment (JSON: `notes`)
-that pictures, areas and notes are not in them.
+that pictures, areas and notes are not in them. A drawing for the binder needs
+more than what is on the screen (seen: a blank title, and names of ports only
+on the links that were wide enough). `topology.export` takes `title` (filled
+in: the map's name, the site, the date), `ports: true` for the names at both
+ends of every link, turned along the line where they do not fit, and `list:
+true` for a table of the links under the drawing: both ends, speed, VLANs,
+how each is known. The same table alone is a CSV.
 
 ### Tests
 
@@ -1192,7 +1198,9 @@ Engine: `a_scene_is_kept_when_an_older_screen_saves_the_view`,
 `a_picture_of_another_feature_is_refused`,
 `a_map_claims_its_pictures`,
 `devices_without_a_link_stay_near_the_drawing`,
-`the_svg_carries_the_picture_and_the_notes`.
+`the_svg_carries_the_picture_and_the_notes`,
+`an_export_has_its_title_and_the_ports_of_every_link`,
+`the_list_of_links_says_how_each_is_known`.
 Interface: `undo_brings_back_what_was_deleted`,
 `moving_many_moves_each_by_the_same_amount`,
 `a_shared_beginning_is_left_out_of_every_name_or_of_none`,
@@ -1273,6 +1281,16 @@ for in the whole body, up to 1 MiB, while it is read
 that the message says: "not in the first 1 MiB of the page". **Every check**
 gains `warn_ms`: an answer slower than this is a warning, code `slow`:
 "answered in 2.4 s, slower than the 1 s you set".
+
+**A certificate is described in words.** A switch, a printer and a camera come
+with a certificate signed by themselves, and the answer reads
+`CaUsedAsEndEntity` (seen, `tls.rs`). The report says why it does not trust a
+certificate in one of these sentences, the library's own word after it in
+grey: "It is signed by itself, as devices come from the factory" · "It is
+signed by *Example CA*, which this machine does not know" · "It ended on 3
+March" · "It begins on 3 March; one of the two clocks is wrong" · "It is for
+`printer.example`, not for 10.0.0.9". A check says it on its row and in its
+notice.
 
 ### Watching an answer for change
 
@@ -1372,7 +1390,8 @@ Against servers the tests start on loopback, speaking real bytes:
 `a_slow_answer_warns`, `a_slow_page_is_not_called_an_expiring_certificate`,
 `the_certificate_rule_is_exchanged_once_and_an_edited_one_stays`,
 `a_check_of_a_table_that_holds_communities_is_refused`,
-`trying_a_check_keeps_nothing`.
+`trying_a_check_keeps_nothing`,
+`a_certificate_signed_by_itself_is_said_in_words`.
 
 Built in: `kinds`; the three words a rule can be about, with their
 evaluation, `base`.
@@ -1799,6 +1818,27 @@ number, or pick one from the list"; `object` for a shape that does not fit
 readings". A subtree that holds secrets (part 7) is refused: "this table holds
 the device's SNMP secrets".
 
+**Disks need no setting up.** "The file server is slow", and its page shows
+memory and uptime and not the disk that is full (seen, and measured with a
+real agent). A kind of collected data, `storage`: `Storage {name, size_bytes,
+used_bytes, kind?: "disk"|"memory"|"swap"|"other"}`, read with `df -P -k` by
+the device type `linux` and from `hrStorageTable` for every device that
+answers SNMP. It is a table on the device's page, and `storage.used_pct` is
+recorded for each row by its name, as a port is. A built-in rule, *A disk is
+nearly full*: 90 % for ten minutes, high, over below 85. What is full by its
+nature is left out of the recording and named so in the table: `squashfs`,
+`iso9660`, `tmpfs`, `devtmpfs`, `overlay`, and over SNMP the types *memory
+buffers*, *cached memory* and *virtual memory*. The load of a server is not
+among this: a number that says nothing without its count of processors.
+
+**A printer says what it wants.** Ready ones for toner and drum (level of
+maximum, by the name of the supply) and for paper (level of maximum, by tray),
+from the Printer-MIB, with a rule below 10 %. It answers −1, −2 or −3 for
+"no limit", "unknown" and "some left": **a negative level is no sample**, for
+these and for every reading with `of`; the status says "it answered *some
+left*". The numbers come from RFC 3805 and are `unverified` until a printer
+has answered them.
+
 **Rules.** `threshold` takes `own.<key>` as it is. `Op` gains `Eq` and `Ne`
 (`eq`, `ne`) for states: "Battery status is *on battery*"; with them
 `clear_value` is refused and the alert clears when the comparison stops
@@ -1819,8 +1859,8 @@ counts, and an editor:
    watts and of what it has (`pethMainPseConsumptionPower`,
    `pethMainPsePower`); storage used (`hrStorageUsed` of `hrStorageSize`,
    named by `hrStorageDescr`); BGP and OSPF neighbour state; spanning-tree
-   topology changes; connections of a host (`tcpCurrEstab`). Or *an object of
-   my own*.
+   topology changes; connections of a host (`tcpCurrEstab`); toner and paper
+   of a printer. Or *an object of my own*.
 2. *The object*: a box that suggests names as one types (`tools.oid.search`,
    part 7) and accepts a number.
 3. *Try it on* a device: what comes back, raw and as it would be recorded.
@@ -1870,10 +1910,14 @@ now].
 `a_table_that_holds_communities_is_refused`,
 `an_alert_of_a_glob_names_its_series`,
 `the_newest_values_of_two_thousand_devices_come_in_one_answer`. Against
-net-snmp where it is installed: `a_real_agents_storage_table_is_recorded`.
+net-snmp where it is installed: `a_real_agents_storage_table_is_recorded`. And
+`a_full_disk_is_an_alert_nobody_had_to_set_up`,
+`a_read_only_image_is_not_a_full_disk`,
+`some_toner_left_is_no_number`.
 
 Built in: `readings`; `metrics.latest`, and the series an alert names,
-`parents`; `eq` and `ne` with their evaluation `base`.
+`parents`; `eq` and `ne` with their evaluation, and the kind `storage` in the
+common model, `base`.
 
 ---
 
@@ -2251,6 +2295,43 @@ hours later).
 
 Audit: `changes.apply_at`, `changes.unschedule`. Event: `changes.changed`.
 
+### Until when (contract)
+
+A port is opened for a guest, a technician, an exam, or mirrored for twenty
+minutes, and has to be closed again. Nothing ends anything today: a tester
+wrote "GUEST until 26 Dec" into the port's description.
+
+* **Remind me at….** `changes.apply {remind_at?: i64}`, and `changes.remind
+  {id, at: i64 | null}` on a change that was applied: a minute to 400 days
+  ahead. Then an alert through `alerts.raise`, by name (`medium`, key
+  `change:<id>:remind`): "Still there: *Guest on Fa0/5*, applied on 25 Dec by
+  …" with [Put it back…], which is *Roll back…* as it is today, and [It
+  stays]. It ends with either.
+* **Take it back at….** `changes.apply {back_at?: i64}`. A plan already holds
+  its way back, `rollback`, and its hash covers it; whoever sets `back_at` has
+  approved those lines for that hour as well, and the dialog shows them:
+  "Tomorrow at 18:00 this is sent". Refused where the way back could not be
+  worked out: "Nocturne cannot say how this is undone. Let it remind you
+  instead".
+* At that time Nocturne makes the change that goes back, as *Roll back…* does,
+  with two differences. Its lines are the plan's `rollback` and not the whole
+  configuration from before, because by then others have worked on the switch.
+  And it goes out without a second approval only if every section the first
+  change wrote is still as it left it, and what is planned now is what was
+  approved then; what stands elsewhere on the device does not matter. Backup,
+  dead-man switch, verification and undo are those of every change.
+* If a section is different, nothing is sent and the alert above comes, saying
+  what differs. If Nocturne was not running, it starts up to two hours late;
+  after that nothing is sent, and the alert says so. A missed end is reported
+  and never made up for in silence.
+* Until then the change reads "until tomorrow 18:00" in the list, on its page
+  [Take it back now] [Another time…] [It stays], and *Coming up* (11.17) has
+  it. The drawer of a port says it where the change named the port.
+* A person sets it. The assistant applies nothing with an end, because the end
+  is an approval too.
+
+Audit: `changes.remind`, `changes.back_at`.
+
 ### Editing a draft
 
 `changes.update` exists and no screen calls it: a mistake in a line means
@@ -2285,7 +2366,8 @@ was for ten — and it means writing the change once more.
 ### What the engine gets wrong today
 
 Found by reading and confirmed in the code. Each gets its failing test first.
-Defects 1 to 5 are being repaired now, as they are settled here, together with
+Defects 1 to 5 and the seventh are being repaired now, as they are settled
+here, together with
 the names of ports as a device writes them, `interface range`, and lines a
 device keeps in its own words; `docs/dev/features/changes.md` will say how.
 The sixth comes later, for the reason it gives. Delivery `changes` starts from
@@ -2384,9 +2466,57 @@ that work.
    `/interface` get a computed way back, because the value before is in the
    configuration the plan was made from.
 
+7. **A mirror takes away the port it is aimed at.** `monitor session 1
+   destination interface …` on the trunk to another switch is medium, without
+   a hit and without a dead-man switch (seen). A port that is the target of a
+   mirror no longer carries ordinary traffic. It counts as taken down: the
+   hits `uplink` or `management`, a guard, never `low`; ranges and lists too.
+   Being repaired with the first five.
+
 A check that was not made has its own look with the change view of the radio
 links (`Check.not_run`, being built). What remains here is the headline, which
 counts it: "5 checks passed, 1 could not be made".
+
+### The page of a change, repaired first
+
+Five testers made some forty changes in a day. The engine's answers were
+right, and the page told them badly (all seen).
+
+* **Choosing devices** in *New change*: the search box also looks at type and
+  tags; *Choose the 13 shown* takes them at once; the chosen stand above as
+  chips, each with its ×; what takes no configuration (a PC, a server, a
+  device type without a configuration mode) stands at the end, cannot be
+  ticked and says why. The bar of Devices gains *New change…*
+  (`/changes/new?devices=`, 11.7). `app/DevicePicker` (part 13) takes this
+  over.
+* **The answer of *Preview*** is scrolled into view and gets the focus. Today
+  it appears below the edge, and nothing seems to happen.
+* **Thirteen devices are one card.** Devices whose commands, risk, reasons,
+  warnings and kinds of hits are equal stand on one card, "The same 3 commands
+  on 13 devices", with all their names; what differs stands apart and first.
+  Where a name would have to be typed for each, the count is typed once: "13
+  devices". The engine takes that for a group, compares the plans itself and
+  keeps how it was confirmed (being built, `eng-defects`); the approval is
+  still bound to every plan's hash. A device on which a line touches
+  Nocturne's own way in is never in a group: its name is typed.
+* **The bar with the approval** is a third of the window at most; what has to
+  be typed scrolls inside it, and its two buttons stay in view. Seen: seven
+  names to type made it as high as the window, and no plan could be opened
+  under it. The box *I have reviewed the plans* is there only for plans that
+  were not opened yet, says how many, and the button waits for it.
+* **What is announced is what happened.** A change planned well says "could
+  not be planned" in red, because the page looks at the record from before the
+  job ended (`useChangeJob.ts`). It reads the change once more after the job
+  has ended and speaks from that answer; where the page itself shows the
+  outcome it says nothing. A message names its change and leads there.
+* **What was sent is all that was sent**: the lines of the plan that went out,
+  up to the one that failed; then, under *Sent to undo it*, what the way back
+  sent, which today stands only in the folded transcript; lines that never
+  went out say "not sent".
+* **The list**: Enter and a double click open a change, and its title looks
+  like a link. The search looks in every state: "Nothing open matches. 5
+  finished changes do" [Show them]. A change somebody took back on purpose
+  reads "Taken back by you" and not "failed".
 
 ### Screens
 
@@ -2464,11 +2594,25 @@ counts it: "5 checks passed, 1 could not be made".
 `a_comment_on_a_routeros_port_is_applied_verified_and_can_be_undone`,
 `a_check_that_did_not_run_is_not_drawn_as_passed`,
 `short_words_are_put_in_with_one_button`,
-`a_device_that_could_not_be_planned_says_why_on_its_card`. End to end: a lab
-switch with unsaved lines is saved, then restarted, and the page follows it
-until it is back.
+`a_device_that_could_not_be_planned_says_why_on_its_card`,
+`somebody_is_reminded_of_what_was_opened_for_a_guest`,
+`a_change_takes_itself_back_at_its_hour`,
+`other_work_on_the_switch_does_not_keep_it_from_going_back`,
+`a_port_changed_since_is_left_alone_and_said`,
+`an_end_that_was_missed_is_told_and_not_made_up_for`,
+`a_mirror_aimed_at_an_uplink_is_flagged`. In the page, in a browser:
+`thirteen_equal_plans_are_one_card_and_one_count`,
+`the_way_in_is_never_in_a_group`,
+`seven_names_to_type_leave_the_plans_readable`,
+`a_planned_change_is_not_announced_as_failed` (ten times in a row),
+`what_the_way_back_sent_is_listed`,
+`thirteen_shown_devices_are_chosen_with_one_click`,
+`a_finished_change_is_found_from_the_open_ones`, `enter_opens_the_change`. End
+to end: a lab switch with unsaved lines is saved, then restarted, and the page
+follows it until it is back.
 
-Built in: `changes`; defects 1 to 5 are being repaired before it
+Built in: `changes-page` *The page of a change, repaired first*; `changes`
+everything else; defects 1 to 5 and 7 are being repaired before it
 (`eng-defects`), with their tests; *Save it…* on a finding `follow-ups-2`.
 That the monitor and the map ask `carries_others` as well is one line in
 `parents` and one in `maps`.
@@ -3960,14 +4104,38 @@ compare with the engine's fields it is the only one that does not fit.
   is chosen from the ports of the device and a `vlan` from its VLANs with
   their names; both may be typed.
 
+* **Ready-made changes that were missing**, as data, for IOS and where it can
+  be said for certain for RouterOS:
+
+  | | What it is careful about |
+  |---|---|
+  | *Guest port* | asks for the end and sets `back_at` (part 9); the description it writes names the day |
+  | *Shut a customer's port* · *Open it again* | the description, which is the customer's name, stays (*Disable an unused port* writes over it) |
+  | *Set the speed of a port* | the policy that is on it goes in the same change: a port holds one |
+  | *Open a disabled port* | says what had closed it, where the log knows |
+  | *Always give it this address* | a reservation in the device's DHCP server for the MAC on this port |
+  | *Mirror a port* | source, target, number of the session; refuses an uplink as target, ends by itself, and says that it copies other people's traffic |
+
+* The address of a new change carries a template and its values
+  (`/changes/new?template=&device=&port=&v.speed=`), so another page can lead
+  to it without knowing a line of anybody's syntax. The page of a customer in
+  the ISP edition draws `app/PortMenu` for his port and hands over the speed
+  he pays for. A template that asks for a subscriber's address is offered for
+  a port as well.
+
 Tests: `only_changes_for_this_type_of_device_are_offered_for_its_port`,
+`shutting_a_customers_port_keeps_his_name_on_it`,
+`a_new_speed_takes_the_old_policy_off_in_one_change`,
+`a_guest_port_closes_itself`,
 `a_template_in_a_new_change_asks_for_its_own_values`,
 `every_parameter_a_screen_sends_is_one_the_engine_reads` (over the sources of
 both sides). End to end: a port in the lab becomes an access port in VLAN 20
 from the table of interfaces, without a line typed.
 
-Built in: the menu and the form `pieces`, the changes offered for a port
-`changes`, the tables that show the menu `qos` and `devices`.
+Built in: the menu and the form `pieces`, the changes offered for a port and
+the address of a new change `changes`, the ready-made ones `templates` (the
+two with an end after `changes`), the tables that show the menu `qos` and
+`devices`.
 
 #### Reports that arrive
 
@@ -4065,12 +4233,60 @@ which `maintenance.save` allows (an empty scope) and no button offers. While
 it runs, a band on every page of Monitoring says "Nobody is told of anything
 until 14:00: core switch replaced" [End it now].
 
-Tests: `forty_alerts_are_acknowledged_with_one_entry_in_the_trail`,
+**A window while it runs.** Seen: the contractor began early and was not done
+at the end. Moving either end took a double click at the bottom of *Rules* and
+a typed date; nothing warned; at 04:36:00 the band vanished and eleven devices
+became eleven alarms, and the next window's end sent 36 messages in two
+seconds, ten of them about links that had been up for ten minutes.
+
+* The band stands on every page of Monitoring and on the overview for every
+  window that is open, with its name, how many of its devices do not answer,
+  when it ends, and its note: "Building B: CampusFibre · 11 of 11 do not
+  answer · until 04:36 · Call Omar, 555 0199". Its buttons: [30 min longer]
+  [1 h longer] [End it now]. From an hour before a window begins: [Start it
+  now]. Ten minutes before the end, while a covered device does not answer,
+  the band turns amber and is on every page.
+* `maintenance.save {id, starts_at?, ends_at?}` changes only what it is given
+  (today a save writes the window anew, which is how its devices got lost).
+  The window keeps `agreed_ends_at` from its first save: "agreed until 04:36,
+  open until 05:09" in the list of windows, in the incident and in the
+  handover, which reads it (being built, `desk-handover`).
+* **When it ends**, nothing is announced that is no longer true: before a held
+  alert is sent, what it says is looked at once more, and one that does not
+  hold is closed without a word. If devices of the window are still silent,
+  they are one alert: "The planned work *CampusFibre* is over since 04:36, and
+  11 devices do not answer", high, or critical where one of them would be;
+  their own stand behind it (part 2), and it ends when the last has answered
+  or a window covers them again.
+* The note of an open window also stands on the page of a device it covers and
+  in the drawer of its alerts.
+
+**Whom to call.** Part 5's *Somebody has it already* answers who works on it;
+this is whom to telephone. The drawer of an alert, the page of a device and
+the card on the map show *Call*: the people to call that hold for the device's
+place (`places.get`, by name: they hold downward, `spec-physical.md`), the
+name and telephone of the provider's circuit where the way leads out, and
+under them the notes of Operations that name the device (`notes.list
+{device_id}`). There is one list of people, that of the plan for places; until
+it is built the notes stand alone. [I called…] takes one line and writes it
+into the shift log (`ops.log.add {text, called, device_id, alert_id}`, being
+built with `desk-handover`).
+
+Tests: `the_band_of_a_window_says_how_many_are_silent_and_whom_to_call`,
+`half_an_hour_longer_keeps_the_agreed_end_and_the_devices`,
+`the_end_of_a_window_announces_nothing_that_is_no_longer_true`,
+`eleven_silent_devices_at_the_end_of_a_window_are_one_alert`,
+`whom_to_call_stands_on_the_alert`,
+`a_call_is_a_line_of_the_shift_log`,
+`forty_alerts_are_acknowledged_with_one_entry_in_the_trail`,
 `one_that_was_resolved_meanwhile_is_skipped_and_named`,
 `changes_are_never_approved_by_the_dozen`,
 `quiet_for_everything_ends_by_itself`.
 
-Built in: `notices`; the findings `follow-ups-2`, the changes `changes`.
+Built in: `notices` several at once, *Quiet…*, and that a held alert is looked
+at again before it is sent; the window, its band and what is one alert at its
+end `monitor-says`; *Call* `who-has-it`, on a device's page `devices`; the
+findings `follow-ups-2`, the changes `changes`.
 
 #### A question only where something can be lost
 
