@@ -107,7 +107,8 @@ pub struct Description {
     pub width: u32,
     /// Points down; 0 for sound.
     pub height: u32,
-    /// Pictures a second as the stream itself says it; not measured.
+    /// Pictures a second as the stream says it, not measured: from the set of
+    /// H.264, else from the description the camera gave of the stream.
     pub fps: Option<f32>,
     /// Samples a second; 0 for pictures.
     pub rate: u32,

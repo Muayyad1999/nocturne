@@ -11,10 +11,10 @@ publish.workspace = true
 # A camera that is none, for the lab and for the test of this computer's own
 # decoders. It ships. Its pictures are JPEG.
 camera = []
-# The same camera's pictures in H.264 and H.265. Apart, and not in what people
-# install, until the owner has decided what sending them there takes in patent
-# licences. Every test has it.
-camera-h26x = ["camera"]
+# The same camera's pictures in H.264 and H.265, for tests alone: nothing that
+# ships switches it on, until the owner has decided what sending them takes in
+# patent licences.
+testing = ["camera"]
 
 [dependencies]
 # Signing in: the one implementation RTSP shares with HTTP.

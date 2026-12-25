@@ -372,7 +372,7 @@ pub(crate) fn look(unit: &[u8]) -> Look {
 fn recovers(unit: &[u8]) -> bool {
     let plain = without_emulation(&unit[..unit.len().min(256)]);
     let mut at = 1;
-    let mut number = |at: &mut usize| {
+    let number = |at: &mut usize| {
         let mut value = 0_usize;
         loop {
             let byte = *plain.get(*at)?;
@@ -399,7 +399,7 @@ fn recovers(unit: &[u8]) -> bool {
 pub(crate) fn record(sps: &[u8], pps: &[&[u8]]) -> Option<Vec<u8>> {
     let read = Sps::read(sps)?;
     let mut record = vec![1, read.profile, read.constraints, read.level, 0xff, 0xe1];
-    let mut put = |record: &mut Vec<u8>, unit: &[u8]| -> Option<()> {
+    let put = |record: &mut Vec<u8>, unit: &[u8]| -> Option<()> {
         record.extend_from_slice(&u16::try_from(unit.len()).ok()?.to_be_bytes());
         record.extend_from_slice(unit);
         Some(())

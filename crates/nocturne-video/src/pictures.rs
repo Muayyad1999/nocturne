@@ -239,11 +239,20 @@ impl Pictures {
 
     /// So many packets are missing here; 0 where nobody knows how many.
     pub(crate) fn lost(&mut self, packets: u32) {
-        self.missing = Some(self.missing.unwrap_or(0).saturating_add(packets));
+        // Before the first picture nothing is missing to anybody.
+        if self.description.is_some() {
+            self.missing = Some(self.missing.unwrap_or(0).saturating_add(packets));
+        }
         // If a picture is open it lacks its middle or its end. If none is,
         // a whole one may be missing, and the next ones would lean on it.
         self.open.broken |= self.open.slices > 0;
         self.waiting = true;
+    }
+
+    /// A piece came whose beginning did not: the picture it belongs to is
+    /// broken, whatever else comes of it.
+    pub(crate) fn headless(&mut self) {
+        self.open.broken = true;
     }
 
     /// Whether the open picture began in its middle.
@@ -255,7 +264,11 @@ impl Pictures {
     /// something that is.
     pub(crate) fn end(&mut self) -> Result<Option<Picture>, Error> {
         if self.open.slices == 0 {
-            // Sets and messages alone: they belong to the picture that comes.
+            // Sets and messages alone belong to the picture that comes.
+            if std::mem::take(&mut self.open.broken) {
+                self.dropped += 1;
+                self.waiting = true;
+            }
             return Ok(None);
         }
         let open = std::mem::take(&mut self.open);

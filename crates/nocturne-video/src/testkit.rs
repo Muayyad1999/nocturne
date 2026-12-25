@@ -13,6 +13,35 @@ pub(crate) fn hex(digits: &str) -> Vec<u8> {
         .collect()
 }
 
+/// A sum over bytes (FNV-1a, 64 bits), to hold a stream against figures another
+/// program gave without keeping its output here.
+pub(crate) fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |sum, &byte| {
+        (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// One RTP packet, the marker set.
+pub(crate) fn packet(kind: u8, sequence: u16, ticks: u32, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    crate::rtp::write(&mut bytes, true, kind, sequence, ticks, 7);
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+/// The streams under `tests/streams`: packets as they stand in an RTSP
+/// connection, a dollar sign, the channel and the length before each. ffmpeg
+/// 6.1.1 made and packed them out of its own test pictures and tones.
+pub(crate) fn interleaved(mut stream: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    std::iter::from_fn(move || {
+        let (&[dollar, channel, high, low], rest) = stream.split_first_chunk::<4>()?;
+        assert_eq!(dollar, b'$');
+        let (packet, rest) = rest.split_at(usize::from(u16::from_be_bytes([high, low])));
+        stream = rest;
+        Some((channel, packet))
+    })
+}
+
 /// Picture `number` of a camera that sends 25 a second and was switched on on
 /// 25 December 2026 at 14:07:32.
 pub(crate) fn moment(number: u32) -> Moment {

@@ -2,17 +2,27 @@
 
 #![forbid(unsafe_code)]
 
+mod address;
 mod bits;
+mod clock;
 mod error;
 pub mod h264;
 pub mod h265;
+pub mod jpeg;
 mod media;
+mod metadata;
 mod pictures;
+mod rtp;
+mod sdp;
+pub mod sound;
+mod unpack;
 
 #[cfg(any(test, feature = "camera"))]
 pub mod camera;
 #[cfg(test)]
 mod testkit;
 
+pub use address::{Address, BadAddress};
 pub use error::Error;
 pub use media::{Codec, Description, Kind, MAX_POINTS, MAX_UNIT, Unit};
+pub use nocturne_transport::digest::{Basic, Login};

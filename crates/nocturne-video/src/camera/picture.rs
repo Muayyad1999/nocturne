@@ -29,9 +29,8 @@ const NUMBER_ROW: u32 = 0;
 const WALK_ROW: u32 = 1;
 const CAMERA_ROW: u32 = 2;
 const CLOCK_ROW: u32 = 3;
-/// Where the text begins, in tiles, and how many lines it has.
+/// Where the text begins, in tiles.
 const TEXT_TOP: u32 = 10;
-const TEXT_LINES: u32 = 2;
 /// A letter is 3 dots wide and 5 high; one dot stands between two letters and
 /// one above and below a line.
 const LETTER: (u32, u32) = (3, 5);

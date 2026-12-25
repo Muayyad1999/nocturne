@@ -179,9 +179,10 @@ pub(crate) fn with_emulation(plain: &[u8]) -> Vec<u8> {
 
 /// Cuts a run of units at its start codes (`00 00 01`, with any number of
 /// zeros before): how `.dav` files hold them, and how some cameras pack
-/// several into one packet. Without a start code it is one unit.
+/// several into one packet, the first of them without a code. Without any it is
+/// one unit.
 pub(crate) fn units(run: &[u8]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
-    let mut begin = after_code(run, 0).unwrap_or(0);
+    let mut begin = 0;
     let mut over = false;
     std::iter::from_fn(move || {
         while !over {
@@ -288,6 +289,11 @@ mod tests {
         assert_eq!(
             cut(&[0, 0, 1, 0x67, 1, 2, 0, 0, 0, 0, 1, 0x68, 3, 0, 0]),
             two
+        );
+        assert_eq!(
+            cut(&[0x67, 1, 2, 0, 0, 0, 1, 0x68, 3]),
+            two,
+            "the first without a code"
         );
         assert_eq!(
             cut(&[0x65, 0, 0, 2]),
