@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::addresses::{Reservation, Wanted};
-use crate::model::{Address, Conflict, Holder, PrefixRow, Settings, Source, Taken, VlanRow};
+use crate::model::{Address, Conflict, PrefixRow, Settings, Source, Taken, VlanRow};
 use crate::net::{self, Addr};
 use crate::prefixes::{self, Entry, PrefixInput, SplitRequest};
 use crate::sync::SyncResult;

@@ -15,7 +15,8 @@ use nocturne_app::inventory::{self, DeviceFilter};
 use nocturne_app::jobs::{self, JobCtx, JobFilter, JobSpec};
 use nocturne_app::model::{DeviceRow, Transport};
 use nocturne_app::{App, AppError, AppResult, collect, profiles};
-use nocturne_drivers::model::{Kind, ProblemCode};
+use nocturne_drivers::collect::ProblemCode;
+use nocturne_drivers::model::Kind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

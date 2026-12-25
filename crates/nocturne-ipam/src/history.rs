@@ -419,21 +419,18 @@ fn moment(
 
     // The one who would know was not looking, though somebody else was: the
     // table of a second router says nothing about a host only the first sees.
-    let of_hosts = |device_id: Option<&str>| {
-        looks
-            .iter()
-            .filter(|look| shows_hosts(look))
-            .filter(move |look| device_id.is_none_or(|id| look.device_id == id))
-    };
+    let of_hosts: Vec<&Look> = looks.iter().filter(|look| shows_hosts(look)).collect();
     let blind = [earlier, later].into_iter().flatten().find(|stay| {
-        let of = || of_hosts(Some(&stay.device_id));
-        !of().any(|look| covers(&look))
-            && of().any(|look| look.to < at)
-            && of().any(|look| look.from > at)
+        let of = || {
+            of_hosts
+                .iter()
+                .filter(|look| look.device_id == stay.device_id)
+        };
+        !of().any(covers) && of().any(|look| look.to < at) && of().any(|look| look.from > at)
     });
 
     // --------------------------------------------------------------- nobody
-    if blind.is_none() && of_hosts(None).any(|look| covers(&look)) {
+    if blind.is_none() && of_hosts.iter().any(covers) {
         answer.state = State::Nobody;
         answer.detail = "The tables read around that time show nobody on it".to_string();
         if private_forgotten {
@@ -449,7 +446,11 @@ fn moment(
     }
 
     // ------------------------------------------------------ nobody was looking
-    let table = || of_hosts(blind.map(|stay| stay.device_id.as_str()));
+    let table = || {
+        of_hosts
+            .iter()
+            .filter(|look| blind.is_none_or(|stay| look.device_id == stay.device_id))
+    };
     answer.read_before = table().map(|look| look.to).filter(|to| *to < at).max();
     answer.read_after = table()
         .map(|look| look.from)
