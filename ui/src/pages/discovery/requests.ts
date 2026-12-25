@@ -129,11 +129,12 @@ export function buildScan(form: SweepForm, settings: DiscoverySettings | undefin
     unit: 'addresses',
     bound: settings ? fromSettings : undefined,
   });
-  const snmpPort = parseBounded(form.snmpPort, { min: 1, max: 65_535, unit: 'as a port number' });
+  const snmpPort = parseBounded(form.snmpPort, { min: 1, max: 65_535, unit: 'ports' });
   if ('error' in rate) errors.rate = rate.error;
   if ('error' in timeout) errors.timeoutMs = timeout.error;
   if ('error' in maxHosts) errors.maxHosts = maxHosts.error;
-  if ('error' in snmpPort) errors.snmpPort = snmpPort.error;
+  // A port is a name that happens to be a number, not an amount of anything.
+  if ('error' in snmpPort) errors.snmpPort = 'A port number, from 1 to 65535.';
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 

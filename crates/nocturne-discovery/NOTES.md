@@ -32,7 +32,8 @@ src/
   crawl.rs     discovery.crawl: neighbour, ARP and route tables of managed devices
   add.rs       discovery.preview / .add / .ignore / .unignore / .ignored
   suggest.rs   discovery.suggest — this machine's own networks and gateways
-  tests/       targets, sweeping, adding, crawling, records, live (real packets)
+  tests/       targets, suggesting, sweeping, naming, adding, crawling, records,
+               live (real packets)
 ```
 
 ## Rules of engagement (the point of the crate)
@@ -256,6 +257,12 @@ Written in full at the top of `lib.rs`; in short:
   the section used to mean the defaults for all of it, and the default
   never-scan list is empty. `settings::check_write` keeps such a value out;
   `DiscoverySettings::load` refuses to start on one that is there already.
+* **A place to start is a network a sweep could find something on.** Nearly
+  every machine has an `fe80::/64` on each link and many have a VPN's `/32`:
+  the first can never be swept, the second is this machine itself, and
+  `discovery.suggest` offers neither (`suggest::worth_sweeping`). An IPv4
+  network too large for the settings is offered and says so: whoever works
+  there knows which part of it to type.
 * **The search looks through what the rows show**, the inventory's name of a
   managed device, its neighbour's word for it and who told us included: in a
   crawl's finds those are the names there are.
@@ -266,12 +273,6 @@ Written in full at the top of `lib.rs`; in short:
 
 ## Needed from the core (worked around for now)
 
-* **SNMP credential → `nocturne_snmp::Auth` is duplicated.** `snmp.rs` here
-  and `nocturne-monitor`'s `snmp::target` both turn a `Credential` plus its
-  resolved secrets into an `Auth`, with the same protocol tables and nearly
-  the same error messages. Features may not depend on each other, so there is
-  no third place to put it: it belongs in the core beside
-  `credentials::resolve` (something like `credentials::snmp_auth(app, id)`).
 * **`nocturne_app::testing` has no device that can be reached at an arbitrary
   address.** `FakeDevice` is served through the simulator hook, which matches
   on `LabRef.node` — so every fake the core makes is a *lab* device, whose

@@ -317,12 +317,9 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
     startCrawl.reset();
   }, [open, initialKind, targets]);
 
-  // The crawl's default depth is the engine's (2), unless the settings allow less.
   const limits = settings.data;
-  useEffect(() => {
-    if (!limits) return;
-    setCrawl((form) => (form.depth > limits.max_crawl_depth ? { ...form, depth: limits.max_crawl_depth } : form));
-  }, [limits]);
+  // A crawl's default depth is the engine's (2), unless the settings allow less.
+  const depth = Math.min(crawl.depth, limits?.max_crawl_depth ?? crawl.depth);
 
   const seeds = useMemo(() => {
     const all = devices.data ?? [];
@@ -353,7 +350,7 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
       startScan.mutate(built.request, { onSuccess: (started) => onStarted(started.scan_id) });
       return;
     }
-    const built = buildCrawl(crawl, limits);
+    const built = buildCrawl({ ...crawl, depth }, limits);
     if (!built.ok) {
       setErrors(built.errors);
       return;
@@ -593,10 +590,10 @@ export function ScanDrawer({ open, kind: initialKind, targets, onClose, onStarte
             <div className={styles.pair}>
               <Field label="Depth" hint="Levels out from the devices chosen." error={errors.depth}>
                 <Select
-                  value={String(crawl.depth)}
-                  options={depthChoices(limits).map((depth) => ({
-                    value: String(depth),
-                    label: depth === 1 ? '1 level: their neighbours' : `${depth} levels`,
+                  value={String(depth)}
+                  options={depthChoices(limits).map((levels) => ({
+                    value: String(levels),
+                    label: levels === 1 ? '1 level: their neighbours' : `${levels} levels`,
                   }))}
                   onChange={(event) => setCrawl({ ...crawl, depth: Number(event.target.value) })}
                 />

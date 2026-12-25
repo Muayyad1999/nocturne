@@ -106,6 +106,15 @@ describe('the bounds of a sweep', () => {
     ]);
   });
 
+  it('says what a port is instead of counting ports', () => {
+    for (const snmpPort of ['snmp', '0', '65536']) {
+      const built = buildScan(sweep({ snmpPort }), SETTINGS);
+      expect(built, snmpPort).toEqual({ ok: false, errors: { snmpPort: 'A port number, from 1 to 65535.' } });
+    }
+    const built = buildScan(sweep({ snmpPort: '1161' }), SETTINGS);
+    expect(built.ok && built.request.snmp_port).toBe(1161);
+  });
+
   it('checks a whole number and its range', () => {
     expect(parseBounded('', { min: 1, max: 10, unit: 'things' })).toEqual({ value: undefined });
     expect(parseBounded('2.5', { min: 1, max: 10, unit: 'things' })).toEqual({ error: 'A whole number of things.' });
