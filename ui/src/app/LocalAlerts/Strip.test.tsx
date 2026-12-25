@@ -433,13 +433,19 @@ describe('the strip', () => {
       ['Acknowledge…', 'Silence here', 'Open'],
       ['Open'],
     ]);
-    // Each button says which alert it is for.
-    const silence = button('Silence here', rows()[1]!);
-    const described = silence.getAttribute('aria-describedby') ?? '';
-    expect(document.getElementById(described)?.textContent).toContain('Fan speed high');
-    act(() => silence.click());
+    /** Each button says which alert it is for. */
+    const eachSaysWhich = () => {
+      for (const row of rows()) {
+        const said = [...row.querySelectorAll('button')].map((found) => found.getAttribute('aria-describedby') ?? '');
+        expect(said.map((id) => row.contains(document.getElementById(id)))).toEqual(said.map(() => true));
+      }
+      expect(document.getElementById(button('Open', rows()[1]!).getAttribute('aria-describedby') ?? '')?.textContent).toContain('Fan speed high');
+    };
+    eachSaysWhich();
+    act(() => button('Silence here', rows()[1]!).click());
     expect(readSilenced(started.storage)).toEqual({ [fan.id]: 'silenced' });
     expect(button('Dismiss here', rows()[1]!)).toBeTruthy();
+    eachSaysWhich();
 
     // Open closes the list and shows the alert where it lives.
     await act(() => vi.advanceTimersByTimeAsync(600));
