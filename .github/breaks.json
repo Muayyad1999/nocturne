@@ -1,0 +1,86 @@
+[
+ {
+  "name": "a crowd that tries passwords is let in",
+  "file": "crates/nocturne-app/src/vault/attempts.rs",
+  "old": "const PLACES: usize = 4;",
+  "new": "const PLACES: usize = 4000;",
+  "test": "cargo test -p nocturne-app --lib -- vault::attempts"
+ },
+ {
+  "name": "the password of the jump host in front of a device is forgotten",
+  "file": "crates/nocturne-app/src/connect.rs",
+  "old": "            || jump_chain(app, device.jump_device_id.as_deref(), &device.name)\n                .is_err_and(|err| err.is_vault_locked()))",
+  "new": "            || jump_chain(app, None, &device.name)\n                .is_err_and(|err| err.is_vault_locked()))",
+  "test": "cargo test -p nocturne-app --lib -- connect::tests"
+ },
+ {
+  "name": "a task run for the lab alone waits as if it were for every device",
+  "file": "crates/nocturne-automation/src/locked.rs",
+  "old": "(Some(narrowed), Some(_)) => narrowed,",
+  "new": "(Some(_), Some(task)) => task.select,",
+  "test": "cargo test -p nocturne-automation --test schedules -- vault"
+ },
+ {
+  "name": "a backup of everything is taken for one of nothing",
+  "file": "crates/nocturne-automation/src/locked.rs",
+  "old": "filter: Some(Filter::default()),",
+  "new": "filter: None::<Filter>,",
+  "test": "cargo test -p nocturne-automation --test schedules -- vault"
+ },
+ {
+  "name": "a scan that asks with a community runs into the locked vault",
+  "file": "crates/nocturne-automation/src/locked.rs",
+  "old": "\"discovery.scan\" => action.params[\"snmp_credential_ids\"]",
+  "new": "\"discovery.scan\" => action.params[\"credential_ids\"]",
+  "test": "cargo test -p nocturne-automation --test schedules -- vault"
+ },
+ {
+  "name": "a collection from one device is taken for one from none",
+  "file": "crates/nocturne-automation/src/locked.rs",
+  "old": ".extend(action.params[\"id\"].as_str().map(str::to_string));",
+  "new": ".extend(action.params[\"device\"].as_str().map(str::to_string));",
+  "test": "cargo test -p nocturne-automation --test schedules -- vault"
+ },
+ {
+  "name": "commands and playbooks run into the locked vault",
+  "file": "crates/nocturne-automation/src/locked.rs",
+  "old": "\"runner.run\" | \"playbooks.run\" => named(&action.params).unwrap_or_default(),",
+  "new": "\"runner.run\" | \"playbooks.run\" => Selector::default(),",
+  "test": "cargo test -p nocturne-automation --test schedules -- vault"
+ },
+ {
+  "name": "a notice being tried when the vault is locked is given up on",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "if outcome.is_err() && held::hold(&app, &channel, &alert, stage) {",
+  "new": "if outcome.is_ok() && held::hold(&app, &channel, &alert, stage) {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a notice that waited is given up on when the vault is locked again",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "if outcome.is_err() && hold(app, &channel, &alert, stage) {",
+  "new": "if outcome.is_ok() && hold(app, &channel, &alert, stage) {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a test of a channel behind the lock is written down as its failure",
+  "file": "crates/nocturne-monitor/src/notify.rs",
+  "old": "if held::behind_the_lock(&app, &channel)? {",
+  "new": "if held::behind_the_lock(&app, &channel)? && !channel.enabled {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a login tried again at once counts as a whole interval down",
+  "file": "crates/nocturne-ops/src/reach.rs",
+  "old": ".filter(|gap| (0..slot / 2).contains(gap))",
+  "new": ".filter(|gap| (0..slot / 2000).contains(gap))",
+  "test": "cargo test -p nocturne-ops --lib -- reach"
+ },
+ {
+  "name": "a second line is taken into the command somebody pastes",
+  "file": "crates/nocturne-drivers/src/profile.rs",
+  "old": "command.contains(['\\n', '\\r'])",
+  "new": "command.contains(['\\t', '\\r'])",
+  "test": "cargo test -p nocturne-drivers --lib -- profile"
+ }
+]
