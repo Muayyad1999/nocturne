@@ -1,0 +1,44 @@
+[
+ {
+  "name": "G1 what stands behind a key press is not judged",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": ".split(is_key_press)\n",
+  "new": ".split(|_: char| false)\n",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G2 a line with a key press can be a read",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "let Some(key) = command.chars().find(|ch| is_key_press(*ch)) else {",
+  "new": "let Some(key) = command.chars().find(|ch| is_key_press(*ch) && self.read_only.is_empty()) else {",
+  "test": "cargo test -p nocturne-automation --test runner a_command_hidden_behind_a_key_press_is_not_sent"
+ },
+ {
+  "name": "G7 the key cannot be seen in the reason",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": "with_keys_shown(command),",
+  "new": "command.replace(is_key_press, \"\"),",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G8 a listed command behind a key is a mere change",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": ".filter(|verdict| verdict.class > CommandClass::Change)",
+  "new": ".filter(|verdict| verdict.class > CommandClass::Dangerous)",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G9 both sides of a key are not judged as one",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": ".chain([without_keys.as_str()])",
+  "new": ".chain([without_keys.as_str()].into_iter().skip(1))",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ },
+ {
+  "name": "G10 an unknown word behind the key speaks for the line",
+  "file": "crates/nocturne-drivers/src/policy.rs",
+  "old": ".filter(|verdict| verdict.class > CommandClass::Change)",
+  "new": ".filter(|verdict| verdict.class > CommandClass::ReadOnly)",
+  "test": "cargo test -p nocturne-drivers --lib policy"
+ }
+]
