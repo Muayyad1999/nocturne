@@ -114,7 +114,7 @@ impl Within {
 enum On { Anywhere, Everywhere, Device(String), Place(String) }
 impl Lease {
     async fn over(&self) -> Ended;          // Ended { why }: signed_out | expired | withdrawn | right | place
-        fn check(&self) -> AppResult<()>;       // the same question, asked before each use
+    fn check(&self) -> AppResult<()>;       // the same question, asked before each use
     fn app(&self) -> AppResult<App>;        // the caller's handle with the rights of this moment, for something that goes on calling
 }
 ```
@@ -154,9 +154,10 @@ impl Lease {
   `nocturne_app::access` builds one: `acting_for`, which refuses every handle
   but Nocturne's own, and the `Doorkeeper`, which `access::doorkeeper(app)`
   gives the server together with a handle of `nobody` ("Routes").
-* **`via` is for the record, never for a decision.** Whether somebody came in
-  on a phone is read from the session, by `at_the_desk()` as by the door:
-  otherwise the assistant would lend a phone what the desk may.
+* **`via` never gives anybody anything.** It is for the record, and the one
+  rule that asks it refuses (nobody approves through the assistant). Whether
+  somebody came in on a phone is read from the session, by `at_the_desk()` as
+  by the door: otherwise the assistant would lend a phone what the desk may.
 * **`App::local_access()` is asked of the caller**: true at the desk in a
   program started with it, false for everybody who came over the network, also
   into the desktop application.
