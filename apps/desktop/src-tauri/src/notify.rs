@@ -1297,6 +1297,32 @@ mod tests {
         }
     }
 
+    /// The tests here ask a window that writes down what is done to it. That
+    /// the real one shows and asks what it is given is read from the source,
+    /// because it takes a desktop to see it.
+    #[test]
+    fn the_programs_own_window_shows_and_asks_what_it_is_given() {
+        let shell = include_str!("lib.rs");
+        let from = shell
+            .find("impl notify::Window for MainWindow {")
+            .expect("the main window is what the alerts are shown on");
+        let to = from + shell[from..].find("\n}").expect("an implementation ends");
+        let window = &shell[from..to];
+        for needed in [
+            "self.state.attention.focused()",
+            ".title(notification.title)",
+            ".body(notification.body)",
+            ".show()",
+            "run_on_main_thread(",
+            "state.attention.ask(&window, wanted)",
+        ] {
+            assert!(
+                window.contains(needed),
+                "the main window no longer does `{needed}`:\n{window}"
+            );
+        }
+    }
+
     /// Notifications, attention and the tray say what the engine said and
     /// nothing a script in the page could have made up: the shell listens to
     /// no channel a page can write to, and reads what it shows through the

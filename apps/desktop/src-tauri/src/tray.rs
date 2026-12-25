@@ -276,6 +276,27 @@ fn disc(rgba: &mut [u8], width: u32, (x, y): (f64, f64), radius: f64, colour: [u
 
 // ------------------------------------------------------------------- the signs
 
+/// The places a number of alerts can be said in, as the toolkit offers them.
+trait Places {
+    /// Whether there is a tray icon.
+    fn has_icon(&self) -> bool;
+
+    /// The tray icon's picture, with the mark or without it.
+    fn draw(&self, marked: bool) -> tauri::Result<()>;
+
+    /// What pointing at the tray icon says, and the first item of its menu.
+    fn say(&self, firing: u64) -> tauri::Result<()>;
+
+    /// Whether there is a window, whose taskbar button or Dock icon it is.
+    fn has_window(&self) -> bool;
+
+    /// The number on the taskbar button or the Dock icon.
+    fn badge(&self, firing: u64) -> tauri::Result<()>;
+
+    /// Whether a window that was hidden comes back without its badge.
+    fn loses_the_badge(&self) -> bool;
+}
+
 /// What the tray icon, and the taskbar button or the Dock icon, say about
 /// alerts. Used on the main thread only, where the toolkit is; no lock is
 /// held while the toolkit is called.
@@ -299,30 +320,32 @@ impl Signs {
         self.firing.load(Ordering::SeqCst)
     }
 
+    /// The number as the engine has it now: say it wherever it is not said.
+    fn count(&self, places: &impl Places, firing: u64) {
+        self.firing.store(firing, Ordering::SeqCst);
+        self.paint(places);
+        if self.on_badge.load(Ordering::SeqCst) != firing {
+            self.badge(places);
+        }
+    }
+
     /// Bring the tray icon up to the number, if there is an icon and it does
     /// not say it already.
-    fn paint(&self, handle: &AppHandle) {
-        let Some(icon) = handle.tray_by_id(TRAY) else {
+    fn paint(&self, places: &impl Places) {
+        if !places.has_icon() {
             return;
-        };
+        }
         let (before, now) = (*self.on_icon.lock(), self.firing());
         if before == Some(now) {
             return;
         }
-        let show = self.show.lock().clone();
         let painted = || -> tauri::Result<()> {
             // Only when the mark comes or goes, not for every number: on
             // Linux an icon is a file, written anew each time.
-            if before.map(|count| count > 0) != Some(now > 0)
-                && let Some(picture) = picture(handle, now)
-            {
-                icon.set_icon(Some(picture))?;
+            if before.map(|count| count > 0) != Some(now > 0) {
+                places.draw(now > 0)?;
             }
-            icon.set_tooltip(Some(caption(&crate::product(handle), now)))?;
-            if let Some(show) = show {
-                show.set_text(show_text(&crate::product(handle), now))?;
-            }
-            Ok(())
+            places.say(now)
         };
         let said = match painted() {
             Ok(()) => Some(now),
@@ -337,11 +360,8 @@ impl Signs {
     }
 
     /// Put the number on the taskbar button or the Dock icon.
-    fn badge(&self, handle: &AppHandle) {
-        let Some(window) = handle.get_webview_window(crate::MAIN_WINDOW) else {
-            return;
-        };
-        if self.no_badge.load(Ordering::SeqCst) {
+    fn badge(&self, places: &impl Places) {
+        if !places.has_window() || self.no_badge.load(Ordering::SeqCst) {
             return;
         }
         let now = self.firing();
@@ -349,7 +369,7 @@ impl Signs {
         // tao unwraps what Windows answers when it is asked for its taskbar,
         // and a Windows that runs without one must cost the badge, not the
         // program.
-        match catch_unwind(AssertUnwindSafe(|| put_badge(&window, now))) {
+        match catch_unwind(AssertUnwindSafe(|| places.badge(now))) {
             Ok(Ok(())) => {}
             Ok(Err(err)) => tracing::warn!(%err, "the taskbar's count could not be changed"),
             Err(_) => {
@@ -359,8 +379,15 @@ impl Signs {
         }
     }
 
-    /// The window came to the front, or left it: put back what it may have
-    /// lost.
+    /// Put back what may have been lost while the window was away.
+    fn put_back(&self, places: &impl Places) {
+        self.paint(places);
+        if places.loses_the_badge() {
+            self.badge(places);
+        }
+    }
+
+    /// The window came to the front, or left it.
     ///
     /// On Windows the mark belongs to the taskbar button, and the button to a
     /// window that is shown: a window that was hidden in the tray comes back
@@ -369,29 +396,79 @@ impl Signs {
     /// can be lost as well; once the person turns to another window, which is
     /// when the mark is needed, it is there.
     pub fn window_changed(&self, handle: &AppHandle) {
-        self.paint(handle);
-        if cfg!(windows) {
-            self.badge(handle);
+        self.put_back(&self.toolkit(handle));
+    }
+
+    fn toolkit<'a>(&self, handle: &'a AppHandle) -> Toolkit<'a> {
+        Toolkit {
+            handle,
+            show: self.show.lock().clone(),
         }
+    }
+}
+
+/// The places there really are.
+struct Toolkit<'a> {
+    handle: &'a AppHandle,
+    /// The menu's first item, once there is a menu.
+    show: Option<MenuItem<Wry>>,
+}
+
+impl Toolkit<'_> {
+    fn window(&self) -> Option<WebviewWindow> {
+        self.handle.get_webview_window(crate::MAIN_WINDOW)
+    }
+}
+
+impl Places for Toolkit<'_> {
+    fn has_icon(&self) -> bool {
+        self.handle.tray_by_id(TRAY).is_some()
+    }
+
+    fn draw(&self, marked: bool) -> tauri::Result<()> {
+        match (self.handle.tray_by_id(TRAY), picture(self.handle, marked)) {
+            (Some(icon), Some(picture)) => icon.set_icon(Some(picture)),
+            _ => Ok(()),
+        }
+    }
+
+    fn say(&self, firing: u64) -> tauri::Result<()> {
+        let product = crate::product(self.handle);
+        if let Some(icon) = self.handle.tray_by_id(TRAY) {
+            icon.set_tooltip(Some(caption(&product, firing)))?;
+        }
+        match &self.show {
+            Some(show) => show.set_text(show_text(&product, firing)),
+            None => Ok(()),
+        }
+    }
+
+    fn has_window(&self) -> bool {
+        self.window().is_some()
+    }
+
+    fn badge(&self, firing: u64) -> tauri::Result<()> {
+        match self.window() {
+            Some(window) => put_badge(&window, firing),
+            None => Ok(()),
+        }
+    }
+
+    fn loses_the_badge(&self) -> bool {
+        cfg!(windows)
     }
 }
 
 /// The number, from the engine to the main thread, where it is shown.
 pub fn show_count(handle: &AppHandle, signs: &Arc<Signs>, firing: u64) {
     let (main, signs) = (handle.clone(), signs.clone());
-    let _ = handle.run_on_main_thread(move || {
-        signs.firing.store(firing, Ordering::SeqCst);
-        signs.paint(&main);
-        if signs.on_badge.load(Ordering::SeqCst) != firing {
-            signs.badge(&main);
-        }
-    });
+    let _ = handle.run_on_main_thread(move || signs.count(&signs.toolkit(&main), firing));
 }
 
-/// The tray icon's picture for a number of alerts.
-fn picture(handle: &AppHandle, firing: u64) -> Option<Image<'static>> {
+/// The tray icon's picture.
+fn picture(handle: &AppHandle, with_mark: bool) -> Option<Image<'static>> {
     let plain = handle.default_window_icon()?;
-    Some(if firing > 0 {
+    Some(if with_mark {
         marked(plain)
     } else {
         plain.clone().to_owned()
@@ -479,7 +556,7 @@ fn put_up(handle: &AppHandle, signs: &Signs) {
         match icon.set_visible(true) {
             Ok(()) => {
                 tracing::info!("the tray icon is up: closing the window hides it");
-                signs.paint(handle);
+                signs.paint(&signs.toolkit(handle));
             }
             Err(err) => tracing::warn!(%err, "the tray icon could not be shown again"),
         }
@@ -539,7 +616,7 @@ fn make(handle: &AppHandle, firing: u64) -> tauri::Result<MenuItem<Wry>> {
                 crate::bring_forward(icon.app_handle());
             }
         });
-    if let Some(picture) = picture(handle, firing) {
+    if let Some(picture) = picture(handle, firing > 0) {
         icon = icon.icon(picture);
     }
     icon.build(handle)?;
@@ -565,6 +642,8 @@ fn take_down(handle: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
     use super::*;
     use crate::testing::{raise, rpc, save_builtin, without_monitoring};
     use nocturne_suite::AppConfig;
@@ -830,28 +909,232 @@ mod tests {
         Image::from_bytes(bytes).expect("an icon that can be read")
     }
 
-    /// What `closing` decides is carried out in the window's close handler,
-    /// which only a real window manager can drive (that was done by hand:
-    /// `docs/dev/spec-desktop.md`, "Closing"). Read from the source so the
-    /// handler cannot quietly go back to quitting whatever the setting says.
+    // ------------------------------------------------------------- the signs
+
+    /// Stands in for the tray icon and the taskbar button: writes down what
+    /// they are told, in order, and can refuse.
+    #[derive(Default)]
+    struct Told {
+        /// "Keep running in the tray" is off.
+        no_icon: bool,
+        /// The number came before the window was made.
+        no_window: Cell<bool>,
+        /// Windows' taskbar is restarting and takes no change of an icon.
+        restarting: Cell<bool>,
+        /// There is no taskbar at all, which is a panic in the toolkit.
+        no_taskbar: bool,
+        /// As on Windows, where the badge goes with the button.
+        loses_the_badge: bool,
+        said: RefCell<Vec<String>>,
+    }
+
+    impl Told {
+        fn since(&self) -> Vec<String> {
+            self.said.take()
+        }
+
+        fn change_the_icon(&self, what: String) -> tauri::Result<()> {
+            if self.restarting.get() {
+                return Err(std::io::Error::other("the taskbar is restarting").into());
+            }
+            self.said.borrow_mut().push(what);
+            Ok(())
+        }
+    }
+
+    impl Places for Told {
+        fn has_icon(&self) -> bool {
+            !self.no_icon
+        }
+
+        fn draw(&self, marked: bool) -> tauri::Result<()> {
+            self.change_the_icon(if marked { "marked" } else { "plain" }.into())
+        }
+
+        fn say(&self, firing: u64) -> tauri::Result<()> {
+            self.change_the_icon(format!("says {firing}"))
+        }
+
+        fn has_window(&self) -> bool {
+            !self.no_window.get()
+        }
+
+        fn badge(&self, firing: u64) -> tauri::Result<()> {
+            self.said.borrow_mut().push(format!("badge {firing}"));
+            assert!(!self.no_taskbar, "what the toolkit does without a taskbar");
+            Ok(())
+        }
+
+        fn loses_the_badge(&self) -> bool {
+            self.loses_the_badge
+        }
+    }
+
+    /// With an icon that was put up while nothing was firing.
+    fn at_rest() -> Signs {
+        let signs = Signs::default();
+        *signs.on_icon.lock() = Some(0);
+        signs
+    }
+
     #[test]
-    fn the_close_handler_asks_the_setting_and_hides_instead_of_closing() {
+    fn every_sign_follows_the_number_and_the_mark_is_drawn_only_when_it_comes_or_goes() {
+        let (signs, places) = (at_rest(), Told::default());
+        for (firing, told) in [
+            (1, vec!["marked", "says 1", "badge 1"]),
+            (2, vec!["says 2", "badge 2"]),
+            // Read again after a change that was not one of the number.
+            (2, vec![]),
+            (1, vec!["says 1", "badge 1"]),
+            (0, vec!["plain", "says 0", "badge 0"]),
+        ] {
+            signs.count(&places, firing);
+            assert_eq!(places.since(), told, "{firing} firing");
+        }
+    }
+
+    #[test]
+    fn a_change_the_taskbar_refused_is_made_at_the_next_look() {
+        let (signs, places) = (at_rest(), Told::default());
+        places.restarting.set(true);
+        signs.count(&places, 3);
+        assert_eq!(places.since(), ["badge 3"], "the icon took nothing");
+
+        // The taskbar is there again, and the number is what it was.
+        places.restarting.set(false);
+        signs.count(&places, 3);
+        assert_eq!(places.since(), ["marked", "says 3"]);
+
+        // Or the person comes to the window before the next number.
+        places.restarting.set(true);
+        signs.count(&places, 0);
+        places.since();
+        places.restarting.set(false);
+        signs.put_back(&places);
+        assert_eq!(places.since(), ["plain", "says 0"]);
+    }
+
+    #[test]
+    fn a_window_that_comes_back_with_a_new_taskbar_button_gets_its_mark_again() {
+        let signs = at_rest();
+        let windows = Told {
+            loses_the_badge: true,
+            ..Told::default()
+        };
+        signs.count(&windows, 2);
+        windows.since();
+        signs.put_back(&windows);
+        assert_eq!(windows.since(), ["badge 2"]);
+
+        // A Dock icon is the application's, whatever becomes of its window.
+        let dock = Told::default();
+        signs.put_back(&dock);
+        assert!(dock.since().is_empty());
+    }
+
+    #[test]
+    fn a_system_without_a_taskbar_costs_the_badge_and_not_the_program() {
+        let signs = at_rest();
+        let places = Told {
+            no_taskbar: true,
+            loses_the_badge: true,
+            ..Told::default()
+        };
+        signs.count(&places, 1);
+        assert_eq!(places.since(), ["marked", "says 1", "badge 1"]);
+        // Asked once. The tray icon goes on without it.
+        signs.count(&places, 2);
+        signs.put_back(&places);
+        assert_eq!(places.since(), ["says 2"]);
+    }
+
+    #[test]
+    fn what_is_not_there_yet_is_told_the_number_once_it_is() {
+        let signs = Signs::default();
+        let places = Told {
+            no_icon: true,
+            no_window: Cell::new(true),
+            ..Told::default()
+        };
+        // Alerts were firing when Nocturne was started: the number is read
+        // before the window is made.
+        signs.count(&places, 2);
+        assert!(places.since().is_empty());
+        places.no_window.set(false);
+        signs.count(&places, 2);
+        assert_eq!(places.since(), ["badge 2"]);
+        // The icon, when "Keep running in the tray" is turned on, is made
+        // for the number there is by then (`put_up`).
+        assert_eq!(signs.firing(), 2);
+    }
+
+    /// What the window does with one kind of event. Only a real window
+    /// manager can send one (that was done by hand: `docs/dev/spec-desktop.md`,
+    /// "Closing" and "Validation"), so what is done with it is read from the
+    /// source.
+    fn handler(event: &str) -> &'static str {
         let shell = include_str!("lib.rs");
         let handler = shell
-            .split("WindowEvent::CloseRequested")
+            .split(event)
             .nth(1)
-            .expect("the window handles a close request");
-        let handler = &handler[..handler.find("WindowEvent::").unwrap_or(handler.len())];
+            .unwrap_or_else(|| panic!("the window does not hear of `{event}`"));
+        &handler[..handler.find("WindowEvent::").unwrap_or(handler.len())]
+    }
+
+    /// What `closing` decides is carried out in the close handler, which must
+    /// not quietly go back to quitting whatever the setting says.
+    #[test]
+    fn the_close_handler_asks_the_setting_and_hides_instead_of_closing() {
+        let handler = handler("WindowEvent::CloseRequested");
         for needed in [
             ".closing()",
             "Closing::HideToTray",
             "prevent_close()",
+            // A hidden window is not in front, whatever it hears afterwards.
+            "attention.focus_changed(&main, false)",
             ".hide()",
         ] {
             assert!(
                 handler.contains(needed),
                 "the close handler no longer does `{needed}`:\n{handler}"
             );
+        }
+    }
+
+    /// The focus is how the shell knows whether the person is looking. What
+    /// is shown, when a request is taken back and when the mark is put on a
+    /// new taskbar button all follow from it.
+    #[test]
+    fn coming_to_the_window_and_leaving_it_reach_the_attention_and_the_signs() {
+        let handler = handler("WindowEvent::Focused(focused)");
+        for needed in [
+            "attention.focus_changed(&main, *focused)",
+            "signs.window_changed(&handle)",
+        ] {
+            assert!(
+                handler.contains(needed),
+                "a change of the window's focus no longer does `{needed}`:\n{handler}"
+            );
+        }
+    }
+
+    /// Each of the three followers is started, and drives what it is for.
+    #[test]
+    fn the_shell_follows_the_alerts_the_setting_and_the_number_from_its_start() {
+        let shell = include_str!("lib.rs");
+        let start = &shell[shell.find("\nfn start(").expect("the shell starts")..];
+        let start = &start[..start.find("\n}").expect("a function ends")];
+        for (follower, drives) in [
+            ("notify::watch(", "MainWindow {"),
+            ("tray::follow(", "tray::keep_in_tray("),
+            ("tray::count_alerts(", "tray::show_count("),
+        ] {
+            let started = start.split("tauri::async_runtime::spawn(");
+            let mut ours = started.filter(|spawned| spawned.starts_with(follower));
+            let spawned = ours
+                .next()
+                .unwrap_or_else(|| panic!("nothing starts `{follower}`:\n{start}"));
+            assert!(spawned.contains(drives), "{follower} {drives}:\n{spawned}");
         }
     }
 }
