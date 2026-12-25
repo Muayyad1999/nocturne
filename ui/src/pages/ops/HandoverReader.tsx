@@ -91,8 +91,9 @@ export function HandoverReader({ id, onChange }: { id: string; onChange: () => v
     <Read
       saved={saved.data}
       // An older one that nobody signed for is history; only the newest one
-      // is still waiting for somebody.
-      isNewest={newest === undefined || newest.id === id}
+      // is still waiting for somebody. A list that cannot be read is no
+      // reason to keep that somebody from saying so.
+      isNewest={last.isPending ? undefined : newest === undefined || newest.id === id}
       onChange={onChange}
       onDelete={() => remove.mutate({ id })}
     />
@@ -106,7 +107,8 @@ function Read({
   onDelete,
 }: {
   saved: SavedHandover;
-  isNewest: boolean;
+  /** `undefined` while that is not known. */
+  isNewest: boolean | undefined;
   onChange: () => void;
   onDelete: () => void;
 }) {
@@ -197,6 +199,7 @@ function Read({
       <Facts saved={saved} />
 
       {isWaiting(saved) &&
+        isNewest !== undefined &&
         (isNewest ? (
           <TakeOver saved={saved} />
         ) : (

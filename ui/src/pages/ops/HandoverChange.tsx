@@ -182,6 +182,13 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
             Nothing of yours is saved yet. This is how it reads now:
           </p>
           <p className={styles.words}>{theirs.notes === '' ? '(no notes)' : theirs.notes}</p>
+          {(theirs.period.since !== opened.period.since ||
+            theirs.period.until !== opened.period.until) && (
+            <p className={styles.quiet}>
+              Its hours are {span(theirs.period.since, theirs.period.until)} now
+              {moved ? '; yours go over them when you save.' : ', and stay so.'}
+            </p>
+          )}
           <div className={opsStyles.wrapRow}>
             <Button
               size="sm"

@@ -45,13 +45,22 @@ export function aboutAddress(pathname: string, search: string): About {
   const params = new URLSearchParams(search);
   const about: About = {};
   const path = /^\/devices\/([^/]+)/.exec(pathname);
-  const device = path?.[1] ? decodeURIComponent(path[1]) : params.get('device');
+  const device = path?.[1] ? decoded(path[1]) : params.get('device');
   if (device) about.device_id = device;
   const alert = params.get('alert');
   if (alert && pathname.startsWith('/monitoring')) about.alert_id = alert;
   const incident = params.get('incident');
   if (incident && pathname.startsWith('/ops')) about.incident_id = incident;
   return about;
+}
+
+/** A half-typed `%` in an address names nothing, and must not break the page. */
+function decoded(part: string): string | null {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return null;
+  }
 }
 
 /** What to send, or what is missing before it can be. */

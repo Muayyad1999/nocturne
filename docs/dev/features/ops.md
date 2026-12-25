@@ -513,7 +513,10 @@ moves; every line of the page on the paper in every format, on the reader's
 clock. `tests/night.rs` is one real night: what the shift tester of 25
 December 2026 had on six printed sheets (five outages, a window whose end was
 moved twice, 56 open alerts, 18 first backups), with the whole sheet written
-out line by line, so a line that is lost, doubled or badly worded is seen.
+out line by line, so a line that is lost, doubled or badly worded is seen. It
+also holds the printed document to `tests/fixtures/night.html`, and
+`ui/tests/ops-handover.spec.ts` prints that very document on A4 and on Letter
+and counts the sheets: one.
 `tests/shift_log.rs` holds the log, its incidents and its place in the
 handover. The interface: `ui/tests/ops-handover.spec.ts` hands a real shift
 over in a browser whose clock is not the engine's.

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shift handover</title>
+<style>
+:root { color-scheme: light; }
+body { font: 14px/1.5 -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+       margin: 2rem auto; max-width: 60rem; padding: 0 1rem; color: #16181d; background: #fff; }
+h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; border-bottom: 1px solid #d8dbe2; padding-bottom: .25rem; }
+dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 0 0 1rem;
+          font-size: .85rem; color: #4a4f5a; }
+dl.meta dt { font-weight: 600; }
+dl.meta dd { margin: 0; }
+table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+th, td { border: 1px solid #d8dbe2; padding: .3rem .5rem; text-align: left; vertical-align: top; }
+th { background: #f2f4f7; font-weight: 600; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; }
+tbody tr:nth-child(even) { background: #fafbfc; }
+p.note { color: #4a4f5a; font-size: .85rem; margin: .25rem 0 .75rem; }
+p.empty { color: #6b7280; font-style: italic; }
+p.missing { color: #8a5a00; background: #fff7e6; border-left: 3px solid #d9a200; padding: .4rem .6rem; }
+ul { margin: .25rem 0; padding-left: 1.25rem; }
+article.exhibit { margin: 1rem 0 1.5rem; }
+h3 { font-size: 1rem; margin: 1rem 0 .35rem; }
+pre { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #f6f7f9;
+      border: 1px solid #d8dbe2; padding: .5rem .6rem; overflow-x: auto; white-space: pre; margin: .25rem 0; }
+img.drawing { max-width: 100%; height: auto; border: 1px solid #d8dbe2; }
+table.lines { font-size: inherit; }
+table.lines th, table.lines td { border: 0; background: none; padding: .1rem 0; }
+table.lines tr { background: none !important; }
+table.lines th { font-weight: 400; color: #4a4f5a; white-space: nowrap; width: 1%; padding-inline-end: .75rem;
+                 font-variant-numeric: tabular-nums; }
+body.sheet { font-size: 13px; line-height: 1.4; margin: 1.25rem auto; }
+body.sheet h1 { font-size: 1.3rem; margin-bottom: .35rem; }
+body.sheet h2 { font-size: 1rem; margin: .9rem 0 .2rem; padding-bottom: .1rem; }
+body.sheet p { margin: .1rem 0; }
+body.sheet dl.meta { margin-bottom: .5rem; }
+@media print { @page { margin: 12mm; }
+                @page sheet { margin: 10mm 12mm; }
+                body { margin: 0; max-width: none; font-size: 11pt; }
+                body.sheet { margin: 0; padding: 0; font-size: 9pt; line-height: 1.3; page: sheet; }
+                body.sheet h1 { font-size: 13pt; margin-bottom: 3pt; }
+                body.sheet h2 { font-size: 10pt; margin: 7pt 0 1.5pt; padding-bottom: 1pt; }
+                body.sheet dl.meta { grid-template-columns: max-content 3fr max-content 2fr;
+                                     font-size: 1em; margin-bottom: 4pt; }
+                h2, h3 { break-after: avoid; } table { break-inside: auto; } tr { break-inside: avoid; }
+                pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8pt; } }
+</style>
+</head>
+<body class="sheet">
+<h1>Shift handover</h1>
+<dl class="meta">
+<dt>Shift</dt><dd>2026-12-24 19:21 → 2026-12-25 07:21 (12 h)</dd>
+<dt>Written by</dt><dd>Sara (night), not saved yet</dd>
+<dt>Times shown in</dt><dd>UTC</dd>
+<dt>Printed</dt><dd>2026-12-25 07:22 (UTC)</dd>
+</dl>
+<section>
+<h2>For the next shift</h2>
+<p>Building B: fibre cut 04:20, spliced. Second short break 04:30 to 04:37 was CampusFibre, planned, ran over. B-AGG port 3 still takes errors (36 a second). B-SW05 port 5: somebody put VLAN 40 on it by hand at 04:25, ask Ali.</p>
+</section>
+<section>
+<h2>What happened</h2>
+<table class="lines">
+<tr><th>06:55–06:59</th><td dir="auto">BldB/B-SW04 at Building B was down for 4 min. Incident: Device down — BldB/B-SW04. “Calling the guard of Building B, 04:15” (lab)</td></tr>
+<tr><th>07:03–07:05</th><td dir="auto">BldB/B-AGG and 10 more at Building B were down for 2 min. Incident: Building B dark: fibre to B-AGG cut (lab)</td></tr>
+<tr><th>07:15–07:16</th><td dir="auto">Campus/AS2 at Building A was down for 1 min. Incident: Guest Wi-Fi slow in Building A (lab)</td></tr>
+</table>
+</section>
+<section>
+<h2>Planned work</h2>
+<table class="lines">
+<tr><th>07:13–07:20</th><td dir="auto">Building B: CampusFibre cleans the fibre, agreed 07:13 to 07:19, moved at 07:19 to 07:39. BldB/B-AGG and 10 more at Building B were down until 07:20, 1 min after the agreed end (lab)</td></tr>
+</table>
+</section>
+<section>
+<h2>Incidents</h2>
+<table class="lines">
+<tr><th>since 06:52</th><td dir="auto">Guest Wi-Fi slow in Building A (Sev 3, open), nobody has it. Complaints since 13:00 from the library. (lab)</td></tr>
+<tr><th>06:56–06:59</th><td dir="auto">Device down — BldB/B-SW04 (Sev 1, resolved). The breaker of floor 2 had tripped (cleaning machine). The guard put it back. (lab)</td></tr>
+<tr><th>07:03–07:21</th><td dir="auto">Building B dark: fibre to B-AGG cut (Sev 1, resolved). A digger cut the fibre between B-CORE and B-AGG at the gate. CampusFibre spliced it. (lab)</td></tr>
+</table>
+</section>
+<section>
+<h2>Open, and nobody has it (27)</h2>
+<table class="lines">
+<tr><th>since 07:06</th><td dir="auto">8 × Interface flapping (high): BldB/B-AGG, BldB/B-CORE and BldB/B-SW07 (lab)</td></tr>
+<tr><th>since 07:03</th><td dir="auto">5 × Down uplink (high): BldB/B-AGG, BldB/B-CORE, BldB/B-SW07, Campus/DS1 and 1 more (lab)</td></tr>
+<tr><th>since 06:59</th><td dir="auto">12 × Unplanned restart (medium): BldB/B-AGG, BldB/B-SW01 to B-SW10 and Campus/AS2 (lab)</td></tr>
+<tr><th>since 07:09</th><td dir="auto">2 × Configuration changed (info): BldB/B-SW05 (lab)</td></tr>
+</table>
+</section>
+<section>
+<h2>Taken</h2>
+<table class="lines">
+<tr><th>06:56</th><td dir="auto">GigabitEthernet1/0/4 is up but has no link, and B-SW04 was plugged into it on BldB/B-AGG; nothing was written (lab)</td></tr>
+<tr><th>since 07:08</th><td dir="auto">Quiet until 08:22: console changed BldB/B-SW05 from console and no approved change was being applied (lab)</td></tr>
+</table>
+</section>
+<section>
+<h2>Changes and configuration</h2>
+<table class="lines">
+<tr><th>since 06:51</th><td dir="auto">Rename port Fa0/5 on AS2 for the new printer waits for approval</td></tr>
+<tr><th>07:09</th><td dir="auto">BldB/B-SW05 was changed by hand after 06:48 (+1 −0 lines): no change made here did it (lab)</td></tr>
+</table>
+</section>
+<section>
+<h2>Devices</h2>
+<table class="lines">
+<tr><td dir="auto">11 devices have never been watched, so whether they went down is not known</td></tr>
+</table>
+</section>
+<section>
+<h2>Known from the last handover</h2>
+<table class="lines">
+<tr><td dir="auto">The handover from Hasan (evening) of 06:53 has it already, and it has not changed since: 1 outage, 3 alerts that nobody has, 24 alerts that somebody has, 18 first backups, 29 new devices</td></tr>
+</table>
+</section>
+<section>
+<h2>Nothing else</h2>
+<table class="lines">
+<tr><td dir="auto">Also looked at, and nothing there: failed backups, failed jobs, evidence</td></tr>
+</table>
+</section>
+</body>
+</html>

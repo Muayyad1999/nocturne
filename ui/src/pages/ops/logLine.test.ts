@@ -58,6 +58,8 @@ describe('what a page is about', () => {
     expect(aboutAddress('/devices', '?q=B-SW')).toEqual({});
     // Another page's word for something else.
     expect(aboutAddress('/logs', '?incident=i1&alert=3')).toEqual({});
+    // Typed by hand, and not an address of anything.
+    expect(aboutAddress('/devices/%E0%A4', '')).toEqual({});
   });
 });
 

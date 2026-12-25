@@ -133,6 +133,12 @@ written over. `tests/night.rs` is that night with the sheet it makes now.
   and `render.rs` only draw them. The sheet is made when a handover is read,
   not stored, so a better sentence also improves the old ones, and one saved
   by an earlier version gets a sheet from the data it has.
+- **One sheet is counted by a printer.** Only a browser knows how long a
+  document is on paper, and only the engine can make it, so the document stands
+  between them: `tests/night.rs` holds what the engine prints to
+  `tests/fixtures/night.html` (figures aside: the night ends when the test
+  runs), and `ui/tests/ops-handover.spec.ts` prints that file. When the
+  document is meant to be different, the test says which file goes over which.
 - **A line is one thing somebody can act on.** Eleven switches behind one cut
   fibre are one line with a head and `more`; twenty-four alerts of the same
   kind are one line with a count. Grouping says "together", never "because
