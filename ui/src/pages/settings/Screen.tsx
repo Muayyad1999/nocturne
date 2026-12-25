@@ -1056,7 +1056,7 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
   const input = useRef<HTMLInputElement>(null);
   const own = prefs.own_sound;
   // All but the ticks tells one file from the next, also from one that only looks the same.
-  const [heard, play] = useSample(prefs, desktop, own ? JSON.stringify({ ...own, severities: null }) : '');
+  const [heard, play] = useSample(prefs, desktop, JSON.stringify({ ...own, severities: null }));
   const keeper = desktop ? 'installation' : 'browser';
 
   /** Both of these reject with the sentence to show. */
@@ -1097,7 +1097,7 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
               ? `${own.name}: ${formatDuration(own.duration_ms)}, ${formatBytes(own.bytes)}. This ${keeper} keeps a copy, which never leaves it.`
               : `None yet. At most ${OWN_SOUND_MAX_MS / 1_000} seconds and ${formatBytes(OWN_SOUND_MAX_BYTES)}. This ${keeper} keeps a copy, which never leaves it.`
           }
-          error={refusal ?? problem ?? undefined}
+          error={refusal ?? problem}
         >
           <div className={styles.actions}>
             {own && (

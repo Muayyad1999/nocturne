@@ -753,7 +753,11 @@ describe('Settings → This screen', () => {
   it('listens to every channel or to the ticked ones, and one tick away from every one keeps the others', async () => {
     channels(
       screenChannel('builtin.screens'),
-      screenChannel('night', { name: 'Night shift', min_severity: 'critical' }, { speak: true, quiet: { from: '08:00', to: '20:00', days: ['mon', 'sat'], keep: 'critical' } }),
+      screenChannel(
+        'night',
+        { name: 'Night shift', min_severity: 'critical' },
+        { speak: true, resolved: 'none', quiet: { from: '08:00', to: '20:00', days: ['mon', 'sat'], keep: 'critical' } },
+      ),
       screenChannel(
         'shop',
         { name: 'Workshop', min_severity: 'info', enabled: false },
@@ -824,12 +828,12 @@ describe('Settings → This screen', () => {
     expect(kept()?.listen).not.toContain('c27');
     await set(find, ' harbour ');
     expect(words(main().querySelector('[aria-label="Screen channels"]'))).toBe('No screen channel has “harbour” in its name.');
-    // A short list needs no search, and what was looked for hides nothing in it.
-    for (const [many, searched] of [[11, true], [10, false]] as const) {
+    // A short list needs no search, and what was looked for hides nothing in it; once it is long again, the field says why it is empty.
+    for (const [many, searched, seen] of [[11, ' harbour ', 0], [10, undefined, 10], [12, ' harbour ', 0]] as const) {
       await changeChannels(...Array.from({ length: many }, (_, n) => screenChannel(`c${n}`)));
-      expect(Boolean(control('input[type="search"]', 'Find a channel'))).toBe(searched);
+      expect(control<HTMLInputElement>('input[type="search"]', 'Find a channel')?.value).toBe(searched);
+      expect(shown()).toBe(seen);
     }
-    expect(shown()).toBe(10);
   });
 
   it('while the channels are not known nothing is said about them, and no tick can be lost', async () => {
@@ -882,6 +886,7 @@ describe('Settings → This screen', () => {
     expect(words(control('input', 'Volume')?.parentElement)).toBe('40%');
     // One press of an arrow key is a step one can hear.
     expect(control<HTMLInputElement>('input', 'Volume')?.step).toBe('5');
+    expect(select('Sample')?.value).toBe('siren');
     await set(select('Sample'), 'double');
     await click(button('Play a sample here'));
     expect(audio.frequencies()).toEqual([660, 660]);
@@ -1198,10 +1203,15 @@ describe('Settings → This screen', () => {
     await open();
     expect(help('Browser notifications')).toContain('This browser was told to show none for this site.');
     expect(asked).not.toHaveBeenCalled();
-    // Allowed again in the browser's own settings, it is noticed when the page is back.
+    // Allowed in the browser's own settings, it is noticed when the page is back, and a question that was closed is forgotten.
+    notifies('default').asked.mockResolvedValue('default');
+    await open();
+    await click(button('Allow browser notifications…'));
+    expect(result('Browser notifications')).toBe('The browser’s question was closed without an answer.');
     notifies('granted');
     await act(async () => void window.dispatchEvent(new Event('focus')));
     expect(toggle('Browser notifications')).toBeDefined();
+    expect(result('Browser notifications')).toBe('');
 
     vi.stubGlobal('Notification', undefined);
     await open();
