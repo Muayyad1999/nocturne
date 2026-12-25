@@ -270,15 +270,23 @@ async fn a_turn_that_never_got_to_run_is_counted_like_any_other() {
     assert_eq!(next(chat, "done").await, 1);
     assert_eq!(stored(chat).await, 1);
 
-    // Its next turn cannot begin at all: the model's key is in a vault that
-    // has been locked.
-    app.vault().set_password(None, Some("a-password")).unwrap();
-    app.vault().lock();
+    // The turn of a third chat cannot begin at all: its model needs a key and
+    // has none. (Nobody listens at the address either: whatever becomes of
+    // that rule, a test sends nothing off this machine.)
     harness.real_providers();
-    let refused = harness.send_in(chat, "and once more", json!(null)).await;
+    let keyless = json!({
+        "name": "Without a key", "kind": "anthropic", "model": "any",
+        "base_url": "http://127.0.0.1:1",
+    });
+    let keyless = app.rpc("ai.providers.save", keyless).await.unwrap();
+    let chat = json!({"provider_id": keyless["id"]});
+    let chat = app.rpc("ai.chats.create", chat).await.unwrap();
+    let chat = chat["id"].as_str().unwrap();
+    let refused = harness.send_in(chat, "and a third", json!(null)).await;
     assert_eq!(refused.kinds(), ["error", "done"]);
-    assert_eq!(refused.of_kind("error")[0]["code"], "unauthorized");
-    assert_eq!(stored(chat).await, 3);
+    let why = refused.of_kind("error")[0]["message"].to_string();
+    assert!(why.contains("API key is required"), "{why}");
+    assert_eq!(stored(chat).await, 2);
 }
 
 #[tokio::test]
