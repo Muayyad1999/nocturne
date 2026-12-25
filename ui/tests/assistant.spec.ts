@@ -1818,6 +1818,19 @@ test.describe('the chat history', () => {
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(rail.getByRole('button', { name: /^Monday incident/ })).toHaveCount(0);
 
+    // The last one as well. Its words go with it, and there is a new one to
+    // ask the next question in. (The window began with an empty list, so it
+    // has made one of its own accord before.)
+    await expect(page.getByText('Second answer.')).toBeVisible();
+    await rail.getByRole('button', { name: /Actions for the second question/ }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByRole('heading', { name: 'Ask about your network' })).toBeVisible();
+    await expect(page.getByText('Second answer.')).toHaveCount(0);
+    model.reply([text('Third answer.'), stopped()]);
+    await ask(page, 'the third question');
+    await expect(page.getByText('Third answer.')).toBeVisible();
+
     expect(console.messages).toEqual([]);
   });
 });
