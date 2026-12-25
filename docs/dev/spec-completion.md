@@ -376,7 +376,9 @@ entry a call, with how many devices and the first ten names.
 ### Filling it in from the map
 
 `monitor.parents.suggest` asks, by name, `topology.get {layer: "physical",
-include_endpoints: true}` and walks it outwards from the root:
+filter: {}, include_endpoints: true}` (the empty filter, so that a filter
+saved with the default map leaves nothing out) and walks it outwards from the
+root:
 
 1. **The root** is the setting `root_device_id`. Without one it is worked out:
    the default gateways of the machine Nocturne runs on
@@ -615,5 +617,271 @@ Interface: unit tests of the tree's order and of a device with two parents;
 end to end (`ui/tests/outages.spec.ts`): the demo campus with DS1, AS1 and AS2
 powered off in one go shows one alert with two devices behind it, and none
 after they are powered on.
+
+---
+## 3. Maps: pictures, things that are not devices, maps in maps, live values
+
+**Today** (read, and seen): the map draws what devices report and does it
+well — how each link is known, its load both ways, a path hop by hop. It
+cannot hold a floor plan, a word written on it, a box for something that is
+not a device unless a link leads to it, or a way from one map to another. A
+view can be limited to one site or role; picking its devices by hand exists in
+the engine (`filter.device_ids`) and nowhere on the screen. Nothing on a card
+is live but its state, and hovering says only what is already printed. The
+address of the page holds nothing.
+
+### Pictures and other files: the store (delivery `files`, core)
+
+There is no place for a file today, and maps are not the only ones who need
+one. The core gains `nocturne-app/src/files.rs`; whoever keeps a picture uses
+it by method name.
+
+A row in the new table `files` (a step of `SCHEMA`), the bytes beside the
+database under `<data_dir>/files/<first two hex digits>/<sha256>-<size>`,
+written to a temporary name and renamed. Without a data folder (tests, a
+read-only run) they are kept in memory, 64 MiB at most.
+
+```rust
+struct FileInfo { id, owner: String,        // the feature that keeps it: "topology"
+    name: String, mime: String, bytes: u64, width: u32, height: u32,
+    sha256: String, created_at: i64, sizes: Vec<{ size: "small"|"medium"|"full", width, height, bytes }> }
+```
+
+| Method | Params → Result |
+|---|---|
+| `files.begin` | `{owner, name, bytes}` → `{upload_id, piece_bytes: 1048576}` |
+| `files.piece` | `{upload_id, index, data}` (base64, in order) → `{received}` |
+| `files.finish` | `{upload_id}` → `FileInfo` |
+| `files.abort` | `{upload_id}` → `{aborted}` |
+| `files.get` | `{id, size?: "medium", offset?: 0}` → `{info, size, offset, data, next_offset?}`, at most `piece_bytes` at a time |
+
+* **Pictures only**: PNG, JPEG and WebP, told from the bytes, never from the
+  name. Anything else is refused at `finish`: "this is not a PNG, JPEG or WebP
+  picture; a PDF or a drawing has to be saved as one of those first".
+* **Nothing of the original is kept.** The picture is decoded, turned the way
+  its camera held it, and written again — PNG stays PNG, the others become
+  JPEG at quality 88 — in three sizes: longest side 320, 1,600, and as it was.
+  So a place, a time or a name inside the file is gone, for certain and
+  wherever the file came from. (`image` 0.25 with `png`, `jpeg`, `webp` only:
+  pure Rust, MIT or Apache-2.0, already in `Cargo.lock` through the desktop
+  shell. In `spawn_blocking`, with its limits set.)
+* **Limits**: 32 MiB a file, 64 million pixels, 16,384 a side, four uploads at
+  once, an upload forgotten after ten minutes without a piece; the whole store
+  `files.max_total_mb` (4,096). Refusals name the limit and the number.
+* **Whoever keeps a file says so.** `files::claims(builder, owner, fn)`
+  registers a function that answers which files the feature still uses. Once a
+  day a file nobody has claimed for 48 hours is deleted. When a feature's
+  function fails, none of its files is touched.
+* Uploads and deletions are audited with owner, name and size. The assistant
+  never reads a file. A file is not evidence: `spec-capture.md` keeps pictures
+  out of evidence, and that stays.
+
+Interface: `ui/src/lib/files.ts` (`uploadPicture(file, owner, onProgress)`,
+`useFileUrl(id, size)`: pieces to a `Blob` to an object URL, revoked when
+unused — both content policies allow `blob:` images) and `design/FileDrop`,
+the drop zone taken out of the Devices import (the file input covers the zone
+while something is dragged, because WebKitGTK gives a page no files from a
+drop).
+
+Tests: `a_file_comes_back_as_it_was_written_in_every_size`,
+`the_place_in_a_photo_is_gone_from_every_size` (a JPEG with GPS written by the
+test), `a_picture_held_sideways_stands_upright`,
+`a_file_that_is_not_a_picture_is_refused_whatever_its_name`,
+`a_picture_too_large_to_decode_is_refused_before_it_is_decoded`,
+`an_unclaimed_file_goes_after_two_days_and_a_claimed_one_stays`,
+`a_claim_that_fails_deletes_nothing`, `pieces_out_of_order_are_refused`,
+`an_upload_left_alone_is_forgotten`, `files_work_without_a_data_folder`.
+
+### The scene of a map (contract)
+
+What a person puts on a map is kept apart from the view, in the collection
+`topology.scenes`, its id the view's. `topology.view_save` builds a whole view
+from its parameters, and an older screen that saves one must not empty it.
+
+```rust
+struct Scene {
+    view: String,
+    version: u64,                  // 0 = never saved; +1 at every save
+    pictures: Vec<Picture>,        // at most 4, drawn first, in this order
+    areas: Vec<Area>,              // at most 200
+    notes: Vec<Note>,              // at most 200
+    gates: Vec<Gate>,              // at most 100
+    values: Vec<Value>,            // at most 200
+    things: Vec<String>,           // things shown here though no link leads to them; at most 500
+    hidden: Vec<String>,           // node ids left out of this map; at most 2,000
+    under_names: Vec<UnderName>,   // what stands under a device's name; at most 2
+    updated_at: i64,
+}
+struct Picture { id, file_id, name, x, y, width, height,
+    opacity: f64,                  // 0.1 to 1
+    locked: bool,                  // cannot be grabbed by accident; true once placed
+    at_night: AtNight }            // as_it_is | dimmed | inverted, in the dark theme
+struct Area  { id, shape: "rect"|"ellipse", x, y, width, height, title, tone: Tone, filled: bool }
+struct Note  { id, x, y, width, text, size: "small"|"normal"|"large", tone: Tone }      // text at most 500
+struct Gate  { id, view: String, x, y, label: Option<String> }                          // None: the map's name
+struct Value { id, x, y, beside: Option<String>,        // a node or link it moves with; x, y are then offsets
+    label: String, source: ValueSource }
+enum ValueSource {
+    Metric { device_id, metric, instance: String },     // the newest sample
+    Check  { check_id },
+}
+enum UnderName { Address, Model, Site, Role, Metric { metric: String, instance: Option<String> } }
+enum Tone { Neutral, Blue, Green, Amber, Red, Violet }
+```
+
+Places are in the map's own units and shared by both layers, like the devices'.
+
+| Method | Params → Result |
+|---|---|
+| `topology.scene.get` | `{view}` → `Scene` (`version: 0` when there is none), with `dangling: [{kind, id, why}]`: a gate to a deleted map, a value of a deleted device |
+| `topology.scene.save` | `{scene}` → `Scene`; `conflict` with the stored scene in `details.scene` when `version` is not the stored one |
+| `topology.gates` | `{view}` → `{gates: [GateState], links: [GateLink], generated_at}` |
+| `topology.things.list` | `{}` → `[Thing]` with `maps: [view]` and `links: n` |
+| `topology.things.save` | `{id?, name, kind, note?, address?}` → `Thing` |
+| `topology.things.delete` | `{id}` → `{deleted}`; `conflict` while a drawn link ends at it, naming the links |
+
+`topology.scene.save` refuses (`invalid`, `details.field` as
+`notes[3].text`): a list over its cap, a text over its length, a picture that
+is not in the store or belongs to another feature, a gate to the map itself, a
+size of zero or less, a place beyond ±1,000,000. Audit: one entry an hour for
+each map and person's session with what was added and removed, not one per
+drag. Event: `topology.changed {reason: "scene", view}`.
+
+**Things.** `Thing { id, name, kind: NodeKind, note, address, created_at,
+updated_at }` in the collection `topology.things`, drawn as the node
+`t:<id>`. `NodeKind` gains `building`, `tower`, `printer`, `phone`, `camera`,
+`ups` and `box` (something nobody manages). `ManualEnd` gains `thing:
+Option<String>`; a hand-drawn link saved with a `name` finds the thing of that
+name (ignoring case) or makes it. At the first start after this change every
+name in a stored link becomes a thing, its places move from `m:<slug>` to
+`t:<id>`, and the link points to it. That also ends a defect (read,
+`manual.rs`, `node_id`): the slug kept ASCII letters only, so every name in
+another script became `m:` and all of them were one node.
+
+A thing is on a map when a link leads from it to something there, or when the
+scene lists it. It has no state: nothing is asked of it.
+
+**A map in a map.** A gate stands for the devices of its map:
+
+```rust
+struct GateState { gate_id, view, name, devices: u32, up: u32, silent: u32, cut_off: u32, unknown: u32,
+    worst: Option<Severity>, alerts: u32 }     // of the map's devices; gates inside it are followed, each device once
+struct GateLink { a: String, b: String,        // a gate id or a node id
+    links: u32, up: u32, down: u32, unknown: u32 }
+```
+
+Two gates are joined by one line when at least one physical link joins a
+device of one with a device of the other, and a gate to a device drawn on the
+same map in the same way. State comes from the monitor by name
+(`monitor.outages`, `alerts.list`) and is `unknown` without it. The screen asks
+again on `topology.changed`, `devices.state` and `alerts.changed`, at most
+every five seconds.
+
+### The screen
+
+**The address**: `/topology?view=&layer=&node=&link=&find=&from=&to=&edit=1`.
+Everything the panels show can be sent to a colleague, and Back works.
+
+**Editing.** The pencil in the toolbar becomes *Edit this map* (`E`), and
+hand-drawn links move into it. A strip of tools appears at the left: Select ·
+Picture · Area · Note · Another map · Something that is not a device · Live
+value · Link by hand. The strip ends in Undo, Redo and **Done**. Nothing else
+of the page goes away: a double click still opens a device.
+
+* *Selecting*: a click; Shift with a click adds; a drag that begins on nothing
+  with Shift held draws a frame around many. Devices, things and scene items
+  are selected alike and move together (`topology.layout.save` for nodes, the
+  scene for the rest). Arrows move the selection by 8, with Shift by 1; Ctrl
+  or ⌘ with `A` everything, `D` duplicates items, `Z` undoes, Shift `Z` redoes;
+  Delete removes items (a device or a thing is *hidden on this map* instead);
+  Escape clears the selection, then leaves editing.
+* *Snapping* to a grid of 8 and to the edges and centres of what is near, with
+  thin guide lines; Alt switches it off while held. *Line up* (left, centre,
+  right, top, middle, bottom) and *Spread evenly* in the selection's menu.
+* *Saving* is by itself, 800 ms after the last change, with "Saved" in the
+  strip. Undo keeps fifty steps of this visit. When somebody else saved in the
+  meantime: "This map was changed on another screen" [Show theirs] [Keep mine]
+  — nothing is thrown away without a choice.
+* *Picture*: pick or drop one; it fills the current view at 60 %, behind
+  everything, and is locked when Done is pressed. Its panel: opacity, at night,
+  lock, replace, take away.
+* *Another map*: choose one, or *Make a new one* from the selected devices:
+  the new map gets them with their places, this one hides them and shows the
+  gate where they were.
+* *One map for each site…* (Views menu) makes a map per site, and *All sites*,
+  a map of gates laid out by the same algorithm as devices. Maps that exist
+  under those names are left alone and used.
+* *Live value*: a device's reading or a check. Shown as label and value in the
+  metric's own unit; `—` when the newest sample is older than 2.5 times its
+  cadence, with the age on hover. A check shows its state's word.
+* *Choose the devices by hand…* (Views menu): the device picker over the
+  view's filter, stored as `filter.device_ids`. *Rename…*, *Copy this map…*
+  (places and scene with it) and *Start with this map* are in the same menu.
+
+**Under a name.** The second line of a card is today the address or the model.
+*Under each name* (Arrange menu) picks one or two of: address, model, site,
+role, round-trip time, CPU, memory, temperature, uptime, and any reading of
+part 6. Values are read with `metrics.latest` (part 6) for the devices on the
+map. A value not read is "—"; a warning colour appears only where an alert is
+open for it.
+
+**Hovering** a device for 400 ms, or `I` on a focused one, shows a card beside
+it: name, state and since when; what it hangs on; the last hour of round-trip
+time, and of CPU where there is one, as sparklines with their newest value; the
+three worst open alerts; "read 40 s ago". Over a link: both ports, their
+state, both directions of the last hour with the rate now. It is read once
+(`metrics.query_many`, 60 points a line) and kept for 30 s; it never covers
+what it describes, closes on leaving or Escape, is not shown while dragging or
+editing, and says "nothing was recorded" rather than drawing a flat line. The
+same card is what a screen reader gets with `I`.
+
+**What changed** (a fourth tab of the side panel): `topology.changes {since}`,
+which exists and no screen uses. *Since* yesterday, a week, a month: devices
+and links that appeared and disappeared, in words ("AS3 Gi0/24 — a new
+neighbour, PRN-2, since 09:14"), with the snapshots it rests on and the
+engine's notes. A click shows it on the map; what is gone is drawn as a ghost
+line until the panel closes.
+
+**Devices behind an outage** (part 2) are drawn hollow, "cut off", not red;
+the cause is marked. A gate shows its counts: "36 devices · 1 down, 30 cut
+off".
+
+**Names.** When every device on a map begins with the same text up to a `/`,
+`-`, `.`, `_` or a space (three characters or more), the cards leave it out and
+the corner says "Every name begins with `Demo campus/`". Seen: the lab's
+devices all read `Demo ca…us/DS1` today. The outline of a lab is named after
+the lab, not its id (`Lab q7xdfcme53k74c65`, seen): `labs.list` by name, its
+id only when that method is absent.
+
+**Arranging.** Devices without a link are set in rows under the rest by every
+algorithm, on both layers. (Read: the force layout throws them as far as 58,994
+× 33,420 units, so fitting the window shows dots.)
+
+**Export**: SVG, PNG and draw.io carry the scene, a picture embedded at its
+medium size; Mermaid, DOT and JSON say in their first comment (JSON: `notes`)
+that pictures, areas and notes are not in them.
+
+### Tests
+
+Engine: `a_scene_is_kept_when_an_older_screen_saves_the_view`,
+`a_second_save_from_the_same_version_is_a_conflict_with_the_stored_scene`,
+`names_in_any_script_are_different_things`,
+`stored_links_get_their_things_once_and_keep_their_places`,
+`a_thing_with_a_link_is_not_deleted_from_under_it`,
+`a_gate_counts_a_device_once_however_many_maps_hold_it`,
+`a_gate_that_leads_back_to_its_own_map_ends`,
+`a_gate_without_monitoring_says_unknown`,
+`two_gates_are_joined_when_a_cable_joins_their_devices`,
+`a_picture_of_another_feature_is_refused`,
+`a_map_claims_its_pictures`,
+`devices_without_a_link_stay_near_the_drawing`,
+`the_svg_carries_the_picture_and_the_notes`.
+Interface: `undo_brings_back_what_was_deleted`,
+`moving_many_moves_each_by_the_same_amount`,
+`a_shared_beginning_is_left_out_of_every_name_or_of_none`,
+`an_old_value_is_a_dash_with_its_age`. End to end (`ui/tests/maps.spec.ts`): a
+picture is put on a map, survives a reload and is in the exported SVG; a map
+per site is made and a gate opens one and Back returns; an address with `node=`
+selects it.
 
 ---
