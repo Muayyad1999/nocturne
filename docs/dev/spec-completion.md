@@ -1305,11 +1305,20 @@ pass, not an evaluation, because an alert raised by another feature through
 `alerts.raise` is evaluated by nobody. `flap_count: 0` switches it off.
 
 **Taking an acknowledgement back**: `alerts.unack {id, note?}` → `Alert`:
-`firing` again, `acked_at` and `ack_note` cleared, the note and who had it kept
-in the event log, repeats run on from now. `conflict` when it is not
-acknowledged. `alerts.ack` gains `for_min: Option<u32>` (15 to 10,080), kept
-as `acked_until`: "I have it, but ask me again tomorrow" — it takes itself
-back when the time is up and the alert is still open.
+`firing` again, `acked_at` and `ack_note` cleared, repeats run on from now;
+`conflict` when it is not acknowledged. `alerts.ack` gains `for_min:
+Option<u32>` (15 to 10,080), kept as `acked_until`: "I have it, but ask me
+again tomorrow" — it takes itself back when the time is up and the alert is
+still open.
+
+**Somebody has it already.** Today a second *Acknowledge* writes over the time
+and the note of a colleague without a word (seen). `alerts.ack` on an alert
+that is acknowledged is a `conflict` that says since when and with which note,
+unless `take_over: true` comes with it: "Somebody has it since 14:02, “on my
+way”. [Take it over]". `alerts.note {id, note}` adds a note without changing
+who has it. The drawer lists all that was done to an alert, notes and times,
+from the audit trail, which keeps them (`audit.search {reference: {type:
+"alert", id}}`).
 
 ### What was sent to whom
 
@@ -1351,6 +1360,24 @@ opens the alert (11.15). `docs/dev/features/monitor.md` says that a workflow
 belongs to the person who made it and stops when they leave, unless somebody
 is made its second owner. It counts as done when one real workflow has shown
 an alert, a reminder and an end.
+
+**Telegram and ntfy.** In many places the message people read is the one in a
+messenger, and there is no kind of channel for one. Two more, each one POST
+over HTTPS, and like the others with `again`, `quiet` and the same sentences:
+
+| Kind | Stored | Sent |
+|---|---|---|
+| `telegram` | the bot's token in the vault, `chat_id` in the channel | `https://api.telegram.org/bot<token>/sendMessage` with `{chat_id, text}`: plain text of 4,096 characters at most, without `parse_mode`, so nothing in a title is read as markup; the link to the alert is its last line (11.15) |
+| `ntfy` | the server's address and the topic in the vault, as one webhook's address is (whoever knows a topic reads it), and a token if there is one | the server's address itself, with `{topic, title, message, priority, tags, click}`; priority 5, 4, 3 and 2 for critical, high, medium and what is below; a *resolved* 2; the token as `Authorization: Bearer` |
+
+The form of a bot says how: "1. Write `/newbot` to @BotFather in Telegram and
+paste the token it answers. 2. Write anything to your new bot, or put it into
+your group. 3. [Find the chat]": `notify.telegram.chats {id | token}` →
+`{chats: [{id, title}]}`, from `getUpdates`. A refusal is told in the words of
+its `description`; `retry_after` is waited for, once; a group that became a
+larger one says its new number (`migrate_to_chat_id`), and the channel takes
+it. The token is in the address, so an error never holds one. (The fields were
+read in both makers' documents on 25 December.)
 
 ### Seeing it before it matters
 
@@ -1429,6 +1456,11 @@ the list says who has it.
 `an_installation_without_a_channel_says_so`,
 `the_teams_card_is_the_documented_one` (field by field against the example of
 Microsoft's page),
+`taking_an_alert_from_a_colleague_is_said_first`,
+`a_second_note_does_not_replace_the_first`,
+`a_bot_that_was_put_into_a_group_finds_it`,
+`an_address_with_a_token_is_in_no_error`,
+`a_title_full_of_signs_arrives_as_it_is`,
 `a_restart_does_not_repeat_early`,
 `who_would_be_told_agrees_with_who_is_told` (the same function answers both).
 
@@ -1992,8 +2024,12 @@ was for ten — and it means writing the change once more.
 
 ### What the engine gets wrong today
 
-Each found by reading and confirmed in the code; none has been reproduced. Each
-gets its failing test first.
+Found by reading and confirmed in the code. Each gets its failing test first.
+Defects 1 to 5 are being repaired now, as they are settled here, together with
+the names of ports as a device writes them, `interface range`, and lines a
+device keeps in its own words; `docs/dev/features/changes.md` will say how.
+The sixth comes later, for the reason it gives. Delivery `changes` starts from
+that work.
 
 1. **A trunk that becomes an access port is `low` risk with nothing flagged.**
    `switchport mode access` and `switchport access vlan` are on the low list
@@ -2115,10 +2151,10 @@ counts it: "5 checks passed, 1 could not be made".
   (`ansible.export_playbook`, which exists).
 * *New change* writes a title until a person does: its first line and its
   devices ("switchport access vlan 20 on AS1 and 3 more").
-* The history of a change is read by its reference (`audit.list {reference:
-  {type: "change", id}}`). **Today** (read) the page asks for the newest 300
-  entries about changes and keeps its own, so the history of last month's
-  change is empty.
+* The history of a change is read by its reference (`audit.search {reference:
+  {type: "change", id}, since: the day it was made}`). **Today** (read) the
+  page asks for the newest 300 entries about changes and keeps its own, so the
+  history of last month's change is empty.
 
 ### Tests
 
@@ -2398,7 +2434,15 @@ network: one alert, key `insight:<check>`, "6 devices have the default SNMP
 community `public`", its detail naming ten of them, resolved when the last is
 gone. The alert opens the findings.
 
-Tests: `a_port_that_stopped_answering_is_undecided`,
+And no alert about a finding ever ends: the scan calls `alerts.raise` when one
+opens and nothing when it is over (`scan.rs`, `raise_alerts`), so a port that
+has been well for an hour is still "firing" (seen). The scan that closes a
+finding clears its alert (`alerts.clear`): *each* with its finding, *together*
+with the last one. Alerts open today without an open finding behind them are
+closed at the first scan.
+
+Tests: `an_alert_about_a_finding_ends_with_it`,
+`a_port_that_stopped_answering_is_undecided`,
 `a_steady_stream_of_readings_does_not_starve_the_scan`,
 `the_same_weakness_on_six_devices_is_one_alert`.
 
@@ -2411,9 +2455,10 @@ environment the child gets; a unit test sets them and looks.
 
 ### m. A rule about two series fires for neither
 
-*Read, not reproduced.* The built-in rule "Interface errors above 10/s for 5
-minutes" watches `if.*_err_ps`: errors in, and errors out. Every poll makes
-two findings for one port, and both get the same key (`rules.rs`,
+Read, and then seen in a running lab: 36 errors a second coming in at one port
+for 32 minutes, and no alert. The built-in rule "Interface errors above 10/s
+for 5 minutes" watches `if.*_err_ps`: errors in, and errors out. Every poll
+makes two findings for one port, and both get the same key (`rules.rs`,
 `dedup_key`: rule, device, instance; no metric). The clean direction answers
 *clear* and takes away the wait the other has just begun, so the five minutes
 begin again at every poll. A port with errors in one direction only, which is
@@ -2485,6 +2530,14 @@ What the others rely on:
   with a link to where it lives, and *Stop*. *Clear the finished ones*
   (`jobs.clear`). A job the person started ends in a toast with that link, on
   whatever page they are.
+* **A job that did half says so.** A backup in which nothing was backed up
+  reads "succeeded" with a green tick (seen). `Job` gains `failed:
+  [device_id]`, filled in one place: a line of the level `error` about a
+  device (`jobs.rs`, `device`) is how every feature says it already. The state
+  on the wire stays; toast, drawer and list say "34 of 40, 6 failed" in amber
+  with the six by name, and "all 6 failed" in red. What was skipped is said
+  with its reason ("7 have no configuration to read"), as
+  `BackupResult.skipped` has it.
 * **The bell** holds this session's toasts, and nothing in it can be clicked
   (read). It gets two parts: *Open now* — the ten worst firing alerts, failed
   jobs of the last day, refused host keys, a locked vault — and *This
@@ -2497,6 +2550,7 @@ What the others rely on:
   `app/builtins.ts`, each only when the build has the method.
 
 Tests: `the_badge_is_the_same_on_every_page`,
+`a_job_in_which_six_failed_does_not_read_succeeded`,
 `a_job_can_be_followed_after_leaving_its_page`,
 `a_line_of_the_bell_opens_what_it_is_about`.
 
@@ -2605,7 +2659,11 @@ it.
 * A table of collected data has a search box (`/`): "3 of 412". `design/Table`
   brings it (`search`), and it is on for every kind of data: the 300th MAC
   address of a switch is found by typing four of its digits.
-* "Uptime 0 ms" (seen) reads "less than a minute".
+* **Uptime** is the newest there is, on the page and in the list: the
+  monitor's, once a minute, where the device is monitored (`monitor.device`,
+  `metrics.latest`), else that of the last look with its age. Today it is that
+  of the last look: "Uptime 0 ms" for a device that came back eighteen minutes
+  ago (seen).
 
 **The list**: the bulk bar gains *Open terminals* (asks from six on, 20 at
 most), *Run commands…* (`/automation/run?devices=…`, which that page learns to
@@ -2643,6 +2701,7 @@ Tests: `a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
 `a_port_opens_the_same_drawer_from_everywhere`,
 `an_unknown_neighbour_opens_the_form_filled_in`,
 `no_sentence_names_a_method` (over the sources),
+`the_uptime_after_a_restart_is_the_new_one`,
 `a_mac_in_row_300_is_found`, `a_note_about_a_device_is_on_its_page`,
 `a_devices_page_opens_its_terminal`,
 `a_link_to_a_device_in_the_terminal_reuses_its_session`,
@@ -2795,7 +2854,8 @@ section without one, or without its line under *elsewhere*, fails),
   rows with tabs; the table's menu has *Copy as a table* and *Download as CSV*
   (guarded against formulas, as the engine's exports are), of all rows that
   match, not only those drawn. **Logs** and the **audit trail** download
-  everything that matches, page by page through `logs.query` and `audit.list`,
+  everything that matches, page by page through `logs.query` and
+  `audit.search`,
   with a count and [Stop]: hidden on paper as on the screen, and written down
   in the trail with the filter. The trail also gets *until* beside *since*.
 * **A copy button copies**, on a server reached over plain http as well: a
@@ -2883,6 +2943,13 @@ Tests: `a_click_opens_and_a_selection_does_not`,
   asked about but kept: the text of the shift handover stays in this browser
   until it is saved, over a look at an alert and over a reload; and its first
   choice of a period is *Since the last handover (today 07:02)*.
+* **A handover belongs to whoever wrote it.** Opening a colleague's puts his
+  notes into one's own page, under one's own period, and the only button,
+  *Save again*, replaces his record, still under his name (seen); the name
+  typed on the page is never sent (`handover.save {author}`). A saved one
+  opens to be read as it was that night: who, from when to when, its sections,
+  its notes. [Write mine from there on] starts a new one at its end; *Change
+  it…* in its menu is for the hand that wrote it.
 * **Two people, one record.** The account of an incident sends its three
   fields together, so the second to save puts the first one's text back to
   what it was (read, `IncidentPage.tsx`). A form sends the fields that were
@@ -2902,6 +2969,8 @@ pages, with more rows than a page holds),
 `half_a_rule_is_not_lost_to_a_click_beside_it`,
 `a_note_that_was_not_sent_is_still_there`,
 `a_handover_survives_a_look_at_an_alert`,
+`reading_a_colleagues_handover_changes_nothing_in_it`,
+`a_handover_says_who_wrote_it`,
 `two_people_in_one_incident_lose_nothing`,
 `closing_the_desktop_window_asks_when_something_is_unsaved`.
 
@@ -3243,7 +3312,7 @@ Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 | 2 | Alerts | An alert raised by an insight, a detection or a log rule says who raised it and leads nowhere (seen). `alerts.raise` and `Alert` gain `about: {kind, id}` — `finding`, `detection`, `log_rule`, and from here on `change` and `backup` —; the drawer shows *Open the finding* and so on. `?alert=<id>` in every place that names one: a finding, an incident (which prints its id today) | `parents`; each raiser passes it |
 | 3 | IPAM | A /30 between two routers and a loopback /32 are "100 %" in red (seen). A block of four addresses or fewer is meant to be full: neutral | `words` |
 | 4 | IPAM | `next_address` writes a time as thirteen digits, a disagreement about a device carries ids, two syncs at once make one block twice (read, `addresses.rs`, `sync.rs`): the time in words, names beside ids, one sync at a time | `words` |
-| 5 | Overview | "Needs attention" lists the five *newest* alerts and calls the rest "11 further"; it lists the worst, then the newest | `follow-ups-2` |
+| 5 | Overview | "Needs attention" can show one alert only: `alerts.summary` answers one (`newest: Option<Alert>`, read and seen). It answers `worst: [Alert]` as well, five, by severity and then the newest, those nobody has first; `overview.get` passes them on, with "11 further" beside them | `parents`, `follow-ups-2` |
 | 6 | Overview | The map in small at the bottom, specified and missing: the wall's `map` tile | `wall` |
 | 7 | Automation | A run over fifty devices shows nothing until the last one is done. `runner.device {run_id, result}` as each finishes, and `runner.get` holds what there is | `follow-ups-2` |
 | 8 | Logs | An hour without lines and an hour in which the receiver was off look the same. The engine keeps when each receiver listened; `logs.histogram` says so for each bucket | `follow-ups-1` |
@@ -3255,9 +3324,13 @@ Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 | 14 | Links | *Open the change* beside what led to one: a finding (`FindingDrawer`, `FindingCard`) and a run (`Tasks`) end in the words "a change was drafted", as Templates already does it; and the titles of things where an id stands | `follow-ups-2`, `routines` |
 | 15 | Insights | *Save it…* beside a finding about unsaved lines (part 9) | `follow-ups-2` |
 | 16 | Changes | *Cancel* and *Delete* for several at once, in the list | `changes` |
-| 17 | Jobs | A job that did 34 of 40 says so everywhere: "34 of 40, 6 failed", with the six by name, in its toast, the drawer (11.2) and the list. Today it reads "succeeded" with a green tick (seen: a backup in which nothing was backed up) | `shell` |
-| 18 | Discovery | Another *Look for new devices every night* is one tick away from a scan (`schedules.save`, `discovery.scan`) | `last`, with that screen's builder |
-| 19 | Accessibility | A test that goes over every screen with axe-core's rules in both themes, and one with the keyboard only | `last` |
+| 17 | Monitoring | Its forms think in the machine's units. "5 min" and "100 Mb/s" can be typed where seconds and bits per second are asked for; a rule, a window and a check can be duplicated; the empty page of Health has its button; *Open the device* on the strip opens that device and not the list (read, `StatusStrip.tsx`) | `services`, `devices`, `parents` |
+| 18 | Automation | *Run…* on a playbook and *Draft a change…* on a template take the stored text while the editor shows another (read). As long as something is unsaved the buttons are *Save and run…* and *Save and draft…* | `routines` |
+| 19 | Automation | *Again for the 6 that did not answer* beside *Run again*, which keeps how the answers were to be read (`parse`: dropped today, read, `RunView.tsx`) | `follow-ups-2` |
+| 20 | Tools | Ping takes several names, sixteen at most, and runs until it is stopped (`count: 0`, which no screen sends): a line for each with the last answer, lowest, average, highest and lost, and a strip of the last sixty; a job for each, one [Stop] for all | `tools` |
+| 21 | IPAM | The form of an address takes the device from a list; *Ping it* stands beside an address; *Reserve…* asks how many and takes them side by side; a copied row holds the device's name | `leases` |
+| 22 | Discovery | Another *Look for new devices every night* is one tick away from a scan (`schedules.save`, `discovery.scan`) | `last`, with that screen's builder |
+| 23 | Accessibility | A test that goes over every screen with axe-core's rules in both themes, and one with the keyboard only | `last` |
 
 **The 81 methods no screen calls.** Discovery's ten have a screen on its way.
 Fifty-eight get one here: `checks.*` (1); `monitor.qos` (10e); `vault.unlock`,
@@ -3302,8 +3375,12 @@ with what the calls send; what needs no screen stands in its list with the
 reason, and a new one that is in neither fails the test. Where a call hands on
 an object the script cannot look into, it says so and counts it as not judged.
 
-Tests: `a_job_that_did_half_says_so`,
+Tests: `the_five_worst_alerts_are_on_the_overview`,
 `an_incident_is_taken_from_the_list`,
+`five_minutes_can_be_typed_as_five_minutes`,
+`what_runs_is_what_is_on_the_screen`,
+`a_run_is_repeated_for_those_that_did_not_answer`,
+`ten_addresses_are_watched_in_one_window`,
 `a_report_for_one_building_names_only_its_devices`,
 `a_document_carries_the_readers_times` (server and browser two hours apart),
 `every_parameter_is_sent_or_has_a_reason`.
@@ -4203,8 +4280,11 @@ checked.
   here and used every five minutes. The first words of a server say whether it
   is there. For the same reason: no named folder of a file share, no RADIUS,
   no LDAP bind; `tcp` watches their ports.
-* **SNMP SET.** Nocturne changes devices through the change pipeline, and SNMP
-  has no way to show, approve and undo what a SET does.
+* **SNMP SET as a tool.** Nocturne changes devices through the change
+  pipeline, and SNMP has no way to show, approve and undo what a SET does.
+  Where a switch can be told a thing in no other way — the power of one port,
+  for a camera that hangs — it is an operation of the change engine, with its
+  own question and its own proof; the plan for cameras specifies it there.
 * **A compiler for MIB files.** About 3,800 names are built in and any number
   can be typed. A compiler would be a program for one file format, written for
   the few objects a person needs once.
@@ -4226,6 +4306,9 @@ checked.
 * **The master password in the operating system's keychain.** It would need a
   system library on each platform and put every login of the network behind
   the login of one computer. A server has the password file (11.1).
+* **WhatsApp.** Only a business account with texts approved beforehand may
+  send. Telegram and ntfy are there (part 5), and a webhook reaches services
+  that bring messages to it.
 * **A program run on an alert**, a sound file, an online voice: as in
   `spec-local-alerts.md`.
 * **An upgrade with one button.** What it takes differs between makers, between
