@@ -61,6 +61,28 @@ async fn a_running_scan_can_be_read_while_it_runs() {
 }
 
 #[tokio::test]
+async fn a_scan_is_announced_when_it_starts_for_whoever_did_not_start_it() {
+    let (lab, _probes) = support::lab(&[]).await;
+    lab.app
+        .rpc(
+            "devices.create",
+            json!({"name": "SW1", "address": "10.0.0.1", "transport": "none"}),
+        )
+        .await
+        .unwrap();
+    let mut events = support::Events::new(&lab.app);
+    let mut started = Vec::new();
+    for (method, params) in [
+        ("discovery.scan", json!({"targets": "10.0.0.2"})),
+        ("discovery.crawl", json!({})),
+    ] {
+        let answer = lab.app.rpc(method, params).await.unwrap();
+        started.push(json!({"started": answer["scan_id"]}));
+    }
+    assert_eq!(events.of("discovery.scans_changed"), started);
+}
+
+#[tokio::test]
 async fn deleting_a_running_scan_stops_it_first() {
     let (lab, probes) = support::lab(&[]).await;
     for last in 1..=30u8 {

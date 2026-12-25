@@ -33,7 +33,7 @@ pub struct ScanRequest {
     pub rate: u32,
     /// Probes in flight at once (bounded by the settings).
     pub concurrency: u32,
-    /// Per-probe timeout in milliseconds (bounded by the settings).
+    /// Per-probe timeout in milliseconds, from 50 to 30,000; 0 = the settings'.
     pub timeout_ms: u64,
     /// The UDP port SNMP is asked on.
     pub snmp_port: u16,

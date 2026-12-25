@@ -118,7 +118,8 @@ a device that could not be read knows is missing from the finds.
   always one line of at most 255 characters, whatever an agent says. A
   resolver may give many addresses one name (a wildcard record, a provider's
   generic name): one that several finds of a scan have in reverse DNS gets the
-  address appended on each of them, and `localhost`, which every machine calls
+  address appended on each of them, so does a number alone (the first label
+  of `5.7.0.10.pool.example`), and `localhost`, which every machine calls
   itself, is no name at all. The evidence says which it was.
 * `discovery.add`: creates devices through `inventory::create`, under the
   names above. Names in the inventory are unique: one that a device already
@@ -216,7 +217,7 @@ Events:
 | `discovery.finished` | `{scan_id, summary: {scan_id, state, probed, planned?, found, identified, new, probes_sent, seeds_read?, error?}}` — however it ended; also the job's result |
 | `discovery.added` | `{scan_id, device_ids}` |
 | `discovery.ignored_changed` | `{ignored: [..]}` or `{unignored: [..]}` |
-| `discovery.scans_changed` | `{deleted}` |
+| `discovery.scans_changed` | `{started: scan_id}` when a sweep or a crawl starts, or `{deleted: n}` |
 
 Settings (section `discovery`), the leash on every scan — a request may ask
 for less and never for more (only a longer timeout: that sends nothing more),

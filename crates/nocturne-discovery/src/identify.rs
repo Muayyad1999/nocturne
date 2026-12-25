@@ -378,6 +378,14 @@ fn name(found: &mut Found, sharing: usize) {
                 "reverse DNS gives {sharing} addresses of this scan the name `{name}`, so the address is part of it"
             ),
         ),
+        // `5.7.0.10.pool.example`: the address spelled out, not a name.
+        (None, Some(name)) if name.bytes().all(|byte| byte.is_ascii_digit()) => (
+            with_address(&name, &found.address),
+            "dns",
+            format!(
+                "its reverse-DNS name begins with a number alone, `{name}`, so the address is part of it"
+            ),
+        ),
         (None, Some(name)) => {
             let detail = format!("named after its reverse-DNS name `{name}`");
             (name, "dns", detail)

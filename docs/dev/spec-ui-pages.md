@@ -117,7 +117,9 @@ way besides typing that devices join the inventory. Reached from the rail
 first-run door. Two tabs: **Scans** and the **Ignore list**. Scans: a list
 of the scans kept (newest first: sweep or crawl, what it covered, its note,
 when, state, and what it found *when it ran* — labelled so, because the
-inventory has moved since) beside the open scan. Primary action **New
+inventory has moved since) beside the open scan: the newest, unless the
+address names another. One that somebody else starts joins the list as it
+starts, and leaves the open one alone. Primary action **New
 scan**, a drawer with two kinds. *Sweep*: targets typed (blocks, ranges,
 addresses, names) or taken from `discovery.suggest` — this machine's own
 networks with their size, one too large for the settings or outside private

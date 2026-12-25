@@ -237,9 +237,10 @@ Written in full at the top of `lib.rs`; in short:
   bare name was an accident of order. Now the finds of a scan are named
   together (`identify::name_together`, on every read, because which names are
   shared shows only among all of them): a shared reverse-DNS name carries the
-  address on every one, and `localhost` is not a name. What a device calls
-  itself (sysName) stays the suggestion as it is; two devices that call
-  themselves the same are told apart when they join.
+  address on every one, so does a number alone (`5`, where a provider spells
+  the address backwards: `5.7.0.10.pool.example`), and `localhost` is not a
+  name. What a device calls itself (sysName) stays the suggestion as it is; two
+  devices that call themselves the same are told apart when they join.
 * **Only a find that is added takes a name** (`add::Names`, for an import and
   for a crawl that adds). Names in the inventory are unique, so one that
   exists gets the address appended, and so does each of several that would

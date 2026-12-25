@@ -117,9 +117,13 @@ function Discovery() {
   };
 
   const openNew = (kind: ScanKindChoice = 'sweep', targets = '') => setDrawer({ open: true, kind, targets });
-  // The newest scan is open unless the address names another: what a person
-  // just started is what they want to watch.
-  const selectedId = id ?? scans.data?.[0]?.id ?? null;
+  // The newest scan is open unless the address names another, and the page
+  // stays with it: one that somebody else starts meanwhile joins the list, and
+  // does not take the place of what is being read and ticked.
+  const [stayed, setStayed] = useState<string | null>(null);
+  const kept = scans.data?.find((scan) => scan.id === stayed)?.id;
+  const selectedId = id ?? kept ?? scans.data?.[0]?.id ?? null;
+  useEffect(() => setStayed(id === undefined ? selectedId : null), [id, selectedId]);
 
   usePageHeader({
     title: AREA,

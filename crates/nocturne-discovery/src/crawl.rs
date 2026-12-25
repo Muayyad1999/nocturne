@@ -285,6 +285,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
             "allow_public": request.allow_public,
         }),
     );
+    app.publish("discovery.scans_changed", &json!({"started": scan_id}));
     Ok(json!({"job_id": job.id, "scan_id": scan_id}))
 }
 

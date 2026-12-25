@@ -95,6 +95,30 @@ async fn a_name_the_resolver_gives_to_many_addresses_keeps_the_address_of_each()
 }
 
 #[tokio::test]
+async fn a_number_alone_keeps_the_address_because_nobody_is_called_five() {
+    let (lab, probes) = support::lab(&[]).await;
+    // Providers spell the address out in the name, and many of them backwards.
+    probes
+        .host("10.0.7.5", FakeHost::alive().ptr("5.7.0.10.pool.example"))
+        .host("10.0.7.6", FakeHost::alive().ptr("10-0-7-6.pool.example"));
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.7.5-10.0.7.6", "ports": ""}),
+    )
+    .await
+    .unwrap();
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let (name, why) = named(support::host_at(&hosts, "10.0.7.5"));
+    assert_eq!(name, "5 (10.0.7.5)");
+    assert_eq!(
+        why,
+        ["dns: its reverse-DNS name begins with a number alone, `5`, so the address is part of it"]
+    );
+    let (name, _) = named(support::host_at(&hosts, "10.0.7.6"));
+    assert_eq!(name, "10-0-7-6");
+}
+
+#[tokio::test]
 async fn localhost_is_a_name_for_nobody() {
     let (lab, probes) = support::lab(&[]).await;
     // What many resolvers answer for any address of a loopback block, and some

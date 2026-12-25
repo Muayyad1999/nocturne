@@ -174,8 +174,11 @@ async fn a_host_that_answers_only_arp_is_found_and_labelled_as_such() {
     probes
         .host("10.0.0.1", FakeHost::alive())
         // 10.0.0.9 drops every probe but its MAC is in the neighbour table.
-        .neighbour("10.0.0.9", "00:1b:21:aa:bb:cc", "reachable")
-        .neighbour("10.0.0.1", "00:1b:21:11:22:33", "stale");
+        .neighbour("10.0.0.9", "00:1b:21:aa:bb:cc", "stale")
+        .neighbour("10.0.0.1", "00:1b:21:11:22:33", "stale")
+        // Typed in by somebody, as Linux and Windows call it: no host said so.
+        .neighbour("10.0.0.7", "00:1b:21:aa:bb:07", "permanent")
+        .neighbour("10.0.0.8", "00:1b:21:aa:bb:08", "static");
 
     let (scan_id, _) = support::scan(
         &lab.app,
@@ -184,14 +187,20 @@ async fn a_host_that_answers_only_arp_is_found_and_labelled_as_such() {
     .await
     .unwrap();
     let hosts = support::hosts(&lab.app, &scan_id).await;
+    let listed: Vec<&str> = hosts
+        .iter()
+        .map(|host| host["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["10.0.0.1", "10.0.0.9"]);
     let silent = support::host_at(&hosts, "10.0.0.9");
     assert_eq!(silent["via"], "arp");
     assert_eq!(silent["alive"], true);
     assert_eq!(silent["rtt_ms"], json!(null), "nothing measured a time");
-    assert!(
-        support::evidence_for(silent, "alive")[0].contains("ignored every probe"),
-        "{:?}",
-        support::evidence_for(silent, "alive")
+    assert_eq!(
+        support::evidence_for(silent, "alive"),
+        [
+            "arp: it ignored every probe, but has answered for its address on eth0: this machine's neighbour table has it as `stale`"
+        ]
     );
 }
 

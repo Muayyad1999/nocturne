@@ -598,9 +598,12 @@ export interface DiscoveryIgnoredChangedEvent {
   unignored?: string[];
 }
 
-/** `discovery.scans_changed` — scans were deleted. */
+/** `discovery.scans_changed` — a scan started, whoever started it, or some were deleted. */
 export interface DiscoveryScansChangedEvent {
-  deleted: number;
+  /** The scan that started. */
+  started?: string;
+  /** How many were deleted. */
+  deleted?: number;
 }
 
 /**

@@ -186,6 +186,7 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
             "allow_public": started.allow_public,
         }),
     );
+    app.publish("discovery.scans_changed", &json!({"started": scan_id}));
     Ok(json!({"job_id": job.id, "scan_id": scan_id}))
 }
 
@@ -417,7 +418,8 @@ fn report(ctx: &JobCtx, scan_id: &str, streamed: &AtomicU64, found: Found) {
 
 /// What this machine's neighbour table adds once every address was probed: the
 /// hardware address of each host on a segment this machine is attached to, and
-/// the hosts that ignored every probe but could not ignore an ARP request.
+/// the hosts that ignored every probe but could not ignore an ARP request. An
+/// entry somebody typed in is there whether or not a host is.
 async fn read_neighbours(
     ctx: &JobCtx,
     sweep: &Sweep<'_>,
@@ -437,16 +439,17 @@ async fn read_neighbours(
     // went unanswered; only their names are left to ask, of the resolver. As
     // many at a time as the sweep probed: a resolver that does not know an
     // address may say so only by letting the time run out.
-    let silent: Vec<(IpAddr, String)> = addresses
+    let silent: Vec<(IpAddr, &Neighbour)> = addresses
         .iter()
         .filter_map(|address| {
             let text = address.to_string();
             let neighbour = neighbours.get(&text)?;
-            (!answered.contains(&text)).then(|| (*address, neighbour.interface.clone()))
+            let typed_in = matches!(neighbour.state.as_str(), "permanent" | "static");
+            (!typed_in && !answered.contains(&text)).then_some((*address, neighbour))
         })
         .collect();
     let mut named = futures::stream::iter(silent)
-        .map(|(address, interface)| silent_host(context, &neighbours, address, interface))
+        .map(|(address, neighbour)| silent_host(context, &neighbours, address, neighbour))
         .buffered(concurrency.max(1));
     while let Some(mut found) = ctx.race(async { Ok(named.next().await) }).await? {
         let (known, ignored) = (sweep.known, sweep.ignored);
@@ -464,12 +467,12 @@ async fn read_neighbours(
     Ok(())
 }
 
-/// A host that only the neighbour table on `interface` knows, and its name.
+/// A host that only the neighbour table knows, and its name.
 async fn silent_host(
     context: &Context,
     neighbours: &HashMap<String, Neighbour>,
     address: IpAddr,
-    interface: String,
+    neighbour: &Neighbour,
 ) -> Found {
     let mut found = Found {
         address: address.to_string(),
@@ -481,7 +484,10 @@ async fn silent_host(
     found.say(
         "alive",
         "arp",
-        format!("answered neighbour discovery on {interface} although it ignored every probe"),
+        format!(
+            "it ignored every probe, but has answered for its address on {}: this machine's neighbour table has it as `{}`",
+            neighbour.interface, neighbour.state
+        ),
     );
     identify::attach_mac(&mut found, neighbours);
     identify::resolve_name(context, address, &mut found).await;
