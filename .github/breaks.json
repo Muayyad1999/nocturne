@@ -1,0 +1,51 @@
+[
+ {
+  "name": "what a press came to is only hidden and comes back with a file that looks the same",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "  if (outcome.about !== about) setOutcome({ about, words: null });\n  return [outcome.words,",
+  "new": "  return [outcome.about === about ? outcome.words : null,",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "what a press came to is said for ever",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "  if (outcome.about !== about) setOutcome({ about, words: null });\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a silent sample says that the volume is 0 after it has been raised",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "'The volume was 0, so there was nothing to hear.'",
+  "new": "'The volume is 0, so there was nothing to hear.'",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a notification is on its way although they were switched off since",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "useOutcome(`${access} ${prefs.browser_notifications}`)",
+  "new": "useOutcome(access)",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a notification is on its way although the browser no longer allows any",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "useOutcome(`${access} ${prefs.browser_notifications}`)",
+  "new": "useOutcome(String(prefs.browser_notifications))",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "what became of the notification is not said",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "        {shown}\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "what became of a voice is not said",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "          <Result>{heard}</Result>\n        </Setting>\n      )}\n    </Group>",
+  "new": "        </Setting>\n      )}\n    </Group>",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ }
+]
