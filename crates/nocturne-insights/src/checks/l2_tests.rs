@@ -512,6 +512,51 @@ fn vlan_name_inconsistent_table() {
     assert_eq!(nothing.skips().count(), 1);
 }
 
+#[test]
+fn the_name_a_lab_gives_a_vlan_is_no_second_name_of_the_real_one() {
+    let names = |id: &str, name: &str| device(id, id).vlans(vec![vlan(20, name)]);
+    let apart = run(
+        "vlan_name_inconsistent",
+        &world(vec![
+            names("a", "voice"),
+            names("t1", "printers").in_lab("campus"),
+            names("t2", "printers").in_lab("campus"),
+            names("u", "cameras").in_lab("branch"),
+        ]),
+    );
+    assert_eq!(subjects(&apart), [] as [&str; 0]);
+    assert_eq!(apart.evaluated().len(), 4);
+
+    // Names in a lab do not make a real switch without any comparable.
+    let unnamed = run(
+        "vlan_name_inconsistent",
+        &world(vec![
+            names("a", "VLAN0020"),
+            names("t", "printers").in_lab("campus"),
+        ]),
+    );
+    let skipped: Vec<&str> = unnamed.skips().map(|(device, _)| device).collect();
+    assert_eq!(skipped, ["a"]);
+
+    // Within the lab two names are two names.
+    let two = run(
+        "vlan_name_inconsistent",
+        &world(vec![
+            names("a", "printers"),
+            names("t1", "voice").in_lab("campus"),
+            names("t2", "voice").in_lab("campus"),
+            names("t3", "printers").in_lab("campus"),
+        ]),
+    );
+    assert_eq!(subjects(&two), ["t3:VLAN 20"]);
+    assert!(
+        two.findings[0]
+            .related
+            .iter()
+            .all(|other| other.device_id != "a")
+    );
+}
+
 // -------------------------------------------------------------- MAC flapping
 
 /// A switch whose MAC table moved `count` addresses between two ports.

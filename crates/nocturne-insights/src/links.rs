@@ -418,6 +418,70 @@ mod tests {
         assert_eq!(links[0].b.interface, "GigabitEthernet0/2");
     }
 
+    /// Two switches cabled port 1 to port 2, each announcing the other.
+    fn pair(one: &str, two: &str) -> Vec<DeviceData> {
+        let (first, second) = ("GigabitEthernet0/1", "GigabitEthernet0/2");
+        vec![
+            device(one, "SW1")
+                .interfaces(vec![iface(first)])
+                .neighbors(vec![neighbor(first, "SW2", second)]),
+            device(two, "SW2")
+                .interfaces(vec![iface(second)])
+                .neighbors(vec![neighbor(second, "SW1", first)]),
+        ]
+    }
+
+    #[test]
+    fn a_twin_takes_no_link_from_the_original_and_lends_it_none() {
+        let real = pair("a", "b");
+        let twin: Vec<DeviceData> = pair("t1", "t2")
+            .into_iter()
+            .map(|data| data.in_lab("campus"))
+            .collect();
+        let ends = |links: &[Link]| -> Vec<(String, String)> {
+            links
+                .iter()
+                .map(|link| (link.a.device_id.clone(), link.b.device_id.clone()))
+                .collect()
+        };
+        let own = |one: &str, two: &str| (one.to_string(), two.to_string());
+
+        let side_by_side: Vec<DeviceData> = real.iter().chain(&twin).cloned().collect();
+        let links = from_neighbors(&side_by_side);
+        assert_eq!(ends(&links), [own("a", "b"), own("t1", "t2")]);
+        assert!(links.iter().all(|link| link.confirmed));
+
+        // Only the twin has an `SW2`: it is not what the real `SW1` has seen.
+        let halves = vec![real[0].clone(), twin[1].clone()];
+        assert_eq!(from_neighbors(&halves), Vec::<Link>::new());
+    }
+
+    #[test]
+    fn a_link_between_two_networks_is_no_cable_whoever_reports_it() {
+        let devices = vec![
+            device("a", "SW1").interfaces(vec![iface("GigabitEthernet0/1")]),
+            device("b", "SW2").interfaces(vec![iface("GigabitEthernet0/2")]),
+            device("t", "SW2")
+                .interfaces(vec![iface("GigabitEthernet0/2")])
+                .in_lab("campus"),
+        ];
+        let node = |id: &str| serde_json::json!({"id": id, "device_id": id, "name": id});
+        let link = |to: &str| {
+            serde_json::json!({
+                "a": {"node": "a", "interface": "GigabitEthernet0/1"},
+                "b": {"node": to, "interface": "GigabitEthernet0/2"},
+                "kind": "lldp", "confidence": "confirmed",
+            })
+        };
+        let graph = serde_json::json!({
+            "nodes": [node("a"), node("b"), node("t")],
+            "links": [link("b"), link("t")],
+        });
+        let links = from_topology(&graph, &devices);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].b.device_id, "b");
+    }
+
     #[test]
     fn one_sided_reports_still_make_a_link() {
         let devices = vec![

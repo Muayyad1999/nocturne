@@ -10,9 +10,9 @@
 
 use std::sync::Arc;
 
-use nocturne_app::App;
 use nocturne_app::store::Store;
 use nocturne_app::testing::{self, Lab};
+use nocturne_app::{App, AppBuilder};
 use nocturne_drivers::model::Kind;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 pub struct Recorder {
     pub changes: Mutex<Vec<Value>>,
     pub alerts: Mutex<Vec<Value>>,
+    pub topology: Mutex<Vec<Value>>,
 }
 
 /// Which other features exist in a given test.
@@ -46,7 +47,8 @@ impl With {
 #[derive(Default)]
 pub struct Graph(pub Mutex<Value>);
 
-pub async fn lab(names: &[&str], with: With) -> Lab {
+/// The core, this feature and the stubs, with nothing in the inventory yet.
+pub fn builder(with: With) -> AppBuilder {
     let mut builder = testing::builder();
     nocturne_insights::init(&mut builder);
     builder.state(Recorder::default());
@@ -75,7 +77,8 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
     if with.topology {
         builder
             .router
-            .add("topology.get", |app: App, _: Value| async move {
+            .add("topology.get", |app: App, params: Value| async move {
+                app.state::<Recorder>().topology.lock().push(params);
                 Ok(app.state::<Graph>().0.lock().clone())
             });
     }
@@ -86,7 +89,11 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
         .add("config.latest", |_: App, _: Value| async move {
             Ok(Value::Null)
         });
-    testing::lab(builder, names).await
+    builder
+}
+
+pub async fn lab(names: &[&str], with: With) -> Lab {
+    testing::lab(builder(with), names).await
 }
 
 /// Store collected rows for a device, as a collector would.

@@ -218,6 +218,85 @@ fn duplicate_ip_in_arp_tables_table() {
     assert!(apart.findings.is_empty());
 }
 
+#[test]
+fn a_twin_with_the_addresses_of_the_original_is_no_second_holder() {
+    let switch = |id: &str, name: &str, address: &str| {
+        device(id, name)
+            .interfaces(vec![addressed("Vlan99", &format!("{address}/24"))])
+            .config(&format!(
+                "interface Vlan99\n ip address {address} 255.255.255.0\n"
+            ))
+    };
+    // The real switches, their twin, and another lab built from one plan. The
+    // twin has no stored configuration, which must not leave the real ones
+    // undecided either.
+    let mut bare = switch("t1", "SW1", "10.0.0.5").in_lab("campus");
+    bare.config = None;
+    let apart = run(
+        "duplicate_ip",
+        &world(vec![
+            switch("a", "SW1", "10.0.0.5"),
+            switch("b", "SW2", "10.0.0.6"),
+            bare,
+            switch("t2", "SW2", "10.0.0.6").in_lab("campus"),
+            switch("u1", "SW1", "10.0.0.5").in_lab("branch"),
+        ]),
+    );
+    assert_eq!(subjects(&apart), [] as [&str; 0]);
+    assert_eq!(apart.skips().count(), 0, "every one of them is judged");
+    assert_eq!(apart.evaluated().len(), 5);
+
+    // A clash is one where it is: in the lab here, and it names only devices
+    // of that lab.
+    let in_the_lab = run(
+        "duplicate_ip",
+        &world(vec![
+            switch("a", "SW1", "10.0.0.5"),
+            switch("t1", "SW1", "10.0.0.5").in_lab("campus"),
+            switch("t2", "SW2", "10.0.0.5").in_lab("campus"),
+        ]),
+    );
+    assert_eq!(subjects(&in_the_lab), ["t1:10.0.0.5"]);
+    let finding = &in_the_lab.findings[0];
+    assert_eq!(finding.title, "10.0.0.5/24 is configured on 2 devices");
+    let related: Vec<&str> = finding
+        .related
+        .iter()
+        .map(|other| other.device_id.as_str())
+        .collect();
+    assert_eq!(related, ["t2"]);
+}
+
+#[test]
+fn the_arp_tables_of_a_lab_say_nothing_about_the_real_network() {
+    let router = |id: &str, mac: &str| device(id, "R1").arp(vec![arp("10.0.0.50", mac, "Vlan10")]);
+    let (one, two) = ("aabb.cc00.0001", "aabb.cc00.0002");
+
+    // The lab gives the host a MAC address of its own.
+    let apart = run(
+        "duplicate_ip",
+        &world(vec![router("a", one), router("t", two).in_lab("campus")]),
+    );
+    assert_eq!(subjects(&apart), [] as [&str; 0]);
+
+    // Two real routers disagree, and that one of the two MAC addresses is on a
+    // port of a simulated switch does not explain it.
+    let clash = run(
+        "duplicate_ip",
+        &world(vec![
+            router("a", one),
+            router("b", two),
+            device("t", "SW1")
+                .interfaces(vec![Interface {
+                    mac: two.into(),
+                    ..iface("Vlan10")
+                }])
+                .in_lab("campus"),
+        ]),
+    );
+    assert_eq!(subjects(&clash), ["a:10.0.0.50 (ARP)"]);
+}
+
 // --------------------------------------------------------- mask mismatch
 
 fn linked(a: Interface, b: Interface) -> World {
