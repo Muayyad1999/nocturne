@@ -22,6 +22,7 @@ import type {
 } from '@/api/types/core';
 import { DeviceDrawer, type DeviceDrawerProps } from './DeviceDrawer';
 import { COMMUNITY, deviceRow, login } from './fixtures';
+import { button, choose, field, flip, group, key, press, said, settle, type } from './testing';
 
 type Params = Record<string, unknown>;
 
@@ -58,12 +59,6 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 const onClose = vi.fn();
 
-async function settle(): Promise<void> {
-  await act(async () => {
-    for (let turn = 0; turn < 8; turn += 1) await new Promise((done) => setTimeout(done, 0));
-  });
-}
-
 async function show(props: Partial<DeviceDrawerProps> = {}): Promise<void> {
   act(() =>
     root?.render(
@@ -74,49 +69,6 @@ async function show(props: Partial<DeviceDrawerProps> = {}): Promise<void> {
       </QueryClientProvider>,
     ),
   );
-  await settle();
-}
-
-/** The control a label belongs to, by what the label says. */
-function field(label: string): HTMLInputElement {
-  const found = [...document.querySelectorAll('label')].find(
-    (candidate) => candidate.childNodes[0]?.textContent === label || candidate.textContent === label,
-  );
-  const control = found?.htmlFor ? document.getElementById(found.htmlFor) : found?.querySelector('input');
-  if (!control) throw new Error(`there is no field called “${label}”`);
-  return control as HTMLInputElement;
-}
-
-const said = (control: HTMLElement) =>
-  document.getElementById(control.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
-
-async function type(label: string, value: string): Promise<void> {
-  const control = field(label);
-  const prototype = control instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
-  act(() => {
-    Object.getOwnPropertyDescriptor(prototype.prototype, 'value')?.set?.call(control, value);
-    control.dispatchEvent(
-      new Event(control instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }),
-    );
-  });
-  await settle();
-}
-
-function button(name: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll('button')].find(
-    (candidate) => candidate.textContent?.trim() === name,
-  );
-  if (!found) throw new Error(`there is no button “${name}”`);
-  return found;
-}
-
-async function press(name: string): Promise<void> {
-  act(() => button(name).click());
-  await settle();
-}
-
-async function flip(label: string): Promise<void> {
-  act(() => field(label).click());
   await settle();
 }
 
@@ -223,6 +175,45 @@ describe('a device that is only monitored', () => {
     expect(sent('credentials.create')).toEqual([]);
     expect(said(field('Community'))).toContain('Type the community');
     expect(document.activeElement).toBe(field('Community'));
+  });
+
+  it('is asked with a login that is chosen, and the box for a new one can be left again', async () => {
+    logins = [login('Campus', COMMUNITY), login('Plain')];
+    await show();
+    await type('Connection', 'none');
+    await type('Address', '10.0.4.2');
+    await flip(SNMP);
+
+    await press('New SNMP login…');
+    // The button is gone: the focus is where the work goes on.
+    expect(document.activeElement).toBe(field('Community'));
+    await key('Escape');
+    // Escape leaves the box and not the form with everything typed in it.
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field('SNMP login'));
+    expect(field('Address').value).toBe('10.0.4.2');
+
+    // Only what holds something to ask with is offered.
+    await expect(choose('SNMP login', 'Plain')).rejects.toThrow('has no option');
+    await choose('SNMP login', 'Campus');
+    await press('Add device');
+    expect(sent('credentials.create')).toEqual([]);
+    expect((sent('devices.create') as DeviceInput[])[0]?.monitor?.snmp_credential_id).toBe('campus');
+  });
+
+  it('has the login that was just made chosen for it, by Enter as well', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    await show();
+    await type('Connection', 'none');
+    await flip(SNMP);
+    await press('New SNMP login…');
+    await type('Name', 'Annex', group('New SNMP login'));
+    await type('Community', 'annexread');
+    act(() => field('Community').focus());
+    await key('Enter');
+    expect(sent('credentials.create')).toHaveLength(1);
+    expect(field('SNMP login').value).toBe('Annex');
+    expect(document.activeElement).toBe(field('SNMP login'));
   });
 
   it('has no second port and no login above, which nothing would use', async () => {

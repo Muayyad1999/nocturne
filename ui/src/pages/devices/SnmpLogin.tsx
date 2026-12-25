@@ -10,7 +10,7 @@
  */
 
 import { Eye, EyeOff, KeyRound } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useRpcMutation } from '@/api/hooks';
 import type { Credential, CredentialInput, CredentialUpdateParams } from '@/api/types/core';
 import { toRpcError, type RpcError } from '@/api/errors';
@@ -118,11 +118,32 @@ export function useSnmpDraft(logins: readonly Credential[]): SnmpDraftState {
   };
 }
 
+/** Marks the control the login is chosen with, for {@link useFocusFollows}. */
+export const CHOICE = { 'data-snmp-choice': '' } as const;
+
+/**
+ * The box and the choice of a login stand in for one another. Whoever pressed
+ * the button that has just gone is put where the work goes on: into the first
+ * thing to type, and back at the choice afterwards. A focus that is somewhere
+ * else (on the switch that opened the box, on "Save changes") stays there.
+ */
+export function useFocusFollows(typing: boolean, area: RefObject<HTMLElement | null>): void {
+  const before = useRef(typing);
+  useLayoutEffect(() => {
+    if (before.current === typing) return;
+    before.current = typing;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.matches(':disabled')) return;
+    area.current
+      ?.querySelector<HTMLElement>(typing ? '[data-snmp-first]' : '[data-snmp-choice]')
+      ?.focus();
+  }, [typing, area]);
+}
+
 export interface SnmpLoginBoxProps {
   state: SnmpDraftState;
   onKept: (login: Credential) => void;
-  /** Left out when there is no going back: no other login to choose. */
-  onCancel?: () => void;
+  onCancel: () => void;
   /** How many other devices ask with the login being changed. */
   usedElsewhere?: number;
 }
@@ -136,9 +157,30 @@ export function SnmpLoginBox({ state, onKept, onCancel, usedElsewhere = 0 }: Snm
     problem?.field === field ? problem.message : undefined;
   const nameTaken = refusal?.code === 'conflict' ? refusal.message : undefined;
   const authenticated = draft.auth_protocol !== '';
+  const keep = () => {
+    void state.keep().then((kept) => {
+      if (kept) onKept(kept);
+    });
+  };
 
   return (
-    <div className={styles.inline} role="group" aria-label={draft.of ? 'Change this SNMP login' : 'New SNMP login'}>
+    <div
+      className={styles.inline}
+      role="group"
+      aria-label={draft.of ? 'Change this SNMP login' : 'New SNMP login'}
+      onKeyDown={(event) => {
+        // Escape leaves the box, not the whole form with everything in it.
+        if (event.key === 'Escape') onCancel();
+        else if (
+          event.key === 'Enter' &&
+          event.target instanceof HTMLInputElement &&
+          !event.nativeEvent.isComposing
+        ) {
+          keep();
+        } else return;
+        event.preventDefault();
+      }}
+    >
       <div className={styles.inlineHead}>
         <h5 className={styles.inlineTitle}>
           {draft.of ? `Change “${draft.of.name}”` : 'New SNMP login'}
@@ -176,6 +218,7 @@ export function SnmpLoginBox({ state, onKept, onCancel, usedElsewhere = 0 }: Snm
             error={said('user')}
           >
             <Input
+              data-snmp-first=""
               mono
               autoComplete="off"
               spellCheck={false}
@@ -243,6 +286,7 @@ export function SnmpLoginBox({ state, onKept, onCancel, usedElsewhere = 0 }: Snm
           error={said('community')}
         >
           <SecretInput
+            data-snmp-first=""
             value={draft.community}
             onChange={(community) => state.edit({ community })}
           />
@@ -263,22 +307,10 @@ export function SnmpLoginBox({ state, onKept, onCancel, usedElsewhere = 0 }: Snm
       )}
 
       <div className={styles.inlineActions}>
-        {onCancel && (
-          <Button size="sm" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="primary"
-          icon={KeyRound}
-          loading={state.saving}
-          onClick={() => {
-            void state.keep().then((kept) => {
-              if (kept) onKept(kept);
-            });
-          }}
-        >
+        <Button size="sm" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button size="sm" variant="primary" icon={KeyRound} loading={state.saving} onClick={keep}>
           {draft.of ? 'Save the change' : 'Save this login'}
         </Button>
       </div>
@@ -294,16 +326,18 @@ interface SecretInputProps {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  'data-snmp-first'?: string;
 }
 
 /**
  * A secret while it is typed, with the eye to look at it: a community with a
  * slip in it is answered by silence, never by "wrong community".
  */
-export function SecretInput({ value, onChange, disabled = false }: SecretInputProps) {
+function SecretInput({ value, onChange, disabled = false, ...rest }: SecretInputProps) {
   const [visible, setVisible] = useState(false);
   return (
     <Input
+      {...rest}
       mono
       disabled={disabled}
       type={visible ? 'text' : 'password'}

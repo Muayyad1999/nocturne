@@ -699,7 +699,7 @@ function checkHint(check: Check, saves: boolean, exists: boolean, canPing: boole
 function NoAddress() {
   return (
     <details className={styles.aside}>
-      <summary className={styles.asideSummary}>Does it have no address?</summary>
+      <summary className={styles.asideSummary}>What if it has no address?</summary>
       <div className={styles.asideBody}>
         <p>
           A switch without management has no address, no web page and no SNMP. There is nothing to

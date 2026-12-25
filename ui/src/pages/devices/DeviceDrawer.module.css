@@ -122,10 +122,6 @@
   padding: var(--sp-4) 0 var(--sp-8) 42px;
 }
 
-.short {
-  max-width: 320px;
-}
-
 .kept {
   display: flex;
   flex-wrap: wrap;

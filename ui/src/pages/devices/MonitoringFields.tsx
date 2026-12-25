@@ -6,6 +6,7 @@
  */
 
 import { Pencil, Plus } from 'lucide-react';
+import { useRef } from 'react';
 import type { Credential, DeviceRow } from '@/api/types/core';
 import { Button } from '@/design/Button';
 import { Combobox } from '@/design/Combobox';
@@ -22,7 +23,7 @@ import {
   snmpLoginOptions,
   SNMP_PORT,
 } from './monitoring';
-import { SnmpLoginBox, type SnmpDraftState } from './SnmpLogin';
+import { CHOICE, SnmpLoginBox, useFocusFollows, type SnmpDraftState } from './SnmpLogin';
 import styles from './DeviceDrawer.module.css';
 
 export interface MonitoringFieldsProps {
@@ -62,6 +63,9 @@ export function MonitoringFields({
   others,
   autoFocus,
 }: MonitoringFieldsProps) {
+  const under = useRef<HTMLDivElement>(null);
+  useFocusFollows(draft.draft !== null, under);
+
   const off = !form.monitor_enabled;
   const known = logins ?? [];
   const missing = logins ? loginProblem(form, known) : null;
@@ -117,12 +121,12 @@ export function MonitoringFields({
             ? 'A simulated device has no SNMP agent. Its ports are read through its command line.'
             : form.transport === 'none'
               ? 'Traffic and errors on every port, processor and memory. The device has to have SNMP switched on.'
-              : 'Read every time, and lighter than logging in. Without it Nocturne logs in for the ports every few minutes.'}
+              : 'Lighter than logging in, and it can be asked more often. Without it Nocturne logs in every few minutes to read the ports.'}
         </p>
       </div>
 
       {form.monitor_snmp && !simulated && (
-        <div className={styles.under}>
+        <div className={styles.under} ref={under}>
           {draft.draft && (
             <SnmpLoginBox
               state={draft}
@@ -134,43 +138,30 @@ export function MonitoringFields({
               usedElsewhere={draft.draft.of ? askedWith(others, draft.draft.of) : 0}
             />
           )}
-          <div className={draft.draft ? styles.short : styles.row}>
-            {draft.draft === null && (
-              <Field
-                label="SNMP login"
-                hint={
-                  loginsError ??
-                  missing ??
-                  'The community or version 3 user the device answers to.'
-                }
-                error={wrong}
-              >
-                <Combobox
-                  data-autofocus={focusLogin || undefined}
-                  disabled={off}
-                  options={snmpLoginOptions(form, known)}
-                  value={snmpChoice(form, known)}
-                  onChange={(value) => onChange({ snmp_credential_id: value ?? '' })}
-                  placeholder={logins === null ? '' : 'Choose a login'}
-                  emptyText={
-                    logins === null
-                      ? 'The logins are being read'
-                      : 'No login with a community or a version 3 user'
-                  }
-                />
-              </Field>
-            )}
-            <Field label="SNMP port" error={said('monitor.snmp_port')}>
-              <Input
-                mono
-                inputMode="numeric"
+          {draft.draft === null && (
+            <Field
+              label="SNMP login"
+              hint={
+                loginsError ?? missing ?? 'The community or version 3 user the device answers to.'
+              }
+              error={wrong}
+            >
+              <Combobox
+                {...CHOICE}
+                data-autofocus={focusLogin || undefined}
                 disabled={off}
-                value={form.snmp_port}
-                placeholder={String(SNMP_PORT)}
-                onChange={(event) => onChange({ snmp_port: event.target.value })}
+                options={snmpLoginOptions(form, known)}
+                value={snmpChoice(form, known)}
+                onChange={(value) => onChange({ snmp_credential_id: value ?? '' })}
+                placeholder={logins === null ? '' : 'Choose a login'}
+                emptyText={
+                  logins === null
+                    ? 'The logins are being read'
+                    : 'No login with a community or a version 3 user'
+                }
               />
             </Field>
-          </div>
+          )}
 
           {draft.draft === null && (
             <div className={styles.inlineActions}>
@@ -212,22 +203,43 @@ export function MonitoringFields({
 
       {(form.monitor_icmp || form.monitor_snmp) && (
         <div className={styles.under}>
-          <Field
-            className={styles.short}
-            label="Ask every"
-            hint="In seconds, for the ping and SNMP alike: from 5 to a day."
-            error={said('monitor.interval_s')}
-          >
-            <Input
-              mono
-              inputMode="numeric"
-              disabled={off}
-              value={form.interval_s}
-              placeholder={String(INTERVAL_S)}
-              trailing="s"
-              onChange={(event) => onChange({ interval_s: event.target.value })}
-            />
-          </Field>
+          <div className={styles.pair}>
+            {form.monitor_snmp && !simulated && (
+              <Field
+                label="SNMP port"
+                hint="161, unless it was changed on the device."
+                error={said('monitor.snmp_port')}
+              >
+                <Input
+                  mono
+                  inputMode="numeric"
+                  disabled={off}
+                  value={form.snmp_port}
+                  placeholder={String(SNMP_PORT)}
+                  onChange={(event) => onChange({ snmp_port: event.target.value })}
+                />
+              </Field>
+            )}
+            <Field
+              label="Ask every"
+              hint={
+                form.monitor_icmp && form.monitor_snmp && !simulated
+                  ? 'In seconds, by ping and SNMP alike: from 5 to a day.'
+                  : 'In seconds: from 5 to a day.'
+              }
+              error={said('monitor.interval_s')}
+            >
+              <Input
+                mono
+                inputMode="numeric"
+                disabled={off}
+                value={form.interval_s}
+                placeholder={String(INTERVAL_S)}
+                trailing="s"
+                onChange={(event) => onChange({ interval_s: event.target.value })}
+              />
+            </Field>
+          </div>
         </div>
       )}
 

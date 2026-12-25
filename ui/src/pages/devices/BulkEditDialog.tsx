@@ -5,7 +5,7 @@
  */
 
 import { Plus } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   BulkUpdateResult,
@@ -34,7 +34,7 @@ import {
   type Edits,
 } from './bulk';
 import { draftTouched, holdsSnmp, INTERVAL_S, SNMP_PORT, snmpWords } from './monitoring';
-import { SnmpLoginBox, useSnmpDraft } from './SnmpLogin';
+import { CHOICE, SnmpLoginBox, useFocusFollows, useSnmpDraft } from './SnmpLogin';
 import styles from './BulkEditDialog.module.css';
 
 type TextKey = 'site' | 'role' | 'profile' | 'credential_id' | 'snmp_credential_id' | 'snmp_port';
@@ -92,6 +92,8 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
     invalidateOn: ['devices.changed'],
   });
   const snmp = useSnmpDraft(credentials.data ?? []);
+  const form = useRef<HTMLDivElement>(null);
+  useFocusFollows(snmp.draft !== null, form);
   const bulk = useRpcMutation<BulkUpdateResult, DeviceBulkUpdateParams>('devices.bulk_update', {
     invalidates: ['devices.'],
     errorToast: 'The devices were not changed',
@@ -172,7 +174,7 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
         </>
       }
     >
-      <div className={styles.form}>
+      <div className={styles.form} ref={form}>
         <ArmedRow label="Site" armed={edits.site !== null} onArm={(armed) => armText('site', armed)}>
           <Input
             aria-label="Site"
@@ -281,6 +283,7 @@ function OpenDialog({ onClose, ids }: Omit<BulkEditDialogProps, 'open'>) {
         >
           <div className={styles.withButton}>
             <Combobox
+              {...CHOICE}
               aria-label="SNMP login"
               disabled={edits.snmp_credential_id === null}
               options={[
