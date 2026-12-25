@@ -91,6 +91,10 @@ describe('what the settings ask of this screen', () => {
     page.setThisScreen({ muted_until: 'manual' });
     await expect(page.playSample('double')).resolves.toBe('played');
     expect(audio.frequencies()).toEqual([660, 660]);
+    // Pressed again while it sounds: it starts over, and does not sound twice at once.
+    expect(audio.notes.map((note) => note.until < note.at + 0.119)).toEqual([false, false]);
+    await expect(page.playSample('alarm')).resolves.toBe('played');
+    expect(audio.notes.map((note) => note.until < note.at + 0.119)).toEqual([true, true, false, false, false]);
     // No sound of one's own was chosen.
     await expect(page.playSample('own')).resolves.toBe('unavailable');
     await expect(page.turnOnSound()).resolves.toBe(true);

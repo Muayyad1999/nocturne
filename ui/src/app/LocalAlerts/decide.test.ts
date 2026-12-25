@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AlertsChangedEvent } from '@/api/types/monitor';
+import type { AlertsChangedEvent, ScreenSettings } from '@/api/types/monitor';
 import {
   channelFor,
   decideNotice,
@@ -17,7 +17,7 @@ import {
   testSound,
   type ScreenContext,
 } from './decide';
-import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
+import { DEFAULT_SCREEN, firing, screenChannel, screenHarness, T0 } from './harness.fixture';
 
 function context(patch: Partial<ScreenContext> = {}): ScreenContext {
   return {
@@ -88,11 +88,11 @@ describe('deciding', () => {
 
   it('reads nothing but screen channels, and has no sound for a severity a channel does not name', () => {
     const mail = screenChannel('mail', { kind: 'email' });
-    const bare = screenChannel('bare');
-    expect([...screenChannels([mail, { ...bare, screen: null }, screenChannel('night')]).keys()]).toEqual(['night']);
+    const bare = { ...screenChannel('bare'), screen: null };
+    expect([...screenChannels([mail, bare, screenChannel('night')]).keys()]).toEqual(['night']);
     expect(screenChannels(undefined).size).toBe(0);
-    const { info: _none, ...sounds } = bare.screen!.sounds;
-    expect(soundFor({ severity: 'info' }, { ...bare.screen!, sounds: sounds as typeof bare.screen.sounds })).toBe('none');
+    const { info: _none, ...sounds } = DEFAULT_SCREEN.sounds;
+    expect(soundFor({ severity: 'info' }, { ...DEFAULT_SCREEN, sounds: sounds as ScreenSettings['sounds'] })).toBe('none');
   });
 
   it('is never for an alert that needs nobody any more, or that this screen would not list', () => {

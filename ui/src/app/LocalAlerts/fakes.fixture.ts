@@ -137,9 +137,11 @@ export function fakeActivation() {
  */
 export function fakeSpeech(voices: { voiceURI: string; lang: string; localService: boolean }[], { endless = false } = {}) {
   const lines: string[] = [];
+  const utterances: SpeechSynthesisUtterance[] = [];
   let cancelled = 0;
   return {
     lines,
+    utterances,
     get cancelled() {
       return cancelled;
     },
@@ -147,6 +149,7 @@ export function fakeSpeech(voices: { voiceURI: string; lang: string; localServic
       synthesis: {
         speak(utterance: SpeechSynthesisUtterance) {
           lines.push(utterance.text);
+          utterances.push(utterance);
           if (!endless) queueMicrotask(() => utterance.onend?.(new Event('end') as SpeechSynthesisEvent));
         },
         cancel() {

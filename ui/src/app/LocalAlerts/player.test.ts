@@ -31,13 +31,15 @@ function item(patch: Partial<BurstItem>): BurstItem {
   return { key: 'a:0', alertId: 'a', slot: 0, kind: 'firing', severity: 'critical', sound: 'siren', stage: 'firing', own: false, line: null, ...patch };
 }
 
+const FRENCH = { voiceURI: 'Test French', lang: 'fr-FR', localService: true };
+
 /** The player with an audio context that runs. */
 async function player(ownSound: () => Promise<AudioBuffer | null> = async () => null) {
   const audio = fakeAudio({ allowed: true });
   const context = new audio.Context();
   await context.resume();
   const output = createOutput(context, 70);
-  const speech = fakeSpeech([LOCAL_VOICE], { endless: true });
+  const speech = fakeSpeech([LOCAL_VOICE, FRENCH], { endless: true });
   const made = createPlayer({ gate: { output: () => output }, speaker: createSpeaker(speech.apis, () => {}), ownSound });
   const play = (sound: BurstItem | null, alerts: string[] | null, line: string | null = null) => {
     const answers = alerts && new Set(alerts);
@@ -143,6 +145,19 @@ describe('one sound at a time', () => {
     expect([worse.audio.frequencies().length, worse.audio.buffers.length]).toEqual([0, 1]);
   });
 
+  it('anything sounds after one that was stopped in the middle, however serious that was', async () => {
+    const { audio, player: made, play } = await player(async () => GONG);
+    // Nothing plays yet: an answer and a mute have nothing to stop.
+    made.answered('a');
+    made.hush();
+    play(item({ own: true }), ['a']);
+    await pass(3_000);
+    made.answered('a');
+    play(item({ key: 'b:0', alertId: 'b', severity: 'low', sound: 'chime' }), ['b']);
+    expect(audio.frequencies()).toEqual([1046.5, 1318.51]);
+    expect(audio.notes[0]?.at).toBeCloseTo(3.03);
+  });
+
   it('the last moment of a sound is left alone, and the next one begins at its end', async () => {
     const { audio, play } = await player();
     play(item({}), ['a']);
@@ -165,6 +180,22 @@ describe('one sound at a time', () => {
     made.hush();
     expect(audio.buffers[0]?.until).toBeCloseTo(1.03);
     expect(speech.cancelled).toBe(1);
+  });
+
+  it("a line is said in this screen's voice and at its volume, and nothing at all while no sound can play", async () => {
+    const speech = fakeSpeech([LOCAL_VOICE, FRENCH]);
+    const audio = fakeAudio({ allowed: true });
+    const output = createOutput(new audio.Context(), 70);
+    let runs = false;
+    const made = createPlayer({ gate: { output: () => (runs ? output : null) }, speaker: createSpeaker(speech.apis, () => {}), ownSound: async () => null });
+    const burst = { sound: item({}), soundFor: null, line: 'Critical alert: Device down.', lineFor: null };
+    made.play(burst, { volume: 30, voice: 'Test French' });
+    expect([audio.notes, speech.lines]).toEqual([[], []]);
+    runs = true;
+    made.play(burst, { volume: 30, voice: 'Test French' });
+    expect(speech.utterances).toMatchObject([{ voice: FRENCH, lang: 'fr-FR', volume: 0.3 }]);
+    expect(audio.frequencies()).toHaveLength(8);
+    expect(output.gain.gain.value).toBeCloseTo(0.09);
   });
 
   it('a line waiting behind another is taken back when its alert is answered', async () => {
