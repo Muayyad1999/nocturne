@@ -1,0 +1,436 @@
+[
+ {
+  "name": "scan: names shared in a scan are not looked at when it is read",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "    identify::name_together(hosts);\n    Ok(())",
+  "new": "    Ok(())",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::naming"
+ },
+ {
+  "name": "scan: silent hosts are announced past the cap",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "        report(ctx, sweep.scan_id, sweep.streamed, found);",
+  "new": "        report(ctx, sweep.scan_id, &AtomicU64::new(0), found);",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "scan: silent hosts' names are asked one after another",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "        .buffered(concurrency.max(1));",
+  "new": "        .buffered(1);",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "scan: the neighbour pass cannot be stopped",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "ctx.race(async { Ok(named.next().await) }).await?",
+  "new": "Ok::<_, AppError>(named.next().await)?",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "scan: a stop in the neighbour pass is recorded as finished",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "            Err(error) if error.code == \"cancelled\" => true,",
+  "new": "            Err(error) if error.code == \"cancelled\" => false,",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "scan: only new keeps what is managed, ignored or in a lab",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "    if params.only_new {\n        hosts.retain(Found::is_new);",
+  "new": "    if params.only_new && hosts.is_empty() {\n        hosts.retain(Found::is_new);",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::records tests::sweeping tests::adding"
+ },
+ {
+  "name": "scan: every page of finds is the first",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": ".skip(offset).take(limit)",
+  "new": ".skip(offset.min(0)).take(limit)",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::records tests::sweeping"
+ },
+ {
+  "name": "scan: deleting a running scan lets it go on sending",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "            && jobs::cancel(app, &scan.job_id).is_ok()",
+  "new": "            && jobs::cancel(app, \"\").is_ok()",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::records tests::sweeping"
+ },
+ {
+  "name": "scan: finished sweeps pile up past what the settings keep",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "    db::prune(&app)?;",
+  "new": "    let _ = &app;",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::records tests::sweeping"
+ },
+ {
+  "name": "scan: public addresses may be swept although the settings say no",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "    if request.allow_public && !settings.allow_public {",
+  "new": "    if request.allow_public && !settings.allow_public && request.icmp && !request.icmp {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping tests::targets"
+ },
+ {
+  "name": "scan: a failed scan stays running",
+  "file": "crates/nocturne-discovery/src/scan.rs",
+  "old": "                crate::db::fail_scan(ctx.app(), &scan_id, &error.message);",
+  "new": "                let _ = &scan_id;",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::records tests::sweeping"
+ },
+ {
+  "name": "identify: a name shared by many is given as it is",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "        (None, Some(name)) if sharing > 1 => (",
+  "new": "        (None, Some(name)) if sharing > 1_000 => (",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::naming"
+ },
+ {
+  "name": "identify: localhost is a name like any other",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": " && !name.eq_ignore_ascii_case(\"localhost\"))",
+  "new": ")",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::naming"
+ },
+ {
+  "name": "identify: what a device calls itself keeps its line breaks",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "        .map(one_line)\n",
+  "new": "        .map(str::to_string)\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::naming tests::adding"
+ },
+ {
+  "name": "identify: SNMP is asked on after an agent answered",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "                break;\n            }\n            // An agent that answers nothing",
+  "new": "            }\n            // An agent that answers nothing",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "identify: evidence of a name piles up with every read",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "        Some(said) => *said = line,",
+  "new": "        Some(_) => found.evidence.push(line),",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::naming"
+ },
+ {
+  "name": "identify: reverse DNS is asked though the scan said not to",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "    if !context.resolve_names {\n        return;\n    }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "identify: the ports of a host take no permit",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "    for _ in &context.ports {\n        context.rate.permit().await;\n    }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "identify: the address on an interface of a managed device is a new find",
+  "file": "crates/nocturne-discovery/src/identify.rs",
+  "old": "                    if let Some(address) = normalise(address) {\n                        scope",
+  "new": "                    if let Some(address) = normalise(address).filter(|a| a.is_empty()) {\n                        scope",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping tests::crawling"
+ },
+ {
+  "name": "add: devices are added without an entry in the audit log",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "        app.audit(\n            \"discovery.add\",\n            None,",
+  "new": "        let _ = (\n            \"discovery.add\",\n            None::<&str>,",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::adding"
+ },
+ {
+  "name": "add: an ignored address gets no entry in the audit log",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "                app.audit(\n                    \"discovery.ignore\",\n                    None,",
+  "new": "                let _ = (\n                    \"discovery.ignore\",\n                    None::<&str>,",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::adding"
+ },
+ {
+  "name": "add: the site the import names is not used",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "        .filter(|site| !site.is_empty())",
+  "new": "        .filter(|site| site.is_empty())",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::adding"
+ },
+ {
+  "name": "add: the credential the import names is not attached",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "            credential_id: row.credential_id.clone(),",
+  "new": "            credential_id: row.credential_id.clone().filter(|id| id.is_empty()),",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::adding"
+ },
+ {
+  "name": "add: a name taken in the inventory is given again",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "        let (name, why) = if self.taken.contains(&key) {",
+  "new": "        let (name, why) = if self.taken.contains(&key) && key.is_empty() {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::naming tests::adding"
+ },
+ {
+  "name": "add: a device's notes do not say how it was found",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "    for evidence in &row.evidence {\n        lines.push",
+  "new": "    for evidence in row.evidence.iter().take(0) {\n        lines.push",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::adding"
+ },
+ {
+  "name": "add: devices added are not announced",
+  "file": "crates/nocturne-discovery/src/add.rs",
+  "old": "            \"discovery.added\",",
+  "new": "            \"discovery.addedd\",",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::adding"
+ },
+ {
+  "name": "crawl: the first address past the cap hides the managed ones after it",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "                crawl.left_out += 1;\n                continue;",
+  "new": "                crawl.left_out += 1;\n                break;",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling"
+ },
+ {
+  "name": "crawl: another spelling of a kept-out address is probed",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    let address = targets::canonical(text.split('/').next()?.parse().ok()?);",
+  "new": "    let address: IpAddr = text.split('/').next()?.parse().ok()?;",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling"
+ },
+ {
+  "name": "crawl: devices it adds get a shared name each",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    identify::name_together(&mut finds);\n",
+  "new": "    let _ = &mut finds;\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::naming tests::crawling"
+ },
+ {
+  "name": "crawl: all of a great many seeds are named",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "        .take(SEEDS_NAMED)\n",
+  "new": "        .take(usize::MAX)\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling"
+ },
+ {
+  "name": "crawl: next hops past the first 128 are dropped in silence",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "        if hops.len() > ROUTES_PER_DEVICE {\n            ctx.device(",
+  "new": "        if hops.len() > usize::MAX - 1 {\n            ctx.device(",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling"
+ },
+ {
+  "name": "crawl: a device it adds has no credential",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "            credential_id: seed.credential_id.clone(),",
+  "new": "            credential_id: seed.credential_id.clone().filter(|id| id.is_empty()),",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling"
+ },
+ {
+  "name": "crawl: it goes deeper than the settings allow",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    let depth = request.depth.clamp(1, settings.max_crawl_depth);",
+  "new": "    let depth = request.depth.clamp(1, 8);",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling tests::sweeping"
+ },
+ {
+  "name": "crawl: a broadcast or multicast address in a table is probed",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    if targets::unprobeable(address).is_some() || address.is_loopback() {",
+  "new": "    if address.is_loopback() {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling"
+ },
+ {
+  "name": "crawl: the MAC a seed's table holds is not kept",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    found.mac = Some(mac);\n",
+  "new": "    let _ = mac;\n",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling"
+ },
+ {
+  "name": "crawl: it starts without an entry in the audit log",
+  "file": "crates/nocturne-discovery/src/crawl.rs",
+  "old": "    app.audit(\n        \"discovery.crawl\",\n        None,",
+  "new": "    let _ = (\n        \"discovery.crawl\",\n        None::<&str>,",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling"
+ },
+ {
+  "name": "targets: a kept-out host is probed under its IPv6 spelling",
+  "file": "crates/nocturne-discovery/src/targets.rs",
+  "old": "expanded.into_iter().map(canonical)",
+  "new": "expanded.into_iter()",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::targets"
+ },
+ {
+  "name": "targets: a kept-out block in IPv6 spelling keeps nothing out",
+  "file": "crates/nocturne-discovery/src/targets.rs",
+  "old": "            blocks.push(canonical_block(block));",
+  "new": "            blocks.push(block);",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::targets"
+ },
+ {
+  "name": "targets: an address named twice is probed twice",
+  "file": "crates/nocturne-discovery/src/targets.rs",
+  "old": "            if seen.insert(address) {",
+  "new": "            if seen.insert(address) || !plan.addresses.is_empty() {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::targets"
+ },
+ {
+  "name": "settings: a scan may ask for more than they allow",
+  "file": "crates/nocturne-discovery/src/settings.rs",
+  "old": "            asked => asked.min(allowed),",
+  "new": "            asked => asked.max(allowed),",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "settings: ones that cannot be read are taken for the defaults",
+  "file": "crates/nocturne-discovery/src/settings.rs",
+  "old": "            nocturne_app::settings::get(app, SECTION).map_err(|error| {\n                AppError::invalid(format!(\n                    \"what a scan may touch is not known, so none can start: {}\",\n                    error.message\n                ))\n            })?;",
+  "new": "            nocturne_app::settings::get(app, SECTION).unwrap_or_default();",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping tests::records"
+ },
+ {
+  "name": "lib: a write to the settings is not checked",
+  "file": "crates/nocturne-discovery/src/lib.rs",
+  "old": "    nocturne_app::settings::check_writes(builder, settings::SECTION, settings::check_write);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping"
+ },
+ {
+  "name": "lib: a scan the last run left running stays so",
+  "file": "crates/nocturne-discovery/src/lib.rs",
+  "old": "    db::close_interrupted(builder.store());\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::records tests::sweeping"
+ },
+ {
+  "name": "db: unreadable settings prune by the defaults",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "    let Ok(settings) = DiscoverySettings::load(app) else {\n        return Ok(0);\n    };",
+  "new": "    let settings = DiscoverySettings::load(app).unwrap_or_default();",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping tests::records"
+ },
+ {
+  "name": "db: an ignored address in IPv6 spelling is another one",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "        .map(|address| targets::canonical(address).to_string())",
+  "new": "        .map(|address: std::net::IpAddr| address.to_string())",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::adding tests::targets"
+ },
+ {
+  "name": "db: the finds of a deleted scan are written back",
+  "file": "crates/nocturne-discovery/src/db.rs",
+  "old": "    if app.store().get::<Scan>(SCANS, scan_id)?.is_none() {\n        return Ok(());\n    }\n",
+  "new": "",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::records tests::sweeping"
+ },
+ {
+  "name": "suggest: a port with nothing plugged in is offered",
+  "file": "crates/nocturne-discovery/src/suggest.rs",
+  "old": "        if interface.is_loopback || !interface.is_up {",
+  "new": "        if interface.is_loopback {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::suggesting"
+ },
+ {
+  "name": "suggest: an IPv6 link is offered as a sweep",
+  "file": "crates/nocturne-discovery/src/suggest.rs",
+  "old": "    hosts > 1 && (block.addr().is_ipv4() || hosts <= u64::from(MAX_HOSTS_LIMIT))",
+  "new": "    hosts > 1 && (block.addr().is_ipv4() || hosts >= u64::from(MAX_HOSTS_LIMIT))",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::suggesting"
+ },
+ {
+  "name": "suggest: too large is measured against no setting",
+  "file": "crates/nocturne-discovery/src/suggest.rs",
+  "old": "                too_large: hosts > u64::from(settings.max_hosts),",
+  "new": "                too_large: hosts > 4_096,",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::suggesting"
+ },
+ {
+  "name": "snmp: a credential without SNMP is left out in silence",
+  "file": "crates/nocturne-discovery/src/snmp.rs",
+  "old": "        let auth = build_auth(&record.name, &record.snmp, &secrets)?;",
+  "new": "        let Ok(auth) = build_auth(&record.name, &record.snmp, &secrets) else {\n            continue;\n        };",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping tests::crawling"
+ },
+ {
+  "name": "snmp: a credential named twice is asked twice",
+  "file": "crates/nocturne-discovery/src/snmp.rs",
+  "old": "        if resolved.iter().any(|known: &Credential| &known.id == id) {",
+  "new": "        if resolved.iter().any(|known: &Credential| &known.id == id && id.is_empty()) {",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::sweeping tests::crawling"
+ },
+ {
+  "name": "model: a find inside a lab counts as new",
+  "file": "crates/nocturne-discovery/src/model.rs",
+  "old": "        self.device_id.is_none() && !self.ignored && self.lab_id.is_none()",
+  "new": "        self.device_id.is_none() && !self.ignored",
+  "test": "cargo test -p nocturne-discovery --lib -- tests::crawling tests::records"
+ },
+ {
+  "name": "ScanView: a tick under a second search drops the first",
+  "file": "ui/src/pages/discovery/ScanView.tsx",
+  "old": "tickedWith(before, rows.map(findKey), ticked)",
+  "new": "tickedWith([], rows.map(findKey), ticked)",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "ScanDrawer: seeds ticked under a second search drop the first",
+  "file": "ui/src/pages/discovery/ScanDrawer.tsx",
+  "old": "tickedWith(crawl.seedIds, seeds.map((device) => device.id), ticked)",
+  "new": "tickedWith([], seeds.map((device) => device.id), ticked)",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "ScanDrawer: settings nobody read are said to refuse public space",
+  "file": "ui/src/pages/discovery/ScanDrawer.tsx",
+  "old": "  if (settings.data) return <p className={styles.note}>{refused}</p>;",
+  "new": "  if (settings) return <p className={styles.note}>{refused}</p>;",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "data: what streams in is put into a filtered list",
+  "file": "ui/src/pages/discovery/data.ts",
+  "old": "    streamed: running && !filtered ? current.hosts : NONE,",
+  "new": "    streamed: running ? current.hosts : NONE,",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "data: a filtered list is not read again while finds stream in",
+  "file": "ui/src/pages/discovery/data.ts",
+  "old": "    if (payload.scan_id === scanId && filtered) again.ask();",
+  "new": "    if (payload.scan_id === scanId && filtered) void again;",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "live: the last of a burst is forgotten",
+  "file": "ui/src/pages/discovery/live.ts",
+  "old": "      else waiting = setTimeout(go, left);",
+  "new": "      else void left;",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "live: a crawl that left addresses out does not say so",
+  "file": "ui/src/pages/discovery/live.ts",
+  "old": "  const more = scan.planned - scan.found;",
+  "new": "  const more = scan.found - scan.planned;",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "requests: a port list by service names is refused",
+  "file": "ui/src/pages/discovery/requests.ts",
+  "old": "const PORT_LIST = /^[\\w\\s,;*-]+$/;",
+  "new": "const PORT_LIST = /^[\\d\\s,-]+$/;",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "AddDialog: the login chosen for the devices is not sent",
+  "file": "ui/src/pages/discovery/AddDialog.tsx",
+  "old": "  if (defaults.credentialId) set.credential_id = defaults.credentialId;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ },
+ {
+  "name": "reading: a find that is ignored reads as new",
+  "file": "ui/src/pages/discovery/reading.ts",
+  "old": "  if (found.ignored) return 'ignored';\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/discovery"
+ }
+]
