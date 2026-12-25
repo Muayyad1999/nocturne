@@ -39,6 +39,13 @@ export interface ChatBootstrap {
   select: (id: string) => void;
 }
 
+/**
+ * The conversation being made, if one is. One for all windows and not one
+ * each: the dock and the screen show the same conversation, and both find
+ * the list empty at the same moment.
+ */
+let creating: Promise<string> | null = null;
+
 /** Keeps a chat selected, creating the first one when there is none. */
 export function useChatBootstrap(): ChatBootstrap {
   const queryClient = useQueryClient();
@@ -49,7 +56,8 @@ export function useChatBootstrap(): ChatBootstrap {
   const [error, setError] = useState<RpcError | null>(null);
   // One automatic create per reason to try: a provider appearing is a new one.
   const tried = useRef<string>('');
-  const inFlight = useRef<Promise<string> | null>(null);
+  // The open conversation, once the list had it.
+  const listed = useRef<string | null>(null);
 
   /**
    * Single-flight. The first message of a session can ask for a chat from two
@@ -58,8 +66,7 @@ export function useChatBootstrap(): ChatBootstrap {
    * chats would mean the answer arriving in the one nobody is looking at.
    */
   const create = (fromChatId?: string): Promise<string> => {
-    const existing = inFlight.current;
-    if (existing) return existing;
+    if (creating) return creating;
     const started = rpc<Chat>('ai.chats.create', fromChatId ? { from_chat_id: fromChatId } : {})
       .then(async (chat) => {
         await invalidateMethods(queryClient, ['ai.chats.']);
@@ -69,20 +76,30 @@ export function useChatBootstrap(): ChatBootstrap {
         return chat.id;
       })
       .finally(() => {
-        inFlight.current = null;
+        creating = null;
       });
-    inFlight.current = started;
+    creating = started;
     return started;
   };
 
   const known = chats.data;
   useEffect(() => {
     if (!known) return;
-    if (chatId && known.some((chat) => chat.id === chatId)) return;
+    if (chatId && known.some((chat) => chat.id === chatId)) {
+      listed.current = chatId;
+      return;
+    }
     const newest = known[0];
     if (newest) {
       setChatId(newest.id);
       return;
+    }
+    // The only one there was has been deleted: a reason of its own to make
+    // another, and none to go on showing what is gone. One the list has not
+    // had yet is another matter: it was made a moment ago.
+    if (chatId && chatId === listed.current) {
+      setChatId(null);
+      tried.current = '';
     }
     if (tried.current === 'empty') return;
     tried.current = 'empty';
@@ -118,7 +135,7 @@ export function useChatBootstrap(): ChatBootstrap {
     // pressing Enter right after *New chat* must not put it in the old one.
     // Otherwise the store, never the closure, says which chat is current.
     ensureChat: async () =>
-      inFlight.current ?? useCurrentChat.getState().chatId ?? (await create()),
+      creating ?? useCurrentChat.getState().chatId ?? (await create()),
     select: (id) => setChatId(id),
   };
 }
