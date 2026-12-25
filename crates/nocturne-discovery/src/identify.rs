@@ -572,7 +572,7 @@ pub struct Match {
 pub struct Known {
     real: HashMap<String, Match>,
     labs: HashMap<String, HashMap<String, Match>>,
-    /// Device id → lab, for the devices that are in one.
+    /// Device id → lab, for the devices whose record names one.
     lab_devices: HashMap<String, String>,
 }
 
@@ -585,7 +585,7 @@ impl Known {
         };
         let devices: Vec<Device> = app.store().list(DEVICES)?;
         for device in &devices {
-            if let Some(lab) = consoles.lab_of(device) {
+            if let Some(lab) = lab_of(device) {
                 known.lab_devices.insert(device.id.clone(), lab);
             }
             if let Some(address) = normalise(&device.address) {
@@ -605,8 +605,7 @@ impl Known {
             let Some(device) = devices.iter().find(|device| device.id == stored.device_id) else {
                 continue;
             };
-            let lab = known.lab_devices.get(&device.id).cloned();
-            let scope = known.scope(lab);
+            let scope = known.scope(consoles.lab_of(device));
             for interface in stored.typed::<Interface>() {
                 for cidr in interface.ipv4.iter().chain(interface.ipv6.iter()) {
                     let address = cidr.split('/').next().unwrap_or_default();
@@ -640,7 +639,9 @@ impl Known {
         }
     }
 
-    /// The lab a device of the inventory is in, if it is in one.
+    /// The lab a device's record says it is in. Not whether it is a served
+    /// console today: that says nothing about what it was when an old scan
+    /// read it.
     pub fn lab_of_device(&self, device_id: &str) -> Option<&str> {
         self.lab_devices.get(device_id).map(String::as_str)
     }

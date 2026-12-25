@@ -1184,12 +1184,27 @@ async fn a_lab_console_served_over_ssh_is_crawled_as_the_lab_device_it_is() {
     // Once the console is no longer served there, whatever answers at that
     // address and port is an ordinary device, and so are its neighbours.
     *lab.app.state::<Exposed>().0.lock() = Some(Vec::new());
-    crawl(
+    let (real, _) = crawl(
         &lab,
         json!({"seed_device_ids": [console], "depth": 1, "use_arp": false}),
     )
     .await;
     assert!(!probes.sent().is_empty());
+
+    // What each scan found stays what it was, whatever is served there later.
+    for (served, scan, lab_id) in [
+        (true, &real, Value::Null),
+        (false, &scan_id, json!("testlab")),
+    ] {
+        if served {
+            serve_console(&lab, "SW1", &server.local_addr().to_string());
+        } else {
+            *lab.app.state::<Exposed>().0.lock() = Some(Vec::new());
+        }
+        for host in support::hosts(&lab.app, scan).await {
+            assert_eq!(host["lab_id"], lab_id, "served now: {served}: {host:#}");
+        }
+    }
 }
 
 #[tokio::test]
