@@ -558,8 +558,8 @@ device is judged down, before anybody is told:
 * its *witnesses* are its asked parents (looking through those that are not)
   and up to 50 devices that share its port. Each one that has not been polled
   since this device's first unanswered poll — `first_failed_at` in the
-  `DeviceRecord`, a field `spec-physical.md` wants as well (its D2, with
-  `last_ok_at`): whoever comes first writes both — is asked at the next tick
+  `DeviceRecord`, new beside `last_ok_at`; `spec-physical.md` wants it as well
+  (its D2) — is asked at the next tick
   whether it answers (the first part of a poll, without counters), and again
   every two seconds until it has answered or is judged down, through the same
   gate as every other poll;
@@ -2232,9 +2232,10 @@ counts it: "5 checks passed, 1 could not be made".
 switch with unsaved lines is saved, then restarted, and the page follows it
 until it is back.
 
-Built in: `changes`; defects 1 to 5 before it, with their tests; *Save it…* on
-a finding `follow-ups-2`. That the monitor and the map ask `carries_others` as
-well is one line in `parents` and one in `maps`.
+Built in: `changes`; defects 1 to 5 are being repaired before it
+(`eng-defects`), with their tests; *Save it…* on a finding `follow-ups-2`.
+That the monitor and the map ask `carries_others` as well is one line in
+`parents` and one in `maps`.
 
 ---
 
@@ -2293,7 +2294,8 @@ Tests: `a_lab_being_reset_keeps_its_picture`,
 `a_first_read_that_fails_is_a_page`, `a_reset_names_what_it_would_lose`,
 `powering_a_node_off_asks_for_that_node_only`.
 
-Built in: `lab`; `design/Kept` `pieces`.
+Being built, with the lab's other pages (11.8). `design/Kept` comes with
+`pieces`; until then the page keeps its picture itself.
 
 ### d. Types that say less than the wire
 
@@ -2487,9 +2489,8 @@ has been well for an hour is still "firing" (seen). The scan that closes a
 finding clears its alert (`alerts.clear`). Alerts open today without an open
 finding behind them are closed at the first scan.
 
-These three are being repaired now, with what else the testers found in the
-findings (`docs/dev/features/insights.md`). What comes after it, in
-`follow-ups-2`:
+These three are being repaired now (`apart-end`), with what else the testers
+found in the findings. What comes after it, in `follow-ups-2`:
 
 **A habit of the network is one alert.** A fresh demo raises twelve "high"
 alerts, two for each of six switches (seen): a default SNMP community, unsaved
@@ -2723,8 +2724,9 @@ it.
   it*.
 * A tab whose feature is not in the build is not there. The tab is in the
   address: `/devices/<id>/<tab>`.
-* A table of collected data has a search box (`/`): "3 of 412". `design/Table`
-  brings it (`search`), and it is on for every kind of data: the 300th MAC
+* A table of collected data has a search box (`/`): "3 of 412". It moves into
+  `design/Table` (`search`, with `finding`) and is on for every kind of data:
+  the 300th MAC
   address of a switch is found by typing four of its digits.
 * **Uptime** is the newest there is, on the page and in the list: the
   monitor's, once a minute, where the device is monitored (`monitor.device`,
@@ -2778,10 +2780,15 @@ Tests: `a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
 from an alert to the device, its terminal, its last change and its log lines,
 without the navigation rail.
 
+Being built, each with its tests of the list above: the login a device is
+monitored with (`dev-login`, `dev-try`), the import of devices (`dev-import`),
+and on today's page the uptime, the notes and the search box of its tables
+(`dev-page`).
+
 Built in: the names, the menu and the doors for tabs and the port's drawer
-`pieces`; the form, the page, the list, the terminal's address and `F6`, and
-both importers `devices`; that Monitoring's old address leads to the page
-`services`; the one drawer of a port `qos`; the strip `parents`.
+`pieces`; the one page with its tabs, the list, the terminal's address and
+`F6` `devices`; that Monitoring's old address leads to the page `services`;
+the one drawer of a port `qos`; the strip `parents`; IPAM's importer `leases`.
 
 ### 11.4 Finding anything
 
@@ -3054,9 +3061,11 @@ pages, with more rows than a page holds),
 `two_people_in_one_incident_lose_nothing`,
 `closing_the_desktop_window_asks_when_something_is_unsaved`.
 
+Being built: the three addresses of Operations, the handover, and what is
+typed there (`desk-handover`); two people in one incident (`desk-incidents`).
+
 Built in: `links.ts`, `design/CutLine` and `useUnsaved` `pieces`, so that
-whatever is new uses them from its first day; what is typed in Operations, the
-handover and two people in one record `words`; everything else `addresses`,
+whatever is new uses them from its first day; everything else `addresses`,
 which goes over every page that is there by then. The drawer of an alert
 follows its record with `parents`.
 
@@ -3143,7 +3152,8 @@ Tests: `an_event_lights_its_hop`, `the_list_goes_on_across_the_wrap`,
 `a_console_opens_from_outside_until_it_is_closed`,
 `one_switch_hides_the_lab_everywhere`.
 
-Built in: `lab`; the switch in the header `addresses`.
+Being built: `lab-true`, `lab-packets`, `lab-files` (part 13). The switch in
+the header is built in `addresses`.
 
 ### 11.9 A network from requirements
 
@@ -3183,7 +3193,7 @@ Tests: `every_problem_is_shown_at_once`,
 `a_design_is_built_started_and_checked`,
 `devices_without_a_configuration_are_named`.
 
-Built in: `design`.
+Being built: `lab-design`.
 
 ### 11.10 Configurations: rules of one's own, comparing, taking along
 
@@ -3243,7 +3253,7 @@ Tests: `a_rule_is_tried_before_it_is_saved`,
 `a_tar_opens_in_any_program` (read back with a tar the tests have),
 `one_switch_makes_the_nightly_backup`.
 
-Built in: `config`.
+Being built: `cfg-versions`, `cfg-changed`, `cfg-rules`, `cfg-all` (part 13).
 
 ### 11.11 A copy of everything
 
@@ -3406,14 +3416,14 @@ Built in: `transfers`.
 |---|---|---|---|
 | 1 | Alerts | Operations' empty page says "Open one … from an alert, on the Monitoring screen"; an alert has no such button (seen). *Open an incident…* and *Add to an incident…* in its drawer (`incidents.create`, `.link`) | `parents` |
 | 2 | Alerts | An alert raised by an insight, a detection or a log rule says who raised it and leads nowhere (seen). `alerts.raise` and `Alert` gain `about: {kind, id}` — `finding`, `detection`, `log_rule`, and from here on `change` and `backup` —; the drawer shows *Open the finding* and so on. `?alert=<id>` in every place that names one: a finding, an incident (which prints its id today) | `parents`; each raiser passes it |
-| 3 | IPAM | A /30 between two routers and a loopback /32 are "100 %" in red (seen). A block of four addresses or fewer is meant to be full: neutral | `words` |
-| 4 | IPAM | `next_address` writes a time as thirteen digits, a disagreement about a device carries ids, two syncs at once make one block twice (read, `addresses.rs`, `sync.rs`): the time in words, names beside ids, one sync at a time | `words` |
-| 5 | Overview | "Needs attention" can show one alert only: `alerts.summary` answers one (`newest: Option<Alert>`, read and seen). It answers `worst: [Alert]` as well, five, by severity and then the newest, those nobody has first; `overview.get` passes them on, with "11 further" beside them | `parents`, `follow-ups-2` |
+| 3 | IPAM | A /30 between two routers and a loopback /32 are "100 %" in red (seen). A block of four addresses or fewer is meant to be full: neutral | being built: `ipam-true` |
+| 4 | IPAM | `next_address` writes a time as thirteen digits, a disagreement about a device carries ids, two syncs at once make one block twice (read, `addresses.rs`, `sync.rs`): the time in words, names beside ids, one sync at a time | being built: `ipam-true` |
+| 5 | Overview | "Needs attention" can show one alert only: `alerts.summary` answers one (`newest: Option<Alert>`, read and seen). It answers `worst: [Alert]` as well, five, by severity and then the newest, those nobody has first; `overview.get` passes them on, with "11 further" beside them | being built with what `alerts.list` answers: `desk-figures`; `worst` `parents`; read from it `wall` |
 | 6 | Overview | The map in small at the bottom, specified and missing: the wall's `map` tile | `wall` |
 | 7 | Automation | A run over fifty devices shows nothing until the last one is done. `runner.device {run_id, result}` as each finishes, and `runner.get` holds what there is | `follow-ups-2` |
 | 8 | Logs | An hour without lines and an hour in which the receiver was off look the same. The engine keeps when each receiver listened; `logs.histogram` says so for each bucket | `follow-ups-1` |
 | 9 | Logs | *Around this line* (`logs.around`), *Who says most* (`logs.top`), *Bursts* (`logs.bursts`): three methods no screen calls | `follow-ups-1` |
-| 10 | Incidents | *I'll take it*, in the list and on the page. The page can give an incident to somebody (`incidents.update {assignee}`); the list has the column "Who" and no way to fill it | `words` |
+| 10 | Incidents | *I'll take it*, in the list and on the page. The page can give an incident to somebody (`incidents.update {assignee}`); the list has the column "Who" and no way to fill it | being built: `desk-incidents` |
 | 11 | Header | The search box never gets narrower: its rule names a container nothing declares (`Header.module.css`) | `finding` |
 | 12 | Everywhere | *Ask the assistant* beside a device, an alert, a finding, a failed change and a piece of a configuration, specified and only in the terminal: `app/askAssistant.ts`, moved from there | `finding` |
 | 13 | Maps, Lab | `design/Viewport` fits before there is anything to fit; both pages repair it by hand: `fitKey` | `maps` |
@@ -3424,7 +3434,7 @@ Built in: `transfers`.
 | 18 | Automation | *Run…* on a playbook and *Draft a change…* on a template take the stored text while the editor shows another (read). As long as something is unsaved the buttons are *Save and run…* and *Save and draft…* | `routines` |
 | 19 | Automation | *Again for the 6 that did not answer* beside *Run again*, which keeps how the answers were to be read (`parse`: dropped today, read, `RunView.tsx`) | `follow-ups-2` |
 | 20 | Tools | Ping takes several names, sixteen at most, and runs until it is stopped (`count: 0`, which no screen sends): a line for each with the last answer, lowest, average, highest and lost, and a strip of the last sixty; a job for each, one [Stop] for all | `tools` |
-| 21 | IPAM | The form of an address takes the device from a list; *Ping it* stands beside an address; *Reserve…* asks how many and takes them side by side; a copied row holds the device's name | `leases` |
+| 21 | IPAM | The form of an address takes the device from a list; *Ping it* stands beside an address; *Reserve…* asks how many and takes them side by side; a copied row holds the device's name | being built: `ipam-true` |
 | 22 | Discovery | Another *Look for new devices every night* is one tick away from a scan (`schedules.save`, `discovery.scan`) | `last`, with that screen's builder |
 | 23 | Accessibility | A test that goes over every screen with axe-core's rules in both themes, and one with the keyboard only | `last` |
 
@@ -3449,16 +3459,16 @@ a device (11.3) was the worst of them. The others that matter:
 
 | Method | Never sent | What it would be for | Built in |
 |---|---|---|---|
-| `reports.generate`, `.save` | `filter`, `utc_offset_minutes` | a report about one building, one role, some devices; its times on the reader's clock | `routines` |
-| `handover.export`, `incidents.export` | `utc_offset_minutes` | the engine's comment says that the page sends the browser's; it does not, and a document from a server in another zone carries that zone's times | `words` |
+| `reports.generate`, `.save` | `filter`, `utc_offset_minutes` | a report about one building, one role, some devices; its times on the reader's clock | being built: `desk-figures` |
+| `handover.export`, `incidents.export` | `utc_offset_minutes` | the engine's comment says that the page sends the browser's; it does not, and a document from a server in another zone carries that zone's times | being built: `desk-handover` |
 | `changes.rollback` | `device_ids` | one of ten devices taken back (part 9) | `changes` |
 | `changes.list` | `cursor`, `device_id`, `origin` | older ones; one device's; what the assistant drafted | `changes` |
 | `runner.runs` | `kind`, `task_id` | the history of one task, found today among the newest runs only | `routines` |
 | `runner.compare` | `ignore` | lines that always differ, such as an uptime | `follow-ups-2` |
 | `ansible.run` | `extra_args` | tags, a start at a task | `routines` |
 | a playbook | `vars` | its variables, asked for before it starts | `routines` |
-| `labs.node.update`, `.add`, `labs.connectivity` | `host`; `name`; `nodes` | 11.8; the test between some nodes of a large lab | `lab` |
-| `ipam.next_address` | `skip_first` | "not among the first ten" | `leases` |
+| `labs.node.update`, `.add`, `labs.connectivity` | `host`; `name`; `nodes` | 11.8; the test between some nodes of a large lab | being built: `lab-files` |
+| `ipam.next_address` | `skip_first` | "not among the first ten" | being built: `ipam-true` |
 | `ai.providers.save` | `max_output_tokens` | a model that breaks off in the middle of an answer | `settings` |
 | `probe.history.delete`, `terminal.snippets.delete` | `ids` | several at once | `snmp-tool`, `transfers` |
 | `isp.invoice.run`, `.draft` | `customer_ids`; `allow_empty` | the bill of one customer | the ISP edition's own plan |
@@ -3537,8 +3547,8 @@ Tests: `a_window_for_one_device_stays_for_one_when_its_end_is_moved`,
 `a_window_at_ten_stays_at_ten_when_the_clocks_change`.
 
 Built in: the method and the windows `base`, the piece and the form of a
-window `pieces`, the words about labs `services` and `parents`, the policies
-`config`.
+window `pieces`, the words about labs `services` and `parents`; for policies
+the method `twins`, which has that crate open, and the form `addresses`.
 
 #### One port, changed
 
@@ -3692,8 +3702,8 @@ something always asks, and says what.
 
 Test: `reading_ten_devices_asks_nothing_and_changing_one_asks`.
 
-Built in: each with its page: `parents`, `config`, `devices`, `follow-ups-2`,
-`routines`.
+Built in: each with its page: `parents`, `devices`, `follow-ups-2`,
+`routines`; in Config, which is being built, with `addresses`.
 
 #### What to do when this fires
 
