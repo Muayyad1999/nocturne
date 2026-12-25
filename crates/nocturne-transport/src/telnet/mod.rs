@@ -25,7 +25,7 @@ pub(crate) mod protocol;
 
 use protocol::{
     AfterCr, BRK, Change, Event, IAC, Negotiator, OPT_ECHO, OPT_NAWS, OPT_SGA, OPT_TTYPE, Parser,
-    TTYPE_SEND, Token, encode_data, encode_terminal_type, encode_window_size,
+    TTYPE_SEND, Token, encode_terminal_type, encode_typed, encode_window_size,
 };
 
 const READ_BUFFER: usize = 16 * 1024;
@@ -278,6 +278,7 @@ async fn write_socket(
     window: &Window,
 ) -> WriteEnd {
     let mut input_open = true;
+    let mut after_cr = false;
     let mut wire = Vec::new();
     loop {
         wire.clear();
@@ -290,7 +291,7 @@ async fn write_socket(
                 None => return WriteEnd::InputClosed,
             },
             item = input.recv(), if input_open => match item {
-                Some(Input::Data(data)) => encode_data(&data, &mut wire),
+                Some(Input::Data(data)) => encode_typed(&data, &mut after_cr, &mut wire),
                 Some(Input::Resize { cols, rows }) => {
                     window.set(cols, rows);
                     if window.reported.load(Ordering::Acquire) {
@@ -331,6 +332,52 @@ mod tests {
         assert_eq!(params.port, 23);
         assert_eq!((params.cols, params.rows), (120, 40));
         assert_eq!(params.connect_timeout_ms, 10_000);
+    }
+
+    #[tokio::test]
+    async fn a_device_that_waits_for_a_telnet_line_end_sees_every_line() {
+        use tokio::io::AsyncReadExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Reads as RFC 854 has it: a line ends with CR LF or CR NUL, and a
+        // line feed alone ends nothing. It asks for no option, so nothing but
+        // what was typed arrives.
+        let device = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut text, mut lines) = (Vec::new(), Vec::new());
+            while lines.len() < 3 {
+                let read = socket.read_buf(&mut text).await.unwrap();
+                assert_ne!(read, 0, "closed after {lines:?} and {text:?}");
+                while let Some(at) = text
+                    .windows(2)
+                    .position(|pair| pair == b"\r\n" || pair == b"\r\0")
+                {
+                    let line: Vec<u8> = text.drain(..at + 2).take(at).collect();
+                    lines.push(String::from_utf8(line).unwrap());
+                }
+            }
+            lines
+        });
+
+        let connection = connect_telnet(&TelnetParams {
+            host: "127.0.0.1".into(),
+            port,
+            ..TelnetParams::default()
+        })
+        .await
+        .unwrap();
+        // What the command-line driver sends for Enter on most platforms, on
+        // RouterOS, and what a terminal sends.
+        for typed in ["admin\n", "secret\r", "show version\r\n"] {
+            connection.send(typed).await.unwrap();
+        }
+        let lines = tokio::time::timeout(std::time::Duration::from_secs(10), device)
+            .await
+            .expect("a line never ended for the device")
+            .unwrap();
+        assert_eq!(lines, ["admin", "secret", "show version"]);
+        connection.close().await;
     }
 
     #[test]

@@ -403,7 +403,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — appended to the user name when the driver authenticates (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). |
 | `init` | Commands sent once after login. |
 | `pager` | `pattern` of the "more" prompt and the `key` that continues (` ` on most, `d` on RouterOS). |
-| `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. |
+| `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. Over Telnet a `"\n"` goes out as `"\r\n"`, the only line end the standard knows. |
 | `exit` | How to log out politely. |
 | `errors` | Output patterns that mean the command was refused. |
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |

@@ -338,7 +338,9 @@ loop): accept server `WILL ECHO` / `WILL SGA`, answer `DO TTYPE` with the
 terminal type and `DO NAWS` with the window size (and send NAWS again on
 resize), refuse everything else; strip IAC sequences and sub-negotiations from
 the data stream even when split across TCP segments; escape `0xFF` in outgoing
-data; send `\r\0`/`\r\n` correctly; `Input::Break` → `IAC BRK`.
+data; send `\r\0`/`\r\n` correctly, and a line feed on its own as `\r\n`: it
+is what Enter is on most platforms, and a device that keeps to the standard
+waits for ever after it; `Input::Break` → `IAC BRK`.
 
 **Serial.** `serialport` crate (add it; avoid a hard libudev requirement —
 prefer `default-features = false` if port listing still works, and say what
