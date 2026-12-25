@@ -24,7 +24,7 @@ const LABS: &[(&str, &str)] = &[
 ];
 
 /// How many networks are thrown. Each takes a few hundred questions.
-const SEEDS: u64 = 24;
+const SEEDS: u64 = 300;
 
 // So few of each that two networks can hardly miss each other.
 const NAMES: &[&str] = &["SW1", "SW2", "SW3", "SW10", "CORE1", "CORE2", "R1", "FW1"];
@@ -404,56 +404,68 @@ impl Tally {
 }
 
 /// Throw a network where `stands` says, ask, throw the others beside it, and
-/// ask again.
-async fn nothing_changes(stands: In, others: &[In]) {
-    let mut tally = Tally::default();
-    for seed in 0..SEEDS {
-        let dice = &mut Dice(seed);
-        let app = any_app();
-        let devices = furnish(&app, dice, stands);
-        if let In::Lab(lab_id, lab) = stands {
+/// ask again. Returns the second answers.
+async fn one_network(seed: u64, stands: In, others: &[In]) -> Vec<Value> {
+    let dice = &mut Dice(seed);
+    let app = any_app();
+    let devices = furnish(&app, dice, stands);
+    if let In::Lab(lab_id, lab) = stands {
+        wire(&app, dice, lab_id, lab, &devices);
+    }
+    arrange(&app, dice, &devices, 100.0).await;
+    history::record(&app).await.expect("a first snapshot");
+    let questions = questions(dice, stands, &devices);
+    let algorithm = *dice.pick(&["layered", "force", "radial"]);
+    let layout = json!({"algorithm": algorithm, "save": false});
+    let before = answers(&app, &questions).await;
+    let laid_out = call(&app, "topology.autolayout", layout.clone()).await;
+    assert!(crossing(&before[0]).is_empty());
+
+    let count = 1 + dice.below(others.len());
+    for other in &others[..count] {
+        let devices = furnish(&app, dice, *other);
+        if let In::Lab(lab_id, lab) = other {
             wire(&app, dice, lab_id, lab, &devices);
         }
-        arrange(&app, dice, &devices, 100.0).await;
-        history::record(&app).await.expect("a first snapshot");
-        let questions = questions(dice, stands, &devices);
-        let algorithm = *dice.pick(&["layered", "force", "radial"]);
-        let layout = json!({"algorithm": algorithm, "save": false});
-        let before = answers(&app, &questions).await;
-        let laid_out = call(&app, "topology.autolayout", layout.clone()).await;
-        assert!(crossing(&before[0]).is_empty());
+        if dice.one_in(3) {
+            arrange(&app, dice, &devices, 10_000.0).await;
+        }
+    }
+    history::record(&app).await.expect("another snapshot");
+    let after = answers(&app, &questions).await;
+    for ((method, params), (before, after)) in questions.iter().zip(before.iter().zip(&after)) {
+        assert_eq!(
+            about(stands, params, after),
+            about(stands, params, before),
+            "seed {seed}: {method} {params}"
+        );
+    }
+    if matches!(stands, In::TheRealWorld) {
+        let again = call(&app, "topology.autolayout", layout).await;
+        for (id, place) in laid_out["positions"].as_object().expect("positions") {
+            let now = &again["positions"][id];
+            assert_eq!(now, place, "seed {seed}: {algorithm} moved {id}");
+        }
+    }
+    for params in [json!({"include_endpoints": true}), json!({"layer": "l3"})] {
+        let everything = call(&app, "topology.get", params).await;
+        assert_eq!(crossing(&everything), Vec::<&Value>::new(), "seed {seed}");
+    }
+    after
+}
 
-        let count = 1 + dice.below(others.len());
-        for other in &others[..count] {
-            let devices = furnish(&app, dice, *other);
-            if let In::Lab(lab_id, lab) = other {
-                wire(&app, dice, lab_id, lab, &devices);
-            }
-            if dice.one_in(3) {
-                arrange(&app, dice, &devices, 10_000.0).await;
-            }
-        }
-        history::record(&app).await.expect("another snapshot");
-        let after = answers(&app, &questions).await;
-        for ((method, params), (before, after)) in questions.iter().zip(before.iter().zip(&after)) {
-            assert_eq!(
-                about(stands, params, after),
-                about(stands, params, before),
-                "seed {seed}: {method} {params}"
-            );
-        }
-        if matches!(stands, In::TheRealWorld) {
-            let again = call(&app, "topology.autolayout", layout).await;
-            for (id, place) in laid_out["positions"].as_object().expect("positions") {
-                let now = &again["positions"][id];
-                assert_eq!(now, place, "seed {seed}: {algorithm} moved {id}");
-            }
-        }
-        for params in [json!({"include_endpoints": true}), json!({"layer": "l3"})] {
-            let everything = call(&app, "topology.get", params).await;
-            assert_eq!(crossing(&everything), Vec::<&Value>::new(), "seed {seed}");
-        }
-        tally.of(&after);
+fn nothing_changes(stands: In, others: &[In]) {
+    let mut tally = Tally::default();
+    for seed in 0..SEEDS {
+        // A runtime each: what an application does in the background goes on
+        // for as long as its runtime, and all of these at once are more than a
+        // machine has memory for.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("a runtime");
+        tally.of(&runtime.block_on(one_network(seed, stands, others)));
     }
     // Far fewer than there are, and far more than a mistake would leave.
     tally.at_least(&[
@@ -465,15 +477,15 @@ async fn nothing_changes(stands: In, others: &[In]) {
     ]);
 }
 
-#[tokio::test(start_paused = true)]
-async fn whatever_lab_is_built_nothing_changes_in_the_real_network() {
+#[test]
+fn whatever_lab_is_built_nothing_changes_in_the_real_network() {
     let labs: Vec<In> = LABS.iter().map(|(id, name)| In::Lab(id, name)).collect();
-    nothing_changes(In::TheRealWorld, &labs).await;
+    nothing_changes(In::TheRealWorld, &labs);
 }
 
-#[tokio::test(start_paused = true)]
-async fn whatever_is_built_beside_a_lab_nothing_changes_in_the_lab() {
+#[test]
+fn whatever_is_built_beside_a_lab_nothing_changes_in_the_lab() {
     let campus = In::Lab("campus", "Campus");
     let others = [In::TheRealWorld, In::Lab("branch", "Branch")];
-    nothing_changes(campus, &others).await;
+    nothing_changes(campus, &others);
 }

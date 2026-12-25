@@ -290,7 +290,7 @@ async fn the_links_of_the_whole_map_are_asked_for_and_not_those_of_a_view() {
 // ------------------------------------------------ any network, any others
 
 /// How many networks are thrown.
-const SEEDS: u64 = 24;
+const SEEDS: u64 = 300;
 
 // So few of each that two networks can hardly miss each other.
 const NAMES: &[&str] = &["SW1", "SW2", "SW3", "SW4", "CORE1", "CORE2", "R1", "R2"];
@@ -413,31 +413,46 @@ fn furnish(app: &App, dice: &mut Dice, stands: In) -> BTreeSet<String> {
 }
 
 /// Throw a network where `stands` says, scan, throw the others beside it, and
-/// scan again.
-async fn nothing_changes(stands: In, others: &[In]) {
+/// scan again. Returns the checks that found something about the first.
+async fn one_network(seed: u64, stands: In, others: &[In]) -> Vec<String> {
+    let dice = &mut Dice(seed);
+    let app = builder(With::default()).build();
+    let devices = furnish(&app, dice, stands);
+    scan(&app, json!({})).await;
+    let before = about(&app, &devices).await;
+
+    let count = 1 + dice.below(others.len());
+    for other in &others[..count] {
+        furnish(&app, dice, *other);
+    }
+    scan(&app, json!({})).await;
+    let after = about(&app, &devices).await;
+    assert_eq!(after, before, "seed {seed}");
+    for row in &after {
+        // It names nobody who is not of this network.
+        for other in row["related"].as_array().into_iter().flatten() {
+            let id = other["device_id"].as_str().expect("an id");
+            assert!(devices.contains(id), "seed {seed}: {row:#}");
+        }
+    }
+    after
+        .iter()
+        .map(|row| row["check"].as_str().expect("a check").to_string())
+        .collect()
+}
+
+fn nothing_changes(stands: In, others: &[In]) {
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
     for seed in 0..SEEDS {
-        let dice = &mut Dice(seed);
-        let app = builder(With::default()).build();
-        let devices = furnish(&app, dice, stands);
-        scan(&app, json!({})).await;
-        let before = about(&app, &devices).await;
-
-        let count = 1 + dice.below(others.len());
-        for other in &others[..count] {
-            furnish(&app, dice, *other);
-        }
-        scan(&app, json!({})).await;
-        let after = about(&app, &devices).await;
-        assert_eq!(after, before, "seed {seed}");
-        for row in after {
-            let check = row["check"].as_str().expect("a check").to_string();
+        // A runtime each: what an application does in the background goes on
+        // for as long as its runtime, and all of these at once are more than a
+        // machine has memory for.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        for check in runtime.block_on(one_network(seed, stands, others)) {
             *found.entry(check).or_default() += 1;
-            // And it names nobody who is not of this network.
-            for other in row["related"].as_array().into_iter().flatten() {
-                let id = other["device_id"].as_str().expect("an id");
-                assert!(devices.contains(id), "seed {seed}: {row:#}");
-            }
         }
     }
     // A test of nothing is seen to be one.
@@ -455,12 +470,12 @@ async fn nothing_changes(stands: In, others: &[In]) {
     }
 }
 
-#[tokio::test]
-async fn whatever_lab_is_built_nothing_changes_in_a_finding_about_a_real_device() {
-    nothing_changes(REAL, &[TWIN, BRANCH, In::Lab("twin", "Twin of HQ")]).await;
+#[test]
+fn whatever_lab_is_built_nothing_changes_in_a_finding_about_a_real_device() {
+    nothing_changes(REAL, &[TWIN, BRANCH, In::Lab("twin", "Twin of HQ")]);
 }
 
-#[tokio::test]
-async fn whatever_is_built_beside_a_lab_nothing_changes_in_a_finding_about_the_lab() {
-    nothing_changes(TWIN, &[REAL, BRANCH]).await;
+#[test]
+fn whatever_is_built_beside_a_lab_nothing_changes_in_a_finding_about_the_lab() {
+    nothing_changes(TWIN, &[REAL, BRANCH]);
 }
