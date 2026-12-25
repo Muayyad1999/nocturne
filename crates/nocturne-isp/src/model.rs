@@ -394,10 +394,13 @@ pub struct Subscription {
     pub price: Money,
     pub period: Period,
     pub started_at: i64,
-    /// Where it stops: the first moment of the day after its last one, when
-    /// a last day was named. It may be in the future, and the plan is in
-    /// force until then ([`Subscription::state_at`]).
+    /// Where it stops, and with it which day is its last: the day this moment
+    /// falls on, or the day before when this is the first moment of one. It
+    /// may be in the future, and the plan is in force until then
+    /// ([`Subscription::state_at`]).
     pub ended_at: Option<i64>,
+    /// Why it ended, in the words of whoever ended it.
+    pub end_reason: String,
     /// As it reads now: what is stored says that an end was recorded, and
     /// the query that reads it back says whether that end has come.
     pub state: SubscriptionState,
@@ -427,6 +430,7 @@ impl Default for Subscription {
             period: Period::Monthly,
             started_at: 0,
             ended_at: None,
+            end_reason: String::new(),
             state: SubscriptionState::Active,
             utc_offset_minutes: None,
             amends: None,

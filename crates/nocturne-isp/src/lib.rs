@@ -50,8 +50,10 @@ pub mod db;
 pub mod model;
 pub mod money;
 pub mod network;
+pub mod plans;
 pub mod records;
 pub mod reports;
+pub mod runs;
 
 /// Register this feature's settings, tables and RPC methods.
 ///

@@ -672,8 +672,8 @@ pub async fn usage(
             })
             .collect(),
         window,
-        note: "a customer with no usage figure is not a customer using nothing: `coverage` says \
-               which it is for each of them"
+        note: "a customer with no usage figure is not a customer using nothing: each of them says \
+               which of the two it is"
             .to_string(),
         rows,
     })
@@ -810,7 +810,7 @@ pub async fn capacity(
             ratio_text: match ratio {
                 Some(ratio) => format!("{ratio:.1}:1"),
                 None => format!(
-                    "{sold} Mbit sold and no capacity recorded for `{}`, so there is no ratio",
+                    "{sold} Mbit/s sold and no capacity recorded for “{}”, so there is no ratio",
                     link.name
                 ),
             },
@@ -818,8 +818,8 @@ pub async fn capacity(
             measured: reading.used,
             coverage: reading.coverage,
             note: "both figures, not a verdict: 3:1 on a link that is never busy reads \
-                   differently from 3:1 on one that saturates nightly, which is what `measured` \
-                   is for"
+                   differently from 3:1 on one that saturates nightly, which is what the measured \
+                   figure is for"
                 .to_string(),
         });
     }
@@ -996,12 +996,14 @@ pub fn margin(
             .collect(),
     };
     if links.is_empty() {
-        return Err(AppError::not_found(match tower {
-            Some(tower) => format!("a link for the tower `{tower}`"),
-            None => "any link; record one with `isp.link.save` so there is a capacity and a \
-                     wholesale cost to work a margin out from"
-                .to_string(),
-        }));
+        return Err(match tower {
+            Some(tower) => AppError::not_found(format!("a link for the tower “{tower}”")),
+            None => AppError::new(
+                "not_found",
+                "no link is recorded yet. Record one, so that there is a capacity and a wholesale \
+                 cost to work a margin out from.",
+            ),
+        });
     }
     let mut margins = Vec::new();
     for link in links {

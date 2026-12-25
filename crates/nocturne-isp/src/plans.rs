@@ -15,7 +15,7 @@
 //! * **Nothing here writes.** Whoever charges a day reads this and writes the
 //!   bill in one transaction ([`crate::db::atomically`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_app::AppResult;
 use serde::Serialize;
@@ -102,16 +102,24 @@ fn first_terms<'a>(
 /// Terms that never ran took nobody's place: an amendment agreed for today
 /// and taken back today leaves the old terms their last day. Whatever amended
 /// *those* terms is asked instead.
-fn replaced_from(subscriptions: &[Subscription], days: &[Days], index: usize) -> Option<i64> {
-    let mut asked = vec![false; subscriptions.len()];
+fn replaced_from(
+    subscriptions: &[Subscription],
+    amended_by: &BTreeMap<&str, Vec<usize>>,
+    days: &[Days],
+    index: usize,
+) -> Option<i64> {
+    let mut asked = BTreeSet::new();
     let mut waiting = vec![index];
     let mut from: Option<i64> = None;
     while let Some(current) = waiting.pop() {
-        if std::mem::replace(&mut asked[current], true) {
+        if !asked.insert(current) {
             continue;
         }
-        for (next, subscription) in subscriptions.iter().enumerate() {
-            if next == index || subscription.amends.as_ref() != Some(&subscriptions[current].id) {
+        let amendments = amended_by
+            .get(subscriptions[current].id.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        for &next in amendments {
+            if next == index {
                 continue;
             }
             if days[next].is_empty() {
@@ -141,13 +149,19 @@ pub fn plans<'a>(
         .iter()
         .map(|subscription| subscription.days(business))
         .collect();
+    let mut amended_by: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, subscription) in subscriptions.iter().enumerate() {
+        if let Some(amended) = &subscription.amends {
+            amended_by.entry(amended).or_default().push(index);
+        }
+    }
     let mut chains: BTreeMap<&str, Plan<'a>> = BTreeMap::new();
     let mut chain_of: BTreeMap<&str, &str> = BTreeMap::new();
     for (index, subscription) in subscriptions.iter().enumerate() {
         let first = first_terms(&by_id, subscription);
         chain_of.insert(&subscription.id, &first.id);
         let mut days = agreed[index];
-        if let Some(from) = replaced_from(subscriptions, &agreed, index) {
+        if let Some(from) = replaced_from(subscriptions, &amended_by, &agreed, index) {
             days.end = days.end.min(from);
         }
         let plan = chains.entry(&first.id).or_insert_with(|| Plan {
@@ -328,13 +342,54 @@ impl<'a> Plan<'a> {
         Some((next, next == whole))
     }
 
-    /// What there is to bill of it by now: from the first day on no bill to
-    /// its last day, or to today while it goes on. `None` when that is
-    /// nothing.
-    pub fn unbilled(&self, business: &Calendar, today: i64) -> Option<Days> {
-        let from = self.unbilled_from(business)?;
-        let left = Days::new(from, self.end().unwrap_or(today + 1));
-        (!left.is_empty()).then_some(left)
+    /// What there is to bill of it by now: every day on no bill from the
+    /// first of them to its last day, or to today while it goes on.
+    pub fn unbilled(&self, business: &Calendar, today: i64) -> Vec<Days> {
+        let Some(from) = self.unbilled_from(business) else {
+            return Vec::new();
+        };
+        let until = self.end().unwrap_or(today + 1);
+        let taken = self.taken();
+        self.terms
+            .iter()
+            .flat_map(|(_, days)| days.meet(Days::new(from, until)).without(&taken))
+            .collect()
+    }
+
+    /// The terms that follow these ones in this plan, oldest first. Terms
+    /// that never had a day are followed by whatever began on the day they
+    /// would have, or later.
+    pub fn terms_after(
+        &self,
+        terms: &Subscription,
+        business: &Calendar,
+    ) -> &[(&'a Subscription, Days)] {
+        let from = match self
+            .terms
+            .iter()
+            .position(|(known, _)| known.id == terms.id)
+        {
+            Some(at) => at + 1,
+            None => {
+                let first = terms.days(business).first;
+                self.terms.partition_point(|(_, days)| days.first < first)
+            }
+        };
+        &self.terms[from..]
+    }
+
+    /// What there is to settle once it has a last day.
+    pub fn closing(&self, business: &Calendar, today: i64) -> AppResult<Closing> {
+        let last = self.last();
+        let days = self.days();
+        Ok(Closing {
+            subscription_id: last.id.clone(),
+            tariff_name: last.tariff_name.clone(),
+            first_day: days.map(|days| day_text(days.first)),
+            last_day: self.end().map(|end| day_text(end - 1)),
+            unbilled: stretch_over(&self.unbilled(business, today)),
+            beyond: self.beyond()?,
+        })
     }
 
     /// Bills that charge this plan for days after its last one.
@@ -365,6 +420,21 @@ impl<'a> Plan<'a> {
     }
 }
 
+/// What there is to settle about a plan that ended.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Closing {
+    /// The terms it was on last.
+    pub subscription_id: String,
+    pub tariff_name: String,
+    /// `None`, both of them, for a plan that never had a day.
+    pub first_day: Option<String>,
+    pub last_day: Option<String>,
+    /// The days of it that are on no bill yet: what a final bill is for.
+    pub unbilled: Option<Stretch>,
+    /// The bills that charge for days after its last one.
+    pub beyond: Vec<Beyond>,
+}
+
 /// What a bill charges for days a plan no longer has.
 ///
 /// The amount is that bill's own line, by the days of it: what a credit note
@@ -378,6 +448,40 @@ pub struct Beyond {
     pub amount: Money,
 }
 
+/// From the first of these days to the last of them, and how many there are:
+/// a day in between that is in none of them is not counted.
+fn stretch_over(days: &[Days]) -> Option<Stretch> {
+    let over = Days::new(
+        days.iter().map(|days| days.first).min()?,
+        days.iter().map(|days| days.end).max()?,
+    );
+    let between: i64 = over.without(days).iter().map(|gap| gap.count()).sum();
+    Some(Stretch {
+        days: over.count() - between,
+        ..over.into()
+    })
+}
+
+/// The days before this one that are on no bill, of the plans that are billed
+/// by the month: what a bill for a later period leaves behind it. A plan sold
+/// by the quarter or the year is not asked, because a bill that does not
+/// charge it says so by itself.
+pub fn left_before(plans: &[&Plan<'_>], business: &Calendar, day: i64) -> Option<Stretch> {
+    let mut left: Vec<Days> = Vec::new();
+    for plan in plans {
+        let Some(from) = plan.unbilled_from(business) else {
+            continue;
+        };
+        let taken = plan.taken();
+        for (terms, days) in &plan.terms {
+            if terms.period == Period::Monthly {
+                left.extend(days.meet(Days::new(from, day)).without(&taken));
+            }
+        }
+    }
+    stretch_over(&left)
+}
+
 /// Where a customer's bills stand, plan by plan: enough for a screen to
 /// propose the next one without working out a calendar of its own.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -387,7 +491,8 @@ pub struct Standing {
     /// The plans that had a day, oldest first.
     pub plans: Vec<PlanStanding>,
     /// From the earliest day of any plan that is on no bill to the last there
-    /// is to bill by now. `None` when everything is billed.
+    /// is to bill by now, and on how many of those days one was. `None` when
+    /// everything is billed.
     pub unbilled: Option<Stretch>,
 }
 
@@ -437,17 +542,13 @@ pub fn books(
 pub fn standing(plans: &[Plan<'_>], business: &Calendar, now: i64) -> Standing {
     let today = business.day(now);
     let mut rows = Vec::new();
-    let mut unbilled: Option<Days> = None;
+    let mut unbilled: Vec<Days> = Vec::new();
     for plan in plans {
         let Some(days) = plan.days() else {
             continue;
         };
         let left = plan.unbilled(business, today);
-        if let Some(left) = left {
-            unbilled = Some(unbilled.map_or(left, |known| {
-                Days::new(known.first.min(left.first), known.end.max(left.end))
-            }));
-        }
+        unbilled.extend(&left);
         let last = plan.last();
         rows.push(PlanStanding {
             subscription_id: last.id.clone(),
@@ -465,14 +566,29 @@ pub fn standing(plans: &[Plan<'_>], business: &Calendar, now: i64) -> Standing {
                 stretch: next.into(),
                 whole,
             }),
-            unbilled: left.map(Stretch::from),
+            unbilled: stretch_over(&left),
         });
     }
     Standing {
         today: day_text(today),
         plans: rows,
-        unbilled: unbilled.map(Stretch::from),
+        unbilled: stretch_over(&unbilled),
     }
+}
+
+/// The days each of these sets of terms was in force on, by the id of the
+/// subscription. Terms that never had one are not in it. `subscriptions` hold
+/// every plan they name whole: what an amendment took over is only known
+/// where the amendment is.
+pub fn days_by_terms(
+    subscriptions: &[Subscription],
+    business: &Calendar,
+) -> BTreeMap<String, Days> {
+    plans(subscriptions, &[], business)
+        .iter()
+        .flat_map(|plan| &plan.terms)
+        .map(|(terms, days)| (terms.id.clone(), *days))
+        .collect()
 }
 
 #[cfg(test)]
@@ -530,8 +646,14 @@ mod tests {
         }
     }
 
-    fn said(days: Option<Days>) -> String {
-        days.map_or_else(|| "nothing".to_string(), Days::text)
+    fn said(days: &[Days]) -> String {
+        if days.is_empty() {
+            return "nothing".to_string();
+        }
+        days.iter()
+            .map(|days| days.text())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     #[test]
@@ -571,7 +693,7 @@ mod tests {
         let subscriptions = [old.clone(), never.clone()];
         let found = plans(&subscriptions, &[], &utc());
         assert_eq!(
-            said(found[0].days()),
+            said(found[0].days().as_slice()),
             "2025-10-01 to 2025-10-11",
             "the 11th was a day of the plan"
         );
@@ -668,7 +790,7 @@ mod tests {
         let found = plans(&left, std::slice::from_ref(&october), &utc());
         let today = day("2025-12-25");
         assert_eq!(
-            said(found[0].unbilled(&utc(), today)),
+            said(&found[0].unbilled(&utc(), today)),
             "2025-11-01 to 2025-12-20"
         );
         let standing = standing(&found, &utc(), moment("2025-12-25"));
@@ -684,8 +806,32 @@ mod tests {
         let on = [terms("a", None, "2025-10-01", None)];
         let year = bill("y", "a", "2025-10-01", "2026-10-01", 1);
         let found = plans(&on, std::slice::from_ref(&year), &utc());
-        assert_eq!(said(found[0].unbilled(&utc(), today)), "nothing");
+        assert_eq!(said(&found[0].unbilled(&utc(), today)), "nothing");
         assert_eq!(found[0].unbilled_from(&utc()), Some(day("2026-10-01")));
+    }
+
+    #[test]
+    fn a_month_that_is_billed_between_two_that_are_not_is_not_counted_with_them() {
+        let left = [terms("a", None, "2025-10-01", Some("2026-01-01"))];
+        let november = bill("n", "a", "2025-11-01", "2025-12-01", 1);
+        let found = plans(&left, std::slice::from_ref(&november), &utc());
+        let today = day("2025-12-25");
+        assert_eq!(
+            said(&found[0].unbilled(&utc(), today)),
+            "2025-10-01 to 2025-10-31, 2025-12-01 to 2025-12-31"
+        );
+        let closing = found[0].closing(&utc(), today).expect("the closing");
+        let unbilled = closing.unbilled.expect("two months are on no bill");
+        assert_eq!(
+            (
+                unbilled.first_day.as_str(),
+                unbilled.last_day.as_str(),
+                unbilled.days
+            ),
+            ("2025-10-01", "2025-12-31", 62),
+            "from the first day to the last, and only the days that are left"
+        );
+        assert!(closing.beyond.is_empty());
     }
 
     #[test]

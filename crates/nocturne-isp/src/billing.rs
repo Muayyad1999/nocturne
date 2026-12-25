@@ -303,6 +303,9 @@ pub struct DraftedInvoice {
     /// not zeroes: nothing was billed and the draft says so.
     pub skipped: Vec<Skipped>,
     pub warnings: Vec<String>,
+    /// Days before this period that are on no bill either, of the plans that
+    /// are billed by the month: what this bill would leave behind it.
+    pub earlier: Option<Stretch>,
     /// Nothing was written: this is what the draft would say.
     pub dry_run: bool,
 }
@@ -763,6 +766,7 @@ fn build_on(
     let mut skipped: Vec<Skipped> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut lines: Vec<InvoiceLine> = Vec::new();
+    let mut earlier = None;
     if window.span != Span::Charge {
         let wanted: Vec<&Plan<'_>> = match &order.subscription_id {
             Some(id) => {
@@ -780,6 +784,7 @@ fn build_on(
                 all.iter().collect()
             }
         };
+        earlier = plans::left_before(&wanted, calendar, window.days.first);
         for plan in wanted {
             let share = share_of(plan, window, customer.currency, calendar);
             if customer.state == CustomerState::Cancelled
@@ -852,6 +857,7 @@ fn build_on(
         invoice,
         skipped,
         warnings,
+        earlier,
         dry_run: false,
     })
 }

@@ -772,6 +772,17 @@ impl Totals {
         self.by_currency.is_empty()
     }
 
+    /// Every figure for a sentence, each with its currency: `325 000 IQD and
+    /// 120.00 USD`. Never added together, and never said as an empty string.
+    pub fn said(&self) -> String {
+        let figures: Vec<String> = self.parts().into_iter().map(Money::said).collect();
+        match figures.split_last() {
+            None => "nothing".to_string(),
+            Some((only, [])) => only.clone(),
+            Some((last, others)) => format!("{} and {last}", others.join(", ")),
+        }
+    }
+
     /// True when every figure in here is zero (or there are none).
     pub fn is_zero(&self) -> bool {
         self.by_currency.values().all(|money| money.is_zero())

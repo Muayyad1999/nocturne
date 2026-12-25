@@ -12,13 +12,14 @@
 
 use nocturne_app::{App, AppBuilder, AppError, AppResult, NoParams, settings, util};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::calendar::Calendar;
-use crate::model::{Customer, CustomerState, Invoice, InvoiceView, Settings, Subscription};
-use crate::money::{CURRENCIES, Money, Totals};
+use crate::billing::counted;
+use crate::calendar::{Calendar, day_text};
+use crate::model::{Customer, Invoice, InvoiceView, Settings, Subscription};
+use crate::money::{CURRENCIES, Currency, Money};
 use crate::reports::open_end;
-use crate::{billing, db, network, records, reports};
+use crate::{billing, db, network, plans, records, reports, runs};
 
 pub const SETTINGS_SECTION: &str = "isp";
 
@@ -33,12 +34,43 @@ fn calendar(app: &App) -> AppResult<Calendar> {
     Calendar::of(&config(app)?)
 }
 
+/// The largest step a bill may be rounded to, in minor units. Rounding is to
+/// the smallest note people pay with, and the largest of those anywhere is
+/// far below this; a step typed with a nought too many would give away, or
+/// add, half of every bill.
+const LARGEST_ROUNDING: i64 = 10_000;
+
+/// What may be stored in this feature's settings. Only the rounding is judged
+/// where it is written: it is a map, so a wrong figure in it would not be
+/// found until somebody's bill had been rounded by it.
+fn check_settings(patch: &Value) -> AppResult<()> {
+    let Some(steps) = patch.get("bill_rounding") else {
+        return Ok(());
+    };
+    let bad = || {
+        AppError::invalid(format!(
+            "bills are rounded per currency, each to a whole number of its smallest unit from 0, \
+             which is off, to {LARGEST_ROUNDING}: like {{\"IQD\": 250}}"
+        ))
+    };
+    for (code, step) in steps.as_object().ok_or_else(bad)? {
+        Currency::of(code)?;
+        if !step
+            .as_i64()
+            .is_some_and(|step| (0..=LARGEST_ROUNDING).contains(&step))
+        {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+
 /// Records changed: a screen showing them refetches.
 fn changed(app: &App, kinds: &[&str]) {
     app.publish("isp.changed", &json!({"kinds": kinds}));
 }
 
-fn invoices_changed(app: &App, change: &str, invoices: &[&Invoice]) {
+pub(crate) fn invoices_changed(app: &App, change: &str, invoices: &[&Invoice]) {
     app.publish(
         "isp.invoices.changed",
         &json!({
@@ -104,14 +136,6 @@ struct IdParams {
 }
 
 #[derive(Debug, Deserialize)]
-struct StateParams {
-    id: String,
-    state: String,
-    #[serde(default)]
-    reason: String,
-}
-
-#[derive(Debug, Deserialize)]
 struct ReasonParams {
     id: String,
     #[serde(default)]
@@ -131,73 +155,118 @@ fn twenty() -> u32 {
 }
 
 #[derive(Debug, Deserialize)]
-struct AmendParams {
-    id: String,
-    #[serde(default)]
-    mbit: Option<i64>,
-    #[serde(default)]
-    price: Option<Money>,
-    /// When the new terms start; now by default.
-    #[serde(default)]
-    from_at: Option<i64>,
-    #[serde(default)]
-    note: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct EndParams {
-    id: String,
-    #[serde(default)]
-    ended_at: Option<i64>,
-    #[serde(default)]
-    reason: String,
-}
-
-#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DraftParams {
     customer_id: String,
-    /// The period as two instants, in milliseconds since the epoch…
+    /// The period as a month of the business's calendar, `2025-10`…
+    #[serde(default)]
+    month: Option<String>,
+    /// …or as its first and its last day, `2025-12-25`…
+    #[serde(default)]
+    first_day: Option<String>,
+    #[serde(default)]
+    last_day: Option<String>,
+    /// …or as two instants, in milliseconds since the epoch. One of the
+    /// three.
     #[serde(default)]
     period_start: Option<i64>,
     #[serde(default)]
     period_end: Option<i64>,
-    /// …or as a month of the business's calendar, `2025-10`. One or the
-    /// other.
+    /// Only this plan of theirs, through all its amendments. With no period,
+    /// the next one of its own that is on no bill.
     #[serde(default)]
-    month: Option<String>,
+    subscription_id: Option<String>,
+    /// Something to charge for beside the plans, or, with no period and no
+    /// plan, on its own.
+    #[serde(default)]
+    charge: Option<billing::ChargeInput>,
     /// Make a draft with no lines, to add them by hand.
     #[serde(default)]
     allow_empty: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct RunParams {
+    /// Say what the draft would be and write nothing.
     #[serde(default)]
-    period_start: Option<i64>,
-    #[serde(default)]
-    period_end: Option<i64>,
-    /// A month of the business's calendar, `2025-10`, instead of the two
-    /// instants.
-    #[serde(default)]
-    month: Option<String>,
-    /// Only these customers; everybody active by default.
-    #[serde(default)]
-    customer_ids: Vec<String>,
-    /// Nothing is written unless this is explicitly `false`.
-    #[serde(default = "yes")]
     dry_run: bool,
-    /// Issue each draft as it is made, instead of leaving it to be checked.
-    #[serde(default)]
-    issue: bool,
 }
 
-fn yes() -> bool {
-    true
+impl DraftParams {
+    fn asked(&self) -> billing::PeriodAsk {
+        billing::PeriodAsk {
+            month: self.month.clone(),
+            first_day: self.first_day.clone(),
+            last_day: self.last_day.clone(),
+            period_start: self.period_start,
+            period_end: self.period_end,
+        }
+    }
+
+    /// What is to be drafted. A caller who names no period means one of two
+    /// things that need none: a charge that is for no stretch of time, or a
+    /// plan's next bill, which the ledger knows better than they do.
+    fn order(
+        &self,
+        app: &App,
+        calendar: &Calendar,
+        customer: &Customer,
+    ) -> AppResult<billing::Order> {
+        let asked = self.asked();
+        let subscription_id = self
+            .subscription_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        let window = match subscription_id {
+            None if asked.is_silent() && (self.allow_empty || self.charge.is_some()) => {
+                return Ok(billing::Order::charge(
+                    calendar.day(util::now_ms()),
+                    self.charge.clone(),
+                ));
+            }
+            Some(id) if asked.is_silent() => next_period_of(app, calendar, customer, id)?,
+            _ => billing::period(calendar, &asked)?,
+        };
+        Ok(billing::Order {
+            window,
+            subscription_id: subscription_id.map(str::to_string),
+            charge: self.charge.clone(),
+            allow_empty: self.allow_empty,
+        })
+    }
+}
+
+/// The next period of one plan that is on no bill.
+fn next_period_of(
+    app: &App,
+    calendar: &Calendar,
+    customer: &Customer,
+    subscription_id: &str,
+) -> AppResult<billing::Window> {
+    let (subscriptions, bills) = plans::books(app.store(), &customer.id)?;
+    let all = plans::plans(&subscriptions, &bills, calendar);
+    let plan = all
+        .iter()
+        .find(|plan| plan.is_made_of(subscription_id))
+        .ok_or_else(|| AppError::invalid(format!("{} has no such plan", customer.name)))?;
+    let (days, _) = plan.next(calendar).ok_or_else(|| {
+        AppError::conflict(format!(
+            "every day of {} is on a bill already",
+            plan.last().tariff_name
+        ))
+    })?;
+    Ok(billing::Window::of_days(days))
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct IssueParams {
-    id: String,
+    /// One invoice…
+    #[serde(default)]
+    id: Option<String>,
+    /// …or several drafts in one go, which is a preview unless `dry_run` is
+    /// explicitly `false`.
+    #[serde(default)]
+    ids: Vec<String>,
+    #[serde(default)]
+    dry_run: Option<bool>,
     #[serde(default)]
     due_at: Option<i64>,
     /// For entering an invoice that already exists on paper. It may not be
@@ -299,74 +368,63 @@ struct CustomerPage {
 struct SubscriptionRow {
     #[serde(flatten)]
     subscription: Subscription,
+    /// Its first day, `2025-12-25`, in the calendar it was agreed in.
+    first_day: String,
+    /// The last day it is charged for. `None` while no end was named, and
+    /// for terms that never had a day: those read `ended` with no last day.
+    last_day: Option<String>,
     /// The agreed figure as a monthly one, for comparing plans. Derived, and
     /// rounded when the period does not divide evenly.
     monthly_price: Money,
     monthly_exact: bool,
 }
 
-#[derive(Debug, Serialize)]
-struct RunResult {
-    period_start: i64,
-    period_end: i64,
-    /// The calendar the period was read in.
-    utc_offset_minutes: i32,
-    dry_run: bool,
-    /// How many customers the run looked at. Every one of them is in
-    /// `invoices` or in `skipped`: the two always add up to this.
-    considered: u32,
-    /// Customers the run would have looked at and did not, because Nocturne
-    /// began shutting down; nothing was written for them. Zero otherwise.
-    not_reached: u32,
-    drafted: u32,
-    issued: u32,
-    /// What each customer's invoice would say, or does.
-    invoices: Vec<RunRow>,
-    /// Customers deliberately not billed, each with a reason.
-    skipped: Vec<RunSkip>,
-    /// What this run comes to, per currency. Never one number.
-    totals: Totals,
-    /// Anything about the run as a whole that did not go as asked.
-    warnings: Vec<String>,
-    note: String,
-}
-
-#[derive(Debug, Serialize)]
-struct RunRow {
-    customer_id: String,
-    /// `None` in a dry run.
-    invoice_id: Option<String>,
-    /// `None` in a dry run and until it is issued.
-    number: Option<String>,
-    total: Money,
-    lines: u32,
-    skipped_subscriptions: Vec<billing::Skipped>,
-    /// Why a draft the run was asked to issue is still a draft, when it is.
-    not_issued: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct RunSkip {
-    customer_id: String,
-    reason: String,
-    /// The subscriptions that were in force and could not be charged, each
-    /// with its own reason. Empty when nothing of theirs was in force, or
-    /// when they were left out for another reason (already billed).
-    skipped_subscriptions: Vec<serde_json::Value>,
-}
-
-fn subscription_rows(subscriptions: Vec<Subscription>) -> AppResult<Vec<SubscriptionRow>> {
+/// Subscriptions with the days they were in force on. `of` holds every plan
+/// that any of them is part of, because the day an amendment took over is the
+/// new terms' and the old ones cannot know it.
+fn subscription_rows(
+    subscriptions: Vec<Subscription>,
+    of: &[Subscription],
+    business: &Calendar,
+) -> AppResult<Vec<SubscriptionRow>> {
+    let days = plans::days_by_terms(of, business);
     subscriptions
         .into_iter()
         .map(|subscription| {
             let monthly = subscription.monthly_price()?;
+            let on = days.get(&subscription.id);
             Ok(SubscriptionRow {
+                first_day: day_text(
+                    on.map_or_else(|| subscription.days(business).first, |days| days.first),
+                ),
+                last_day: on
+                    .filter(|days| days.end != i64::MAX)
+                    .map(|days| day_text(days.last())),
                 subscription,
                 monthly_price: monthly.amount,
                 monthly_exact: monthly.exact,
             })
         })
         .collect()
+}
+
+/// A result as JSON, for a method that answers with one of two shapes.
+fn value<T: Serialize>(result: T) -> AppResult<Value> {
+    serde_json::to_value(result)
+        .map_err(|err| AppError::internal(format!("the answer could not be written: {err}")))
+}
+
+/// The invoice a payment or a credit note stands against, for the trail: by
+/// its number, which is what somebody reading it has on paper.
+fn against(view: Option<&InvoiceView>, invoice_id: Option<&String>) -> String {
+    match (
+        view.and_then(|view| view.invoice.number.as_ref()),
+        invoice_id,
+    ) {
+        (Some(number), _) => format!(" against invoice {number}"),
+        (None, Some(_)) => " against an invoice".to_string(),
+        (None, None) => " on account".to_string(),
+    }
 }
 
 fn invoice_views(app: &App, invoices: Vec<Invoice>) -> AppResult<Vec<InvoiceView>> {
@@ -382,6 +440,7 @@ fn invoice_views(app: &App, invoices: Vec<Invoice>) -> AppResult<Vec<InvoiceView
 
 pub fn init(builder: &mut AppBuilder) {
     settings::declare(builder, SETTINGS_SECTION, &Settings::default());
+    settings::check_writes(builder, SETTINGS_SECTION, check_settings);
     // Without its tables there is nowhere to keep a ledger: failing here
     // means a broken database, not a condition to carry on with.
     db::init(builder.store()).expect("the isp feature's tables can be created");
@@ -394,8 +453,8 @@ pub fn init(builder: &mut AppBuilder) {
             CURRENCIES
                 .iter()
                 .map(|known| {
-                    let currency = crate::money::Currency::of(known.code)
-                        .expect("every code in the table is a currency");
+                    let currency =
+                        Currency::of(known.code).expect("every code in the table is a currency");
                     CurrencyRow {
                         code: known.code,
                         digits: known.digits,
@@ -430,14 +489,14 @@ pub fn init(builder: &mut AppBuilder) {
         "isp.customer.get",
         |app: App, params: CustomerGetParams| async move {
             let settings = config(&app)?;
+            let business = Calendar::of(&settings)?;
             let customer = db::require_customer(app.store(), &params.id)?;
-            let subscriptions = db::subscriptions(
-                app.store(),
-                &db::SubscriptionQuery {
-                    customer_id: Some(customer.id.clone()),
-                    ..db::SubscriptionQuery::default()
-                },
-            )?;
+            let (subscriptions, bills) = plans::books(app.store(), &customer.id)?;
+            let billing = plans::standing(
+                &plans::plans(&subscriptions, &bills, &business),
+                &business,
+                util::now_ms(),
+            );
             let invoices = db::invoices(
                 app.store(),
                 &db::InvoiceQuery {
@@ -461,7 +520,15 @@ pub fn init(builder: &mut AppBuilder) {
             Ok(json!({
                 "customer": customer,
                 "currency": customer.currency,
-                "subscriptions": subscription_rows(subscriptions)?,
+                "subscriptions": subscription_rows(
+                    subscriptions.clone(),
+                    &subscriptions,
+                    &business,
+                )?,
+                // Which days are on no bill and what each plan is billed for
+                // next: a screen that worked it out would be a second
+                // calendar.
+                "billing": billing,
                 "invoices": invoice_views(&app, invoices)?,
                 "balance": billing::balance(&app, &customer.id)?,
                 "usage": usage,
@@ -501,8 +568,8 @@ pub fn init(builder: &mut AppBuilder) {
 
     router.add(
         "isp.customer.state",
-        |app: App, params: StateParams| async move {
-            let changedstate = records::set_customer_state(&app, &params.id, &params.state)?;
+        |app: App, params: records::StateInput| async move {
+            let set = records::set_customer_state(&app, &config(&app)?, &params)?;
             // The reason is whatever the operator typed, which may be
             // anything they know about the customer: it is kept in the
             // detail, and the message says only what changed.
@@ -510,22 +577,32 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.customer.state",
                 None,
                 format!(
-                    "Set customer {} from {} to {}",
-                    changedstate.customer.id,
-                    changedstate.was.as_str(),
-                    changedstate.customer.state.as_str()
+                    "Set customer {} from {} to {}{}",
+                    set.customer.id,
+                    set.was.as_str(),
+                    set.customer.state.as_str(),
+                    if set.ended.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", and ended {} of theirs", counted(set.ended.len(), "plan"))
+                    }
                 ),
                 json!({
-                    "customer": changedstate.customer.id,
-                    "name": changedstate.customer.name,
-                    "was": changedstate.was,
-                    "now": changedstate.customer.state,
+                    "customer": set.customer.id,
+                    "name": set.customer.name,
+                    "was": set.was,
+                    "now": set.customer.state,
                     "reason": params.reason.trim(),
+                    "ended": set.ended,
                     "device_changed": false,
                 }),
             );
-            changed(&app, &["customers"]);
-            Ok(changedstate)
+            if set.ended.is_empty() {
+                changed(&app, &["customers"]);
+            } else {
+                changed(&app, &["customers", "subscriptions"]);
+            }
+            Ok(set)
         },
     );
 
@@ -563,12 +640,12 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.tariff.save",
                 None,
                 format!(
-                    "{} tariff {} ({} Mbit, {} per {})",
+                    "{} tariff {} ({} Mbit/s, {} {})",
                     if saved.created { "Added" } else { "Updated" },
                     saved.tariff.name,
                     saved.tariff.mbit,
-                    saved.period_price.text(),
-                    saved.tariff.period.as_str()
+                    saved.period_price.said(),
+                    saved.tariff.period.each()
                 ),
                 json!({
                     "tariff": saved.tariff.id,
@@ -603,31 +680,46 @@ pub fn init(builder: &mut AppBuilder) {
     router.add(
         "isp.subscriptions",
         |app: App, params: db::SubscriptionQuery| async move {
-            subscription_rows(db::subscriptions(app.store(), &params)?)
+            let business = calendar(&app)?;
+            let subscriptions = db::subscriptions(app.store(), &params)?;
+            // The filter may have left out the terms that replaced these, or
+            // the ones these replaced, so the plans are read whole.
+            let whole = db::subscriptions(
+                app.store(),
+                &db::SubscriptionQuery {
+                    customer_id: params.customer_id.clone(),
+                    ..db::SubscriptionQuery::default()
+                },
+            )?;
+            subscription_rows(subscriptions, &whole, &business)
         },
     );
 
     router.add(
         "isp.subscription.create",
         |app: App, params: records::SubscriptionInput| async move {
-            let saved = records::create_subscription(&app, params)?;
+            let settings = config(&app)?;
+            let saved = records::create_subscription(&app, &settings, params)?;
+            let sold = &saved.subscription;
+            let first_day = day_text(sold.days(&Calendar::of(&settings)?).first);
             app.audit(
                 "isp.subscription.create",
                 None,
                 format!(
-                    "Subscribed customer {} to {} at {} per {} ({} Mbit)",
-                    saved.subscription.customer_id,
-                    saved.subscription.tariff_name,
-                    saved.subscription.price.text(),
-                    saved.subscription.period.as_str(),
-                    saved.subscription.mbit
+                    "Subscribed customer {} to {} at {} {} ({} Mbit/s) from {first_day}",
+                    sold.customer_id,
+                    sold.tariff_name,
+                    sold.price.said(),
+                    sold.period.each(),
+                    sold.mbit
                 ),
                 json!({
-                    "subscription": saved.subscription.id,
-                    "customer": saved.subscription.customer_id,
-                    "tariff": saved.subscription.tariff_id,
-                    "agreed_price": saved.subscription.price,
-                    "agreed_mbit": saved.subscription.mbit,
+                    "subscription": sold.id,
+                    "customer": sold.customer_id,
+                    "tariff": sold.tariff_id,
+                    "agreed_price": sold.price,
+                    "agreed_mbit": sold.mbit,
+                    "first_day": first_day,
                 }),
             );
             changed(&app, &["subscriptions"]);
@@ -637,31 +729,31 @@ pub fn init(builder: &mut AppBuilder) {
 
     router.add(
         "isp.subscription.amend",
-        |app: App, params: AmendParams| async move {
-            let saved = records::amend_subscription(
-                &app,
-                &params.id,
-                params.from_at,
-                params.mbit,
-                params.price,
-                &params.note,
-            )?;
+        |app: App, params: records::AmendInput| async move {
+            let settings = config(&app)?;
+            let saved = records::amend_subscription(&app, &settings, &params)?;
+            let new = &saved.subscription;
+            let first_day = day_text(new.days(&Calendar::of(&settings)?).first);
             app.audit(
                 "isp.subscription.amend",
                 None,
                 format!(
-                    "Amended customer {}'s terms to {} per {} ({} Mbit); the old subscription \
-                     ended rather than being rewritten",
-                    saved.subscription.customer_id,
-                    saved.subscription.price.text(),
-                    saved.subscription.period.as_str(),
-                    saved.subscription.mbit
+                    "Amended customer {}'s terms to {} at {} {} ({} Mbit/s) from {first_day}; the \
+                     old subscription ended rather than being rewritten",
+                    new.customer_id,
+                    new.tariff_name,
+                    new.price.said(),
+                    new.period.each(),
+                    new.mbit
                 ),
                 json!({
-                    "subscription": saved.subscription.id,
-                    "replaced": saved.subscription.amends,
-                    "customer": saved.subscription.customer_id,
-                    "agreed_price": saved.subscription.price,
+                    "subscription": new.id,
+                    "replaced": new.amends,
+                    "customer": new.customer_id,
+                    "tariff": new.tariff_id,
+                    "agreed_price": new.price,
+                    "agreed_mbit": new.mbit,
+                    "first_day": first_day,
                 }),
             );
             changed(&app, &["subscriptions"]);
@@ -671,24 +763,45 @@ pub fn init(builder: &mut AppBuilder) {
 
     router.add(
         "isp.subscription.end",
-        |app: App, params: EndParams| async move {
-            let ended =
-                records::end_subscription(&app, &params.id, params.ended_at, &params.reason)?;
+        |app: App, params: records::EndInput| async move {
+            let done = records::end_subscription(&app, &config(&app)?, &params)?;
+            let ended = &done.subscription;
             app.audit(
                 "isp.subscription.end",
                 None,
                 format!(
-                    "Ended customer {}'s subscription to {}",
-                    ended.customer_id, ended.tariff_name
+                    "{} customer {}'s subscription to {}{}",
+                    if params.undo {
+                        "Took back the end of"
+                    } else if ended.ran() {
+                        "Ended"
+                    } else {
+                        "Took back"
+                    },
+                    ended.customer_id,
+                    ended.tariff_name,
+                    match &done.closing.last_day {
+                        Some(day) if ended.ran() && !params.undo =>
+                            format!(", with {day} as its last day"),
+                        _ => String::new(),
+                    }
                 ),
                 json!({
                     "subscription": ended.id,
                     "customer": ended.customer_id,
                     "ended_at": ended.ended_at,
+                    "last_day": done.closing.last_day,
+                    "reason": params.reason.trim(),
+                    "undo": params.undo,
+                    "taken_back": done
+                        .taken_back
+                        .iter()
+                        .map(|terms| &terms.id)
+                        .collect::<Vec<_>>(),
                 }),
             );
             changed(&app, &["subscriptions"]);
-            Ok(ended)
+            Ok(done)
         },
     );
 
@@ -706,15 +819,19 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.link.save",
                 link.device_id.as_deref(),
                 format!(
-                    "{} link {} ({} Mbit{})",
+                    "{} link {} ({}{})",
                     if created { "Added" } else { "Updated" },
                     link.name,
-                    link.capacity_mbit,
+                    if link.capacity_mbit > 0 {
+                        format!("{} Mbit/s", link.capacity_mbit)
+                    } else {
+                        "no capacity recorded".to_string()
+                    },
                     match &link.cost_per_mbit {
                         Some(cost) => format!(
-                            ", {} per Mbit per {}",
-                            cost.text(),
-                            link.cost_period.as_str()
+                            ", at {} {} for each Mbit/s",
+                            cost.said(),
+                            link.cost_period.each()
                         ),
                         None => String::new(),
                     }
@@ -762,35 +879,31 @@ pub fn init(builder: &mut AppBuilder) {
     router.add(
         "isp.invoice.draft",
         |app: App, params: DraftParams| async move {
-            let calendar = calendar(&app)?;
-            let (period_start, period_end) = billing::period(
-                &calendar,
-                params.period_start,
-                params.period_end,
-                params.month.as_deref(),
-            )?;
+            let settings = config(&app)?;
+            let calendar = Calendar::of(&settings)?;
             let customer = db::require_customer(app.store(), &params.customer_id)?;
-            let drafted = billing::draft(
-                &app,
-                &calendar,
-                &customer,
-                period_start,
-                period_end,
-                params.allow_empty,
-            )?;
+            let order = params.order(&app, &calendar, &customer)?;
+            if params.dry_run {
+                return billing::build(&app, &settings, &customer, &order);
+            }
+            let drafted = billing::draft(&app, &settings, &customer, &order)?;
             app.audit(
                 "isp.invoice.draft",
                 None,
                 format!(
-                    "Drafted an invoice for customer {} of {} ({} line(s))",
+                    "Drafted an invoice for customer {} of {} for {} ({})",
                     customer.id,
-                    drafted.invoice.total.text(),
-                    drafted.invoice.lines.len()
+                    drafted.invoice.total.said(),
+                    order.window.days.text(),
+                    counted(drafted.invoice.lines.len(), "line")
                 ),
                 json!({
                     "invoice": drafted.invoice.id,
                     "customer": customer.id,
                     "total": drafted.invoice.total,
+                    "period_start": drafted.invoice.period_start,
+                    "period_end": drafted.invoice.period_end,
+                    "span": drafted.invoice.span,
                     "skipped": drafted.skipped,
                 }),
             );
@@ -799,238 +912,10 @@ pub fn init(builder: &mut AppBuilder) {
         },
     );
 
-    router.add("isp.invoice.run", |app: App, params: RunParams| async move {
-        let settings = config(&app)?;
-        let calendar = Calendar::of(&settings)?;
-        let (period_start, period_end) = billing::period(
-            &calendar,
-            params.period_start,
-            params.period_end,
-            params.month.as_deref(),
-        )?;
-        let store = app.store();
-        // Everybody, not a page of them: a customer this list leaves out is
-        // not billed, not skipped and not mentioned, this month and every
-        // month after it.
-        let customers: Vec<Customer> = if params.customer_ids.is_empty() {
-            db::customers_in_state(store, CustomerState::Active)?
-        } else {
-            let mut named: Vec<Customer> = Vec::new();
-            for id in &params.customer_ids {
-                // Named twice is still one customer and one invoice.
-                if named.iter().all(|customer| customer.id != id.trim()) {
-                    named.push(db::require_customer(store, id.trim())?);
-                }
-            }
-            named
-        };
-        let mut rows: Vec<RunRow> = Vec::new();
-        let mut skipped: Vec<RunSkip> = Vec::new();
-        let mut warnings: Vec<String> = Vec::new();
-        let mut totals = Totals::new();
-        let mut totals_complete = true;
-        let mut drafted: Vec<Invoice> = Vec::new();
-        let mut issued: Vec<Invoice> = Vec::new();
-        // A run that writes is in the trail before its first draft. Each
-        // customer is billed in a transaction of its own, so a run cut off
-        // part way — the process killed, the power gone — leaves numbered
-        // invoices behind it, and they must not be invoices nobody recorded:
-        // this entry says what the run set out to do, and the closing one,
-        // carrying the same `run`, says what it did.
-        let run = util::new_id();
-        if !params.dry_run {
-            app.audit(
-                "isp.invoice.run.start",
-                None,
-                format!(
-                    "Started billing {} customer(s) for {} to {}, {}",
-                    customers.len(),
-                    calendar.date_text(period_start),
-                    calendar.date_text(period_end.saturating_sub(1)),
-                    if params.issue {
-                        "issuing each invoice as it is drafted"
-                    } else {
-                        "leaving each invoice a draft"
-                    }
-                ),
-                json!({
-                    "run": run,
-                    "period_start": period_start,
-                    "period_end": period_end,
-                    "utc_offset_minutes": calendar.offset_minutes(),
-                    "considered": customers.len(),
-                    "issue": params.issue,
-                    "named": params.customer_ids,
-                }),
-            );
-        }
-        // From the first draft written to the closing entry, nothing below
-        // may return early: a run that stopped half way would have billed
-        // some customers and told nobody which. Whatever goes wrong for one
-        // customer is recorded against that customer and the run goes on.
-        //
-        // The one way it stops is between two customers when Nocturne is
-        // shutting down, which is the only place it can stop and still say
-        // exactly whom it reached. The loop never awaits — a request that is
-        // dropped part way cannot end it — so the token is checked rather
-        // than waited on.
-        let shutdown = app.shutdown_token();
-        let mut reached = 0_usize;
-        for customer in &customers {
-            if shutdown.is_cancelled() {
-                break;
-            }
-            reached += 1;
-            // A preview only reads. A real run asks "is this period already
-            // billed?" and writes the draft as one transaction, so two runs
-            // started at the same moment cannot both bill a customer: the
-            // second finds the first one's draft and lists them as skipped.
-            let built = if params.dry_run {
-                billing::build(&app, &calendar, customer, period_start, period_end, false)
-            } else {
-                billing::draft(&app, &calendar, customer, period_start, period_end, false)
-            };
-            let built = match built {
-                Ok(built) => built,
-                Err(err) => {
-                    skipped.push(RunSkip {
-                        customer_id: customer.id.clone(),
-                        skipped_subscriptions: err
-                            .details
-                            .as_ref()
-                            .and_then(|details| details.get("skipped"))
-                            .and_then(serde_json::Value::as_array)
-                            .cloned()
-                            .unwrap_or_default(),
-                        reason: err.message,
-                    });
-                    continue;
-                }
-            };
-            if totals_complete && let Err(err) = totals.add(built.invoice.total) {
-                totals_complete = false;
-                warnings.push(format!(
-                    "the totals of this run are incomplete — they stop before customer `{}`: {}. \
-                     Every invoice listed is right; add them up from the list.",
-                    customer.id, err.message
-                ));
-            }
-            let mut invoice = built.invoice;
-            let mut not_issued = None;
-            if !params.dry_run && params.issue {
-                match billing::issue(&app, &settings, &invoice.id, None, None) {
-                    Ok(frozen) => invoice = frozen,
-                    Err(err) => not_issued = Some(err.message),
-                }
-            }
-            rows.push(RunRow {
-                customer_id: customer.id.clone(),
-                invoice_id: (!params.dry_run).then(|| invoice.id.clone()),
-                number: invoice.number.clone(),
-                total: invoice.total,
-                lines: u32::try_from(invoice.lines.len()).unwrap_or(u32::MAX),
-                skipped_subscriptions: built.skipped,
-                not_issued,
-            });
-            if !params.dry_run {
-                if invoice.number.is_some() {
-                    issued.push(invoice);
-                } else {
-                    drafted.push(invoice);
-                }
-            }
-        }
-        let left_as_drafts = rows.iter().filter(|row| row.not_issued.is_some()).count();
-        if left_as_drafts > 0 {
-            warnings.push(format!(
-                "{left_as_drafts} invoice(s) were drafted and could not be issued; each says why \
-                 in `not_issued`, and is still a draft"
-            ));
-        }
-        let not_reached = customers.len() - reached;
-        if not_reached > 0 {
-            warnings.push(format!(
-                "Nocturne began shutting down, so the run stopped after {reached} of {} \
-                 customer(s): the other {not_reached} were not considered and nothing was written \
-                 for them. Run it again to bill them; whoever this run billed is listed then as \
-                 billed already.",
-                customers.len()
-            ));
-        }
-        if !params.dry_run {
-            app.audit(
-                "isp.invoice.run",
-                None,
-                if not_reached > 0 {
-                    format!(
-                        "Billing for {} to {} stopped after {} of {} customer(s), because \
-                         Nocturne was shutting down: {} billed, {} issued, {} skipped, {} not \
-                         reached",
-                        calendar.date_text(period_start),
-                        calendar.date_text(period_end.saturating_sub(1)),
-                        reached,
-                        customers.len(),
-                        rows.len(),
-                        issued.len(),
-                        skipped.len(),
-                        not_reached
-                    )
-                } else {
-                    format!(
-                        "Billed {} of {} customer(s) for {} to {}: {} issued, {} skipped",
-                        rows.len(),
-                        customers.len(),
-                        calendar.date_text(period_start),
-                        calendar.date_text(period_end.saturating_sub(1)),
-                        issued.len(),
-                        skipped.len()
-                    )
-                },
-                json!({
-                    "run": run,
-                    "period_start": period_start,
-                    "period_end": period_end,
-                    "utc_offset_minutes": calendar.offset_minutes(),
-                    "considered": reached,
-                    "not_reached": not_reached,
-                    "drafted": rows.len(),
-                    "issued": issued.len(),
-                    "totals": totals,
-                    "skipped": skipped,
-                    "warnings": warnings,
-                }),
-            );
-            if !drafted.is_empty() {
-                invoices_changed(&app, "drafted", &drafted.iter().collect::<Vec<_>>());
-            }
-            if !issued.is_empty() {
-                invoices_changed(&app, "issued", &issued.iter().collect::<Vec<_>>());
-            }
-        }
-        Ok(RunResult {
-            period_start,
-            period_end,
-            utc_offset_minutes: calendar.offset_minutes(),
-            dry_run: params.dry_run,
-            considered: u32::try_from(reached).unwrap_or(u32::MAX),
-            not_reached: u32::try_from(not_reached).unwrap_or(u32::MAX),
-            drafted: u32::try_from(rows.len()).unwrap_or(u32::MAX),
-            issued: u32::try_from(issued.len()).unwrap_or(u32::MAX),
-            invoices: rows,
-            skipped,
-            totals,
-            warnings,
-            note: if params.dry_run {
-                "nothing was written: this is what would be billed, including every customer \
-                 left out and why"
-                    .to_string()
-            } else {
-                "one figure per currency; customers billed in different currencies are not added \
-                 together"
-                    .to_string()
-            },
-        })
-    });
+    router.add(
+        "isp.invoice.run",
+        |app: App, params: runs::RunParams| async move { runs::run(&app, &config(&app)?, &params) },
+    );
 
     router.add(
         "isp.invoice.line.add",
@@ -1043,7 +928,7 @@ pub fn init(builder: &mut AppBuilder) {
                 None,
                 format!(
                     "Added a line of {} to a draft invoice for customer {}",
-                    amount.text(),
+                    amount.said(),
                     invoice.customer_id
                 ),
                 json!({
@@ -1086,8 +971,28 @@ pub fn init(builder: &mut AppBuilder) {
         "isp.invoice.issue",
         |app: App, params: IssueParams| async move {
             let settings = config(&app)?;
-            let invoice =
-                billing::issue(&app, &settings, &params.id, params.due_at, params.issued_at)?;
+            let id = match (&params.id, params.ids.is_empty()) {
+                (Some(id), true) => id,
+                (None, false) => {
+                    let order = runs::IssueOrder {
+                        ids: params.ids,
+                        dry_run: params.dry_run.unwrap_or(true),
+                        due_at: params.due_at,
+                        issued_at: params.issued_at,
+                    };
+                    return runs::issue_drafts(&app, &settings, &order).and_then(value);
+                }
+                _ => {
+                    return Err(AppError::invalid(
+                        "say which invoice to issue: one by its id, or several by their ids",
+                    ));
+                }
+            };
+            if params.dry_run == Some(true) {
+                return billing::would_issue(&app, &settings, id, params.due_at, params.issued_at)
+                    .and_then(value);
+            }
+            let invoice = billing::issue(&app, &settings, id, params.due_at, params.issued_at)?;
             app.audit(
                 "isp.invoice.issue",
                 None,
@@ -1095,8 +1000,9 @@ pub fn init(builder: &mut AppBuilder) {
                     "Issued invoice {} to customer {} for {}, due {}",
                     invoice.number.clone().unwrap_or_default(),
                     invoice.customer_id,
-                    invoice.total.text(),
-                    invoice.due_at.unwrap_or_default()
+                    invoice.total.said(),
+                    Calendar::stored(invoice.utc_offset_minutes)
+                        .date_text(invoice.due_at.unwrap_or_default())
                 ),
                 json!({
                     "invoice": invoice.id,
@@ -1117,7 +1023,7 @@ pub fn init(builder: &mut AppBuilder) {
                     "due_at": invoice.due_at,
                 }),
             );
-            Ok(invoice)
+            value(invoice)
         },
     );
 
@@ -1129,13 +1035,13 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.invoice.void",
                 None,
                 format!(
-                    "Voided invoice {} for customer {} ({})",
-                    invoice
-                        .number
-                        .clone()
-                        .unwrap_or_else(|| "draft".to_string()),
+                    "Voided {} for customer {} ({})",
+                    match &invoice.number {
+                        Some(number) => format!("invoice {number}"),
+                        None => "a draft invoice".to_string(),
+                    },
                     invoice.customer_id,
-                    invoice.total.text()
+                    invoice.total.said()
                 ),
                 json!({
                     "invoice": invoice.id,
@@ -1157,12 +1063,11 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.invoice.reissue",
                 None,
                 format!(
-                    "Voided invoice {} for customer {} and drafted its replacement",
-                    reissued
-                        .voided
-                        .number
-                        .clone()
-                        .unwrap_or_else(|| "a draft".to_string()),
+                    "Voided {} for customer {} and drafted its replacement",
+                    match &reissued.voided.number {
+                        Some(number) => format!("invoice {number}"),
+                        None => "a draft invoice".to_string(),
+                    },
                     reissued.voided.customer_id
                 ),
                 json!({
@@ -1197,7 +1102,7 @@ pub fn init(builder: &mut AppBuilder) {
                 // the other things somebody typed: in the detail.
                 format!(
                     "Recorded {} from customer {}{}{}",
-                    payment.amount.text(),
+                    payment.amount.said(),
                     payment.customer_id,
                     match (&payment.conversion, &payment.settled) {
                         (Some(conversion), Some(settled)) => format!(
@@ -1206,10 +1111,7 @@ pub fn init(builder: &mut AppBuilder) {
                         ),
                         _ => String::new(),
                     },
-                    match &payment.invoice_id {
-                        Some(id) => format!(" against invoice {id}"),
-                        None => " on account".to_string(),
-                    }
+                    against(recorded.invoice.as_ref(), payment.invoice_id.as_ref())
                 ),
                 json!({
                     "payment": payment.id,
@@ -1236,7 +1138,7 @@ pub fn init(builder: &mut AppBuilder) {
                 None,
                 format!(
                     "Voided a payment of {} from customer {}",
-                    payment.amount.text(),
+                    payment.amount.said(),
                     payment.customer_id
                 ),
                 json!({
@@ -1269,13 +1171,11 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.credit.issue",
                 None,
                 format!(
-                    "Credited {} to customer {}{}",
-                    credit.amount.text(),
+                    "Credited {} to customer {}{}, as {}",
+                    credit.amount.said(),
                     credit.customer_id,
-                    match &credit.invoice_id {
-                        Some(id) => format!(" against invoice {id}"),
-                        None => " on account".to_string(),
-                    }
+                    against(issued.invoice.as_ref(), credit.invoice_id.as_ref()),
+                    credit.number
                 ),
                 json!({
                     "credit": credit.id,
@@ -1301,16 +1201,11 @@ pub fn init(builder: &mut AppBuilder) {
                 "isp.credit.allocate",
                 None,
                 format!(
-                    "Set credit note {} of {} to customer {} against invoice {}",
+                    "Set credit note {} of {} to customer {}{}",
                     credit.number,
-                    credit.amount.text(),
+                    credit.amount.said(),
                     credit.customer_id,
-                    allocated
-                        .invoice
-                        .as_ref()
-                        .and_then(|view| view.invoice.number.clone())
-                        .or_else(|| credit.invoice_id.clone())
-                        .unwrap_or_default()
+                    against(allocated.invoice.as_ref(), credit.invoice_id.as_ref())
                 ),
                 json!({
                     "credit": credit.id,
@@ -1335,7 +1230,7 @@ pub fn init(builder: &mut AppBuilder) {
                 format!(
                     "Voided credit note {} of {} to customer {}",
                     credit.number,
-                    credit.amount.text(),
+                    credit.amount.said(),
                     credit.customer_id
                 ),
                 json!({
@@ -1441,19 +1336,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_billing_run_previews_unless_it_is_told_otherwise() {
-        let params: RunParams =
-            serde_json::from_value(json!({"period_start": 0, "period_end": 1})).unwrap();
-        assert!(params.dry_run, "a run that writes has to be asked for");
-        assert!(!params.issue);
-        let asked: RunParams = serde_json::from_value(
-            json!({"period_start": 0, "period_end": 1, "dry_run": false, "issue": true}),
-        )
-        .unwrap();
-        assert!(!asked.dry_run && asked.issue);
-        // Naming the month is still only a preview.
-        let named: RunParams = serde_json::from_value(json!({"month": "2025-10"})).unwrap();
-        assert!(named.dry_run && named.period_start.is_none());
+    fn a_rounding_step_that_is_no_step_is_refused_before_it_is_stored() {
+        for good in [
+            json!({}),
+            json!({"payment_terms_days": 30}),
+            json!({"bill_rounding": {}}),
+            json!({"bill_rounding": {"IQD": 250, "usd": 0}}),
+        ] {
+            assert!(check_settings(&good).is_ok(), "{good}");
+        }
+        for bad in [
+            json!({"bill_rounding": null}),
+            json!({"bill_rounding": 250}),
+            json!({"bill_rounding": {"IQD": null}}),
+            json!({"bill_rounding": {"IQD": -250}}),
+            json!({"bill_rounding": {"IQD": 2.5}}),
+            json!({"bill_rounding": {"IQD": "250"}}),
+            json!({"bill_rounding": {"IQD": 250_000}}),
+            json!({"bill_rounding": {"XXX": 250}}),
+        ] {
+            let err = check_settings(&bad).expect_err("not a step");
+            assert_eq!(err.code, "invalid", "{bad}");
+        }
     }
 
     #[test]

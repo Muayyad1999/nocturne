@@ -10,16 +10,25 @@
 //! the check and the write in one transaction ([`db::atomically`]), for the
 //! reason `billing.rs` gives: a check that another request can overtake is
 //! not a check.
+//!
+//! A plan begins and ends on a **day** of the business's calendar, because
+//! that is how it is charged ([`crate::plans`]). A caller names the day; two
+//! instants are still taken from one that has them, and the days they fall
+//! on count whole.
 
 use nocturne_app::{App, AppError, AppResult, inventory, util};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
+use crate::billing::counted;
+use crate::calendar::{Calendar, day_text, parse_day};
 use crate::db;
 use crate::model::{
-    Customer, CustomerState, Link, Period, Service, Subscription, SubscriptionState, Tariff, Unit,
-    agreed_price, megabits, period_price,
+    Customer, CustomerState, Link, Period, Service, Settings, Subscription, SubscriptionState,
+    Tariff, Unit, agreed_price, megabits, period_price,
 };
 use crate::money::{Currency, Money};
+use crate::plans::{self, Closing};
 
 // ----------------------------------------------------------------- customers
 
@@ -58,6 +67,11 @@ pub struct SavedCustomer {
 
 fn trimmed(value: Option<String>) -> Option<String> {
     value.map(|text| text.trim().to_string())
+}
+
+/// A count out of the database, for a sentence.
+fn whole(count: u64) -> usize {
+    usize::try_from(count).unwrap_or(usize::MAX)
 }
 
 /// `None` for an empty string: "no interface" and "the interface called ''"
@@ -116,12 +130,15 @@ pub fn save_customer(app: &App, mut input: CustomerInput) -> AppResult<SavedCust
                     let credits = db::count_credits(conn, &before.id)?;
                     if invoices > 0 || payments > 0 || credits > 0 {
                         return Err(AppError::conflict(format!(
-                            "{} is billed in {} and has {invoices} invoice(s), {payments} \
-                             payment(s) and {credits} credit note(s) in it. Changing the \
+                            "{} is billed in {} and has {}, {} and {} in it. Changing the \
                              currency now would leave a ledger in two currencies with nothing \
-                             saying which figure was which. Cancel this customer and create the \
-                             new account instead.",
-                            before.name, before.currency
+                             saying which figure was which. Cancel this account and open a new \
+                             one instead.",
+                            before.name,
+                            before.currency,
+                            counted(whole(invoices), "invoice"),
+                            counted(whole(payments), "payment"),
+                            counted(whole(credits), "credit note")
                         )));
                     }
                     // Ended ones count too. A plan is invoiced in the currency
@@ -131,13 +148,16 @@ pub fn save_customer(app: &App, mut input: CustomerInput) -> AppResult<SavedCust
                     let subscriptions = db::count_subscriptions(conn, &before.id)?;
                     if subscriptions > 0 {
                         return Err(AppError::conflict(format!(
-                            "{} has {subscriptions} subscription(s) agreed in {}, and a plan is \
-                             invoiced in the currency it was agreed in: with the customer billed \
-                             in {wanted} instead, every billing run would leave them out. \
-                             Nothing has been billed, so this customer can be deleted and the \
-                             account created again in {wanted}; or cancel it and open a new \
-                             one, if what was agreed in {} still has to be invoiced.",
-                            before.name, before.currency, before.currency
+                            "{} has {} agreed in {}, and a plan is invoiced in the currency it \
+                             was agreed in: with the customer billed in {wanted} instead, every \
+                             billing run would leave them out. Nothing has been billed, so this \
+                             customer can be deleted and the account created again in {wanted}; \
+                             or cancel it and open a new one, if what was agreed in {} still has \
+                             to be invoiced.",
+                            before.name,
+                            counted(whole(subscriptions), "subscription"),
+                            before.currency,
+                            before.currency
                         )));
                     }
                     customer.currency = wanted;
@@ -163,7 +183,7 @@ pub fn save_customer(app: &App, mut input: CustomerInput) -> AppResult<SavedCust
                 && other != customer.id
             {
                 return Err(AppError::conflict(format!(
-                    "account code `{code}` already belongs to another customer"
+                    "account code “{code}” already belongs to another customer"
                 )));
             }
             customer.code = code;
@@ -231,37 +251,162 @@ pub fn save_customer(app: &App, mut input: CustomerInput) -> AppResult<SavedCust
     })
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateInput {
+    pub id: String,
+    pub state: String,
+    #[serde(default)]
+    pub reason: String,
+    /// The last day they had the service, `2025-12-20`, when the account is
+    /// cancelled: today unless another is named.
+    #[serde(default)]
+    pub last_day: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct StateChange {
     pub customer: Customer,
     pub was: CustomerState,
+    /// The plans that ended with a cancelled account, each with what of it is
+    /// still to be billed. Empty for any other change.
+    pub ended: Vec<Closing>,
     /// Always false, and here to be read: nothing in this crate configures a
     /// device, so suspending a customer changes a record and nothing else.
     pub device_changed: bool,
     pub note: String,
 }
 
+/// What a change of an account's state did not do, for whoever made it. The
+/// book and the port are two things: one is changed here and the other by a
+/// person on the router, and each state leaves a different thing to go and
+/// look at.
+fn state_note(state: CustomerState, ended: usize) -> String {
+    let after = match state {
+        CustomerState::Active => {
+            "If their port was shut on the router it is still shut: opening it is a change \
+             somebody makes there."
+        }
+        CustomerState::Suspended => {
+            "The service goes on until somebody makes the change on the router. Their plans go on \
+             too, and a billing run leaves them out by name until they are ticked."
+        }
+        CustomerState::Cancelled => {
+            "Their port may still be open: shutting it is a change somebody makes on the router."
+        }
+    };
+    let plans = if ended == 0 {
+        String::new()
+    } else {
+        format!(" {} ended with the account.", counted(ended, "plan"))
+    };
+    format!(
+        "this records a decision about the account; nothing was sent to a device. {after}{plans}"
+    )
+}
+
+/// Set an account active, suspended or cancelled.
+///
+/// Cancelling ends the plans that are still running, on the last day the
+/// customer had the service. An account that is closed while its plans run on
+/// has no last day anywhere, and a billing run would then have to choose
+/// between charging somebody who left and forgetting the days they were here.
+///
 /// Why the account changed state is not stored on the customer: it belongs in
 /// the audit trail with the person and the moment, which is where the caller
 /// puts it.
-pub fn set_customer_state(app: &App, id: &str, state: &str) -> AppResult<StateChange> {
+pub fn set_customer_state(
+    app: &App,
+    settings: &Settings,
+    input: &StateInput,
+) -> AppResult<StateChange> {
+    let business = Calendar::of(settings)?;
+    let state = CustomerState::of(&input.state)?;
+    let named = input.last_day.as_deref().map(parse_day).transpose()?;
+    if named.is_some() && state != CustomerState::Cancelled {
+        return Err(AppError::invalid(
+            "a last day goes with cancelling an account. A plan is ended with a last day of its \
+             own while the account goes on.",
+        ));
+    }
     // One transaction, so that a save of the same customer that read its
     // copy a moment earlier cannot write the old state back over this one.
     db::atomically(app.store(), |conn| {
-        let mut customer = db::require_customer(conn, id)?;
+        let now = util::now_ms();
+        let today = business.day(now);
+        let mut customer = db::require_customer(conn, &input.id)?;
         let was = customer.state;
-        customer.state = CustomerState::of(state)?;
-        customer.updated_at = util::now_ms();
+        let mut ended = Vec::new();
+        if state == CustomerState::Cancelled {
+            let last_day = named.unwrap_or(today);
+            if last_day > today {
+                return Err(AppError::invalid(format!(
+                    "{} is a day that has not come. End the plan with that last day, which bills \
+                     it to then, and cancel the account when they have gone.",
+                    day_text(last_day)
+                )));
+            }
+            ended = end_with_the_account(conn, &business, &customer.id, last_day, now)?;
+        }
+        customer.state = state;
+        if was != state {
+            customer.state_since = Some(now);
+        }
+        customer.updated_at = now;
         db::put_customer(conn, &customer)?;
         Ok(StateChange {
             customer,
             was,
             device_changed: false,
-            note: "this records a decision about the account; nothing was sent to a device. \
-                   Suspending the service itself is a change somebody makes on the router."
-                .to_string(),
+            note: state_note(state, ended.len()),
+            ended,
         })
     })
+}
+
+/// End every plan of a customer that has not ended, on this day. One that was
+/// to begin after it is taken back.
+fn end_with_the_account(
+    conn: &Connection,
+    business: &Calendar,
+    customer_id: &str,
+    last_day: i64,
+    now: i64,
+) -> AppResult<Vec<Closing>> {
+    let (subscriptions, _) = plans::books(conn, customer_id)?;
+    let mut changed: Vec<String> = Vec::new();
+    for subscription in &subscriptions {
+        if subscription.state != SubscriptionState::Active {
+            continue;
+        }
+        let days = subscription.days(business);
+        if days.end <= last_day + 1 {
+            // It was to end by then anyway.
+            continue;
+        }
+        let ended_at = if days.first > last_day {
+            subscription.started_at
+        } else {
+            end_of(subscription, business, last_day, now)
+        };
+        db::put_subscription(
+            conn,
+            &Subscription {
+                state: SubscriptionState::Ended,
+                ended_at: Some(ended_at),
+                end_reason: "the account was cancelled".to_string(),
+                updated_at: now,
+                ..subscription.clone()
+            },
+        )?;
+        changed.push(subscription.id.clone());
+    }
+    let (subscriptions, bills) = plans::books(conn, customer_id)?;
+    plans::plans(&subscriptions, &bills, business)
+        .iter()
+        .filter(|plan| changed.iter().any(|id| plan.is_made_of(id)))
+        .map(|plan| plan.closing(business, business.day(now)))
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -285,11 +430,13 @@ pub fn delete_customer(app: &App, id: &str) -> AppResult<DeletedCustomer> {
         let credits = db::count_credits(conn, id)?;
         if invoices > 0 || payments > 0 || credits > 0 {
             return Err(AppError::conflict(format!(
-                "{} has {invoices} invoice(s), {payments} payment(s) and {credits} credit \
-                 note(s), and deleting a customer does not delete their ledger — somebody will \
-                 ask about them. Set their state to `cancelled` instead; their invoices, \
-                 payments and credit notes stay.",
-                customer.name
+                "{} has {}, {} and {}, and deleting a customer does not delete their ledger — \
+                 somebody will ask about them. An account can be cancelled instead: its \
+                 invoices, payments and credit notes stay.",
+                customer.name,
+                counted(whole(invoices), "invoice"),
+                counted(whole(payments), "payment"),
+                counted(whole(credits), "credit note")
             )));
         }
         // Nothing charged for these, so there is nothing for them to be the
@@ -393,7 +540,7 @@ pub fn save_tariff(app: &App, input: TariffInput) -> AppResult<SavedTariff> {
             && other != tariff.id
         {
             return Err(AppError::conflict(format!(
-                "there is already a tariff called `{name}`"
+                "there is already a tariff called “{name}”"
             )));
         }
         tariff.name = name;
@@ -457,9 +604,14 @@ pub fn delete_tariff(app: &App, id: &str) -> AppResult<(bool, String)> {
     )?;
     if !active.is_empty() {
         return Err(AppError::conflict(format!(
-            "{} customer(s) are on `{}` right now. End their subscriptions first — the figures \
-             they were agreed at are their own copies and will survive this either way.",
-            active.len(),
+            "{} running on “{}” right now. End their subscriptions first, or move them to \
+             another tariff — the figures they were agreed at are their own copies and will \
+             survive this either way.",
+            if active.len() == 1 {
+                "1 plan is".to_string()
+            } else {
+                format!("{} plans are", active.len())
+            },
             tariff.name
         )));
     }
@@ -481,7 +633,9 @@ pub struct SubscriptionInput {
     pub unit: Option<String>,
     /// Override the tariff's billing period.
     pub period: Option<String>,
-    /// When it starts; now by default.
+    /// Its first day, `2025-12-25`, charged whole; today by default.
+    pub first_day: Option<String>,
+    /// The same as a moment, for a caller that has one. One or the other.
     pub started_at: Option<i64>,
     pub note: Option<String>,
 }
@@ -492,13 +646,24 @@ pub struct SavedSubscription {
     /// The subscription this one replaced, when terms were amended.
     pub ended: Option<Subscription>,
     pub note: String,
+    /// Things worth telling the person who agreed it, that are not errors.
+    pub warnings: Vec<String>,
+}
+
+fn named_twice() -> AppError {
+    AppError::invalid("name the day once: by its date or as a moment, and not as both")
 }
 
 /// Put a customer on a tariff, copying the agreed figures into the
 /// subscription. Nothing afterwards reads the tariff to work them out again.
-pub fn create_subscription(app: &App, input: SubscriptionInput) -> AppResult<SavedSubscription> {
+pub fn create_subscription(
+    app: &App,
+    settings: &Settings,
+    input: SubscriptionInput,
+) -> AppResult<SavedSubscription> {
     let store = app.store();
     let now = util::now_ms();
+    let business = Calendar::of(settings)?;
     let customer_id = input
         .customer_id
         .as_deref()
@@ -511,6 +676,11 @@ pub fn create_subscription(app: &App, input: SubscriptionInput) -> AppResult<Sav
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .ok_or_else(|| AppError::invalid("say which tariff they are on"))?;
+    let started_at = match (&input.first_day, input.started_at) {
+        (Some(_), Some(_)) => return Err(named_twice()),
+        (Some(day), None) => business.first_moment_of(parse_day(day)?),
+        (None, at) => at.unwrap_or(now),
+    };
     // A tariff is a document in the core's collection, read through the
     // store, so it is fetched before the transaction rather than inside it.
     // The subscription takes a copy of its figures either way.
@@ -539,7 +709,7 @@ pub fn create_subscription(app: &App, input: SubscriptionInput) -> AppResult<Sav
     // The customer's currency is checked in the transaction that writes the
     // subscription: a currency change is refused once a plan exists, and the
     // two would otherwise each pass the other's check.
-    let subscription = db::atomically(store, |conn| {
+    let (subscription, warnings) = db::atomically(store, |conn| {
         let customer = db::require_customer(conn, customer_id)?;
         if customer.state == CustomerState::Cancelled {
             return Err(AppError::conflict(format!(
@@ -547,14 +717,7 @@ pub fn create_subscription(app: &App, input: SubscriptionInput) -> AppResult<Sav
                 customer.name
             )));
         }
-        if unit_price.currency != customer.currency {
-            return Err(AppError::invalid(format!(
-                "{} is billed in {} and this price is in {}. Nothing here converts between \
-                 them: price the plan in the customer's currency, or bill the customer in the \
-                 price's.",
-                customer.name, customer.currency, unit_price.currency
-            )));
-        }
+        in_the_customers_currency(&customer, unit_price)?;
         let subscription = Subscription {
             id: util::new_id(),
             customer_id: customer.id.clone(),
@@ -565,167 +728,584 @@ pub fn create_subscription(app: &App, input: SubscriptionInput) -> AppResult<Sav
             unit_price,
             price,
             period,
-            started_at: input.started_at.unwrap_or(now),
+            started_at,
             ended_at: None,
+            end_reason: String::new(),
             state: SubscriptionState::Active,
+            utc_offset_minutes: Some(business.offset_minutes()),
             amends: None,
             note: input.note.clone().unwrap_or_default(),
             created_at: now,
             updated_at: now,
         };
         db::put_subscription(conn, &subscription)?;
-        Ok(subscription)
+        let warnings = sold_warnings(conn, &business, &subscription)?;
+        Ok((subscription, warnings))
     })?;
     Ok(SavedSubscription {
         subscription,
         ended: None,
         note: format!(
             "the agreed megabits and price are this subscription's own copy; changing the tariff \
-             `{}` later will not move them",
+             “{}” later will not move them",
             tariff.name
         ),
+        warnings,
     })
+}
+
+fn in_the_customers_currency(customer: &Customer, price: Money) -> AppResult<()> {
+    if price.currency == customer.currency {
+        return Ok(());
+    }
+    Err(AppError::invalid(format!(
+        "{} is billed in {} and this price is in {}. Nothing here converts between them: price \
+         the plan in the customer's currency, or bill the customer in the price's.",
+        customer.name, customer.currency, price.currency
+    )))
+}
+
+/// What is worth saying about the first day of a plan that was just sold.
+fn sold_warnings(
+    conn: &Connection,
+    business: &Calendar,
+    sold: &Subscription,
+) -> AppResult<Vec<String>> {
+    let (subscriptions, bills) = plans::books(conn, &sold.customer_id)?;
+    let all = plans::plans(&subscriptions, &bills, business);
+    let first = sold.days(business).first;
+    let mut warnings = Vec::new();
+    for plan in &all {
+        if plan.is_made_of(&sold.id) {
+            if let Some(from) = plan.unbilled_from(business).filter(|from| *from > first) {
+                warnings.push(format!(
+                    "It began on {}, before the month it is entered in, so its bills are proposed \
+                     from {} on: what came before is taken to have been billed already. Draft an \
+                     invoice for those days by their dates if it was not.",
+                    day_text(first),
+                    day_text(from)
+                ));
+            }
+        } else if plan.end() == Some(first + 1) {
+            warnings.push(format!(
+                "{} is the last day of {} and the first of {}, and both charge for it. To move \
+                 somebody from one plan to another without charging a day twice, amend the plan \
+                 they are on.",
+                day_text(first),
+                plan.last().tariff_name,
+                sold.tariff_name
+            ));
+        }
+    }
+    Ok(warnings)
+}
+
+/// The moment terms end when this is their last day.
+///
+/// Today is over for them as soon as somebody says so: the day still counts
+/// whole, and the megabits are free and the tariff can be put away at once.
+/// Any other day ends when it is over.
+fn end_of(terms: &Subscription, business: &Calendar, last_day: i64, now: i64) -> i64 {
+    let calendar = terms.calendar(business);
+    if calendar.day(now) == last_day
+        && now > calendar.first_moment_of(last_day)
+        && now > terms.started_at
+    {
+        now
+    } else {
+        calendar.first_moment_of(last_day + 1)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndInput {
+    pub id: String,
+    /// The last day it is charged for, `2025-12-20`; today by default. It may
+    /// be a day still to come, and the plan goes on until then.
+    #[serde(default)]
+    pub last_day: Option<String>,
+    /// The same as a moment, for a caller that has one. The moment a plan
+    /// began takes back a plan that never ran.
+    #[serde(default)]
+    pub ended_at: Option<i64>,
+    #[serde(default)]
+    pub reason: String,
+    /// Take its end back: the plan goes on as if none had been recorded.
+    #[serde(default)]
+    pub undo: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EndedSubscription {
+    #[serde(flatten)]
+    pub subscription: Subscription,
+    /// What of the plan is still to be billed, and what was billed beyond its
+    /// last day.
+    pub closing: Closing,
+    /// Terms that were to follow these and now never will.
+    pub taken_back: Vec<Subscription>,
+    pub warnings: Vec<String>,
+}
+
+/// Terms that never had a day: they end where they would have begun.
+fn taken_back(terms: &Subscription, reason: &str, now: i64) -> Subscription {
+    Subscription {
+        state: SubscriptionState::Ended,
+        ended_at: Some(terms.started_at),
+        end_reason: reason.to_string(),
+        updated_at: now,
+        ..terms.clone()
+    }
 }
 
 pub fn end_subscription(
     app: &App,
-    id: &str,
-    ended_at: Option<i64>,
-    reason: &str,
-) -> AppResult<Subscription> {
+    settings: &Settings,
+    input: &EndInput,
+) -> AppResult<EndedSubscription> {
+    let business = Calendar::of(settings)?;
+    if input.last_day.is_some() && input.ended_at.is_some() {
+        return Err(named_twice());
+    }
+    if input.undo && (input.last_day.is_some() || input.ended_at.is_some()) {
+        return Err(AppError::invalid(
+            "a plan's end is either taken back or set to a day: ask for one of the two",
+        ));
+    }
     db::atomically(app.store(), |conn| {
-        let subscription = db::require_subscription(conn, id)?;
-        if subscription.state == SubscriptionState::Ended {
-            return Err(AppError::conflict(format!(
-                "that subscription already ended{}",
-                subscription
-                    .ended_at
-                    .map(|at| format!(" (at {at})"))
-                    .unwrap_or_default()
-            )));
+        let now = util::now_ms();
+        let terms = db::require_subscription(conn, &input.id)?;
+        let (subscriptions, bills) = plans::books(conn, &terms.customer_id)?;
+        let all = plans::plans(&subscriptions, &bills, &business);
+        let later: Vec<(Subscription, i64)> = all
+            .iter()
+            .find(|plan| plan.is_made_of(&terms.id))
+            .map(|plan| plan.terms_after(&terms, &business))
+            .unwrap_or_default()
+            .iter()
+            .map(|(later, days)| ((*later).clone(), days.first))
+            .collect();
+        let (after, follow_until) = if input.undo {
+            let after = continued(conn, &business, &subscriptions, &terms, &later, now)?;
+            (after, i64::MIN)
+        } else {
+            let after = ended(&business, &terms, &later, input, now)?;
+            let last = after.days(&business).last();
+            (after, last)
+        };
+        db::put_subscription(conn, &after)?;
+        let mut taken = Vec::new();
+        for (later, first) in &later {
+            // The new terms of a plan that ends before they begin have
+            // nothing to be terms of. Left as they were, somebody who left
+            // on the 20th would be billed again from the 1st.
+            if *first > follow_until {
+                let later = taken_back(later, "the plan ended before these terms began", now);
+                db::put_subscription(conn, &later)?;
+                taken.push(later);
+            }
         }
-        // With no date given it ends now — unless it has not begun yet. A
-        // plan sold to start on the first of next month and taken back today
-        // never ran, and "now" would end it before it started; it ends where
-        // it would have begun.
-        let ended_at = ended_at.unwrap_or_else(|| util::now_ms().max(subscription.started_at));
+        let (subscriptions, bills) = plans::books(conn, &terms.customer_id)?;
+        let all = plans::plans(&subscriptions, &bills, &business);
+        let closing = all
+            .iter()
+            .find(|plan| plan.is_made_of(&terms.id))
+            .ok_or_else(|| AppError::internal("a plan that was just written cannot be read"))?
+            .closing(&business, business.day(now))?;
+        let mut warnings = Vec::new();
+        if input.undo {
+            let gone = terms.days(&business);
+            for other in &all {
+                if !other.is_made_of(&terms.id) && other.days().is_some_and(|on| on.end > gone.end)
+                {
+                    warnings.push(format!(
+                        "{} is on this account as well, and both are charged for from now on",
+                        other.last().tariff_name
+                    ));
+                }
+            }
+        } else if !after.ran()
+            && let Some(before) = subscriptions
+                .iter()
+                .find(|before| after.amends.as_ref() == Some(&before.id))
+            && before.ran()
+            && before.ended_at == Some(after.started_at)
+        {
+            warnings.push(format!(
+                "{} still has {} as its last day, which it was given when these terms were agreed. \
+                 Take that back if the plan goes on as it was.",
+                before.tariff_name,
+                day_text(before.days(&business).last())
+            ));
+        }
+        Ok(EndedSubscription {
+            subscription: db::require_subscription(conn, &terms.id)?,
+            closing,
+            taken_back: taken,
+            warnings,
+        })
+    })
+}
+
+/// These terms with the end that was asked for.
+fn ended(
+    business: &Calendar,
+    terms: &Subscription,
+    later: &[(Subscription, i64)],
+    input: &EndInput,
+    now: i64,
+) -> AppResult<Subscription> {
+    let calendar = terms.calendar(business);
+    let first = calendar.day(terms.started_at);
+    if terms.state == SubscriptionState::Ended {
+        return Err(AppError::conflict(if terms.ran() {
+            format!(
+                "that plan already ended: {} was its last day. If that is wrong, take its end \
+                 back first and end it again.",
+                day_text(terms.days(business).last())
+            )
+        } else {
+            "that plan already ended: it was taken back before it began".to_string()
+        }));
+    }
+    let ended_at = match (&input.last_day, input.ended_at) {
+        (Some(day), _) => {
+            let last_day = parse_day(day)?;
+            if last_day < first {
+                return Err(AppError::invalid(format!(
+                    "a plan cannot end before it began: {} is its first day. One that never ran \
+                     is taken back instead, by ending it at the moment it began.",
+                    day_text(first)
+                )));
+            }
+            end_of(terms, business, last_day, now)
+        }
         // Ending it at its first moment is a plan that never ran, which is a
         // thing that happens. Ending it before that is a plan that covers
         // less than no time, and every later sum over it would be nonsense.
         // A date the caller gave is taken at its word and refused.
-        if ended_at < subscription.started_at {
+        (None, Some(at)) if at < terms.started_at => {
             return Err(AppError::invalid(
-                "a subscription cannot end before it started: `ended_at` is earlier than its \
-                 `started_at`. To take back a plan that never ran, end it at the moment it \
-                 started.",
+                "a plan cannot end before it began. To take back a plan that never ran, end it at \
+                 the moment it began.",
             ));
         }
-        let ended = Subscription {
-            state: SubscriptionState::Ended,
-            ended_at: Some(ended_at),
-            note: if reason.trim().is_empty() {
-                subscription.note.clone()
-            } else {
-                format!("{} ended: {}", subscription.note, reason.trim())
-                    .trim()
-                    .to_string()
-            },
-            updated_at: util::now_ms(),
-            ..subscription
-        };
-        db::put_subscription(conn, &ended)?;
-        Ok(ended)
+        (None, Some(at)) => at,
+        // With no date given it ends now — unless it has not begun yet. A
+        // plan sold to start on the first of next month and taken back today
+        // never ran, and "now" would end it before it started; it ends where
+        // it would have begun.
+        (None, None) => now.max(terms.started_at),
+    };
+    let after = Subscription {
+        state: SubscriptionState::Ended,
+        ended_at: Some(ended_at),
+        end_reason: input.reason.trim().to_string(),
+        updated_at: now,
+        ..terms.clone()
+    };
+    if after.ran()
+        && let Some((next, from)) = later.first()
+        && after.days(business).last() >= *from
+    {
+        return Err(AppError::conflict(format!(
+            "{} takes the place of these terms on {}: end that instead, or name a last day before \
+             it",
+            next.tariff_name,
+            day_text(*from)
+        )));
+    }
+    Ok(after)
+}
+
+/// These terms with no end again, when nothing has taken their place.
+fn continued(
+    conn: &Connection,
+    business: &Calendar,
+    subscriptions: &[Subscription],
+    terms: &Subscription,
+    later: &[(Subscription, i64)],
+    now: i64,
+) -> AppResult<Subscription> {
+    if terms.ended_at.is_none() {
+        return Err(AppError::conflict(
+            "that plan has no last day, so there is none to take back",
+        ));
+    }
+    let customer = db::require_customer(conn, &terms.customer_id)?;
+    if customer.state == CustomerState::Cancelled {
+        return Err(AppError::conflict(format!(
+            "{} is cancelled; reactivate the account before letting a plan of theirs go on",
+            customer.name
+        )));
+    }
+    if let Some((next, from)) = later.iter().find(|(_, first)| *first <= business.day(now)) {
+        return Err(AppError::conflict(format!(
+            "{} took the place of these terms on {}, and that is the plan now: amend it to change \
+             what they pay",
+            next.tariff_name,
+            day_text(*from)
+        )));
+    }
+    // An amendment that was taken back, and whose old terms then went on:
+    // both would be in force from the day it was to begin.
+    if let Some(before) = subscriptions
+        .iter()
+        .find(|before| terms.amends.as_ref() == Some(&before.id))
+        && before.ended_at.is_none_or(|ended| ended > terms.started_at)
+    {
+        return Err(AppError::conflict(format!(
+            "{} went on in place of these terms: amend it again instead",
+            before.tariff_name
+        )));
+    }
+    Ok(Subscription {
+        state: SubscriptionState::Active,
+        ended_at: None,
+        end_reason: String::new(),
+        updated_at: now,
+        ..terms.clone()
     })
 }
 
-/// Change what a customer pays from a date: the old subscription ends and a
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AmendInput {
+    pub id: String,
+    /// Move them to this tariff: its name, megabits, price, unit and period
+    /// become theirs, except for what is given here as well.
+    #[serde(default)]
+    pub tariff_id: Option<String>,
+    #[serde(default)]
+    pub mbit: Option<i64>,
+    #[serde(default)]
+    pub price: Option<Money>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub period: Option<String>,
+    /// The first day of the new terms, `2026-01-01`; today by default. The
+    /// day counts at the new terms, and the one before it is the last of the
+    /// old.
+    #[serde(default)]
+    pub first_day: Option<String>,
+    /// The same as a moment, for a caller that has one.
+    #[serde(default)]
+    pub from_at: Option<i64>,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Change what a customer pays from a day: the old subscription ends and a
 /// new one starts, so last year's invoices still say what they said.
 ///
 /// One transaction: the old terms ending and the new ones starting are one
 /// event, and half of it would be a customer with no plan or with two.
 pub fn amend_subscription(
     app: &App,
-    id: &str,
-    from_at: Option<i64>,
-    mbit: Option<i64>,
-    price: Option<Money>,
-    note: &str,
+    settings: &Settings,
+    input: &AmendInput,
 ) -> AppResult<SavedSubscription> {
-    db::atomically(app.store(), |conn| {
+    let store = app.store();
+    let business = Calendar::of(settings)?;
+    if input.first_day.is_some() && input.from_at.is_some() {
+        return Err(named_twice());
+    }
+    // Read before the transaction, as it is when a plan is sold.
+    let tariff = match input.tariff_id.as_deref().map(str::trim) {
+        Some(id) if !id.is_empty() => Some(store.require::<Tariff>(db::TARIFFS, id, "tariff")?),
+        _ => None,
+    };
+    db::atomically(store, |conn| {
         let now = util::now_ms();
-        let before = db::require_subscription(conn, id)?;
-        // With no date given the new terms start now — or, for a plan that
-        // has not begun yet, when it begins: they replace the old terms
-        // before anybody was charged on them.
-        let from = from_at.unwrap_or_else(|| now.max(before.started_at));
+        let before = db::require_subscription(conn, &input.id)?;
         if before.state == SubscriptionState::Ended {
             return Err(AppError::conflict(
-                "that subscription has ended; sell a new one rather than amending history",
+                "that plan has ended; sell a new one rather than amending history",
             ));
         }
+        let from = amended_from(&business, &before, input, now)?;
         let customer = db::require_customer(conn, &before.customer_id)?;
-        if mbit.is_none() && price.is_none() {
-            return Err(AppError::invalid(
-                "an amendment changes the megabits, the price or both",
-            ));
-        }
-        let mbit = mbit.unwrap_or(before.mbit);
-        if mbit <= 0 {
-            return Err(AppError::invalid("a subscription needs its megabits"));
-        }
-        let unit_price = price.unwrap_or(before.unit_price);
-        if unit_price.currency != customer.currency {
-            return Err(AppError::invalid(format!(
-                "{} is billed in {} and this price is in {}",
-                customer.name, customer.currency, unit_price.currency
-            )));
-        }
-        // Amended terms are terms: whatever a new subscription may not be
-        // agreed at, an existing one may not be amended to.
-        if unit_price.is_negative() {
-            return Err(AppError::invalid("an agreed price cannot be negative"));
-        }
-        let agreed = agreed_price(before.unit, unit_price, mbit)?;
-        // The old terms end where the new ones start. Before the old ones
-        // began, that would end them before they started and leave two
-        // subscriptions claiming the same time. Only a date the caller gave
-        // can be that early.
-        if from < before.started_at {
-            return Err(AppError::invalid(
-                "new terms cannot start before the subscription they amend did: `from_at` is \
-                 earlier than its `started_at`. To correct terms from the very start, amend \
-                 from the moment it started.",
-            ));
-        }
+        let after = Subscription {
+            id: util::new_id(),
+            started_at: from,
+            // An end that was named before stands: a plan that was to stop
+            // on the 31st stops then on its new terms too.
+            state: SubscriptionState::Active,
+            amends: Some(before.id.clone()),
+            note: input.note.trim().to_string(),
+            created_at: now,
+            updated_at: now,
+            ..amended_terms(&before, tariff.as_ref(), input)?
+        };
+        in_the_customers_currency(&customer, after.unit_price)?;
         let ended = Subscription {
             state: SubscriptionState::Ended,
             ended_at: Some(from),
-            updated_at: now,
-            ..before.clone()
-        };
-        db::put_subscription(conn, &ended)?;
-        let after = Subscription {
-            id: util::new_id(),
-            mbit,
-            unit_price,
-            price: agreed,
-            started_at: from,
-            ended_at: None,
-            state: SubscriptionState::Active,
-            amends: Some(before.id.clone()),
-            note: note.trim().to_string(),
-            created_at: now,
+            end_reason: String::new(),
             updated_at: now,
             ..before
         };
+        db::put_subscription(conn, &ended)?;
         db::put_subscription(conn, &after)?;
+        let warnings = billed_at_the_old_terms(conn, &business, &after)?;
         Ok(SavedSubscription {
-            subscription: after,
-            ended: Some(ended),
+            subscription: db::require_subscription(conn, &after.id)?,
+            ended: Some(db::require_subscription(conn, &ended.id)?),
             note: "the old terms ended rather than being overwritten: invoices already issued on \
                    them are untouched and still say what they said"
                 .to_string(),
+            warnings,
         })
+    })
+}
+
+/// The moment new terms take over.
+///
+/// The old terms end where the new ones start. Before the old ones began,
+/// that would end them before they started and leave two subscriptions
+/// claiming the same time; after they end, it would leave days on neither.
+fn amended_from(
+    business: &Calendar,
+    before: &Subscription,
+    input: &AmendInput,
+    now: i64,
+) -> AppResult<i64> {
+    let calendar = before.calendar(business);
+    let first = calendar.day(before.started_at);
+    let from = match (&input.first_day, input.from_at) {
+        (Some(day), _) => {
+            let day = parse_day(day)?;
+            if day == first {
+                // From the very start, whatever the hour it was sold at.
+                before.started_at
+            } else {
+                calendar.first_moment_of(day)
+            }
+        }
+        (None, Some(at)) => at,
+        // With no date given the new terms start now — or, for a plan that
+        // has not begun yet, when it begins: they replace the old terms
+        // before anybody was charged on them.
+        (None, None) => now.max(before.started_at),
+    };
+    if from < before.started_at {
+        return Err(AppError::invalid(format!(
+            "new terms cannot start before the plan they amend did, which was on {}. To correct \
+             terms from the very start, amend from that day.",
+            day_text(first)
+        )));
+    }
+    if before.ended_at.is_some_and(|ended| from >= ended) {
+        return Err(AppError::invalid(format!(
+            "these terms end with {}, so new ones cannot start after it",
+            day_text(before.days(business).last())
+        )));
+    }
+    Ok(from)
+}
+
+/// What was agreed, on the terms asked for: the tariff's when one is named,
+/// the plan's own otherwise, and in either case what the caller gave.
+fn amended_terms(
+    before: &Subscription,
+    tariff: Option<&Tariff>,
+    input: &AmendInput,
+) -> AppResult<Subscription> {
+    if tariff.is_none()
+        && input.mbit.is_none()
+        && input.price.is_none()
+        && input.unit.is_none()
+        && input.period.is_none()
+    {
+        return Err(AppError::invalid(
+            "an amendment changes the megabits, the price or both, or moves the customer to \
+             another tariff",
+        ));
+    }
+    let base = match tariff {
+        Some(tariff) => Subscription {
+            tariff_id: tariff.id.clone(),
+            tariff_name: tariff.name.clone(),
+            mbit: tariff.mbit,
+            unit: tariff.unit,
+            unit_price: tariff.price,
+            period: tariff.period,
+            ..before.clone()
+        },
+        None => before.clone(),
+    };
+    let unit = match &input.unit {
+        Some(unit) => Unit::of(unit)?,
+        None => base.unit,
+    };
+    let period = match &input.period {
+        Some(period) => Period::of(period)?,
+        None => base.period,
+    };
+    // 1.00 for each megabit and 1.00 for the whole plan are the same figure
+    // and two different prices; so are 35,000 a month and 35,000 a year.
+    if (unit != base.unit || period != base.period) && input.price.is_none() {
+        return Err(AppError::invalid(
+            "a plan that is priced another way, or for another period, needs its price said again",
+        ));
+    }
+    let mbit = input.mbit.unwrap_or(base.mbit);
+    if mbit <= 0 {
+        return Err(AppError::invalid("a subscription needs its megabits"));
+    }
+    let unit_price = input.price.unwrap_or(base.unit_price);
+    // Amended terms are terms: whatever a new subscription may not be
+    // agreed at, an existing one may not be amended to.
+    if unit_price.is_negative() {
+        return Err(AppError::invalid("an agreed price cannot be negative"));
+    }
+    let after = Subscription {
+        mbit,
+        unit,
+        unit_price,
+        price: agreed_price(unit, unit_price, mbit)?,
+        period,
+        ..base
+    };
+    if after == *before {
+        return Err(AppError::invalid(
+            "those are the terms this plan is on already, so there is nothing to amend",
+        ));
+    }
+    Ok(after)
+}
+
+/// The bills that charge days of the new terms at the old ones. Nothing is
+/// done about them here: an issued bill never changes, and the days on it are
+/// not charged again.
+fn billed_at_the_old_terms(
+    conn: &Connection,
+    business: &Calendar,
+    after: &Subscription,
+) -> AppResult<Vec<String>> {
+    let (subscriptions, bills) = plans::books(conn, &after.customer_id)?;
+    let all = plans::plans(&subscriptions, &bills, business);
+    let Some(plan) = all.iter().find(|plan| plan.is_made_of(&after.id)) else {
+        return Ok(Vec::new());
+    };
+    let from = after.days(business);
+    let on: Vec<String> = plan
+        .billed
+        .iter()
+        .map(|billed| (billed.days.meet(from), billed.invoice))
+        .filter(|(days, _)| !days.is_empty())
+        .map(|(days, invoice)| format!("{} on {}", days.text(), invoice.called()))
+        .collect();
+    Ok(if on.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "Already billed at the old terms: {}. The new ones are charged for the days after \
+             that; to charge them from the day they begin, void that bill and draft it again.",
+            on.join(", ")
+        )]
     })
 }
 
@@ -784,7 +1364,7 @@ pub fn save_link(app: &App, input: LinkInput) -> AppResult<(Link, bool)> {
             && other != link.id
         {
             return Err(AppError::conflict(format!(
-                "there is already a link called `{name}`"
+                "there is already a link called “{name}”"
             )));
         }
         link.name = name;
@@ -813,8 +1393,7 @@ pub fn save_link(app: &App, input: LinkInput) -> AppResult<(Link, bool)> {
     if input.clear_cost {
         if input.cost_per_mbit.is_some() {
             return Err(AppError::invalid(
-                "`clear_cost` takes the wholesale cost off the link and `cost_per_mbit` sets one: \
-                 send one or the other",
+                "a wholesale cost is either taken off the link or set on it: send one or the other",
             ));
         }
         link.cost_per_mbit = None;
