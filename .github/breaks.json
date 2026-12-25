@@ -1,0 +1,156 @@
+[
+ {
+  "name": "messages go by the store's clock again",
+  "file": "crates/nocturne-assistant/src/chats.rs",
+  "old": "    messages.sort_by(|a, b| a.id.cmp(&b.id));\n",
+  "new": "",
+  "test": "cargo test -p nocturne-assistant --test housekeeping"
+ },
+ {
+  "name": "one unreadable history stops the repair of all",
+  "file": "crates/nocturne-assistant/src/chats.rs",
+  "old": "        if let Ok(messages) = ui_messages(app, &chat.id)\n",
+  "new": "        if let messages = ui_messages(app, &chat.id)?\n",
+  "test": "cargo test -p nocturne-assistant --test housekeeping"
+ },
+ {
+  "name": "a restarted engine answers a read at number nought",
+  "file": "crates/nocturne-assistant/src/chats.rs",
+  "old": "        let seq = seq.max(chat.seq);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-assistant"
+ },
+ {
+  "name": "a question repeats the secret in its call",
+  "file": "crates/nocturne-assistant/src/turn.rs",
+  "old": "            detail: self.redactor.scrub_values(&detail),\n",
+  "new": "            detail: detail.clone(),\n",
+  "test": "cargo test -p nocturne-assistant --test secrets"
+ },
+ {
+  "name": "a question nobody answered stays on the list",
+  "file": "crates/nocturne-assistant/src/turn.rs",
+  "old": "        state.take_question(&self.chat_id, call_id);\n        answer\n",
+  "new": "        answer\n",
+  "test": "cargo test -p nocturne-assistant --test boundary"
+ },
+ {
+  "name": "two calls of one reply keep one id",
+  "file": "crates/nocturne-ai/src/provider/openai.rs",
+  "old": "!taken.insert(&call.id)",
+  "new": "taken.contains(call.id.as_str())",
+  "test": "cargo test -p nocturne-ai --lib openai"
+ },
+ {
+  "name": "broken arguments go by the server's id",
+  "file": "crates/nocturne-ai/src/provider/openai.rs",
+  "old": "invalid.push((id.clone(), call.arguments.clone()));",
+  "new": "invalid.push((call.id.clone(), call.arguments.clone()));",
+  "test": "cargo test -p nocturne-ai --lib openai"
+ },
+ {
+  "name": "a zero of two bytes is printed as two",
+  "file": "crates/nocturne-netprobe/src/tls.rs",
+  "old": "        .unwrap_or(magnitude.len() - 1);\n",
+  "new": "        .unwrap_or(0);\n",
+  "test": "cargo test -p nocturne-netprobe --lib serial"
+ },
+ {
+  "name": "a serial of no bytes is indexed all the same",
+  "file": "crates/nocturne-netprobe/src/tls.rs",
+  "old": "    let Some(&first) = content.first() else {\n        return String::new();\n    };\n",
+  "new": "    let first = content[0];\n",
+  "test": "cargo test -p nocturne-netprobe --lib serial"
+ },
+ {
+  "name": "a stray reply ends the wait for the right one",
+  "file": "crates/nocturne-snmp/src/client/transport.rs",
+  "old": "                            return Ok(reply);\n                        }\n",
+  "new": "                            return Ok(reply);\n                        }\n                        break;\n",
+  "test": "cargo test -p nocturne-snmp"
+ },
+ {
+  "name": "every stray reply starts the wait anew",
+  "file": "crates/nocturne-snmp/src/client/transport.rs",
+  "old": "timeout_at(deadline, self.socket",
+  "new": "timeout_at(Instant::now() + self.timeout, self.socket",
+  "test": "cargo test -p nocturne-snmp"
+ },
+ {
+  "name": "the read before the hole closes it",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": "          if (behind) stream.detach();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/chat.test.ts"
+ },
+ {
+  "name": "every notice begins anew",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": "    behind = true;\n    read();\n",
+  "new": "    ask();\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/chat.test.ts"
+ },
+ {
+  "name": "no read follows the one a notice came into",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": "    behind = true;\n    read();\n",
+  "new": "    behind = true;\n    if (!reading) ask();\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/chat.test.ts"
+ },
+ {
+  "name": "the message this window sent is never asked about",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": " || answered < due) read();",
+  "new": ") read();",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/chat.test.ts"
+ },
+ {
+  "name": "a read asked before the message will do",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": "      due = asked + 1;\n",
+  "new": "      due = asked;\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/chat.test.ts"
+ },
+ {
+  "name": "a message sent after a long silence is asked about at once",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": "      lastHeard = Date.now();\n      due",
+  "new": "      due",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/chat.test.ts"
+ },
+ {
+  "name": "a message that was asked about is asked about for ever",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": "          answered = mine;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/chat.test.ts"
+ },
+ {
+  "name": "a failed read takes the conversation away",
+  "file": "ui/src/pages/assistant/Conversation.tsx",
+  "old": "    if (chat.error && !chat.view) {\n",
+  "new": "    if (chat.error) {\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "the chat before is shown until the next is read",
+  "file": "ui/src/pages/assistant/chat.ts",
+  "old": "shown.chatId === chatId ? shown.state",
+  "new": "shown.chatId ? shown.state",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "a hole in an answer is not said",
+  "file": "ui/src/pages/assistant/Transcript.tsx",
+  "old": "          case 'missed':\n            return (\n",
+  "new": "          case 'missed':\n            return null;\n            return (\n",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/Conversation.test.tsx"
+ },
+ {
+  "name": "an answer that did not arrive cannot be given again",
+  "file": "ui/src/pages/assistant/ApprovalCard.tsx",
+  "old": "        setAnswering(null);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/assistant/ApprovalCard.test.tsx"
+ }
+]
