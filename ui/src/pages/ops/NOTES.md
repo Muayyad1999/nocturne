@@ -129,7 +129,9 @@ and the event `evidence.changed`. It is specified in
   sheet to an alert, took it and came straight back read "nobody has it", and
   a note that was deleted between two looks was still there. `useRpc` does
   the same for every other screen; here an answer stops being fresh when the
-  look at it ends.
+  look at it ends. An exported document goes one further and is thrown away
+  with its dialog: whoever sees on it that a line is missing, writes the line
+  and exports again must not get the paper without it.
 * **An end that is still to come is told as what it is.** The engine ends a
   shift when it is told; whoever types "until 08:00" at 07:40 is told that it
   will end when it is saved.

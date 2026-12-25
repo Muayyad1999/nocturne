@@ -6,7 +6,7 @@
  */
 
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { act, type ReactNode } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import { RpcError } from '@/api/errors';
 import { topicMatches, type AppEvent } from '@/api/events';
 import { createQueryClient } from '@/api/queryClient';
 import type { Handover, HandoverSaveParams, Note, SavedHandover } from '@/api/types/ops';
+import { useRendered } from './data';
 import { HandoverChange } from './HandoverChange';
 import { NotesTab } from './Notes';
 
@@ -63,6 +64,21 @@ let handover: SavedHandover;
 let queryClient: QueryClient;
 const looks = new Set<() => void>();
 
+/** A line of the shift log, as the exported document has it. */
+let line: string;
+
+/** Everything the paper said while it was on the screen. */
+let said: string[];
+
+/** The export of one handover, which its page holds mounted, shown or not. */
+function Paper() {
+  const [open, setOpen] = useState(true);
+  const made = useRendered('handover.export', open ? { id: 'h1', format: 'markdown' } : null);
+  const content = made.data?.content ?? '(being made)';
+  if (open && said.at(-1) !== content) said.push(content);
+  return <button onClick={() => setOpen(!open)}>{open ? 'Close' : 'Export'}</button>;
+}
+
 const settle = (ms = 20) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
 /** A page with one record open, until it is left. */
@@ -104,9 +120,12 @@ beforeEach(() => {
   localStorage.clear();
   stored = KEY;
   handover = HASANS;
+  line = 'The pump is loud.';
+  said = [];
   backend.subscriptions.clear();
   backend.rpc.mockReset().mockImplementation(async (method) => {
     if (method === 'app.methods') return [];
+    if (method === 'handover.export') return { content: line };
     if (method === 'handover.get' || method === 'handover.save') return handover;
     if (method === 'notes.list') return { notes: [], next_cursor: null };
     if (stored === null) throw new RpcError('not_found', 'no note n1');
@@ -176,5 +195,20 @@ describe('a handover that somebody else has as well', () => {
       seen_at: HASANS.updated_at + 1_000,
       notes: 'Quiet, but for the pump. It stopped.',
     });
+  });
+});
+
+describe('a document that is asked for again', () => {
+  it('has the line that was written since, and is never the one of a moment ago', async () => {
+    const { page } = await look(<Paper />);
+    expect(said).toEqual(['(being made)', 'The pump is loud.']);
+    const press = () => act(() => page.querySelector('button')?.click());
+    press();
+
+    line = 'The pump is loud. It stopped at 05:10.';
+    said = [];
+    press();
+    await settle();
+    expect(said).toEqual(['(being made)', line]);
   });
 });

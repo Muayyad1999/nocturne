@@ -647,11 +647,22 @@ export function useRecentChanges(enabled: boolean) {
 
 export type ExportMethod = 'incidents.export' | 'handover.export';
 
-/** A rendered document, asked for only when a dialog is open. */
+/**
+ * A rendered document, asked for only when a dialog is open and made anew
+ * each time it is. One that was made a moment ago lacks the line that was
+ * written since, and nobody could see that it does: so it goes when the
+ * dialog closes, instead of being shown until the next one is there.
+ */
 export function useRendered(
   method: ExportMethod,
   params: Record<string, unknown> | null,
 ): UseQueryResult<Rendered, RpcError> {
+  const queryClient = useQueryClient();
+  const hash = hashKey(rpcQueryKey(method, params ?? undefined));
+  useEffect(
+    () => () => queryClient.removeQueries({ predicate: ({ queryHash }) => queryHash === hash }),
+    [queryClient, hash],
+  );
   return useRpc<Rendered>(method, params ?? undefined, { enabled: params !== null });
 }
 
