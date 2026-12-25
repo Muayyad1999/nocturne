@@ -1851,6 +1851,56 @@ async fn a_datagram_bigger_than_the_queue_is_let_through_when_nothing_waits() {
     assert_eq!(collector.dropped(), Dropped::default());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_record_said_to_be_decoded_is_already_waiting_or_dropped() {
+    // Records of one byte, so many of them that there is time to look between two steps.
+    const EACH: usize = 8_000;
+    const DATAGRAMS: u64 = 20;
+    let template = Bytes::default().u16(300).u16(1).u16(8).u16(1);
+    let one_byte_each = Bytes::default().raw(&[1; EACH]);
+    let datagram = v9_message(1, 2, &[set(0, template), set(300, one_byte_each)]);
+    // Half of them fit.
+    let (collector, _queue) = FlowCollector::start(
+        "127.0.0.1:0".parse().unwrap(),
+        records(EACH * DATAGRAMS as usize / 2),
+        SharedDecoder::new(),
+    )
+    .await
+    .unwrap();
+    let counters = collector.counters();
+    let watcher = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let said = counters.stats();
+            let placed = counters.waiting() as u64 + counters.dropped().records;
+            assert!(
+                placed >= said.records,
+                "{} records are said to be decoded, and {placed} can be found",
+                said.records
+            );
+            if said.packets == DATAGRAMS {
+                return said.records;
+            }
+            assert!(std::time::Instant::now() < deadline, "decoded {said:?}");
+        }
+    });
+    let exporter = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    for sent in 1..=DATAGRAMS {
+        exporter
+            .send_to(&datagram, collector.local_addr())
+            .await
+            .unwrap();
+        // One at a time: a socket's buffer holds only so many of this size.
+        until_decoded(&collector, sent).await;
+    }
+    let decoded = tokio::task::spawn_blocking(move || watcher.join())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decoded, EACH as u64 * DATAGRAMS);
+    assert!(collector.dropped().records > 0, "some did not fit");
+}
+
 /// Wait until the collector has decoded `packets` datagrams; five seconds at most.
 async fn until_decoded(collector: &FlowCollector, packets: u64) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);

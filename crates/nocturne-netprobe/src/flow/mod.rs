@@ -470,11 +470,16 @@ async fn collect(
                 decoder.templates_of(exporter.ip()),
             )
         };
-        *shared.stats.lock().unwrap_or_else(PoisonError::into_inner) = stats.since(&started_at);
+        // Told once it is settled where the datagram went: whoever reads that a record was
+        // decoded finds it waiting, dropped or taken, never on its way.
+        let tell = || {
+            *shared.stats.lock().unwrap_or_else(PoisonError::into_inner) = stats.since(&started_at);
+        };
         let records = match decoded {
             Ok(records) => records,
             Err(error) => {
                 tracing::debug!(%exporter, %error, "flow datagram rejected");
+                tell();
                 continue;
             }
         };
@@ -517,7 +522,10 @@ async fn collect(
                         false
                     }
                     Err(TrySendError::Full(_)) => true,
-                    Err(TrySendError::Closed(_)) => return,
+                    Err(TrySendError::Closed(_)) => {
+                        tell();
+                        return;
+                    }
                 }
             } else {
                 true
@@ -531,6 +539,7 @@ async fn collect(
                 .dropped_records
                 .fetch_add(count as u64, Ordering::Relaxed);
         }
+        tell();
     }
 }
 
