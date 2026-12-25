@@ -162,21 +162,19 @@ async function openFind(page: Page, address: string): Promise<Locator> {
 }
 
 /**
- * A find is told by its address and by where it stands: both are readable
- * whole, whatever the window leaves the other columns.
+ * An address, where it stands and what answered there are readable whole,
+ * whatever the window leaves the other columns.
  */
 async function expectReadable(page: Page): Promise<void> {
-  const cut = await finds(page)
-    .locator('tbody tr[data-row]')
-    .evaluateAll((rows) =>
-      rows.flatMap((line) =>
-        [...line.querySelectorAll('td')]
-          .slice(1, 3) // after the checkbox
-          .filter((cell) => cell.scrollWidth > cell.clientWidth)
-          .map((cell) => cell.textContent),
-      ),
-    );
-  expect(cut, 'addresses and standings that are cut off').toEqual([]);
+  const headers = await finds(page).locator('thead th').allTextContents();
+  for (const name of ['Address', 'Standing', 'Answered']) {
+    const column = headers.indexOf(name);
+    expect(column, `the ${name} column, among ${headers.join(' | ')}`).toBeGreaterThan(-1);
+    const cut = await finds(page)
+      .locator(`tbody tr[data-row] td:nth-child(${column + 1})`)
+      .evaluateAll((cells) => cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => cell.textContent));
+    expect(cut, `cut off under ${name}`).toEqual([]);
+  }
 }
 
 async function newScan(page: Page): Promise<Locator> {

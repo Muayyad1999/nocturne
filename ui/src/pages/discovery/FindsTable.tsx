@@ -210,10 +210,9 @@ function ToldByCell({ found }: { found: Found }) {
  *
  * The widths are what the widest content takes, measured in the application's
  * own fonts: any IPv4 address (in a crawl with the LAB pill beside it), the
- * "In the inventory" pill, an answer with its round trip. An address or a
- * standing that is cut off is no answer, so those never are. What is left goes
- * to the other columns: beside the list of scans in a 1440 px window that is
- * just enough for "Unknown device".
+ * "In the inventory" pill, any port with a round trip under a second. What is
+ * left goes to the other columns: beside the list of scans in a 1440 px window
+ * that is just enough for "Unknown device".
  */
 function columnsFor(kind: string): TableColumn<Found>[] {
   const crawl = kind === 'crawl';
@@ -238,7 +237,7 @@ function columnsFor(kind: string): TableColumn<Found>[] {
     header: 'Answered',
     cell: (row) => <AnsweredCell found={row} />,
     sortValue: (row) => liveness(row).label,
-    width: crawl ? 114 : 150,
+    width: crawl ? 114 : 158,
   };
   const device: TableColumn<Found> = {
     id: 'device',

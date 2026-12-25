@@ -19,7 +19,7 @@
 .columns {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 272px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: var(--sp-16);
   min-height: 0;
