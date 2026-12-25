@@ -13,6 +13,7 @@ import type { Closing, Day, PlanStanding, Standing, SubscriptionRow } from '@/ap
 import type { StatusTone } from '@/design/tone';
 import { isolated } from './bidi';
 import { stretchText } from './billing-rows';
+import { dayAfter } from './calendar';
 
 export interface RunningWords {
   label: string;
@@ -71,11 +72,14 @@ export function billedText(plan: Pick<PlanStanding, 'billed_to'> | undefined): s
 
 /** What ending a plan on this day leaves to settle, said before it is ended. */
 export function endingNote(
-  plan: Pick<PlanStanding, 'billed_to' | 'next'>,
+  plan: Pick<PlanStanding, 'first_day' | 'billed_to' | 'next'>,
   lastDay: Day,
 ): string {
   const parts: string[] = [];
-  const open = plan.next?.first_day ?? null;
+  // A plan that is billed up to a last day it has already has nothing next.
+  // Given a later one, the days between the two are what is open.
+  const open =
+    plan.next?.first_day ?? (plan.billed_to === null ? null : dayAfter(plan.billed_to));
   if (open !== null && open <= lastDay) {
     parts.push(
       `${stretchText({ first_day: open, last_day: lastDay })} is on no bill yet: the final bill is offered next.`,
@@ -86,7 +90,35 @@ export function endingNote(
       `It is billed to ${plan.billed_to} already: what was charged for the days after ${lastDay} can be credited next.`,
     );
   }
-  return parts.length === 0 ? 'It is billed to that day, so nothing is left to settle.' : parts.join(' ');
+  if (parts.length > 0) return parts.join(' ');
+  return plan.billed_to === null
+    ? `${notBilledHere({ first_day: plan.first_day, last_day: lastDay })} A bill for them can be made next, if they were not.`
+    : 'It is billed to that day, so nothing is left to settle.';
+}
+
+/**
+ * All of a plan that was entered after it was over.
+ *
+ * Whoever comes over from a paper book is entered with a first day of long
+ * ago, and is not proposed bills for the years somebody was paid in. For a
+ * plan that ended before the month it was entered in, that leaves nothing to
+ * propose — which is not the same as having been billed, and only a person
+ * knows which it was.
+ */
+export function neverBilled(closing: Closing): { first_day: Day; last_day: Day } | null {
+  const { first_day, last_day, billed_to, unbilled, beyond } = closing;
+  return first_day !== null &&
+    last_day !== null &&
+    billed_to === null &&
+    unbilled === null &&
+    beyond.length === 0
+    ? { first_day, last_day }
+    : null;
+}
+
+/** What is said of those days: that no bill has them, and why none is proposed. */
+export function notBilledHere(days: { first_day: Day; last_day: Day }): string {
+  return `${stretchText(days)} is on no bill here. The plan was entered after that, so those days are taken to have been billed already.`;
 }
 
 /** The days of a final bill, and the plan it is for when it is for one alone. */
@@ -126,9 +158,12 @@ export function othersGoOn(billing: Standing, ended: readonly string[]): boolean
   );
 }
 
-/** Is there anything left to do about plans that ended? */
+/** Is there anything left to do about plans that ended, or to decide? */
 export function leftToSettle(closings: readonly Closing[]): boolean {
-  return closings.some((closing) => closing.unbilled !== null || closing.beyond.length > 0);
+  return closings.some(
+    (closing) =>
+      closing.unbilled !== null || closing.beyond.length > 0 || neverBilled(closing) !== null,
+  );
 }
 
 /**

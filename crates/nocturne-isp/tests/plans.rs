@@ -727,6 +727,49 @@ async fn a_plan_entered_late_is_proposed_from_the_month_it_was_entered_in() {
     );
 }
 
+/// The office hears of a line after it has gone: the whole of it lies before
+/// the month it is entered in, so nothing proposes a bill — and nothing says
+/// that it was billed.
+#[tokio::test]
+async fn a_plan_that_was_over_before_it_was_entered_is_not_called_billed() {
+    let isp = Isp::start(false, &[]).await;
+    let customer = isp.customer("Heard Of Late", "IQD", json!({})).await;
+    let tariff = isp
+        .tariff("Home 50", 50, "flat", 35_000, "IQD", "monthly")
+        .await;
+    let plan = sold(&isp, &customer, &tariff, "2025-11-01").await;
+    let done = isp
+        .ok(
+            "isp.subscription.end",
+            json!({"id": plan, "last_day": "2025-11-30"}),
+        )
+        .await;
+    assert!(done["closing"]["unbilled"].is_null(), "{done:#}");
+    assert_eq!(done["closing"]["billed_to"], Value::Null, "{done:#}");
+    assert!(
+        done["closing"]
+            .as_object()
+            .expect("a closing")
+            .contains_key("billed_to"),
+        "unknown to the screen is not the same as not billed: {done:#}"
+    );
+    // Whoever says it was not billed on paper makes the bill, by its days.
+    let bill = isp
+        .ok(
+            "isp.invoice.draft",
+            json!({"customer_id": customer, "first_day": "2025-11-01", "last_day": "2025-11-30"}),
+        )
+        .await;
+    assert_eq!(bill["invoice"]["total"]["minor"], json!(35_000));
+    let again = isp
+        .ok(
+            "isp.subscription.end",
+            json!({"id": plan, "last_day": "2025-11-30"}),
+        )
+        .await;
+    assert_eq!(again["closing"]["billed_to"], json!("2025-11-30"));
+}
+
 // -------------------------------------------------------------- the account
 
 /// Each change of an account leaves something else to go and look at, and

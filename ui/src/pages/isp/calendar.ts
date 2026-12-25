@@ -114,6 +114,12 @@ export function dayBefore(day: string): string {
   return start === null ? day : dayText(start - DAY_MS, 0);
 }
 
+/** The day after one, the same way. */
+export function dayAfter(day: string): string {
+  const start = dayStart(day, 0);
+  return start === null ? day : dayText(start + DAY_MS, 0);
+}
+
 /**
  * Which day an instant falls on, counted in whole days from 1 January 1970
  * in the calendar. Two instants are on the same day exactly when this is
