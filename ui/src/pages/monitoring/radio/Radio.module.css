@@ -1,0 +1,527 @@
+/* The radio tab: the list of links, and one link's page. */
+
+/* A link's page is laid out by the room it has, not by the window's width:
+   the assistant's dock takes a third of it away. */
+.link {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-12);
+  container: radiolink / inline-size;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.text {
+  margin: 0;
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0;
+  padding-left: var(--sp-16);
+  overflow-wrap: anywhere;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+/* ----------------------------------------------------------------- the list */
+
+/* Two short lines in one cell: the master's figure over the slave's, or a
+   fact and what qualifies it. Together they fit the comfortable row. */
+.two {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  line-height: 15px;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.two[data-align='right'] .line {
+  justify-content: flex-end;
+}
+
+.small {
+  color: var(--text-2);
+  font-size: var(--fs-11);
+}
+
+.cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role {
+  flex: none;
+  width: 42px;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.absent {
+  color: var(--text-3);
+}
+
+.figureCell {
+  font-size: var(--fs-12);
+}
+
+/* Row heights are fixed, so what sits in a row may not be taller than it. */
+.two :global([data-tone]) {
+  height: 16px;
+}
+
+/* ------------------------------------------------------------- the notices */
+
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-8);
+}
+
+.noticeIcon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--tone-ink, var(--text-2));
+}
+
+.notice[data-kind='planned'] {
+  --tone-ink: var(--info);
+
+  border-color: color-mix(in srgb, var(--info) 40%, var(--line));
+}
+
+.notice[data-kind='refused'] {
+  --tone-ink: var(--warn);
+
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--line));
+}
+
+.notice[data-kind='held'] {
+  --tone-ink: var(--warn);
+}
+
+.noticeBody {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.noticeTitle {
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+/* "This read has not been checked": on its own line above what it is about,
+   in the page's text colours. It is a fact about every figure below it and
+   not an alarm. */
+.unverified {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-4) var(--sp-8);
+  margin: 0;
+  padding: var(--sp-6) var(--sp-12);
+  border-left: 2px solid var(--warn);
+  border-radius: 0 var(--radius-badge) var(--radius-badge) 0;
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+.unverified details {
+  flex: 1 1 100%;
+}
+
+.disclosure summary,
+.unverified summary {
+  width: fit-content;
+  border-radius: var(--radius-badge);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.disclosure summary:focus-visible,
+.unverified summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.disclosure {
+  font-size: var(--fs-12);
+}
+
+.disclosure > :not(summary) {
+  margin-top: var(--sp-6);
+}
+
+/* ---------------------------------------------------------------- the ends */
+
+.ends {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-12);
+  align-items: start;
+}
+
+/* The figures of the link, the numbers a person came for. */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--sp-12);
+  margin: 0;
+}
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.figure dt {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.figure dd {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* A sentence in place of a number is read, not compared: at the text's size. */
+.figure dd[data-absent] {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.figureNote {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+/* A button that cannot be pressed and the reason, which stay together. */
+.action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+}
+
+.why {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+/* ----------------------------------------------------- the recommendation */
+
+.verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.verdictText {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: var(--fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.standing {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--sp-16);
+}
+
+.standing h4 {
+  margin: 0 0 var(--sp-4);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+/* -------------------------------------------------------------- the ladder */
+
+.ladder {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rung {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: var(--sp-12);
+  padding-bottom: var(--sp-16);
+}
+
+.rung:last-child {
+  padding-bottom: 0;
+}
+
+/* The rail between two rungs. */
+.rung:not(:last-child)::before {
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  left: 9px;
+  width: 2px;
+  background: var(--line-strong);
+  content: '';
+}
+
+.rung[data-done]:not(:last-child)::before {
+  background: var(--ok);
+}
+
+.rungIcon {
+  color: var(--text-3);
+}
+
+.rung[data-done] .rungIcon {
+  color: var(--ok);
+}
+
+.rung[data-next] .rungIcon {
+  color: var(--accent);
+}
+
+.rungHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+  font-weight: var(--fw-medium);
+}
+
+.proof {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.proof[data-invalid] {
+  color: var(--text-3);
+}
+
+/* ------------------------------------------------------ the strip of a week */
+
+.week {
+  display: flex;
+  gap: 2px;
+  border-radius: var(--radius-badge);
+}
+
+.week:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.day {
+  display: grid;
+  min-width: 0;
+  grid-template-rows: auto;
+  gap: var(--sp-4);
+}
+
+.dayName {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
+
+.lane {
+  display: flex;
+  height: 22px;
+  border-radius: 2px;
+  background: var(--bg-1);
+}
+
+/* An hour. What it holds is its height as well as its colour: full, half, a
+   line at the foot, nothing. */
+.hour {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+}
+
+.hour::after {
+  position: absolute;
+  right: 0.5px;
+  bottom: 0;
+  left: 0.5px;
+  border-radius: 1px 1px 0 0;
+  background: var(--hour-color, transparent);
+  content: '';
+}
+
+.hour[data-kind='here']::after {
+  height: 100%;
+}
+
+.hour[data-kind='elsewhere']::after {
+  height: 50%;
+  opacity: 0.65;
+}
+
+.hour[data-kind='alone']::after {
+  height: 4px;
+  background: var(--warn);
+}
+
+.lane[data-side='0'] {
+  --hour-color: var(--series-1);
+}
+
+.lane[data-side='1'] {
+  --hour-color: var(--series-2);
+}
+
+.hour[data-cursor] {
+  outline: 1px solid var(--text-1);
+  outline-offset: 0;
+  z-index: 1;
+}
+
+/* A survey: a mark above the hour it was taken in. */
+.hour[data-survey]::before {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  background: var(--text-1);
+  content: '';
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.laneName {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-8);
+  align-items: baseline;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-16);
+  margin: 0;
+  padding: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  list-style: none;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+.key {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--bg-1);
+  --hour-color: var(--chart-muted);
+}
+
+.readout {
+  min-height: 18px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------- narrow room */
+
+@container radiolink (max-width: 820px) {
+  .ends {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A week of hours in one line is thinner than a pixel here: a line for each
+   day instead, with the same hour under the same hour. */
+@container radiolink (max-width: 700px) {
+  .week {
+    flex-direction: column;
+    gap: var(--sp-6);
+  }
+
+  .day {
+    flex: none !important;
+    grid-template-columns: 72px minmax(0, 1fr);
+    align-items: center;
+    gap: 2px var(--sp-8);
+  }
+
+  .dayName {
+    grid-row: span 2;
+  }
+
+  .lane {
+    display: grid;
+    grid-template-columns: repeat(24, minmax(0, 1fr));
+    grid-column: 2;
+    height: 12px;
+  }
+
+  .hour {
+    grid-row: 1;
+    grid-column-start: calc(var(--hour) + 1);
+  }
+}

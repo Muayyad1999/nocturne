@@ -626,6 +626,41 @@ export interface LedgerGuard {
   open: boolean;
 }
 
+// ------------------------------------------------------------------ settings
+
+/**
+ * The `radio` settings section (`settings.get` / `settings.set`). Read key
+ * by key: a build declares the keys it reads, so any of them may be absent.
+ */
+export interface RadioSettings {
+  enabled?: boolean;
+  /** When every link is evaluated: the machine's local time, as schedules are. */
+  evaluate_at?: string;
+  evidence_days?: number;
+  /** Used only where a link has no traffic history. */
+  busy_hours?: [number, number];
+  headroom?: number;
+  mac_efficiency?: number;
+  fade_margin_db?: number;
+  own_coupled_dbm?: number;
+  assumed_busy?: number;
+  quiet_bin_dbm?: number;
+  assumed_level_db?: number;
+  min_gain?: number;
+  min_ratio?: number;
+  sufficient?: number;
+  explained_within?: number;
+  persistence?: { days: number; window_days: number };
+  survey_max_age_h?: number;
+  probation_h?: number;
+  probation_worse_by?: number;
+  probation_fade_db?: number;
+  quarantine_days?: number;
+  probation_loss_margin?: number;
+  /** How many reads running a master must have had the same one peer before the two are paired. */
+  pair_after_reads?: number;
+}
+
 // -------------------------------------------------------------------- events
 
 /** Topic `radio.link.changed`. */

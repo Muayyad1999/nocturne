@@ -1,0 +1,274 @@
+/**
+ * What the radio screens read, and how they ask for a change.
+ *
+ * Every read follows the backend's events. The one thing done differently
+ * from the other tabs is how often: at noon every link is evaluated in turn
+ * and each says so, and a list that started over at each of those events
+ * would not finish being read before the last of them.
+ */
+
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useEffectEvent, useMemo } from 'react';
+import { useNavigate } from 'react-router';
+import { rpc, subscribe, type AppEvent } from '@/api/client';
+import type { RpcError } from '@/api/errors';
+import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
+import type { DeviceRow } from '@/api/types/core';
+import type { JobStarted } from '@/api/types/monitor';
+import type {
+  LedgerGuard,
+  LinkDetail,
+  LinkSummary,
+  Move,
+  RadioChange,
+  RadioLinksPage,
+  RadioLinksParams,
+  RadioPage,
+  RadioRefreshParams,
+  RadioSettings,
+  RadioStatusSummary,
+  Survey,
+} from '@/api/types/radio';
+import { confirm } from '@/design/Dialog';
+import { plural } from '@/lib/format';
+import { useDevices } from '../data';
+
+/** Every event that changes what the feature says about its links. */
+const LINK_EVENTS = [
+  'radio.link.changed',
+  'radio.state',
+  'radio.evaluated',
+  'radio.survey.stored',
+  'radio.moved',
+] as const;
+
+/** At most one read in this long, however many events arrive. */
+const EVERY_MS = 2_000;
+/** Long enough for the events of one step to arrive together. */
+const TOGETHER_MS = 50;
+
+/**
+ * Runs `refetch` soon after an event `matches`, once for a burst, and again
+ * after the last one of a longer run.
+ */
+function useRefetchOn(
+  topics: readonly string[],
+  matches: (event: AppEvent) => boolean,
+  refetch: () => unknown,
+): void {
+  const run = useEffectEvent(() => void refetch());
+  const wanted = useEffectEvent((event: AppEvent) => matches(event));
+  const key = topics.join('\n');
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let last = Number.NEGATIVE_INFINITY;
+    const onEvent = (event: AppEvent) => {
+      if (timer !== null || !wanted(event)) return;
+      const wait = Math.max(TOGETHER_MS, last + EVERY_MS - performance.now());
+      timer = setTimeout(() => {
+        timer = null;
+        last = performance.now();
+        run();
+      }, wait);
+    };
+    const stops = key.split('\n').map((topic) => subscribe(topic, onEvent));
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      for (const stop of stops) stop();
+    };
+  }, [key]);
+}
+
+const anyEvent = () => true;
+
+export function useRadioStatus() {
+  // A build without the feature is told so by the tab, not by a failed call.
+  const enabled = useHasMethod('radio.status') === true;
+  const status = useRpc<RadioStatusSummary>('radio.status', undefined, { enabled });
+  // A planned move back stops waiting when its change is applied or thrown away.
+  useRefetchOn([...LINK_EVENTS, 'changes.changed'], anyEvent, status.refetch);
+  return status;
+}
+
+/** One page of links; the list asks for the next until it has them all. */
+const PAGE = 500;
+/** More links than a table can say anything with; the list says so instead. */
+export const MOST_LINKS = 5_000;
+
+export interface AllLinks {
+  /** The first page: what is said beside the rows (coverage, sectors) is the same on every one. */
+  page: RadioLinksPage | undefined;
+  rows: LinkSummary[];
+  /** Why the rows are not all of them, when they are not. */
+  missing: 'being_read' | 'not_read' | 'too_many' | null;
+  isPending: boolean;
+  /** Why the latest read failed. With a `page`, what is on screen is older: see `readAt`. */
+  error: RpcError | null;
+  readAt: number;
+  refetch: () => void;
+}
+
+/**
+ * Every link that passes the filters. The backend answers in pages and sorts
+ * by nothing a person chooses, so a list that held one page would sort and
+ * search only that page and look complete.
+ */
+export function useRadioLinks(filters: RadioLinksParams): AllLinks {
+  const params: RadioLinksParams = { ...filters, limit: PAGE };
+  const first = useRpc<RadioLinksPage>('radio.links', params, {
+    // The figures move with every read of a radio; no event says so for all.
+    refetchInterval: 30_000,
+  });
+  const cursor = first.data?.next_cursor ?? null;
+  const rest = useQuery<{ rows: LinkSummary[]; cut: boolean }, RpcError>({
+    // Read again whenever the first page was: its rows and these are one list.
+    queryKey: ['radio.links', 'after', params, cursor, first.dataUpdatedAt],
+    enabled: cursor !== null,
+    placeholderData: keepPreviousData,
+    gcTime: 0,
+    queryFn: async () => {
+      const rows: LinkSummary[] = [];
+      let next = cursor;
+      while (next && PAGE + rows.length < MOST_LINKS) {
+        const page = await rpc<RadioLinksPage>('radio.links', { ...params, cursor: next });
+        rows.push(...page.rows);
+        next = page.next_cursor ?? null;
+      }
+      return { rows, cut: Boolean(next) };
+    },
+  });
+  useRefetchOn(LINK_EVENTS, anyEvent, first.refetch);
+
+  const head = first.data?.rows;
+  const tail = cursor === null ? undefined : rest.data?.rows;
+  const rows = useMemo(() => {
+    // A link that moved from one page to the next between two reads is one link.
+    const seen = new Set<string>();
+    return [...(head ?? []), ...(tail ?? [])].filter((row) => !seen.has(row.id) && Boolean(seen.add(row.id)));
+  }, [head, tail]);
+
+  let missing: AllLinks['missing'] = null;
+  if (cursor !== null) {
+    if (rest.isError) missing = 'not_read';
+    else if (rest.data === undefined) missing = 'being_read';
+    else if (rest.data.cut) missing = 'too_many';
+  }
+
+  return {
+    page: first.data,
+    rows,
+    missing,
+    isPending: first.isPending,
+    error: first.error,
+    readAt: first.dataUpdatedAt,
+    refetch: () => void first.refetch(),
+  };
+}
+
+/** Whether an event of this feature is about this link: some name it `id`, the others `link_id`. */
+function names(event: AppEvent, linkId: string): boolean {
+  const { id, link_id } = (event.payload ?? {}) as { id?: string; link_id?: string };
+  return id === linkId || link_id === linkId;
+}
+
+export function useRadioLink(id: string) {
+  const link = useRpc<LinkDetail>('radio.link.get', { id }, { refetchInterval: 60_000 });
+  const devices = link.data?.ends.map(({ end }) => end.device_id);
+  useRefetchOn(LINK_EVENTS, (event) => names(event, id), link.refetch);
+  useRefetchOn(
+    ['monitor.radio.updated'],
+    (event) => {
+      const { device_id } = (event.payload ?? {}) as { device_id?: string };
+      return Boolean(device_id && devices?.includes(device_id));
+    },
+    link.refetch,
+  );
+  // The proofs, the ladder and the reach test are the change engine's, and it
+  // writes them when a change of its own ends.
+  useRefetchOn(['changes.changed'], anyEvent, link.refetch);
+  return link;
+}
+
+/** A link's name for the header, from the same cached answer as its page. */
+export function useLinkName(id: string | null): string | undefined {
+  const link = useRpc<LinkDetail>('radio.link.get', { id: id ?? '' }, { enabled: id !== null });
+  return id === null ? undefined : link.data?.link.name;
+}
+
+export function useSurveys(linkId: string) {
+  const surveys = useRpc<RadioPage<Survey>>('radio.surveys', { link_id: linkId, limit: 50 });
+  useRefetchOn(['radio.survey.stored'], (event) => names(event, linkId), surveys.refetch);
+  return surveys;
+}
+
+/** One survey with its rows, which the list leaves out. */
+export function useSurvey(id: string) {
+  return useRpc<RadioPage<Survey>>('radio.surveys', { id });
+}
+
+export const MOVES_SHOWN = 200;
+
+export function useHistory(linkId: string, { limit, enabled }: { limit: number; enabled?: boolean }) {
+  const history = useRpc<RadioPage<Move>>('radio.history', { link_id: linkId, limit }, { enabled });
+  useRefetchOn(['radio.moved', 'radio.state'], (event) => names(event, linkId), history.refetch);
+  return history;
+}
+
+/** The reverts the change engine armed and has not seen gone. */
+export function useLedger() {
+  const enabled = useHasMethod('changes.guards') === true;
+  const ledger = useRpc<LedgerGuard[]>('changes.guards', {}, { enabled });
+  useRefetchOn(['changes.changed'], anyEvent, ledger.refetch);
+  return ledger;
+}
+
+export function useRadioSettings() {
+  return useRpc<RadioSettings>('settings.get', { section: 'radio' }, { invalidateOn: ['settings.changed'] });
+}
+
+/** Inventory names by device id. */
+export function useDeviceNames(): { devices: DeviceRow[] | undefined; names: ReadonlyMap<string, string> } {
+  const { data } = useDevices();
+  const byId = useMemo(() => new Map((data ?? []).map((device) => [device.id, device.name])), [data]);
+  return { devices: data, names: byId };
+}
+
+/**
+ * Asks for a change and opens it in Changes, where it is planned, read and
+ * approved. Nothing is sent to a device until then.
+ */
+export function useAsk<P>(method: string) {
+  const navigate = useNavigate();
+  const ask = useRpcMutation<RadioChange, P>(method, { errorToast: false });
+  return {
+    pending: ask.isPending,
+    error: ask.error,
+    run: (params: P) =>
+      ask.mutate(params, { onSuccess: ({ change_id }) => void navigate(`/changes/${encodeURIComponent(change_id)}`) }),
+  };
+}
+
+/**
+ * Reads the radios again. It opens a session to each device, so it says
+ * which before it does; the work runs as a job, which the status bar shows.
+ */
+export function useReadAgain() {
+  const refresh = useRpcMutation<JobStarted, RadioRefreshParams>('radio.links.refresh', {
+    errorToast: 'The radios could not be read again',
+  });
+  return {
+    pending: refresh.isPending,
+    /** `what` names the devices for the question. Without ids: every device whose radios are collected. */
+    run: async (what: string, deviceIds?: readonly string[]) => {
+      const ok = await confirm({
+        title: `Read the radios of ${what} now?`,
+        description: `Nocturne opens a session to ${
+          deviceIds?.length === 1 ? 'the device' : deviceIds ? plural(deviceIds.length, 'device') : 'each of them'
+        } and reads its radios and their peers. Nothing is changed on them.`,
+        confirmLabel: 'Read now',
+      });
+      if (ok) refresh.mutate(deviceIds ? { device_ids: [...deviceIds] } : {});
+    },
+  };
+}

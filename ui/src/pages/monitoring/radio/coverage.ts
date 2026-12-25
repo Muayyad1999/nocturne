@@ -1,0 +1,104 @@
+/**
+ * What the list does not show, and why: how far the radio reads got.
+ *
+ * An empty list has at least six different meanings, from "no device of a
+ * type whose radios are collected" to "every read failed", and the person in
+ * front of it can only do something about it when it says which.
+ */
+
+import type { RadioDeviceCoverage, RadioReadState } from '@/api/types/monitor';
+import { formatCount, plural } from '@/lib/format';
+
+export type Counts = Record<RadioReadState, number>;
+
+export function countStates(devices: readonly RadioDeviceCoverage[]): Counts {
+  const counts: Counts = { ok: 0, unsupported: 0, no_radio: 0, failed: 0, held: 0, never: 0 };
+  for (const { state } of devices) counts[state] += 1;
+  return counts;
+}
+
+/** `1 has`, `3 have`. */
+function have(count: number): string {
+  return `${formatCount(count)} ${count === 1 ? 'has' : 'have'}`;
+}
+
+function be(count: number): string {
+  return `${formatCount(count)} ${count === 1 ? 'is' : 'are'}`;
+}
+
+/** Every state that occurs, each in words of its own. */
+export function coverageSentence(counts: Counts): string {
+  const rest = [
+    counts.failed > 0 ? `${formatCount(counts.failed)} could not be read` : null,
+    counts.held > 0 ? `${be(counts.held)} not read while a radio change holds ${counts.held === 1 ? 'it' : 'them'}` : null,
+    counts.never > 0 ? `${have(counts.never)} not been read yet` : null,
+    counts.no_radio > 0 ? `${have(counts.no_radio)} no radio` : null,
+    counts.unsupported > 0 ? `${be(counts.unsupported)} of a type whose radios are not collected` : null,
+  ].filter((entry) => entry !== null);
+  return [`Radios were read on ${plural(counts.ok, 'device')}.`, ...(rest.length > 0 ? [`Of the others, ${rest.join('; ')}.`] : [])].join(' ');
+}
+
+/** The devices a person can do something about: the read failed, waits, or never ran. */
+export function unread(devices: readonly RadioDeviceCoverage[]): RadioDeviceCoverage[] {
+  const order: RadioReadState[] = ['failed', 'held', 'never'];
+  return devices
+    .filter(({ state }) => order.includes(state))
+    .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
+}
+
+export interface WhyEmpty {
+  title: string;
+  description: string;
+  /** What fills the list from here. */
+  next: 'add_devices' | 'read' | 'pair' | null;
+}
+
+/** Why no link is listed when no filter hides one. `readsRunning`: `radio.pair_after_reads`. */
+export function whyNoLinks(devices: readonly RadioDeviceCoverage[], readsRunning: number | undefined): WhyEmpty {
+  const counts = countStates(devices);
+  if (devices.length === 0) {
+    return {
+      title: 'No device to read radios from',
+      description: 'Radio links are found in what Nocturne reads from the devices in the inventory, and there are none yet.',
+      next: 'add_devices',
+    };
+  }
+  if (counts.ok > 0) {
+    return {
+      title: 'No point-to-point link was found',
+      description: `Radios were read on ${plural(counts.ok, 'device')}. A link is listed when a master has had the same single peer ${
+        readsRunning === undefined ? 'on several reads' : `on ${plural(readsRunning, 'read')}`
+      } running. You can also pair two radios by hand.`,
+      next: 'pair',
+    };
+  }
+  if (counts.failed > 0) {
+    return {
+      title: 'No radio could be read',
+      description: `The read failed on ${plural(counts.failed, 'device')}. The reasons are listed below.`,
+      next: 'read',
+    };
+  }
+  if (counts.never > 0 || counts.held > 0) {
+    return {
+      title: 'The radios have not been read yet',
+      description:
+        counts.never > 0
+          ? 'Nocturne reads them by itself at its next turn. Read them now to see the links at once.'
+          : 'A radio change holds the devices. They are read again when it has ended.',
+      next: counts.never > 0 ? 'read' : null,
+    };
+  }
+  if (counts.no_radio > 0) {
+    return {
+      title: 'None of your devices has a radio',
+      description: `${plural(counts.no_radio, 'device was', 'devices were')} read, and none of them has one.`,
+      next: null,
+    };
+  }
+  return {
+    title: 'Radios are not collected from your devices',
+    description: `None of your ${plural(counts.unsupported, 'device')} is of a type whose radios Nocturne can read.`,
+    next: null,
+  };
+}

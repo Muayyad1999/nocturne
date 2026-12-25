@@ -1,0 +1,818 @@
+/**
+ * Monitoring → Radio links: every point-to-point link, one row each.
+ *
+ * Two lines to a row, the master's figure over the slave's, because the two
+ * ends of a link are only worth anything side by side. A recommendation in
+ * the list says what it is worth in the same cell: a trial, seen from one
+ * end, resting on an assumption.
+ *
+ * Below the links is everything that is not one: masters with several peers,
+ * radios that belong to no link, and the devices whose radios could not be
+ * read. A list of radios that left those out would look complete.
+ */
+
+import { Link2, RadioTower, RefreshCw, SearchX } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useHasMethod, useRpcMutation } from '@/api/hooks';
+import type { RadioDeviceCoverage } from '@/api/types/monitor';
+import type {
+  EndBrief,
+  Evaluation,
+  LinkControl,
+  LinkState,
+  LinkSummary,
+  NotPointToPoint,
+  RadioLinksParams,
+  UnpairedRadio,
+} from '@/api/types/radio';
+import { Badge } from '@/design/Badge';
+import { Button } from '@/design/Button';
+import { EmptyState } from '@/design/EmptyState';
+import { ErrorState } from '@/design/ErrorState';
+import { Panel } from '@/design/Panel';
+import { SearchInput } from '@/design/SearchInput';
+import { Select } from '@/design/Select';
+import { Skeleton } from '@/design/Skeleton';
+import { LabPill, StatusPill } from '@/design/StatusPill';
+import { Switch } from '@/design/Switch';
+import { Table, type TableColumn } from '@/design/Table';
+import { TimeAgo } from '@/design/TimeAgo';
+import { toast } from '@/design/Toast';
+import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { EMPTY, formatCount, formatPercent, plural } from '@/lib/format';
+import { formatDateTime, formatRelative } from '@/lib/time';
+import shared from '../Monitoring.module.css';
+import { countStates, coverageSentence, unread, whyNoLinks } from './coverage';
+import {
+  MOST_LINKS,
+  useDeviceNames,
+  useHistory,
+  useRadioLinks,
+  useRadioSettings,
+  useRadioStatus,
+  useReadAgain,
+} from './data';
+import { PairDrawer } from './PairDrawer';
+import { Notices, Two, Unverified } from './parts';
+import styles from './Radio.module.css';
+import {
+  airText,
+  channelInFull,
+  channelText,
+  CONTROL,
+  dbm,
+  decibels,
+  isFirstSeen,
+  megahertz,
+  MOVED_BY,
+  movedFrom,
+  movedTo,
+  ONE_SIDED,
+  qualifiers,
+  reachShort,
+  READ_STATE,
+  STATE,
+} from './words';
+
+const STATES = Object.keys(STATE) as LinkState[];
+const CONTROLS = Object.keys(CONTROL) as LinkControl[];
+
+/** The address of a link's page, keeping the filters it was opened from. */
+export function linkSearch(search: URLSearchParams, id: string): string {
+  const next = new URLSearchParams(search);
+  next.set('link', id);
+  return `?${next.toString()}`;
+}
+
+function oneOf<T extends string>(value: string | null, choices: readonly T[]): T | undefined {
+  return choices.find((choice) => choice === value);
+}
+
+export function LinksTab() {
+  const [search, setSearch] = useSearchParams();
+  const [text, setText] = useState('');
+  const [pairing, setPairing] = useState(false);
+  const canPair = useHasMethod('radio.link.save') === true;
+  const canRead = useHasMethod('radio.links.refresh') === true;
+  const readAgain = useReadAgain();
+  const status = useRadioStatus();
+  const settings = useRadioSettings();
+  const { devices, names } = useDeviceNames();
+
+  // In the address, so that Back from a link returns to the list it left.
+  const state = oneOf(search.get('state'), STATES);
+  const control = oneOf(search.get('control'), CONTROLS);
+  const site = search.get('site') || undefined;
+  const problems = search.get('problems') === '1';
+  const setFilter = (name: string, value: string) =>
+    setSearch(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value) next.set(name, value);
+        else next.delete(name);
+        return next;
+      },
+      { replace: true },
+    );
+
+  const filters: RadioLinksParams = {
+    ...(state ? { state } : {}),
+    ...(control ? { control } : {}),
+    ...(site ? { site } : {}),
+    ...(problems ? { problem_only: true } : {}),
+  };
+  const links = useRadioLinks(filters);
+  const filtered = Object.keys(filters).length > 0;
+  const wanted = text.trim().toLowerCase();
+  const rows = useMemo(() => links.rows.filter((row) => matches(row, wanted)), [links.rows, wanted]);
+
+  const sites = useMemo(
+    () => [...new Set((devices ?? []).map((device) => device.site).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [devices],
+  );
+
+  const clear = () => {
+    setText('');
+    setSearch({}, { replace: true });
+  };
+
+  if (links.error && !links.page) {
+    return (
+      <ErrorState title="The radio links could not be loaded" error={links.error} onRetry={links.refetch} />
+    );
+  }
+
+  const coverage = links.page?.coverage.devices ?? [];
+  const unverified = links.rows.filter((row) => row.unverified).length;
+  const counts = status.data;
+  const stateLabel = (value: LinkState) => {
+    const count = { proposal: counts?.proposals, held: counts?.held, probation: counts?.in_probation }[value as string];
+    return count === undefined ? STATE[value].label : `${STATE[value].label} (${formatCount(count)})`;
+  };
+
+  return (
+    <>
+      <Notices
+        status={status.data}
+        nameOf={(id) => {
+          const row = links.rows.find((entry) => entry.id === id);
+          return (
+            <Link className={shared.deviceLink} to={linkSearch(search, id)}>
+              {row ? airText(row.name) : 'open the link'}
+            </Link>
+          );
+        }}
+      />
+
+      <Toolbar className={shared.filters}>
+        <SearchInput
+          className={shared.search}
+          size="sm"
+          aria-label="Search radio links"
+          placeholder="Link, device, interface or MAC"
+          value={text}
+          onChange={setText}
+        />
+        <Select
+          size="sm"
+          className={shared.control}
+          aria-label="State"
+          value={state ?? ''}
+          onChange={(event) => setFilter('state', event.target.value)}
+          options={[
+            { value: '', label: 'Any state' },
+            ...STATES.map((value) => ({ value, label: stateLabel(value) })),
+          ]}
+        />
+        <Select
+          size="sm"
+          className={shared.control}
+          aria-label="What Nocturne controls"
+          value={control ?? ''}
+          onChange={(event) => setFilter('control', event.target.value)}
+          options={[
+            { value: '', label: 'Controls anything' },
+            ...CONTROLS.map((value) => ({ value, label: `Controls ${lower(CONTROL[value].label)}` })),
+          ]}
+        />
+        {sites.length > 0 && (
+          <Select
+            size="sm"
+            className={shared.control}
+            aria-label="Site"
+            value={site ?? ''}
+            onChange={(event) => setFilter('site', event.target.value)}
+            options={[
+              { value: '', label: 'Every site' },
+              // A site in the address that no device has any more still says why the list is short.
+              ...[...new Set([...sites, ...(site ? [site] : [])])].map((value) => ({ value, label: value })),
+            ]}
+          />
+        )}
+        <Switch checked={problems} onChange={(event) => setFilter('problems', event.target.checked ? '1' : '')}>
+          Needs a look
+        </Switch>
+        <span className={shared.count} aria-live="polite">
+          {links.isPending ? '' : countText(rows.length, links.rows.length, counts?.links, filtered)}
+        </span>
+        <ToolbarSpacer />
+        {canPair && (
+          <Button size="sm" icon={Link2} onClick={() => setPairing(true)}>
+            Pair by hand…
+          </Button>
+        )}
+        {canRead && (
+          <Button
+            size="sm"
+            icon={RefreshCw}
+            loading={readAgain.pending}
+            onClick={() => void readAgain.run('every device')}
+          >
+            Read the radios…
+          </Button>
+        )}
+      </Toolbar>
+
+      {links.error && links.page && (
+        <p className={styles.quiet} role="status">
+          The list could not be read again ({links.error.message}). What is shown is from{' '}
+          <TimeAgo at={links.readAt} />.
+        </p>
+      )}
+      {unverified > 0 && (
+        <Unverified
+          what={counts?.unverified}
+          some={unverified === links.rows.length ? undefined : 'It concerns the links marked "unchecked".'}
+        />
+      )}
+
+      <LinksTable
+        rows={rows}
+        loading={links.isPending}
+        markUnverified={unverified > 0 && unverified < links.rows.length}
+        empty={
+          filtered || wanted ? (
+            <EmptyState
+              size="compact"
+              icon={SearchX}
+              title="No link matches"
+              description={
+                problems && !wanted && !state && !control && !site
+                  ? 'No link is held, has lost its peer or could not be read.'
+                  : 'No radio link passes these filters.'
+              }
+              action={
+                <Button size="sm" onClick={clear}>
+                  Show every link
+                </Button>
+              }
+            />
+          ) : (
+            <NoLinks
+              coverage={coverage}
+              readsRunning={settings.data?.pair_after_reads}
+              onRead={canRead ? () => void readAgain.run('every device') : undefined}
+              onPair={canPair ? () => setPairing(true) : undefined}
+            />
+          )
+        }
+      />
+      <Missing missing={links.missing} shown={links.rows.length} onRetry={links.refetch} />
+
+      {links.page && (
+        <>
+          <Sectors rows={links.page.not_point_to_point} names={names} />
+          <Unpaired rows={links.page.unpaired ?? []} names={names} />
+          <Coverage devices={coverage} gaps={links.page.gaps ?? []} names={names} />
+        </>
+      )}
+
+      {pairing && <PairDrawer onClose={() => setPairing(false)} />}
+    </>
+  );
+}
+
+function lower(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** Everything a person may know a link by. */
+function matches(row: LinkSummary, wanted: string): boolean {
+  if (!wanted) return true;
+  return [row.name, ...[row.master, row.slave].flatMap((end) => [end.device_name, end.interface, end.mac, end.seen_as])]
+    .filter((entry) => entry != null)
+    .some((entry) => entry.toLowerCase().includes(wanted));
+}
+
+function countText(shown: number, loaded: number, all: number | undefined, filtered: boolean): string {
+  if (shown < loaded) return `${formatCount(shown)} of ${plural(loaded, 'link')}`;
+  if (filtered && all !== undefined) return `${formatCount(loaded)} of ${plural(all, 'link')}`;
+  return plural(loaded, 'link');
+}
+
+// ------------------------------------------------------------------ the rows
+
+function LinksTable({
+  rows,
+  loading,
+  empty,
+  markUnverified,
+}: {
+  rows: readonly LinkSummary[];
+  loading: boolean;
+  empty: React.ReactNode;
+  markUnverified: boolean;
+}) {
+  const [search] = useSearchParams();
+  const navigate = useNavigate();
+  const canEvaluate = useHasMethod('radio.evaluate') === true;
+  const evaluate = useRpcMutation<Evaluation, { link_id: string }>('radio.evaluate', {
+    invalidates: ['radio.'],
+    errorToast: 'The link could not be evaluated',
+  });
+  const open = (row: LinkSummary) => void navigate({ search: linkSearch(search, row.id) });
+
+  const columns: TableColumn<LinkSummary>[] = [
+    {
+      id: 'link',
+      header: 'Link',
+      width: 230,
+      required: true,
+      sortValue: (row) => row.name,
+      cell: (row) => (
+        <Two
+          first={
+            <>
+              <Link className={shared.linkButton} to={{ search: linkSearch(search, row.id) }} title={airText(row.name)}>
+                {airText(row.name)}
+              </Link>
+              {row.lab && <LabPill />}
+              {row.one_sided && (
+                <Badge variant="outline" title={ONE_SIDED}>
+                  one end only
+                </Badge>
+              )}
+              {markUnverified && row.unverified && <Badge variant="outline">unchecked</Badge>}
+            </>
+          }
+          second={
+            <span className={styles.cut} title={CONTROL[row.control].detail}>
+              Nocturne controls {lower(CONTROL[row.control].label)}
+            </span>
+          }
+        />
+      ),
+    },
+    {
+      id: 'ends',
+      header: 'Ends',
+      width: 230,
+      sortValue: (row) => endText(row.master),
+      cell: (row) => <Two first={<End role="Master" end={row.master} />} second={<End role="Slave" end={row.slave} />} />,
+    },
+    {
+      id: 'reach',
+      header: 'Reached',
+      width: 138,
+      sortValue: (row) => reachShort(row.master),
+      cell: (row) => <Two first={<Reached end={row.master} />} second={<Reached end={row.slave} />} />,
+    },
+    {
+      id: 'channel',
+      header: 'Channel',
+      width: 92,
+      sortValue: (row) =>
+        row.channel ? row.channel.control_mhz + row.channel.offset_mhz : (row.frequency_mhz ?? null),
+      cell: (row) =>
+        row.channel ? (
+          <span title={`${channelInFull(row.channel)}: the centre and the width, in MHz`}>
+            {channelText(row.channel)}
+          </span>
+        ) : row.frequency_mhz != null ? (
+          <Two first={megahertz(row.frequency_mhz)} second={<span title="Only the frequency was read.">width not read</span>} />
+        ) : (
+          <NotRead />
+        ),
+    },
+    {
+      id: 'signal',
+      header: 'Signal',
+      width: 84,
+      align: 'right',
+      // The end that hears worse is the one to look at first.
+      sortValue: (row) => worse(row.master.signal_dbm, row.slave.signal_dbm),
+      cell: (row) => <Pair master={row.master.signal_dbm} slave={row.slave.signal_dbm} format={dbm} />,
+    },
+    {
+      id: 'snr',
+      header: 'SNR',
+      width: 68,
+      align: 'right',
+      sortValue: (row) => worse(row.master.snr_db, row.slave.snr_db),
+      cell: (row) => <Pair master={row.master.snr_db} slave={row.slave.snr_db} format={decibels} />,
+    },
+    {
+      id: 'quality',
+      header: 'Quality',
+      width: 76,
+      align: 'right',
+      sortValue: (row) => worse(row.master.quality_pct, row.slave.quality_pct),
+      cell: (row) => (
+        <Pair master={row.master.quality_pct} slave={row.slave.quality_pct} format={(value) => formatPercent(value)} />
+      ),
+    },
+    {
+      id: 'state',
+      header: 'State',
+      width: 270,
+      sortValue: (row) => STATE_ORDER.indexOf(row.state),
+      cell: (row) => <State row={row} />,
+    },
+    {
+      id: 'moved',
+      header: 'Last move',
+      width: 170,
+      ...(rows.every((row) => row.last_move !== undefined)
+        ? { sortValue: (row: LinkSummary) => (row.last_move && !isFirstSeen(row.last_move) ? row.last_move.at : null) }
+        : {}),
+      cell: (row) => <LastMove row={row} />,
+    },
+  ];
+
+  return (
+    <Table
+      id="monitoring.radio"
+      aria-label="Radio links"
+      density="comfortable"
+      maxHeight="max(320px, 62vh)"
+      columns={columns}
+      rows={rows}
+      rowKey={rowKey}
+      loading={loading}
+      empty={empty}
+      onRowActivate={open}
+      rowActions={(row) => [
+        { label: 'Open', onSelect: () => open(row) },
+        ...(canEvaluate
+          ? [
+              {
+                label: 'Evaluate now',
+                onSelect: () =>
+                  evaluate.mutate(
+                    { link_id: row.id },
+                    {
+                      onSuccess: (result) =>
+                        result.ok
+                          ? toast.success(`${airText(row.name)} was evaluated`)
+                          : toast.error(`${airText(row.name)} could not be evaluated`, {
+                              description: result.error ?? undefined,
+                            }),
+                    },
+                  ),
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+}
+
+const rowKey = (row: LinkSummary) => row.id;
+
+/** What wants a person first. */
+const STATE_ORDER: readonly LinkState[] = ['executing', 'held', 'proposal', 'probation', 'observing', 'settled'];
+
+function worse(a: number | null | undefined, b: number | null | undefined): number | null {
+  const known = [a, b].filter((value) => value != null);
+  return known.length === 0 ? null : Math.min(...known);
+}
+
+function endText(end: EndBrief): string {
+  return end.device_name ?? (end.seen_as ? airText(end.seen_as) : (end.mac ?? 'not named'));
+}
+
+function End({ role, end }: { role: string; end: EndBrief }) {
+  const name = endText(end);
+  const text = end.interface ? `${name} · ${end.interface}` : name;
+  return (
+    <>
+      <span className={styles.role}>{role}</span>
+      <span className={styles.cut} title={text}>
+        {text}
+      </span>
+    </>
+  );
+}
+
+function Reached({ end }: { end: EndBrief }) {
+  const text = reachShort(end);
+  return (
+    <span className={styles.cut} title={text}>
+      {text}
+    </span>
+  );
+}
+
+function NotRead() {
+  return (
+    <span className={styles.absent} title="Not read, or this radio has no such figure: the link’s page says which.">
+      {EMPTY}
+    </span>
+  );
+}
+
+function Pair({
+  master,
+  slave,
+  format,
+}: {
+  master: number | null | undefined;
+  slave: number | null | undefined;
+  format: (value: number) => string;
+}) {
+  const one = (value: number | null | undefined, role: string) =>
+    value == null ? <NotRead /> : <span title={`At the ${role}`}>{format(value)}</span>;
+  return <Two align="right" first={one(master, 'master')} second={one(slave, 'slave')} />;
+}
+
+function State({ row }: { row: LinkSummary }) {
+  const { label, tone, detail } = STATE[row.state];
+  const evaluation = row.last_evaluation;
+  const why = [...row.held_by, ...(row.problems ?? [])].map(airText);
+
+  // The channel and everything it may not be shown without, in one line.
+  if (row.state === 'proposal' && evaluation?.best) {
+    const with_it = [...qualifiers(evaluation), formatRelative(evaluation.at)].join(', ');
+    return (
+      <Two
+        first={
+          <>
+            <StatusPill tone={tone} title={detail}>
+              {label}
+            </StatusPill>
+            <span>{channelText(evaluation.best)}</span>
+          </>
+        }
+        second={
+          <span className={styles.cut} title={with_it}>
+            {with_it}
+          </span>
+        }
+      />
+    );
+  }
+
+  const second =
+    why.length > 0
+      ? why.join(' ')
+      : row.state === 'probation'
+        ? 'the new channel against the old one'
+        : evaluation
+          ? evaluation.ok
+            ? `evaluated ${formatRelative(evaluation.at)}: ${evaluation.decision === 'stay' ? 'stay' : evaluation.decision}`
+            : `the evaluation failed ${formatRelative(evaluation.at)}`
+          : 'not evaluated';
+  return (
+    <Two
+      first={
+        <StatusPill tone={tone} title={detail}>
+          {label}
+        </StatusPill>
+      }
+      second={
+        <span className={styles.cut} title={second}>
+          {second}
+        </span>
+      }
+    />
+  );
+}
+
+/** From the row where the backend sends it there, else asked for: only the rows in view are. */
+function LastMove({ row }: { row: LinkSummary }) {
+  const asks = row.last_move === undefined;
+  const history = useHistory(row.id, { limit: 1, enabled: asks });
+  const move = asks ? (history.data ? (history.data.rows[0] ?? null) : undefined) : row.last_move;
+
+  if (move === undefined) {
+    return history.isError ? (
+      <span className={styles.absent} title={history.error.message}>
+        Not read
+      </span>
+    ) : (
+      <Skeleton width={80} />
+    );
+  }
+  if (move === null) return <span className={styles.absent}>None recorded</span>;
+  if (isFirstSeen(move)) {
+    return <span className={styles.absent} title={`First seen on ${movedTo(move)}, ${formatDateTime(move.at)}`}>None since it was found</span>;
+  }
+  const by = `from ${movedFrom(move)}, by ${MOVED_BY[move.by]}`;
+  return (
+    <Two
+      first={<TimeAgo at={move.at} />}
+      second={
+        <span className={styles.cut} title={by}>
+          {by}
+        </span>
+      }
+    />
+  );
+}
+
+// ------------------------------------------------------- what the list lacks
+
+function Missing({
+  missing,
+  shown,
+  onRetry,
+}: {
+  missing: 'being_read' | 'not_read' | 'too_many' | null;
+  shown: number;
+  onRetry: () => void;
+}) {
+  if (missing === null) return null;
+  return (
+    <div className={shared.more} role="status">
+      <span className={shared.count}>
+        {missing === 'being_read'
+          ? `Showing the first ${formatCount(shown)}; reading the rest.`
+          : missing === 'too_many'
+            ? `Showing ${formatCount(shown)} links, the most this list holds (${formatCount(MOST_LINKS)}). Choose a site to see the others.`
+            : `Showing the first ${formatCount(shown)}: the rest could not be read.`}
+      </span>
+      {missing === 'not_read' && (
+        <Button size="sm" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function NoLinks({
+  coverage,
+  readsRunning,
+  onRead,
+  onPair,
+}: {
+  coverage: readonly RadioDeviceCoverage[];
+  readsRunning: number | undefined;
+  onRead?: () => void;
+  onPair?: () => void;
+}) {
+  const { title, description, next } = whyNoLinks(coverage, readsRunning);
+  return (
+    <EmptyState
+      size="compact"
+      icon={RadioTower}
+      title={title}
+      description={description}
+      action={
+        next === 'add_devices' ? (
+          <Link className={shared.deviceLink} to="/devices">
+            Go to Devices
+          </Link>
+        ) : next === 'read' && onRead ? (
+          <Button size="sm" variant="primary" icon={RefreshCw} onClick={onRead}>
+            Read the radios…
+          </Button>
+        ) : next === 'pair' && onPair ? (
+          <Button size="sm" variant="primary" icon={Link2} onClick={onPair}>
+            Pair two radios by hand…
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+function DeviceName({ id, name, names }: { id: string; name?: string | null; names: ReadonlyMap<string, string> }) {
+  return (
+    <Link className={shared.cellText} to={`/devices/${encodeURIComponent(id)}`}>
+      {name ?? names.get(id) ?? id}
+    </Link>
+  );
+}
+
+function Sectors({ rows, names }: { rows: readonly NotPointToPoint[]; names: ReadonlyMap<string, string> }) {
+  if (rows.length === 0) return null;
+  return (
+    <Panel title="Not point-to-point" padding="none" actions={<span className={shared.count}>{formatCount(rows.length)}</span>}>
+      <Table
+        aria-label="Masters with several peers"
+        columns={[
+          {
+            id: 'device',
+            header: 'Device',
+            sortValue: (row) => row.device_name ?? names.get(row.device_id) ?? row.device_id,
+            cell: (row) => <DeviceName id={row.device_id} name={row.device_name} names={names} />,
+          },
+          { id: 'interface', header: 'Radio', mono: true, sortValue: (row) => row.interface, cell: (row) => row.interface },
+          { id: 'peers', header: 'Peers', width: 100, align: 'right', sortValue: (row) => row.peers, cell: (row) => formatCount(row.peers) },
+          {
+            id: 'why',
+            header: 'Why it is here',
+            width: 380,
+            cell: () => 'A master with several peers is a sector: Nocturne does not manage it.',
+          },
+        ]}
+        rows={rows}
+        rowKey={(row) => `${row.device_id}:${row.interface}`}
+        defaultSort={{ columnId: 'peers', direction: 'desc' }}
+        maxHeight={260}
+        empty={null}
+      />
+    </Panel>
+  );
+}
+
+function Unpaired({ rows, names }: { rows: readonly UnpairedRadio[]; names: ReadonlyMap<string, string> }) {
+  if (rows.length === 0) return null;
+  return (
+    <Panel
+      title="Radios that are no end of a link"
+      padding="none"
+      collapsible
+      defaultCollapsed
+      storageId="monitoring.radio.unpaired"
+      actions={<span className={shared.count}>{formatCount(rows.length)}</span>}
+    >
+      <Table
+        aria-label="Radios that are no end of a link"
+        columns={[
+          {
+            id: 'device',
+            header: 'Device',
+            width: 200,
+            sortValue: (row) => row.device_name ?? names.get(row.device_id) ?? row.device_id,
+            cell: (row) => <DeviceName id={row.device_id} name={row.device_name} names={names} />,
+          },
+          { id: 'interface', header: 'Radio', width: 140, mono: true, sortValue: (row) => row.interface, cell: (row) => row.interface },
+          { id: 'role', header: 'Role', width: 90, sortValue: (row) => row.role, cell: (row) => row.role },
+          { id: 'why', header: 'Why', cell: (row) => <span title={airText(row.why)}>{airText(row.why)}</span> },
+        ]}
+        rows={rows}
+        rowKey={(row) => `${row.device_id}:${row.interface}`}
+        maxHeight={260}
+        empty={null}
+      />
+    </Panel>
+  );
+}
+
+function Coverage({
+  devices,
+  gaps,
+  names,
+}: {
+  devices: readonly RadioDeviceCoverage[];
+  gaps: readonly string[];
+  names: ReadonlyMap<string, string>;
+}) {
+  if (devices.length === 0 && gaps.length === 0) return null;
+  const rows = unread(devices);
+  return (
+    <Panel title="What was read" padding={rows.length > 0 ? 'none' : 'md'}>
+      <div className={rows.length > 0 ? styles.above : undefined}>
+        <p className={styles.quiet}>{coverageSentence(countStates(devices))}</p>
+        {gaps.length > 0 && (
+          <ul className={`${styles.list} ${styles.quiet}`}>
+            {gaps.map((gap) => (
+              <li key={gap}>{airText(gap)}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {rows.length > 0 && (
+        <Table
+          aria-label="Devices whose radios were not read"
+          columns={[
+            {
+              id: 'device',
+              header: 'Device',
+              width: 200,
+              sortValue: (row) => names.get(row.device_id) ?? row.device_id,
+              cell: (row) => <DeviceName id={row.device_id} names={names} />,
+            },
+            { id: 'state', header: 'State', width: 270, sortValue: (row) => READ_STATE[row.state], cell: (row) => READ_STATE[row.state] },
+            {
+              id: 'error',
+              header: 'Reason',
+              cell: (row) => {
+                const reason = row.error ? airText(row.error) : row.state === 'failed' ? 'The device gave none.' : EMPTY;
+                return <span title={reason}>{reason}</span>;
+              },
+            },
+            { id: 'at', header: 'When', width: 100, align: 'right', sortValue: (row) => row.at ?? null, cell: (row) => <TimeAgo at={row.at} /> },
+          ]}
+          rows={rows}
+          rowKey={(row) => row.device_id}
+          maxHeight={260}
+          empty={null}
+        />
+      )}
+    </Panel>
+  );
+}
