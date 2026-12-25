@@ -190,13 +190,53 @@ pub fn command_slug(command: &str) -> String {
 /// then `@` and the interface. `/interface wireless monitor {interface} once`
 /// for `wlan1` → `interface_wireless_monitor_interface_once@wlan1`.
 ///
-/// What a file name cannot hold everywhere (`0/1`) becomes `_`.
+/// What cannot stand in a file name everywhere is written as its bytes
+/// (`0/1` → `0%2F1`), so that the name still says which interface it was.
 pub fn row_slug(command: &str, interface: &str) -> String {
-    let interface = interface.replace(
-        |ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '+' | '-'),
-        "_",
-    );
-    format!("{}@{interface}", command_slug(command))
+    let mut name = command_slug(command);
+    name.push('@');
+    for byte in interface.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-' | b'_') {
+            name.push(char::from(byte));
+        } else {
+            name.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    name
+}
+
+/// The command whose output is recorded under a name: [`command_slug`] and
+/// [`row_slug`] read backwards, over the commands the platform's collectors
+/// run. The error says why they never run one that is recorded like that.
+pub fn recorded_command(platform: &Platform, name: &str) -> Result<String, String> {
+    let (slug, interface) = match name.split_once('@') {
+        Some((slug, interface)) => (slug, Some(interface)),
+        None => (name, None),
+    };
+    let step = platform
+        .profile
+        .collect
+        .values()
+        .flatten()
+        .find(|step| {
+            step.per.is_some() == interface.is_some() && command_slug(&step.command) == slug
+        })
+        .ok_or("no collector of this profile runs a command with this file name")?;
+    let Some(interface) = interface else {
+        return Ok(step.command.trim().to_string());
+    };
+    let mut parts = interface.split('%');
+    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        let byte = part
+            .get(..2)
+            .and_then(|code| u8::from_str_radix(code, 16).ok())
+            .ok_or("`%` in a file name stands for a byte, in two hexadecimal digits")?;
+        bytes.push(byte);
+        bytes.extend_from_slice(&part.as_bytes()[2..]);
+    }
+    radio::row_command(platform, step, &String::from_utf8_lossy(&bytes))
+        .map_err(|reason| format!("the collector never asks for this radio: {reason}"))
 }
 
 /// What happened to one step of a collection. A `per: row` step has one of
@@ -2613,13 +2653,60 @@ collect:
         ] {
             assert_eq!(command_slug(command), slug);
         }
-        // Which radio was asked is part of the name, and `/` cannot be.
-        let monitor = "/interface wireless monitor {interface} once";
+    }
+
+    #[test]
+    fn a_file_name_says_which_command_and_which_radio_its_output_is_of() {
+        const RADIO_OS: &str = r#"
+id: radio_os
+name: Radio OS
+policy:
+  read_only: ['^show\b']
+radio:
+  stacks: {radio: {values: {interface: '[\w /.-]+'}}}
+collect:
+  radio:
+    - {command: show radio brief, stack: radio, parser: kv, map: {interface: name, role: "'master'"}}
+    - {command: "show radio {interface} status", stack: radio, per: row, merge_on: interface, parser: colon, map: {state: state}}
+"#;
+        let platform = Registry::empty().add(RADIO_OS, Origin::Builtin).unwrap();
+        let status = "show radio {interface} status";
+        // `0/1` and `0_1` can be two radios of one device.
         for (interface, name) in [
-            ("wlan1", "interface_wireless_monitor_interface_once@wlan1"),
-            ("ap 0/1", "interface_wireless_monitor_interface_once@ap_0_1"),
+            ("wlan1", "show_radio_interface_status@wlan1"),
+            ("0/1", "show_radio_interface_status@0%2F1"),
+            ("0_1", "show_radio_interface_status@0_1"),
+            ("Türm A", "show_radio_interface_status@T%C3%BCrm%20A"),
         ] {
-            assert_eq!(row_slug(monitor, interface), name);
+            assert_eq!(row_slug(status, interface), name);
+            assert_eq!(
+                recorded_command(&platform, name),
+                Ok(format!("show radio {interface} status"))
+            );
+        }
+        assert_eq!(
+            recorded_command(&platform, "show_radio_brief"),
+            Ok("show radio brief".to_string())
+        );
+        for (name, reason) in [
+            // Neither of the two is a command of the other form.
+            (
+                "show_radio_interface_status",
+                "runs a command with this file name",
+            ),
+            (
+                "show_radio_brief@wlan1",
+                "runs a command with this file name",
+            ),
+            (
+                "show_radio_interface_status@wlan1%3B",
+                "never asks for this radio",
+            ),
+            ("show_radio_interface_status@", "never asks for this radio"),
+            ("show_radio_interface_status@0%2", "two hexadecimal digits"),
+        ] {
+            let error = recorded_command(&platform, name).unwrap_err();
+            assert!(error.contains(reason), "{name}: {error}");
         }
     }
 

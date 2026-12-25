@@ -343,6 +343,126 @@ async fn a_profile_with_disruptive_commands_must_show_them_classed_disruptive() 
     );
 }
 
+/// A command that is run for each radio prints one output per radio, and each
+/// is a file of its own.
+#[tokio::test(start_paused = true)]
+async fn a_command_run_for_each_radio_is_captured_once_for_each() {
+    let profile = PROFILE.replace("{claims}", "").replace(
+        "collect:\n",
+        r#"radio:
+  stacks: {radio: {values: {interface: '[\w/]+'}}}
+collect:
+  radio:
+    - command: show radio brief
+      stack: radio
+      absent: ['^% no radio$']
+      parser: {regex: '(?m)^(?P<name>\S+) (?P<mode>ap|sta)$'}
+      map: {interface: name, mode: mode, role: "'master' if mode == 'ap' else 'slave'"}
+    - command: show radio {interface}
+      stack: radio
+      per: row
+      merge_on: interface
+      parser: colon
+      map: {state: state}
+"#,
+    );
+    let case = |files: &[(&str, &str)]| {
+        let mut all = qos_case("lab", "origin: synthetic\n", "Written by hand.\n");
+        all.extend(
+            [
+                ("SOURCE.md", "Written by hand.\n"),
+                (
+                    "expect.yml",
+                    "origin: synthetic\nkinds:\n  radio:\n    count: 2\n    rows:\n      - {interface: radio0/1, stack: radio, state: up}\n      - {interface: radio2, state: searching}\n",
+                ),
+                ("show_radio_brief.txt", "radio0/1 ap\nradio2 sta\n"),
+                ("show_radio_interface@radio0%2F1.txt", "state: up\n"),
+            ]
+            .iter()
+            .chain(files)
+            .map(|(name, text)| (format!("captures/radios/{name}"), text.to_string())),
+        );
+        // A second device, without a radio.
+        all.extend([
+            (
+                "captures/none/show_radio_brief.txt".to_string(),
+                "% no radio\n".to_string(),
+            ),
+            (
+                "captures/none/expect.yml".to_string(),
+                "origin: synthetic\nkinds:\n  radio:\n    count: 0\n".to_string(),
+            ),
+            (
+                "captures/none/SOURCE.md".to_string(),
+                "Written by hand.\n".to_string(),
+            ),
+        ]);
+        all
+    };
+
+    let second = ("show_radio_interface@radio2.txt", "state: searching\n");
+    let found = failures_of("per-radio", &profile, case(&[second])).await;
+    assert_eq!(found, Vec::<String>::new());
+
+    // The radio whose file is missing was asked, and gave nothing.
+    let found = failures_of("per-radio-missing", &profile, case(&[])).await;
+    assert!(
+        mentions(
+            &found,
+            "`show radio radio2`: the device rejected the command: no output was recorded"
+        ),
+        "{found:#?}"
+    );
+    // A file for a radio the listing does not have, and names that are none.
+    for (name, file, says) in [
+        (
+            "per-radio-unlisted",
+            "show_radio_interface@radio7.txt",
+            "`show radio radio7` was never asked for while collecting radio",
+        ),
+        (
+            "per-radio-unnamed",
+            "show_radio_interface.txt",
+            "no collector of this profile runs a command with this file name; the names are show_policy-map_interface.txt, show_radio_brief.txt, show_radio_interface@<interface>.txt, show_version.txt",
+        ),
+        (
+            "per-radio-refused",
+            "show_radio_interface@radio2%3B.txt",
+            "the collector never asks for this radio: its name does not match `[\\w/]+`",
+        ),
+    ] {
+        let found = failures_of(name, &profile, case(&[second, (file, "state: up\n")])).await;
+        assert!(mentions(&found, says), "{says}\nnot in {found:#?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_step_run_for_each_radio_needs_a_capture_like_any_other() {
+    let profile = PROFILE.replace("{claims}", "").replace(
+        "collect:\n",
+        r"radio:
+  stacks: {radio: {values: {interface: '\w+'}}}
+collect:
+  radio:
+    - {command: show radio brief, stack: radio, parser: {regex: '(?m)^(?P<name>\S+) up$'}, map: {interface: name, role: name}}
+    - {command: 'show radio {interface}', stack: radio, per: row, merge_on: interface, parser: colon, map: {state: state}}
+",
+    );
+    let found = failures_of(
+        "per-radio-unexercised",
+        &profile,
+        qos_case("lab", "origin: synthetic\n", "Written by hand.\n"),
+    )
+    .await;
+    assert!(
+        mentions(
+            &found,
+            "collect.radio[1] (`show radio {interface}`) is not exercised by any capture: record its output as `show_radio_interface@<interface>.txt`"
+        ),
+        "{found:#?}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_read_that_finds_nothing_is_expected_as_zero_rows() {
     let empty = |count: &str| {
