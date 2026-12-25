@@ -28,6 +28,7 @@ RangePicker.tsx      how far back the charts under it look
 series.ts            answers → one axis, with the holes kept   (unit tested)
 vocab.ts             metrics, conditions, severities in words  (unit tested)
 datetime.ts          datetime-local ↔ ms, window state         (unit tested)
+radio/               the Radio links tab: see radio/NOTES.md
 ```
 
 Methods used: `app.methods`, `monitor.status`, `monitor.device`,
