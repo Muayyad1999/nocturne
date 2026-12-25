@@ -69,7 +69,7 @@ test.beforeAll(async () => {
   if (!methods.includes('isp.customers')) {
     throw new Error(
       'this engine has no `isp.*` methods: build it with `cargo build -p nocturne-server ' +
-        '--features isp` and point NOCTURNE_SERVER_BIN at that binary',
+        '--features isp` and point NOCTURNE_ISP_SERVER_BIN at that binary',
     );
   }
   seeded = await seedIsp(rpc);

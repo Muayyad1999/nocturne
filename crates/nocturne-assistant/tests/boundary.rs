@@ -10,10 +10,11 @@
 
 mod common;
 
+use common::http::{Reply, Server};
 use common::{Harness, Options, Tripwire, forbidden};
 use nocturne_ai::provider::scripted::Step;
 use nocturne_assistant::tools::{self, boundary};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
 fn the_reachable_set_is_exactly_the_allow_list() {
@@ -632,4 +633,230 @@ async fn an_approval_nobody_answers_times_out_and_nothing_runs() {
         harness.sent_to_model().contains("Nobody answered"),
         "the model is told to ask"
     );
+}
+
+/// The chat as a screen that has just been opened reads it.
+async fn questions_in(harness: &Harness, chat_id: &str) -> Value {
+    let view = harness
+        .app()
+        .rpc("ai.chats.get", json!({"id": chat_id}))
+        .await
+        .expect("the chat is readable");
+    view["approvals"].clone()
+}
+
+/// The question is an event, and an event goes to the screens that are
+/// listening at that moment. The page can have been reloaded since, or the
+/// person can have opened the dock on another screen, and the turn waits all
+/// the same: a question nobody can see is answered by nobody.
+#[tokio::test]
+async fn a_question_is_in_the_chat_for_as_long_as_it_waits_for_its_answer() {
+    let harness = Harness::with(Options {
+        settings: json!({"confirm_reads": true, "approval_timeout_s": 60}),
+        ..Options::default()
+    })
+    .await;
+    harness.script(vec![
+        Step::tool(
+            "run_commands",
+            json!({"devices": ["SW1"], "commands": ["show version"]}),
+        ),
+        Step::tool(
+            "run_commands",
+            json!({"devices": ["SW2"], "commands": ["show clock"]}),
+        ),
+        Step::text("done"),
+    ]);
+    let other = harness
+        .app()
+        .rpc("ai.chats.create", json!({}))
+        .await
+        .expect("a second chat");
+    let other = other["id"].as_str().expect("id").to_string();
+    assert_eq!(questions_in(&harness, &harness.chat_id).await, json!([]));
+
+    let mut events = harness.app().subscribe();
+    harness
+        .start(&harness.chat_id, "look at both")
+        .await
+        .expect("the turn starts");
+    let mut asked = 0;
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(15), events.recv())
+            .await
+            .expect("an event arrived")
+            .expect("the bus is open");
+        if event.topic != "ai.event" {
+            continue;
+        }
+        let said = &event.payload["event"];
+        match said["type"].as_str() {
+            Some("approval_needed") => {
+                asked += 1;
+                // Word for word what the event said, and only this question:
+                // the one before it has been answered.
+                let question = json!({"call_id": said["call_id"], "name": said["name"],
+                                      "title": said["title"], "detail": said["detail"]});
+                assert_eq!(
+                    questions_in(&harness, &harness.chat_id).await,
+                    json!([question])
+                );
+                // It is this chat's question, and no other's.
+                assert_eq!(questions_in(&harness, &other).await, json!([]));
+                harness
+                    .app()
+                    .rpc(
+                        "ai.approve",
+                        json!({"chat_id": harness.chat_id, "call_id": said["call_id"],
+                               "allow": asked == 1}),
+                    )
+                    .await
+                    .expect("the answer is taken");
+                assert_eq!(questions_in(&harness, &harness.chat_id).await, json!([]));
+            }
+            Some("done") => break,
+            _ => {}
+        }
+    }
+    assert_eq!(asked, 2);
+}
+
+/// A question that ends without an answer goes with its turn: a screen that
+/// still showed it would offer an answer the engine no longer takes.
+#[tokio::test]
+async fn a_question_nobody_answered_or_that_was_stopped_is_no_longer_in_the_chat() {
+    for (settings, stop) in [
+        // The engine gives up waiting, and the turn goes on without it.
+        (
+            json!({"confirm_reads": true, "approval_timeout_s": 5}),
+            false,
+        ),
+        // The person stops the turn instead of answering.
+        (
+            json!({"confirm_reads": true, "approval_timeout_s": 60}),
+            true,
+        ),
+    ] {
+        let harness = Harness::with(Options {
+            settings,
+            ..Options::default()
+        })
+        .await;
+        harness.script(vec![
+            Step::tool(
+                "run_commands",
+                json!({"devices": ["SW1"], "commands": ["show version"]}),
+            ),
+            Step::text("done"),
+        ]);
+        let mut events = harness.app().subscribe();
+        harness
+            .start(&harness.chat_id, "look at SW1")
+            .await
+            .expect("the turn starts");
+        loop {
+            let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+                .await
+                .expect("an event arrived")
+                .expect("the bus is open");
+            match event.payload["event"]["type"].as_str() {
+                Some("approval_needed") => {
+                    let waiting = questions_in(&harness, &harness.chat_id).await;
+                    assert_eq!(waiting.as_array().map(Vec::len), Some(1), "{waiting:#}");
+                    if stop {
+                        harness
+                            .app()
+                            .rpc("ai.cancel", json!({"chat_id": harness.chat_id}))
+                            .await
+                            .expect("the turn is stopped");
+                    }
+                }
+                Some("tool_end") => {
+                    assert_eq!(
+                        questions_in(&harness, &harness.chat_id).await,
+                        json!([]),
+                        "stopped: {stop}"
+                    );
+                }
+                Some("done") => break,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A person answers a question by the id of its call, and some
+/// OpenAI-compatible servers give every call of a conversation the same one.
+/// A click that comes a moment too late for one question must not be there
+/// to be taken as the answer to the next, which nobody has read.
+#[tokio::test]
+async fn a_yes_to_one_question_is_no_answer_to_the_next_though_the_server_gives_both_one_id() {
+    let call = |command: &str| {
+        let arguments = json!({"devices": ["SW1"], "commands": [command]}).to_string();
+        Reply::sse_data(&[json!({"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "id": "0", "type": "function",
+             "function": {"name": "run_commands", "arguments": arguments}}]},
+            "finish_reason": "tool_calls"}]})])
+    };
+    let server = Server::start(vec![
+        call("show version"),
+        call("show clock"),
+        Reply::sse_data(&[
+            json!({"choices": [{"delta": {"content": "done"}, "finish_reason": "stop"}]}),
+        ]),
+    ])
+    .await;
+    let harness = Harness::with(Options {
+        endpoint: Some((server.url.clone(), "native")),
+        settings: json!({"confirm_reads": true, "approval_timeout_s": 60}),
+        ..Options::default()
+    })
+    .await;
+    harness.lab.fake("SW1").clear_seen();
+
+    let answer = async |call_id: &Value, allow: bool| {
+        harness
+            .app()
+            .rpc(
+                "ai.approve",
+                json!({"chat_id": harness.chat_id, "call_id": call_id, "allow": allow}),
+            )
+            .await
+    };
+    let mut events = harness.app().subscribe();
+    harness
+        .start(&harness.chat_id, "look at SW1")
+        .await
+        .expect("the turn starts");
+    let mut asked: Vec<Value> = Vec::new();
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+            .await
+            .expect("an event arrived")
+            .expect("the bus is open");
+        let said = &event.payload["event"];
+        match said["type"].as_str() {
+            Some("approval_needed") if asked.is_empty() => {
+                asked.push(said["call_id"].clone());
+                answer(&asked[0], true).await.expect("the first is allowed");
+            }
+            Some("approval_needed") => {
+                asked.push(said["call_id"].clone());
+                let late = answer(&asked[0], true).await;
+                assert_eq!(late.map_err(|err| err.code), Err("not_found"), "{asked:?}");
+                assert_eq!(
+                    questions_in(&harness, &harness.chat_id).await[0]["call_id"],
+                    asked[1],
+                    "the second is still to be answered"
+                );
+                answer(&asked[1], false).await.expect("and is refused");
+            }
+            Some("done") => break,
+            _ => {}
+        }
+    }
+    assert_eq!(asked.len(), 2);
+    let ran = harness.lab.fake("SW1").seen();
+    assert!(ran.contains(&"show version".to_string()), "{ran:?}");
+    assert!(!ran.contains(&"show clock".to_string()), "{ran:?}");
 }

@@ -51,6 +51,25 @@
   padding: var(--sp-16);
 }
 
+/* Between the transcript and the field, while what waits is out of view. */
+.waiting {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: var(--sp-6) var(--sp-12);
+  border-top: 1px solid var(--line);
+  background: var(--ai-soft);
+  color: var(--ai);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.waiting span {
+  flex: 1;
+}
+
 .composer {
   flex: none;
   padding: var(--sp-12);

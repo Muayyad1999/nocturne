@@ -64,6 +64,7 @@ import { Fields } from './Fields';
 import {
   echoWords,
   hold,
+  mergeEcho,
   mergeHop,
   mergeHost,
   mergePort,
@@ -176,7 +177,7 @@ export function JobProbe({ id, spec, form, devices }: JobProbeProps) {
 
   const apply = (part: Part) =>
     setLive((current) => {
-      if (part.echo) return { ...current, echoes: [...current.echoes, part.echo] };
+      if (part.echo) return { ...current, echoes: mergeEcho(current.echoes, part.echo) };
       if (part.hop) return { ...current, hops: mergeHop(current.hops, part.hop) };
       if (part.port) return { ...current, ports: mergePort(current.ports, part.port) };
       if (part.host) return { ...current, hosts: mergeHost(current.hosts, part.host) };

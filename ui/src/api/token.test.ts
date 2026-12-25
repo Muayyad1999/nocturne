@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { captureToken, type TokenEnvironment } from './token';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { captureToken, startAgainOnToken, type TokenEnvironment } from './token';
 
 function environment(hash: string, stored: string | null = null) {
   const items = new Map<string, string>(stored === null ? [] : [['nocturne.token', stored]]);
@@ -71,5 +71,53 @@ describe('captureToken', () => {
     expect(captureToken(env)).toBe('abc');
     env.location = { hash: '', pathname: '/', search: '' };
     expect(captureToken(env)).toBeNull();
+  });
+});
+
+describe('startAgainOnToken', () => {
+  /** A tab that shows the application, with a router that listens after us. */
+  function openTab(hash: string) {
+    const listeners: ((event: Event) => void)[] = [];
+    const reload = vi.fn();
+    const router = vi.fn();
+    const { env, items, replaceState } = environment(hash, 'old');
+    startAgainOnToken({ addEventListener: (_, listener) => void listeners.push(listener), location: { hash, reload } }, env);
+    listeners.push(router);
+    let stopped = false;
+    const event = { stopImmediatePropagation: () => void (stopped = true) } as unknown as Event;
+    for (const listener of listeners) if (!stopped) listener(event);
+    return { items, replaceState, reload, router };
+  }
+
+  it('takes the token of a link opened in this tab, and the router never hears of it', () => {
+    const { items, replaceState, reload, router } = openTab('#token=fresh');
+    expect(items.get('nocturne.token')).toBe('fresh');
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/');
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(router).not.toHaveBeenCalled();
+  });
+
+  it('leaves every other address to the router', () => {
+    const { items, reload, router } = openTab('#/devices/token=7');
+    expect(items.get('nocturne.token')).toBe('old');
+    expect(reload).not.toHaveBeenCalled();
+    expect(router).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a browser that keeps nothing for a page', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('still has the token while the page is open', () => {
+    vi.stubGlobal('window', {
+      location: { hash: '#token=abc', pathname: '/', search: '' },
+      history: { replaceState: () => void (window.location.hash = '') },
+      get sessionStorage(): Storage {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+    });
+    expect(captureToken()).toBe('abc');
+    // The client asks again when it connects: the address is clean by then.
+    expect(captureToken()).toBe('abc');
   });
 });

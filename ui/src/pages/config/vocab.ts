@@ -38,6 +38,8 @@ const ORIGIN_SENTENCE: Record<string, string> = {
   scheduled: 'taken by the backup schedule',
   assistant: 'asked for by the assistant',
   event: 'taken because the device reported its configuration had changed',
+  playbook: 'taken by a step of a playbook',
+  trigger: 'taken because a trigger fired',
   'pre-change': 'taken by the change pipeline before a change was applied',
   'post-change': 'taken by the change pipeline after a change was applied',
 };
@@ -47,6 +49,8 @@ const ORIGIN_LABEL: Record<string, string> = {
   scheduled: 'Scheduled',
   assistant: 'Assistant',
   event: 'Device said so',
+  playbook: 'Playbook',
+  trigger: 'Trigger',
   'pre-change': 'Before a change',
   'post-change': 'After a change',
 };
