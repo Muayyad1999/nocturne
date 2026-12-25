@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatCount } from '@/lib/format';
 import { isRange, MOST, namesOf } from './range';
 
 const names = (text: string) => {
@@ -30,12 +31,14 @@ describe('brackets in a name count', () => {
   });
 
   it('is counted before it is spelled out', () => {
-    expect(names('[1-1000][1-1000][1-1000]')).toBe('That would be 1,000,000,000; 1000 is the most at once.');
+    expect(names('[1-1000][1-1000][1-1000]')).toBe(
+      `That would be ${formatCount(1_000_000_000)}; ${formatCount(MOST)} is the most at once.`,
+    );
     const made = namesOf(`[1-${MOST}]`);
     expect(made.ok && made.names).toHaveLength(MOST);
     expect(namesOf(`[1-${MOST + 1}]`).ok).toBe(false);
     // More than can be counted at all is refused in the same breath.
-    expect(namesOf('[1-99999999]'.repeat(40)).ok).toBe(false);
+    expect(names('[1-99999999]'.repeat(40))).toMatch(/more than can be counted/);
   });
 
   it('is told from a name without one', () => {

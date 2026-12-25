@@ -1,0 +1,51 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problem {
+  display: flex;
+  gap: var(--sp-8);
+  color: var(--text-1);
+}
+
+.icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+
+.problem[data-level='stop'] .icon {
+  color: var(--crit);
+}
+
+.problem[data-level='reason'] .icon {
+  color: var(--warn);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+}
+
+.line {
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}

@@ -1,0 +1,247 @@
+// @vitest-environment happy-dom
+import { QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RpcError } from '@/api/errors';
+import { createQueryClient } from '@/api/queryClient';
+import type { Applied, ApplyParams, Problem } from '@/api/types/places/door';
+import { useToasts } from '@/design/Toast';
+import { byName, click, mount, press, settle, type, unmount } from '../shared/testingDom';
+import { Questions } from './Questions';
+import { steps, useSteps } from './steps';
+import { type Door, useDoor } from './useDoor';
+
+const backend = vi.hoisted(() => ({
+  rpc: vi.fn<(method: string, params?: unknown) => Promise<unknown>>(),
+}));
+vi.mock('@/api/client', () => ({ rpc: backend.rpc, subscribe: () => () => undefined }));
+
+let door: Door;
+function Page() {
+  door = useDoor();
+  return <Questions />;
+}
+
+const applied = (step: number | undefined, more: Partial<Applied> = {}): Applied => ({
+  ...(step === undefined ? {} : { step }),
+  hash: 'h',
+  counts: { new: 0, changed: 1, same: 0, stopped: 0 },
+  ops: [{ i: 0, status: step === undefined ? 'same' : 'changed' }],
+  ...more,
+});
+const stopped = (problems: Problem[], i = 0): RpcError =>
+  new RpcError('invalid', 'one of them cannot be done', {
+    ...applied(undefined, { counts: { new: 0, changed: 0, same: 0, stopped: 1 } }),
+    ops: [{ i, status: 'stopped', problems }],
+  });
+
+/** The answers of the door, one after the other. */
+function answers(...all: (unknown | RpcError)[]): void {
+  backend.rpc.mockImplementation(async () => {
+    const next = all.shift();
+    if (next instanceof RpcError) throw next;
+    return next;
+  });
+}
+const sent = () => backend.rpc.mock.calls.map(([method, params]) => [method, params as ApplyParams] as const);
+const toasts = () => useToasts.getState().toasts;
+const lastToast = () => toasts().at(-1);
+const dialog = () => document.querySelector('[role="dialog"]');
+
+const move = { op: 'gear.put' as const, ref: 'SW-COER', place: 'place:b', rev: 3 };
+const words = { title: 'SW-CORE to Building B' };
+
+beforeEach(() => {
+  backend.rpc.mockReset();
+  useToasts.setState({ toasts: [], history: [], unread: 0 });
+  steps.forget();
+  const client = createQueryClient();
+  mount(
+    <QueryClientProvider client={client}>
+      <Page />
+    </QueryClientProvider>,
+  );
+});
+afterEach(unmount);
+
+describe('a step', () => {
+  it('is done at once and offers Undo in its message', async () => {
+    answers(applied(7), applied(8, { title: 'x', kept: [], rest: [], for_good: [] } as object));
+    const outcome = await door.apply({ ops: [move] }, words);
+    expect(outcome.is).toBe('done');
+    expect(lastToast()).toMatchObject({ tone: 'success', title: words.title, action: { label: 'Undo' } });
+    lastToast()?.action?.onSelect();
+    await settle();
+    expect(sent().map(([method]) => method)).toEqual(['places.apply', 'places.undo']);
+    expect(sent()[1]?.[1]).toMatchObject({ step: 7 });
+    expect(lastToast()?.title).toBe('Taken back');
+  });
+
+  it('is not called saved when everything was so already', async () => {
+    answers(applied(undefined));
+    await door.apply({ ops: [move] }, words);
+    expect(lastToast()).toMatchObject({ tone: 'info', title: 'Nothing to change' });
+    expect(useSteps.getState().made).toEqual([]);
+  });
+
+  it('that did not arrive is sent again with the text it had, so it is done once', async () => {
+    answers(new RpcError('unavailable', 'Nocturne does not answer'), applied(7));
+    const outcome = await door.apply({ ops: [move] }, words);
+    expect(outcome.is).toBe('failed');
+    expect(lastToast()).toMatchObject({ tone: 'error', action: { label: 'Try again' } });
+    lastToast()?.action?.onSelect();
+    await settle();
+    const [first, second] = sent();
+    expect(first?.[1].once).toMatch(/^[0-9a-f]{24}$/);
+    expect(second?.[1]).toEqual(first?.[1]);
+    expect(lastToast()?.tone).toBe('success');
+
+    answers(applied(9));
+    await door.apply({ ops: [move] }, words);
+    expect(sent()[2]?.[1].once).not.toBe(first?.[1].once);
+  });
+});
+
+describe('a step that is stopped', () => {
+  it('asks what was meant, and does it with the answer', async () => {
+    const near = [{ ref: 'gear:core', name: 'SW-CORE', line: 'in Building A' }];
+    answers(stopped([{ level: 'stop', code: 'not_found', text: 'There is no SW-COER.', said: 'SW-COER', near }]), applied(7));
+    const outcome = door.apply({ ops: [move] }, words);
+    await settle();
+    expect(dialog()?.textContent).toMatch(/There is no SW-COER/);
+    click(byName('[role="dialog"] button', /^SW-CORE/));
+    expect((await outcome).is).toBe('done');
+    await settle();
+    expect(sent()[1]?.[1].ops).toEqual([{ ...move, ref: 'gear:core' }]);
+    expect(dialog()).toBeNull();
+  });
+
+  it('writes nothing when nobody answers', async () => {
+    answers(stopped([{ level: 'stop', code: 'not_found', text: 'There is no SW-COER.' }]));
+    const outcome = door.apply({ ops: [move] }, words);
+    await settle();
+    click(byName('[role="dialog"] button', 'Cancel'));
+    expect((await outcome).is).toBe('left');
+    expect(sent()).toHaveLength(1);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('that wants a reason takes one, for the operations that need it', async () => {
+    answers(stopped([{ level: 'reason', code: 'keep_off', text: 'Do not touch: heart monitor.' }], 1), applied(7));
+    const outcome = door.apply({ ops: [move, move] }, words);
+    await settle();
+    const field = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+    if (!field) throw new Error('no field for the reason');
+    expect(byName('[role="dialog"] button', 'Do it').hasAttribute('disabled')).toBe(true);
+    type(field, 'agreed with the ward');
+    press(field, 'Enter');
+    expect((await outcome).is).toBe('done');
+    expect(sent()[1]?.[1].whys).toEqual({ 1: 'agreed with the ward' });
+  });
+
+  it('is handed back to a page that shows it beside what was typed', async () => {
+    answers(stopped([{ level: 'stop', code: 'same_name', text: 'There is one of that name.' }]));
+    const outcome = await door.apply({ ops: [move] }, { ...words, quiet: true });
+    expect(outcome).toMatchObject({ is: 'stopped', applied: { ops: [{ status: 'stopped' }] } });
+    expect(dialog()).toBeNull();
+    expect(toasts()).toEqual([]);
+  });
+
+  it('because somebody was faster says who, and is done only when it is still wanted', async () => {
+    const rows = [{ ref: 'gear:core', name: 'SW-CORE', by: 'Sara', at: Date.now() }];
+    answers(new RpcError('conflict', 'it was changed', { rows }), applied(7));
+    const outcome = door.apply({ ops: [move] }, words);
+    await settle();
+    expect(dialog()?.textContent).toMatch(/SW-CORE.*Sara/);
+    click(byName('[role="dialog"] button', 'Do it all the same'));
+    expect((await outcome).is).toBe('done');
+    expect(sent()[1]?.[1].ops).toEqual([{ op: 'gear.put', ref: 'SW-COER', place: 'place:b' }]);
+  });
+});
+
+describe('what cannot be taken back', () => {
+  it('is said before it is done', async () => {
+    const look = applied(undefined, {
+      ops: [{ i: 0, status: 'changed', problems: [{ level: 'look', code: 'for_good', text: 'The door code goes.' }] }],
+    });
+    answers(look, applied(7));
+    const outcome = door.apply({ ops: [move] }, { ...words, forGood: true });
+    await settle();
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]?.[1].dry_run).toBe(true);
+    expect(dialog()?.textContent).toMatch(/The door code goes/);
+    click(byName('[role="dialog"] button', 'Do it'));
+    expect((await outcome).is).toBe('done');
+    expect(sent()[1]?.[1].dry_run).toBeUndefined();
+  });
+});
+
+describe('taking back', () => {
+  const undone = (step: number) => applied(step, { title: 'x', kept: [], rest: [], for_good: [] } as object);
+
+  it('goes through the steps of this window, last first, and can be done again', async () => {
+    answers(applied(7), applied(8), undone(9), undone(10));
+    await door.apply({ ops: [move] }, { title: 'first' });
+    await door.apply({ ops: [move] }, { title: 'second' });
+    await door.undoLast();
+    expect(sent()[2]).toMatchObject(['places.undo', { step: 8 }]);
+    expect(useSteps.getState().made.map((one) => one.title)).toEqual(['first']);
+    // Doing it again takes back the step that had taken it back.
+    await door.redoLast();
+    expect(sent()[3]).toMatchObject(['places.undo', { step: 9 }]);
+    expect(useSteps.getState().made.map((one) => [one.step, one.title])).toEqual([
+      [7, 'first'],
+      [10, 'second'],
+    ]);
+  });
+
+  it('does nothing where nothing was done here: a colleague\'s step is never taken back by two keys', async () => {
+    await door.undoLast();
+    expect(sent()).toEqual([]);
+    expect(lastToast()?.title).toBe('Nothing to take back');
+  });
+
+  it('says what cannot be put back, and offers the rest', async () => {
+    const details = { kept: [{ ref: 'gear:a', name: 'SW-A', why: 'Sara changed it on 3 March' }], rest: ['gear:b', 'gear:c'] };
+    answers(new RpcError('conflict', 'some of it', details), undone(9));
+    expect(await door.undo(7, 'Building B')).toBe(false);
+    expect(lastToast()?.description).toMatch(/SW-A: Sara changed it on 3 March/);
+    expect(lastToast()?.action?.label).toBe('Take back the other 2');
+    lastToast()?.action?.onSelect();
+    await settle();
+    expect(sent()[1]).toMatchObject(['places.undo', { step: 7, only: ['gear:b', 'gear:c'] }]);
+  });
+});
+
+describe('putting things somewhere', () => {
+  it('makes a new place in the same step, so one Undo takes both back', async () => {
+    answers(applied(7));
+    const to = { is: 'new' as const, under: 'place:hq', levels: [{ name: 'Building D', kind: 'building' as const }] };
+    await door.put([{ ref: 'gear:a', name: 'SW-A' }], to, 'Building D');
+    expect(sent()[0]).toMatchObject([
+      'places.apply',
+      {
+        ops: [
+          { op: 'place.save', tmp: 'new1', name: 'Building D', kind: 'building', parent: 'place:hq' },
+          { op: 'gear.put', ref: 'gear:a', place: 'tmp:new1' },
+        ],
+      },
+    ]);
+  });
+
+  it('says how many things have a building because of it', async () => {
+    answers({ ...applied(7), made: [], sites_filled: 2, behind: 96 });
+    await door.put(
+      [
+        { ref: 'gear:a', name: 'SW-A' },
+        { ref: 'gear:b', name: 'SW-B' },
+      ],
+      { is: 'place', ref: 'place:b' },
+      'Building B',
+    );
+    expect(sent()[0]).toMatchObject(['places.set', { things: ['gear:a', 'gear:b'], to: 'place:b' }]);
+    expect(lastToast()).toMatchObject({
+      title: '2 things are in Building B',
+      description: '96 things behind have a building now. Site was filled for 2.',
+    });
+  });
+});

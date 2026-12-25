@@ -1,0 +1,264 @@
+/**
+ * Writing, as every page of Places does it: at once, with Undo in the message
+ * instead of "are you sure" before it.
+ *
+ * What stops a step is asked where that helps (`Questions`), and handed back
+ * where the page shows it beside what was typed (`quiet`).
+ */
+
+import { useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
+import { create } from 'zustand';
+import { invalidateMethods } from '@/api/hooks';
+import type { Applied, ApplyParams, Op, SetParams, SetResult } from '@/api/types/places/door';
+import type { KeptRow, Undone } from '@/api/types/places/history';
+import { toast } from '@/design/Toast';
+import { type Choice, NewPlaces } from '../pick/choice';
+import { apart, listed } from '../shared/text';
+import { withoutStopped } from './answers';
+import { ask, settled } from './question';
+import { type MadeStep, steps, useSteps } from './steps';
+import { looksOf, type Outcome, stopsOf, write } from './write';
+
+export interface Words<A extends Applied = Applied> {
+  /** What it is, for the question and the history: "Move 3 things to Building B". */
+  title: string;
+  /** What is said when it is written; the title where it is missing. */
+  done?: string | ((applied: A) => string);
+  /** One more sentence. */
+  more?: (applied: A) => string | undefined;
+  /** The page shows itself what stopped it, beside what was typed. */
+  quiet?: boolean;
+  /** Look first whether something of it cannot be taken back, and say so. */
+  forGood?: boolean;
+}
+
+/** How many writes are on their way, over all pages: for "Saving…". */
+const useWriting = create<{ count: number }>(() => ({ count: 0 }));
+
+export function useIsWriting(): boolean {
+  return useWriting((state) => state.count > 0);
+}
+
+async function counted<T>(work: () => Promise<T>): Promise<T> {
+  useWriting.setState((state) => ({ count: state.count + 1 }));
+  try {
+    return await work();
+  } finally {
+    useWriting.setState((state) => ({ count: state.count - 1 }));
+  }
+}
+
+export interface Door {
+  /** Writes one step. */
+  apply: (params: ApplyParams & { ops: Op[] }, words: Words) => Promise<Outcome>;
+  /** Puts things into a place, which is made on the way where it is new. */
+  put: (things: readonly { ref: string; name: string }[], to: Choice, toName: string) => Promise<Outcome>;
+  /** Takes a step back, and says so. */
+  undo: (step: number, title: string) => Promise<boolean>;
+  /** The last step made in this window; nothing where there is none. */
+  undoLast: () => Promise<void>;
+  /** What was last taken back, done again. */
+  redoLast: () => Promise<void>;
+}
+
+const CODES_TO_SAY = new Set(['same_name_elsewhere', 'looks_secret', 'port_not_read', 'others_too', 'gone']);
+
+export function useDoor(): Door {
+  const queryClient = useQueryClient();
+
+  return useMemo(() => {
+    const refresh = () => invalidateMethods(queryClient, ['places.', 'review.', 'devices.']);
+
+    const say = <A extends Applied>(applied: A, words: Words<A>) => {
+      const step = applied.step;
+      if (step === undefined) {
+        // Everything was so already. Saying "saved" would be a lie.
+        toast.info('Nothing to change', { description: words.title });
+        return;
+      }
+      steps.made({ step, title: words.title });
+      const said = typeof words.done === 'function' ? words.done(applied) : (words.done ?? words.title);
+      const looks = looksOf(applied).filter((problem) => CODES_TO_SAY.has(problem.code));
+      const more = [words.more?.(applied), looks[0]?.text].filter((text) => text).join(' ');
+      toast.success(said, {
+        ...(more ? { description: more } : {}),
+        action: { label: 'Undo', onSelect: () => void undo(step, words.title) },
+        // Longer than a glance: Undo is what stands instead of a question.
+        duration: 10_000,
+      });
+    };
+
+    const failed = <A extends Applied>(outcome: Extract<Outcome<A>, { is: 'failed' }>, words: Words<A>) => {
+      toast.error(`Not saved: ${words.title}`, {
+        description: outcome.error.message,
+        action: {
+          label: 'Try again',
+          onSelect: () =>
+            void counted(outcome.again).then(async (next) => {
+              if (next.is === 'done') {
+                await refresh();
+                say(next.applied, words);
+              } else if (next.is === 'failed') failed(next, words);
+              else if (next.is !== 'left') toast.error(`Not saved: ${words.title}`, { description: next.text });
+            }),
+        },
+      });
+    };
+
+    /** Sends, asks, sends again, until it is written or somebody says no. */
+    const run = async <A extends Applied>(
+      first: () => Promise<Outcome<A>>,
+      ops: readonly Op[],
+      words: Words<A>,
+      rest: Omit<ApplyParams, 'ops'> = {},
+    ): Promise<Outcome<A>> => {
+      let outcome = await counted(first);
+      let sent = ops;
+      while (!words.quiet && (outcome.is === 'stopped' || outcome.is === 'moved')) {
+        const given = await ask({
+          title: words.title,
+          ops: sent,
+          ...(outcome.is === 'stopped' ? { applied: outcome.applied } : { moved: outcome.rows }),
+        });
+        if (!given) return { is: 'left' };
+        sent = given.ops;
+        const { ops: next, whys } = given;
+        // Only `places.apply` knows reasons and ways out, and it can do what
+        // `places.set` can; what differs is what the answer counts.
+        outcome = await counted(
+          () => write<Applied>('places.apply', { ...rest, ops: next, whys } as ApplyParams) as Promise<Outcome<A>>,
+        );
+      }
+      settled();
+      if (outcome.is === 'done') {
+        await refresh();
+        say(outcome.applied, words);
+      } else if (outcome.is === 'failed' && !words.quiet) failed(outcome, words);
+      return outcome;
+    };
+
+    const undo = async (step: number, title: string, only?: string[]): Promise<boolean> => {
+      const outcome = await counted(() => write<Undone>('places.undo', { step, ...(only ? { only } : {}) } as object));
+      if (outcome.is === 'done') {
+        const { applied } = outcome;
+        const back: MadeStep = { step: applied.step ?? step, title };
+        steps.takenBack(step, back);
+        await refresh();
+        toast.success('Taken back', {
+          description: [title, applied.for_good.length > 0 ? `Gone for good: ${listed(applied.for_good)}.` : '']
+            .filter(Boolean)
+            .join('. '),
+        });
+        return true;
+      }
+      if (outcome.is === 'failed') {
+        const kept = (outcome.error.details as { kept?: KeptRow[]; rest?: string[] } | undefined)?.kept ?? [];
+        const rows = (outcome.error.details as { rest?: string[] } | undefined)?.rest ?? [];
+        toast.error(kept.length > 0 ? `Not taken back: ${title}` : 'Not taken back', {
+          description:
+            kept.length > 0
+              ? kept
+                  .slice(0, 3)
+                  .map((row) => `${apart(row.name)}: ${row.why}`)
+                  .join('. ')
+              : outcome.error.message,
+          ...(kept.length > 0 && rows.length > 0
+            ? {
+                action: {
+                  label: `Take back the other ${rows.length}`,
+                  onSelect: () => void undo(step, title, rows),
+                },
+              }
+            : kept.length === 0
+              ? { action: { label: 'Try again', onSelect: () => void undo(step, title) } }
+              : {}),
+        });
+        return false;
+      }
+      if (outcome.is !== 'left') toast.error('Not taken back', { description: outcome.text });
+      return false;
+    };
+
+    const door: Door = {
+      async apply(params, words) {
+        if (words.forGood) {
+          const look = await counted(() => write<Applied>('places.apply', { ...params, dry_run: true }));
+          const texts =
+            look.is === 'done'
+              ? looksOf(look.applied)
+                  .filter((problem) => problem.code === 'for_good' || problem.code === 'also_goes')
+                  .map((problem) => problem.text)
+              : [];
+          if (texts.length > 0) {
+            const given = await ask({ title: words.title, ops: params.ops, forGood: texts });
+            if (!given) return { is: 'left' };
+          }
+        }
+        const { ops, ...rest } = params;
+        return run(() => write<Applied>('places.apply', params), ops, words, rest);
+      },
+
+      async put(things, to, toName) {
+        const made = new NewPlaces();
+        const refs = things.map((thing) => thing.ref);
+        const target = to.is === 'nowhere' ? { nowhere: to.nowhere } : { place: made.said(to) };
+        const ops: Op[] = [...made.ops, ...refs.map((ref): Op => ({ op: 'gear.put', ref, ...target }))];
+        const [only] = things;
+        const what = things.length === 1 && only ? apart(only.name) : `${things.length} things`;
+        const words: Words<SetResult> = {
+          title: to.is === 'nowhere' ? `${what}: ${toName}` : `${what} to ${toName}`,
+          done:
+            to.is === 'nowhere'
+              ? `${what}: ${toName}`
+              : `${what} ${things.length === 1 ? 'is' : 'are'} in ${toName}`,
+          more: (applied) => {
+            const { behind, sites_filled: filled } = applied;
+            return [
+              behind ? `${behind === 1 ? '1 thing behind it has' : `${behind} things behind have`} a building now.` : '',
+              filled ? `Site was filled for ${filled}.` : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+          },
+        };
+        // An existing place goes through `places.set`, which also counts what
+        // follows; one that is made on the way is exact only as operations.
+        if (to.is === 'new') {
+          return run(() => write<SetResult>('places.apply', { ops } as ApplyParams), ops, words);
+        }
+        const params: SetParams = { things: refs, to: to.is === 'place' ? to.ref : { nowhere: to.nowhere } };
+        return run(() => write<SetResult>('places.set', params), ops, words);
+      },
+
+      undo: (step, title) => undo(step, title),
+
+      async undoLast() {
+        const last = useSteps.getState().made.at(-1);
+        if (last) await undo(last.step, last.title);
+        else toast.info('Nothing to take back', { description: 'Earlier steps, and those of others, are in the history.' });
+      },
+
+      async redoLast() {
+        const last = useSteps.getState().takenBack.at(-1);
+        if (!last) return;
+        const outcome = await counted(() => write<Undone>('places.undo', { step: last.step } as object));
+        if (outcome.is !== 'done') {
+          const why = outcome.is === 'failed' ? outcome.error.message : outcome.is === 'left' ? '' : outcome.text;
+          toast.error(`Not done again: ${last.title}`, { description: why });
+          return;
+        }
+        steps.doneAgain(last.step, { step: outcome.applied.step ?? last.step, title: last.title });
+        await refresh();
+        toast.success('Done again', { description: last.title });
+      },
+    };
+    return door;
+  }, [queryClient]);
+}
+
+/** The operations of an outcome that can still be done, and how many cannot. */
+export function stillPossible(ops: readonly Op[], applied: Applied): { ops: Op[]; stopped: number } {
+  const possible = withoutStopped(ops, applied);
+  return { ops: possible, stopped: new Set(stopsOf(applied).map((stop) => stop.i)).size };
+}

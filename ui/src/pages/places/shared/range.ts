@@ -5,6 +5,8 @@
  * `[1-1000][1-1000]` is refused and not tried.
  */
 
+import { formatCount } from '@/lib/format';
+
 /**
  * The most names one text may stand for here. The engine takes twenty
  * thousand operations in a step; nobody reads more than a thousand names
@@ -105,7 +107,8 @@ export function namesOf(text: string): Names {
     1,
   );
   if (total > MOST) {
-    return { ok: false, why: `That would be ${total.toLocaleString('en-GB')}; ${MOST} is the most at once.` };
+    const many = Number.isSafeInteger(total) ? formatCount(total) : 'more than can be counted';
+    return { ok: false, why: `That would be ${many}; ${formatCount(MOST)} is the most at once.` };
   }
   let made = [''];
   for (const piece of parts) {
