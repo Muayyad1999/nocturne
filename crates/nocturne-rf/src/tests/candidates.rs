@@ -1771,6 +1771,53 @@ fn radios_that_add_as_much_on_paper_add_no_more_by_a_last_digit() {
 }
 
 #[test]
+fn a_channel_no_radio_can_be_on_is_never_scored_as_one() {
+    let none = [
+        (0, 0, "0 MHz wide"),
+        (8_641, 0, "8641 MHz wide"),
+        (40, 50, "5785 MHz is no control channel of 5815-5855 MHz"),
+    ];
+    for (width, offset, why) in none {
+        let channel = Channel::new(5785, width, offset);
+        let mut input = t1();
+        input.candidates = candidates(&[channel, ch(5795, 40)]);
+        let offered = evaluate(&input);
+        assert_eq!(offered.not_scored.len(), 1);
+        assert_eq!(offered.not_scored[0].channel, channel);
+        assert_eq!(
+            offered.not_scored[0].reason,
+            format!("not a channel: {why}")
+        );
+        assert_eq!(offered.best, Some(ch(5795, 40)));
+
+        // The link itself, read as on one: every gain would be held against a
+        // place it is not at.
+        let mut misread = t1();
+        misread.link.current = channel;
+        let misread = evaluate(&misread);
+        assert_eq!((misread.current, misread.decision), (None, Decision::Stay));
+
+        // And a radio on its mast: nobody knows where its noise falls.
+        let mut beside = t1();
+        beside.link.master.own = vec![OwnRadio {
+            name: "MAST/L2".to_string(),
+            addresses: Vec::new(),
+            channel,
+            coupled_dbm: Some(-60.0),
+            synchronised: false,
+        }];
+        let beside = evaluate(&beside);
+        assert_eq!(beside.not_scored.len(), 2);
+        for not in &beside.not_scored {
+            assert_eq!(
+                not.reason,
+                format!("the channel of MAST/L2 is not one: {why}")
+            );
+        }
+    }
+}
+
+#[test]
 fn a_width_the_band_cannot_carry_is_said_before_what_nobody_knows_of_it() {
     // 160 MHz, in a band whose table stops at 80, over spectrum the slave
     // never surveyed.

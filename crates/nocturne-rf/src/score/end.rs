@@ -33,7 +33,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use crate::channel::{Channel, MAX_WIDTH_MHZ, Span};
+use crate::channel::{Channel, Span};
 use crate::level::{db, hundredths, lin, meets};
 use crate::rate::RateTable;
 use crate::survey::{BinState, Bins, Coverage, End, Peer, combine, heard_on};
@@ -291,8 +291,8 @@ impl<'a> EndEvidence<'a> {
             if radio.synchronised {
                 continue;
             }
-            if radio.channel.width_mhz == 0 || radio.channel.width_mhz > MAX_WIDTH_MHZ {
-                fault.get_or_insert(format!("the channel of {} is not a channel", radio.name));
+            if let Some(why) = radio.channel.fault() {
+                fault.get_or_insert(format!("the channel of {} is not one: {why}", radio.name));
                 continue;
             }
             match evidence.coupling(

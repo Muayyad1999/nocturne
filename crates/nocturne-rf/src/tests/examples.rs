@@ -246,9 +246,10 @@ fn a_neighbours_survey_that_heard_this_link_counts_it_once_and_where_it_goes() {
 
 #[test]
 fn another_link_reported_on_no_channel_is_named_and_never_laid_over_the_bins() {
-    // T6's mast, L2 read as on a channel wider than any radio's: a device's
-    // read says so, and the harm L1 would do it cannot be computed. Laid
-    // over the bins, L2 would be on every channel there is; it is named
+    // T6's mast, L2 read as on a channel wider than any radio's, or on one its
+    // own control channel is not in: a device's read says so, and the harm L1
+    // would do it cannot be computed. Laid over the bins, the first would be on
+    // every channel there is, and the second where it is not; it is named
     // instead, and L1 is scored without it.
     let mut input = link(
         ch(5745, 20),
@@ -274,19 +275,28 @@ fn another_link_reported_on_no_channel_is_named_and_never_laid_over_the_bins() {
             synchronised: false,
         }],
     }];
-    let named = format!(
-        "the harm to link link-2: its channel is {} MHz wide, which is no channel",
-        u32::MAX
-    );
     let held = |input: &EngineInput| {
-        let outcome = evaluate(input);
-        let beside = scored(&outcome, ch(5765, 20));
-        assert_eq!(beside.harm, 0.0);
-        assert_eq!(beside.assumed, vec![named.clone()]);
+        for (width, offset, why) in [
+            (u32::MAX, 0, "4294967295 MHz wide"),
+            (0, 0, "0 MHz wide"),
+            (20, 40, "5785 MHz is no control channel of 5815-5835 MHz"),
+        ] {
+            let mut input = input.clone();
+            input.others[0].link.current = crate::Channel::new(5785, width, offset);
+            let outcome = evaluate(&input);
+            let beside = scored(&outcome, ch(5765, 20));
+            assert_eq!(beside.harm, 0.0);
+            assert_eq!(
+                beside.assumed,
+                vec![format!(
+                    "the harm to link link-2: its channel is not one: {why}"
+                )]
+            );
+        }
     };
     // Its need not known, and no rate in its table for that width.
     held(&input);
-    // Its need known: nothing but the width stands between the bins and it.
+    // Its need known: nothing but its channel stands between the bins and it.
     input.others[0].link.need.committed_down_bps = Some(20e6);
     input.others[0].link.need.committed_up_bps = Some(20e6);
     held(&input);

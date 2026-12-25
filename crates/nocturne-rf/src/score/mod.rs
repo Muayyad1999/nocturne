@@ -55,7 +55,7 @@ pub use output::{
 
 use std::collections::BTreeMap;
 
-use crate::channel::{Channel, MAX_WIDTH_MHZ, Radar, Span};
+use crate::channel::{Channel, Radar, Span};
 use crate::need::{self, Need, of_need};
 use crate::survey::End;
 
@@ -161,8 +161,8 @@ impl<'a> Ctx<'a> {
     }
 
     fn score(&self, c: &Channel, detections: u32) -> Result<Draft, String> {
-        if c.width_mhz == 0 || c.width_mhz > MAX_WIDTH_MHZ {
-            return Err(format!("not a channel: {} MHz wide", c.width_mhz));
+        if let Some(why) = c.fault() {
+            return Err(format!("not a channel: {why}"));
         }
         let link = &self.input.link;
         let current = &link.current;
@@ -304,8 +304,8 @@ impl<'a> Ctx<'a> {
             .own
             .iter()
             .chain(&link.slave.own)
-            .map(|radio| radio.channel.span())
-            .filter(|other| !other.is_empty());
+            .filter(|radio| radio.channel.fault().is_none())
+            .map(|radio| radio.channel.span());
         self.master
             .heard
             .iter()
@@ -330,7 +330,8 @@ struct Other<'a> {
     /// This link's radios at that link's ends, on the channel this link is on
     /// now.
     couplings: Vec<(End, Source)>,
-    /// Why one of them has no level.
+    /// Why nobody can say what they take from it: it is on no channel, or one
+    /// of them has no level.
     fault: Option<String>,
     /// That link's `Q` as things are.
     now: Result<f64, String>,
@@ -362,7 +363,6 @@ impl<'a> Other<'a> {
             })
         });
         let mut couplings = Vec::new();
-        let mut fault = None;
         // In an order of their own, as the site's radios are.
         let mut given: Vec<&Coupling> = other
             .couplings
@@ -376,6 +376,12 @@ impl<'a> Other<'a> {
                 .then_with(|| end::level_order(a.coupled_dbm, b.coupled_dbm))
                 .then_with(|| a.addresses.cmp(&b.addresses))
         });
+        // Its channel comes from a device's read.
+        let mut fault = link
+            .current
+            .fault()
+            .filter(|_| !given.is_empty())
+            .map(|why| format!("its channel is not one: {why}"));
         for coupling in given {
             let at = match coupling.end {
                 End::Master => &master,
@@ -427,8 +433,8 @@ impl<'a> Other<'a> {
         })
     }
 
-    /// Whether this link reaches that one from `c`. One whose coupling has no
-    /// level cannot be shown not to.
+    /// Whether this link reaches that one from `c`. Where that link is on no
+    /// channel, or a coupling has no level, it cannot be shown not to.
     fn reached_from(&self, c: &Channel) -> bool {
         self.fault.is_some() || self.reaching(c).next().is_some()
     }
@@ -467,23 +473,16 @@ impl<'a> Other<'a> {
 
     /// That link's `Q` on its own channel with this link on `at`.
     fn share_with(&self, at: &Channel) -> Result<f64, String> {
-        // That link's channel comes from a device's read: a width no radio
-        // has is what is wrong with it. Judged first, because it is also why
-        // that link's table has no rate for it.
-        let current = &self.link.current;
-        if current.width_mhz == 0 || current.width_mhz > MAX_WIDTH_MHZ {
-            return Err(format!(
-                "its channel is {} MHz wide, which is no channel",
-                current.width_mhz
-            ));
+        // Judged first: a width no radio has is also why that link's table has
+        // no rate for it, and its need no figure.
+        if let Some(why) = &self.fault {
+            return Err(why.clone());
         }
         if self.link.rates.fault().is_some() || self.link.nss == 0 {
             return Err("its rate table is not one".to_string());
         }
-        if let Some(why) = &self.fault {
-            return Err(why.clone());
-        }
         let need = self.need.clone()?;
+        let current = &self.link.current;
         let radios = |end: End, on: &Channel| -> Vec<Source> {
             self.couplings
                 .iter()

@@ -59,6 +59,27 @@ impl Channel {
         }
     }
 
+    /// Why no radio can be on it; `None` where one can. It has no width, or
+    /// one wider than any radio's; or its control channel does not sit in it
+    /// (where it is the narrower of the two, it does not sit in its control
+    /// channel). Width and offset are what a device printed, and for a network
+    /// what a stranger's beacon says of itself.
+    pub fn fault(&self) -> Option<String> {
+        if !(1..=MAX_WIDTH_MHZ).contains(&self.width_mhz) {
+            return Some(format!("{} MHz wide", self.width_mhz));
+        }
+        // Half of what one is wider than the other, on each side of centre.
+        let room = self.width_mhz.abs_diff(CONTROL_WIDTH_MHZ);
+        if self.offset_mhz.unsigned_abs() > room / 2 {
+            return Some(format!(
+                "{} MHz is no control channel of {}",
+                self.control_mhz,
+                self.span()
+            ));
+        }
+        None
+    }
+
     /// The centre frequency, in MHz.
     pub fn centre_mhz(&self) -> i64 {
         i64::from(self.control_mhz) + i64::from(self.offset_mhz)

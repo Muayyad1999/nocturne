@@ -389,10 +389,15 @@ fn a_wide_network_whose_place_was_not_given_is_heard_wherever_it_could_be() {
         assert_eq!(bin.p_dbm, -61.0 - db(8.0));
     }
 
-    // An 80 MHz one has four places, and the widest there is has 432. They are
-    // one stretch, from the lowest to the highest of them, and what lies below
+    // An 80 MHz one has four places, the widest there is has 432, and one of
+    // 30 MHz has its control channel at its top or at its bottom. They are one
+    // stretch, from the lowest to the highest of them, and what lies below
     // 0 MHz is nowhere.
-    for (width, stretch, own_bins) in [(80, 5675..5815, 16.0), (8_640, 0..14_375, 1_728.0)] {
+    for (width, stretch, own_bins) in [
+        (80, 5675..5815, 16.0),
+        (30, 5725..5765, 6.0),
+        (8_640, 0..14_375, 1_728.0),
+    ] {
         let mut wide = network("02:00:00:00:00:06", 5745, width, 0, -61);
         wide.offset_mhz = None;
         let heard = bins(&scan("wide", End::Master, &[], vec![wide]), false);
@@ -441,6 +446,36 @@ fn a_network_whose_width_is_not_known_is_heard_on_its_control_channel() {
         );
         let bin = at(&heard, 5745);
         assert_eq!((bin.state, bin.p_dbm), (BinState::Heard, -61.0 - db(4.0)));
+    }
+}
+
+#[test]
+fn a_network_is_heard_on_the_channel_it_was_decoded_on_whatever_offset_it_claims() {
+    // Its centre is what its own beacon says, which may be anything. One that
+    // puts it beside the channel it was decoded on is no place of its: it is
+    // heard wherever it could be, as one that gave none is. Believed, it left
+    // the channel somebody is on as one where nothing was decoded.
+    let claiming = |width: u32, offset: i32| {
+        let network = network("02:00:00:00:00:0B", 5745, width, offset, -61);
+        let heard = bins(
+            &scan("claiming", End::Master, &[5745], vec![network]),
+            false,
+        );
+        for (_, bin) in heard.iter() {
+            let own_bins = f64::from(width / 5);
+            assert_eq!(
+                (bin.state, bin.p_dbm),
+                (BinState::Heard, -61.0 - db(own_bins))
+            );
+        }
+        heard.iter().map(|(k, _)| k).collect::<Vec<u32>>()
+    };
+    for offset in [i32::MIN, -200, -11, 11, 30, i32::MAX] {
+        assert_eq!(
+            claiming(40, offset),
+            (5715..5775).step_by(5).collect::<Vec<u32>>()
+        );
+        assert_eq!(claiming(20, offset), BINS_5745);
     }
 }
 

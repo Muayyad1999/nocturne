@@ -1,6 +1,7 @@
-//! Which rows of a device's own list a channel spans (T12).
+//! Which rows of a device's own list a channel spans (T12), and what is no
+//! channel.
 
-use crate::{Channel, ListRow, Radar, Span, rows_spanned};
+use crate::{Channel, ListRow, MAX_WIDTH_MHZ, Radar, Span, rows_spanned};
 
 /// A row of a device's list as the drivers would hand it over.
 fn row(control_mhz: u32, radar: Option<bool>, max_power_dbm: Option<i32>) -> ListRow {
@@ -15,6 +16,41 @@ fn row(control_mhz: u32, radar: Option<bool>, max_power_dbm: Option<i32>) -> Lis
 
 fn controls(rows: &[&ListRow]) -> Vec<u32> {
     rows.iter().map(|row| row.control_mhz).collect()
+}
+
+#[test]
+fn a_channel_its_control_channel_does_not_sit_in_is_none() {
+    // The furthest its centre may lie from the control frequency, by width:
+    // what is narrower than a control channel sits in it.
+    let furthest = [
+        (5, 7),
+        (10, 5),
+        (20, 0),
+        (30, 5),
+        (40, 10),
+        (80, 30),
+        (160, 70),
+        (320, 150),
+        (MAX_WIDTH_MHZ, 4310),
+    ];
+    for (width, furthest) in furthest {
+        for offset in [-furthest, 0, furthest] {
+            let channel = Channel::new(5745, width, offset);
+            assert_eq!(channel.fault(), None, "{channel:?}");
+        }
+        for offset in [i32::MIN, -furthest - 1, furthest + 1, i32::MAX] {
+            let beside = Channel::new(5745, width, offset);
+            assert!(beside.fault().is_some(), "{beside:?}");
+        }
+    }
+    assert_eq!(
+        Channel::new(5745, 40, 200).fault().unwrap(),
+        "5745 MHz is no control channel of 5925-5965 MHz"
+    );
+    for width in [0, MAX_WIDTH_MHZ + 1, u32::MAX] {
+        let none = Channel::new(5745, width, 0);
+        assert_eq!(none.fault().unwrap(), format!("{width} MHz wide"));
+    }
 }
 
 #[test]

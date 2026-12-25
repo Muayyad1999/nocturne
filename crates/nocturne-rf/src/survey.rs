@@ -26,9 +26,10 @@
 //!   row says or 20 MHz; a `spectrum` row's figures belong to the bin its
 //!   frequency falls in, and several rows in one bin give it the worst of
 //!   them;
-//! * a decoded network wider than 20 MHz whose offset the survey did not give
-//!   is heard on every bin any placement of it would occupy, at the level its
-//!   own width spreads its signal to; one with no signal figure is heard at an
+//! * a decoded network wider than 20 MHz whose offset the survey did not give,
+//!   or gave as one that puts it beside the channel it was decoded on, is
+//!   heard on every bin any placement of it would occupy, at the level its own
+//!   width spreads its signal to; one with no signal figure is heard at an
 //!   assumed level, flagged as such;
 //! * a busy fraction measured beside an assumed level takes part in the worst
 //!   busy fraction, so that a quiet measurement taken at 03:00 cannot stand
@@ -612,15 +613,16 @@ impl Survey {
 /// The stretch of spectrum a decoded network may lie on, and how many bins
 /// its own width is. With its offset, or 20 MHz or narrower, that is one place;
 /// wider with no offset, every place its control channel could hold within it;
-/// with no width that is one, the 20 MHz of its control channel.
+/// with no width that is one, the 20 MHz of its control channel. Whatever it
+/// says of itself, that includes the channel it was decoded on.
 ///
-/// Those places follow each other 20 MHz apart and each is wider than that,
-/// so they are one stretch, and are given as one: the widest network has 432
-/// of them, and two scans that listed a thousand such networks each took a
-/// minute and a half to score when they were laid over the bins place by place.
+/// Those places are 20 MHz apart at most and each is wider than that, so they
+/// are one stretch, and are given as one: the widest network has 432 of them,
+/// and two scans that listed a thousand such networks each took a minute and a
+/// half to score when they were laid over the bins place by place.
 pub(crate) fn heard_on(network: &SurveyNetwork) -> (Span, usize) {
-    let at = |width, offset| Channel::new(network.control_mhz, width, offset).span();
-    let one = |span: Span| (span, span.bins().len());
+    let at = |width, offset| Channel::new(network.control_mhz, width, offset);
+    let one = |channel: Channel| (channel.span(), channel.span().bins().len());
     // Not given, none at all, or wider than any radio's: such a width places
     // it nowhere, and no offset does without one. It was decoded on its
     // control channel, and is heard there: left out, the channel somebody is
@@ -631,21 +633,26 @@ pub(crate) fn heard_on(network: &SurveyNetwork) -> (Span, usize) {
     else {
         return one(at(CONTROL_WIDTH_MHZ, 0));
     };
-    if let Some(offset) = network.offset_mhz {
-        return one(at(width, offset));
+    // An offset that puts it beside its own control channel says no more of
+    // where it lies than none does.
+    let given = network.offset_mhz.map(|offset| at(width, offset));
+    if let Some(channel) = given.filter(|channel| channel.fault().is_none()) {
+        return one(channel);
     }
     if width <= CONTROL_WIDTH_MHZ {
         return one(at(width, 0));
     }
-    // The control channel at the bottom of it, and at the top. Both are within
-    // half of `MAX_WIDTH_MHZ` of 0.
-    let step = CONTROL_WIDTH_MHZ as i32;
-    let above = (width / 2) as i32 - step / 2;
-    let below = above - (width / CONTROL_WIDTH_MHZ - 1) as i32 * step;
-    let highest = at(width, above);
+    // The highest place has the control channel at its bottom, and the lowest
+    // at its top.
+    let control = at(CONTROL_WIDTH_MHZ, 0).span();
+    let own = i64::from(width) * 1000;
+    let highest = Span {
+        lo_khz: control.lo_khz,
+        hi_khz: control.lo_khz + own,
+    };
     let span = Span {
-        lo_khz: at(width, below).lo_khz,
-        hi_khz: highest.hi_khz,
+        lo_khz: control.hi_khz - own,
+        ..highest
     };
     (span, highest.bins().len())
 }
