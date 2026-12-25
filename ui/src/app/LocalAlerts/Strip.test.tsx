@@ -225,7 +225,7 @@ describe('the strip', () => {
     const started = await startScreen();
     await announce(firing({ severity: 'high', title: 'Uplink errors' }), 1_000);
     const press = (target: Element) => target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-    const release = (target: Element) => target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    const release = (target: Element, detail = 1) => target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
 
     act(() => void press(button('Silence here', strip()!)));
     const worse = firing({ severity: 'critical', title: 'Core switch is not answering' });
@@ -238,6 +238,22 @@ describe('the strip', () => {
       release(button('Silence here', strip()!));
     });
     expect(readSilenced(started.storage)).toEqual({ [worse.id]: 'silenced' });
+
+    // One let go beside the button is over: the next, from the keyboard, counts for the alert it is on.
+    act(() => void press(button('Dismiss here', strip()!)));
+    const worst = firing({ severity: 'critical', title: 'The core has lost its power' });
+    await announce(worst, 1_000);
+    act(() => void release(button('Silence here', strip()!), 0));
+    expect(readSilenced(started.storage)).toEqual({ [worse.id]: 'silenced', [worst.id]: 'silenced' });
+    // And so does a click with no press before it, as some assistive software makes one.
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    act(() => {
+      press(button('Dismiss here', strip()!));
+      release(button('Dismiss here', strip()!));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    act(() => void release(button('Dismiss here', strip()!)));
+    expect(readSilenced(started.storage)).toEqual({ [worse.id]: 'dismissed', [worst.id]: 'dismissed' });
   });
 
   it('an alert storm takes away neither Mute here nor the list, only the buttons of the line that changed', async () => {
@@ -266,7 +282,9 @@ describe('the strip', () => {
     const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const choose = (label: string) => {
       act(() => button('Mute here', strip()!).click());
-      expect(document.querySelector('[role="menu"]')?.textContent).toContain('Sound and speech on this screen only');
+      const menu = document.querySelector('[role="menu"]');
+      expect(menu?.getAttribute('aria-label')).toBe('Mute this screen');
+      expect(menu?.textContent).toContain('Sound and speech on this screen only');
       const choice = items().find((item) => item.textContent === label);
       expect(items().some((item) => item.textContent === 'Unmute this screen')).toBe(getThisScreen().muted_until !== null);
       if (!choice) throw new Error(`"${label}" is not among: ${items().map((item) => item.textContent).join(', ')}`);

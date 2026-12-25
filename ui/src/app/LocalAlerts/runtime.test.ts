@@ -616,6 +616,14 @@ describe('sound that waited', () => {
     expect(screen.sirens()).toBe(1);
     await pass(4_000);
     expect(screen.sirens()).toBe(2);
+
+    // Clicked just as a slot begins, it is that slot's sound too, and not one of two within two seconds.
+    const late = await started(screenHarness());
+    late.announce(firing({ notified_at: Date.now() - 500 }));
+    await pass(MINUTE - 300);
+    late.click();
+    await pass(3_000);
+    expect(late.sirens()).toBe(1);
   });
 
   it('for a click is not owed any more once the alert was snoozed: the end of the snooze brings back no old notice', async () => {
