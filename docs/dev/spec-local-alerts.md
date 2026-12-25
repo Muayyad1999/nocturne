@@ -719,7 +719,9 @@ the same things: the alert's `screens` and the channels.
   channel says `never` — with the window in front too, since the person who
   pressed Test is usually looking at it — at most one every ten seconds,
   apart from the alerts' gap. Resolved notices show nothing, as today. A
-  click still brings the window forward.
+  click still brings the window forward — on Windows as long as the
+  notification is on the screen, not from the notification centre
+  (`docs/dev/spec-desktop.md`, "Notifications").
 * **Attention** (`src/attention.rs`, new): each firing notice that has a
   channel, while the window is not focused, asks the window system for
   attention — `request_user_attention(Some(UserAttentionType::Critical))`
@@ -727,11 +729,15 @@ the same things: the alert's `screens` and the channels.
   is in front, macOS bounces the Dock icon until the application is active,
   Linux sets the urgency hint), `Informational` otherwise — and takes it back
   (`None`) when the window gains the focus, which Linux window managers need
-  (on macOS `None` does nothing). While a critical alert's request stands, a
+  (on macOS `None` does nothing), and before the shell itself brings the
+  window forward, which Windows needs: tao passes nothing on for the window
+  that is active, and while a critical alert's flashing ends there by itself,
+  the few flashes of any other would go on in front of the person who has
+  just clicked the notification. While a critical alert's request stands, a
   lesser alert makes none: on Windows a request replaces the one before it,
   and its few flashes would end the flashing that was to go on until somebody
-  comes. A window hidden in the tray has no taskbar button; the tray is its
-  sign.
+  comes. A window hidden in the tray has no taskbar button and is asked for
+  nothing (on macOS it is: the Dock icon stays); the tray is its sign.
 * **Tray and badge**: at start, and after every `alerts.changed` and
   `monitor.status_changed {what: "channel"}`, at most once a second, the
   shell reads `alerts.summary`. While `on_screens.firing` is above zero the
@@ -1065,6 +1071,8 @@ the window behind a small trait, as `src/events.rs` puts the windows:
 * `a_screen_channel_test_shows_a_notification_that_says_it_is_a_test_even_in_front`
 * `an_alert_on_a_channel_the_shell_has_not_read_yet_is_decided_after_reading_the_channels`
 * `the_window_asks_for_attention_while_away_and_takes_it_back_when_focused`
+* `a_request_is_taken_back_before_the_program_brings_the_window_forward`
+* `a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing`
 * `the_tray_and_badge_count_firing_alerts_on_enabled_screen_channels`
 * `the_marked_icons_differ_from_the_plain_ones_only_in_their_mark`
 * around them: the words, against the page's own strings and its own source
@@ -1220,7 +1228,8 @@ dbus-run-session`, with a stand-in `org.freedesktop.Notifications` and
 through WebKit's inspector — an alert raised while the window is hidden
 marks the tray's icon and its menu, arrives as a notification in the new
 words, and the urgency hint is set and taken back when the window is
-focused — and records it there with the date. `tests/launch.rs` gains no
+focused — and records it there with the date. It looked at a Windows desktop
+too, and the record of that is beside it. `tests/launch.rs` gains no
 test for this: it cannot raise an alert inside the application it launches,
 and it has no stand-in notification server.
 
@@ -1238,11 +1247,13 @@ whoever checks one replaces the line with the date and the machine:
   WebKitGTK speaks at all (it offers `speechSynthesis` only when built with
   a speech engine);
 * how a system notification looks, what a click on it does, and what a
-  locked screen shows of it: Windows' Action Center, macOS Notification
-  Centre and Focus, GNOME, KDE, XFCE, dunst and mako;
-* the taskbar flash, the Dock bounce, the urgency hint under X11 and under
-  Wayland compositors, the tray icon on each panel, the badge on macOS and
-  on Linux docks with `libunity`, the overlay icon on Windows;
+  locked screen shows of it: macOS Notification Centre and Focus, GNOME,
+  KDE, XFCE, dunst and mako; on Windows only the locked screen is left, and
+  a Windows 10 desktop;
+* the Dock bounce, the urgency hint under X11 window managers other than
+  openbox and under Wayland compositors, the tray icon on each panel, the
+  badge on macOS and on Linux docks with `libunity`; the taskbar flash and
+  the overlay icon on Windows 10;
 * Safari's and Firefox's own autoplay prompts and per-site settings, and a
   wall screen in Chromium with `AutoplayAllowlist` and "Play sound without
   waiting for a click"; how often repeats really sound in a background tab
