@@ -1,0 +1,189 @@
+[
+ {
+  "name": "301 a misspelt key of an end is nothing",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/edit.rs",
+    "#[serde(default, deny_unknown_fields)]\nstruct EndInput {\n",
+    "#[serde(default)]\nstruct EndInput {\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "302 a master that is none is a radio that was not found",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                Some((radio, None)) => format!(\"which {}\", in_mode(radio)),\n",
+    "                Some((_, None)) => return format!(\"it is connected to {title}: {}\", unread(air, &device_id)),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "303 a slave is not told which link its master is in",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "        Some(link) => format!(\"which is an end of {}\", link.title),\n        None => \"which has not been paired with it\".to_string(),\n",
+    "        _ => \"which has not been paired with it\".to_string(),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "304 the network and a lab are called by each other's name",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            World::Real => \"the network\",\n            World::Lab(_) => \"its lab\",\n",
+    "            World::Real => \"its lab\",\n            World::Lab(_) => \"the network\",\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test pairing --no-fail-fast"
+ },
+ {
+  "name": "305 an address nobody is known to have has left the inventory",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "            None => format!(\"{place} is known by its address alone\"),\n",
+    "            None => format!(\"{place} is no longer in the inventory\"),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "306 a device that has left the inventory is only an address",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/links.rs",
+    "            Some(_) => format!(\"{place} is no longer in the inventory\"),\n",
+    "            Some(_) => format!(\"{place} is known by its address alone\"),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test links --no-fail-fast"
+ },
+ {
+  "name": "307 an interface named in another spelling is never found",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    (is != named && !elsewhere).then_some(is.interface)\n",
+    "    (is != named && !elsewhere && link.id.is_empty()).then_some(is.interface)\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "308 it is taken from the link that has it",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/state.rs",
+    "    let elsewhere = taken.spot(&is).is_some_and(|owner| owner.id != link.id);\n",
+    "    let elsewhere = taken.spot(&is).is_some_and(|owner| owner.id.is_empty());\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --test edit --no-fail-fast"
+ },
+ {
+  "name": "309 a count has the time of the rows whoever counted",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            counted_at: counted.map(|(_, at)| at),\n",
+    "            counted_at: counted.and(self.peers.map(|peers| peers.at)),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "310 that a master has several is dated by the rows",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                self.out.many = Some((many, counted_at));\n",
+    "                self.out.many = Some((many, on.stations.at.unwrap_or(counted_at)));\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "311 that a master has none is dated by the rows",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                at: counted_at,\n                says: Verdict::Down(format!(\"no station is registered on {master}\")),\n",
+    "                at: on.stations.at.unwrap_or(counted_at),\n                says: Verdict::Down(format!(\"no station is registered on {master}\")),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "312 who the one station is is dated by the count",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/pairing.rs",
+    "                let at = on.stations.at?;\n                let slave = self.addresses(SLAVE);\n",
+    "                let at = counted_at;\n                let slave = self.addresses(SLAVE);\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "313 two counts are as old as the older",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                    stations.counted_at = both.map(|(a, b)| a.max(b));\n",
+    "                    stations.counted_at = both.map(|(a, b)| a.min(b));\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "314 a number that was counted without the rows is not believed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            (only, None) | (None, only) => only,\n",
+    "            (only, None) => only,\n            (None, _) => None,\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "28b rows nobody understood leave the count as it is",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "            _ if self.peers.is_some_and(|peers| peers.unreadable > 0) => None,\n",
+    ""
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --test links --no-fail-fast"
+ },
+ {
+  "name": "315 the earlier of the two figures is believed",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                Ordering::Greater => (rows, at),\n                Ordering::Less => (figure, then),\n",
+    "                Ordering::Greater => (figure, then),\n                Ordering::Less => (rows, at),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ },
+ {
+  "name": "316 of two figures read together the smaller is",
+  "edits": [
+   [
+    "crates/nocturne-radio/src/air.rs",
+    "                Ordering::Equal => (figure.max(rows), at),\n",
+    "                Ordering::Equal => (figure.min(rows), at),\n"
+   ]
+  ],
+  "test": "cargo test -p nocturne-radio --lib --no-fail-fast"
+ }
+]
