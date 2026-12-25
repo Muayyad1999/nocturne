@@ -1,0 +1,37 @@
+[
+ {
+  "name": "a misspelt limit of a deletion is passed over",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "#[serde(deny_unknown_fields)]\nstruct DeleteParams {",
+  "new": "struct DeleteParams {",
+  "test": "cargo test -p nocturne-config --test versions -- a_deletion_whose_limit_is_misspelt_deletes_nothing"
+ },
+ {
+  "name": "the newest version is compared in the place of one that is gone",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "          ) : place.view === 'device' && found ? (",
+  "new": "          ) : place.view === 'device' && (found || true) ? (",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "a link that names only a version that is gone says nothing of it",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "      {deviceId === null && place.version === null ? (",
+  "new": "      {deviceId === null && !named ? (",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "a version nobody could ask for is said to be gone, where the link does not say whose it is",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "        lookup.isError ? (",
+  "new": "        lookup.isError && named ? (",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ },
+ {
+  "name": "there never was a configuration, says the screen, when it does not know",
+  "file": "ui/src/pages/config/History.tsx",
+  "old": "`No ${kind} configuration of this device is stored`",
+  "new": "`No ${kind} configuration has ever been captured`",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/History.test.tsx"
+ }
+]
