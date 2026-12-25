@@ -647,8 +647,38 @@ failed read like any other, not an empty table.
 
 ### `snmp`
 
-Where the monitor reads CPU, memory and temperature without a login. Six
-lists, each of entries:
+What is this platform's own about reading it without a login. Everything an
+agent says in a standard way (interfaces, addresses, the MAC table, ARP) is
+read from any vendor without a word here.
+
+```yaml
+snmp:
+  mac_port: if_index     # what a "port" is in its BRIDGE-MIB table, when it
+                         #   is not the bridge port the standard says
+  mac_per_vlan:          # an agent that keeps one BRIDGE-MIB table per VLAN
+                         #   and shows each to who asks in that VLAN's name
+    where:               # which rows of its VLAN list to ask about
+      - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.2, is: 1}   # vtpVlanState: operational
+    community: '@{vlan}'      # put behind the community (SNMPv1 and v2c)
+    context: 'vlan-{vlan}'    # the context name of SNMPv3
+```
+
+`mac_port` is `bridge_port` (the default) or `if_index`: RouterOS numbers the
+ports of `dot1dTpFdbTable` by interface, which where the two numberings
+overlap names the wrong port rather than none. It says nothing about the
+Q-BRIDGE table, where the same agent uses bridge ports.
+
+`mac_per_vlan` is for Cisco's switches, whose plain table holds VLAN 1 alone.
+The columns under `where` belong to a table whose rows are VLANs, a row's
+last index number being the VLAN's; a row that passes every test (they are
+written as in an entry, below) is a VLAN to ask about, in the two spellings
+given, each with `{vlan}` in it. It is used only where the agent has nothing
+in `dot1qTpFdbTable`, which holds every VLAN at once, and an agent without
+that list is asked for the plain table: so a profile may say it for a family
+of which some switch and some do not, and `generic` does.
+
+The rest is where the monitor reads CPU, memory and temperature. Six lists,
+each of entries:
 
 ```yaml
 snmp:

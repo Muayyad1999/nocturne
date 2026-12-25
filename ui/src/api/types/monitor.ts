@@ -925,6 +925,17 @@ export interface MonitorSettings {
   qos_interval_s: number;
   /** The most classes of one device that get time series; the table holds them all. */
   qos_max_series: number;
+  /** Whether the tables of devices with an SNMP agent are read without anybody asking. */
+  tables_enabled: boolean;
+  /** How often their MAC address and ARP tables are (60 to 86,400). */
+  tables_interval_s: number;
+  /** How often what changes only by configuration is; never less than `tables_interval_s`. */
+  tables_slow_interval_s: number;
+  /**
+   * Whether that includes the tables a device's command line is read for,
+   * where it has a login (every `cli_interval_s`).
+   */
+  tables_over_cli: boolean;
 }
 
 // -------------------------------------------------------------- parameters

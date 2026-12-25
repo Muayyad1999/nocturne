@@ -88,8 +88,32 @@ impl Client {
     /// index suffix → column oid → value.
     pub async fn table(&mut self, columns: &[Oid], limit: usize)
         -> Result<indexmap::IndexMap<Vec<u32>, indexmap::IndexMap<Oid, Value>>, SnmpError>;
+    /// Ask about another instance of the MIB from here on (see `Scope`).
+    pub fn set_scope(&mut self, scope: &Scope) -> Result<(), SnmpError>;
     pub async fn set(&mut self, binds: &[VarBind]) -> Result<Vec<VarBind>, SnmpError>;
 }
+
+/// Which of an agent's instances of a MIB is asked about: a bridge table for each VLAN, say.
+/// v1/v2c tell them apart by the community, v3 by the context name; both are given, the one of
+/// the client's version is sent. What they are on a device is the caller's to know.
+pub struct Scope { pub community_suffix: String /* "@10" */, pub context_name: String /* "vlan-10" */ }
+
+/// A walk of several columns one request at a time, for a caller with something else to do
+/// between two of them (share the client, watch the clock, give up) — and one that says how it
+/// ended: a table that was cut short looks exactly like a small one.
+pub struct TableWalk { /* … */ }
+impl TableWalk {
+    pub fn new(columns: &[Oid], limit: usize /* cells per column */) -> Result<TableWalk, SnmpError>;
+    pub async fn step(&mut self, client: &mut Client) -> Result<bool /* more to ask */, SnmpError>;
+    /// After a timeout: ask for fewer rows at a time. `false` when it cannot be fewer.
+    pub fn ask_for_less(&mut self) -> bool;
+    pub fn read(&self) -> usize;  pub fn octets(&self) -> usize;  pub fn is_done(&self) -> bool;
+    pub fn ends(&self) -> &[Option<WalkEnd>];            // per column
+    pub fn cut_short(&self) -> Option<WalkEnd>;          // the first end that is not `Complete`
+    pub fn into_rows(self) -> Vec<WalkedRow>;            // {index: Vec<u32>, cells: Vec<Option<Value>>}, a cell per column
+}
+/// Only `Complete` means that everything the agent has of the column was read.
+pub enum WalkEnd { Complete, Limit, Repeated(Oid), Silent }
 
 #[derive(thiserror::Error, Debug)]
 pub enum SnmpError {
@@ -143,6 +167,8 @@ impl Agent {
     pub fn local_addr(&self) -> std::net::SocketAddr;
     /// Replace the whole MIB view atomically.
     pub fn set_view(&self, view: std::collections::BTreeMap<Oid, Value>);
+    /// Another view for another community, as an agent with a bridge table per VLAN has.
+    pub fn set_view_of(&self, community: &str, view: std::collections::BTreeMap<Oid, Value>);
     /// Serve until dropped/aborted.
     pub async fn run(self) -> Result<(), SnmpError>;
 }
@@ -160,6 +186,11 @@ impl Agent {
 * Request-id matching; ignore stray/late datagrams; retries with the same
   request id; v1 has no GETBULK (walk falls back) and no Counter64.
 * `tooBig` on GETBULK ⇒ halve `max_repetitions` and retry.
+* A walk goes on past an OID that is not greater than the last one, because
+  there are agents that do not serve their tables in order (routes,
+  neighbours, now and then `ifTable`), and stops at one it has seen before:
+  that agent is going round in a circle. `walk` and `table` give what they
+  have by then; only `TableWalk` says that it was not all.
 * **SNMPv3 / USM (RFC 3412/3414/3826, RFC 7860 for SHA-2):** engine-ID discovery
   via the Report PDU, time synchronisation (engineBoots/engineTime), automatic
   one-shot resync on `usmStatsNotInTimeWindows`, password-to-key and key

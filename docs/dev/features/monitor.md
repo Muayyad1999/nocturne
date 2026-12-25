@@ -86,6 +86,30 @@ rather than lasting for the size of the step.)
   costs one sentence, not one per row. An entry marked `signed` reads a
   32-bit unsigned value of 2^31 or more as the negative number an agent
   meant by it (RouterOS before 7.12 sends its gauge table that way).
+* **The tables** of devices with an SNMP agent are read round after round
+  without anybody asking, because "which port is it on" is asked when the
+  thing is dark and its switch may have forgotten it. The reading is the
+  core's (`collect::run_within`), with its rules about which source a kind
+  has; here is when. The MAC and ARP tables are read every
+  `tables_interval_s` — 300 s, the time after which a bridge forgets an
+  address (`dot1dTpAgingTime` in IEEE 802.1D), so that none comes and goes
+  between two reads unseen — and what changes only by configuration every
+  `tables_slow_interval_s`. Each device has its turn at its own place in
+  the first third of a round, which leaves whatever draws the network from
+  the tables a quiet stretch in every round; it is never read twice at once,
+  and no more than eight devices are read together, at a gate of their own
+  so that a long table holds up no poll. A device that is down is not asked
+  until it is back, and then at once. A kind that has failed three times in
+  a row is asked for at the slower pace until it works.
+  Where a device has a login and the profile reads the table over it, that
+  is the source, asked every `cli_interval_s` (not at all with
+  `tables_over_cli` off) — but not for the routing table, and not on a
+  platform nobody has named. A device that let nobody in is not logged in to
+  again before `tables_slow_interval_s` has passed, and a credential that
+  three attempts in a row were turned away with is not tried on any device
+  for as long: where one account opens every switch, a few wrong passwords
+  lock it. A change of a device, a credential or the vault ends both. No
+  jobs are made of these reads; what fails is in `collect.failures`.
 * **The ifIndex map** (`monitor.ifindex`). A trap says `ifIndex=3` and a
   flow record says "input interface 3"; the poller is what knows that 3 is
   `GigabitEthernet0/3`. After an SNMP poll the agent's interface-name
@@ -146,12 +170,15 @@ Settings section `monitoring`: `{enabled: true, concurrency: 32,
 down_after: 2, cli_interval_s: 300, retention_days_raw: 7,
 retention_days_rollup: 365, ping_timeout_ms: 1000, checks_enabled: true,
 check_history_days: 90, cert_warn_days: 14, notify_for_lab: false,
-qos_interval_s: 300, qos_max_series: 256}`. A
+qos_interval_s: 300, qos_max_series: 256, tables_enabled: true,
+tables_interval_s: 300, tables_slow_interval_s: 3600, tables_over_cli: true}`. A
 maintenance task calls `samples_maintain` hourly and prunes service-check
 history. `notify_for_lab` decides whether an alert about a lab device is
 announced at all (see Notifications). `qos_interval_s` (30 s to a day) and
 `qos_max_series` (0 to 10,000; 0 is a table and no series) are the QoS
-read's cadence and its series cap (see QoS).
+read's cadence and its series cap (see QoS). `tables_interval_s` (a minute
+to a day) and `tables_slow_interval_s` (that to a week) are explained under
+"The tables".
 
 **Reading the series never writes one.** `Store::series_id` creates the
 row it is asked about, which is right for a poll writing a sample and

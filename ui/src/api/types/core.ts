@@ -584,6 +584,13 @@ export interface Stored<K extends Kind = Kind> {
   source: string;
   /** `facts` and `health` hold exactly one row; the others hold a table. */
   rows: KindRow[K][];
+  /** Read by a profile that has not yet met a real device for this kind. Present only when `true`. */
+  unverified?: true;
+  /**
+   * What the device has and could not be read into a row, one sentence each:
+   * the rows are true and not all there are. Absent when nothing is missing.
+   */
+  missing?: string[];
 }
 
 export interface CollectGetParams {
@@ -606,9 +613,40 @@ export interface KindStatus {
   collected_at: number;
   source: string;
   rows: number;
+  /** As on {@link Stored}. */
+  unverified?: true;
+  missing?: string[];
 }
 
 /** `collect.status` {@link DeviceIdParams} → {@link KindStatus}[] (only kinds that exist) */
+
+/** Both optional: every failure there is, or those of one device or one kind. */
+export interface CollectFailuresParams {
+  id?: string;
+  kind?: Kind;
+}
+
+/**
+ * A kind that could not be read, kept until it can be. What was read before
+ * stays stored, with its age.
+ */
+export interface CollectFailure {
+  device_id: string;
+  kind: Kind;
+  /** How it was asked for: `cli`, `snmp` or `lab`. */
+  source: string;
+  /** The latest attempt. */
+  at: number;
+  /** The first of the attempts that have failed since the last that worked. */
+  since: number;
+  attempts: number;
+  /** Why, in the words of the latest attempt. */
+  message: string;
+  /** When what is stored was read; `null` when the kind has never been read. */
+  last_good_at: number | null;
+}
+
+/** `collect.failures` {@link CollectFailuresParams} → {@link CollectFailure}[] */
 
 export interface CollectRunParams {
   device_ids?: string[];
@@ -673,6 +711,17 @@ export interface CollectRunResult {
 
 /** Payload of the `collect.updated` event. */
 export interface CollectUpdatedEvent {
+  device_id: string;
+  kinds: Kind[];
+  at: number;
+  source: string;
+}
+
+/**
+ * Payload of the `collect.failed` event: one for each read that failed, with
+ * every kind it failed for. {@link CollectFailure} has the reasons.
+ */
+export interface CollectFailedEvent {
   device_id: string;
   kinds: Kind[];
   at: number;
@@ -938,7 +987,21 @@ export interface SnmpEntry {
   fallback?: boolean;
 }
 
-/** Where to find health data over SNMP: each entry a bare OID or an {@link SnmpEntry}. */
+/** How to ask for the MAC address table of each VLAN; `{vlan}` stands for its number. */
+export interface SnmpMacPerVlan {
+  /** Which rows of the agent's VLAN list are VLANs to ask about. */
+  where: SnmpTest[];
+  /** Put behind the community (SNMPv1 and v2c). */
+  community: string;
+  /** The SNMPv3 context name. */
+  context: string;
+}
+
+/**
+ * What is a platform's own about its SNMP agent: where to find health data
+ * (each entry a bare OID or an {@link SnmpEntry}), and how its MAC address
+ * table departs from the standard.
+ */
 export interface SnmpSpec {
   cpu: (string | SnmpEntry)[];
   memory_used: (string | SnmpEntry)[];
@@ -947,6 +1010,9 @@ export interface SnmpSpec {
   /** An object that is already "percent of memory in use". */
   memory_percent: (string | SnmpEntry)[];
   temperature: (string | SnmpEntry)[];
+  /** What a "port" of its BRIDGE-MIB table is; absent = the standard's bridge port. */
+  mac_port?: 'if_index';
+  mac_per_vlan?: SnmpMacPerVlan;
 }
 
 /** A device type with inheritance applied. */
@@ -1256,6 +1322,7 @@ export interface SettingsChangedEvent {
  * | `devices.changed` | {@link DevicesChangedEvent} |
  * | `devices.state` | {@link DeviceState} |
  * | `collect.updated` | {@link CollectUpdatedEvent} |
+ * | `collect.failed` | {@link CollectFailedEvent} |
  * | `credentials.changed` | {@link CredentialsChangedEvent} |
  * | `profiles.changed` | {@link ProfilesChangedEvent} |
  * | `settings.changed` | {@link SettingsChangedEvent} |

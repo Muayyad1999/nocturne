@@ -83,16 +83,29 @@ let job = jobs::start(app, JobSpec::new("config.backup", "Back up 12 devices").d
 return Ok(jobs::started(&job));                                                 // RPC result {job_id}; UI follows `jobs.changed` / `jobs.log`
 
 // collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos, radio, radio_peers)
-collect::run(app, device_id, &[Kind]) -> AppResult<Snapshot>       // over a new CLI session; stores what it read, publishes `collect.updated`
+collect::run(app, device_id, &[Kind]) -> AppResult<Snapshot>       // over the device's command line, its SNMP agent, or both; stores what it read, publishes `collect.updated`
+                                                                   // each kind keeps one source: the command line for what the profile reads where the device has a login,
+                                                                   // the agent (`monitor.snmp`) for the rest (snmp/: mac_table, arp). The agent stands in for a command
+                                                                   // line that does not answer only while that has never brought the kind.
+collect::run_within(app, device_id, &[Kind], Reach{cli: Option<Duration>, unattended: bool}) -> AppResult<Collected{snapshot, line, agent}>
+                                                                   // the same, saying how long to wait for a session (None = not at all) and what came of each of the
+                                                                   // two ways (None = not asked). `unattended`: nobody is waiting for this, so an unknown device is not
+                                                                   // probed and no command line is asked for its routes
 collect::run_on(app, &mut cli, &[Kind]) -> AppResult<Snapshot>     // over a session you already hold
-collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind, collected_at, source, rows: Vec<Value>, unverified: bool}>>
+collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind, collected_at, source, rows: Vec<Value>, unverified: bool, missing: Vec<String>}>>
                                                                    // None = never read (or the read failed); Some with no rows = read, and the device has none.
                                                                    // unverified (JSON: present only when true) = read by a profile that lists the kind under `unverified:`
+                                                                   // missing (JSON: present only when not empty) = what the device said of itself that could not be read
+                                                                   // into a row, in words ("the addresses of VLAN 7: …"): the rows are true and not all there are
+collect::failures(app, device_id?, Kind?) -> AppResult<Vec<Failure{device_id, kind, source, at, since, attempts, message, last_good_at?}>>
+                                                                   // the kinds whose last read failed. A failed read never replaces what is stored
 collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, of the device's profile, for a device with nothing stored yet
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}
 collect::store(app, device_id, Kind, rows, source) / store_many(..) // for feeders other than the CLI (SNMP, the lab); tests use it to hand-build data
-RPC: collect.get {id, kind, previous?} -> Stored | null / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true}] / collect.run {device_ids, kinds?} -> {job_id};  event collect.updated {device_id, kinds, at, source}
+RPC: collect.get {id, kind, previous?} -> Stored | null / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true, missing?: [text]}] / collect.run {device_ids, kinds?} -> {job_id}
+     collect.failures {id?, kind?} -> [Failure];  events collect.updated {device_id, kinds, at, source} and collect.failed {device_id, kinds, at, source}
+     // The tables of devices with an SNMP agent are read round after round by the monitor (monitor.md, "The tables"); everything else is read when somebody asks.
 
 // settings.rs
 settings::declare(builder, "section", &Defaults);  settings::get::<T>(app, "section");  RPC settings.get/set/all;  event settings.changed
