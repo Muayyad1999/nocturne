@@ -150,6 +150,25 @@ fn drain(
     seen
 }
 
+/// The next `count` alerts that end, as `alerts.changed` tells it. The event
+/// task ends them, so they are waited for, with a deadline.
+async fn ends(
+    events: &mut tokio::sync::broadcast::Receiver<nocturne_app::Event>,
+    count: usize,
+) -> Vec<Value> {
+    let mut ended = Vec::new();
+    while ended.len() < count {
+        let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("{count} alerts end, not only {ended:?}"))
+            .expect("the bus");
+        if event.topic == "alerts.changed" && event.payload["alert"]["state"] == "resolved" {
+            ended.push(event.payload);
+        }
+    }
+    ended
+}
+
 /// A device whose built-in device-down rule — the only rule left on —
 /// fires: two polls that go unanswered, a minute apart.
 async fn a_device_that_goes_down(harness: &Harness, clock: &ManualClock, address: &str) -> String {
@@ -1312,31 +1331,18 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     harness
         .rpc("devices.delete", json!({"ids": [device]}))
         .await;
-    // Heard on the event bus: waited for with a deadline.
-    let mut ended: Vec<(Value, Value, Value)> = Vec::new();
-    while ended.len() < 3 {
-        let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
-            .await
-            .expect("each of the three ends")
-            .expect("the bus");
-        let alert = &event.payload["alert"];
-        if event.topic == "alerts.changed" && alert["state"] == "resolved" {
-            assert_eq!(
-                alert["detail"],
-                "The device was deleted, so this is no longer being watched."
-            );
-            ended.push((
-                alert["id"].clone(),
-                event.payload["notification"].clone(),
-                alert["screens"].clone(),
-            ));
-        }
+    let ended = ends(&mut events, 3).await;
+    for end in &ended {
+        assert_eq!(
+            end["alert"]["detail"],
+            "The device was deleted, so this is no longer being watched."
+        );
     }
     let of = |alert: &Value| {
         ended
             .iter()
-            .find(|(id, _, _)| *id == alert["id"])
-            .map(|(_, notification, screens)| (notification.clone(), screens.clone()))
+            .find(|end| end["alert"]["id"] == alert["id"])
+            .map(|end| (end["notification"].clone(), end["alert"]["screens"].clone()))
             .unwrap_or_else(|| panic!("{alert} ends: {ended:?}"))
     };
     let told = (json!("resolved"), json!([BUILTIN_SCREENS]));
@@ -1368,6 +1374,129 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     assert_eq!(
         harness.rpc("alerts.summary", json!({})).await["on_screens"],
         json!({"firing": 1, "worst": "critical"})
+    );
+    harness.app.shutdown();
+}
+
+#[tokio::test]
+async fn switching_a_rule_off_ends_what_rings_because_of_it_for_everybody_who_was_told() {
+    // Two switches are down, the siren goes, and whoever wants it quiet
+    // switches the rule off. Nothing looks at its alerts after that: left
+    // open, they would ring on every screen until somebody had found and
+    // closed each of them.
+    let (harness, clock) = harness().await;
+    let (hook, hears) = webhook(&harness, "hook").await;
+    // Not a channel of the rule's, so nothing of its alerts is for it.
+    let (_, somebody_else_hears) = webhook(&harness, "somebody else").await;
+    harness.only_rule("builtin.device_down").await;
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"id": "builtin.device_down", "notify": [hook, BUILTIN_SCREENS]}),
+        )
+        .await;
+    let mut devices = Vec::new();
+    let mut of_the_rule = Vec::new();
+    for address in ["10.0.0.1", "10.0.0.2"] {
+        let device = a_device_that_goes_down(&harness, &clock, address).await;
+        of_the_rule.push(open_about(&harness, &device).await["id"].clone());
+        devices.push(device);
+    }
+    // What a log rule found on one of them is not the rule's to end.
+    let another_features = raise(
+        &harness,
+        "logs:r1:SW1:Gi0/3",
+        "critical",
+        json!({"device_id": devices[0]}),
+    )
+    .await;
+    assert_eq!(hears.events(3).await, ["firing"; 3]);
+    assert_eq!(
+        harness.rpc("alerts.summary", json!({})).await["on_screens"],
+        json!({"firing": 3, "worst": "critical"})
+    );
+    crate::scheduler::spawn(&harness.app);
+    // The look at everything that a start begins with comes first, or it
+    // would end them too, and nobody would notice that the rule's change
+    // went unheard.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut events = harness.app.subscribe();
+
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"id": "builtin.device_down", "enabled": false}),
+        )
+        .await;
+
+    let mut ended = ends(&mut events, 2).await;
+    ended.sort_by_key(|end| of_the_rule.iter().position(|id| *id == end["alert"]["id"]));
+    for (end, id) in ended.iter().zip(&of_the_rule) {
+        assert_eq!(end["alert"]["id"], *id);
+        assert_eq!(
+            end["alert"]["detail"],
+            "The alert rule was switched off, so this is no longer being watched."
+        );
+        assert_eq!(end["notification"], "resolved");
+        assert_eq!(end["alert"]["screens"], json!([BUILTIN_SCREENS]));
+    }
+    assert_eq!(
+        hears.events(5).await,
+        ["firing", "firing", "firing", "resolved", "resolved"]
+    );
+    assert_eq!(
+        somebody_else_hears.events_after_a_pause().await,
+        ["firing"],
+        "the end of the rule's alerts is no news to who never heard of them"
+    );
+    assert_eq!(get(&harness, &another_features).await["state"], "firing");
+    assert_eq!(
+        harness.rpc("alerts.summary", json!({})).await["on_screens"],
+        json!({"firing": 1, "worst": "critical"})
+    );
+    harness.app.shutdown();
+}
+
+#[tokio::test]
+async fn deleting_a_rule_ends_what_rings_because_of_it_for_whoever_the_rule_told() {
+    // Who that is was written in the rule, and the rule is gone by the time
+    // its alert ends. Here that is not before the next start: until then
+    // this application runs without its scheduler.
+    let (harness, clock) = harness().await;
+    let (hook, hears) = webhook(&harness, "hook").await;
+    let (_, somebody_else_hears) = webhook(&harness, "somebody else").await;
+    harness.silence_rules().await;
+    let rule = harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Mine", "condition": {"type": "device_down"},
+                   "severity": "critical", "notify": [hook, BUILTIN_SCREENS]}),
+        )
+        .await;
+    let device = a_device_that_goes_down(&harness, &clock, "10.0.0.1").await;
+    let rings = open_about(&harness, &device).await;
+    assert_eq!(rings["rule_id"], rule["id"]);
+    assert_eq!(screens(&rings), [BUILTIN_SCREENS]);
+    assert_eq!(hears.events(1).await, ["firing"]);
+
+    harness
+        .rpc("alerts.rules.delete", json!({"id": rule["id"]}))
+        .await;
+    assert_eq!(get(&harness, &rings).await["state"], "firing");
+    let mut events = harness.app.subscribe();
+    crate::scheduler::spawn(&harness.app);
+
+    let ended = ends(&mut events, 1).await;
+    assert_eq!(ended[0]["alert"]["id"], rings["id"]);
+    assert_eq!(
+        ended[0]["alert"]["detail"],
+        "The alert rule was deleted, so this is no longer being watched."
+    );
+    assert_eq!(ended[0]["notification"], "resolved");
+    assert_eq!(hears.events(2).await, ["firing", "resolved"]);
+    assert!(
+        somebody_else_hears.events_after_a_pause().await.is_empty(),
+        "no rule to ask is not everybody"
     );
     harness.app.shutdown();
 }
@@ -2347,9 +2476,9 @@ async fn restarting_never_adds_the_builtin_channel_twice_nor_joins_a_rule_to_it_
 
 #[tokio::test]
 async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start() {
-    // Somebody deletes a switch, or switches off its monitoring, and closes
-    // the application. This application starts without its scheduler, which
-    // is one that closed before it got to either.
+    // Somebody deletes a switch, switches off the monitoring of another and
+    // a rule, and closes the application. This application starts without
+    // its scheduler, which is one that closed before it got to any of it.
     let directory = tempfile::tempdir().unwrap();
     let app = start_at(directory.path());
     let mut devices = Vec::new();
@@ -2380,8 +2509,11 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
             ..Default::default()
         };
         let now = crate::testing::epoch();
-        crate::alerts::fire(&app, &about(Some("builtin.interface_flapping")), now).unwrap();
+        crate::alerts::fire(&app, &about(Some("builtin.device_down")), now).unwrap();
         crate::alerts::fire(&app, &about(None), now).unwrap();
+        if name == "SW3" {
+            crate::alerts::fire(&app, &about(Some("builtin.uplink_down")), now).unwrap();
+        }
         devices.push(device);
     }
     let [deleted, unmonitored, watched, unreadable] = &devices[..] else {
@@ -2392,6 +2524,12 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         &app,
         "devices.update",
         json!({"id": unmonitored, "monitor": {"enabled": false, "icmp": true, "snmp": false, "interval_s": 60}}),
+    )
+    .await;
+    call(
+        &app,
+        "alerts.rules.save",
+        json!({"id": "builtin.uplink_down", "enabled": false}),
     )
     .await;
     // And one is as a later version might have stored it, which says nothing
@@ -2428,7 +2566,7 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         open.sort();
         open
     };
-    assert_eq!(open().await.len(), 8, "nothing has looked at them yet");
+    assert_eq!(open().await.len(), 9, "nothing has looked at them yet");
     let mut events = app.subscribe();
     crate::scheduler::spawn(&app);
     let deadline = listeners::soon();
@@ -2443,13 +2581,13 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
     assert_eq!(
         open().await,
         [
-            "builtin.interface_flapping:SW3",
-            "builtin.interface_flapping:SW4",
+            "builtin.device_down:SW3",
+            "builtin.device_down:SW4",
             "by hand:SW2",
             "by hand:SW3",
             "by hand:SW4"
         ],
-        "ended: all about the deleted switch, and what the rules said about the one nobody watches"
+        "ended: all about the deleted switch, what the rules said about the one nobody watches, and what the rule that is off said"
     );
     let mut told: Vec<(Value, Value)> = drain(&mut events)
         .into_iter()
@@ -2466,13 +2604,10 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         (json!(deleted), json!("resolved")),
         (json!(deleted), json!("resolved")),
         (json!(unmonitored), json!("resolved")),
+        (json!(watched), json!("resolved")),
     ];
     expected.sort_by_key(|(device, _)| device.to_string());
     assert_eq!(told, expected, "whoever was told of them hears their end");
-    assert_eq!(
-        call(&app, "alerts.list", json!({"device_id": watched})).await[0]["state"],
-        "firing"
-    );
     stop(app).await;
 }
 

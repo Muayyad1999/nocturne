@@ -158,9 +158,9 @@ export interface Alert {
    */
   notified_at: number | null;
   /**
-   * The channel ids `alerts.raise` named for this alert: `null` is the usual
-   * routing (the rule's channels, or every enabled one), an empty list is
-   * nobody.
+   * The channel ids `alerts.raise` named for this alert, or those of its
+   * rule once that has been deleted: `null` is the usual routing (the rule's
+   * channels, or every enabled one), an empty list is nobody.
    */
   notify: string[] | null;
   /**

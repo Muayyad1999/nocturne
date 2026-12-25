@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use nocturne_app::{App, inventory};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use crate::settings::MonitorSettings;
@@ -336,16 +336,26 @@ async fn events(app: App, mut stream: tokio::sync::broadcast::Receiver<nocturne_
                 forget_devices(&app, &event.payload);
             }
             // Created, updated or imported: any of them can be the moment
-            // monitoring is switched off for a device.
-            "devices.changed" => stand_down_unmonitored(&app, &event.payload),
+            // monitoring is switched off for a device, or the one in which it
+            // moves to where a rule does not look.
+            "devices.changed" => stand_down(&app, &event.payload),
+            // Switched off, deleted or made to cover less, a rule leaves
+            // alerts behind. Here and not where the rule is saved: the one
+            // somebody is in a hurry to switch off has an alert open on
+            // every device there is, and ending those takes a while.
+            "monitor.status_changed" if event.payload["what"] == "rules" => catch_up(&app),
             _ => {}
         }
     }
 }
 
-/// Close what is open about devices that were deleted, or taken off
-/// monitoring, without this feature hearing of it: published as the
-/// application closed, or pushed off the bus before this task got to it.
+/// Look at every device something is open about, and close what nothing will
+/// look at again: because the device was deleted or taken off monitoring, or
+/// because of what became of a rule.
+///
+/// At a start, and after falling behind the bus, that is for what was never
+/// heard of: published as the application closed, or gone from the bus before
+/// this task got to it.
 ///
 /// Gone is a device the inventory says is not there. One it cannot read is
 /// not: nothing is known about that, and its alerts stay.
@@ -353,41 +363,41 @@ fn catch_up(app: &App) {
     let devices = match alerts::devices_with_open(app) {
         Ok(devices) => devices,
         Err(err) => {
-            tracing::warn!(%err, "the open alerts could not be read, so none of a deleted device was looked for");
+            tracing::warn!(%err, "the open alerts could not be read, so none that nothing watches any more was closed");
             return;
         }
     };
     let (gone, there): (Vec<String>, Vec<String>) = devices
         .into_iter()
         .partition(|id| inventory::get(app, id).is_err_and(|err| err.code == "not_found"));
-    forget_devices(app, &json!({"ids": gone}));
-    stand_down_unmonitored(app, &json!({"ids": there}));
+    forget_devices(app, &serde_json::json!({"ids": gone}));
+    stand_down(app, &serde_json::json!({"ids": there}));
 }
 
-/// Close the rule alerts of every device in a `devices.changed` event whose
-/// monitoring is now off.
+/// Close the rule alerts nothing keeps true any more ([`rules::stand_down`])
+/// on every device in a `devices.changed` event.
 ///
-/// Nothing polls such a device or runs its checks, so nothing would ever
-/// evaluate it again and whatever was firing on it would fire for good. This
-/// is the one moment at which something still looks.
-fn stand_down_unmonitored(app: &App, payload: &Value) {
+/// Nothing polls a device whose monitoring is off or runs its checks, so
+/// nothing would ever evaluate it again and whatever was firing on it would
+/// fire for good. This is the one moment at which something still looks.
+fn stand_down(app: &App, payload: &Value) {
     let now = app.state::<MonitorState>().now();
-    let mut any = false;
+    let mut unmonitored = false;
     for id in payload["ids"].as_array().into_iter().flatten() {
         let Some(device) = id.as_str().and_then(|id| inventory::get(app, id).ok()) else {
             continue;
         };
-        if device.monitor.enabled {
-            continue;
-        }
-        any = true;
+        unmonitored |= !device.monitor.enabled;
         if let Err(err) = rules::stand_down(app, &device, now) {
-            tracing::warn!(device = %device.id, %err, "the alerts of an unmonitored device could not be closed");
+            tracing::warn!(device = %device.id, %err, "the alerts nothing watches any more could not be closed");
         }
     }
-    if any {
+    if unmonitored {
         // Its checks have just stopped counting as up or down.
-        app.publish("monitor.status_changed", &json!({"what": "checks"}));
+        app.publish(
+            "monitor.status_changed",
+            &serde_json::json!({"what": "checks"}),
+        );
     }
 }
 

@@ -1,11 +1,12 @@
-//! Monitoring switched off for a device.
+//! Monitoring switched off for a device, and a rule that stops looking.
 //!
 //! One rule, stated once in `checks::watched`: a device that is not
 //! monitored is not watched. Its checks do not run — not on the schedule and
 //! not when somebody asks — they are not counted as up or down, the rules
 //! say nothing about it, and what the rules had open on it is closed when
 //! the switch is thrown. An alert that nothing will ever look at again is a
-//! lie that stays on the screen.
+//! lie that stays on the screen. The same goes for the alerts of a rule that
+//! is switched off, deleted, or made to cover other devices.
 
 use std::time::Duration;
 
@@ -160,6 +161,174 @@ async fn switching_monitoring_off_closes_only_what_the_rules_were_keeping_true()
         "the service alert is closed; the other two were never the rules' to keep"
     );
     harness.app.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rule_that_covers_less_closes_what_it_leaves_behind_and_keeps_the_rest() {
+    let harness = Harness::new().await;
+    harness.only_rule("builtin.device_down").await;
+    let mut devices = Vec::new();
+    for (name, address, site) in [
+        ("NORTH1", "10.5.0.1", "North"),
+        ("SOUTH1", "10.5.0.2", "South"),
+    ] {
+        let device = harness.device(name, address, json!({"site": site})).await;
+        harness.probe.down(address);
+        for _ in 0..2 {
+            harness.poll_and_evaluate(&device).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+        devices.push(device);
+    }
+    assert_eq!(harness.open_alerts().len(), 2);
+    // Nothing but hearing of the change can be what closes them: polling is
+    // off for the installation from here on, and the look at everything that
+    // a start begins with is over before the first change is made.
+    harness
+        .rpc(
+            "settings.set",
+            json!({"section": "monitoring", "value": {"enabled": false}}),
+        )
+        .await;
+    crate::scheduler::spawn(&harness.app);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"id": "builtin.device_down", "scope": {"sites": ["North"]}}),
+        )
+        .await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(titles(&harness.open_alerts()), ["Device down — NORTH1"]);
+
+    // The other way for the two to part: the switch moves to another site.
+    harness
+        .rpc("devices.update", json!({"id": devices[0], "site": "South"}))
+        .await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(titles(&harness.open_alerts()), Vec::<&str>::new());
+
+    let all = harness.all_alerts();
+    assert_eq!(all.len(), 2);
+    for alert in all {
+        assert_eq!(
+            alert.detail,
+            "The alert rule no longer covers this device, so this is no longer being watched."
+        );
+    }
+    harness.app.shutdown();
+}
+
+#[tokio::test]
+async fn an_evaluation_closes_what_its_rules_no_longer_look_at_without_having_been_told() {
+    // Nothing listens to the bus here, as if the change had been made while
+    // an evaluation was under way and had raised its alert right after.
+    let harness = Harness::new().await;
+    let (device, check) = a_service_down_on_sw9(&harness, json!({})).await;
+    let switch = async |on: bool| {
+        harness
+            .rpc(
+                "alerts.rules.save",
+                json!({"id": "builtin.service_check_down", "enabled": on}),
+            )
+            .await;
+    };
+
+    switch(false).await;
+    assert_eq!(harness.open_alerts().len(), 1, "nothing has looked yet");
+    harness.poll_and_evaluate(&device).await;
+    assert_eq!(titles(&harness.open_alerts()), Vec::<&str>::new());
+    assert_eq!(
+        harness.all_alerts()[0].detail,
+        "The alert rule was switched off, so this is no longer being watched."
+    );
+
+    // Switched on again, the next run says so again; and a run is a look at
+    // the device as much as a poll is.
+    switch(true).await;
+    harness.run_check(&check).await;
+    assert_eq!(
+        titles(&harness.open_alerts()),
+        ["Service check down — web on SW9"]
+    );
+    switch(false).await;
+    harness.run_check(&check).await;
+    assert_eq!(titles(&harness.open_alerts()), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn a_configuration_change_stays_open_until_somebody_has_seen_it_or_its_rule_is_deleted() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    let device = harness.device("SW9", "10.5.0.9", json!({})).await;
+    let rule = harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Core changed", "condition": {"type": "config_changed"}}),
+        )
+        .await;
+    crate::rules::on_config_changed(
+        &harness.app,
+        &device,
+        &json!({"device_id": device, "kind": "running", "version_id": 7, "added": 3, "removed": 1}),
+    )
+    .unwrap();
+
+    // It happened, whatever the rule does from now on.
+    for change in [
+        json!({"id": rule["id"], "scope": {"sites": ["Elsewhere"]}}),
+        json!({"id": rule["id"], "enabled": false}),
+    ] {
+        harness.rpc("alerts.rules.save", change.clone()).await;
+        harness.poll_and_evaluate(&device).await;
+        assert_eq!(
+            titles(&harness.open_alerts()),
+            ["Core changed — SW9"],
+            "{change}"
+        );
+    }
+
+    harness
+        .rpc("alerts.rules.delete", json!({"id": rule["id"]}))
+        .await;
+    harness.poll_and_evaluate(&device).await;
+    assert_eq!(titles(&harness.open_alerts()), Vec::<&str>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_condition_waits_from_nothing_when_its_rule_is_switched_on_again() {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    let rule = harness
+        .rpc(
+            "alerts.rules.save",
+            json!({"name": "Down for ten minutes", "condition": {"type": "device_down"}, "for_s": 600}),
+        )
+        .await;
+    let device = harness.device("SW9", "10.5.0.9", json!({})).await;
+    harness.probe.down("10.5.0.9");
+    let look = async |after: u64| {
+        tokio::time::sleep(Duration::from_secs(after)).await;
+        harness.poll_and_evaluate(&device).await;
+        harness.open_alerts().len()
+    };
+    // Down from the second poll on, and not for ten minutes yet.
+    assert_eq!([look(0).await, look(60).await, look(60).await], [0, 0, 0]);
+
+    // Off for an hour, in which nobody looked: that it was down before and
+    // is down now does not make an hour.
+    for on in [false, true] {
+        harness
+            .rpc(
+                "alerts.rules.save",
+                json!({"id": rule["id"], "enabled": on}),
+            )
+            .await;
+        tokio::time::sleep(Duration::from_secs(3_600)).await;
+    }
+    assert_eq!([look(0).await, look(540).await], [0, 0]);
+    assert_eq!(look(60).await, 1);
 }
 
 #[tokio::test]

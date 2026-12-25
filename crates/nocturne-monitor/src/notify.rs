@@ -295,40 +295,24 @@ fn logs_in_in_clear(settings: &EmailSettings, has_password: bool) -> bool {
 /// `deliver` makes before it sends, made without sending. Only a channel
 /// stored before a rule existed can fail them — a save refuses what would —
 /// and after an upgrade nothing else shows it until an alert is lost.
-///
-/// Or its secret cannot be read, which is how every channel that has one is
-/// after a restart until the master password has been entered. That is said
-/// of the channel too, and is not a failure of the list: the screens take
-/// their sounds from the same list, and an alarm that needs no secret must
-/// not fall silent over a webhook that does.
-fn refusal(app: &App, channel: &Channel) -> Option<String> {
-    let secret = match channel.kind {
-        // Nothing is sent, so nothing can go where it should not, and there
-        // is no vault entry to read.
-        ChannelKind::Screen => return None,
-        ChannelKind::Email
-        | ChannelKind::Webhook
-        | ChannelKind::Slack
-        | ChannelKind::Teams
-        | ChannelKind::Discord => match secret(app, channel) {
-            Ok(secret) => secret,
-            Err(err) => return Some(err.message),
-        },
-    };
-    let why = if channel.kind.is_webhook() {
-        secret
-            .filter(|url| !url.trim().is_empty())
-            .and_then(|url| usable_url(url.trim(), channel.own_network).err())
-    } else {
+fn refusal(app: &App, channel: &Channel) -> AppResult<Option<&'static str>> {
+    Ok(match channel.kind {
         // A password stored without a user name is never sent, so only the
         // user name decides whether this would log in.
-        channel
+        ChannelKind::Email => channel
             .email
             .as_ref()
             .filter(|settings| logs_in_in_clear(settings, false))
-            .map(|_| LOGIN_IN_CLEAR)
-    };
-    why.map(str::to_string)
+            .map(|_| LOGIN_IN_CLEAR),
+        ChannelKind::Webhook | ChannelKind::Slack | ChannelKind::Teams | ChannelKind::Discord => {
+            secret(app, channel)?
+                .filter(|url| !url.trim().is_empty())
+                .and_then(|url| usable_url(url.trim(), channel.own_network).err())
+        }
+        // Nothing is sent, so nothing can go where it should not, and there
+        // is no vault entry to read.
+        ChannelKind::Screen => None,
+    })
 }
 
 /// How a refusal starts, wherever it is written.
@@ -821,6 +805,25 @@ struct Listed {
     refused: Option<String>,
 }
 
+/// A channel, and why nothing is sent to it as far as can be told.
+///
+/// No secret can be read after a restart until the master password has been
+/// entered. That is said of each channel that has one, and is not a failure
+/// of the list: the screens take their sounds from the same list, and an
+/// alarm that needs no secret must not fall silent over a webhook that does.
+fn listed(app: &App, channel: Channel) -> Listed {
+    let readable = if channel.kind == ChannelKind::Screen {
+        Ok(())
+    } else {
+        secret(app, &channel).map(drop)
+    };
+    let refused = readable
+        .and_then(|()| refusal(app, &channel))
+        .map(|why| why.map(str::to_string))
+        .unwrap_or_else(|err| Some(err.message));
+    Listed { channel, refused }
+}
+
 /// A refusal of `notify.channels.save`, with the field of the form it is
 /// about in `details.field`, so a form can show it beside that field.
 fn refused(field: &'static str, message: impl Into<String>) -> AppError {
@@ -1243,10 +1246,7 @@ pub fn register(router: &mut Router) {
             channels.sort_by_key(|channel| channel.name.to_lowercase());
             Ok(channels
                 .into_iter()
-                .map(|channel| Listed {
-                    refused: refusal(&app, &channel),
-                    channel,
-                })
+                .map(|channel| listed(&app, channel))
                 .collect::<Vec<_>>())
         },
     );

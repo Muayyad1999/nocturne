@@ -593,17 +593,30 @@ resolve. When a device is down, its interface/threshold alerts are not raised
 whoever raises it, an alert about a lab device is announced only when
 `notify_for_lab` says so (see Notifications).
 
-**The rules stand down for a device whose monitoring is off**
-(`rules::stand_down`). An alert is a claim that something is wrong now, kept
-true by the next poll or run, and such a device has no next one. When
-`monitor.enabled` is switched off (the `devices.changed` event), every alert
-the rules have open on the device is resolved with a note that says so —
-its resolved notice goes out if its firing notice did — and any evaluation
-that still reaches the device (`monitor.poll_now` polls whatever it is given;
-`checks.save` evaluates) raises nothing and resolves the same way. Alerts
-raised by other features through `alerts.raise`, and configuration-change
-alerts (a record of something that happened), are left alone. Switching
-monitoring back on starts from the next poll and the next run.
+**The rules stand down where they no longer look** (`rules::stand_down`). An
+alert is a claim that something is wrong now, kept true by the next poll or
+run. There is no next one when `monitor.enabled` is switched off for the
+device, and none when the rule is switched off, deleted, or no longer covers
+the device — its scope was edited, or the device moved to another site, role
+or tag. Whatever the rule has open there is then resolved, with a note that
+says which of these it was, and its resolved notice goes out if its firing
+notice did: whoever switches a rule off to have quiet has quiet, on every
+screen, and no incident stays open in a chat or a pager. The monitor's event
+task does it, on `devices.changed` and on `monitor.status_changed {what:
+"rules"}`, not the call that saves the rule, which answers at once however
+many alerts there are to end. It is done again at the end of every
+evaluation, on the device and the rules as they are by then, so an alert
+raised by an evaluation that was under way does not outlive its rule; and
+`monitor.poll_now` and `checks.save`, which still evaluate a device whose
+monitoring is off, raise nothing on it.
+
+Alerts raised by other features through `alerts.raise` are left alone. So are
+configuration-change alerts, a record of something that happened, until their
+rule is deleted. A rule that is deleted leaves the channels it named on the
+alerts it has open (`Alert.notify`): the end of each goes to whom the rule
+told, and not to everybody, whoever ends it and whenever. Switched on again,
+a rule or a device starts from the next poll and the next run, and a
+condition waits out its `for_s` from nothing.
 
 **A deleted device's alerts end before they go** (`alerts::forget_device`).
 Its alerts are dropped with it, and the open ones are resolved first, whoever
@@ -616,13 +629,14 @@ that writes the alert, whether the inventory still has the device
 (`not_found` otherwise), so an evaluation that was under way when it was
 deleted adds nothing.
 
-**What was not heard is looked for.** Both of these, a device deleted and a
-device taken off monitoring, are heard of from `devices.changed`, and an
-event can be missed: the application closes a moment after the click, or the
-bus has dropped it by the time this feature gets to it (it keeps so many, and
-one busy terminal fills it). So the devices that open alerts are about are
-compared with the inventory at every start and whenever this feature has
-fallen behind the bus, and what those events would have ended is ended then.
+**What was not heard is looked for.** All of this, a device deleted or taken
+off monitoring and a rule that stopped looking, is heard of from the event
+bus, and an event can be missed: the application closes a moment after the
+click, or the bus has dropped it by the time this feature gets to it (it
+keeps so many, and one busy terminal fills it). So what the open alerts are
+about is compared with the inventory and the rules at every start and
+whenever this feature has fallen behind the bus, and what those events would
+have ended is ended then.
 An inventory that cannot be read is not a device that is gone: its alerts
 stay.
 
@@ -1084,7 +1098,9 @@ an alert announced before screen channels existed; the alerts about a
 deleted device ending for everybody who was told, and only for them, before
 they go with it, also when one of them cannot be read, when the deletion was
 pushed off the bus, and when the application closed before it was heard of,
-and none raised about it afterwards; a screen channel marked
+and none raised about it afterwards; the alerts of a rule that is switched
+off or deleted ending for whom the rule told, and for nobody else, also when
+that is not before the next start; a screen channel marked
 sent for both notices in place, with nothing delivered or logged; a test
 publishing one `notify.screen_tested` and audited, also while the channel is
 switched off; `alerts.summary` counting firing alerts on screen channels
@@ -1146,7 +1162,13 @@ history with it; monitoring switched off for a device closing its alerts
 (but not one raised through `alerts.raise`, nor a configuration-change
 alert) and taking its checks out of the counts, `checks.run_now` leaving such checks
 (and switched-off ones) alone and saying so, and a poll by hand raising
-nothing about such a device; switching a check off closing its alert at
+nothing about such a device; a rule that is made to cover fewer devices, or
+whose device moves to another site, closing what it leaves behind and
+keeping the rest, and an evaluation closing what its rules no longer look at
+without having been told; a configuration-change alert staying open when its
+rule is switched off or narrowed and closing when it is deleted; a condition
+waiting out its `for_s` from nothing when its rule is switched on again;
+switching a check off closing its alert at
 once; the scheduler, the CLI cadence and a `for_s` wait all carrying on
 when the time of day is set back an hour;
 per-check alerts through the rules engine with `for_s` damping, maintenance

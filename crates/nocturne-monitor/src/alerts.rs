@@ -234,6 +234,30 @@ pub fn open_of_device(app: &App, device_id: &str) -> AppResult<Vec<Alert>> {
     })
 }
 
+/// Have the open alerts of a rule that is about to be deleted keep whom the
+/// rule tells.
+///
+/// They are ended a moment later (`rules::stand_down`), or after a restart in
+/// between, or by a person, and by then there is no rule to ask, which reads
+/// as everybody: the end of an alert would be news to people who never heard
+/// that it had begun.
+pub fn keep_audience(app: &App, rule: &AlertRule) -> AppResult<()> {
+    if rule.notify.is_empty() {
+        // Everybody, which is what no rule reads as.
+        return Ok(());
+    }
+    let channels = serde_json::to_string(&rule.notify)?;
+    app.store().with(|conn| {
+        conn.execute(
+            "UPDATE monitor_alerts SET body = json_set(body, '$.notify', json(?1))
+             WHERE state IN ('firing', 'acknowledged')
+               AND json_extract(body, '$.rule_id') = ?2",
+            params![channels, rule.id],
+        )
+    })?;
+    Ok(())
+}
+
 /// Drop the alerts of a device that has been deleted, once the open ones
 /// have ended.
 ///
