@@ -776,13 +776,14 @@ Where the order is all that is wrong, the plan changes it. Somebody who types
 the shares of a policy class by class, or runs a template again, does not know
 what the device has; a share that goes up then comes before the one that makes
 room for it. The lines that make room are sent first — a share that comes down
-or is taken off, a class that goes, a port's or a shaper's rate that has to be
-the larger one — and the others follow as they were given: the same lines, none
-more and none less, leading to the same configuration
-(`hier::qos_room_first`). A warning says that the order is not the one given,
-what that one would have come to, and which lines went first. When no such
-order is found (a class is set twice, up and then down), the refusal says to
-run the change as two, and which lines to run first.
+or is taken off, a port's or a shaper's rate that has to be the larger one,
+then the classes that go, each with what was typed in it (typed after it is
+gone, that would make the class again) — and the others follow as they were
+given: the same lines, none more and none less, leading to the same
+configuration (`hier::qos_room_first`). A warning says that the order is not
+the one given, what that one would have come to, and which lines went first.
+When no such order is found (a class is set twice, up and then down), the
+refusal says to run the change as two, and which lines to run first.
 
 *Shares in kbit/s* are put in order the same way, but one that does not fit at
 the end is not refused. What it has to fit in is the rate of the place it
@@ -840,10 +841,11 @@ ends: a way back refused half way is how a rollback failed.
   own is 1544 kbit/s; a class's policy gets the rate above it): it goes first
   when what will be carved from it does not fit in the figure taken away —
   what it leaves is then the larger. One that comes in goes first when what is
-  carved from it now has room in it. Every other change of a rate stays where
-  it falls, after the shares, which is safe whichever is the larger. A port
-  that loses both has its `speed` changed before its `bandwidth` goes, or the
-  old `speed` would show through.
+  carved from it now has room in it; a class that is given a shaper in place of
+  its priority gives that up just before, because it takes no shaper beside it.
+  Every other change of a rate stays where it falls, after the shares, which is
+  safe whichever is the larger. A port that loses both has its `speed` changed
+  before its `bandwidth` goes, or the old `speed` would show through.
 * **The classes of a policy** then: those that go (`no class C`), those whose
   share comes down, those whose share stays, the one that changes unit where
   it is, those whose share goes up, and the new ones last, in their order. In
@@ -1127,16 +1129,17 @@ left alone when there is nothing wrong with theirs.
 The order as a property (`tests/qos_order.rs`; a fixed seed, no clock): pairs
 of configurations generated near the most a policy may reserve — shares of
 `priority` and `bandwidth` in percent and in kbit/s, a class added by hand,
-classes that come, go and change places, policies inside classes of another,
-swapped and moved, shapers, a port's `bandwidth` and `speed`, two ports, three
-levels — each typed on a lab router fresh from its box, which decides whether
-it fits. Between any two it takes, the router refuses no line of
-`hier::remediate`'s commands, there or back; stopped anywhere on the way, the
-plan's rollback and then the pass worked out from the router put it back, and
-of that pass it refuses no line; and lines typed in any order over what a
-router has are planned, and all of them taken, whenever what they lead to
-fits. Two pairs the generator hardly ever makes, each the reason for a rule,
-are given by hand.
+classes that come, go and change places, policies and class maps that come and
+go, policies inside classes of another (one served first, one shaped), swapped,
+moved and turned over, a port's `bandwidth` and `speed`, two ports, three
+levels, a policy on what arrives — each typed on a lab router fresh from its
+box, which decides whether it fits. Between any two it takes, the router
+refuses no line of `hier::remediate`'s commands, there or back; stopped
+anywhere on the way, the plan's rollback and then the pass worked out from the
+router put it back, and of that pass it refuses no line; and lines typed in any
+order over what a router has are planned, and all of them taken, whenever what
+they lead to fits. Three pairs the generator hardly ever makes, each the reason
+for a rule, are given by hand.
 
 Going back, and a rollback that cannot finish (`tests/failed_rollback.rs`; the
 router is the lab simulator, armed with its own reload timer): the

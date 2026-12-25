@@ -384,16 +384,24 @@ pub async fn plan_on(
     // template again, does not know what the device has: a share that goes up
     // comes before the one that makes room for it, and the device refuses it
     // although the policy as a whole fits. The lines are the same, each sent
-    // once; the plan shows their order, and says that it is not the one given.
+    // once, but for those that come to nothing; the plan shows their order, and
+    // says that it is not the one given.
     if line_by_line
         && matches!(intent, Intent::Lines { .. })
         && let Some(order) = hier::qos_room_first(&running, &commands)
     {
-        warnings.push(format!(
+        let mut said = format!(
             "These lines are sent in another order than they were given. As given, {}. So what makes room goes first ({}), and the others follow as they were given.",
             order.why,
             first_few(&order.moved, 6)
-        ));
+        );
+        if !order.left_out.is_empty() {
+            said.push_str(&format!(
+                " What is typed in a class that these lines take out again is left out ({}): sent after the class is gone, it would make it anew.",
+                first_few(&order.left_out, 6)
+            ));
+        }
+        warnings.push(said);
         commands = order.commands;
     }
 
