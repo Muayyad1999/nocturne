@@ -3,6 +3,11 @@
 //! The same port is `Gi1/0/1` in a MAC table, `GigabitEthernet1/0/1` in the
 //! running config and `gigabitethernet 1/0/1` when typed. Joining data from
 //! different commands (and drawing links between devices) needs one spelling.
+//!
+//! A configuration line names ports too, one ([`mentions`]) or many at once
+//! ([`list`]).
+
+use std::ops::Range;
 
 /// `(canonical long name, accepted short spellings)` for IOS-style platforms.
 const KINDS: &[(&str, &[&str])] = &[
@@ -52,7 +57,7 @@ const KINDS: &[(&str, &[&str])] = &[
 ];
 
 /// Split `Gi1/0/1.100` into its alphabetic kind and the rest.
-fn split(name: &str) -> (&str, &str) {
+pub fn split(name: &str) -> (&str, &str) {
     let name = name.trim();
     let end = name
         .find(|c: char| c.is_ascii_digit())
@@ -118,6 +123,396 @@ pub fn key(name: &str) -> String {
         out.push(c.to_ascii_lowercase());
     }
     out
+}
+
+/// Kinds of interface that exist because somebody configured one, not because
+/// the hardware has it (lower case).
+const MADE: &[&str] = &[
+    "loopback",
+    "vlan",
+    "tunnel",
+    "port-channel",
+    "bundle-ether",
+    "bvi",
+    "bdi",
+    "irb",
+    "dialer",
+    "virtual-template",
+    "virtual-ppp",
+    "multilink",
+    "group-async",
+    "nve",
+    "vxlan",
+    "tunnel-te",
+    "tunnel-ip",
+    // VRP
+    "vlanif",
+    "eth-trunk",
+    "bridge-aggregation",
+    "vlan-interface",
+];
+
+/// Whether configuration makes an interface of this name: a VLAN interface, a
+/// loopback, a tunnel, a port channel, a sub-interface. Any other is a port,
+/// and a device has it or has not.
+pub fn is_made(name: &str) -> bool {
+    let canonical = long(name);
+    let (kind, number) = split(&canonical);
+    number.contains('.') || MADE.contains(&kind.to_ascii_lowercase().as_str())
+}
+
+/// Whether a word is how somebody may write a kind of interface: the whole
+/// word, an abbreviation, or the first letters of it.
+fn is_kind(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    word.len() > 1
+        && (KINDS.iter().any(|(kind, aliases)| {
+            aliases.contains(&word.as_str()) || kind.to_ascii_lowercase().starts_with(&word)
+        }) || MADE.iter().any(|kind| kind.starts_with(&word)))
+}
+
+/// How much of `text` is the number of a port at its start: `1/0/1.100`,
+/// `0/RP0/CPU0/0`.
+fn number_at(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let digits = |mut at: usize| {
+        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        at
+    };
+    let mut end = digits(0);
+    while end > 0 && matches!(bytes.get(end), Some(b'/' | b'.' | b':')) {
+        let mut at = end + 1;
+        while bytes.get(at).is_some_and(u8::is_ascii_uppercase) {
+            at += 1;
+        }
+        let next = digits(at);
+        if next == at {
+            break;
+        }
+        end = next;
+    }
+    end
+}
+
+/// How much of `text` is the name of an interface at its start, in one word or
+/// in two (`GigabitEthernet 0/1`).
+fn name_at(text: &str) -> Option<usize> {
+    let kind = text
+        .find(|c: char| !(c.is_ascii_alphabetic() || c == '-'))
+        .filter(|end| *end > 0 && !text.starts_with('-'))?;
+    let blanks = text[kind..].len() - text[kind..].trim_start().len();
+    if blanks > 0 && !is_kind(&text[..kind]) {
+        return None;
+    }
+    let number = number_at(&text[kind + blanks..]);
+    (number > 0).then_some(kind + blanks + number)
+}
+
+/// Whether a name or a number may end here: before a blank, a separator of a
+/// list, or nothing.
+fn ends_at(text: &str, at: usize) -> bool {
+    text[at..]
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || c == ',' || c == '-')
+}
+
+/// How much of `text` is a name at its start, or a list of names:
+/// `fa0/1 - 3 , gi0/1`.
+fn list_at(text: &str) -> Option<usize> {
+    let mut end = name_at(text).filter(|end| ends_at(text, *end))?;
+    loop {
+        let rest = &text[end..];
+        let after = rest.trim_start();
+        let Some(next) = after.strip_prefix([',', '-']) else {
+            return Some(end);
+        };
+        let next = next.trim_start();
+        let length = match number_at(next) {
+            0 => name_at(next).unwrap_or(0),
+            number => number,
+        };
+        if length == 0 || !ends_at(next, length) {
+            return Some(end);
+        }
+        end = text.len() - next.len() + length;
+    }
+}
+
+/// What stands in front of an interface that is named without the word
+/// `interface`. `*` is any one word, `@` an address, a mask or a prefix.
+const BEFORE_A_NAME: &[&str] = &[
+    "ip route @ @",
+    "ip route @",
+    "ip route vrf * @ @",
+    "ip route vrf * @",
+    "ipv6 route @",
+    "ipv6 route vrf * @",
+    "ip mroute @ @",
+    "ip mroute vrf * @ @",
+    // IOS XR has its static routes in sections of their own.
+    "@",
+    "standby track",
+    "standby * track",
+    "vrrp * track",
+    "ntp source",
+    "ntp server * source",
+    "ntp server vrf * * source",
+    "ntp server * prefer source",
+    "ntp server * version * source",
+    "ntp peer * source",
+    "snmp-server trap-source",
+    "snmp-server source-interface *",
+    "neighbor * update-source",
+    "update-source",
+    "neighbor @",
+    "tunnel source",
+    "ip unnumbered",
+    "ipv6 unnumbered",
+    "ip pim rp-candidate",
+    "ip pim bsr-candidate",
+    "ip pim send-rp-announce",
+    "ip pim send-rp-discovery",
+    "ip pim register-source",
+    "ip pim vrf * rp-candidate",
+    "ip pim vrf * bsr-candidate",
+    "ip pim vrf * send-rp-announce",
+    "ip pim vrf * send-rp-discovery",
+    "ip pim vrf * register-source",
+    "ip msdp originator-id",
+    "ip msdp peer * connect-source",
+    "mpls ldp router-id",
+    "monitor session * source",
+    "monitor session * destination",
+    "ip flow-export source",
+    "source",
+    "crypto map * local-address",
+    "distribute-list * in",
+    "distribute-list * out",
+    "distribute-list prefix * in",
+    "distribute-list prefix * out",
+    "offset-list * in *",
+    "offset-list * out *",
+    "arp @ * arpa",
+    "arp vrf * @ * arpa",
+    "peer-link",
+];
+
+/// Words after which a line is text somebody chose, or a value.
+const TEXT_AFTER: &[&str] = &[
+    "description",
+    "remark",
+    "banner",
+    "name",
+    "hostname",
+    "alias",
+    "location",
+    "contact",
+    "comment",
+    "title",
+    "action",
+    "macro",
+    "password",
+    "secret",
+    "key",
+    "key-string",
+    "community",
+    "username",
+];
+
+/// The words of a line, each with where it stands.
+fn words(line: &str) -> Vec<(usize, &str)> {
+    line.split_whitespace()
+        .map(|word| (word.as_ptr() as usize - line.as_ptr() as usize, word))
+        .collect()
+}
+
+fn is_address(word: &str) -> bool {
+    let address = word.split('/').next().unwrap_or(word);
+    address.parse::<std::net::IpAddr>().is_ok()
+}
+
+/// Whether these words are what stands in front of a name.
+fn precede(words: &[(usize, &str)], pattern: &str) -> bool {
+    let mut expected = pattern.split(' ');
+    words.iter().all(|(_, word)| match expected.next() {
+        Some("*") => true,
+        Some("@") => is_address(word),
+        Some(literal) => word.eq_ignore_ascii_case(literal),
+        None => false,
+    }) && expected.next().is_none()
+}
+
+/// Where a configuration line names an interface, or several at once, as an
+/// argument: `Gi0/1` of `passive-interface Gi0/1`, `fa0/1 - 3` of `monitor
+/// session 1 source interface fa0/1 - 3`. Not the header of a section.
+///
+/// It goes by what stands in front of the name, never by how a word looks: an
+/// access list is as often called `VLAN10` as an interface is, and what
+/// follows `description` is nobody's business.
+pub fn mentions(line: &str) -> Vec<Range<usize>> {
+    let words = words(line);
+    let first = words
+        .iter()
+        .position(|(_, word)| !matches!(*word, "no" | "undo" | "default"))
+        .unwrap_or(words.len());
+    let words = &words[first..];
+    let mut out: Vec<Range<usize>> = Vec::new();
+    for (index, (start, word)) in words.iter().enumerate() {
+        if out.last().is_some_and(|found| *start < found.end) {
+            continue;
+        }
+        let lower = word.to_ascii_lowercase();
+        if word.starts_with('"') || TEXT_AFTER.contains(&lower.as_str()) {
+            break;
+        }
+        let by_interface = lower.ends_with("-interface") || (lower == "interface" && index > 0);
+        if !by_interface
+            && !BEFORE_A_NAME
+                .iter()
+                .any(|pattern| precede(&words[..=index], pattern))
+        {
+            continue;
+        }
+        let Some((mut at, next)) = words.get(index + 1).copied() else {
+            break;
+        };
+        // `source vlan 10` mirrors a VLAN, which is no interface.
+        if !by_interface && lower == "source" && next.eq_ignore_ascii_case("vlan") && {
+            let before = words[..index].last().map(|(_, word)| *word);
+            index == 0 || before.is_some_and(|word| word.parse::<u32>().is_ok())
+        } {
+            continue;
+        }
+        while let Some(length) = list_at(&line[at..]) {
+            out.push(at..at + length);
+            // `match interface Gi0/1 Gi0/2` names one after the other.
+            let rest = &line[at + length..];
+            if !by_interface || rest.trim_start().is_empty() {
+                break;
+            }
+            at = line.len() - rest.trim_start().len();
+        }
+    }
+    out
+}
+
+/// The names in a mention, each with where it stands: the two of
+/// `fa0/1 - fa0/3`, the one of `fa0/1 - 3`.
+pub fn names_in(mention: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < mention.len() {
+        let rest = &mention[at..];
+        let here = at == 0 || !mention.as_bytes()[at - 1].is_ascii_alphanumeric();
+        match name_at(rest).filter(|_| here) {
+            Some(length) => {
+                out.push(at..at + length);
+                at += length;
+            }
+            None => at += rest.chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    out
+}
+
+/// More than any device has: a slip of the hand, not a list.
+const LONGEST_LIST: u64 = 4096;
+
+/// Every interface a list names, in its order and each once: `fa0/1 - 3,
+/// gi0/1`, `Ethernet1/1-4,1/6`, `vlan 10 , vlan 20`, `A1-A4`. An error says
+/// what in it cannot be read for certain.
+pub fn list(text: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut kind = String::new();
+    let mut shape = Vec::new();
+    for item in text.split(',') {
+        let item = item.trim();
+        let (first, last) = match range_of(item) {
+            Some((first, last)) => (first, Some(last)),
+            None => (item, None),
+        };
+        let (given, number) = one(first).ok_or_else(|| {
+            if item.is_empty() {
+                "there is nothing between two commas".to_string()
+            } else {
+                format!("`{item}` is not an interface")
+            }
+        })?;
+        let separators = shape_of(number);
+        if !given.is_empty() {
+            kind = given.to_string();
+        } else if !kind.is_empty() && separators != shape {
+            return Err(format!(
+                "`{number}` does not say which interface it is: write the whole name"
+            ));
+        }
+        shape = separators;
+        let Some(last) = last else {
+            push(&mut out, format!("{kind}{number}"));
+            continue;
+        };
+        let range = format!("`{item}`");
+        let (end_kind, end) =
+            one(last).ok_or_else(|| format!("{range} does not end with an interface"))?;
+        if !end_kind.is_empty() && key(end_kind) != key(&kind) {
+            return Err(format!(
+                "{range} goes from one kind of interface to another"
+            ));
+        }
+        let cut = number
+            .rfind(|c: char| !c.is_ascii_digit())
+            .map_or(0, |separator| separator + 1);
+        let (stem, from) = number.split_at(cut);
+        let to = match end.rfind(|c: char| !c.is_ascii_digit()) {
+            None => end,
+            Some(separator) if end[..=separator] == *stem => &end[separator + 1..],
+            Some(_) => {
+                return Err(format!(
+                    "{range} counts on more than its last number: write one range for each part"
+                ));
+            }
+        };
+        let (Ok(from), Ok(to)) = (from.parse::<u64>(), to.parse::<u64>()) else {
+            return Err(format!("{range} does not end with an interface"));
+        };
+        if to < from {
+            return Err(format!("{range} counts backwards"));
+        }
+        if to - from >= LONGEST_LIST {
+            return Err(format!("{range} is more interfaces than a device has"));
+        }
+        for last in from..=to {
+            push(&mut out, format!("{kind}{stem}{last}"));
+        }
+    }
+    Ok(out)
+}
+
+fn push(names: &mut Vec<String>, name: String) {
+    if !names.contains(&name) {
+        names.push(name);
+    }
+}
+
+/// `fa0/1 - 4` → `fa0/1` and `4`; the hyphen of `Port-channel1` is none.
+fn range_of(item: &str) -> Option<(&str, &str)> {
+    let first = name_at(item).unwrap_or_else(|| number_at(item));
+    let last = item[first..].trim_start().strip_prefix('-')?;
+    (first > 0).then(|| (&item[..first], last.trim()))
+}
+
+/// One name of a list, with or without its kind, and nothing after it.
+fn one(text: &str) -> Option<(&str, &str)> {
+    let (kind, number) = split(text);
+    let letters = kind.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
+    (letters && !number.is_empty() && number_at(number) == number.len()).then_some((kind, number))
+}
+
+fn shape_of(number: &str) -> Vec<char> {
+    number.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
 
 /// A sort key that orders `Gi1/0/2` before `Gi1/0/10` and groups by kind.
@@ -194,6 +589,198 @@ mod tests {
             ("vlan 10", "vlan 1"),
         ] {
             assert_ne!(key(one), key(other), "{one}, {other}");
+        }
+    }
+
+    fn named(line: &str) -> Vec<&str> {
+        mentions(line).into_iter().map(|at| &line[at]).collect()
+    }
+
+    #[test]
+    fn a_line_names_a_port_where_a_port_is_named() {
+        for (line, expected) in [
+            ("passive-interface gi0/1", &["gi0/1"][..]),
+            ("no passive-interface Vlan 10", &["Vlan 10"]),
+            ("ip route 0.0.0.0 0.0.0.0 gi0/1", &["gi0/1"]),
+            (
+                "ip route 0.0.0.0 0.0.0.0 Gi0/1 10.0.0.1 200 name to-isp",
+                &["Gi0/1"],
+            ),
+            (
+                "no ip route vrf RED 10.0.0.0 255.0.0.0 vlan 10",
+                &["vlan 10"],
+            ),
+            ("ip route 0.0.0.0/0 ethernet1/1 10.0.0.1", &["ethernet1/1"]),
+            ("ipv6 route 2001:db8::/32 gi0/1 fe80::1", &["gi0/1"]),
+            (
+                "ip nat inside source list 1 interface gi0/0 overload",
+                &["gi0/0"],
+            ),
+            (
+                "ip nat inside source static tcp 10.0.0.5 80 interface Gi0/0 8080",
+                &["Gi0/0"],
+            ),
+            (
+                "monitor session 1 source interface fa0/1 - 3",
+                &["fa0/1 - 3"],
+            ),
+            (
+                "monitor session 1 source interface Gi1/0/1 , Gi1/0/3 - 5 rx",
+                &["Gi1/0/1 , Gi1/0/3 - 5"],
+            ),
+            (
+                "monitor session 1 destination interface fa0/24",
+                &["fa0/24"],
+            ),
+            ("monitor session 1 source Ethernet1 both", &["Ethernet1"]),
+            (
+                "source interface ethernet 2/1-3, ethernet 3/1 rx",
+                &["ethernet 2/1-3, ethernet 3/1"],
+            ),
+            ("logging source-interface lo0 vrf MGMT", &["lo0"]),
+            ("snmp-server source-interface informs vlan 99", &["vlan 99"]),
+            ("snmp-server trap-source lo0", &["lo0"]),
+            ("track 1 interface gi0/1 line-protocol", &["gi0/1"]),
+            ("standby 1 track gi0/1 20", &["gi0/1"]),
+            ("ntp source Loopback 0", &["Loopback 0"]),
+            ("ntp server 10.0.0.1 source lo0", &["lo0"]),
+            ("neighbor 10.0.0.2 update-source lo0", &["lo0"]),
+            ("tunnel source gi0/0", &["gi0/0"]),
+            ("ip unnumbered vlan 10", &["vlan 10"]),
+            ("match interface gi0/1 gi0/2", &["gi0/1", "gi0/2"]),
+            ("set interface Null0", &["Null0"]),
+            (
+                "mac address-table static 0011.2233.4455 vlan 10 interface gi0/1",
+                &["gi0/1"],
+            ),
+            ("switchport backup interface gi0/2", &["gi0/2"]),
+            (
+                "0.0.0.0/0 MgmtEth0/RP0/CPU0/0 10.0.0.1",
+                &["MgmtEth0/RP0/CPU0/0"],
+            ),
+        ] {
+            assert_eq!(named(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_only_looks_like_a_port_is_left_alone() {
+        for line in [
+            // Text somebody chose.
+            "description uplink interface gi0/1",
+            "neighbor 10.0.0.2 description interface gi0/1",
+            "ip route 0.0.0.0 0.0.0.0 10.0.0.1 name gi0/1",
+            "snmp-server location rack interface gi0/1",
+            "snmp-server community interface gi0/1",
+            "username interface gi0/1",
+            "action 1.0 cli command \"interface gi0/1\"",
+            // Names of something else.
+            "ip access-group VLAN10 in",
+            "access-class VLAN10 in",
+            "service-policy input GI0/1",
+            "ip vrf forwarding vlan10",
+            // VLANs, tracks, addresses, numbers.
+            "monitor session 1 source vlan 10",
+            "source vlan 10 - 12",
+            "standby 1 track 10 decrement 20",
+            "neighbor 10.0.0.2 remote-as 65000",
+            "neighbor 10.0.0.2 version 4",
+            "tunnel source 10.0.0.1",
+            "ip route 10.0.0.0 255.0.0.0 10.0.0.1",
+            "ipv6 route 2001:db8::/32 fe80::1",
+            "ntp server vlan10",
+            "passive-interface default",
+            "switchport access vlan 10",
+            "switchport trunk allowed vlan 10-20",
+            // A header, which is a section and no argument.
+            "interface gi0/1",
+            "no interface vlan 99",
+            "default interface gi0/1",
+        ] {
+            assert_eq!(named(line), Vec::<&str>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_list_is_the_ports_it_names() {
+        for (text, expected) in [
+            ("fa0/1 - 4", &["fa0/1", "fa0/2", "fa0/3", "fa0/4"][..]),
+            ("fa0/1-3, gi0/1", &["fa0/1", "fa0/2", "fa0/3", "gi0/1"]),
+            (
+                "gi1/0/11 - 12 , gi1/0/20",
+                &["gi1/0/11", "gi1/0/12", "gi1/0/20"],
+            ),
+            ("fa0/1 - fa0/2", &["fa0/1", "fa0/2"]),
+            ("fa0/1 - FastEthernet 0/2", &["fa0/1", "fa0/2"]),
+            ("gi1/0/1 - 1/0/2", &["gi1/0/1", "gi1/0/2"]),
+            ("vlan 10 , vlan 20", &["vlan10", "vlan20"]),
+            ("vlan 10 - 12", &["vlan10", "vlan11", "vlan12"]),
+            (
+                "Ethernet1/1-2,Ethernet1/6",
+                &["Ethernet1/1", "Ethernet1/2", "Ethernet1/6"],
+            ),
+            (
+                "Ethernet1/1-2,1/6",
+                &["Ethernet1/1", "Ethernet1/2", "Ethernet1/6"],
+            ),
+            ("Ethernet1-2,6", &["Ethernet1", "Ethernet2", "Ethernet6"]),
+            ("port-channel 1 - 2", &["port-channel1", "port-channel2"]),
+            ("Port-channel1-2", &["Port-channel1", "Port-channel2"]),
+            ("gi0/1.10 - 11", &["gi0/1.10", "gi0/1.11"]),
+            ("1-3,7", &["1", "2", "3", "7"]),
+            ("A1-A3", &["A1", "A2", "A3"]),
+            ("fa0/2, fa0/1 - 3", &["fa0/2", "fa0/1", "fa0/3"]),
+            ("fa0/1", &["fa0/1"]),
+        ] {
+            assert_eq!(
+                list(text).expect(text),
+                expected
+                    .iter()
+                    .map(|name| name.to_string())
+                    .collect::<Vec<_>>(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_that_can_be_read_two_ways_is_not_read() {
+        for (text, why) in [
+            ("fa0/1 - 4, 7", "whole name"),
+            ("fa0/1 - gi0/4", "one kind"),
+            ("gi1/0/1 - 2/0/4", "last number"),
+            ("gi1/0/1 - gi2/0/1", "last number"),
+            ("fa0/4 - 1", "backwards"),
+            ("fa0/1 - 40000000", "more interfaces"),
+            ("fa0/1,,fa0/2", "nothing between"),
+            ("macro uplinks", "not an interface"),
+            ("uplinks", "not an interface"),
+            ("fa0/1 - x", "does not end"),
+            ("fa0/1 fa0/2", "not an interface"),
+            ("", "nothing between"),
+        ] {
+            let error = list(text).expect_err(text);
+            assert!(error.contains(why), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn what_configuration_makes_is_told_from_what_the_hardware_has() {
+        for name in [
+            "Vlan30",
+            "vlan 30",
+            "lo5",
+            "Tunnel1",
+            "port-channel7",
+            "Port-Channel7",
+            "Bundle-Ether1",
+            "gi0/1.100",
+            "Vlanif20",
+        ] {
+            assert!(is_made(name), "{name}");
+        }
+        for name in ["fa0/99", "Ethernet1/50", "Serial0/0/0", "mgmt0", "24", "A1"] {
+            assert!(!is_made(name), "{name}");
         }
     }
 
