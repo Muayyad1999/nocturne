@@ -1,0 +1,154 @@
+/**
+ * One tab plays. Several screens of one browser are several runtimes sharing
+ * one stand-in for Web Locks (or a `BroadcastChannel`) and one
+ * `localStorage`, as the tabs of a browser profile share them.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElection, electFrom, SPEAKER_LOCK } from './election';
+import { fakeBroadcast, fakeLocks, fakeStorage } from './fakes.fixture';
+import { SETTLE_MS } from './gate';
+import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
+
+const EVERY_HALF_MINUTE = [screenChannel('builtin.screens', {}, { repeat_every_s: 30 })];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function tabsWithLocks() {
+  const locks = fakeLocks();
+  const storage = fakeStorage();
+  const tab = (id: string, allowed = true) =>
+    screenHarness({
+      allowed,
+      storage,
+      channels: EVERY_HALF_MINUTE,
+      election: createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() }),
+    });
+  return { locks, storage, tab };
+}
+
+describe('one tab plays', () => {
+  it('only the tab holding the lock plays and the tab clicked last takes over', async () => {
+    const { locks, tab } = tabsWithLocks();
+    const one = tab('one');
+    const two = tab('two');
+    one.start();
+    two.start();
+    one.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(one.election.isSpeaker()).toBe(true);
+    two.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([one.election.isSpeaker(), two.election.isSpeaker()]).toEqual([false, true]);
+    expect(locks.holders.size).toBe(1);
+
+    const alert = firing({ notified_at: T0 });
+    for (const screen of [one, two]) screen.announce(alert);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([one.sirens(), two.sirens()]).toEqual([0, 1]);
+    // Every tab shows the strip.
+    expect(one.lines().map((line) => line.key)).toEqual([alert.id]);
+    expect(two.lines().map((line) => line.key)).toEqual([alert.id]);
+
+    // The person goes back to the first tab: it plays the next slot.
+    one.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect([one.election.isSpeaker(), two.election.isSpeaker()]).toEqual([true, false]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect([one.sirens(), two.sirens()]).toEqual([1, 1]);
+  });
+
+  it('a tab whose sound cannot play does not ask for the lock', async () => {
+    const { locks, tab } = tabsWithLocks();
+    const request = vi.spyOn(locks.manager, 'request');
+    const silent = tab('silent', false);
+    silent.start();
+    silent.click();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS * 2);
+    expect(silent.gate.snapshot().state).toBe('waiting');
+    expect(request).not.toHaveBeenCalled();
+
+    // A tab that can play takes the lock, and plays.
+    const able = tab('able');
+    able.start();
+    able.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(able.election.isSpeaker()).toBe(true);
+    expect((await locks.manager.query()).held?.map((lock) => lock.name)).toEqual([SPEAKER_LOCK]);
+    const alert = firing();
+    for (const screen of [silent, able]) screen.announce(alert);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([silent.sirens(), able.sirens()]).toEqual([0, 1]);
+  });
+
+  it('without locks the tab clicked last among those that can play plays', async () => {
+    expect(electFrom([{ id: 'b', canPlay: true, clickedAt: 0 }, { id: 'a', canPlay: true, clickedAt: 0 }])).toBe('a');
+    expect(electFrom([{ id: 'a', canPlay: true, clickedAt: 5 }, { id: 'b', canPlay: true, clickedAt: 9 }, { id: 'c', canPlay: false, clickedAt: 12 }])).toBe('b');
+    expect(electFrom([{ id: 'b', canPlay: false, clickedAt: 9 }, { id: 'a', canPlay: false, clickedAt: 0 }])).toBe('b');
+
+    // Plain HTTP: no Web Locks, a heartbeat over a BroadcastChannel instead.
+    const Channel = fakeBroadcast();
+    const storage = fakeStorage();
+    const tab = (id: string, allowed: boolean) =>
+      screenHarness({
+        allowed,
+        storage,
+        election: createElection({ desktop: false, locks: undefined, BroadcastChannel: Channel, id, now: () => Date.now() }),
+      });
+    const a = tab('a', true);
+    const b = tab('b', true);
+    const c = tab('c', false);
+    for (const screen of [a, b, c]) screen.start();
+    expect(a.election.mode).toBe('broadcast');
+    a.click();
+    await vi.advanceTimersByTimeAsync(1_000);
+    b.click();
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Clicked last, but its sound cannot play.
+    c.click();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS + 1_000);
+    expect([a, b, c].map((screen) => screen.election.isSpeaker())).toEqual([false, true, false]);
+
+    const alert = firing();
+    for (const screen of [a, b, c]) screen.announce(alert);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([a.sirens(), b.sirens(), c.sirens()]).toEqual([0, 1, 0]);
+
+    // The tab that played goes away; after its heartbeat is missed, the other one that can play takes over.
+    b.runtime.dispose();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(a.election.isSpeaker()).toBe(true);
+  });
+
+  it('a tab that takes over does not replay what another tab played', async () => {
+    const { tab } = tabsWithLocks();
+    const one = tab('one');
+    const two = tab('two');
+    one.start();
+    two.start();
+    one.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const alert = firing({ notified_at: T0 });
+    for (const screen of [one, two]) screen.announce(alert);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([one.sirens(), two.sirens()]).toEqual([1, 0]);
+
+    // The second tab is clicked and takes over in the middle of slot 0, which the first already played.
+    two.click();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(two.election.isSpeaker()).toBe(true);
+    expect([one.sirens(), two.sirens()]).toEqual([1, 0]);
+    expect(two.lines()[0]?.status).toBe('Rang here 1 of 10 times · just now');
+    // Slot 1 is the new speaker's.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect([one.sirens(), two.sirens()]).toEqual([1, 1]);
+  });
+});

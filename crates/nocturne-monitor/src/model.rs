@@ -144,6 +144,14 @@ pub struct Alert {
     /// What makes two sightings the same alert. Rules build it from
     /// (rule, device, instance); `alerts.raise` takes it from the caller.
     pub dedup_key: String,
+    /// The screen channels the firing notice went to, most specific first
+    /// (`notify::screens_for`). Set once, in the transaction that sets
+    /// `notified_at`, and never changed afterwards: the screens that heard
+    /// the firing notice are the ones that hear the resolved one, as the
+    /// people who got an e-mail get the second one. Empty while nobody has
+    /// been told, and for every alert announced before screen channels
+    /// existed — so an upgrade rings nothing that is already open.
+    pub screens: Vec<String>,
 }
 
 impl Alert {
@@ -391,6 +399,10 @@ pub enum ChannelKind {
     Discord,
     /// SMTP, with STARTTLS where the server offers it.
     Email,
+    /// What open Nocturne windows listen to. Nothing is sent over the
+    /// network: the screens hear the notice from `alerts.changed`
+    /// (`docs/dev/spec-local-alerts.md`).
+    Screen,
 }
 
 impl ChannelKind {
@@ -401,12 +413,157 @@ impl ChannelKind {
             ChannelKind::Teams => "teams",
             ChannelKind::Discord => "discord",
             ChannelKind::Email => "email",
+            ChannelKind::Screen => "screen",
         }
     }
 
-    /// Whether the channel's secret is the URL it posts to.
+    /// The URL kinds, whose secret is the URL they post to. Named one by one:
+    /// "everything but e-mail" made a screen channel a webhook, which a save
+    /// would have refused for want of a URL and every delivery failed.
     pub fn is_webhook(self) -> bool {
-        !matches!(self, ChannelKind::Email)
+        matches!(
+            self,
+            ChannelKind::Webhook | ChannelKind::Slack | ChannelKind::Teams | ChannelKind::Discord
+        )
+    }
+}
+
+/// A sound a screen makes for a notice: a short score of tones the interface
+/// plays (`ui/src/app/LocalAlerts/sounds.ts`), or nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sound {
+    Siren,
+    Alarm,
+    Double,
+    Chime,
+    /// `none` on the wire. Not called `None`, which would read as
+    /// `Option::None` wherever this enum is imported.
+    #[serde(rename = "none")]
+    Silent,
+}
+
+/// One sound per severity. A field left out takes its default, not
+/// silence: a channel saved with one sound named still sounds for the rest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sounds {
+    pub critical: Sound,
+    pub high: Sound,
+    pub medium: Sound,
+    pub low: Sound,
+    pub info: Sound,
+}
+
+impl Default for Sounds {
+    fn default() -> Self {
+        Sounds {
+            critical: Sound::Siren,
+            high: Sound::Alarm,
+            medium: Sound::Double,
+            low: Sound::Chime,
+            info: Sound::Silent,
+        }
+    }
+}
+
+/// Whether a screen also shows a system notification for a notice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemNotification {
+    /// Only while the window is not in front.
+    #[default]
+    Away,
+    Always,
+    Never,
+}
+
+/// Ordered Monday first, which is the order quiet days are stored in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+/// What still sounds and speaks during quiet hours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuietKeep {
+    /// `none` on the wire, for the reason `Sound::Silent` gives.
+    #[default]
+    #[serde(rename = "none")]
+    Nothing,
+    Critical,
+}
+
+/// A screen channel's quiet hours: times of day on each screen's own clock.
+///
+/// Every field may be left out of what is sent, so that a quiet period sent
+/// without its start, its end or its days is refused naming `quiet`, with
+/// words a form can show, rather than as a parameter that did not parse.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuietHours {
+    /// `HH:MM`, 24-hour.
+    pub from: String,
+    /// `HH:MM`; earlier than `from` means the next morning.
+    pub to: String,
+    /// The days a quiet period starts on, stored in order, once each.
+    pub days: Vec<Weekday>,
+    pub keep: QuietKeep,
+}
+
+/// What a screen does with a notice of a screen channel
+/// (`docs/dev/spec-local-alerts.md`, "Screen channels").
+///
+/// `Default` is written out by hand: a derived one would make `repeat_max`
+/// 0, which a save refuses, and leave every sound silent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenSettings {
+    pub sounds: Sounds,
+    /// Played once when the alert's resolved notice arrives.
+    pub resolved: Sound,
+    /// 0 = never repeat; otherwise 30..=3600.
+    pub repeat_every_s: u32,
+    /// 1..=100: how many times in all, the first included.
+    pub repeat_max: u32,
+    /// Repeats are for this severity and worse.
+    pub repeat_min_severity: Severity,
+    /// Say a line when a notice arrives.
+    pub speak: bool,
+    /// The device's name, in the spoken line and in system notifications.
+    /// Off unless a person turns it on: discovery proposes a device's name
+    /// from what the device calls itself.
+    pub include_device: bool,
+    /// The alert's title instead of its rule's name, in the same two places.
+    /// Off unless a person turns it on: a title can carry what a device
+    /// wrote, a log line included.
+    pub include_title: bool,
+    pub system_notification: SystemNotification,
+    pub quiet: Option<QuietHours>,
+}
+
+impl Default for ScreenSettings {
+    fn default() -> Self {
+        ScreenSettings {
+            sounds: Sounds::default(),
+            resolved: Sound::Chime,
+            repeat_every_s: 60,
+            repeat_max: 10,
+            repeat_min_severity: Severity::Critical,
+            speak: false,
+            include_device: false,
+            include_title: false,
+            system_notification: SystemNotification::Away,
+            quiet: None,
+        }
     }
 }
 
@@ -425,7 +582,7 @@ pub struct EmailSettings {
 
 /// Where notifications go. The webhook URL and the SMTP password are never
 /// part of this record: they live in the vault under
-/// `monitor:channel:<id>:secret`.
+/// `monitor:channel:<id>:secret`. A screen channel has neither.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Channel {
@@ -449,6 +606,12 @@ pub struct Channel {
     pub last_error: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Shipped with Nocturne (`builtin.screens`): it can be edited and
+    /// switched off, not deleted. Not a parameter of a save, which keeps
+    /// what is stored.
+    pub builtin: bool,
+    /// A screen channel's settings; `None` for every other kind.
+    pub screen: Option<ScreenSettings>,
 }
 
 // -------------------------------------------------------------- interfaces
@@ -740,6 +903,81 @@ mod tests {
                 kinds: Vec::new(),
                 state: CheckAlertState::Down
             }
+        );
+    }
+
+    #[test]
+    fn screen_settings_left_out_take_the_documented_defaults() {
+        // docs/dev/spec-local-alerts.md, "Defaults": what the built-in
+        // channel and a new screen channel get.
+        let documented = json!({
+            "sounds": {"critical": "siren", "high": "alarm", "medium": "double",
+                       "low": "chime", "info": "none"},
+            "resolved": "chime",
+            "repeat_every_s": 60,
+            "repeat_max": 10,
+            "repeat_min_severity": "critical",
+            "speak": false,
+            "include_device": false,
+            "include_title": false,
+            "system_notification": "away",
+            "quiet": null,
+        });
+        assert_eq!(
+            serde_json::to_value(ScreenSettings::default()).unwrap(),
+            documented
+        );
+        assert_eq!(
+            serde_json::from_value::<ScreenSettings>(json!({})).unwrap(),
+            ScreenSettings::default(),
+            "everything left out"
+        );
+
+        // A field left out takes its default — not silence, not zero, and
+        // not the neighbour's value: one sound named keeps the others.
+        let partial: ScreenSettings = serde_json::from_value(json!({
+            "sounds": {"high": "chime"},
+            "repeat_max": 3,
+            "quiet": {"from": "22:00", "to": "07:00", "days": ["fri"]},
+        }))
+        .unwrap();
+        assert_eq!(
+            partial,
+            ScreenSettings {
+                sounds: Sounds {
+                    high: Sound::Chime,
+                    ..Sounds::default()
+                },
+                repeat_max: 3,
+                quiet: Some(QuietHours {
+                    from: "22:00".into(),
+                    to: "07:00".into(),
+                    days: vec![Weekday::Fri],
+                    keep: QuietKeep::Nothing,
+                }),
+                ..ScreenSettings::default()
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&partial.quiet).unwrap(),
+            json!({"from": "22:00", "to": "07:00", "days": ["fri"], "keep": "none"})
+        );
+
+        // What was stored before screen channels existed: a channel with no
+        // screen that is not built in, an alert that rang on no screen.
+        let old: Channel =
+            serde_json::from_value(json!({"id": "c1", "name": "hook", "kind": "webhook"})).unwrap();
+        assert_eq!((old.screen, old.builtin), (None, false));
+        let old: Alert = serde_json::from_value(json!({"id": "a1", "title": "Down"})).unwrap();
+        assert!(old.screens.is_empty());
+
+        assert_eq!(
+            serde_json::to_value(ChannelKind::Screen).unwrap(),
+            json!("screen")
+        );
+        assert!(
+            !ChannelKind::Screen.is_webhook(),
+            "a screen channel has no URL"
         );
     }
 

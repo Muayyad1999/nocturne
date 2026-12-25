@@ -1,0 +1,219 @@
+/**
+ * A person's own sound (`docs/dev/spec-local-alerts.md`, "A person's own
+ * sound"). On this screen it replaces the channel's sound for the severities
+ * the person ticked, and never sounds where the channel's sound is `none`.
+ *
+ * The file is read in the browser, decoded with an `OfflineAudioContext` —
+ * which needs no click and no running audio — to prove it plays, and kept in
+ * this browser's IndexedDB (database `nocturne.screen`, store `sound`,
+ * version 1): at most 2 MiB and 15 s. It is played from those bytes through
+ * the screen's own gain node, never loaded from a URL, so no
+ * content-security policy has to change. It never leaves the browser.
+ */
+
+import { create } from 'zustand';
+import type { Severity } from '@/api/types/monitor';
+import { formatBytes } from '@/lib/format';
+import { setThisScreen } from './prefs';
+import type { OwnSoundInfo } from './types';
+
+export const OWN_SOUND_MAX_BYTES = 2 * 1024 * 1024;
+export const OWN_SOUND_MAX_MS = 15_000;
+
+export const OWN_SOUND_DB = { name: 'nocturne.screen', store: 'sound', version: 1, key: 'own' } as const;
+
+/** What is kept: the file's bytes, and what the settings show of it. */
+export interface StoredSound {
+  bytes: ArrayBuffer;
+  info: OwnSoundInfo;
+}
+
+export interface SoundStore {
+  put(record: StoredSound): Promise<void>;
+  get(): Promise<StoredSound | null>;
+  remove(): Promise<void>;
+}
+
+export interface OwnSoundApis {
+  /** Decodes the bytes without a click: an `OfflineAudioContext`'s `decodeAudioData`. */
+  decode: (bytes: ArrayBuffer) => Promise<{ duration: number }>;
+  /** Where the sound is kept, or null where this browser keeps nothing for the page. */
+  store: SoundStore | null;
+}
+
+/** The part of a `File` this reads. */
+export type SoundFile = Pick<File, 'name' | 'size' | 'arrayBuffer'>;
+
+const NO_STORE =
+  'This browser does not keep files for this page (a private window may not), so a sound of your own cannot be kept here.';
+
+function seconds(ms: number): string {
+  return `${Math.round(ms / 100) / 10} s`;
+}
+
+/**
+ * Proves a file can be a sound of one's own and answers its bytes and length.
+ * Rejects with an `Error` whose message is the sentence to show.
+ */
+export async function checkOwnSound(file: SoundFile, apis: OwnSoundApis): Promise<{ bytes: ArrayBuffer; duration_ms: number }> {
+  if (file.size > OWN_SOUND_MAX_BYTES) {
+    throw new Error(`“${file.name}” is ${formatBytes(file.size)}; a sound of your own can be at most 2 MiB.`);
+  }
+  const bytes = await file.arrayBuffer();
+  let duration: number;
+  try {
+    // `decodeAudioData` takes the buffer it is given away; the copy is what is decoded.
+    ({ duration } = await apis.decode(bytes.slice(0)));
+  } catch {
+    throw new Error(
+      `This browser cannot play “${file.name}”. Choose a sound in a format it plays, such as WAV, MP3 or Ogg.`,
+    );
+  }
+  const durationMs = Math.round(duration * 1000);
+  if (!Number.isFinite(duration) || durationMs > OWN_SOUND_MAX_MS) {
+    throw new Error(`“${file.name}” lasts ${seconds(durationMs)}; a sound of your own can last at most 15 s.`);
+  }
+  return { bytes, duration_ms: durationMs };
+}
+
+/** Checks the file, keeps it, and makes it this screen's own sound. */
+export async function keepOwnSound(file: SoundFile, severities: readonly Severity[], apis: OwnSoundApis): Promise<OwnSoundInfo> {
+  if (!apis.store) throw new Error(NO_STORE);
+  const { bytes, duration_ms } = await checkOwnSound(file, apis);
+  const info: OwnSoundInfo = { name: file.name, bytes: bytes.byteLength, duration_ms, severities: [...severities] };
+  try {
+    await apis.store.put({ bytes, info });
+  } catch {
+    throw new Error('This browser would not keep the sound: it may have no room left for this page.');
+  }
+  forgetDecoded();
+  setThisScreen({ own_sound: info });
+  useOwnSoundProblem.setState({ problem: null });
+  return info;
+}
+
+// ---------------------------------------------------------------- IndexedDB
+
+function request<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB refused the request'));
+  });
+}
+
+function openDatabase(idb: IDBFactory): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const open = idb.open(OWN_SOUND_DB.name, OWN_SOUND_DB.version);
+    open.onupgradeneeded = () => {
+      if (!open.result.objectStoreNames.contains(OWN_SOUND_DB.store)) open.result.createObjectStore(OWN_SOUND_DB.store);
+    };
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error ?? new Error('IndexedDB could not be opened'));
+    open.onblocked = () => reject(new Error('IndexedDB is held open by an older version of this page'));
+  });
+}
+
+/** The store in this browser's IndexedDB. */
+export function indexedDbStore(idb: IDBFactory): SoundStore {
+  const run = async <T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
+    const db = await openDatabase(idb);
+    try {
+      const transaction = db.transaction(OWN_SOUND_DB.store, mode);
+      const result = await request(work(transaction.objectStore(OWN_SOUND_DB.store)));
+      await new Promise<void>((resolve, reject) => {
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB transaction failed'));
+        transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB transaction aborted'));
+      });
+      return result;
+    } finally {
+      db.close();
+    }
+  };
+  return {
+    async put(record) {
+      await run('readwrite', (store) => store.put(record, OWN_SOUND_DB.key));
+    },
+    async get() {
+      const found: unknown = await run('readonly', (store) => store.get(OWN_SOUND_DB.key));
+      if (typeof found !== 'object' || found === null) return null;
+      const { bytes, info } = found as Partial<StoredSound>;
+      return bytes instanceof ArrayBuffer && info ? { bytes, info } : null;
+    },
+    async remove() {
+      await run('readwrite', (store) => store.delete(OWN_SOUND_DB.key));
+    },
+  };
+}
+
+/** This browser's decoder and store. */
+export function browserOwnSoundApis(): OwnSoundApis {
+  const scope = globalThis as {
+    indexedDB?: IDBFactory;
+    OfflineAudioContext?: new (channels: number, length: number, sampleRate: number) => OfflineAudioContext;
+  };
+  const Offline = scope.OfflineAudioContext;
+  let store: SoundStore | null = null;
+  try {
+    if (scope.indexedDB) store = indexedDbStore(scope.indexedDB);
+  } catch {
+    store = null;
+  }
+  return {
+    decode: (bytes) => {
+      if (!Offline) return Promise.reject(new Error('no Web Audio'));
+      return new Offline(1, 1, 44_100).decodeAudioData(bytes);
+    },
+    store,
+  };
+}
+
+/** Keeps `file` as this screen's own sound for `severities`. Rejects with the sentence to show. */
+export function saveOwnSound(file: File, severities: readonly Severity[]): Promise<OwnSoundInfo> {
+  return keepOwnSound(file, severities, browserOwnSoundApis());
+}
+
+/** Forgets this screen's own sound: the channels' sounds play again. */
+export async function removeOwnSound(): Promise<void> {
+  const { store } = browserOwnSoundApis();
+  setThisScreen({ own_sound: null });
+  forgetDecoded();
+  useOwnSoundProblem.setState({ problem: null });
+  await store?.remove();
+}
+
+// ------------------------------------------------------------------ playing
+
+/**
+ * Why the stored sound is not played, when it is not: a file that no longer
+ * decodes falls back to the channel's sound, and the settings say why.
+ */
+export const useOwnSoundProblem = create<{ problem: string | null }>(() => ({ problem: null }));
+
+let decoded: { context: BaseAudioContext; buffer: Promise<AudioBuffer | null> } | null = null;
+
+function forgetDecoded(): void {
+  decoded = null;
+}
+
+/**
+ * The stored sound, decoded for `context`, or null — when there is none, or
+ * when it no longer decodes (then the channel's sound plays instead).
+ */
+export function ownSoundBuffer(context: BaseAudioContext, apis: Pick<OwnSoundApis, 'store'> = browserOwnSoundApis()): Promise<AudioBuffer | null> {
+  if (decoded?.context === context) return decoded.buffer;
+  const buffer = (async () => {
+    const stored = await apis.store?.get().catch(() => null);
+    if (!stored) return null;
+    try {
+      return await context.decodeAudioData(stored.bytes.slice(0));
+    } catch {
+      useOwnSoundProblem.setState({
+        problem: `“${stored.info.name}” no longer plays in this browser, so the channel's sound plays instead.`,
+      });
+      return null;
+    }
+  })();
+  decoded = { context, buffer };
+  return buffer;
+}

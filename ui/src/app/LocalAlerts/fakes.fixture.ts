@@ -1,0 +1,261 @@
+/**
+ * Stand-ins for the browser APIs local alerts use — Web Audio, speech, Web
+ * Locks, `BroadcastChannel`, notifications — none of which Node or happy-dom
+ * has. Tests only: every module takes the APIs it uses as parameters.
+ */
+
+/** A note an oscillator was asked to play: its frequency when it started, and when. */
+export interface ScheduledNote {
+  frequency: number;
+  at: number;
+}
+
+/**
+ * An `AudioContext` stand-in. `allowed` says whether this browser lets a
+ * context run: a context it allows starts on its own a moment after it is
+ * made, and `resume` starts it at once; one it does not stays suspended and
+ * its `resume` never settles, as Chromium's does.
+ */
+export function fakeAudio({ allowed }: { allowed: boolean }) {
+  const made: FakeContext[] = [];
+  const notes: ScheduledNote[] = [];
+  const buffers: number[] = [];
+  /** Called as each note starts: lets a test look at the page at that very moment. */
+  let onNote: (note: ScheduledNote) => void = () => {};
+
+  const param = () => ({
+    value: 0,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    setTargetAtTime() {},
+  });
+
+  class FakeContext extends EventTarget {
+    state: AudioContextState = 'suspended';
+    currentTime = 0;
+    destination = {};
+    constructor() {
+      super();
+      made.push(this);
+      if (allowed) setTimeout(() => this.run(), 0);
+    }
+    resume(): Promise<void> {
+      if (!allowed) return new Promise(() => {});
+      this.run();
+      return Promise.resolve();
+    }
+    run() {
+      if (this.state === 'running') return;
+      this.state = 'running';
+      this.dispatchEvent(new Event('statechange'));
+    }
+    suspendByBrowser() {
+      this.state = 'suspended';
+      this.dispatchEvent(new Event('statechange'));
+    }
+    createGain() {
+      return { gain: param(), connect() {}, disconnect() {} };
+    }
+    createOscillator() {
+      const frequency = param();
+      return {
+        type: 'sine',
+        frequency,
+        onended: null,
+        connect() {},
+        disconnect() {},
+        start(at: number) {
+          const note = { frequency: frequency.value, at };
+          notes.push(note);
+          onNote(note);
+        },
+        stop() {},
+      };
+    }
+    createBufferSource() {
+      return {
+        buffer: null as { duration: number } | null,
+        onended: null,
+        connect() {},
+        disconnect() {},
+        start() {
+          buffers.push(this.buffer?.duration ?? 0);
+        },
+      };
+    }
+    decodeAudioData(bytes: ArrayBuffer): Promise<{ duration: number }> {
+      return Promise.resolve({ duration: bytes.byteLength / 1000 });
+    }
+  }
+
+  return {
+    made,
+    notes,
+    buffers,
+    Context: FakeContext as unknown as new () => AudioContext,
+    /** The frequencies scheduled so far. */
+    frequencies: () => notes.map((note) => note.frequency),
+    watchNotes(callback: (note: ScheduledNote) => void) {
+      onNote = callback;
+    },
+  };
+}
+
+/** The user activation of a page nobody has used yet; `use()` is a click. */
+export function fakeActivation() {
+  const activation = {
+    hasBeenActive: false,
+    isActive: false,
+    use() {
+      activation.hasBeenActive = true;
+      activation.isActive = true;
+    },
+  };
+  return activation;
+}
+
+/** A `speechSynthesis` stand-in that keeps the lines, says nothing and ends each at once. */
+export function fakeSpeech(voices: { voiceURI: string; lang: string; localService: boolean }[]) {
+  const lines: string[] = [];
+  return {
+    lines,
+    apis: {
+      synthesis: {
+        speak(utterance: SpeechSynthesisUtterance) {
+          lines.push(utterance.text);
+          queueMicrotask(() => utterance.onend?.(new Event('end') as SpeechSynthesisEvent));
+        },
+        cancel() {},
+        getVoices: () => voices as SpeechSynthesisVoice[],
+      },
+      Utterance: class {
+        text: string;
+        voice: SpeechSynthesisVoice | null = null;
+        lang = '';
+        volume = 1;
+        onend: ((event: SpeechSynthesisEvent) => void) | null = null;
+        onerror: ((event: SpeechSynthesisErrorEvent) => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      } as unknown as new (text: string) => SpeechSynthesisUtterance,
+    },
+  };
+}
+
+/** One local English voice, as the end-to-end spy offers. */
+export const LOCAL_VOICE = { voiceURI: 'Test English', lang: 'en-GB', localService: true };
+
+/**
+ * Web Locks for several tabs of one browser: requests queue per name, a
+ * `steal` takes the lock from its holder (whose request then rejects with an
+ * `AbortError`), and an aborted signal withdraws a waiting request.
+ */
+export function fakeLocks() {
+  interface Request {
+    callback: (lock: { name: string }) => Promise<unknown>;
+    resolve: (value: unknown) => void;
+    reject: (reason: unknown) => void;
+  }
+  const holders = new Map<string, Request>();
+  const queues = new Map<string, Request[]>();
+
+  const grant = (name: string) => {
+    if (holders.has(name)) return;
+    const next = queues.get(name)?.shift();
+    if (!next) return;
+    holders.set(name, next);
+    next.callback({ name }).then(
+      (value) => {
+        if (holders.get(name) === next) {
+          holders.delete(name);
+          next.resolve(value);
+          grant(name);
+        }
+      },
+      (error: unknown) => {
+        if (holders.get(name) === next) {
+          holders.delete(name);
+          next.reject(error);
+          grant(name);
+        }
+      },
+    );
+  };
+
+  const manager = {
+    request(
+      name: string,
+      optionsOrCallback: LockOptions | ((lock: { name: string }) => Promise<unknown>),
+      maybeCallback?: (lock: { name: string }) => Promise<unknown>,
+    ): Promise<unknown> {
+      const options = typeof optionsOrCallback === 'function' ? {} : optionsOrCallback;
+      const callback = typeof optionsOrCallback === 'function' ? optionsOrCallback : maybeCallback!;
+      return new Promise((resolve, reject) => {
+        const request: Request = { callback, resolve, reject };
+        if (options.signal?.aborted) {
+          reject(new DOMException('aborted', 'AbortError'));
+          return;
+        }
+        options.signal?.addEventListener('abort', () => {
+          const queue = queues.get(name) ?? [];
+          const index = queue.indexOf(request);
+          if (index >= 0) {
+            queue.splice(index, 1);
+            reject(new DOMException('aborted', 'AbortError'));
+          }
+        });
+        if (options.steal) {
+          const holder = holders.get(name);
+          if (holder) {
+            holders.delete(name);
+            holder.reject(new DOMException('stolen', 'AbortError'));
+          }
+          queues.set(name, [request, ...(queues.get(name) ?? [])]);
+        } else {
+          queues.set(name, [...(queues.get(name) ?? []), request]);
+        }
+        grant(name);
+      });
+    },
+    async query() {
+      return { held: [...holders.keys()].map((name) => ({ name })), pending: [] };
+    },
+  };
+  return { manager: manager as unknown as LockManager, holders };
+}
+
+/** `BroadcastChannel` between the tabs of one test: a message reaches every other channel of the same name. */
+export function fakeBroadcast() {
+  const open = new Set<FakeChannel>();
+  class FakeChannel {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    constructor(readonly name: string) {
+      open.add(this);
+    }
+    postMessage(data: unknown) {
+      for (const other of open) {
+        if (other !== this && other.name === this.name) other.onmessage?.({ data } as MessageEvent);
+      }
+    }
+    close() {
+      open.delete(this);
+    }
+  }
+  return FakeChannel as unknown as typeof BroadcastChannel;
+}
+
+/** `localStorage` shared by the tabs of one test. */
+export function fakeStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() {
+      return values.size;
+    },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => void values.delete(key),
+    setItem: (key, value) => void values.set(key, String(value)),
+  };
+}

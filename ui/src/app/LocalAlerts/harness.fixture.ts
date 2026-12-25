@@ -1,0 +1,220 @@
+/**
+ * A screen for tests: the real runtime, decisions, schedule, bursts, gate and
+ * speaker, with stand-ins for the engine (events and `alerts.list`), the
+ * browser's audio and speech, and the tabs' shared storage. Tests only.
+ *
+ * Alerts and channels are shaped as a running `nocturne-server` answered
+ * them (`alerts.raise`, `notify.channels.list`; recorded for this delivery's
+ * report); the values are synthetic.
+ */
+
+import { EventHub } from '@/api/events';
+import type { Alert, AlertsChangedEvent, ChannelRow, ScreenSettings } from '@/api/types/monitor';
+import type { BrowserNotifier } from './browserNotify';
+import { createElection, type Election } from './election';
+import { fakeActivation, fakeAudio, fakeSpeech, fakeStorage, LOCAL_VOICE } from './fakes.fixture';
+import { createGate } from './gate';
+import { DEFAULT_PREFS } from './prefs';
+import { createRuntime, createStripStore, type StripStore } from './runtime';
+import { createSpeaker } from './speech';
+import type { ThisScreenPrefs } from './types';
+
+/** 5 December 2026, 03:00 on the engine's clock. */
+export const T0 = Date.UTC(2026, 11, 5, 3, 0, 0);
+
+export const DEFAULT_SCREEN: ScreenSettings = {
+  sounds: { critical: 'siren', high: 'alarm', medium: 'double', low: 'chime', info: 'none' },
+  resolved: 'chime',
+  repeat_every_s: 60,
+  repeat_max: 10,
+  repeat_min_severity: 'critical',
+  speak: false,
+  include_device: false,
+  include_title: false,
+  system_notification: 'away',
+  quiet: null,
+};
+
+/** A screen channel as `notify.channels.list` answers it. */
+export function screenChannel(id: string, patch: Partial<ChannelRow> = {}, screen: Partial<ScreenSettings> = {}): ChannelRow {
+  return {
+    id,
+    name: id === 'builtin.screens' ? 'Nocturne screens' : id,
+    kind: 'screen',
+    enabled: true,
+    min_severity: 'high',
+    email: null,
+    own_network: false,
+    has_secret: false,
+    last_sent_at: null,
+    last_error: null,
+    created_at: T0 - 86_400_000,
+    updated_at: T0 - 86_400_000,
+    builtin: id === 'builtin.screens',
+    refused: null,
+    ...patch,
+    screen: { ...DEFAULT_SCREEN, ...screen },
+  };
+}
+
+let counter = 0;
+
+/** A firing alert announced to the built-in screen channel at `notified_at`. */
+export function firing(patch: Partial<Alert> = {}): Alert {
+  counter += 1;
+  const at = patch.notified_at ?? Date.now();
+  return {
+    id: `alert${counter}`,
+    rule_id: 'builtin.device_down',
+    rule_name: 'Device down',
+    device_id: `d${counter}`,
+    device: `SW${counter}`,
+    instance: null,
+    severity: 'critical',
+    state: 'firing',
+    title: `SW${counter} is not answering`,
+    detail: 'synthetic: no reply to 5 pings',
+    value: null,
+    started_at: at,
+    last_seen_at: at,
+    resolved_at: null,
+    acked_at: null,
+    ack_note: null,
+    snoozed_until: null,
+    count: 1,
+    muted_by_maintenance: false,
+    notified_at: at,
+    notify: null,
+    lab: false,
+    dedup_key: `rule:builtin.device_down:d${counter}:`,
+    screens: ['builtin.screens'],
+    ...patch,
+  };
+}
+
+export interface HarnessOptions {
+  desktop?: boolean;
+  /** Whether this browser lets an audio context run (after a click, in a browser). */
+  allowed?: boolean;
+  prefs?: Partial<ThisScreenPrefs>;
+  channels?: ChannelRow[];
+  /** What `alerts.list {state: firing}` answers. */
+  firing?: Alert[];
+  election?: Election;
+  storage?: Storage;
+  notifier?: BrowserNotifier | null;
+  store?: StripStore;
+  /** This screen's clock minus the engine's. */
+  skewMs?: number;
+}
+
+export function screenHarness(options: HarnessOptions = {}) {
+  const desktop = options.desktop ?? false;
+  const hub = new EventHub();
+  const audio = fakeAudio({ allowed: options.allowed ?? true });
+  const activation = fakeActivation();
+  const target = new EventTarget();
+  const gate = createGate({
+    AudioContext: audio.Context,
+    userActivation: desktop ? undefined : activation,
+    getAutoplayPolicy: undefined,
+    target,
+  });
+  const speech = fakeSpeech([LOCAL_VOICE]);
+  const store = options.store ?? createStripStore();
+  const storage = options.storage ?? fakeStorage();
+  const bells: Alert[] = [];
+  const calls: { method: string; params: unknown }[] = [];
+  let list = options.firing ?? [];
+  let refreshes = 0;
+  let reconnect: () => void = () => {};
+  const skew = options.skewMs ?? 0;
+  const prefs: ThisScreenPrefs = { ...DEFAULT_PREFS, ...options.prefs };
+  const channels = options.channels ?? [screenChannel('builtin.screens')];
+  const election =
+    options.election ??
+    createElection({ desktop, locks: undefined, BroadcastChannel: undefined, id: 'tab', now: () => Date.now() });
+
+  const runtime = createRuntime(
+    {
+      rpc: async <T,>(method: string, params?: unknown): Promise<T> => {
+        calls.push({ method, params });
+        if (method === 'alerts.list') return list as T;
+        throw new Error(`the harness has no answer for ${method}`);
+      },
+      subscribe: (topic, handler) => hub.subscribe(topic, handler),
+      onReconnect: (callback) => {
+        reconnect = callback;
+        return () => {};
+      },
+      refreshChannels: () => {
+        refreshes += 1;
+      },
+      // This screen's clock runs `skew` ahead of the engine's.
+      localNow: () => Date.now() + skew,
+      desktop,
+      gate,
+      speaker: createSpeaker(speech.apis, () => gate.refused()),
+      election,
+      attention: null,
+      notifier: options.notifier ?? null,
+      storage,
+      ownSound: async () => null,
+      bell: (alert) => void bells.push(alert),
+      target,
+      window: null,
+    },
+    store,
+  );
+
+  const emit = (topic: string, payload: unknown) => hub.dispatch({ topic, payload, at: Date.now() });
+
+  return {
+    hub,
+    audio,
+    activation,
+    target,
+    gate,
+    speech,
+    store,
+    storage,
+    bells,
+    calls,
+    runtime,
+    election,
+    prefs,
+    get refreshes() {
+      return refreshes;
+    },
+    /** Starts the screen with its channels; the caller lets timers run. */
+    start(): void {
+      runtime.start(prefs);
+      runtime.setChannels(channels);
+    },
+    setList(alerts: Alert[]) {
+      list = alerts;
+    },
+    reconnect: () => reconnect(),
+    emit,
+    /** The engine announces `alert` (its firing notice). */
+    announce(alert: Alert) {
+      emit('alerts.changed', { alert, notification: 'firing' } satisfies AlertsChangedEvent);
+    },
+    change(alert: Alert, notification: AlertsChangedEvent['notification'] = null) {
+      emit('alerts.changed', { alert, notification } satisfies AlertsChangedEvent);
+    },
+    /** A click anywhere on the page. */
+    click() {
+      activation.use();
+      target.dispatchEvent(new Event('pointerdown'));
+    },
+    lines: () => store.getState().lines,
+    status: (alertId: string) => store.getState().lines.find((line) => line.key === alertId)?.status,
+    /** The frequencies scheduled so far. */
+    frequencies: () => audio.frequencies(),
+    /** How many sounds have started, counted by their first notes. */
+    sirens: () => audio.frequencies().filter((frequency, index, all) => frequency === 960 && all[index + 1] === 770).length / 4,
+  };
+}
+
+export type Harness = ReturnType<typeof screenHarness>;

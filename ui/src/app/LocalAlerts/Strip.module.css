@@ -1,0 +1,166 @@
+/*
+ * One line across the top of the window, in the shell's grid (`strip`): it
+ * pushes the page down while something rings and covers nothing. The tone is
+ * the alert's; the severity is also its icon and word.
+ */
+.strip {
+  grid-area: strip;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  min-height: calc(var(--control-sm) + var(--sp-12));
+  padding: var(--sp-4) var(--sp-12);
+  border-bottom: 1px solid var(--line-strong);
+  border-left: 3px solid var(--tone);
+  background: var(--tone-soft);
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.strip[data-tone='crit'],
+.item[data-tone='crit'] {
+  --tone: var(--crit);
+  --tone-soft: var(--crit-soft);
+}
+
+.strip[data-tone='warn'],
+.item[data-tone='warn'] {
+  --tone: var(--warn);
+  --tone-soft: var(--warn-soft);
+}
+
+.strip[data-tone='info'],
+.item[data-tone='info'] {
+  --tone: var(--info);
+  --tone-soft: var(--info-soft);
+}
+
+.strip[data-tone='ok'],
+.item[data-tone='ok'] {
+  --tone: var(--ok);
+  --tone-soft: var(--ok-soft);
+}
+
+.line {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-12);
+  min-width: 0;
+}
+
+.what {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.title {
+  overflow: hidden;
+  font-weight: var(--fw-semibold);
+  text-overflow: ellipsis;
+}
+
+.device {
+  flex-shrink: 0;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+.status {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+}
+
+.actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.dropped {
+  flex-shrink: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+/* The list of every alert ringing here. */
+.panel {
+  width: min(760px, calc(100vw - var(--sp-32)));
+  padding: var(--sp-8);
+}
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  padding: var(--sp-4) var(--sp-4) var(--sp-8);
+}
+
+.panelTitle {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+}
+
+.item {
+  padding: var(--sp-6) var(--sp-8);
+  border-left: 3px solid var(--tone);
+  border-radius: var(--radius-control);
+  background: var(--tone-soft);
+  white-space: nowrap;
+}
+
+.allAlerts {
+  display: inline-block;
+  margin: var(--sp-8) var(--sp-4) var(--sp-4);
+  color: var(--accent);
+}
+
+.allAlerts:hover {
+  color: var(--accent-strong);
+}
+
+/* The acknowledgement dialog. */
+.ackBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.ackAlert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.ackTitle {
+  font-weight: var(--fw-semibold);
+}
+
+.ackDevice {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+.ackError {
+  color: var(--crit);
+}

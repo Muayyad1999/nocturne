@@ -296,11 +296,18 @@ async fn a_webhook_over_plain_http_is_refused_unless_its_receiver_is_on_your_own
         assert!(message.contains("user name or password"), "{message}");
         assert!(!message.contains("secret-pw"), "{message}");
     }
-    assert_eq!(
-        harness.rpc("notify.channels.list", json!({})).await,
-        json!([]),
-        "a refused save stores nothing"
-    );
+    // Every installation has the built-in screen channel from its first
+    // start; what is compared is everything else.
+    let stored: Vec<Value> = harness
+        .rpc("notify.channels.list", json!({}))
+        .await
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|channel| channel["id"] != notify::BUILTIN_SCREENS)
+        .cloned()
+        .collect();
+    assert_eq!(stored, Vec::<Value>::new(), "a refused save stores nothing");
 
     // Marked as being on the person's own network, it is kept, and says so.
     let lan = harness

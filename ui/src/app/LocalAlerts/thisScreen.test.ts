@@ -1,0 +1,126 @@
+/**
+ * This screen's own choices: what is kept, what is refused, and what the
+ * sound state says about them.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ChannelRow, ScreenSettings } from '@/api/types/monitor';
+import { fakeStorage } from './fakes.fixture';
+import { DEFAULT_PREFS, getThisScreen, parsePrefs, PREFS_KEY, reloadThisScreen, setThisScreen } from './prefs';
+import { soundState } from './thisScreen';
+import type { ThisScreenPrefs } from './types';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('this screen', () => {
+  it('prefs of an unknown shape fall back to the defaults', () => {
+    const mine: ThisScreenPrefs = {
+      ...DEFAULT_PREFS,
+      listen: ['builtin.screens'],
+      volume: 35,
+      voice: 'eSpeak English',
+      muted_until: 'manual',
+      own_sound: { name: 'gong.ogg', bytes: 48_000, duration_ms: 2_400, severities: ['critical'] },
+    };
+    expect(parsePrefs(mine)).toEqual(mine);
+
+    for (const odd of [
+      null,
+      'loud',
+      [],
+      { ...mine, v: 2 },
+      { ...mine, v: undefined },
+      { ...mine, volume: 'loud' },
+      { ...mine, volume: 140 },
+      { ...mine, listen: ['builtin.screens', 7] },
+      { ...mine, listen: 'some' },
+      { ...mine, muted_until: 'forever' },
+      { ...mine, sound: 'yes' },
+      { ...mine, own_sound: { name: 'gong.ogg', severities: ['loud'] } },
+    ]) {
+      expect(parsePrefs(odd)).toEqual(DEFAULT_PREFS);
+    }
+
+    // What a browser has kept is read the same way.
+    const storage = fakeStorage();
+    vi.stubGlobal('localStorage', storage);
+    storage.setItem(PREFS_KEY, '{"v":1,"listen":"all","sound":"maybe"}');
+    reloadThisScreen();
+    expect(getThisScreen()).toEqual(DEFAULT_PREFS);
+    storage.setItem(PREFS_KEY, 'not json');
+    reloadThisScreen();
+    expect(getThisScreen()).toEqual(DEFAULT_PREFS);
+
+    // A change keeps the rest, is kept, and cannot leave a shape that would be thrown away.
+    setThisScreen({ volume: 150, sound: false });
+    expect(getThisScreen()).toMatchObject({ volume: 100, sound: false, title_mark: true });
+    expect(JSON.parse(storage.getItem(PREFS_KEY) ?? 'null')).toMatchObject({ v: 1, volume: 100, sound: false });
+    setThisScreen({ listen: 'some' as never });
+    expect(getThisScreen().listen).toBe('all');
+  });
+});
+
+function screenChannel(id: string, patch: Partial<ChannelRow> = {}, screen: Partial<ScreenSettings> = {}): ChannelRow {
+  return {
+    id,
+    name: id,
+    kind: 'screen',
+    enabled: true,
+    min_severity: 'high',
+    email: null,
+    own_network: false,
+    has_secret: false,
+    last_sent_at: null,
+    last_error: null,
+    created_at: 0,
+    updated_at: 0,
+    builtin: false,
+    refused: null,
+    screen: {
+      sounds: { critical: 'siren', high: 'alarm', medium: 'double', low: 'chime', info: 'none' },
+      resolved: 'chime',
+      repeat_every_s: 60,
+      repeat_max: 10,
+      repeat_min_severity: 'critical',
+      speak: false,
+      include_device: false,
+      include_title: false,
+      system_notification: 'away',
+      quiet: null,
+      ...screen,
+    },
+    ...patch,
+  };
+}
+
+describe('the sound state', () => {
+  const running = { state: 'running', reason: null } as const;
+  const now = new Date(2026, 11, 5, 3, 0).getTime();
+
+  it('says what keeps sound back, the most telling first', () => {
+    const channels = [screenChannel('builtin.screens')];
+    const prefs = { ...DEFAULT_PREFS };
+    const state = (patch: Partial<Parameters<typeof soundState>[0]>) =>
+      soundState({ prefs, desktop: false, gate: running, channels, now, ...patch });
+
+    expect(state({})).toBe('on');
+    expect(state({ channels: undefined })).toBe('no_channel');
+    expect(state({ channels: [screenChannel('builtin.screens', { enabled: false })] })).toBe('no_channel');
+    expect(state({ prefs: { ...prefs, listen: ['night-shift'] } })).toBe('no_channel');
+    // The desktop listens to every channel, whatever a browser chose.
+    expect(state({ prefs: { ...prefs, listen: ['night-shift'] }, desktop: true })).toBe('on');
+    expect(state({ gate: { state: 'unavailable', reason: null } })).toBe('unavailable');
+    expect(state({ gate: { state: 'waiting', reason: 'click' } })).toBe('waiting_for_click');
+    expect(state({ prefs: { ...prefs, sound: false } })).toBe('off_here');
+    expect(state({ prefs: { ...prefs, muted_until: now + 60_000 } })).toBe('muted');
+    expect(state({ prefs: { ...prefs, muted_until: now - 60_000 } })).toBe('on');
+    expect(state({ prefs: { ...prefs, muted_until: 'manual' }, gate: { state: 'waiting', reason: 'click' } })).toBe('muted');
+
+    const quiet = { from: '22:00', to: '07:00', days: ['fri' as const], keep: 'none' as const };
+    expect(state({ channels: [screenChannel('a', {}, { quiet })] })).toBe('quiet_hours');
+    // Quiet hours are said only when every channel listened to is in them.
+    expect(state({ channels: [screenChannel('a', {}, { quiet }), screenChannel('b')] })).toBe('on');
+  });
+});

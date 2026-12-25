@@ -15,6 +15,12 @@
 //! ([`crate::smtp`]). What breaks these rules is refused when the channel is
 //! saved, and a channel stored before a rule existed is not sent to: its
 //! test and each delivery say why ([`Undelivered::Refused`]).
+//!
+//! A screen channel is the exception to all of that: it sends nothing over
+//! the network, has no secret and never touches the vault. What open
+//! Nocturne windows do with an alert is decided from `alerts.changed` and
+//! from [`Alert::screens`], which [`screens_for`] computes when the firing
+//! notice goes out (`docs/dev/spec-local-alerts.md`).
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -25,8 +31,13 @@ use nocturne_app::{App, AppError, AppResult, Router, util};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::db::{channel_secret_id, collections::CHANNELS};
-use crate::model::{Alert, AlertState, Channel, ChannelKind, EmailSettings, Severity};
+use crate::db::{
+    channel_secret_id,
+    collections::{CHANNELS, RULES},
+};
+use crate::model::{
+    Alert, AlertRule, AlertState, Channel, ChannelKind, EmailSettings, ScreenSettings, Severity,
+};
 use crate::state::MonitorState;
 
 /// Attempts per notification, the first included.
@@ -174,6 +185,8 @@ pub fn body(kind: ChannelKind, alert: &Alert, stage: Stage) -> Value {
         }),
         // E-mail is text, not JSON; this is what the body is built from.
         ChannelKind::Email => json!({"subject": text, "body": email_body(alert, stage)}),
+        // Nothing is posted: the screens hear the notice from `alerts.changed`.
+        ChannelKind::Screen => Value::Null,
     }
 }
 
@@ -290,9 +303,14 @@ fn refusal(app: &App, channel: &Channel) -> AppResult<Option<&'static str>> {
             .as_ref()
             .filter(|settings| logs_in_in_clear(settings, false))
             .map(|_| LOGIN_IN_CLEAR),
-        _ => secret(app, channel)?
-            .filter(|url| !url.trim().is_empty())
-            .and_then(|url| usable_url(url.trim(), channel.own_network).err()),
+        ChannelKind::Webhook | ChannelKind::Slack | ChannelKind::Teams | ChannelKind::Discord => {
+            secret(app, channel)?
+                .filter(|url| !url.trim().is_empty())
+                .and_then(|url| usable_url(url.trim(), channel.own_network).err())
+        }
+        // Nothing is sent, so nothing can go where it should not, and there
+        // is no vault entry to read.
+        ChannelKind::Screen => None,
     })
 }
 
@@ -327,11 +345,18 @@ pub async fn deliver(
     alert: &Alert,
     stage: Stage,
 ) -> Result<(), Undelivered> {
-    let secret = secret(app, channel)
-        .map_err(|err| Undelivered::Failed(err.message))?
-        .filter(|secret| !secret.is_empty());
+    let stored = || {
+        secret(app, channel)
+            .map(|secret| secret.filter(|secret| !secret.is_empty()))
+            .map_err(|err| Undelivered::Failed(err.message))
+    };
     match channel.kind {
+        // Never reached: `send` marks a screen channel from the alert's
+        // `screens` instead of delivering to it, and its test publishes an
+        // event. Nothing goes over the network and the vault is not read.
+        ChannelKind::Screen => Ok(()),
         ChannelKind::Email => {
+            let secret = stored()?;
             let settings = channel.email.clone().ok_or_else(|| {
                 Undelivered::Failed("this e-mail channel has no server set".into())
             })?;
@@ -363,9 +388,12 @@ pub async fn deliver(
                 .await
                 .map_err(Undelivered::Failed)
         }
-        kind => {
-            let url =
-                secret.ok_or_else(|| Undelivered::Failed("this channel has no URL set".into()))?;
+        kind @ (ChannelKind::Webhook
+        | ChannelKind::Slack
+        | ChannelKind::Teams
+        | ChannelKind::Discord) => {
+            let url = stored()?
+                .ok_or_else(|| Undelivered::Failed("this channel has no URL set".into()))?;
             // Trimmed: a URL saved before saves trimmed it may end in a
             // space or a newline, which the URL parser has always ignored.
             let url = usable_url(url.trim(), channel.own_network)
@@ -543,6 +571,69 @@ pub fn unknown_channel(app: &App, wanted: &[String]) -> AppResult<Option<String>
         .cloned())
 }
 
+/// The screen channels that are switched on: what [`screens_for`] chooses
+/// from and what `alerts.summary` counts against.
+pub fn enabled_screens(app: &App) -> AppResult<Vec<Channel>> {
+    let all: Vec<Channel> = app.store().list(CHANNELS)?;
+    Ok(all
+        .into_iter()
+        .filter(|channel| channel.kind == ChannelKind::Screen && channel.enabled)
+        .collect())
+}
+
+/// The screen channels an alert's firing notice reaches ([`Alert::screens`]):
+/// those of `channels` that are screen channels, switched on, in its
+/// audience and whose `min_severity` admits its severity now — the highest
+/// `min_severity` first, then by name ignoring case, then by id.
+///
+/// Most specific first, because a screen takes the first of these it listens
+/// to as the one that decides the sound, the repeats and the quiet hours: a
+/// channel kept for critical alerts says more about one than a channel that
+/// takes everything.
+pub fn screens_for(alert: &Alert, audience: &Audience, channels: &[Channel]) -> Vec<String> {
+    let mut reached: Vec<&Channel> = channels
+        .iter()
+        .filter(|channel| channel.kind == ChannelKind::Screen && channel.enabled)
+        .filter(|channel| match audience {
+            Audience::Everyone => true,
+            Audience::Only(wanted) => wanted.contains(&channel.id),
+        })
+        .filter(|channel| alert.severity >= channel.min_severity)
+        .collect();
+    reached.sort_by(|a, b| {
+        b.min_severity
+            .cmp(&a.min_severity)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    reached
+        .into_iter()
+        .map(|channel| channel.id.clone())
+        .collect()
+}
+
+/// Record that a notice went to the screen channels in `alert.screens`.
+///
+/// Nothing is delivered: the screens hear the notice from `alerts.changed`.
+/// What is recorded is that the engine announced it to them, through the
+/// same [`record`] as every delivery, so `last_sent_at` moves and
+/// `monitor.status_changed` says so. From `alert.screens`, fixed when the
+/// firing notice went out, rather than from the audience as it stands at the
+/// resolve: the resolved notice reaches exactly the screens that heard the
+/// firing one. Done in place — no task, no network, no retry — and a channel
+/// deleted since is skipped.
+fn mark_screens(app: &App, alert: &Alert, stage: Stage) {
+    for id in &alert.screens {
+        match app.store().get::<Channel>(CHANNELS, id) {
+            Ok(Some(channel)) if channel.kind == ChannelKind::Screen => {
+                record(app, &channel, alert, stage, Ok(1));
+            }
+            Ok(_) => {}
+            Err(err) => tracing::warn!(%err, "a screen channel could not be read"),
+        }
+    }
+}
+
 /// Send an alert to its channels, in the background: a slow webhook must
 /// never hold up polling.
 ///
@@ -552,6 +643,7 @@ pub fn unknown_channel(app: &App, wanted: &[String]) -> AppResult<Option<String>
 /// a firing notice waits for a window or a snooze to end, a resolved notice
 /// follows the firing notice it closes.
 pub fn send(app: &App, alert: &Alert, stage: Stage, audience: &Audience) {
+    mark_screens(app, alert, stage);
     let channels = match targets(app, audience) {
         Ok(channels) => channels,
         Err(err) => {
@@ -560,7 +652,9 @@ pub fn send(app: &App, alert: &Alert, stage: Stage, audience: &Audience) {
         }
     };
     for channel in channels {
-        if alert.severity < channel.min_severity {
+        // A screen channel is marked above, from the alert's `screens`, and
+        // never delivered to by audience.
+        if channel.kind == ChannelKind::Screen || alert.severity < channel.min_severity {
             continue;
         }
         let app = app.clone();
@@ -642,8 +736,13 @@ pub struct SaveParams {
     pub password: Option<String>,
     /// The webhook's receiver is on the person's own network, which lets its
     /// URL be `http://`. Absent leaves what is stored (off for a new
-    /// channel); only `false` is accepted for e-mail.
+    /// channel); only `false` is accepted for e-mail and for a screen
+    /// channel.
     pub own_network: Option<bool>,
+    /// A screen channel's settings, refused on any other kind. Absent or
+    /// `null` keeps what is stored (the defaults for a new channel); given,
+    /// it replaces what is stored whole, which is how the form sends it.
+    pub screen: Option<ScreenSettings>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -668,9 +767,74 @@ fn refused(field: &'static str, message: impl Into<String>) -> AppError {
     AppError::invalid(message).with_details(json!({"field": field}))
 }
 
+/// Why a screen channel takes no URL, password, mail server or receiver.
+const SENDS_NOTHING: &str = "a screen channel sends nothing over the network: it has no URL, password, mail server or receiver";
+
+/// Minutes since midnight of an `HH:MM` time of day, 24-hour, or `None`.
+fn minutes_of_day(text: &str) -> Option<u32> {
+    let (hours, minutes) = text.split_once(':')?;
+    let digits = |part: &str| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(hours) || !digits(minutes) {
+        return None;
+    }
+    let (hours, minutes): (u32, u32) = (hours.parse().ok()?, minutes.parse().ok()?);
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+}
+
+/// The refusals that are a screen channel's own (`docs/dev/spec-local-alerts.md`,
+/// "What a save refuses"). Each names the parameter it is about, so a form
+/// can show it there.
+fn validate_screen(params: &SaveParams) -> AppResult<()> {
+    // Even empty: a form that sends any of these has mistaken the channel
+    // for a webhook or an e-mail one, and should be told rather than ignored.
+    if params.url.is_some() {
+        return Err(refused("url", SENDS_NOTHING));
+    }
+    if params.password.is_some() {
+        return Err(refused("password", SENDS_NOTHING));
+    }
+    if params.email.is_some() {
+        return Err(refused("email", SENDS_NOTHING));
+    }
+    if params.own_network == Some(true) {
+        return Err(refused("own_network", SENDS_NOTHING));
+    }
+    let Some(screen) = &params.screen else {
+        return Ok(());
+    };
+    if screen.repeat_every_s != 0 && !(30..=3_600).contains(&screen.repeat_every_s) {
+        return Err(refused(
+            "repeat_every_s",
+            "repeat every 30 seconds to an hour, or not at all",
+        ));
+    }
+    if !(1..=100).contains(&screen.repeat_max) {
+        return Err(refused("repeat_max", "a sound rings 1 to 100 times in all"));
+    }
+    if let Some(quiet) = &screen.quiet {
+        let (from, to) = (minutes_of_day(&quiet.from), minutes_of_day(&quiet.to));
+        if from.is_none() || to.is_none() || from == to || quiet.days.is_empty() {
+            return Err(refused(
+                "quiet",
+                "quiet hours need a start and an end that differ, as HH:MM, and at least one day",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate(params: &SaveParams) -> AppResult<()> {
     if params.name.trim().is_empty() {
         return Err(refused("name", "give the notification channel a name"));
+    }
+    if params.kind == ChannelKind::Screen {
+        return validate_screen(params);
+    }
+    if params.screen.is_some() {
+        return Err(refused(
+            "screen",
+            "only a screen channel has sounds, repeats and quiet hours",
+        ));
     }
     if params.kind == ChannelKind::Email {
         let email = params
@@ -714,13 +878,31 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
         }
         _ => None,
     };
-    if let Some(existing) = &existing
-        && existing.kind.is_webhook() != params.kind.is_webhook()
-    {
-        return Err(refused(
-            "kind",
-            "a channel cannot change between e-mail and a webhook: the vault holds a password for one and a URL for the other, and either would be handed to a server nobody gave it to. Make a new channel instead",
-        ));
+    if let Some(existing) = &existing {
+        // Kinds change only within a family: the URL kinds, e-mail, screen.
+        // Screen first: neither it nor e-mail is a webhook, so the check
+        // below would let one become the other.
+        let screen = ChannelKind::Screen;
+        if (existing.kind == screen) != (params.kind == screen) {
+            let other = if existing.kind == screen {
+                params.kind
+            } else {
+                existing.kind
+            };
+            return Err(refused(
+                "kind",
+                format!(
+                    "make a new channel: a screen channel and a `{}` channel have nothing in common",
+                    other.as_str()
+                ),
+            ));
+        }
+        if existing.kind.is_webhook() != params.kind.is_webhook() {
+            return Err(refused(
+                "kind",
+                "a channel cannot change between e-mail and a webhook: the vault holds a password for one and a URL for the other, and either would be handed to a server nobody gave it to. Make a new channel instead",
+            ));
+        }
     }
     let id = existing
         .as_ref()
@@ -732,10 +914,100 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
             .or(existing.as_ref().map(|channel| channel.own_network))
             .unwrap_or(false);
 
-    // Everything is checked against the secret the channel will have once
-    // saved — the one given, or the one stored — before anything is
-    // written: a refused save leaves the vault as it was.
-    let key = channel_secret_id(&id);
+    let has_secret = match params.kind {
+        // Nothing of a screen channel is a secret: the vault is neither read
+        // nor written for one.
+        ChannelKind::Screen => false,
+        ChannelKind::Email
+        | ChannelKind::Webhook
+        | ChannelKind::Slack
+        | ChannelKind::Teams
+        | ChannelKind::Discord => keep_secret(app, &params, &id, own_network)?,
+    };
+    let screen = match params.kind {
+        ChannelKind::Screen => Some(
+            params
+                .screen
+                .map(days_in_order)
+                .or_else(|| existing.as_ref().and_then(|channel| channel.screen.clone()))
+                .unwrap_or_default(),
+        ),
+        _ => None,
+    };
+
+    let channel = Channel {
+        id,
+        name: params.name.trim().to_string(),
+        kind: params.kind,
+        enabled: params
+            .enabled
+            .or(existing.as_ref().map(|channel| channel.enabled))
+            .unwrap_or(true),
+        min_severity: params
+            .min_severity
+            .or(existing.as_ref().map(|channel| channel.min_severity))
+            // A screen makes a sound in a room: a new one starts with the
+            // alerts worth getting up for, where a webhook starts with all.
+            .unwrap_or(match params.kind {
+                ChannelKind::Screen => Severity::High,
+                _ => Severity::Info,
+            }),
+        email: match params.kind {
+            ChannelKind::Screen => None,
+            _ => params
+                .email
+                .or_else(|| existing.as_ref().and_then(|channel| channel.email.clone())),
+        },
+        own_network,
+        has_secret,
+        last_sent_at: existing.as_ref().and_then(|channel| channel.last_sent_at),
+        // A refusal recorded before is about the channel as it was, and this
+        // save has just passed the rules it named. Kept, it would go on
+        // telling the person to do what they have just done.
+        last_error: existing
+            .as_ref()
+            .and_then(|channel| channel.last_error.clone())
+            .filter(|error| !error.starts_with(NOTHING_SENT)),
+        created_at: existing
+            .as_ref()
+            .map(|channel| channel.created_at)
+            .unwrap_or(now),
+        updated_at: now,
+        builtin: existing.as_ref().is_some_and(|channel| channel.builtin),
+        screen,
+    };
+    app.store().put(CHANNELS, &channel.id, &channel)?;
+    app.audit(
+        "notify.channel.save",
+        None,
+        format!("Saved the notification channel `{}`", channel.name),
+        json!({"id": channel.id, "kind": channel.kind, "own_network": channel.own_network,
+               "screen": channel.screen}),
+    );
+    app.publish(
+        "monitor.status_changed",
+        &json!({"what": "channel", "channel_id": channel.id}),
+    );
+    Ok(channel)
+}
+
+/// Quiet days as they are stored: in order, Monday first, once each.
+fn days_in_order(mut screen: ScreenSettings) -> ScreenSettings {
+    if let Some(quiet) = &mut screen.quiet {
+        quiet.days.sort();
+        quiet.days.dedup();
+    }
+    screen
+}
+
+/// Check the secret a URL or e-mail channel will have once saved, then put
+/// it in the vault; whether it has one.
+///
+/// Everything is checked against the secret the channel will have once
+/// saved — the one given, or the one stored — before anything is written:
+/// a refused save leaves the vault as it was.
+fn keep_secret(app: &App, params: &SaveParams, id: &str, own_network: bool) -> AppResult<bool> {
+    let key = channel_secret_id(id);
     let given = if params.kind == ChannelKind::Email {
         params.password.clone()
     } else {
@@ -777,50 +1049,113 @@ pub fn save(app: &App, params: SaveParams) -> AppResult<Channel> {
         Some(given) => app.vault().put(&key, given)?,
         None => {}
     }
+    Ok(has_secret)
+}
 
-    let channel = Channel {
-        id,
-        name: params.name.trim().to_string(),
-        kind: params.kind,
-        enabled: params
-            .enabled
-            .or(existing.as_ref().map(|channel| channel.enabled))
-            .unwrap_or(true),
-        min_severity: params
-            .min_severity
-            .or(existing.as_ref().map(|channel| channel.min_severity))
-            .unwrap_or(Severity::Info),
-        email: params
-            .email
-            .or_else(|| existing.as_ref().and_then(|channel| channel.email.clone())),
-        own_network,
-        has_secret,
-        last_sent_at: existing.as_ref().and_then(|channel| channel.last_sent_at),
-        // A refusal recorded before is about the channel as it was, and this
-        // save has just passed the rules it named. Kept, it would go on
-        // telling the person to do what they have just done.
-        last_error: existing
-            .as_ref()
-            .and_then(|channel| channel.last_error.clone())
-            .filter(|error| !error.starts_with(NOTHING_SENT)),
-        created_at: existing
-            .as_ref()
-            .map(|channel| channel.created_at)
-            .unwrap_or(now),
+/// The id of the screen channel Nocturne ships with, named as the built-in
+/// rules are (`builtin.<name>`).
+pub const BUILTIN_SCREENS: &str = "builtin.screens";
+
+/// The built-in screen channel as a fresh installation gets it.
+pub fn builtin_screens(now: i64) -> Channel {
+    Channel {
+        id: BUILTIN_SCREENS.into(),
+        name: "Nocturne screens".into(),
+        kind: ChannelKind::Screen,
+        enabled: true,
+        min_severity: Severity::High,
+        email: None,
+        own_network: false,
+        has_secret: false,
+        last_sent_at: None,
+        last_error: None,
+        created_at: now,
         updated_at: now,
-    };
-    app.store().put(CHANNELS, &channel.id, &channel)?;
-    app.audit(
-        "notify.channel.save",
-        None,
-        format!("Saved the notification channel `{}`", channel.name),
-        json!({"id": channel.id, "kind": channel.kind, "own_network": channel.own_network}),
-    );
+        builtin: true,
+        screen: Some(ScreenSettings::default()),
+    }
+}
+
+/// Write the built-in screen channel if it is not there, at every start
+/// after the built-in rules and before the scheduler.
+///
+/// Finding it is the record that this has run: it cannot be deleted. Not
+/// finding it means a fresh installation or the first start of a version
+/// with screen channels. The desktop shell has shown a system notification
+/// for every announced high or critical alert whichever channels it went
+/// to; so that this does not quietly stop, every rule that names its own
+/// channels, and not this one, gets it added — once, audited once. Rules
+/// that name none already reach it. A person can take it off a rule
+/// afterwards, and it is never added again.
+///
+/// The channel is written last, so a start interrupted in between does this
+/// again: it finds nothing left to add, and at worst the audit entry is
+/// written twice.
+pub fn ensure_builtin_screens(app: &App) -> AppResult<()> {
+    if app
+        .store()
+        .get::<Channel>(CHANNELS, BUILTIN_SCREENS)?
+        .is_some()
+    {
+        return Ok(());
+    }
+    let now = app.state::<MonitorState>().now();
+    let mut joined = Vec::new();
+    for mut rule in app.store().list::<AlertRule>(RULES)? {
+        if rule.notify.is_empty() || rule.notify.iter().any(|id| id == BUILTIN_SCREENS) {
+            continue;
+        }
+        rule.notify.push(BUILTIN_SCREENS.into());
+        rule.updated_at = now;
+        app.store().put(RULES, &rule.id, &rule)?;
+        joined.push(rule.id);
+    }
+    if !joined.is_empty() {
+        joined.sort();
+        let rules = match joined.len() {
+            1 => "1 alert rule that names its own channels".to_string(),
+            count => format!("{count} alert rules that name their own channels"),
+        };
+        app.audit(
+            "alert.rule.screens_added",
+            None,
+            format!(
+                "Added the built-in screen channel to {rules}, so that the desktop keeps showing what it showed"
+            ),
+            json!({"rule_ids": joined}),
+        );
+        app.publish("monitor.status_changed", &json!({"what": "rules"}));
+    }
+    app.store()
+        .put(CHANNELS, BUILTIN_SCREENS, &builtin_screens(now))?;
     app.publish(
         "monitor.status_changed",
-        &json!({"what": "channel", "channel_id": channel.id}),
+        &json!({"what": "channel", "channel_id": BUILTIN_SCREENS}),
     );
-    Ok(channel)
+    Ok(())
+}
+
+/// A test of a screen channel. Nothing goes over the network: one event,
+/// which every screen listening to the channel plays as a test — whether or
+/// not the channel is switched on, as a test of any other channel is sent
+/// whether or not it is on — recorded as sent like any test, and audited.
+fn test_screens(app: &App, channel: &Channel) -> Value {
+    app.publish(
+        "notify.screen_tested",
+        &json!({"channel_id": channel.id, "name": channel.name}),
+    );
+    let now = app.state::<MonitorState>().now();
+    record(app, channel, &test_alert(now), Stage::Firing, Ok(1));
+    app.audit(
+        "notify.channel.test",
+        None,
+        format!(
+            "Sent a test to every screen listening to `{}`",
+            channel.name
+        ),
+        json!({"id": channel.id, "ok": true, "refused": false}),
+    );
+    json!({"sent": true, "attempts": 1})
 }
 
 /// The alert a test notification carries: clearly marked as one.
@@ -865,8 +1200,25 @@ pub fn register(router: &mut Router) {
         "notify.channels.delete",
         |app: App, params: IdParams| async move {
             let channel: Channel = app.store().require(CHANNELS, &params.id, "channel")?;
+            // As a built-in alert rule: its existence is the record that the
+            // first start of this version joined it to the rules, so it is
+            // switched off rather than deleted.
+            if channel.builtin {
+                return Err(AppError::forbidden(format!(
+                    "`{}` is the built-in screen channel and cannot be deleted; switch it off instead",
+                    channel.name
+                )));
+            }
             app.store().delete(CHANNELS, &params.id)?;
-            app.vault().delete(&channel_secret_id(&params.id))?;
+            match channel.kind {
+                // Nothing of it was ever in the vault.
+                ChannelKind::Screen => {}
+                ChannelKind::Email
+                | ChannelKind::Webhook
+                | ChannelKind::Slack
+                | ChannelKind::Teams
+                | ChannelKind::Discord => app.vault().delete(&channel_secret_id(&params.id))?,
+            }
             app.audit(
                 "notify.channel.delete",
                 None,
@@ -884,6 +1236,9 @@ pub fn register(router: &mut Router) {
         "notify.channels.test",
         |app: App, params: IdParams| async move {
             let channel: Channel = app.store().require(CHANNELS, &params.id, "channel")?;
+            if channel.kind == ChannelKind::Screen {
+                return Ok(test_screens(&app, &channel));
+            }
             let now = app.state::<MonitorState>().now();
             let alert = test_alert(now);
             let outcome = deliver_with_retries(&app, &channel, &alert, Stage::Firing).await;
