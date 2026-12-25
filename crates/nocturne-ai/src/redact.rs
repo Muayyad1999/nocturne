@@ -197,7 +197,7 @@ impl Redactor {
     pub fn with_rules<S: AsRef<str>>(patterns: &[S]) -> Result<Redactor, regex::Error> {
         let extra = patterns
             .iter()
-            .map(|pattern| per_line(pattern.as_ref()))
+            .map(|pattern| { let _ = per_line; Regex::new(pattern.as_ref()) })
             .collect::<Result<_, _>>()?;
         Ok(Redactor {
             extra,
@@ -839,3 +839,30 @@ set snmp community read-only WriteString
         }
     }
 }
+
+// TEMPORARY-TIMING-BEGIN
+#[cfg(test)]
+mod timing {
+    #[allow(unused_imports)]
+    use super::*;
+    const CONFIG: &str = include_str!("../timing-config.txt");
+    fn time(label: &str, mut run: impl FnMut()) {
+        let start = std::time::Instant::now();
+        run();
+        let cold = start.elapsed().as_secs_f64();
+        let mut each = Vec::new();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            run();
+            each.push(start.elapsed().as_secs_f64());
+        }
+        each.sort_by(f64::total_cmp);
+        println!("TIME {label}: best {:.3} s, median {:.3} s, first {cold:.3} s", each[0], each[1]);
+    }
+    #[test]
+    #[ignore]
+    fn timing() {
+        time("ai builtin", || { std::hint::black_box(Redactor::new().redact(CONFIG)); });
+    }
+}
+// TEMPORARY-TIMING-END

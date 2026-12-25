@@ -166,3 +166,38 @@ mod tests {
         assert!(!contains_fold("ab", "abc"));
     }
 }
+
+// TEMPORARY-TIMING-BEGIN
+#[cfg(test)]
+mod timing {
+    #[allow(unused_imports)]
+    use super::*;
+    const CONFIG: &str = include_str!("../../nocturne-ai/timing-config.txt");
+    fn time(label: &str, mut run: impl FnMut()) {
+        let start = std::time::Instant::now();
+        run();
+        let cold = start.elapsed().as_secs_f64();
+        let mut each = Vec::new();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            run();
+            each.push(start.elapsed().as_secs_f64());
+        }
+        each.sort_by(f64::total_cmp);
+        println!("TIME {label}: best {:.3} s, median {:.3} s, first {cold:.3} s", each[0], each[1]);
+    }
+    #[test]
+    #[ignore]
+    fn timing() {
+        time("logs clean, 20,000 lines", || {
+            let redactor = redactor();
+            for line in CONFIG.lines() { std::hint::black_box(clean(&redactor, line)); }
+        });
+        let plain: Vec<String> = (0..20_000).map(|n| format!("<189>{n}: SW{}: Nov 13 22:04:01: %LINEPROTO-5-UPDOWN: Line protocol on Interface GigabitEthernet1/0/{}, changed state to up", n % 90, n % 48)).collect();
+        time("logs clean, 20,000 ordinary log lines", || {
+            let redactor = redactor();
+            for line in &plain { std::hint::black_box(clean(&redactor, line)); }
+        });
+    }
+}
+// TEMPORARY-TIMING-END

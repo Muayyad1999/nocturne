@@ -1419,3 +1419,43 @@ mod tests {
         );
     }
 }
+
+// TEMPORARY-TIMING-BEGIN
+#[cfg(test)]
+mod timing {
+    #[allow(unused_imports)]
+    use super::*;
+    const CONFIG: &str = include_str!("../../nocturne-ai/timing-config.txt");
+    fn time(label: &str, mut run: impl FnMut()) {
+        let start = std::time::Instant::now();
+        run();
+        let cold = start.elapsed().as_secs_f64();
+        let mut each = Vec::new();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            run();
+            each.push(start.elapsed().as_secs_f64());
+        }
+        each.sort_by(f64::total_cmp);
+        println!("TIME {label}: best {:.3} s, median {:.3} s, first {cold:.3} s", each[0], each[1]);
+    }
+    #[allow(dead_code)]
+    fn patterns(only: Option<&str>) -> Vec<String> {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let mut out: Vec<String> = Vec::new();
+        for platform in registry.platforms() {
+            if only.is_some_and(|id| platform.profile.id != id) { continue; }
+            for pattern in &platform.profile.config.secrets {
+                if !out.contains(pattern) { out.push(pattern.clone()); }
+            }
+        }
+        out
+    }
+    #[test]
+    #[ignore]
+    fn timing() {
+        let all = patterns(None);
+        time("ops evidence text", || { std::hint::black_box(EvidenceRedactor::with(&all, Vec::new()).text(CONFIG)); });
+    }
+}
+// TEMPORARY-TIMING-END

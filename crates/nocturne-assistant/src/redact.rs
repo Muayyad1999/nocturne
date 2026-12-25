@@ -525,3 +525,50 @@ mod tests {
         assert!(!text.contains("L0ngEnoughSecret"), "{text}");
     }
 }
+
+// TEMPORARY-TIMING-BEGIN
+#[cfg(test)]
+mod timing {
+    #[allow(unused_imports)]
+    use super::*;
+    const CONFIG: &str = include_str!("../../nocturne-ai/timing-config.txt");
+    fn time(label: &str, mut run: impl FnMut()) {
+        let start = std::time::Instant::now();
+        run();
+        let cold = start.elapsed().as_secs_f64();
+        let mut each = Vec::new();
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            run();
+            each.push(start.elapsed().as_secs_f64());
+        }
+        each.sort_by(f64::total_cmp);
+        println!("TIME {label}: best {:.3} s, median {:.3} s, first {cold:.3} s", each[0], each[1]);
+    }
+    #[allow(dead_code)]
+    fn patterns(only: Option<&str>) -> Vec<String> {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        let mut out: Vec<String> = Vec::new();
+        for platform in registry.platforms() {
+            if only.is_some_and(|id| platform.profile.id != id) { continue; }
+            for pattern in &platform.profile.config.secrets {
+                if !out.contains(pattern) { out.push(pattern.clone()); }
+            }
+        }
+        out
+    }
+    #[test]
+    #[ignore]
+    fn timing() {
+        let all = patterns(None);
+        println!("TIME patterns of all device types: {}", all.len());
+        let open = || ChatRedactor { redactor: Redactor::with_rules(&all).unwrap(), known: Mutex::new(Vec::new()) };
+        time("assistant open (compile)", || { std::hint::black_box(open()); });
+        time("assistant scrub, one text, new chat", || { std::hint::black_box(open().scrub(CONFIG)); });
+        let chat = open();
+        time("assistant scrub, one text, same chat", || { std::hint::black_box(chat.scrub(CONFIG)); });
+        let rows = Value::Array(CONFIG.lines().map(|line| Value::String(line.to_string())).collect());
+        time("assistant scrub_json, 20,000 rows, new chat", || { std::hint::black_box(open().scrub_json(&rows)); });
+    }
+}
+// TEMPORARY-TIMING-END
