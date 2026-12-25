@@ -269,13 +269,17 @@ describe('an answer', () => {
       'the channel switched off': (screen) => screen.setChannels([screenChannel('builtin.screens', { enabled: false })]),
     };
     for (const [way, answer] of Object.entries(ways)) {
-      const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));
-      const alert = firing();
-      screen.announce(alert);
-      await pass(1_000);
-      answer(screen, alert);
-      await pass(3_000);
-      expect([way, screen.frequencies(), screen.speech.lines]).toEqual([way, [], []]);
+      for (const desktop of [true, false]) {
+        const screen = await started(screenHarness({ desktop, channels: SPEAKS }));
+        const alert = firing();
+        screen.announce(alert);
+        // In a browser its sound waited for this click, which came as soon as the alert did.
+        if (!desktop) screen.click();
+        await pass(1_000);
+        answer(screen, alert);
+        await pass(3_000);
+        expect([way, desktop, screen.frequencies(), screen.speech.lines]).toEqual([way, desktop, [], []]);
+      }
     }
     // What nobody can answer, a test and the end of an alert, a mute stops all the same.
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS }));

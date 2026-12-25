@@ -601,21 +601,18 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   /** Once sound runs and this tab plays: each alert held back that still rings sounds once, and so does a test. */
   const flushHeldBack = (): void => {
     if (!canPlay() || (heldBack.size === 0 && !test?.owed)) return;
-    const now = clock.now();
     const local = apis.localNow();
     // The strip has said for a while that sound waits, and somebody clicked:
     // it comes at once. Sound that began to run by itself, a moment after the
     // page did, may find a strip nobody has seen yet, and waits like any other.
     let atOnce = true;
     const heard = readHeard(memory);
-    const marks = readSilenced(memory);
     const items: BurstItem[] = [];
     for (const [id, slot] of heldBack) {
       const alert = alerts.get(id);
       const channel = alert && ringingChannel(alert, context());
-      if (!alert || !channel || snoozedAt(alert, now) || marks[id]) continue;
-      // Another tab of this browser played it meanwhile.
-      if ((heard[id]?.slot ?? -1) >= slot) continue;
+      // It does not ring here any more, or another tab of this browser played it meanwhile.
+      if (!alert || !channel || (heard[id]?.slot ?? -1) >= slot) continue;
       items.push(slotItem(alert, channel, slot, !heard[id]?.rang, true));
       atOnce &&= named(id, local);
     }
@@ -625,7 +622,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       items.push(testItem(test.channel));
       atOnce &&= named(`test:${test.channel.id}`, local);
     }
-    if (items.length === 0) return;
     if (atOnce) flush(items);
     else for (const item of items) burst.add(item);
   };

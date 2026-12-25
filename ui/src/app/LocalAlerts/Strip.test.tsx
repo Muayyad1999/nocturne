@@ -221,6 +221,17 @@ describe('the strip', () => {
     expect(assertive()?.textContent).toBe('High alert: Uplink errors');
   });
 
+  it('marks a simulated device as one and a real one not, and keeps in reach the words a narrow window cuts', async () => {
+    await startScreen();
+    await announce(firing({ severity: 'high', title: 'Uplink errors on the far side', device: 'AS1' }));
+    expect(strip()?.textContent).not.toContain('LAB');
+    for (const words of ['Uplink errors on the far side', 'AS1', 'Ringing']) {
+      expect(strip()?.querySelector(`[title="${words}"]`)?.textContent).toBe(words);
+    }
+    await announce(firing({ title: 'Core switch is not answering', device: 'R1', lab: true }));
+    expect(strip()?.querySelector('[data-lab]')?.textContent).toBe('CriticalCore switch is not answeringR1LABRinging');
+  });
+
   it('a press that began on another line does nothing, however long it was held', async () => {
     const started = await startScreen();
     await announce(firing({ severity: 'high', title: 'Uplink errors' }), 1_000);
@@ -350,7 +361,7 @@ describe('the strip', () => {
       expect.stringContaining('Fan speed high'),
       expect.stringContaining('Uplink errors'),
     ]);
-    expect(rows()[2]?.textContent).toContain('Resolved');
+    expect(rows()[2]?.querySelector('[id] > [data-tone="ok"]')?.textContent).toBe('Resolved');
     expect(rows().map((row) => row.getAttribute('data-tone'))).toEqual(['crit', 'crit', 'ok']);
     // Each button says which alert it is for.
     const silence = button('Silence here', rows()[1]!);
@@ -426,6 +437,7 @@ describe('the strip', () => {
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(strip()?.textContent).toContain('Test of Nocturne screens — no device is in trouble');
     expect(strip()?.getAttribute('data-tone')).toBe('info');
+    expect(strip()?.querySelector('[data-tone="info"]')?.textContent).toBe('Test');
     expect(strip()?.textContent).toContain('No sound yet: this browser plays sound only after you click on the page.');
     expect(button('Turn on sound here', strip()!)).toBeTruthy();
     act(() => button('Dismiss', strip()!).click());
