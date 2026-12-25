@@ -86,6 +86,21 @@ async fn a_link_made_by_hand_is_checked_against_the_reads_and_never_rewritten() 
     assert_eq!(held["id"], saved["id"]);
     assert_eq!(held["state"], "held");
     assert_eq!(held["ends"], link["ends"]);
+
+    // Nor does it go after a radio whose interface has another name now, as
+    // a link that was made by itself does.
+    net.read(
+        &tower,
+        &[master("to-house-7", A)],
+        &[peer("to-house-7", B, "house")],
+    )
+    .await;
+    let held = net.link().await;
+    assert_eq!(held["ends"][0]["interface"], "wlan1");
+    assert_eq!(
+        sentences(&held["held_by"]),
+        ["wlan1 is not among the radios TOWER-A reports"]
+    );
 }
 
 #[tokio::test(start_paused = true)]
