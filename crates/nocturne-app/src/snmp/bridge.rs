@@ -93,7 +93,7 @@ impl Ports {
     }
 
     /// The base table as far as it can be true.
-    fn sound_base(&self, interfaces: &Interfaces) -> BTreeMap<u32, u32> {
+    pub fn sound_base(&self, interfaces: &Interfaces) -> BTreeMap<u32, u32> {
         // There is no port nought. Where the table has one and goes on from
         // there, it counts from nought what every other table counts from
         // one, and all of it is off by one (SONiC).

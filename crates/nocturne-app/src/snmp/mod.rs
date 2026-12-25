@@ -28,6 +28,7 @@ mod arp;
 mod ask;
 mod bridge;
 pub mod interfaces;
+mod neighbors;
 pub mod session;
 mod text;
 
@@ -52,7 +53,7 @@ use crate::{inventory, profiles};
 pub use session::SnmpState;
 
 /// The kinds an agent can be asked for, in the order it is asked.
-pub const KINDS: [Kind; 2] = [Kind::MacTable, Kind::Arp];
+pub const KINDS: [Kind; 3] = [Kind::MacTable, Kind::Arp, Kind::Neighbors];
 
 /// What an agent answered: the rows, or that it has no such table — which is
 /// not the same as a table with nothing in it.
@@ -189,6 +190,10 @@ async fn read_from(
                 let answer = reader.arp().await;
                 snapshot.arp = settle.answer(answer, &mut reader.missing);
             }
+            Kind::Neighbors => {
+                let answer = reader.neighbors().await;
+                snapshot.neighbors = settle.answer(answer, &mut reader.missing);
+            }
             _ => {}
         }
     }
@@ -218,6 +223,8 @@ impl Settle<'_> {
         let missing = std::mem::take(missing);
         let (rows, code, messages) = match answer {
             Ok(Some(rows)) => (Some(rows), ProblemCode::Partial, missing),
+            // The reader may know more than that there is no table.
+            Ok(None) if !missing.is_empty() => (None, ProblemCode::Unsupported, missing),
             Ok(None) => (
                 None,
                 ProblemCode::Unsupported,
@@ -247,6 +254,9 @@ fn unsupported(kind: Kind) -> &'static str {
             "the agent has no MAC address table: it serves neither Q-BRIDGE-MIB nor BRIDGE-MIB"
         }
         Kind::Arp => "the agent has no ARP table: it does not serve IP-MIB",
+        Kind::Neighbors => {
+            "the agent has no table of neighbours: it serves neither LLDP-MIB nor CISCO-CDP-MIB"
+        }
         _ => "this is not read over SNMP",
     }
 }

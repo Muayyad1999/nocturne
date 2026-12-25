@@ -424,6 +424,8 @@ objects! {
         LLDP_REM_SYS_CAP_SUPPORTED = "lldpRemSysCapSupported" "1.0.8802.1.1.2.1.4.1.1.11";
         LLDP_REM_SYS_CAP_ENABLED = "lldpRemSysCapEnabled" "1.0.8802.1.1.2.1.4.1.1.12";
         LLDP_REM_MAN_ADDR_TABLE = "lldpRemManAddrTable" "1.0.8802.1.1.2.1.4.2";
+        LLDP_REM_MAN_ADDR_SUBTYPE = "lldpRemManAddrSubtype" "1.0.8802.1.1.2.1.4.2.1.1";
+        LLDP_REM_MAN_ADDR = "lldpRemManAddr" "1.0.8802.1.1.2.1.4.2.1.2";
         LLDP_REM_MAN_ADDR_IF_SUBTYPE = "lldpRemManAddrIfSubtype" "1.0.8802.1.1.2.1.4.2.1.3";
         LLDP_REM_MAN_ADDR_IF_ID = "lldpRemManAddrIfId" "1.0.8802.1.1.2.1.4.2.1.4";
         LLDP_REM_MAN_ADDR_OID = "lldpRemManAddrOID" "1.0.8802.1.1.2.1.4.2.1.5";

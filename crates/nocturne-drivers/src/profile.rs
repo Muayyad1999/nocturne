@@ -452,6 +452,11 @@ pub struct SnmpSpec {
     /// For an agent that keeps one MAC address table per VLAN.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mac_per_vlan: Option<SnmpMacPerVlan>,
+    /// A column of the maker's with the ifIndex each LLDP neighbour was heard
+    /// on, by `lldpRemIndex`: for an agent that leaves the port out of its
+    /// LLDP table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub neighbor_port: Option<String>,
 }
 
 /// What an agent has in `dot1dTpFdbPort`, the port an address was learned on.
@@ -1014,6 +1019,9 @@ fn check_snmp(problems: &mut Vec<String>, snmp: &SnmpSpec) {
             }
             check_tests(&mut problem, &entry.tests);
         }
+    }
+    if let Some(reason) = snmp.neighbor_port.as_deref().and_then(oid_problem) {
+        problems.push(format!("snmp.neighbor_port: {reason}"));
     }
     if let Some(per_vlan) = &snmp.mac_per_vlan {
         let mut problem = |text: String| problems.push(format!("snmp.mac_per_vlan: {text}"));
@@ -2640,6 +2648,7 @@ snmp:
         let silent = serde_json::to_value(SnmpSpec::default()).unwrap();
         assert_eq!(silent.get("mac_port"), None);
         assert_eq!(silent.get("mac_per_vlan"), None);
+        assert_eq!(silent.get("neighbor_port"), None);
 
         // A child has its parent's until it says something else.
         let child = registry

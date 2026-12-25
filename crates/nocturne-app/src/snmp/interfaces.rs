@@ -151,6 +151,11 @@ impl Interface {
         matches!(self.kind, Some(6 | 7 | 62 | 69 | 117))
     }
 
+    /// Whether it is the device itself (softwareLoopback).
+    pub fn is_loopback(&self) -> bool {
+        self.kind == Some(24)
+    }
+
     /// Whether a bridge may have it as a port: an Ethernet port, a group of
     /// them (ieee8023adLag), a radio (ieee80211, radioMAC), or something the
     /// agent has only its own word for (propVirtual).

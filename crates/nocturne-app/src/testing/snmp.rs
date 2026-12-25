@@ -32,6 +32,23 @@ pub struct Mib {
     objects: BTreeMap<Oid, Value>,
 }
 
+/// What a device says of itself in LLDP. A field that is empty is not sent.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Announces<'a> {
+    /// The address it gives for its chassis, and for its port too unless
+    /// that has a name.
+    pub mac: &'a str,
+    pub name: &'a str,
+    pub description: &'a str,
+    /// `lldpRemPortId` as an interface name, and `lldpRemPortDesc`.
+    pub port: &'a str,
+    pub port_description: &'a str,
+    /// The first octet of `lldpRemSysCapEnabled`.
+    pub capabilities: u8,
+    /// IPv4, to be managed under.
+    pub address: &'a str,
+}
+
 fn column(constant: &str) -> Oid {
     constant.parse().expect("an OID constant")
 }
@@ -155,6 +172,50 @@ impl Mib {
             &[port],
             name,
         )
+    }
+
+    /// A row of `lldpRemTable`, under whatever index this agent gives it.
+    pub fn neighbour(&mut self, index: &[u32], says: &Announces<'_>) -> &mut Mib {
+        // macAddress(4) of a chassis; macAddress(3) and interfaceName(5) of
+        // a port.
+        self.cell(oids::LLDP_REM_CHASSIS_ID_SUBTYPE, index, 4).cell(
+            oids::LLDP_REM_CHASSIS_ID,
+            index,
+            Value::OctetString(octets(says.mac)),
+        );
+        if says.port.is_empty() {
+            self.cell(oids::LLDP_REM_PORT_ID_SUBTYPE, index, 3).cell(
+                oids::LLDP_REM_PORT_ID,
+                index,
+                Value::OctetString(octets(says.mac)),
+            );
+        } else {
+            self.cell(oids::LLDP_REM_PORT_ID_SUBTYPE, index, 5).cell(
+                oids::LLDP_REM_PORT_ID,
+                index,
+                says.port,
+            );
+        }
+        for (column, text) in [
+            (oids::LLDP_REM_PORT_DESC, says.port_description),
+            (oids::LLDP_REM_SYS_NAME, says.name),
+            (oids::LLDP_REM_SYS_DESC, says.description),
+        ] {
+            self.cell(column, index, text);
+        }
+        self.cell(
+            oids::LLDP_REM_SYS_CAP_ENABLED,
+            index,
+            Value::OctetString(vec![says.capabilities, 0]),
+        );
+        if !says.address.is_empty() {
+            let address: std::net::Ipv4Addr = says.address.parse().expect("an IPv4 address");
+            let mut at = index.to_vec();
+            at.extend([1, 4]);
+            at.extend(arcs(&address.octets()));
+            self.cell(oids::LLDP_REM_MAN_ADDR_IF_SUBTYPE, &at, 2);
+        }
+        self
     }
 
     /// An entry of `ipNetToMediaTable`.
