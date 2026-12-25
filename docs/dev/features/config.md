@@ -18,39 +18,111 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   CLI access or whose profile defines no config command are reported as
   skipped with the reason, not failed. Job result:
   `{backed_up, unchanged, changed, skipped: [{device_id, reason}], failed: [{device_id, error}]}`.
-* A changed running-config publishes `config.changed {device_id, kind,
+* A changed configuration publishes `config.changed {device_id, kind,
   version_id, previous_id, added, removed}` and audits it. First-ever backup
   publishes `config.first_backup`.
-* `config.unsaved` → devices whose latest running and startup differ
-  (ignoring what the profile ignores), with the diff size. Only meaningful
-  where both kinds were fetched; say so otherwise.
+* A change of ours that saves leaves a startup-config which nobody has read
+  yet. The next backup stores it, recognises it — it means the same as the
+  running-config that change left — and publishes `config.saved {device_id,
+  name, version_id, change_id}` instead of `config.changed`: no audit entry, no
+  "configuration changed" an hour later for lines that were planned, approved
+  and recorded with the change. The backup's own outcome is `unchanged`. A
+  startup-config that holds what an *older* change had left, after something
+  else was saved in between, is somebody going back, and that is news.
+* `config.unsaved {device_ids?, filter?}` → `{devices: [{device_id, name, lab,
+  running_version_id, startup_version_id, added, removed, fetched_at}], saved,
+  not_comparable: [{device_id, name, lab, reason}]}`: devices whose running and
+  startup configuration differ in what they mean (comments and what the profile
+  ignores aside), as the last backup read the two in one session. A device of
+  which only one could be read is in `not_comparable` with the reason, never
+  counted as saved. The lines themselves: `config.diff {device_id, unsaved: true}`.
 * Setting `config`: `{keep_versions: 200, backup_startup: true,
   backup_on_change_event: true, concurrency: 6}`. Retention prunes the oldest
-  versions per device beyond `keep_versions` but never the newest, and never
+  versions per device and kind beyond `keep_versions` but never the newest, and never
   one referenced by a change record (`changes` marks those through
   `config.pin {version_id, reason}` / `config.unpin`).
 * When `backup_on_change_event` is on, a `logs.config_changed {device_id}`
   event (the log feature raises it from syslog like `%SYS-5-CONFIG_I`) queues
   a backup of that device, debounced 60 s.
 
+## Versions
+
+Running and startup are two histories, each with its own versions, never one
+count: a change that saves is one new version in each.
+
+* **Number.** A person says "version 3 of SW1", and so does everything a person
+  reads: `number` counts from 1 per device and kind, is never given to another
+  version, and stays when older versions go. The `id` counts over all devices
+  together; methods, events and links use it, and no screen shows it. Versions
+  stored by the change engine are numbered in the order they came, the first
+  time anybody asks for them and before any of them is removed.
+* **From when, until when.** `first_seen` is when the content was first read:
+  that is the date of a version, and it is known to within two looks at the
+  device. `last_seen` is when a backup last returned the same content.
+  `replaced_at` is when another version took its place, absent while it is the
+  newest; it stays true after that other version has been deleted.
+* **What it changed.** `added` and `removed` are lines, counted as the
+  comparison with `previous_id` shows them — an edit in place is +1 −1, not
+  "+0 lines". `previous_id`/`previous_number` name the version before it that is
+  *still kept*: when the ones in between have been deleted, the counts are made
+  again against the one that is left, and whoever shows them says which versions
+  are missing in between. The oldest version kept has no counts; it is not +0.
+* **Whose doing.** `changes: [{id, role, title?, state?, gone?}]` are the changes
+  of ours the version belongs to. `before`: what the change was sent to and
+  needs for its way back. `after`: what it left. `saved`: the startup-config it
+  wrote itself, which only the change's own record can prove; without that proof
+  the role stays `after`. `title` and `state` come from `changes.get`, asked by
+  name; without the change feature the id is all there is, and a change whose
+  record has been deleted is `gone`.
+* **Deleting.** `config.delete` never takes a pinned version, and takes the
+  newest one only when a whole history is deleted: the next backup is compared
+  with it. With `dry_run: true` it answers the same and deletes nothing, so that
+  what goes is named before it goes. A deletion is audited by numbers ("Deleted
+  versions 1, 3, 4 of the running-config of `SW1`") and publishes
+  `config.deleted {device_ids, version_ids}`. A later backup counts on from the
+  last number, also after everything was deleted.
+
 ## Reading (contract)
 
 | Method | Params → Result |
 |---|---|
-| `config.devices` | `{filter?}` → `[{device_id, name, profile, running: {version_id, fetched_at, lines, sha256}?, startup: {..}?, versions, last_change_at?, last_error?}]` — the backup coverage table |
-| `config.versions` | `{device_id, kind?: "running", limit?, before_id?}` → `[ConfigVersion{id, device_id, kind, sha256, lines, bytes, first_seen, last_seen, origin, pinned}]` |
+| `config.devices` | `{device_ids?, filter?}` → `[{device_id, name, profile, lab, running: {version_id, number, versions, fetched_at, lines, sha256}?, startup: {..}?, versions, last_change_at?, last_error?, last_attempt_at?, skipped?}]` — the backup coverage table. `running.versions` and `startup.versions` count one history each; the outer `versions` is their sum. |
+| `config.versions` | `{device_id, kind?: "running", limit?: 50, before_id?}` → `[ConfigVersion{id, number, device_id, kind, sha256, lines, bytes, first_seen, last_seen, replaced_at?, origin, pinned, pin_reasons?, note?, previous_id?, previous_number?, added?, removed?, changes?}]`, newest first, at most 500. Or `{version_ids: [..]}` (at most 500): those versions, in the order asked, without the ones that are no longer kept — for whoever holds ids and shows numbers, as a change does. |
 | `config.get` | `{version_id, redact?: true}` → `{version, text, redacted: bool}` |
 | `config.latest` | `{device_id, kind?, redact?}` → same, or `not_found` with "no backup yet" |
-| `config.diff` | `{a: version_id, b: version_id, context?: 3, redact?: true}` or `{device_id, kind?}` (latest vs previous) → `{a, b, diff: TextDiff, sections: [{path: [..], added, removed}]}` — `sections` groups the change by the configuration section it is in (interface, router, line…) using the profile's syntax |
-| `config.compare` | `{a: {device_id}|{version_id}, b: …, redact?}` → diff between two devices (for "why does SW2 behave differently from SW1") |
-| `config.search` | `{query, regex?: false, case?: false, filter?, kind?: "running", context?: 1, limit?: 500}` → `{matches: [{device_id, name, version_id, line_no, section: [..], line, before: [..], after: [..]}], devices_searched, devices_matched, truncated}` — over the latest version of every device. Invalid regex → `invalid` with the regex error. Always redacted. |
+| `config.diff` | `{a: version_id, b: version_id, context?: 3, redact?: true}` or `{device_id, kind?}` (latest vs previous) or `{device_id, unsaved: true}` (`a` is what is saved, `b` what runs, from the last backup; `invalid` with the reason when that cannot be known) → `{a, b, diff: TextDiff, sections: [{path: [..], added, removed}], redacted}` — `sections` groups the change by the configuration section it is in (interface, router, line…) using the profile's syntax |
+| `config.compare` | `{a: {device_id}|{version_id}, b: …, kind?, hide_own?: false, context?: 3, redact?: true}` → diff between two devices (for "why does SW2 behave differently from SW1"). With `hide_own` also `own: {lines: [{old_line, new_line, old, new}], a: {names, addresses}, b: {..}}`, see below. |
+| `config.search` | `{query, regex?: false, case?: false, filter?, kind?: "running", context?: 1, limit?: 500}` → `{matches: [{device_id, name, version_id, version_number, line_no, section: [..], line, before: [..], after: [..]}], devices_searched, devices_matched, truncated}` — over the latest version of every device. Invalid regex → `invalid` with the regex error. Always redacted. |
 | `config.missing` | `{query, regex?, filter?}` → devices whose latest config does **not** contain the line/pattern |
 | `config.export` | `{dir, filter?, redact?: false}` → writes `<dir>/<device name>.<kind>.cfg`; local access only; refuses a non-empty directory that is not a previous export (marker file) |
-| `config.delete` | `{device_id}` or `{version_ids}` → removes stored versions (not pinned ones) |
+| `config.delete` | `{version_ids, dry_run?}` or `{device_id, kind?, replaced_before?, dry_run?}` → `{deleted, kept_pinned: [id], kept_newest: [id], versions: [{id, number, kind, lines, first_seen}], dry_run}`. `replaced_before` takes the versions another one had replaced by that time: what was in force on that day can still be looked up. |
+
+**Two devices** differ in lines that only say they are two devices. `hide_own`
+sets those aside, and is strict, because a comparison that hides a real
+difference is worse than none: a line counts as the devices' own only when
+nothing else in it differs; a name stands for a name in the same role ("to SW2"
+on SW1, "to SW1" on SW2); an address counts only where the two *cannot* be equal,
+that is in one and the same network, or as the single address of a loopback. The
+same VLAN with an address of another network stays a difference: it is what
+somebody compares two switches to find. Lines set aside are in neither count,
+stay among the lines of the diff as unchanged ones, and are returned in `own`
+with the names and addresses that were taken for each device's own.
 
 Redaction: `Redactor` with the profile's `config.secrets` patterns added.
 `redact: false` returns the stored text and audits "viewed unredacted
 configuration of X".
+
+## Addresses other screens link to
+
+| Address | Shows |
+|---|---|
+| `/config?device=<id>` or `/config/history?device=<id>` | its history, the newest version on what it changed |
+| `…&kind=startup` | the history of its startup-config |
+| `…&version=<version id>` | one version, on what it changed; `&view=text` its whole text |
+| `…&version=<id>&against=<id>` | two versions of it, the older one in `against` |
+| `…&version=<id>&view=text&line=<n>&q=<words>` | that line, marked, with a search in hand (`&regex=1`, `&case=1`) |
+| `…&view=unsaved` | the lines a restart would lose |
+| `…&view=device` | its comparison with another device; `&with=<device id>` says which, `&own=hide` leaves out names and addresses |
 
 ## Compliance
 
@@ -119,7 +191,8 @@ Events: `compliance.finished {run_id, summary}`.
 Backups against fake devices (first backup, unchanged second, changed third →
 event + audit + diff; startup vs running → `config.unsaved`; a device that
 fails; a monitor-only device skipped; cancellation mid-job; concurrency
-bound); retention incl. pinned versions; search (plain, regex, section path,
+bound); the history (numbers, dates, lines added and removed, the copy a change
+saved, unsaved lines, deletion and what stays); retention incl. pinned versions; search (plain, regex, section path,
 context lines, redaction of secrets in results, invalid regex); diff sections;
 compare; export/refusal; every `Check` variant with pass/fail/not-applicable
 cases incl. `each` semantics and whitespace normalisation; every built-in

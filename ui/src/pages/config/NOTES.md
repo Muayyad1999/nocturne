@@ -1,10 +1,9 @@
 # Configuration screen — working notes
 
 Author: screens-config slice.
-Owned paths: `ui/src/pages/config/`, `ui/tests/config.spec.ts`,
-`ui/tests/config.shots.ts`. `ui/src/api/types/config.ts` was already written
-by the backend's author and is complete and accurate; nothing here needed to
-change it.
+Owned paths: `ui/src/pages/config/`, `ui/src/api/types/config.ts`,
+`ui/tests/config.spec.ts`, `ui/tests/config-versions.spec.ts`,
+`ui/tests/config-support.ts`, `ui/tests/config.shots.ts`.
 
 ## Shape
 
@@ -12,11 +11,18 @@ change it.
 index.tsx          the route: five tabs, the URL state, the palette commands
 data.ts            every query and mutation this screen makes, in one place
 methods.ts         `app.methods`, to leave out what a build cannot do
+place.ts           where in a history somebody is, as an address        (unit tested)
+wording.ts         what the history says: numbers, dates, whose doing   (unit tested)
 vocab.ts           words, tones, capture states, the diff projection   (unit tested)
 redaction.ts       finding and describing `<secret:N>` placeholders    (unit tested)
 find.ts            searching inside one configuration, locally         (unit tested)
 Backups.tsx        coverage table, unsaved changes, per-device job outcomes
-History.tsx        one device: versions, the text, two versions compared
+History.tsx        one device's history: which of the panes below is shown
+VersionList.tsx    the versions: number, when, +/− lines, whose doing
+VersionPane.tsx    one version: what it changed, beside it its whole text
+WholeText.tsx      the text with its search; a hit opens here, at its line
+Compare.tsx        another device beside this one; running against startup
+DeleteVersions.tsx letting old versions go, named by the engine first
 ConfigView.tsx     the read-only CodeMirror viewer                     (lazy)
 IntendedEditor.tsx the editable twin of it                            (lazy)
 editor.ts          theme, highlighter, secret markers, search marks   (lazy, shared)
@@ -32,24 +38,54 @@ reveal.ts          asking once per session to see secrets
 ```
 
 Methods used: `config.devices`, `config.unsaved`, `config.backup`,
-`config.versions`, `config.get`, `config.diff`, `config.search`,
-`config.missing`, `config.pin`, `config.unpin`, `config.restore`,
+`config.versions`, `config.get`, `config.diff`, `config.compare`,
+`config.delete`, `config.search`, `config.missing`, `config.pin`,
+`config.unpin`, `config.restore`,
 `config.intended.get` / `.set` / `.clear`, `config.drift`,
 `config.drift.fix`; `compliance.policies.list`, `compliance.policies.save`,
 `compliance.run`, `compliance.results`, `compliance.runs`,
 `compliance.remediate`, `compliance.test`; `jobs.get`, `jobs.cancel`;
 `devices.list`; `app.methods`.
-Events: `config.changed`, `config.first_backup`, `config.deleted`,
-`config.pinned`, `config.intended_changed`, `compliance.finished`,
-`compliance.policies_changed`, `jobs.changed`, `devices.changed`.
+Events: `config.changed`, `config.first_backup`, `config.saved`,
+`config.deleted`, `config.pinned`, `config.intended_changed`,
+`compliance.finished`, `compliance.policies_changed`, `changes.changed` (a
+version carries the name and the state of its change), `jobs.changed`,
+`devices.changed`.
 
 Not used here: `config.export` (a local-filesystem path belongs in a dialog
-that can browse one, which the design system has no component for yet) and
-`config.delete` (deleting captures is retention's job, and a button for it
-next to "Restore" invites the wrong click). Both are noted below.
+that can browse one, which the design system has no component for yet). Noted
+below.
 
 ## Decisions
 
+* **A version opens on what it changed.** That is the question somebody
+  reading a history has; the text is one tab away. The first version has
+  nothing before it and opens on its text. Whoever is reading texts goes on
+  reading texts when they pick the next version: the tab is theirs, not the
+  version's.
+* **Opening is a step, refining is not.** A version, a tab, a comparison are
+  pushed onto the browser's history; what is typed into the search and the
+  box that hides names replace the address they started from. Back therefore
+  leads to the thing before, never through eleven letters of a search.
+* **Numbers people say, ids machines use.** Every version is shown by its
+  number in the history of its own device. The id is in links and nowhere on
+  the screen: it counts over all devices together, and "version 13" of a
+  switch that has three is a riddle.
+* **What is missing is said.** Between version 9 and version 4 the list says
+  that 5 to 8 are no longer kept, and the comparison of 9 says that it is what
+  all five changed together. A jump in the numbers would otherwise look like a
+  fault, and five changes like one.
+* **Hiding names is off until somebody asks for it, and says what it hid.**
+  How many lines, which, and what was taken for each device's own. The engine
+  decides which lines those are; the rule is in `docs/dev/features/config.md`.
+* **A deletion is the engine's plan first.** The dialog shows what
+  `config.delete` with `dry_run` answers, and then deletes exactly those ids:
+  a version that came or was pinned while the dialog stood open is not taken
+  along. It is reached from a menu, away from *Restore*.
+* **The words about secrets speak for what is on screen.** A comparison
+  without a placeholder in it says that there are none *in the lines shown
+  here*: the configuration they are from may well have some, and saying "this
+  configuration has none" there contradicted the text beside it.
 * **Four states, not one.** "Never captured", "captured and empty", "could
   not be read" and "not backed up on purpose" are four different answers and
   `captureState` keeps them apart everywhere: the coverage table says
@@ -139,10 +175,6 @@ next to "Restore" invites the wrong click). Both are noted below.
   version id — would make this reliable instead of nearly reliable.
 * **`jobs.list` omits `result`,** so a page that wants outcomes has to
   `jobs.get` each job. Fine for one followed job, awkward for a history.
-* **`config.drift` returns a `TextDiff` without the two `ConfigVersion`
-  records** that `config.diff` returns, so rendering it through the same
-  component needs two placeholder version records. Returning the same
-  `DiffResult` shape (with `sections`) would let one component serve both.
 * **Setting an `enable secret` on a lab node locks Nocturne out of it.** Not
   a bug — the device's credential has no enable secret — but it means the
   obvious way to get a redactable secret into a test configuration breaks the
@@ -168,9 +200,6 @@ next to "Restore" invites the wrong click). Both are noted below.
 * **Compliance score over time** from `compliance.runs` — the data is there
   (the screen already reads it to know whether anything has ever been run); a
   Sparkline in the score Stat is the whole job.
-* **`config.compare`** (two different devices, "why does SW2 behave
-  differently from SW1") — the `VersionDiff` component takes its result shape
-  unchanged, so this is a device picker and a call.
 
 ## What looking at it changed
 
@@ -262,19 +291,26 @@ next to "Restore" invites the wrong click). Both are noted below.
 
 ## State at hand-off
 
-* `pnpm --dir ui test`: the suite passes, 41 of them new here
-  (`vocab.test.ts`, `redaction.test.ts`, `find.test.ts`, `Quoted.test.ts`).
-* `tests/config.spec.ts`: 6 tests against a real `nocturne-server` with real
-  simulated IOS switches behind it. They back up a device that had never been
-  captured, back up four at once (one of them unreachable, so its failure and
-  the engine's reason are asserted), change a switch **at its own console**
-  and compare the two resulting versions, search the whole network, run the
-  built-in hardening policy and read its findings, and hand a drift to the
-  change pipeline — then check through the API that the device's running
-  configuration is byte-for-byte unchanged. Every test asserts the console is
-  clean.
-* `tests/config.shots.ts`: 28 PNGs into `tests/shots/config/` — 14 per
-  theme, at 1440×900 and 1280×720, with the dock open and closed.
+* Unit tests of this folder (`pnpm --dir ui exec vitest run src/pages/config`):
+  the pure modules, and as components the history, the version list, the
+  comparison, the text with its search, two devices, the deletion and the hits
+  of the search. CodeMirror needs a browser to lay out lines, so what it is
+  *told* is looked at there and what it *shows* in the browser tests.
+* `tests/config.spec.ts`: a device that had never been captured; four backed up
+  at once (one of them unreachable, so its failure and the engine's reason are
+  asserted); a switch changed **at its own console** and the two versions
+  compared; the whole network searched; the built-in hardening policy run and
+  its findings read; a drift handed to the change pipeline — then the API is
+  asked whether the device's running configuration is byte-for-byte unchanged.
+* `tests/config-versions.spec.ts`: a version opens on what changed; unsaved
+  lines and what becomes of them once they are saved; two switches compared
+  without their own names; a hit of the search at its line; the copy a change
+  of ours saved; old versions deleted and a pinned one kept.
+* Both start a real `nocturne-server` with simulated IOS switches behind it,
+  and assert that the console stays clean. What they share is in
+  `tests/config-support.ts`.
+* `tests/config.shots.ts` writes pictures into `tests/shots/config/`, in both
+  themes, at 1440×900, 1280×720 and 390×844.
 * `pnpm --dir ui build` is clean (typecheck of both projects, then the
   bundle). The Configuration route's own chunk is 68 kB (21 kB gzipped) and
   the CodeMirror chunk (212 kB) is reachable only through the dynamic

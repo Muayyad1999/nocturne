@@ -36,9 +36,26 @@ in `nocturne-drivers` (two `collapsible_if` lints), so it has to be run with
 ## Decisions (keep; they go into the final report)
 
 - `db.rs` keeps this feature's own tables beside the core's `configs`:
-  `config_meta` (last_seen, bytes), `config_pins`, `compliance_runs`,
-  `compliance_findings`. SQLite has no unsigned integers, so sizes round-trip
-  through `i64`.
+  `config_meta` (last_seen, bytes), `config_pins`, `config_numbers` and
+  `config_counters` (a version's number in its own history, and how far a
+  history has been counted), `config_deltas` (lines added and removed, and
+  against which version they were counted), `config_spans` (when a version
+  stopped being the newest, once the one that replaced it is deleted),
+  `config_saves` (a startup-config that holds what a change of ours left),
+  `compliance_runs`, `compliance_findings`. SQLite has no unsigned integers, so
+  sizes round-trip through `i64`.
+- The change engine writes into `configs` without this feature knowing, so
+  nothing beside it is filled in where versions are stored. Numbers are given
+  when somebody asks and before anything is removed (`db::number`); counts when
+  a list is made (`versions::with_deltas`), and again when the version they were
+  counted against is gone.
+- Counting compares the stored texts and not the redacted ones: redacting is by
+  far the most work in a comparison, one value becomes one placeholder on its
+  own line, so the same lines differ. Only where a secret may run over several
+  lines (a private key) are both redacted first (`redact::may_span_lines`).
+- `own.rs` sets the lines aside in which two devices *have to* differ. It works
+  on the stretches that differ, never on the texts before they are compared, so
+  hiding names cannot make a difference where there was none.
 - Compliance evaluates the configuration **as stored**, never the redacted
   form — a rule about a community called `public` could not fire against
   `<secret:1:weak>`. Only the evidence that leaves the crate is redacted, and
