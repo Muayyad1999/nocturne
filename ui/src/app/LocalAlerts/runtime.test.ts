@@ -502,6 +502,18 @@ describe('a test of a channel', () => {
     expect(screen.sirens()).toBe(1);
     screen.runtime.dismissTest();
     expect(screen.lines()).toEqual([]);
+
+    // What no click and no choice on this screen can change comes first.
+    const silent = [screenChannel('builtin.screens', {}, { sounds: { critical: 'none', high: 'none', medium: 'none', low: 'none', info: 'none' } })];
+    for (const [options, silence] of [
+      [{ noAudio: true, prefs: { sound: false } }, 'No sound in this browser'],
+      [{ channels: silent, prefs: { sound: false } }, 'Sound is off on this screen'],
+      [{ channels: silent }, 'Nocturne screens has no sound for any severity'],
+    ] as const) {
+      const other = await started(screenHarness(options));
+      other.emit('notify.screen_tested', tested);
+      expect(other.lines()).toMatchObject([{ kind: 'test', silence, heldBack: false }]);
+    }
   });
 
   it('asked for twice in a row is one sound, and is said once', async () => {

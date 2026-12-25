@@ -105,9 +105,8 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
 function openDatabase(idb: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const open = idb.open(OWN_SOUND_DB.name, OWN_SOUND_DB.version);
-    open.onupgradeneeded = () => {
-      if (!open.result.objectStoreNames.contains(OWN_SOUND_DB.store)) open.result.createObjectStore(OWN_SOUND_DB.store);
-    };
+    // Only when this browser has no such database yet: there has been one version of it.
+    open.onupgradeneeded = () => void open.result.createObjectStore(OWN_SOUND_DB.store);
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error ?? new Error('IndexedDB could not be opened'));
     open.onblocked = () => reject(new Error('IndexedDB is held open by an older version of this page'));

@@ -303,3 +303,79 @@ export function fakeStorage(): Storage {
     setItem: (key, value) => void values.set(key, String(value)),
   };
 }
+
+/**
+ * An `indexedDB` that keeps what it is given, as much of it as a page that
+ * keeps one thing uses: a request succeeds in one task, and its transaction
+ * completes in a later one. `refuses`: the database does not open (`open`),
+ * another page holds it open (`blocked`), or what was written is not kept in
+ * the end (`commit`: no room left).
+ */
+export function fakeIndexedDb(refuses: 'open' | 'blocked' | 'commit' | null = null) {
+  const stores = new Map<string, Map<unknown, unknown>>();
+  const count = { opened: 0, closed: 0 };
+
+  const transactionOn = (name: string, mode: IDBTransactionMode) => {
+    const kept = stores.get(name);
+    if (!kept) throw new DOMException(`There is no object store ${name}.`, 'NotFoundError');
+    const draft = new Map(kept);
+    const transaction = {
+      error: null as DOMException | null,
+      oncomplete: null as (() => void) | null,
+      onabort: null as (() => void) | null,
+      objectStore: () => ({
+        put: (value: unknown, key: unknown) => request(() => void draft.set(key, structuredClone(value))),
+        get: (key: unknown) => request(() => draft.get(key)),
+        delete: (key: unknown) => request(() => void draft.delete(key)),
+      }),
+    };
+    const end = () => {
+      if (refuses === 'commit' && mode === 'readwrite') {
+        transaction.error = new DOMException('There is no room left.', 'QuotaExceededError');
+        transaction.onabort?.();
+        return;
+      }
+      stores.set(name, draft);
+      transaction.oncomplete?.();
+    };
+    const request = (work: () => unknown) => {
+      const asked = { result: undefined as unknown, onsuccess: null as (() => void) | null };
+      setTimeout(() => {
+        asked.result = work();
+        asked.onsuccess?.();
+        setTimeout(end);
+      });
+      return asked;
+    };
+    return transaction;
+  };
+
+  const open = () => {
+    const asked = {
+      result: {
+        createObjectStore: (name: string) => void stores.set(name, new Map()),
+        transaction: transactionOn,
+        close: () => void (count.closed += 1),
+      },
+      error: null as DOMException | null,
+      onupgradeneeded: null as (() => void) | null,
+      onsuccess: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onblocked: null as (() => void) | null,
+    };
+    setTimeout(() => {
+      if (refuses === 'blocked') asked.onblocked?.();
+      else if (refuses === 'open') {
+        asked.error = new DOMException('The page may not keep anything.', 'SecurityError');
+        asked.onerror?.();
+      } else {
+        count.opened += 1;
+        if (stores.size === 0) asked.onupgradeneeded?.();
+        asked.onsuccess?.();
+      }
+    });
+    return asked;
+  };
+
+  return { count, indexedDB: { open } as unknown as IDBFactory };
+}
