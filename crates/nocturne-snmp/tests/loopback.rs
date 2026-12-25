@@ -820,7 +820,8 @@ async fn strays_do_not_make_the_client_wait_any_longer() {
                 device.send_to(b"nobody asked", from).await.unwrap();
                 a_moment().await;
             }
-            // Two more: tokio's timers go off at whole milliseconds, the next one after theirs.
+            // Past the timeout, not up to it: tokio lets a timer go off at the next whole
+            // millisecond.
             tokio::time::advance(TIMEOUT / 4 + Duration::from_millis(2)).await;
         }
     };

@@ -192,10 +192,10 @@ async fn an_error_message_from_a_device_is_redacted_too() {
     }
 }
 
-/// A question goes to every screen that is open, and stays in the chat for as
-/// long as it waits. What the model wants to run can hold a secret somebody
-/// told it in so many words, and whoever answers from another desk is not to
-/// read it there.
+/// What somebody types is given to the model as it is, so what the model wants
+/// to run can hold a secret all the same. The question about it is put in an
+/// event and kept with the chat until it is answered: it says what would run,
+/// and in the secret's place that there is one.
 #[tokio::test]
 async fn a_question_about_a_call_does_not_repeat_a_secret_that_is_in_it() {
     let harness = harness_with_secrets().await;
