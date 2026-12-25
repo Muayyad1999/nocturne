@@ -26,6 +26,9 @@ import { refLink } from './ops';
 /** From this many on there is something to look for. */
 const WORTH_SEARCHING = 8;
 
+/** The most the engine answers at once. */
+const MOST = 500;
+
 export function SavedHandovers({ current }: { current?: string }) {
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(SAVED_PAGE);
@@ -87,9 +90,19 @@ export function SavedHandovers({ current }: { current?: string }) {
       )}
       {saved.data?.next_cursor && (
         <div className={styles.savedMore}>
-          <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 5 * SAVED_PAGE)}>
-            Show older ones
-          </Button>
+          {limit < MOST ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setLimit(Math.min(MOST, limit + 5 * SAVED_PAGE))}
+            >
+              Show older ones
+            </Button>
+          ) : (
+            <p className={styles.quiet}>
+              These are the {MOST} newest. Older ones are found by a name or a word in their notes.
+            </p>
+          )}
         </div>
       )}
     </Panel>

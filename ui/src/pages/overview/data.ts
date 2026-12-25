@@ -55,8 +55,9 @@ export const TOPICS = [
   'config.changed',
   // Findings appear after a scan.
   'insights.changed',
-  // This feature's own records.
+  // This feature's own records: opened, and handed over or taken over.
   'incidents.changed',
+  'handover.changed',
   // The activity feed is mostly the audit trail.
   'audit.appended',
 ] as const;

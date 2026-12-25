@@ -1620,14 +1620,21 @@ impl Composer {
             }
         }
         for removed in &devices.removed {
+            // It has no page any more. What is left of it is in the audit
+            // trail, and so is who deleted it.
+            let say = match &removed.item.device_id {
+                Some(id) => Say::default().link(
+                    &removed.item.name,
+                    Target {
+                        device_id: Some(id.clone()),
+                        ..Target::new("audit", removed.item.from.trim_start_matches("audit entry "))
+                    },
+                ),
+                None => Say::default().words(text::one_line(&removed.item.name)),
+            };
             let line = Line {
                 when: self.at(removed.item.at),
-                ..Say::default()
-                    .words(format!(
-                        "{} was deleted from the inventory",
-                        text::one_line(&removed.item.name)
-                    ))
-                    .line()
+                ..say.words(" was deleted from the inventory").line()
             };
             if removed.known {
                 self.fold(1, "deleted device", "deleted devices", vec![line]);

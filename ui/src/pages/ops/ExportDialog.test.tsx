@@ -35,15 +35,24 @@ function rendered(format: Format): Rendered {
   };
 }
 
+/** What the engine was asked for, last. */
+const asked = vi.hoisted(() => ({ params: null as Record<string, unknown> | null }));
+
 // The dialog renders nothing itself; the engine's answer is stood in for here.
 vi.mock('./data', () => ({
-  useRendered: (_method: string, params: { format: Format } | null) => ({
-    data: params ? rendered(params.format) : undefined,
-    isPending: false,
-    isError: false,
-    error: null,
-  }),
+  useRendered: (_method: string, params: { format: Format } | null) => {
+    asked.params = params;
+    return {
+      data: params ? rendered(params.format) : undefined,
+      isPending: false,
+      isError: false,
+      error: null,
+    };
+  },
 }));
+
+/** When what the document is about happened. */
+const IN_JULY = Date.UTC(2026, 6, 14, 2, 20);
 
 let root: Root | null = null;
 /** Rendered the way `main.tsx` renders the application in a development build. */
@@ -59,6 +68,7 @@ function show(shown: boolean): void {
       description="Written by the engine."
       method="incidents.export"
       params={{ id: 'inc_1' }}
+      at={IN_JULY}
     />
   );
   act(() => {
@@ -134,6 +144,18 @@ afterEach(() => {
   strict = false;
   document.body.replaceChildren();
   vi.useRealTimers();
+});
+
+describe('the clock of a document', () => {
+  it('is the reader’s, as it was when the thing it is about happened', () => {
+    open();
+    // Not today's: a review of July that is printed in December has the hour
+    // people looked at in July.
+    expect(asked.params).toMatchObject({
+      id: 'inc_1',
+      utc_offset_minutes: -new Date(IN_JULY).getTimezoneOffset() || 0,
+    });
+  });
 });
 
 describe('an HTML export on screen', () => {

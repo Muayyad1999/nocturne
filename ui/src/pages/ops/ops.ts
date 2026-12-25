@@ -241,6 +241,10 @@ export function refLink(reference: Ref | AuditRef, deviceId?: string | null): st
       return `/lab/${id}`;
     case 'evidence':
       return `/ops/evidence?item=${id}`;
+    case 'audit':
+      // One entry cannot be addressed; everything recorded about its device
+      // can, also when the device itself is gone.
+      return deviceId ? `/ops/audit?device=${encodeURIComponent(deviceId)}` : '/ops/audit';
     default:
       return null;
   }

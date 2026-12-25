@@ -23,6 +23,7 @@ import type {
   AlertRef,
   OverviewAlerts,
   ChangeRef,
+  HandoverHead,
   InsightRef,
   IncidentHead,
   JobRef,
@@ -32,6 +33,7 @@ import type {
 import type { DeviceRow } from '@/api/types/core';
 import type { StatusTone } from '@/design/tone';
 import { EMPTY, formatCount, formatPercent, plural } from '@/lib/format';
+import { dayAndClock } from '@/pages/ops/moments';
 
 // --------------------------------------------------------------- the parts
 
@@ -408,6 +410,7 @@ export function tiles(overview: Overview): TileView[] {
 // ------------------------------------------------------------ what needs you
 
 export type AttentionKind =
+  | 'handover'
   | 'incident'
   | 'device'
   | 'alert'
@@ -438,15 +441,21 @@ export interface AttentionRow {
   ackAlertId?: string;
 }
 
-/** Rank by kind: an incident outranks a dead device, which outranks an alert. */
+/**
+ * Rank by kind: an incident outranks a dead device, which outranks an alert.
+ * Before all of them stands the handover nobody has taken over: it is one row,
+ * it tells whoever sits down what the rest is about, and on the night on which
+ * it matters most the others would push it off the end of the list.
+ */
 const KIND_RANK: Record<AttentionKind, number> = {
-  incident: 0,
-  device: 1,
-  alert: 2,
-  change: 3,
-  compliance: 4,
-  insight: 5,
-  more: 6,
+  handover: 0,
+  incident: 1,
+  device: 2,
+  alert: 3,
+  change: 4,
+  compliance: 5,
+  insight: 6,
+  more: 7,
 };
 
 const INCIDENT_SEVERITY_TONE: Record<string, StatusTone> = {
@@ -456,6 +465,8 @@ const INCIDENT_SEVERITY_TONE: Record<string, StatusTone> = {
   sev4: 'info',
 };
 
+const incidentLink = (id: string) => `/ops/incidents?incident=${encodeURIComponent(id)}`;
+
 const FAILED_CHANGE_STATES = new Set(['failed', 'partially_applied', 'rolled_back']);
 
 const CHANGE_STATE_WORD: Record<string, string> = {
@@ -463,6 +474,22 @@ const CHANGE_STATE_WORD: Record<string, string> = {
   partially_applied: 'Change half-applied',
   rolled_back: 'Change rolled back',
 };
+
+/** What the last shift left for whoever comes next, until somebody signs for it. */
+function handoverRow(waiting: HandoverHead | null | undefined): AttentionRow | null {
+  if (!waiting) return null;
+  const { since, until } = waiting.period;
+  return {
+    id: `handover:${waiting.id}`,
+    kind: 'handover',
+    word: 'Handover',
+    tone: 'info',
+    title: `Handover from ${waiting.author}, ${dayAndClock(waiting.created_at)}: nobody has taken over yet`,
+    where: `the shift from ${dayAndClock(since)} to ${dayAndClock(until)}`,
+    since: waiting.created_at,
+    action: { label: 'Read it', to: `/ops/handover?saved=${encodeURIComponent(waiting.id)}` },
+  };
+}
 
 function incidentRows(incidents: IncidentHead[]): AttentionRow[] {
   return incidents.map((incident) => ({
@@ -477,7 +504,7 @@ function incidentRows(incidents: IncidentHead[]): AttentionRow[] {
         : incident.devices.map((device) => device.name).join(', '),
     since: incident.started_at,
     lab: incident.devices.some((device) => device.lab),
-    action: { label: 'Review', to: '/ops/incidents' },
+    action: { label: 'Review', to: incidentLink(incident.id) },
   }));
 }
 
@@ -612,9 +639,9 @@ export interface AttentionInput {
 }
 
 /**
- * Everything that wants a person, merged and ranked: incidents, then dead
- * devices, then the loud alerts, failed changes, compliance, missing backups
- * and finally the insights.
+ * Everything that wants a person, merged and ranked: the handover that waits,
+ * incidents, then dead devices, then the loud alerts, failed changes,
+ * compliance, missing backups and finally the insights.
  *
  * Nothing is counted twice and nothing comes from anywhere but the one
  * `overview.get` answer (plus the inventory, for names) — so a row can never
@@ -623,6 +650,9 @@ export interface AttentionInput {
 export function needsAttention({ overview, devices }: AttentionInput): AttentionRow[] {
   const rows: AttentionRow[] = [];
 
+  // A server older than this page says nothing about handovers.
+  const handover = handoverRow(overview.handover?.waiting);
+  if (handover) rows.push(handover);
   rows.push(...incidentRows(overview.incidents.newest));
 
   const alerts = readPart(overview, 'alerts');
@@ -695,7 +725,7 @@ export function activityLink(line: ActivityLine): string | null {
   const reference = line.ref;
   if (!reference) return null;
   if (reference.type === 'change') return `/changes/${reference.id}`;
-  if (reference.type === 'incident') return '/ops/incidents';
+  if (reference.type === 'incident') return incidentLink(reference.id);
   if (reference.type === 'alert') {
     return line.device_id
       ? `/monitoring/health?device=${encodeURIComponent(line.device_id)}`

@@ -29,6 +29,7 @@ function quiet(over: Partial<Overview> = {}): Overview {
     insights: { open: 0, top: [], truncated: false },
     jobs: { running: [], failed_24h: 0 },
     incidents: { open: 0, mitigated: 0, unresolved: 0, by_severity: { sev1: 0, sev2: 0, sev3: 0, sev4: 0 }, newest: [] },
+    handover: { waiting: null },
     activity: [],
     unavailable: [],
     generated_at: 10_000,
@@ -289,6 +290,58 @@ describe('sitesLine', () => {
 describe('needsAttention', () => {
   it('is empty when nothing is wrong', () => {
     expect(needsAttention({ overview: quiet(), devices: [] })).toEqual([]);
+  });
+
+  it('puts the handover nobody has taken over before everything else, and leads to it', () => {
+    const at = (hour: number, minute: number) => new Date(2026, 11, 25, hour, minute).getTime();
+    const waiting = {
+      id: 'h1',
+      author: 'Hasan',
+      period: { since: at(0, 0), until: at(4, 9) },
+      waiting: true,
+      unavailable: [],
+      has_notes: true,
+      created_at: at(4, 10),
+      updated_at: at(4, 10),
+    };
+    const dark = quiet({
+      // A night with more than the list can hold.
+      incidents: {
+        open: 14,
+        mitigated: 0,
+        unresolved: 14,
+        by_severity: { sev1: 14, sev2: 0, sev3: 0, sev4: 0 },
+        newest: Array.from({ length: 14 }, (_, index) => ({
+          id: `i${index}`,
+          title: 'Building B dark',
+          severity: 'sev1' as const,
+          state: 'open' as const,
+          started_at: at(5, index),
+          assignee: '',
+          device_ids: [],
+          devices: [],
+          alert_ids: [],
+          change_ids: [],
+          summary: '',
+          entries: 1,
+          open_follow_ups: 0,
+          gaps: 0,
+          updated_at: at(5, index),
+        })),
+      },
+      handover: { waiting },
+    });
+    const [first, second] = needsAttention({ overview: dark, devices: [] });
+    expect(first?.title).toMatch(/^Handover from Hasan, .*04:10: nobody has taken over yet$/);
+    expect(first?.action).toEqual({ label: 'Read it', to: '/ops/handover?saved=h1' });
+    // The incident itself, not the list it is in.
+    expect(second?.action?.to).toBe('/ops/incidents?incident=i13');
+
+    // It goes with the name of whoever took over, and an engine of an earlier
+    // version says nothing about it at all.
+    expect(needsAttention({ overview: quiet(), devices: [] })).toEqual([]);
+    const { handover: _none, ...before } = quiet();
+    expect(needsAttention({ overview: before as Overview, devices: [] })).toEqual([]);
   });
 
   it('ranks an incident above a dead device above an alert', () => {

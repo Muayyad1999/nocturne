@@ -10,11 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type {
   AlertRef,
   ChangeRef,
-  DeviceRef,
   GeneratedReport,
-  Handover,
-  IncidentHead,
-  JobRef,
   TimelineEntry,
   Unavailable,
 } from '@/api/types/ops';
@@ -23,7 +19,6 @@ import {
   actionTone,
   floorText,
   gapCount,
-  handoverSections,
   incidentDuration,
   instant,
   jobProgress,
@@ -35,6 +30,7 @@ import {
   reportCoverage,
   suggestions,
   timelineDays,
+  whoseDoing,
 } from './ops';
 
 // ------------------------------------------------------------------ fixtures
@@ -77,103 +73,6 @@ function change(id: string, updatedAt: number, over: Partial<ChangeRef> = {}): C
     updated_at: updatedAt,
     device_ids: ['d1'],
     ...over,
-  };
-}
-
-function device(id: string, name: string, over: Partial<DeviceRef> = {}): DeviceRef {
-  return { id, name, site: 'HQ', lab: false, ...over };
-}
-
-function incidentHead(id: string, over: Partial<IncidentHead> = {}): IncidentHead {
-  return {
-    id,
-    title: `incident ${id}`,
-    severity: 'sev2',
-    state: 'open',
-    started_at: 1_000,
-    assignee: '',
-    device_ids: ['d1'],
-    devices: [device('d1', 'core-sw1')],
-    alert_ids: [],
-    change_ids: [],
-    summary: '',
-    entries: 2,
-    open_follow_ups: 0,
-    gaps: 0,
-    updated_at: 2_000,
-    ...over,
-  };
-}
-
-function job(id: string, over: Partial<JobRef> = {}): JobRef {
-  return {
-    id,
-    kind: 'config.backup',
-    title: 'Back up 4 devices',
-    state: 'failed',
-    origin: 'user',
-    done: 3,
-    total: 4,
-    message: 'three of four',
-    started_at: 1_000,
-    finished_at: 2_000,
-    error: 'core-sw1 refused the connection',
-    device_ids: ['d1'],
-    ...over,
-  };
-}
-
-/** A handover with something real in every section. */
-function fullHandover(): Handover {
-  return {
-    period: { since: 1_000, until: 9_000 },
-    alerts: { fired: 3, resolved: 1, still_open: [alert('a1', 1_100)], truncated: false },
-    incidents: {
-      opened: [incidentHead('i1')],
-      resolved: [incidentHead('i2', { state: 'resolved', resolved_at: 5_000 })],
-      open: [incidentHead('i1')],
-    },
-    changes: {
-      applied: [change('c1', 2_000)],
-      failed_or_rolled_back: [change('c2', 3_000, { state: 'failed' })],
-      awaiting_approval: [change('c3', 4_000, { state: 'planned' })],
-      truncated: false,
-    },
-    config_changes: [
-      {
-        device_id: 'd1',
-        device: 'core-sw1',
-        version_id: 7,
-        previous_version_id: 6,
-        at: 2_500,
-        lines_added: 4,
-        lines_removed: 1,
-        lines: 300,
-        source: 'manual',
-        note: '',
-        first: false,
-        explained_by_change: false,
-        unplanned: true,
-        checked: true,
-      },
-    ],
-    devices: {
-      added: [device('d2', 'access-sw2')],
-      removed: [{ device_id: 'd9', name: 'acc-sw9', at: 4_000, from: 'audit entry 12' }],
-      went_down: [
-        { ...device('d1', 'core-sw1'), at: 1_200, down_ms: 90_000, ongoing: true, from: '`up` samples' },
-      ],
-      unreachable_now: [device('d1', 'core-sw1')],
-      without_reachability_samples: 2,
-      not_measured: 0,
-    },
-    backups: {
-      failed: [{ device_id: 'd1', device: 'core-sw1', error: 'no credential', last_backup_at: null }],
-    },
-    jobs_failed: [job('j1')],
-    notes: '',
-    unavailable: [],
-    generated_at: 9_000,
   };
 }
 
@@ -346,10 +245,14 @@ describe('the incident timeline', () => {
       ],
       unavailable: [],
     });
-    expect(suggestion?.explained).toBe(false);
+    expect(suggestion?.doing).toEqual({
+      text: 'changed by hand: no change made here did it',
+      byHand: true,
+    });
     // No diff was computed: it says so rather than claiming zero lines moved.
     expect(suggestion?.detail).toContain('not computed');
-    expect(suggestion?.to).toBe('/config?device=d1');
+    // The history of that very device: `/config?device=` opens the list.
+    expect(suggestion?.to).toBe('/config/history?device=d1&kind=running');
     // There is no id for a snapshot, so it is evidence, not something to link.
     expect(suggestion?.link).toBeNull();
   });
@@ -372,124 +275,32 @@ describe('the incident timeline', () => {
   });
 });
 
-// ------------------------------------------------------------------- handover
+// ------------------------------------------------------- whose doing it was
 
-describe('a generated handover', () => {
-  it('links every item to the record it was made from', () => {
-    const sections = handoverSections(fullHandover());
-    const all = sections.flatMap((section) =>
-      section.body.kind === 'items' ? section.body.items : [],
-    );
-    expect(all.length).toBeGreaterThan(8);
-    for (const item of all) {
-      expect(item.to, `"${item.text}" has nowhere to go`).toBeTruthy();
-      expect(item.to.startsWith('/'), `"${item.text}" → ${item.to}`).toBe(true);
-    }
-    // Every section is accounted for, in a fixed order.
-    expect(sections.map((section) => section.id)).toEqual([
-      'incidents',
-      'alerts',
-      'changes',
-      'config_changes',
-      'devices',
-      'backups',
-      'jobs_failed',
-    ]);
-  });
-
-  it('names an incident once even though it is opened and still open', () => {
-    const sections = handoverSections(fullHandover());
-    const incidents = sections.find((section) => section.id === 'incidents');
-    if (incidents?.body.kind !== 'items') throw new Error('expected items');
-    expect(incidents.body.items.map((item) => item.id)).toEqual(['i1', 'i2']);
-    expect(incidents.summary).toBe('1 opened, 1 resolved, 1 still open');
-  });
-
-  it('says "nothing happened" for a section it read and found empty', () => {
-    const handover = fullHandover();
-    handover.jobs_failed = [];
-    handover.alerts = { fired: 7, resolved: 7, still_open: [], truncated: false };
-    const sections = handoverSections(handover);
-    const jobs = sections.find((section) => section.id === 'jobs_failed');
-    expect(jobs?.body).toEqual({ kind: 'nothing', sentence: 'No job failed in this period.' });
-    const alerts = sections.find((section) => section.id === 'alerts');
-    expect(alerts?.body.kind).toBe('nothing');
-    if (alerts?.body.kind !== 'nothing') throw new Error('unreachable');
-    // The alerts did fire; none is still open. That is not "no alerts".
-    expect(alerts.body.sentence).toContain('7 fired');
-  });
-
-  it('says why a section is missing instead of showing it as empty', () => {
-    const handover = fullHandover();
-    handover.alerts = null;
-    handover.changes = null;
-    handover.config_changes = null;
-    handover.backups = null;
-    handover.unavailable = [
-      { section: 'alerts', reason: 'not_installed', message: 'no alerting in this build' },
-      { section: 'changes', reason: 'timeout', message: '`changes.list` did not answer in time' },
-      { section: 'config_changes', reason: 'failed', message: 'the snapshot table could not be read' },
-      { section: 'backups', reason: 'not_installed', message: 'no configuration feature in this build' },
-    ];
-    const sections = handoverSections(handover);
-    const body = (id: string) => sections.find((section) => section.id === id)?.body;
-    expect(body('alerts')).toEqual({
-      kind: 'unavailable',
-      reason: 'not_installed',
-      message: 'no alerting in this build',
+describe('whose doing a configuration was', () => {
+  it('has three answers, and the first backup of a device is none of them', () => {
+    expect(whoseDoing({ first: true })).toEqual({
+      text: 'the first backup, nothing changed',
+      byHand: false,
     });
-    expect(body('changes')?.kind).toBe('unavailable');
-    expect(body('config_changes')?.kind).toBe('unavailable');
-    expect(body('backups')?.kind).toBe('unavailable');
-    // Our own records are never null, so they are still there.
-    expect(body('incidents')?.kind).toBe('items');
-    expect(body('devices')?.kind).toBe('items');
-    // And no summary line pretends to a figure it does not have.
-    expect(sections.find((section) => section.id === 'alerts')?.summary).toBeUndefined();
+    expect(whoseDoing({ first: false, made_by: { id: 'c1', title: 'Add VLAN 20' } })).toEqual({
+      text: 'made by the change “Add VLAN 20”',
+      byHand: false,
+    });
+    expect(
+      whoseDoing({ first: false, made_by: { id: 'c1', title: 'Add VLAN 20', undone: true } }).text,
+    ).toBe('made by the change “Add VLAN 20”, which was taken back since');
+    expect(whoseDoing({ first: false })).toEqual({
+      text: 'changed by hand: no change made here did it',
+      byHand: true,
+    });
+    expect(whoseDoing({ first: false, who: 'sara' }).text).toContain('its own log names sara');
   });
 
-  it('puts the measurement limits of the devices section in words', () => {
-    const sections = handoverSections(fullHandover());
-    const devices = sections.find((section) => section.id === 'devices');
-    expect(devices?.note).toContain('2 devices');
-    expect(devices?.note).toContain('unknown rather than no');
-  });
-
-  it('marks a configuration change nobody can account for, and admits when it cannot tell', () => {
-    const handover = fullHandover();
-    const sections = handoverSections(handover);
-    const configs = sections.find((section) => section.id === 'config_changes');
-    if (configs?.body.kind !== 'items') throw new Error('expected items');
-    expect(configs.body.items[0]?.detail).toContain('no change of ours covers it');
-    expect(configs.summary).toContain('1 of them unplanned');
-
-    // Without a change list to check against, nothing is called unplanned.
-    const first = handover.config_changes?.[0];
-    if (!first) throw new Error('expected a configuration change');
-    first.checked = false;
-    first.unplanned = false;
-    const unchecked = handoverSections(handover).find((section) => section.id === 'config_changes');
-    if (unchecked?.body.kind !== 'items') throw new Error('expected items');
-    expect(unchecked.body.items[0]?.detail).toContain('nothing to check it against');
-    expect(unchecked.summary).toContain('0 of them unplanned');
-  });
-
-  it('sends a removed device to the only record left of it', () => {
-    const sections = handoverSections(fullHandover());
-    const devices = sections.find((section) => section.id === 'devices');
-    if (devices?.body.kind !== 'items') throw new Error('expected items');
-    const removed = devices.body.items.find((item) => item.id.startsWith('removed:'));
-    expect(removed?.to).toBe('/ops/audit?device=d9');
-    expect(removed?.detail).toContain('audit entry 12');
-  });
-
-  it('carries the LAB mark through from a simulated device', () => {
-    const handover = fullHandover();
-    handover.devices.added = [device('d3', 'Campus/SW1', { lab: true })];
-    const sections = handoverSections(handover);
-    const devices = sections.find((section) => section.id === 'devices');
-    if (devices?.body.kind !== 'items') throw new Error('expected items');
-    expect(devices.body.items.find((item) => item.id === 'added:d3')?.lab).toBe(true);
+  it('does not call it by hand when nobody could check', () => {
+    const doing = whoseDoing({ first: false, why: 'the changes could not be read' });
+    expect(doing.byHand).toBe(false);
+    expect(doing.text).toContain('is not known: the changes could not be read');
   });
 });
 
@@ -569,7 +380,14 @@ describe('links out of the record', () => {
     expect(refLink({ type: 'alert', id: 'a1' })).toBe('/monitoring/alerts');
     // A configuration version cannot be addressed without its device.
     expect(refLink({ type: 'config_version', id: '7' })).toBeNull();
-    expect(refLink({ type: 'config_version', id: '7' }, 'd1')).toBe('/config?device=d1');
+    expect(refLink({ type: 'config_version', id: '7' }, 'd1')).toBe(
+      '/config/history?device=d1&kind=running',
+    );
+    expect(refLink({ type: 'handover', id: 'h1' })).toBe('/ops/handover?saved=h1');
+    expect(refLink({ type: 'note', id: 'n1' })).toBe('/ops/notes?note=n1');
+    expect(refLink({ type: 'report', id: 'r1' })).toBe('/ops/reports?report=r1');
+    // A device that was deleted has no page; the audit trail has what is left.
+    expect(refLink({ type: 'audit', id: '12' }, 'd9')).toBe('/ops/audit?device=d9');
     // Something this build has no screen for goes nowhere, rather than to a
     // route that does not exist.
     expect(refLink({ type: 'policy', id: 'p1' })).toBeNull();
