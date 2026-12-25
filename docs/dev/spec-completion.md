@@ -3710,6 +3710,21 @@ audited), *Import…* (paste or drop; what is wrong is named by node and link),
 a port of this computer (`labs.expose`), the address to copy, a mark on the
 device, *Close*; an address other than this computer's asks first.
 
+**From the lab to the network.** Lines were tried on a copy of a real switch
+and are wanted on the switch, and there is no way out of the lab: the text
+that can be copied has its secrets hidden, and *New change* refuses it (seen).
+A copied device gets *Make this a change for south-core…* in its menu and on
+its page: `labs.node.to_change {lab_id, node_id, title?}` → `{change_id, lines,
+left_out: [{line, why}]}` compares, inside the engine, the running
+configuration the copy had right after it was built with the one it has now,
+and hands the difference, as lines, to `changes.create` for the device it was
+copied from, by name. The result is a draft like any other: planned against
+what the real device holds by then, with its hits, its approval and its way
+back. A port that was opened counts (`no shutdown`), what the simulator had
+refused when the copy was made is named and never counts as removed, and no
+secret leaves the engine on the way. When the copy was not a true one, a VLAN
+without its name say, that is said first.
+
 **Which network am I on?** Lab devices are in Devices, Monitoring and Alerts
 beside real ones by design. The switch *All · Real · Lab*, which Devices and
 Health have, is one control for the whole application, in the header while a
@@ -3723,10 +3738,13 @@ Tests: `an_event_lights_its_hop`, `the_list_goes_on_across_the_wrap`,
 `a_host_gets_a_fixed_address_from_its_form_and_answers_there`,
 `the_clock_of_a_running_lab_moves`,
 `a_console_opens_from_outside_until_it_is_closed`,
-`one_switch_hides_the_lab_everywhere`.
+`one_switch_hides_the_lab_everywhere`,
+`what_was_tried_on_a_copy_is_a_draft_for_the_original`,
+`what_the_simulator_refused_is_never_taken_away_on_the_real_device`,
+`a_secret_is_in_no_answer_on_the_way_out_of_the_lab`.
 
-Being built: `lab-true`, `lab-packets`, `lab-files` (part 13). The switch in
-the header is built in `addresses`.
+Being built: `lab-true`, `lab-packets`, `lab-files` (part 13). Built in: the
+switch in the header `addresses`, the way out of the lab `lab-to-real`.
 
 ### 11.9 A network from requirements
 
@@ -4962,6 +4980,343 @@ Tests: `a_new_installation_says_what_is_missing_until_it_is_done`,
 
 Built in: the card and what is coming up `wall`, the report `growth`, the pins
 `addresses`.
+
+### 11.18 A change in the conversation
+
+"Put port 5 of AS2 into VLAN 10 for the reception." After 1.3 seconds the
+assistant says that the change is planned and waits for an approval, and there
+is nothing to press (seen by two testers): the lines, the risk and the way to
+the approval are inside a folded step. This is the sentence Nocturne is made
+for, and it ends in the dark.
+
+* **The change is a card that is never folded.** A step whose answer carries a
+  change (`links.ts`) draws it from `changes.get`: the devices, the risk with
+  its reasons, what is protected, the first eight lines with *All 14*, its
+  state, and [Review and approve], which opens its page. It follows
+  `changes.changed`: "Applied and verified at 14:02" · "Taken back" · "Not
+  planned: AS2 did not answer". Secrets are hidden as everywhere. Nothing can
+  be approved here: the look at the plan and the typed names stay on the
+  page of the change (Decisions).
+* **It sends people to places that exist.** "Settings → AI" stands in three
+  sentences of the engine, and Settings has no such section; four more name
+  others that are not there. Models are under *Assistant → Models*, and the
+  sentence is a link. A test over the sources finds the next one: whatever
+  follows "Settings →" in a sentence is the title of a section (11.5).
+* **A local model gets the room it has.** Its list says 64,000, the engine
+  assumes 16,000 for an address on this machine, and the assistant works with
+  10 of its 60 tools without a word (seen). After *Save and test* the number
+  the endpoint reports stands in the field, where it can be lowered, because
+  some report what the model could do and not what was loaded. Without a
+  report the empty field says "16,000 assumed for a local address"; emptied,
+  it is empty again (today the old number stays). Beside the model: "10 of 60
+  tools, because a window of 16,000 is assumed" [Set it].
+* A model's name that was typed is taken as if it had been chosen, and a
+  button that waits for something says what for.
+
+Tests: `a_planned_change_stands_in_the_conversation_with_its_lines_and_risk`,
+`the_card_says_when_it_was_applied`, `nothing_is_approved_in_a_conversation`,
+`no_sentence_sends_people_to_a_place_that_is_not_there` (over the sources),
+`the_window_an_endpoint_reports_is_used`, `a_window_can_be_emptied_again`,
+`a_typed_model_name_is_taken`.
+
+Built in: `assistant-page`.
+
+### 11.19 What is wrong here?
+
+"I have no internet." Within a minute somebody has to say what is wrong and
+who mends it. *Find host* says where the computer is plugged in. Whether its
+port is on, which VLAN it had yesterday, whether it got an address, whether
+its router answers and whether somebody changed something an hour ago stand in
+five other places (seen). No new screen: one method, one button.
+
+`locate.check {query} | {device_id, interface}` (`nocturne-topology`) →
+
+```ts
+{ what: { name?, address?, mac?, device_id?, device?, interface?, vlan? },
+  rows: [{ step, word: 'fine' | 'not_right' | 'look' | 'not_known', says, since?, offer?: { label, to } }],
+  took_ms }
+```
+
+It calls what is there, by name, in the order in which a person would look:
+
+| `step` | Asks | `not_right` | `look` |
+|---|---|---|---|
+| `port` | `monitor.interfaces`, else the collected `interfaces` | switched off; no link; shut by its own errors | many errors; half duplex |
+| `power` | the collected `poe` | refused, or too much was asked for | off, where something is written on the port |
+| `settings` | `config.section_history` (being built, `cfg-changed`) | – | a setting that changed within a day: "VLAN 30 since 04:32, before that 10, by hand" |
+| `address` | IPAM: the address, who had it before, the lease | two have it; none was given | it was somebody else's until yesterday |
+| `range` | IPAM: how full it is (being built, `ipam-ranges`) | full | more than nine in ten |
+| `router` | the port of its network on the router, and whether that answers | down | – |
+| `answers` | two pings from that router (`probe.device.ping`) | – | no answer: many computers give none |
+| `trouble` | `alerts.list` for its switch and router, `monitor.outages`, `maintenance.list` | an outage on the way | an open alert; planned work until 05:09 |
+| `changes` | `changes.list` for its switch, a day back | – | one that wrote to this port [Take it back…] |
+
+* It never says "wrong VLAN": nobody told it the right one. It says what is,
+  since when, and what it was before.
+* On top stands one sentence, the first `not_right`, else the first `look`:
+  "The port is switched off since 04:32, by the change *Clean up unused ports*"
+  [Open it again…]. When all is fine: "Everything up to its router is in
+  order. What is left is the computer itself, its cable, or what lies behind
+  the router" [Follow the way to…].
+* A method that is absent, a table nobody read and an answer that did not come
+  in time (ten seconds in all) are `not_known`, each with its reason. They are
+  never `fine`.
+* An `offer` is an address with everything filled in: a ready-made change for
+  the port (11.14), the alert, the window. Nothing is sent.
+
+*What is wrong here?* is a button on the card of a found host and in the
+drawer of a port, and an entry behind every address (11.3). The same card and
+drawer show, without being asked, one line for each setting of the port that
+changed in the last 30 days, from the same `config.section_history`: "VLAN 30
+since between 04:31 and 04:33, before that 10, by hand" [See] [Put it back…].
+The assistant has it as one tool that only reads (`last`).
+
+Tests: `a_port_that_was_switched_off_is_the_first_sentence`,
+`a_table_nobody_read_is_not_fine`, `it_never_says_a_vlan_is_wrong`,
+`a_change_of_an_hour_ago_is_offered_to_be_taken_back`,
+`it_answers_within_ten_seconds_and_says_what_did_not`,
+`checking_sends_nothing_but_reads`. In the lab: a port is shut, a range is
+filled, a router's port goes down, and each is the first sentence.
+
+Built in: `here`.
+
+### 11.20 Wi-Fi: which access point, and how good
+
+"The Wi-Fi is bad in the library." *Find host* ends at a switch port with one
+MAC address on it and does not even say that an access point hangs there
+(seen). Radio links leave access points with clients out, and racks can say no
+more than "on the wireless of AP-12".
+
+* **At once, from what is there**: a port whose collected neighbour is an
+  access point says so: "On the Wi-Fi of AP-12, which hangs on AS2 Fa0/10".
+* **A kind of collected data, `wireless_clients`**: `WirelessClient {mac,
+  radio, network?, band?, channel?, signal_dbm?, rate_bps?, since?,
+  address?}`. RouterOS: the registration tables, whose reader the plan for
+  radio links builds. UniFi: a device type `ubiquiti_unifi` that only reads,
+  over SSH, what these access points say of themselves, their radios and their
+  clients, with their counters over SNMP as for others. It is written from
+  recordings of a real one or not at all, and is `unverified` until then;
+  configuration stays in the controller, and the page of the device says so
+  and leads there (*Its web page*, 11.14).
+* **On the card of a found host**: "On *Staff*, 5 GHz, of AP-12 · −74 dBm,
+  weak · since 10:02 · 31 on this radio". A word stands beside the number:
+  good to −67, enough to −75, weak below; a habit of the trade, not a
+  measurement, and a constant in one place. How many are too many is not said,
+  because it depends on the radio.
+* **A tab *Wi-Fi*** on the page of an access point (`deviceTabs`): its radios
+  with channel, width and how many hang on each; the clients, weakest first,
+  each a name (`MacName`); found by typing, and in the search (11.4).
+* A client that moves is where it was seen last, with the time. Its place
+  among sightings is weaker than that of a cable: the port of the access point
+  is not the client's.
+
+Tests: `a_port_with_an_access_point_says_so`,
+`a_telephone_is_found_on_its_access_point_with_its_signal`,
+`a_client_on_the_wireless_is_not_plugged_into_the_switch`,
+`an_access_point_nobody_recorded_is_marked_unverified`; against recorded
+registration tables of RouterOS.
+
+Built in: the kind `base`, the reader for RouterOS `leases`, the tab, the card
+and the device type `wireless`.
+
+### 11.21 Help, inside the program
+
+F1 does nothing, and "help" finds no command (seen). Whoever was sent the
+installer and not the repository never learns that there is a guide, what a
+dead-man switch is, or how a switch gets its community.
+
+* **F1**, and a `?` in the header, open the page of help for the screen one is
+  on, in a sheet beside it; *In a window of its own* opens `/help/<page>`. No
+  network is needed. `?` on the keyboard stays the list of keys (11.4), to
+  which every page of help leads.
+* One page for each entry of the menu, and one each for: the first switch, a
+  switch over SNMP, a list of devices, the first message on the telephone, a
+  copy of everything, a make nobody knows. Each fits on a screen: what this is
+  for, the three things one does here, what can go wrong. They are written
+  once, in `ui/src/help/`, and `docs/TRYING-IT.md` leads to them where it says
+  the same today.
+* **Words**: drift check, dead-man switch, community, uplink, trunk, twin and
+  some thirty others, two sentences each, found from the palette; where a
+  sentence of the program uses one that most people do not know, it is a link.
+* The palette finds help by its words (`searches`), below what it finds in the
+  network.
+* What can be tried with the demo network is being built on its own page
+  (`lab-true`); the first page of help leads there, and the overview while
+  there is no device but those of a lab.
+
+Tests: `every_page_of_the_menu_has_its_help`, `f1_opens_the_help_of_this_page`,
+`help_opens_without_a_network`, `every_link_in_the_help_leads_somewhere`,
+`a_word_is_found_from_the_palette`.
+
+Built in: `help`.
+
+### 11.22 A make nobody knows
+
+A small PoE switch is added, the password is right, the test is green:
+"Connected and logged in … nothing matched". That is the end (seen). Nothing
+reads it, nothing backs it up. The way out is there, a device type in YAML,
+and nothing leads to it; it takes regular expressions. Where many switches are
+small ones this is the usual case.
+
+After "nothing matched", on the page of such a device, and under "No matches"
+in the box for the device type stand two ways on: *Only watch it* (ping, and
+SNMP where it answers) and **Teach Nocturne this make…**
+(`/settings/teach?device=<id>`). Four questions, each answered by looking at
+what the device printed:
+
+1. *Is this its prompt?* The last line after the login, marked; the part that
+   is its name is marked too. Another line can be marked instead.
+2. *Which command shows its configuration?* Five are offered (`show
+   running-config`, `show configuration`, `display current-configuration`,
+   `show config`, `/export`), or one is typed. It is shown before it is sent,
+   sent once, and its answer stands there: [This is it] [Another one]. It is
+   read a second time a little later, and lines that differ, a clock say, are
+   offered to be left out of comparisons.
+3. *How does one know it again?* Its maker and model, filled in from what it
+   said when it was asked, and the words in there by which the next one is
+   recognised.
+4. *Does it work?* The type is tried as 11.5 has it (`profiles.try`): log in,
+   recognise, read the configuration, compare it with itself. [Save, and use
+   it for 3 devices that say the same].
+
+* `profiles.draft {device_id, prompt, name, config_command, ignore: [line],
+  maker, model, says}` → `{yaml, problems}` writes the type; nothing is saved
+  before the last button. What comes out is a device type like any other,
+  under Settings → Device types, and can be made better there.
+* It can do: terminal, backup, history, comparison, search. Its policy calls
+  read-only what was confirmed here and nothing else, and it has no
+  configuration mode, so *New change* says why it cannot be chosen.
+* *Save it as a file* gives the type without a name, an address or a line of
+  the device, so that it can be passed on.
+
+Tests: `a_switch_nobody_knows_is_backed_up_after_four_questions` (against a
+scripted device), `a_taught_type_sends_only_what_was_confirmed`,
+`a_taught_type_takes_no_change`, `a_clock_in_a_configuration_is_no_change`,
+`nothing_of_the_device_is_in_the_file`,
+`the_next_one_of_this_make_is_recognised`.
+
+Built in: `teach`.
+
+### 11.23 One file onto twenty devices
+
+The new software goes onto twenty switches. 11.12 moves a file in one
+session; twenty devices are twenty panels, twenty checksums compared by eye,
+and nothing remembers which are done. A fourth operation of the change engine,
+because it writes to a device:
+
+```rust
+SendFile { file: String, sha256: Option<String>, md5: Option<String> }   // {"type": "send_file", …}
+```
+
+```yaml
+operations:
+  file:
+    place: 'flash:'
+    room: {command: 'dir {place}', bytes_free: '\((\d+) bytes free\)'}
+    fetch: 'copy tftp://{server}/{file} {place}{file}'       # the device takes it from here
+    answers: [{prompt: 'Destination filename.*\?\s*$', answer: ''}]
+    proof: {command: 'verify /md5 {place}{file}', value: '= ([0-9a-f]{32})'}   # worked out on the device
+    unverified: true
+```
+
+* The file lies on this machine (*Choose…*, or taken in through the browser as
+  in 11.12), and its checksum, typed from the maker's page, is compared before
+  anything goes out.
+* **The plan** says for each device: how much room it has and needs, whether
+  it has the file already with the same checksum ("nothing to send"), and what
+  it will be told. No room is a refusal that lists what lies there; nothing is
+  ever deleted to make room. Risk `medium`; no dead-man switch, no way back,
+  and the plan says that the running software is not touched.
+* **Applying**: Nocturne gives out this one file, read-only, to the devices of
+  this change only and only while it runs (the TFTP server of Tools, on
+  another port if that one is taken; port 69 is what most devices ask).
+  *One first, then the rest*: after the first the change stops and asks. Each
+  device then works out the checksum itself; one that differs is `failed`, and
+  its file is named as not to be used.
+* **The page** is one table: device, room, how far, checksum, how long; [A
+  change for the 6 that did not get it] as in part 9. After it, two buttons
+  with the same devices: *Say what starts next…* (`boot system`, part 9 defect
+  3) and *Restart them at night…* with `expect_version` (11.14).
+* Without a TFTP server that devices can reach — a server in a container, a
+  firewall between — the plan says so and names the address and the port it
+  tried.
+
+Tests (against a scripted device; the simulator has no file store):
+`a_file_reaches_ten_devices_and_each_names_its_checksum`,
+`a_device_without_room_is_refused_before_anything_is_sent`,
+`a_wrong_checksum_is_a_failure_with_the_devices_name`,
+`one_file_is_given_to_these_devices_and_to_nobody_else`,
+`one_goes_first_and_the_rest_wait_for_a_person`,
+`who_has_it_already_is_left_alone`.
+
+Built in: `send-file`.
+
+### 11.24 Another one like this
+
+A new access switch in a building is the one next to it with another name. By
+hand it was 27 lines collected from there, an address asked from IPAM, a paste
+into the console, a change for two uplinks, and five pages to see that it is
+backed up, watched and on the map (seen). *Another one like this…* in the menu
+of a device is the second door of *Replace it…* (11.14), with the same steps:
+
+1. *What it takes over*: the newest configuration of the first. Asked for is
+   what is its own: name, address (the next free one of that network, from
+   IPAM), and at which ports of which switches it hangs, with their
+   descriptions. `config.like {device_id, own}` → `{text, left_out: [{line,
+   why}], asks}` puts them in; keys, certificates and serial numbers are left
+   out and named; secrets are shown only when asked for, which is audited.
+2. *Onto the switch*: [Copy] [Save as a file] [Send it over the console…].
+3. *It answers*: its record is made with site, role, type and login of the
+   first, its host key is trusted by a person, and it is read.
+4. *The other end*: the ports on the switches above, as an ordinary change to
+   look at and approve.
+5. A list that ticks itself: read · backed up · watched · its neighbour is the
+   one it should be · passes the same policies · on the map.
+
+Tests: `the_second_switch_of_a_building_has_its_own_name_and_address`,
+`a_key_of_the_first_is_never_on_the_second`,
+`the_list_ticks_itself_when_the_switch_is_there`. End to end: in the lab.
+
+Built in: `another`.
+
+### 11.25 Templates, and what a run answered
+
+* **Saved is saved** (seen by two testers). A new template that was saved
+  still counts as new: a second *Save* makes a second one, and *Apply to
+  devices* is missing until it is closed and opened. *New template* does
+  nothing while one is open. After saving the editor holds the record;
+  *New template* opens an empty one, and asks when something is unsaved.
+* **What there is.** The editor names five words, and nobody can know what
+  lies under them. Beside it stands, for the device of the preview, every name
+  with its value now: `device.site` "North", `neighbors[0].local_interface`
+  "Gi1/0/24". A click writes it. An unknown name is answered with those that
+  exist: "`interface` is not among: local_interface, device, remote_interface,
+  …" (`render.rs`).
+* **A value for each device.** `templates.apply` and `.render` gain
+  `per_device: {device_id: {name: value}}`. *Different for each device* beside
+  a variable turns it into a table with the devices as its rows, filled in by
+  hand or pasted from a spreadsheet (the reader of 11.3 *Importing*). One
+  change comes out.
+* **A secret in a template** is a variable of the kind `secret`: an entry of
+  the vault, chosen by name. What is rendered is a reference, the value goes
+  in when the line is sent, and plan, job and record name the entry (the way
+  of 11.14 *A new login on many devices*). It is never typed into the form,
+  because a rendered line is kept.
+* **All rows.** A run that was read into rows has them per device only, and
+  its CSV holds raw text (seen). *All rows*: one table for each command, the
+  device in front, sorted and filtered like any table; under it the devices
+  that are not in it and why. `runner.export {as: "rows"}` writes the same,
+  guarded against formulas.
+
+Tests: `saving_twice_makes_one_template`,
+`a_new_template_can_be_applied_after_its_first_save`,
+`an_unknown_name_is_answered_with_those_that_exist`,
+`ten_devices_get_ten_values_in_one_change`,
+`a_secret_variable_names_its_entry_and_never_its_value`,
+`the_rows_of_all_devices_are_one_table`,
+`a_device_that_could_not_be_read_is_named_under_the_table`.
+
+Built in: `templates`; the kind `secret` `logins`.
 
 ---
 
