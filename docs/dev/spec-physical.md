@@ -101,12 +101,14 @@ Place  Rec & { kind, parent?, short?, number?, rank, closed?, address?, room?, g
     breaker?, light?, has_code: bool, reviewed_on? } }
 Contact Rec & { phone?, private?: bool }  // people to call, chosen by name; not accounts
 Frame  { form: 'cabinet'|'four_post'|'two_post'|'wall'|'bracket'|'shelf'|'plate'|'din'|'street', units, first?: 1,
-    from: 'bottom'|'top', inches: 10|19|21|23, depth_mm?, rails_mm?, max_g? }
+    from: 'bottom'|'top', inches: 10|19|21|23, depth_mm?, rails_mm?, max_g?,
+    holes?: 'square'|'m6'|'m5'|'10-32'|'12-24' }
 Gear   Rec & { kind, place?, nowhere?: 'virtual'|'cloud'|'moves', at?: At, device_id?, member?: {number, serial?},
     macs?, model?, ports?: "8p+2c", serial?, asset?, state: 'in_place'|'spare'|'retired',
     belongs: 'us'|'provider'|'building'|'customer', use?, slide?: 'default'|'extend'|'isolate', budget_w?,
     needs_w?, volts?, rating?: {a?, v?, phases?, w?} /* strip, feed, battery */, weight_g?,
     mount?: {height_m, azimuth, tilt}, handoff?: {provider, circuit, phone, bps?},
+    sees?: [Ref] /* what a camera looks at */, away?: {why: 'lent'|'repair', to /* a person */, number?, since, until?},
     through?: {[front]: rear}, hold?: {for, until?} /* kind 'reserved': an outline */,
     swapped?: {at, was?} /* a box with new hardware: what was written before is "from the old box" */,
     dates?: {bought, warranty, support_ends, battery_fitted, battery_due} }
@@ -135,18 +137,21 @@ Model  { id, maker, name, part?, aliases?, kind, h /* halves */, full_depth?, we
         groups: [{side, from, to, rows, order: 'odd_above'|'even_above'|'along', x, y}]} }
 ```
 
-Kinds of thing are a table of what each does, so no rule lists names: *read or
-not* (switch, router, server, recorder, ups …), *several may be behind it*
-(switch, access point, phone, recorder), *passes on, front n to rear n unless
-`through` says otherwise* (panel, jack plate, closure, converter, injector,
-arrestor), *one to many* (splitter), *through the air* (radio), *an end*
-(camera, printer, computer), *carries power* (feed, strip, ups), *fills units
-without using them up* (blank, manager, brush, shelf), *reserved*.
+Kinds of thing are a table of what each does, so no rule lists names. What has
+electronics is called as in the one list of kinds of `spec-identify.md`; the
+others are ours: *read or not* (switch, router, server, recorder, ups …),
+*several may be behind it* (switch, access point, phone, recorder), *passes on,
+front n to rear n unless `through` says otherwise* (panel, jack plate, closure,
+converter, injector, arrestor), *one to many* (splitter), *through the air*
+(radio), *an end* (camera, printer, computer), *carries power* (feed, strip,
+ups), *fills units without using them up* (blank, manager, brush, shelf),
+*reserved*.
 
-* **A thing's kind** is the written one; else the kind the map works out for
-  the inventory device (`topology.get`, read by name, kept until
-  `topology.changed`); else *unknown*, which inherits nothing and is counted.
-  What forwards for others never inherits a place, whatever its kind says.
+* **A thing's kind** is the written one; else, for an inventory device, the one
+  the map works out (`topology.get`, read by name, kept until
+  `topology.changed`); else what `identity.of` says, once that is at least
+  *likely*; else *unknown*, which inherits nothing and is counted. What
+  forwards for others never inherits a place, whatever its kind says.
 * **"Hangs on" is a cable**, from `SW-CORE Gi1/0/5` to `{gear: ATTIC-B}`; so is
   "camera 14 is on its port 3". There is no second register of links.
 * **A cable has no direction**: ends are kept in one order and shown from where
@@ -187,14 +192,17 @@ The nine uses that are there from the start, each to be changed:
   the member number in the port's name, and ports of no member (a VLAN, a link
   group) belong to it.
 * A stack member is `gear:dev:<id>#<serial>` (`#m<n>` while the serial is not
-  known), from `Facts.members: [{number, serial, model}]`, which D2 reads from
-  `show version`. When the members become known, one step (`how: taken`) moves
-  the stack's own unit and port records to them, with Undo.
+  known; whichever was written first stays, and the other leads to it), from
+  `Facts.members: [{number, serial, model}]`, which D2 reads from `show
+  version`. When the members become known, one step (`how: taken`) moves the
+  stack's own unit and port records to them, with Undo.
 * A hand-made thing that gets a `device_id` keeps its Ref, and `gear:dev:<id>`
   becomes another name of it.
 * Name, model and serial of a device stay the inventory's and are read, not
-  copied. The last ones seen are kept, so a device deleted there leaves its
-  thing with a name, marked "gone from the inventory".
+  copied. The last ones seen are kept: a device deleted there leaves its thing
+  with a name, marked "gone from the inventory", and one that was *put aside*
+  there is marked so and stands where it stood when it comes back. Review says
+  once what still hangs on either.
 * A port's **key** is never shown. It is the long form of its name
   (`ifname::long`) only where the profile says its names are of that family
   (`interface_names`), the device's own spelling everywhere else; on a stack
@@ -280,7 +288,7 @@ Problem { level: 'stop'|'reason'|'look', code, text, offers?: [{label, op}] }   
 | `contact.save` / `.remove` | fields of Contact / `ref`, naming the places it stands at | `document` |
 | `gear.save` | `ref` or `tmp`, fields of Gear; `inventory: true` also makes the inventory device (`transport: none`, no address) | `document` |
 | `gear.put` / `.retire` | `ref, place, at?` or `ref, nowhere` / `ref, cables: 'take_out'\|'leave'` | `document` |
-| `gear.replace` | `old, new` (the same, where a device was replaced in place; for a box `model, ports`), `map?: {old: new}`: cables, labels, notes, photos go over | `document` |
+| `gear.replace` | `old, new, map?: {old: new}`: cables, labels, notes, photos go over. `old` = `new`: its box was changed, and `map` says which port is which now; or a box nobody can read has a new `model, ports` | `document` |
 | `gear.merge` / `.remove` | `keep, drop` / `ref` (for mistakes: refused while cables or photos hang on it) | `arrange` |
 | `port.write` | `ports, set` (fields of Port; `null` empties) | `document` |
 | `cable.connect` | `a, b` (ports, ranges, a thing, a place with a text), `order?, cable?, on_taken?: 'refuse'\|'move'\|'swap'` | `document` |
@@ -290,7 +298,7 @@ Problem { level: 'stop'|'reason'|'look', code, text, offers?: [{label, op}] }   
 | `decide` | `key, do: 'keep'\|'ignore'\|'not_that', why?, until?` | `document` |
 | `photo.save` / `.remove`, `plan.save`, `pin.set` | fields of Photo, Plan | `field` for one's own photos, else `document` |
 | `remark.add` | `of, text, photos?`: "this is not right", a line in Review | `field` |
-| `stock.set` | `place, what, count, least?` | `document` |
+| `stock.set` | `place, what, count, unit?: 'm', least?` | `document` |
 
 With `field` alone a person may also use `port.write`, `cable.connect` and
 `cable.move_end` on things that a ticket under way with stored steps, or their
@@ -406,7 +414,7 @@ rows: [Where]}`.
 ```ts
 Where { query?, word, text /* one line */, how: [string] /* the reasoning, step by step */,
     thing?: { ref?, device_id?, kind?, mac?, ip?, maker?, also?: [string],
-        name?: {text, from: 'written'|'inventory'|'recorder'|'ipam'|'lease'|'dns'|'maker', at?} },
+        name?: {text, from: 'written'|'inventory'|'recorder'|'device'|'ipam'|'lease'|'dns'|'maker', at?} },
     near?: Near /* only when there is one */, one_of?: [{ near?: Near, box?: {ref, name, port?}, place? }],
     on?: { ref, name, port?, basis: Basis, doubt?: string },
     place?: { id, path: [{id, kind, name}], sure: bool, served_by?, basis: Basis,
@@ -418,11 +426,13 @@ Near  { device_id, device, port, members? /* of a link group */, vlan?, others, 
 Reading { read, of, oldest_at?, not_read: [{device_id, name, why, since?}] }  // beside every claim over several devices
 ```
 
-**Its name** is the first of: written here, the inventory's, what the recorder
-or camera calls it, IPAM's entry, its lease, DNS. A name nobody wrote has the
-eye and its source ("HR-PC-12, by its lease of 08:10") and never becomes a
-record. Without any it is the maker and the last four digits, "HP …4f:21",
-never a bare address.
+**Its name** is the first of: written here, the inventory's, what its recorder
+calls it, what it calls itself (LLDP, its own page: `identity.of`), IPAM's
+entry, its lease, DNS. A name nobody wrote has the eye and its source
+("HR-PC-12, by its lease of 08:10", "Reception, by its own word") and never
+becomes a record. Without any it is the maker and the last four digits, "HP
+…4f:21", never a bare address, and *What is this?* beside it opens the page
+that names things, where the build has it.
 
 **`offers`** repair a poor answer where it stands: *Name what is there*, *Read
 SW-9*, *Set its place*, *It is SW-9's port 3*. In Find they come first behind
@@ -564,8 +574,9 @@ holds for both kinds:
   the second failed reading: "No SNMP, no login: treat it as a box?" From then
   on nothing tries to read it, it leaves the list of what was not read, and its
   ports are found like those of the first kind. It keeps its address: up or
-  down by ping, and *Open its page*. It can be changed both ways at any time
-  without losing a cable.
+  down by ping, and *Open its page*. Either way it is an edit of the device
+  like any other, one tap with *Undo* for whoever may edit devices: transport
+  *none* and SNMP off, its logins kept, and back. No cable is lost by it.
 
 **Its state follows from others**: `works` (7 of 8 behind it answer), `silent`
 (nobody behind it answers, the port above has a link: the box, its supply, or
@@ -587,9 +598,12 @@ on it. What is *explained* (see "The words") is taken out and named as such.
 `unmanaged.candidates` lists the rest, most devices first: "9 are behind
 SW-CORE Gi1/0/8 and nothing there says its name". One that sits between two
 read switches is one row and names both ports. **It is a switch** opens one
-line, name and place; **It is something else** writes the use and does not ask
-again. More devices behind the boxes of a port than they have ports: "there is
-one more, or one of them has several addresses".
+line, name and place, both proposed from what hangs there: four cameras called
+*Gate 3 …* make it "GATE-3", and where their own places are written it says
+where to look: "what hangs on it is at Gate 3 (4) and Gate 4 (2)"; **It is
+something else** writes the use and does not ask again. More devices behind the
+boxes of a port than they have ports: "there is one more, or one of them has
+several addresses".
 
 **Two in a row** cannot be told apart by a table: everything behind is `one_of`
 them until a port is written, a test ran, or the cable *between* them is pulled
@@ -605,7 +619,9 @@ nearest port that fell silent within one round of polls on two days, or five at
 once, and came back within three minutes of each other while others there went
 on answering. "Probably on one box or one supply. Put them on ATTIC-B?" with
 the times, how wide a round is, and what else it may be: the power budget, a
-timer, a scheduled restart. Dropouts only after dark may be the budget
+timer, a scheduled restart. Whether it was the power or the line above, their
+own clocks say, of those that tell how long they are up: "5 of 5 had restarted:
+the power", "none had: the line". Dropouts only after dark may be the budget
 (infrared comes on), a timer or a restart at night, and it says all three;
 broadcast that jumps on such a port is a storm warning that names the boxes to
 look at (both from D16 on). Never written by itself.
@@ -705,7 +721,7 @@ in bold are **findings**: a record the network contradicts.
 | `never_read` | any | its interfaces were never read | Never read | Read now |
 | `cannot_say` | any | the device is silent and the reading not current, or it is over 24 h old | Cannot say since 14:02; before that Camera 14 | Read now |
 | **`port_gone`** | any but nothing | the device no longer lists it | This port is gone | see the rules below |
-| **`moved`** | thing, box | it is on another edge port, and this switch, read since, lost it | Camera 14 has been on SW-B2 9 since 09:41 | Take 9 · Keep 7 · Ticket |
+| **`moved`** | thing, box | it is on another nearest port, and this switch, read since, lost it | Camera 14 has been on SW-B2 9 since 09:41 | Take 9 · Keep 7 · Ticket |
 | **`seen_twice`** | thing, box | it is learnt in both places | Seen here and on SW-C1 3 | both are read again |
 | `no_state` | any | the device does not say whether there is a link; nothing heard, no power | The device does not say | – |
 | *up, or something is heard* | | | | |
@@ -727,7 +743,7 @@ in bold are **findings**: a record the network contradicts.
 | *no link* | | | | |
 | **`power_no_link`** | any | it delivers power all the same | Takes power, no link | Test the cable · Ticket |
 | `switched_off` | any | off by configuration | Switched off | Switch on (a change) |
-| `no_link` | thing, box | – ; a finding only for a use that neither sleeps nor moves about | No link since 14:02; Camera 14 is silent too | Ticket · Test the cable |
+| `no_link` | thing, box | – ; a finding only for a use that neither sleeps nor moves about | No link since 14:02; Camera 14 is silent too · of a use that may sleep: Off or asleep since 18:02 | Ticket · Test the cable |
 | `marked` | nothing, jack | a person's mark | Reserved for … · Broken: pin 4 · Something is here | Clear the mark |
 | `jack_idle` | jack, panel | – | Leads to jack 204-2, nothing on it | Use |
 | `looks_free` | nothing | no link for 90 watched days, or looked at and found empty since; power was read | Looks free: no link since 21 Sep, watched 90 of the last 96 days | Use · Reserve |
@@ -751,8 +767,9 @@ for its use; more addresses than written; two neighbours, something sits
 between; marked, but in use; the two devices contradict each other; power
 refused, short circuit, power arriving, power on a panel port nobody wrote as
 such; a loop in the making, or two cords to one switch without a link group;
-temporary, overdue; light down by 2 dB since March; another module than last
-week; the sticker differs from the record.
+temporary, overdue; a cord of another colour than its use has here; light down
+by 2 dB since March; another module than last week; the sticker differs from
+the record.
 
 **Rules above the port**
 
@@ -762,7 +779,8 @@ week; the sticker differs from the record.
 | two moves cross | "Camera 14 and Camera 15 have changed places" |
 | several devices of a place fell silent or restarted together | "Everything in Closet 2 restarted at 03:12", or "5 of 7 have not come back" |
 | a ticket holds the port | quiet until it ends, then compared at once |
-| same name and address, other serial | "SW-B2 was replaced?" Yes: cables, notes, photos go over by port name |
+| same name and address, other serial | "SW-B2 was replaced?" Yes: place, cables, notes and photos stay, those of a stack member go over by port name; asset number and warranty are asked for anew |
+| a device was put aside or deleted | "SW-B2 was put aside on 3 March; 14 cords still end on it": take them out, or leave them |
 | stack members swapped numbers | "Box 2 is now box 1": the ports go with the boxes |
 | 5 or more port names went, as many came with the same neighbours | "The ports were renamed", with the map |
 | a box is learnt on another port | "ATTIC-B hangs on Gi1/0/9 now", with everything behind it |
@@ -929,6 +947,16 @@ beside a new rack holds what stands in the closet and has no unit yet.
   drag on a locked rack answers "Locked. Edit (E)".
 * **An empty unit** is one of two: "nothing written" and "looked at and empty,
   3 March", each with its own look and word.
+* **What a rack takes** is written once, square holes or a thread (M6, M5,
+  10-32, 12-24), so the list of what to pack names the right screws and cage
+  nuts. A device that blows the other way than those beside it says so, where
+  the library knows the direction of both.
+* **A spare** of the same model is named with its store and shelf; without one,
+  a model that would do: at least the ports, sockets and watts that are in use,
+  and what it lacks.
+* ***Copy picture*** on a rack, a face, a plan or a path puts it into the
+  clipboard, white, with the names as shown and its date; where the browser
+  does not let a page do that (it needs HTTPS), it is saved as a file.
 * **Sameness**: a rack, a closet, a floor is copied with its structure; names
   count on, serials stay empty.
 
@@ -978,10 +1006,15 @@ Step   { n, kind: 'op'|'do'|'look'|'photo'|'call'|'settings', op?: Op, change_id
 **Made** from a selection, a finding, an alert (it starts with what the desk
 can find out: link, power, last change, who else is dark), or on the picture:
 *Plan here* frames the page in amber, "nothing is changed yet", and every edit
-becomes a step. Also (`tickets.propose`): replace a switch by a map old → new,
-kept for that pair of models; a person moves rooms (*Who sits here* goes
-along); a dead cable, all of it; empty a cabinet, starting with what else runs
-through it.
+becomes a step. Also (`tickets.propose`): a switch takes over from another by a
+map old → new, kept for that pair of models; a person moves rooms (*Who sits
+here* goes along); a dead cable, all of it; empty a cabinet, starting with what
+else runs through it; a device leaves for good (cords and labels off, its
+configuration wiped by hand, put aside in the inventory, the box to the store
+or gone); and **the power goes off** for a time, in a place or on a feed: who
+goes dark and the text for them, what is shut down properly before (servers,
+recorders), a quiet window, then the order of switching on, what others hang on
+first, and what has not come back.
 
 **Before it goes out** it says: the order (never both ways of one thing in a
 row, new before old, rack by rack); whether each target is empty *now*, by the
@@ -1027,8 +1060,10 @@ one, so the mark is work for somebody and not a colour.
 
 **Given to somebody**, a ticket stands first on their `/go` page and on *Now*,
 and an event for them alone (`tickets.given`, by `publish_to`) tells them on
-whatever page they have open. **Stores** count along, and what falls below its
-`least` stands on the shopping list.
+whatever page they have open. **Stores** count along, cable on a drum in
+metres, and what falls below its `least` stands on the shopping list. What is
+*lent* or *away for repair* (to whom, their number, until when) counts as
+neither there nor missing, and is red only when overdue.
 
 *Read it back* asks for the cable's number before it is pulled: "you are one
 too far left: that is port 6". The **way back** exists from the start as the
@@ -1134,9 +1169,10 @@ phone's frame. No code holds a token.
 
 * **What**: cable (number, far end, both; both ends as a pair, the right way
   round), panel strip in the panel's spacing, port, device, rack, jack, door,
-  power cord (feed letter, strip, outlet), lid card, a sheet for the inside of
-  panel or door, "Do not unplug". A door's label has only the seven characters
-  unless one chooses otherwise.
+  power cord (feed letter, strip, outlet), unit numbers for a rail without any
+  (44.45 mm a unit, in pieces of whole units, counted as the rack counts), lid
+  card, a sheet for the inside of panel or door, "Do not unplug". A door's
+  label has only the seven characters unless one chooses otherwise.
 * **Schemes** are patterns with a live sample: `{space}-{panel}{port:02}`;
   presets TIA-606 (`1A-B01`), far end first, running number, room over jack. A
   new one first shows the new names, the clashes and the labels it costs.
@@ -1161,6 +1197,15 @@ phone's frame. No code holds a token.
   along. A printed sheet counts too: "The sheet in the door of Closet 2 is of 3
   March, 14 changes ago" [Print again], there and on the phone that scans it.
   Labels gather in a queue; ready-printed rolls are registered.
+* **A tag** one holds a phone to (NFC) carries the address of the printed code,
+  so it needs `access.address`: *Write a tag* where the browser can (Chrome on
+  Android, over HTTPS, after a question of its own), else *Copy the address*
+  for a program that writes tags. An iPhone from the XS on shows a line to tap.
+  On metal only a tag made for metal answers, and the page says so.
+* **A maker's bar code** fills *Serial*, *MAC* and *Part number*, shown before
+  it is saved: from a hand scanner, or by the phone's camera where its browser
+  reads bar codes itself (`BarcodeDetector`, over HTTPS: Chrome on Android
+  does, an iPhone and Firefox do not; which kinds is asked, not assumed).
 * **After a restore** from an older copy the first cable number asks once:
   "What is the highest number on a label? The next one is above it."
 
@@ -1190,25 +1235,29 @@ it says "added on".
 
 A **floor plan** is a picture or an empty sheet: racks, jacks, cameras, access
 points and masts are dragged onto it, with direction and state; a place on it
-opens. Its scale is a line drawn over a length one knows. A **room** is drawn
-by tapping its corners, and can be the outline of a place. A plan of the
-grounds holds buildings and masts by their position. A place with a position
-offers *Directions*, which opens the phone's own map application, on a press.
+opens. Its scale is a line drawn over a length one knows. **What a camera looks
+at** is written on it (`sees`), or proposed from its direction on the plan, so
+a gate, a door or a rack says "Camera 14 and Camera 15 look here", with *Live
+view* where the build has it. A **room** is drawn by tapping its corners, and
+can be the outline of a place. A plan of the grounds holds buildings and masts
+by their position. A place with a position offers *Directions*, which opens the
+phone's own map application, on a press.
 
 ## In and out
 
 * **In**: what `places.read` reads, pasted, CSV or XLSX; a NetBox export, or
   its API (`places.read_remote`: a job with the result of `places.read`; https
-  only, no redirect to another host, the read-only key from the vault, bound to
-  its host; a server whose certificate this machine does not trust is read by
-  its export); RackTables and openDCIM exports. Shown first, always, with
-  counts on top and only the rows that hold a question open.
+  only, no redirect to another host, its read-only key is the password of an
+  ordinary credential and goes to no other host than the one it was first used
+  for; a server whose certificate this machine does not trust is read by its
+  export); RackTables and openDCIM exports. Shown first, always, with counts on
+  top and only the rows that hold a question open.
 * **The site file** (`.nocturne-site`, a ZIP): `about.txt`, an `index.html`
   that opens anywhere and draws the racks, `data/*.json`, `csv/*.csv`,
   `photos/`. It comes back as new or onto what is there, its photos through the
   store like any other. Before it goes out a list by kind says what leaves;
-  contacts, addresses, *Who sits here* and private photos are off, door codes
-  and secrets never in it.
+  contacts, addresses, *Who sits here*, what cameras look at and private photos
+  are off, door codes and secrets never in it.
 * **Large files**: an export is a file of a job in the data folder, fetched in
   pieces as `app.backup.read` does, and deleted after a day; a site file comes
   back up in the same pieces, 4 GiB at most, checked before it is unpacked.
@@ -1219,8 +1268,9 @@ offers *Directions*, which opens the phone's own map application, on a press.
   by the scheme; the whole site as one document with contents, coverage and
   open points. White, dated, with a code that leads back. A rack, a plan or a
   path also as SVG and as a draw.io file.
-* **Reports** are views one can save and schedule: ports, equipment, live jacks
-  in public places, ports nobody uses, which box to replace first, what is not
+* **Reports** are views one can save, and have kept or sent every month by the
+  schedules of Operations (`reports.send`): ports, equipment, live jacks in
+  public places, ports nobody uses, which box to replace first, what is not
   known, changes, warranty and batteries, one page of figures for the boss, the
   audit pack with hashes; and with `arrange` only: who has a key, who was
   where, what only one person knows.
@@ -1290,9 +1340,21 @@ each, for cameras and maps too. Where Places is in the build:
   pen, its date and a confidence of its own, never *confirmed*.
 * *What if this fails…* stays one entry: the devices the monitor knows, and
   under them what has no address, from `trace.dark`. *Hangs on…* opens the
-  thing's place and cable. *Where is it plugged in* answers with
-  `places.where`. The one drawer of a port draws our card (`portView` of
-  `offers.ts`).
+  thing's place and cable. *Where is it plugged in*, the line *Where* on a
+  device's page and the answer on top of the palette are the sentence of
+  `places.where`, so nobody reads two. The one drawer of a port draws our card
+  (`portView` of `offers.ts`).
+* **The menus of a device and of a port** are the ones every page has
+  (`app/DeviceMenu`, `app/PortMenu`), in a rack as in a list; ours only adds to
+  them. *Change this port…* there is the way to change one port; `ports.change`
+  is for several at once, and for descriptions from the record.
+* **A device whose box was changed** goes through *Replace it…* in its menu,
+  from our card too, and by no other way: it keeps its record, so its place,
+  cables, notes and photos stay. If the new box calls its ports otherwise, the
+  two lists stand beside each other there, and the cables go over by that map
+  (`gear.replace` with the same thing twice). With two things `gear.replace` is
+  for what is no device, and for a switch that takes over from another while
+  both stand there.
 * Without Places all of these work as `spec-completion.md` describes them.
 
 **Asked of others**, always by name. A feature this build lacks is one line,
@@ -1301,12 +1363,14 @@ said, never an error:
 | Method | Sent → read | Without it | Comes with |
 |---|---|---|---|
 | `devices.create`, `.bulk_update` | `{name, transport: 'none', address?, site?}`; `{ids, patch: {site}}` → the new device, a count | *also in the inventory* is not offered | is there |
+| `devices.changed`, an event | `{ids, change}`: deleted, or `retired` by *Put aside…*, and back | what was put aside is "gone from the inventory" | is there; `swap` |
 | `locate.host` | until D2 is in; then `locate.hosts`, `.history` | no answers from the network, and it says so | is there; D2 |
 | `config.latest`, `collect.run` | descriptions; `{device_ids, kinds}` → a job | those notes are missing; *Read now* is off | is there |
 | `ipam.names` (new, in `nocturne-ipam`) | `{ips, macs}` ≤ 1,000 → `[{ip, mac?, name, from: 'written'\|'lease'\|'dns', at, network?: {cidr, site?}}]` | maker and last four digits | D1; its leases with `leases` |
+| `identity.of` | `{macs? \| device_ids?}` ≤ 1,000 → `[{of, ref, kind, name, word, maker?}]`: what a thing is that stands in no inventory | maker and last four digits; its kind is *unknown* | the cameras' plan, S7 |
 | `monitor.interfaces`, `monitor.outages` | live values; what is out now | "no live values" | is there; `parents` |
 | `metrics.query_many` | a port's errors since its cord was touched, a closet's temperatures, broadcasts, an uplink's busiest hour | those remarks are missing | is there; broadcasts with `readings` |
-| `monitor.parents.save` | `{device_ids, parents: [{device_id, interface?, via?}], source: 'feature'}` → `{saved, skipped}` | a box that fails is several alerts | `parents` |
+| `monitor.parents.save` | `{device_ids, parents: [{device_id, interface?, via?}], source: 'feature'}` → `{rows, skipped}` | a box that fails is several alerts | `parents` |
 | `maintenance.save`, `.delete` | `{name, scope: {device_ids?, ports?}, starts_at, ends_at, note}` → id | the page says that alerts are not held back | is there; `Scope.ports` with D11 |
 | `alerts.raise`, `.clear` | `{rule, device_id, instance, severity, title, detail, dedup_key}`, below | the finding stands in Review only | is there |
 | `labs.answers` (new, in `nocturne-lab`, over its probe) | `{lab_id, addresses ≤ 64}` → `[{address, answers, ms?}]` | things of a lab "cannot be watched" | D4 |
@@ -1328,8 +1392,10 @@ ends with its finding.
 → places, read with `places.of`, renewed on `places.changed`, and hands it to
 `scope::matches`. While it cannot be read, a rule keeps the last map and says
 so in its row; a rule that never had one covers nothing and says so in red.
-*Quiet for…* stands on a place too, on a box (for everything behind it), and
-from D11 on on one port.
+Places and ports get their field in `app/ScopeForm`, the one form for what a
+rule, a window or a policy covers, and no form of their own. *Quiet for…*
+stands on a place too, on a box (for everything behind it), and from D11 on on
+one port.
 
 **Offered to others**, built first in their delivery and then fixed:
 `places.list`, `.of`, `.set`, `.where`, `.coverage`, `ports.leads`,
@@ -1363,13 +1429,13 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `review.list`, `.summary` | `{words?, proposals?, in?, state?}` → `[{key, word, text, port?, refs, written, seen, leans, since, story, offers: [Offer]}]`; counts by word, findings and proposals apart | s* | narrow | 1 |
 | `review.settle` | `{keys, do, story?, why?, until?, dry_run?}` → as `apply`; 20 at once, more are shown first | d | thing | 1 |
 | `locate.hosts`, `.history` | `{queries, lab_id?}` → `[{query, macs, ips, sightings: [{device_id, interface, members?, vlan?, others, at, nearest}], word, not_read}]`; `{mac, lab_id?}` → `[{device_id, interface, vlan?, from, until?, crowd}]`, of something that is no inventory device with `field` | s | narrow | 2 |
-| `monitor.silences` | `{device_ids?, since}` → `[{device_id, from, to?, round_s}]`, one row a silence, kept 400 days | s | narrow | 2 |
+| `monitor.silences` | `{device_ids?, since}` → `[{device_id, from, to?, round_s, restarted?}]`, one row a silence, kept 400 days; `restarted` by its uptime when it came back, absent where it tells none | s | narrow | 2 |
 | `places.where`, `.coverage` | "Where is it" | s* | narrow | 1, 3 |
 | `ports.card` | `{port}` → Card | s* | thing | 3 |
 | `ports.list` | `{of, q?}` → `[{ref, name, printed?, link, bps?, vlan?, w?, who?, written?, word, tone, basis}]` | s* | thing | 3 |
 | `ports.leads` | `{ports ≤ 2000}` → `[{port, text, ref?, place?, photo?, keep_off?, sure, basis}]`: "Camera 14 · Gate 3 · Building B" | s | narrow | 3 |
-| `unmanaged.list`, `.candidates` | `{in?}` → `[{ref, name, place?, hangs_on?, reads: 'nothing'\|'ping', state: {word, text}, behind, answer, ports, written, one_of?, basis}]`; → `[{ports, behind, who, makers, explained}]` | s* | narrow | 3 |
-| `unmanaged.hints` | → `[{key, port, refs, times: [{from, to, back_by}], round_s, may_be, text}]` | s | narrow | 4 |
+| `unmanaged.list`, `.candidates` | `{in?}` → `[{ref, name, place?, hangs_on?, reads: 'nothing'\|'ping', state: {word, text}, behind, answer, ports, written, one_of?, basis}]`; → `[{ports, behind, who, makers, explained, name?, look_at?: [{ref, count}]}]` | s* | narrow | 3 |
+| `unmanaged.hints` | → `[{key, port, refs, times: [{from, to, back_by, restarted?: [count, of]}], round_s, may_be, text}]` | s | narrow | 4 |
 | `monitor.watch.start`, `.get`, `.stop` | `{targets: [{device_id} \| {ip, lab_id?, tcp?}] ≤ 64, links_of? ≤ 8, addresses_of?: [{device_id, interface}], beat? /* one target */, for_s ≤ 7200, reason}` → `{id, targets: [{key, how?, every_s?, why_not?}], links: [{device_id, how?, every_s?, why_not?}]}`; `.get {id, since?}` → `{went, came, links}` as in the event. Ends by itself | f | thing, own | 4 |
 | `porttest.start`, `.get`, `.list`, `.act` | `{box, mode, skip?, named?: "Lift controller"}`; `{id}`; `{box?}`; `{id, do: 'empty'\|'occupied'\|'box'\|'all_here'\|'way_up'\|'power'\|'back_in'\|'was_out'\|'was_in'\|'pulled'\|'again'\|'go_on'\|'skip'\|'pause'\|'resume'\|'undo'\|'finish'\|'lamp'\|'no_lamp', port?, name?, at?, clock?, once?}` → PortTest | f, s, s, f | thing | 4 |
 | `cables.list`, `.get`, `.links` | `{in?, q?, kind?}`; `{ref}`; `{device_ids?}` → `[{cable, kind, between?, a: {ref, port?}, b: {ref, port?}, basis}]`, for the map | s*, s, s | narrow, thing, narrow | 5 |
@@ -1389,7 +1455,7 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `places.export`, `.document`, `.report` | `{in, what, leave_out}` → `{job_id}`, fetched in pieces; `{kind, ref}` → `{html}`; `{kind, in?, as?}` → `{head, rows, coverage}` | s, personal data a; report s*, the three about people a | thing, thing, narrow | 10 |
 | `patterns.list`, `.save`, `.make`, `.differ` | `{from, name}`; `{pattern, rows}` → ops; `{pattern}` → `[{place, lines}]` | s, a, d, s | any, whole, thing, narrow | 10 |
 | `tickets.list`, `.get`, `.save`, `.remove` | `{state?, in?, who?, from?, to?, q?}`; `{id}`; `{ticket, rev?}` | s*, s*, d (one's own f), d | narrow, thing | 11 |
-| `tickets.propose` | `{make: 'swap'\|'person'\|'dead_cable'\|'empty'\|'moves', of, to?, map?}` → steps | s | thing | 11 |
+| `tickets.propose` | `{make: 'swap'\|'person'\|'dead_cable'\|'empty'\|'moves'\|'leaves'\|'power_off' /* D16 */, of, to?, map?, when?: {from, to}}` → steps | s | thing | 11 |
 | `tickets.start`, `.tick`, `.close`, `.reopen` | `tick {id, n, do: 'done'\|'skip'\|'stop'\|'undo', read_back?, note?, photos?, at?, clock?, once}` | f | thing | 11 |
 | `tickets.compare`, `.text`, `.calendar` | `{id}`; `{id, kind: 'notice'\|'script'\|'card'\|'way_back'}`; `{from, to}` → `.ics` | s | thing, narrow | 11 |
 | `onsite.begin`, `.get`, `.leave` | `{places}`; `{id, since?}` → `{watched, diary: [{at, port, went, who?, cord?, say}], open, not_back}` | f | thing, own | 12 |
@@ -1441,12 +1507,13 @@ are `manage`, because kept things go away with them or a machine is named:
 (24), `fade_after_days` (365), `ignore_days` (30), `look_again_hours` (24),
 `look_a_week` (10), `uses` (the nine above), `fields` (an own one is text,
 number, date, choice, address or person), `scheme`, `cords_mm`, `colours`
-([{colour, means}]), `alerts` (a severity by word; at first `keep_off_touched`
-high, `closet_restarted` medium), `ask_for` (door, front, rear), `report`
-({name, logo}), `printers` ([{name, host, port, medium, shift}], m),
-`keep_steps_days` (730, m), `keep_sightings_days` (400, m), `keep_runs_days`
-(400, m). Metres or feet, kg or lb, °C or °F belong to General. Favourites,
-saved views and what a screen remembers are kept per person (`places.mine`).
+([{colour, means, use?}]), `alerts` (a severity by word; at first
+`keep_off_touched` high, `closet_restarted` medium), `ask_for` (door, front,
+rear), `report` ({name, logo}), `printers` ([{name, host, port, medium,
+shift}], m), `keep_steps_days` (730, m), `keep_sightings_days` (400, m),
+`keep_runs_days` (400, m). Metres or feet, kg or lb, °C or °F belong to
+General. Favourites, saved views and what a screen remembers are kept per
+person (`places.mine`).
 
 ## Screens
 
@@ -1490,14 +1557,14 @@ Enter, is a scanner's code wherever the focus is, and never a verb.
 |---|---|---|
 | **Places** `/places` | the tree; beside it tiles, trouble first, then favourites: at most three lines of trouble in words, numbers that open their list; *Without a place 6*; *Progress*, a row a closet with what is placed, written, photographed and when it was last walked, sorted by what is missing | first time: "Your 43 devices have no place yet": *Set buildings* (one row a switch), *Paste a list*, *Use the 3 names in Site*. Without devices: "No devices yet. Places shows where things are once Nocturne knows them": *Find devices*, *Paste a list*, *Practise in a lab* |
 | **The place picker**, wherever a place is chosen | one field and a list: the last used first, the whole path under each, found by old names too; near names are offered before anything is made | last lines: "Make Building D / Floor 1", with the kind assumed for each level, changed with one key, and *It has no place (virtual, cloud, moves about)* |
-| **A place** `/places/p/:id` | on top always: the way to it, notices, key and holder, telephone, breaker. Tabs Now · Things · Racks · Floor plan · Photos · History · About | *Now*: trouble, findings, "37 ports in use, not written" [Write them down], tickets, devices, free ports and units, "since you were last here". What is chosen in *Things* has the menu it has in Devices: terminals, back up, *Quiet for…*. `N` makes what fits there: a rack, a box, on a room *Wall plate…*, which makes its jacks and their fixed cables in one step |
-| **A preview** of a paste or an import | the counts on top ("36 new, 2 changed, 4 questions"), below them only the rows with a question open; *Show all* | one answer for all rows alike, "Use SW-CORE for all 4"; a menu over each column; *Write 38, leave 2* |
+| **A place** `/places/p/:id` | on top always: the way to it, notices, key and holder, telephone, breaker, which cameras look at it. Tabs Now · Things · Racks · Floor plan · Photos · History · About | *Now*: trouble, findings, "37 ports in use, not written" [Write them down], tickets, devices, free ports and units, "since you were last here". What is chosen in *Things* has the menu it has in Devices: terminals, back up, *Quiet for…*. `N` makes what fits there: a rack, a box, on a room *Wall plate…*, which makes its jacks and their fixed cables in one step |
+| **A preview** of a paste or an import | the counts on top ("36 new, 2 changed, 4 questions"), below them only the rows with a question open; *Show all* | one answer for all rows alike, "Use SW-CORE for all 4"; a menu over each column; *Write 38, leave 2*. Left without writing, it waits for an hour: "Your list of 14:05, 4 questions" [Go on] |
 | **A rack** `/places/r/:id` | picture, list and card share one selection; a mini picture says where one is; bar *Not in the rack yet*; *Show*: name, address, model, asset, watts, two lines at most, with the sets Daily, Audit and Power; *Photo* behind the drawing; *Colour*: state, written, alerts, use, speed, network, power, owner, age, findings; under the picture a **legend** that names sign, letter, word and count of what is on the screen ("up 31, down 1, not written 12"), and a click on an entry lights those ports | locked until `E`; the wheel scrolls, `mod` zooms; at least 18 px a unit; Enter opens a device's face, arrows walk its ports as they lie, digits jump; two chosen: *Side by side*, both faces large with the cords between them; *Open beside…* puts another closet, or the photo, next to it |
 | **A device in the rack** | in the small picture it has a name and its state as a sign or a word; chosen, its face stands large beside the rack, cells of 24 px or more (a full one is about 820 px wide) | see "The slip" below |
 | **The card** `/places/x/:ref`: a drawer over lists, a column beside pictures, a page on a phone | in this order: "do not touch", if so · which port and where · who is on it, one's own note, who sits here · do record and network agree, with the remarks and the buttons · the way · what can be done · photo · next to it · folded: alerts, tickets, mentions, history | takes the place of the port drawer everywhere (`portView`); what cannot work is a sentence, not a dead button |
-| **Connecting two ports** `C` | two fields side by side, this end filled in, the other lists before anything is typed: the next port of the panel used last, the same rack, the closet, free ones first; colour, kind and length carried on | says what is in the way with its three ways out; one key takes the first offer, Enter connects and stays for the next |
+| **Connecting two ports** `C` | two fields side by side, this end filled in, the other lists before anything is typed: the next port of the panel used last, the same rack, the closet, free ones first; colour, kind and length carried on, and where Settings give a use its colour, that one first | says what is in the way with its three ways out; one key takes the first offer, Enter connects and stays for the next |
 | **The sheet** `S` | one row a port, what is seen beside what is typed; Enter goes down and carries colour, kind, length; `mod+D` repeats, a drag counts up, a paste lands after a preview; the one line for ranges above | the same grid for equipment, jacks and units |
-| **Find** `mod+K`, `/places/find` | names come first, and what was understood as a filter stands above as chips one can take off; the answer stands in the row; right arrow (in `mod+K` once `base` has it, see the build plan): what repairs it, then path, goes dark, photo, ticket | words filter: `free poe vlan:20 in:"Building B" use:camera is:down not:written near:204` (the closet that room's jacks lead to, then the next ones); slow sources are named; a pasted list (one a line, up to 1,000) is answered as a table; nothing found: the nearest names |
+| **Find** `mod+K`, `/places/find` | names come first, and what was understood as a filter stands above as chips one can take off; the answer stands in the row; right arrow, in `mod+K` too: what repairs it, then path, goes dark, photo, ticket | words filter: `free poe vlan:20 in:"Building B" use:camera is:down not:written cord:blue sees:"Gate 3" near:204` (the closet that room's jacks lead to, then the next ones); slow sources are named; a pasted list (one a line, up to 1,000) is answered as a table; nothing found: the nearest names |
 | **Unmanaged** | *Probably there*, largest first, name and place in the row; *Named*, with hangs on, state, ports 5 of 8, *Find the ports*, and which ones have a web page | *Paste…*, *Add*; a box's page has its fields beside the photo of the strip |
 | **Port test** `/places/test/:id`, `/go/test/:id` | one sentence, the ports filling up, everybody behind it with a dot that goes out | Space pauses, `mod+Z` takes back, Enter goes on |
 | **Review** | one line a finding: what, pen, eye, two buttons; chips by word; *Proposed*, one line a kind; *Resting* | Enter opens the evidence; the cursor goes on by itself; "Everything that can be compared agrees. 47 ports cannot be: why" |
@@ -1523,24 +1590,24 @@ and everything between lights up. Esc closes it, Enter opens the card.
 
 **On other screens**: *Place* is a field with this picker in Add and Edit
 device, a column in the device import, and one choice for all in Discovery's
-*Add*. A device's page says "Closet 2, Rack 1, U41; hangs on SW-CORE Gi1/0/5",
-or "Place not set" [Set]. The Overview says "31 of 40 cameras have switch and
-building". Alerts gain *Leads to* and the photo, and a rule or a maintenance
-window may name a building; Devices the columns Place and Hangs on, *Place…*
-for the selection, *Unmanaged*; Topology draws a written and an observed link
-as one line, and boxes as nodes; a port's name in Terminal, logs, changes and
-findings opens its card; the menus of a port and of a device (`offers.ts`)
-carry *Place…*, *Path*, *What if this fails…*; "down" is trouble only where
-something is expected; an incident and the handover list tickets and moves; a
-lab offers *Give it closets*.
+*Add*. The line *Where* of a device's page says "Closet 2, Rack 1, U41; hangs
+on SW-CORE Gi1/0/5", or "Place not set" [Set]. The Overview says "31 of 40
+cameras have switch and building". Alerts gain *Leads to* and the photo, and a
+rule or a maintenance window may name a building; Devices the columns Place and
+Hangs on, *Place…* for the selection, *Unmanaged*; Topology draws a written and
+an observed link as one line, and boxes as nodes; a port's name in Terminal,
+logs, changes and findings opens its card; the menus of a device and of a port
+gain *Place…*, *Connect…* and *Path*; "down" is trouble only where something is
+expected; an incident and the handover list tickets and moves; a lab offers
+*Give it closets*.
 
 **The drawing** is one SVG a face: units, plates, ports by kind of socket,
-marks (a shape and a letter beside each colour), names; below 18 px a unit a
-device is a plate. Only the device that is open has cells of its own; the ports
-of all others are one path a state, hit by their position. **Cords**: *chosen*
-(at first), *all*, *none*. *See through* with nothing chosen lights every
-written cable from the way out outward, gaps as gaps; with a thing chosen, only
-its way.
+marks (a shape and a letter beside each colour; a sleeper and an old reading
+have their own), names; below 18 px a unit a device is a plate. Only the device
+that is open has cells of its own; the ports of all others are one path a
+state, hit by their position. **Cords**: *chosen* (at first), *all*, *none*.
+*See through* with nothing chosen lights every written cable from the way out
+outward, gaps as gaps; with a thing chosen, only its way.
 
 **3D** (D14) is the same scene in depth: seeing through walls and fronts to the
 way of a cable, looking behind, showing somebody the room. Racks stand where
@@ -1556,9 +1623,11 @@ list, a face is a grid of big cells, in the blocks of the real front where the
 face is checked, else in the order of the numbers. `/go`: *Scan · Find · I am
 here · Tickets*, a bar with torch, camera, scanner; over HTTPS the scanner is
 live, else it reads one photo. While scanning or testing the screen stays on
-where the browser can. A phone reaches a server, or the desktop through its
-phone door (`access.phone_door`); with neither, the button says what would make
-it so.
+where the browser can. What is typed stands in 16 px, or the phone zooms in. A
+phone reaches a server, or the desktop through its phone door
+(`access.phone_door`); with neither, the button says what would make it so.
+**On my phone**, in the menu of a place, a rack, a port, a path or a ticket at
+the desk, shows a code; scanned, the same page opens there. It holds no token.
 
 **For everybody**: a face is a `grid` whose cells say "Port 7, up, Camera 14,
 agrees"; every picture has its list as its equal, every drag its key, every
@@ -1607,9 +1676,10 @@ computer" and may do all.
 | `places.apply`, `.set`, `.undo` | `devices.create`, `.delete`, `.bulk_update` | a device with `transport: none` and no address; the one it made itself; the field `site`, where it is empty or this feature wrote it |
 
 * **What no tick can turn on**, for a door sign: addresses, MACs, serials,
-  logins, codes, customers, private numbers and photos, owners, history; for a
-  visit: other tickets, other places, search, more than two numbers, more than
-  50 pictures (there a door code is a tick of its own).
+  logins, codes, customers, private numbers and photos, owners, history, and
+  which cameras look there, because that says where nobody looks; for a visit:
+  the same about cameras, other tickets, other places, search, more than two
+  numbers, more than 50 pictures (there a door code is a tick of its own).
 * **Customers** of the ISP edition are asked for at the moment of showing, as
   the caller. A count may stand in a sentence, a name may not; none is kept in
   the picture of this feature, a ticket, a message, a document, a sign, the
@@ -1747,6 +1817,8 @@ assistant; keyboard alone, Night and Day, 360 px, no serious axe finding.
   `a_thing_that_becomes_a_device_keeps_its_ref`,
   `a_device_that_is_deleted_leaves_its_thing_with_a_name`,
   `a_learnt_position_never_silences_an_alert`,
+  `a_kind_that_is_only_possible_inherits_nothing`,
+  `a_name_for_a_box_is_proposed_and_never_written`,
   `a_port_of_an_undrawn_face_is_never_counted_to`; and as properties over all
   inputs of both word tables: every word comes up, always exactly one, and the
   same for the same input; none from an outdated reading; what is learnt on its
@@ -1761,6 +1833,7 @@ assistant; keyboard alone, Night and Day, 360 px, no serious axe finding.
   `one_device_alone_is_never_the_way_up`,
   `everybody_going_is_asked_and_not_written`,
   `our_own_lost_network_writes_nothing`, `a_lossy_line_writes_no_port`,
+  `a_restart_and_a_lost_line_are_told_apart`,
   `a_box_with_a_thing_not_to_be_touched_is_not_pulled_through`,
   `only_the_tested_devices_are_held_quiet`,
   `a_second_test_there_is_told_who_runs_the_first`,
@@ -1775,14 +1848,17 @@ assistant; keyboard alone, Night and Day, 360 px, no serious axe finding.
   `cables_heard_through_a_switch_are_not_ticked`,
   `a_cable_taken_from_neighbours_is_still_a_gap`,
   `undoing_a_panel_names_the_cables_on_it`,
-  `what_was_drawn_on_the_map_comes_over_once`
+  `what_was_drawn_on_the_map_comes_over_once`,
+  `a_new_box_with_other_port_names_takes_its_cables_by_the_map`
 * **D6** `a_face_that_is_not_known_says_so`,
   `an_assumed_face_never_says_where_a_port_sits`,
   `two_things_never_share_a_unit`, `nothing_written_does_not_look_empty`,
-  `one_arrangement_serves_every_device_of_the_model`, the element limits
+  `one_arrangement_serves_every_device_of_the_model`,
+  `a_spare_that_would_do_names_what_it_lacks`, the element limits
 * **D7** `a_position_in_a_photo_is_gone_also_from_its_preview`,
   `what_the_brush_hid_is_in_no_file`,
-  `an_alert_leads_to_the_photo_in_two_steps`
+  `an_alert_leads_to_the_photo_in_two_steps`,
+  `a_gate_names_the_cameras_that_look_at_it`
 * **D8** `one_cable_seen_by_two_switches_is_one_finding`,
   `a_moved_cord_and_a_moved_camera_are_two_stories`,
   `a_difference_seen_once_is_not_listed`,
@@ -1790,13 +1866,15 @@ assistant; keyboard alone, Night and Day, 360 px, no serious axe finding.
   `a_port_down_since_spring_looks_free_on_the_first_day`,
   `a_sleeper_is_never_offered`,
   `empty_is_refused_where_something_was_heard_today`,
-  `another_address_is_never_counted_as_right`
+  `another_address_is_never_counted_as_right`,
+  `a_device_put_aside_says_what_still_hangs_on_it`
 * **D9** `one_wrong_character_or_a_swap_is_no_code` (with `7K3F9QH`),
   `a_retired_code_never_comes_back`,
-  `an_old_label_opens_after_the_server_was_renamed`,
-  `a_page_has_its_true_size`, `a_scan_on_a_list_presses_no_key`,
+  `an_old_label_opens_after_the_server_was_renamed`, `a_page_has_its_true_size`
+  (a rail strip of six units: 266.7 mm), `a_scan_on_a_list_presses_no_key`,
   `a_label_goes_to_no_device_of_the_inventory`,
-  `a_sheet_on_the_door_says_when_it_is_out_of_date`
+  `a_sheet_on_the_door_says_when_it_is_out_of_date`,
+  `a_code_for_the_phone_holds_no_token`
 * **D10** `a_site_file_comes_back_as_it_left_and_holds_no_door_code`,
   `a_file_that_unpacks_too_large_is_refused` (ZIP and XLSX),
   `every_hostile_string_is_plain_text_in_every_format`,
@@ -1806,6 +1884,7 @@ assistant; keyboard alone, Night and Day, 360 px, no serious axe finding.
   `half_a_ticket_is_a_true_record`, `a_ticket_i_wrote_myself_opens_no_door`,
   `ticking_a_settings_step_sends_nothing`,
   `a_ticket_holds_back_exactly_its_ports`,
+  `what_is_lent_is_neither_there_nor_missing`,
   `a_ticket_is_told_to_whoever_got_it_and_to_nobody_else`
 * **D12** `a_step_sent_twice_is_done_once`,
   `a_wrong_clock_of_the_phone_is_set_right`,
@@ -1814,7 +1893,8 @@ assistant; keyboard alone, Night and Day, 360 px, no serious axe finding.
   `a_port_test_without_a_signal_ends_with_the_same_map`,
   `a_pack_holds_no_door_code_and_no_private_photo`
 * **D13** `a_visit_sees_nothing_but_its_ticket`,
-  `a_door_sign_never_holds_an_address`
+  `a_door_sign_never_holds_an_address`,
+  `neither_a_sign_nor_a_visitor_learns_which_camera_looks_there`
 * **D14** `the_list_and_the_card_say_what_3d_shows`,
   `see_through_lights_every_written_cable_in_2d_and_3d`
 * **D15** `the_card_sends_nothing_itself`,
@@ -1822,7 +1902,9 @@ assistant; keyboard alone, Night and Day, 360 px, no serious axe finding.
   not with `ports.change`), `no_answer_about_a_port_is_a_protected_hit`,
   `a_camera_port_that_was_shut_stays_shut`
 * **D16** `unknown_watts_are_named_and_not_counted_as_zero`,
-  `one_feed_gone_is_what_the_cords_say`, `a_rack_nobody_walked_never_fits`
+  `one_feed_gone_is_what_the_cords_say`,
+  `what_did_not_come_back_stands_on_the_ticket_of_the_power_cut`,
+  `a_rack_nobody_walked_never_fits`
 * **D17** `strands_cross_once`,
   `the_expected_loss_says_it_follows_and_the_measured_one_is_the_files`
 * **D18** `what_was_read_from_a_photo_waits_for_a_person`,
@@ -1850,7 +1932,7 @@ operation on one switch of every profile that offers it.
 
 ## Every small thing
 
-433 items of the field research, by its codes, and 100 of our own (XT): 533,
+433 items of the field research, by its codes, and 114 of our own (XT): 547,
 each once, under the delivery that builds it. **How each looks on the screen,
 what one does and what one sees, stands in
 [spec-physical-items.md](spec-physical-items.md)**, one line an item, and is
@@ -1878,11 +1960,11 @@ its line says, not when a method exists.
 | | RE | 04 what we do not know, each with its repair |
 | | CO | 12 copied in one click |
 | | OU | 08 far side of a radio link |
-| | XT | 13 every screen says the same sentence; 14 path, goes dark, photo, ticket on a search row; 15 an unread switch is named before "unmanaged"; 16 more devices than ports: "there is one more"; 17 ports as `8p+2c`; 18 one alert for a box; 19 "what to look at" copied as text; 69 a switch with only a web page is a box with an address; 70 a poor answer carries its repair; 71 a whole list in Find, answered as a table; 72 what its network says, as a hint; 73 rules and quiet windows by building; 74 a closet's devices have their usual menu |
+| | XT | 13 every screen says the same sentence; 14 path, goes dark, photo, ticket on a search row; 15 an unread switch is named before "unmanaged"; 16 more devices than ports: "there is one more"; 17 ports as `8p+2c`; 18 one alert for a box; 19 "what to look at" copied as text; 69 a switch with only a web page is a box with an address; 70 a poor answer carries its repair; 71 a whole list in Find, answered as a table; 72 what its network says, as a hint; 73 rules and quiet windows by building; 74 a closet's devices have their usual menu; 103 a name for a box, and where to look for it, from what hangs on it |
 | **D4** | EN | 17 occupied, not known by what: never free |
 | | UN | 07 pull test; 08 plug test; 09 vanished together, twice; 14 a moved camera's port is doubted; 15 honest about restarts; 17 eight fields beside the photo of the strip; 18 recorder's own ports, and its place; 21 card for the lid; 22 two in a row told apart by one pull; 23 asked while the installer is still there |
 | | ON | 14 for gloves; 15 search on the phone; 21 it talks, digit by digit; 29 the phone talks to one's own machine |
-| | XT | 20 who cannot be watched is said before; 21 big cells in the blocks of the real front; 75 another box, the same holes?; 76 the test goes on on the phone; 77 what must not be pulled is not pulled; 78 a lamp that keeps time: a port found without pulling; 79 the phone shakes too |
+| | XT | 20 who cannot be watched is said before; 21 big cells in the blocks of the real front; 75 another box, the same holes?; 76 the test goes on on the phone; 77 what must not be pulled is not pulled; 78 a lamp that keeps time: a port found without pulling; 79 the phone shakes too; 104 power or line, by their own clocks |
 | **D5** | SU | 25 metres or feet, as each person thinks; 27 closet to practise in |
 | | EN | 01 ranges in one line; 02 odd ones, reversed, pairs crossed, upper row first; 03 paste into the sheet; 08 cables proposed from neighbours; 09 panel dropped into a link; 10 front n is rear n; 11 at typing speed, colour and length carried on; 12 good guesses for the far end; 13 back to where I was; 14 one end moved, the rest kept; 15 no direction; 16 half a cable; 18 notes on a port without a cable; 25 small picture of each connector; 30 two links in one cable; 31 bundles; 32 many changed at once; 39 descriptions become proposals; 40 closet's own defaults; 41 kinds of use; 42 what cannot work is said, and may pass; 43 whole faceplate in one step; 45 temporary things end on a date; 46 length from the marks on the jacket; 49 broken is a state, not a note; 50 two records merged |
 | | TR | 01 whole path from any point of it; 02 out to the provider; 03 what goes dark if I pull this; 05 each hop says how it is known; 06 two ways that are one; 07 a gap is a gap; 08 live values along the path; 09 switches' path beside the cable's; 10 from the jack, before walking; 11 passive paths too; 15 length, against 90 and 100 m; 18 path as one line; 19 path as a picture or a page; 21 console's way in; 22 through the air; 23 what does not matter is hidden |
@@ -1892,7 +1974,7 @@ its line says, not when a method exists.
 | | RE | 01 port list; 02 cable list with both racks; 06 everything that mentions X; 12 any table as it stands |
 | | CO | 03 from the port to terminal, graphs, change; 04 a port's name is a link everywhere; 14 headers stay on the screen; 16 removing says what hangs on it; 23 words explained where they stand |
 | | OU | 03 injector, arrestor, shielded cable are hops |
-| | XT | 22 one-line connect; 23 uses proposed from the maker; 24 the alert's text names the cord; 25 mistakes to find in it (SU-27); 80 who sits here; 81 seeing through, in the flat picture |
+| | XT | 22 one-line connect; 23 uses proposed from the maker; 24 the alert's text names the cord; 25 mistakes to find in it (SU-27); 80 who sits here; 81 seeing through, in the flat picture; 105 a colour that means something |
 | **D6** | SU | 10 kinds of rack as presets; 11 units counted from below or above; 12 rack or a closet copied; 13 racks as they stand in the room; 19 stores and spares are places |
 | | EN | 19 drag to a unit, and why it does not fit; 20 click an empty unit; 21 half units, half widths, shelves; 22 blanks, managers, brushes in one click; 23 gear beside the units; 24 front and rear of one unit; 26 face that is not known; 34 anything duplicated; 36 face by keyboard; 44 table beside the picture |
 | | FI | 08 show it to me, lit; 14 all racks as small pictures; 15 lit up by any property; 16 what is next to it |
@@ -1904,12 +1986,12 @@ its line says, not when a method exists.
 | | RE | 03 elevations, four to a page |
 | | CO | 07 each person chooses what a box shows; 08 colour by state, use, owner, age, alerts; 09 it remembers how I left it; 10 the wheel scrolls; 11 nothing moves by accident; 15 five facts on pointing, by key, by touch; 20 two closets side by side; 22 names stay in their box; 24 rack as a list; 28 dark, light, white on paper |
 | | EQ | 01 a page a model; 02 makers' manuals, as addresses; 03 what its lights mean; 04 first ten minutes; 05 team's notes; 06 what was seen of it here; 08 end of sale and support, with the source; 10 face drawn once, passed on; 11 plate's number beside the reported model; 12 is there a spare, and where; 14 who says so |
-| | XT | 26 units typed in one line; 27 "between a black and a yellow cord"; 28 cord lengths one buys; 82 a legend that counts, and lights |
+| | XT | 26 units typed in one line; 27 "between a black and a yellow cord"; 28 cord lengths one buys; 82 a legend that counts, and lights; 106 any picture into a message; 107 which screws it takes; 108 it blows against the others |
 | **D7** | SU | 22 floor plan from a photo; 23 old drawings stay in reach |
 | | PL | 20 all on the floor plan; 21 map of buildings and masts |
 | | PH | 01 photos on anything; 02 where it was taken is removed; 03 tap the port in the photo; 04 draw on it, a brush that hides; 05 door, front and rear are asked for; 06 then and now; 07 photo behind the drawing; 08 pictures on or off, remembered; 10 its age stands on it; 12 not for everybody; 13 a model's picture is not this device's; 15 reasonable size |
 | | CO | 02 alert to port, cable, panel, jack, photo; 26 in the same backup |
-| | XT | 29 rack's photo by four corners; 30 things placed by tapping their edges in it; 31 best photo for a port; 83 directions, in the phone's own map |
+| | XT | 29 rack's photo by four corners; 30 things placed by tapping their edges in it; 31 best photo for a port; 83 directions, in the phone's own map; 109 which camera sees this door |
 | **D8** | SU | 24 progress, closet by closet |
 | | FI | 09 filters in words; 10 nearest free port |
 | | TR | 25 path as it was |
@@ -1919,13 +2001,13 @@ its line says, not when a method exists.
 | | HA | 07 changed since you were last here |
 | | RE | 05 how true the record is; 11 open ports nobody uses |
 | | CO | 05 watch this port or this closet; 25 asked in one's own words; 32 a small thank-you; 33 tile for the wall screen |
-| | XT | 32 "is it this?"; 33 two stories of one move; 34 two that changed places; 35 looked at and empty is free at once; 36 box hung on another port; 37 "it has arrived"; 38 sleepers learnt; 39 samples both ways; 40 one story of a thing, lines marked by source; 41 Site and place disagree, said once; 84 free on the first day, by the switch's own clock; 85 type it back; 86 "tell me when it turns up"; 87 a list that holds still under the pointer |
+| | XT | 32 "is it this?"; 33 two stories of one move; 34 two that changed places; 35 looked at and empty is free at once; 36 box hung on another port; 37 "it has arrived"; 38 sleepers learnt; 39 samples both ways; 40 one story of a thing, lines marked by source; 41 Site and place disagree, said once; 84 free on the first day, by the switch's own clock; 85 type it back; 86 "tell me when it turns up"; 87 a list that holds still under the pointer; 101 put aside or deleted, and what still hangs on it |
 | **D9** | SU | 14 scheme with a live sample; 21 one habit for all sites |
 | | EN | 37 a hand scanner types into any field |
 | | FI | 12 scan to open; 13 type the short code |
-| | LA | 01 label for everything; 02 whole page or rack; 03 true size; 04 start at label 13; 05 test sheet a printer; 06 number, far end, or both; 07 both ends as a pair; 08 readable from any side; 09 right label for the thickness; 10 no flags unless asked; 11 text without a code; 12 a code that is good in ten years; 13 no code that no phone reads; 14 text beside each code; 15 ready-printed rolls; 17 which labels lie; 18 collected, printed once; 20 PDF, PNG, ZPL, CSV; 21 strips that match the panel; 22 colour, always with a letter; 23 text that fits; 24 "do not unplug", "the carrier's"; 25 A and B on power cords; 28 which material where; 29 sheet inside panel and door; 30 any script; 31 what a new scheme costs |
+| | LA | 01 label for everything; 02 whole page or rack; 03 true size; 04 start at label 13; 05 test sheet a printer; 06 number, far end, or both; 07 both ends as a pair; 08 readable from any side; 09 right label for the thickness; 10 no flags unless asked; 11 text without a code; 12 a code that is good in ten years; 13 no code that no phone reads; 14 text beside each code; 15 ready-printed rolls; 17 which labels lie; 18 collected, printed once; 20 PDF, PNG, ZPL, CSV; 21 strips that match the panel; 22 colour, always with a letter; 23 text that fits; 24 "do not unplug", "the carrier's"; 25 A and B on power cords; 28 which material where; 27 serial and MAC from the maker's sticker; 29 sheet inside panel and door; 30 any script; 31 what a new scheme costs |
 | | HA | 14 a printout knows its date and leads back |
-| | XT | 42 says when no phone can open the code; 88 a scan presses no key; 89 the sheet in the door says it is out of date |
+| | XT | 42 says when no phone can open the code; 88 a scan presses no key; 89 the sheet in the door says it is out of date; 102 any page onto the phone, by a code; 110 unit numbers for the rail; 111 a tag instead of a code |
 | **D10** | EN | 06 NetBox, RackTables, openDCIM come along |
 | | CH | 37 closets that differ from their pattern |
 | | UN | 20 which box to replace first |
@@ -1942,7 +2024,7 @@ its line says, not when a method exists.
 | | HA | 10 accepted, with open points |
 | | TI | 01 hangs on a thing; 02 what the desk finds out first; 04 one fixed shape for the card; 05 drawn, not described; 06 as picture, list or text; 11 no end without proof; 12 ends that tell the truth; 13 the desk watches along; 14 looks again after a day; 15 who is due where; 16 one trip, many things; 17 rounds; 18 what to bring; 19 put in and taken out by serial; 20 the place tells its story; 23 text to send; 24 a call instead of an app; 26 week as a calendar file |
 | | EQ | 07 tickets of the same model |
-| | XT | 48 two open tickets want one socket; 49 Shift and a letter plans; 50 the forecast is checked afterwards; 51 "it is meant so"; 92 what helped is kept for the model; 93 one port quiet for an hour; 94 stores say what runs out; 95 whoever gets a ticket is told |
+| | XT | 48 two open tickets want one socket; 49 Shift and a letter plans; 50 the forecast is checked afterwards; 51 "it is meant so"; 92 what helped is kept for the model; 93 one port quiet for an hour; 94 stores say what runs out; 95 whoever gets a ticket is told; 112 lent, or away for repair; 113 a device leaves for good |
 | **D12** | ON | 01 it works without a signal; 02 take this closet with me; 03 time of the work; 04 plain words for where a change is; 05 nobody's work overwritten; 07 what did I just unplug; 08 what am I plugged into; 10 scanned, the page is the right way round; 13 "this is not what it says"; 17 whom to call, one tap; 18 way in without a network; 19 photo first, photo last; 22 before you leave; 23 what I did here; 24 log at the place; 25 cable by four scans; 26 torch, camera and scanner on one bar; 27 live values say when they were read |
 | | MV | 14 "I just moved something" |
 | | LA | 19 printed from the phone; 26 scanned after sticking |
@@ -1969,6 +2051,7 @@ its line says, not when a method exists.
 | | PL | 04 where does it fit; 06 six more cameras; 07 watts through strips and batteries; 08 if feed A fails; 09 both cords on one side; 10 what the battery carries, for how long; 11 batteries have birthdays; 12 heat; 13 weight; 15 two plans side by side; 16 when does it run out; 22 is the uplink wide enough; 24 what gets old when |
 | | EQ | 13 what it really draws |
 | | OU | 10 battery out there |
+| | XT | 114 the power goes off on Saturday |
 | **D17** | EN | 27 a cable of 48 strands is one thing; 28 pairs or strands, as one likes; 29 one plug to four |
 | | TR | 12 one to many, as a tree; 13 strand by strand; 14 transmit meets receive; 16 light budget |
 | | CH | 18 light against its own past; 19 modules by serial number |
@@ -1978,7 +2061,6 @@ its line says, not when a method exists.
 | | EQ | 09 what fits in it |
 | | OU | 02 radio's height, direction, tilt; 04 right voltage; 05 earthing, with photo; 06 splice boxes, handholes, ducts, poles; 07 splice sheet; 09 after the storm; 11 real length and route; 13 which customers hang on it |
 | **D18** | EN | 38 a photo becomes a proposal; 51 untidy old spreadsheet |
-| | LA | 27 serial and MAC from the maker's sticker |
 
 **Out**: no item as a whole, these parts of some, each with its reason.
 
@@ -2061,27 +2143,36 @@ manifest, the lock file and the suite it writes on its own branch, because
 nothing compiles without; lines beside each other are the merge's business.
 Rows for the assistant's lists and the access table are quoted in its report.
 
-`offers.ts` and `tiles.ts` are those of `spec-completion.md`, whose deliveries
-stand here as `name`, those of `spec-people.md` as P and a number. **After**
-means: start from that one's merge if it is on its way or done; nothing waits
-for one that has not begun, except where it stands under *Needs*. Asked of
-`base`: `deviceColumns?` in `offers.ts`, and `actions?: [{label, to}]` on a
-search hit, drawn with the right arrow; until it has them, the column is a line
-in the list of devices and those actions live on `/places/find` only.
+Deliveries of `spec-completion.md` stand here as `name`, those of
+`spec-people.md` as P and a number. **After** means: start from that one's
+merge if it is on its way or done; nothing waits for one that has not begun,
+except where it stands under *Needs*.
+
+**What every page shares comes from `pieces`**, and nothing here makes a second
+one: `offers.ts` (the column in the list of devices, entries in the two menus,
+`portView`, searches whose hits have `actions` for the right arrow; it is found
+by its name, so each folder of `u/` may have its own), names that are links
+(`app/Named`: `DeviceName`, `openPort`, and `PortName`, which draws our
+`design/PortLink`, a name with the slip, as soon as D5 has written it, so no
+page is changed twice), `app/ScopeForm`, `app/unsaved`, `design/Kept` for what
+failed and `design/CutLine` under a list that was cut. Until it is merged the
+column is a line in the list of devices, the actions of a hit live on
+`/places/find` only, and a name is plain text. `tiles.ts` is the one the wall
+reads (`wall`).
 
 | D | A person has | Needs | Owns | Outside, and after whom | Size |
 |---|---|---|---|---|---|
-| **D1** Places | forty switches with their buildings in a minute, a first answer to "where is it", a page a closet, history, Undo | – | `c/{ident,range,read,rules,escape}`; `p/{door,ops,out,picture,tree,contacts,search,where,read,review,secret,mine}`; `u/{tree,place,paste,review,history,pick}`; `ui/src/go/{frame,find}` | core `store.rs`: its tables (`files`); IPAM: `names.rs`, new; `routes.tsx` (`/places/*`, `/go/*`), `destinations.ts` and its tests; Devices and Discovery: the field *Place*, the column, *Place…* (`devices`); Settings: `sections/places.tsx` and its line in `sections.ts` (`settings`) | XL |
-| **D2** Nearest port | right answers from `locate`; where it was last | reading over SNMP | topology `{locate,sightings}`; monitor `silences` (**first of all**: evidence starts that day) | core `store.rs`: their two tables (`files`); topology `endpoints.rs`, `path.rs` (`maps`); monitor `tables.rs`: tables of switches with only a command line, every 15 min, and of lab switches (SNMP track, `parents`); `failing_since` comes from `base`; drivers `model.rs` and the two profiles: `default_name`, `last_change`, connector, members of link groups and stacks, how a neighbour was heard, the location text (`base`, `changes`); netsim and lab: everything under "To try it" (`twins`); core `inventory.rs`: a lab device may be `transport: none`, and an import takes such a row without an address (`devices`) | XL |
-| **D3** Where is it | the sentence for everything, boxes, the card | D1, D2 | `c/{words,say}`, `c/path` with its passive walk; `p/{seen,unmanaged,card,leads}`, `p/where` from D1; `u/{find,unmanaged,card}` | core `inventory.rs`: no address with `transport: none` (D2, P8a); monitor, topology, config, insights, ops: such devices left out or drawn (`parents`, `maps`); monitor: *Leads to*, `Scope.places`, *Quiet for…* on a place and a box (`notices`, P7f); `portView` in place of `InterfaceDrawer.tsx` (`qos`); the Overview's line (`wall`); assistant: `tools/places.rs` | XL |
+| **D1** Places | forty switches with their buildings in a minute, a first answer to "where is it", a page a closet, history, Undo | – | `c/{ident,range,read,rules,escape}`; `p/{door,ops,out,picture,tree,contacts,search,where,read,review,secret,mine}`; `u/{tree,place,paste,review,history,pick}`; `ui/src/go/{frame,find}` | core `store.rs`: its tables (`files`); IPAM: `names.rs`, new; `routes.tsx` (`/places/*`, `/go/*`), `destinations.ts` and its tests; Devices and Discovery: the field *Place* (`devices`), its column in an import (`dev-import`); Settings: `sections/places.tsx` and its line in `sections.ts` (`settings`) | XL |
+| **D2** Nearest port | right answers from `locate`; where it was last | reading over SNMP | topology `{locate,sightings}`; monitor `silences` (**first of all**: evidence starts that day) | core `store.rs`: their two tables (`files`); topology `endpoints.rs`, `path.rs` (`maps`); monitor `tables.rs`: tables of switches with only a command line, every 15 min, and of lab switches (SNMP track, `parents`); `first_failed_at` comes from `base`; drivers `model.rs` and the two profiles: `default_name`, `last_change`, connector, members of link groups and stacks, how a neighbour was heard, the location text (`base`, `changes`); netsim and lab: everything under "To try it" (`twins`); core `inventory.rs`: a lab device may be `transport: none`, and an import takes such a row without an address (`dev-import`) | XL |
+| **D3** Where is it | the sentence for everything, boxes, the card | D1, D2 | `c/{words,say}`, `c/path` with its passive walk; `p/{seen,unmanaged,card,leads}`, `p/where` from D1; `u/{find,unmanaged,card}` | core `inventory.rs`: no address with `transport: none` (D2, P8a); monitor, topology, config, insights, ops: such devices left out or drawn (`parents`, `maps`); monitor: *Leads to*, `Scope.places`, *Quiet for…* on a place and a box (`notices`, P7f); buildings in `app/ScopeForm`; the card as `portView` (drawn by the drawer of `qos`); the line *Where* of a device's page (`devices`), the answer on top of the palette (`finding`), the Overview's line (`wall`); assistant: `tools/places.rs` | XL |
 | **D4** Port test | which port is whose, by pulling | D3; its code for a phone with D9 | `c/porttest`; `p/{porttest,vanished}`; `u/porttest`; `ui/src/go/test` | monitor `watch.rs`, new, and its line (`parents`); lab `answers.rs`, new | L |
-| **D5** Ports and cables | the way of every cable, what goes dark, the sheet | D3 | `c/dark`, `c/path` from D3; `p/{cables,trace,uses,proposals,replace,practice}`; `u/{connect,cables,sheet,path}`; `ui/src/design/PortLink` | topology: written links by name, its hand-drawn ones taken over, once (`maps`); *What if this fails…* and *Name it…* (`parents`); pages that name ports: `PortLink` (`words`); `General.tsx`: units (`settings`) | XL |
+| **D5** Ports and cables | the way of every cable, what goes dark, the sheet | D3 | `c/dark`, `c/path` from D3; `p/{cables,trace,uses,proposals,replace,practice}`; `u/{connect,cables,sheet,path}`; `ui/src/design/PortLink` | topology: written links by name, its hand-drawn ones taken over, once (`maps`); *What if this fails…* and *Name it…* (`parents`); the two lists of ports in *Replace it…* (`swap`); `General.tsx`: units (`settings`) | XL |
 | **D6** Racks, equipment | live racks, a library of models | D1; live with D3 | `c/{face,draw,library}`, its `data/`; `p/{racks,models}`; `u/{rack,equipment,print}` | `design/Viewport`: the wheel may scroll (`maps`) | XL |
 | **D7** Photos, plans | the photo from the alert, floor plans | D1, `files` | `p/{photos,plans}`; `u/{photos,plans}` | core `files.rs`: files kept as they came, a right a claim | L |
 | **D8** Written beside seen | what is no longer true, free ports by evidence | D5 | `c/{judge,free,sample}`; `p/{differences,truth,walks,ring}`; `u/{differences,walks,free}`, `u/tiles.ts` | – | L |
-| **D9** Labels, codes | labels at true size, scan to open | D1; cables with D5 | `c/{code,label,scheme}`; `p/{codes,labels}`; `u/labels`; `ui/src/go/{code,scan}` | server: `/Q/<code>` (`shell`, P3); desktop: a file that arrives (`backup`) | L |
+| **D9** Labels, codes | labels at true size, scan to open, a page onto the phone | D1; cables with D5 | `c/{code,label,scheme}`; `p/{codes,labels}`; `u/labels`; `ui/src/go/{code,scan}` | server: `/Q/<code>` (P3; until then the token's gate of `shell` stands before it); desktop: a file that arrives (`backup`) | L |
 | **D10** In and out | old records in, a site as one file, reports | D5, D6, D7, `backup` for files in pieces | `c/{sheets,sitefile,document}`; `p/{import,remote,export,reports,patterns}`; `u/{paper,patterns}` | ops `reports.rs`: kinds by name (`routines`) | L |
-| **D11** Tickets | moves the network confirms, the call | D4, D8 | `c/steps`; `p/tickets`; `u/tickets` | monitor: `Scope.ports` (`parents`, P7f); ops: links, handover (P7a); `publish_to` (P1b) | XL |
+| **D11** Tickets | moves the network confirms, the call | D4, D8 | `c/steps`; `p/tickets`; `u/tickets` | monitor: `Scope.ports` (`parents`, P7f), and its field in `app/ScopeForm`; ops: links, handover (P7a); `publish_to` (P1b) | XL |
 | **D12** In the closet | "what did I just unplug", work without a signal | D9, D11 | `p/onsite`; `ui/src/go/{here,pack,ticket,outbox}` | `ui/public/`: `sw.js`, the web manifest and its icons; one line in `ui/index.html` | L |
 | **D13** Visits, door sign | a technician without an account | D12, P9 | `p/{visit,sign}`; `ui/src/visit/{ticket,place}` | `ui/src/visit/kinds.ts` | M |
 | **D14** 3D | seeing through | D5, D6 | `u/three` | – | M |
@@ -2095,6 +2186,11 @@ D15 · D11, D17 · D12, D16 · D13, D18. After the second wave "which switch,
 which building" is right for everything on the network, after the third "which
 port".
 
+**One at a time in each crate**, in the order `spec-completion.md` keeps under
+"Who works where, and after whom". Besides what stands there, D2 has its turn
+in the simulator, D3 in config, insights and ops, where devices without a way
+in are left out, and D18 in `nocturne-ai`.
+
 **With the plan for people**: nothing here waits for it but D13. P1a puts real
 names into the records, P1b asks each method's right and reach, P8a asks this
 crate for `Places` (whichever of D1 and P8a comes second joins the two and
@@ -2103,13 +2199,13 @@ into the desktop. Until then there is one person, "This computer", who may do
 all.
 
 **D1 answers `places.where` from today's `locate.host`**, one at a time, for
-the rows on the screen. Port and building only where the address is alone on an
-edge port, or everybody else there is explained, and every other port that
-holds it is known to lead to a switch; else "behind" the port, building not
-known. In the trial that is said of a quarter of all things and was wrong once
-in 19,000 with 5 % of the entries missing; without the last condition once in
-1,400. It follows one written cable: a box written on that port gives `box` (or
-`one_of`) and the box's building.
+the rows on the screen. Port and building only where the address is alone on
+its port, or everybody else there is explained, and every other port that holds
+it is known to lead to a switch; else "behind" the port, building not known. In
+the trial that is said of a quarter of all things and was wrong once in 19,000
+with 5 % of the entries missing; without the last condition once in 1,400. It
+follows one written cable: a box written on that port gives `box` (or `one_of`)
+and the box's building.
 
 **What can be shared out**, each piece merged by itself: D1: `read` with the
 paste page · D2: what is read (drivers, monitor), the rule with its memory

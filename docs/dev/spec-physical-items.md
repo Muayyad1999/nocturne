@@ -96,7 +96,7 @@ left out for a reason stand under *Out* there.
 | EN-44 | A table beside the picture | D6 | Picture, list and card share one selection; the sheet under the picture is edited while the rack changes with it. |
 | EN-45 | Temporary things end on a date | D5 | *Until…* on a cord or a port, with who. Afterwards it is a line on *Now* and in Review: "temporary, two weeks over". |
 | EN-46 | Length from the marks on the jacket | D5 | On a cable: two fields, the metre marks at its ends, `112` and `148`. 36 m stands beside them, marked "from the marks". |
-| EN-47 | Every step is saved at once | D1 | No Save button on lists and pictures. A closed window or a lost line costs nothing; what could not be sent stays on the screen and says so. |
+| EN-47 | Every step is saved at once | D1 | No Save button on lists and pictures. A closed window or a lost line costs nothing: what could not be sent stays on the screen and says so, and a pasted list not yet written waits for an hour with *Go on*. |
 | EN-48 | Two people on one panel | D1 | The other one's change appears by itself. The same port written twice: "Sara wrote Panel A 9 a minute ago", both values, nothing overwritten. |
 | EN-49 | Broken is a state | D5 | *Broken…* on a port, jack or strand, with what is wrong. Struck through with a letter, never offered as free, on the list of parts to bring. |
 | EN-50 | Two records become one | D5 | "One thing twice?" in Review, or *Merge…*: both side by side, one line where they differ. Cables, photos and history of both stay. |
@@ -182,7 +182,7 @@ left out for a reason stand under *Out* there.
 | CH-17 | Copper tested from the switch | D15 | *Test the cable…* on the card. Says first that the link may drop; then "pair 3 open at 3 m", kept with the cable. |
 | CH-18 | Light against its own past | D17 | On a fibre port a line of the last year; "2 dB less than in March" becomes a note before the link fails. |
 | CH-19 | Modules by serial number | D17 | On the card: "module since 3 May; before that in SW-1 port 49". A module's own history in Find by its serial. |
-| CH-20 | A device was replaced | D8 | "SW-B2 was replaced?" with both serials. *Yes*: cables, notes and photos stay on the new one, by port name, in one step. |
+| CH-20 | A device was replaced | D8 | *Replace it…* in its menu, or the question "SW-B2 was replaced?" with both serials: place, cables, notes and photos stay. Only if the new box calls its ports otherwise do two lists stand side by side; asset number and warranty are asked for anew. |
 | CH-21 | A stack was renumbered | D8 | "Box 2 is now box 1": one line instead of 48. *Yes*: the cables go with the boxes. |
 | CH-22 | Description and record | D15 | "The switch says: to SW2 Gi0/1". *Take it into the record*, or *Write ours on the switch*, which is a change with its approval. |
 | CH-23 | In the wrong network | D8 | "Camera in VLAN 10, its use expects 30", with *Change the port…*. |
@@ -276,7 +276,7 @@ left out for a reason stand under *Out* there.
 | MV-07 | The target is empty: looked at now | D11 | Each step says "SW-B2 14: empty, read 20 s ago", or "Printer HR is on it", before the cord is cut to length. |
 | MV-08 | The settings move along | D15 | A step *Move* offers *take the settings along*: network, description and power of the old port are prepared as a change, shown line by line, waiting for approval. |
 | MV-09 | In the order that hurts least | D11 | *Put in order*: never both ways of one thing in a row, new before old, rack by rack; each shift says why. |
-| MV-10 | A switch swapped by a map | D11 | *Replace this switch*: old ports beside new ones, one to one or by the map kept for that pair of models; cables, labels, notes and photos go over. |
+| MV-10 | A switch swapped by a map | D11 | A ticket "SW-B9 takes over from SW-B2": old ports beside new ones, one to one or by the map kept for that pair of models; cables, labels, notes and photos go over port by port. |
 | MV-11 | The front's number beside the software's name | D6 | "5 (Gi1/0/3)" wherever the plate and the software differ, in plans, on labels and in what is read aloud. |
 | MV-12 | Who will notice, as a text | D11 | On a ticket or a path: *Message*: people, rooms, devices, from when to when, ready to copy; unknown ones are named as unknown. |
 | MV-13 | A window, and silence in it | D11 | Planned time on the ticket; when it starts, alerts for exactly its ports are held back, and the window ends by itself. |
@@ -360,7 +360,7 @@ left out for a reason stand under *Out* there.
 | LA-24 | "Do not unplug", "the carrier's" | D9 | Ready templates, with the reason and whom to call from the record. |
 | LA-25 | A and B on power cords | D9 | Letter and colour, strip and outlet, for both ends, printed from the written cords. |
 | LA-26 | Checked after sticking | D12 | *Check labels*: cable, port, other end, port. Fits: it counts as looked at; does not: which of the four is wrong. |
-| LA-27 | Serial and MAC from the maker's sticker | D18 | *Read the sticker*: a hand scanner, or the camera where the browser reads bar codes itself, else the assistant reads the photo. Serial, MAC and part number are shown before they are saved. |
+| LA-27 | Serial and MAC from the maker's sticker | D9 | Beside *Serial*, *MAC* and *Part number*: a hand scanner, or the phone's camera where its browser reads bar codes itself; what was read is shown before it is saved. A photo of a sticker without one is read with D18. |
 | LA-28 | Which material where | D9 | One line at each medium: indoors, sun, rain, heat, oil, and for how long by its maker. |
 | LA-29 | The sheet inside panel and door | D9 | *Sheet for the door* or *for the panel*: always from the record of today, with its date and a code to the newest. |
 | LA-30 | Any script | D9 | Arabic, Cyrillic, Chinese, right to left: drawn by the page, printed as shown. |
@@ -433,7 +433,7 @@ left out for a reason stand under *Out* there.
 | CO-01 | It is quick | D1 | A site of 500 devices opens in 2 s, a port answers in 0.3 s; a slow source is named instead of holding the page. |
 | CO-02 | From the alert to the photo | D7 | Alert → *Leads to* → the card: port, cable, panel, jack, photo on one page. Two steps, no search. |
 | CO-03 | From the port to everything else | D5 | On the card: *Terminal*, *Graphs*, *Change…*, *History*, all with this port already chosen. |
-| CO-04 | A port's name is a link everywhere | D5 | In Terminal, logs, alerts, changes, findings and incidents: pointing shows the slip, a click the card. |
+| CO-04 | A port's name is a link everywhere | D5 | In Terminal, logs, alerts, changes, findings and incidents: pointing shows the slip, a click the card, a right click the port's menu. |
 | CO-05 | Watch this port or closet | D8 | *Watch this* on a card: tells when it changes, by the ways set for alerts; a list of what one watches in Settings. |
 | CO-06 | Colour is never alone | D1 | Every state has a sign and a letter too; switch the screen to grey and everything can still be read. |
 | CO-07 | Each person chooses what a box shows | D6 | *Show* in the rack's bar: name, address, model, asset, watts, two lines at most; the sets Daily, Audit and Power; kept for oneself. |
@@ -510,7 +510,7 @@ left out for a reason stand under *Out* there.
 | EQ-09 | What fits in it | D17 | On the model, *Works here*: modules and cords seen running in it, how many, at which speed, since when. |
 | EQ-10 | A face drawn once | D6 | *Arrange ports*: groups, rows, order; true for every device of the model, saved as a file to pass on. |
 | EQ-11 | The plate's number beside the reported name | D6 | One field a port on the model: "5 is ether3"; from then on both stand everywhere. |
-| EQ-12 | Is there a spare, and where | D6 | On a device's card and on a silent one's alert: "one spare: Store B, shelf 2". |
+| EQ-12 | Is there a spare, and where | D6 | On a device's card and on a silent one's alert: "one spare: Store B, shelf 2". Without one: which other model would do, and what it lacks. |
 | EQ-13 | What it really draws | D16 | On the model: measured watts here, usual and highest, beside the maker's figure. |
 | EQ-14 | Who says so | D6 | Name and date under each note; a guess is marked "not sure" by whoever writes it. |
 
@@ -532,7 +532,7 @@ left out for a reason stand under *Out* there.
 | OU-12 | Other people's things on the mast | D1 | *Belongs to…*: hatched, "not ours", with whose and whom to call; in no list of ours. |
 | OU-13 | Which customers hang on it | D17 | In the ISP edition, before a job and after a cut: how many, and by name only for who may see them; asked at that moment, never kept. |
 
-## Our own (XT, 100)
+## Our own (XT, 114)
 
 | | Item | D | On the screen |
 |---|---|---|---|
@@ -629,10 +629,24 @@ left out for a reason stand under *Out* there.
 | XT-91 | A front drawn in cells | D10 | Rows of port numbers with names above or below, as many people draw them, are read as ports; shown first like everything. |
 | XT-92 | What helped is kept for the model | D11 | Closing a fault: *Keep it for every device of this model?* The next one sees it before anybody drives. |
 | XT-93 | One port quiet for an hour | D11 | *Quiet for…* on a port's card: only its alerts wait, and the window ends by itself. |
-| XT-94 | Stores say what runs out | D11 | "1 m blue: 3 left, at least 10 wanted" on the store and on the shopping list; tickets count down by themselves. |
+| XT-94 | Stores say what runs out | D11 | "1 m blue: 3 left, at least 10 wanted" on the store and on the shopping list; tickets count down by themselves, cable on a drum in metres. |
 | XT-95 | Whoever gets a ticket is told | D11 | It stands first on their phone page, and a line tells them on whatever page they have open. |
 | XT-96 | The closets near me | D12 | On `/go`, nearest first by the phone's own position, worked out in the page and never sent. HTTPS, and places with a position. |
 | XT-97 | A photo of a code sorts the photos | D12 | Photograph the code on the door first: the pictures after it belong to that closet, until the next code. |
 | XT-98 | An icon on the home screen | D12 | From the phone's own menu; it opens `/go`, with the closets one took along. |
 | XT-99 | The sign says when it ends | D13 | Two weeks before: "The sign on the door ends on 3 March" *A year more*; the printed code stays good. |
 | XT-100 | A room cut open | D14 | In 3D a slider cuts wall and rack, so the way of a cable can be seen from outside. |
+| XT-101 | Put aside or deleted, and what still hangs on it | D8 | When a device leaves the inventory, Review says once: "SW-B2 was put aside on 3 March; 14 cords still end on it." *Take them out*, or *Leave them*. Brought back, it stands where it stood. |
+| XT-102 | Any page onto the phone | D9 | *On my phone* in the menu of a place, a rack, a port, a path or a ticket: a code to scan, and the same page opens on the phone. It holds no token; who is not signed in there signs in first. |
+| XT-103 | A name for a box, and where to look for it | D3 | *It is a switch* has its name filled in, "GATE-3", from the four cameras behind it, and says: "what hangs on it is at Gate 3 (4) and Gate 4 (2)". Enter takes it, typing replaces it. |
+| XT-104 | Power or line | D4 | Under a box that vanished: "5 of 5 had restarted: it was the power", or "none had: it was the line above", by how long the devices behind it say they are up. Who tells nothing is not counted. |
+| XT-105 | A colour that means something | D5 | Settings → Places: *yellow means cameras*. Connecting a camera offers yellow first, the legend says it, and a cord of another colour carries a remark, never a finding. |
+| XT-106 | Any picture into a message | D6 | *Copy picture* on a rack, a face, a plan or a path: white, with the names as shown and its date, ready to paste; over plain HTTP it is saved as a file instead. |
+| XT-107 | Which screws it takes | D6 | On a rack: square holes, M6, M5, 10-32 or 12-24, once. *Parts* of a ticket then says "8 M6 screws with cage nuts", so nobody drives back for them. |
+| XT-108 | It blows against the others | D6 | Beside a device in the rack: "blows to the front, its neighbours to the rear". Only where the library knows the direction of both. |
+| XT-109 | Which camera sees this door | D7 | On a gate, a door, a rack: "Camera 14 and Camera 15 look here", with *Live view* where the build has it; `sees:"Gate 3"` finds them. Written on the camera, or taken from its cone on the plan. |
+| XT-110 | Unit numbers for the rail | D9 | *Label → Unit numbers* on a rack: a strip of 44.45 mm a unit, in pieces of six on a sheet and in one on a roll, counted as this rack counts, to stick on a rail that has none. |
+| XT-111 | A tag instead of a code | D9 | *Write a tag* on a label's page: the phone is held to a tag, and from then on a phone held there opens the same page as the code. Where the browser cannot write, *Copy the address*. |
+| XT-112 | Lent, or away for repair | D11 | *Lend…* and *Sent for repair…* on a spare or a device: to whom, their number, until when. It is neither in the store nor missing; overdue, it stands in Review. |
+| XT-113 | A device leaves for good | D11 | A ticket made in one step: its cords, its labels, the configuration to wipe, *Put aside…* in the inventory, and whether the box goes to a store or is gone. |
+| XT-114 | The power goes off on Saturday | D16 | A ticket from *The power goes off…* on a place or a feed: who goes dark and the text for them, what to shut down first, a quiet window, the order of switching on; afterwards, what has not come back. |
