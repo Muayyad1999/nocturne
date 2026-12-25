@@ -1,0 +1,79 @@
+[
+ {
+  "name": "a crowd that tries passwords is let in",
+  "file": "crates/nocturne-app/src/vault/attempts.rs",
+  "old": "const PLACES: usize = 4;",
+  "new": "const PLACES: usize = 4000;",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "two passwords are looked at at the same time",
+  "file": "crates/nocturne-app/src/vault/attempts.rs",
+  "old": "let mut streak = self.streak.clone().lock_owned().await;",
+  "new": "let mut streak = Arc::new(Mutex::new(Streak::default())).lock_owned().await;",
+  "test": "cargo test -p nocturne-app --lib -- vault::"
+ },
+ {
+  "name": "nobody raises the alert for a vault left locked",
+  "file": "crates/nocturne-monitor/src/scheduler.rs",
+  "old": "held::watch(&app).and_then(|()| held::release(&app))",
+  "new": "held::release(&app)",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a check behind the lock is in no alert at all",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "let reads_snmp = plan.snmp || checked.contains(&device.id);",
+  "new": "let reads_snmp = plan.snmp || (plan.lab && checked.contains(&device.id));",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "devices nobody reads are said to wait for the vault",
+  "file": "crates/nocturne-monitor/src/held.rs",
+  "old": "let devices = if MonitorSettings::load(app).enabled {",
+  "new": "let devices = if MonitorSettings::load(app).enabled || !secret.is_empty() {",
+  "test": "cargo test -p nocturne-monitor --lib -- tests::locked"
+ },
+ {
+  "name": "a schedule that waits for the vault only looks late",
+  "file": "ui/src/pages/automation/Schedules.tsx",
+  "old": "        schedule.waits_for_vault ? (",
+  "new": "        schedule.waits_for_vault && !schedule.enabled ? (",
+  "test": "pnpm --dir ui exec vitest run src/pages/automation"
+ },
+ {
+  "name": "the status bar calls a schedule held back a good one",
+  "file": "ui/src/pages/automation/index.tsx",
+  "old": "tone: soonest === undefined ? 'idle' : waiting > 0 ? 'warn' : 'ok',",
+  "new": "tone: soonest === undefined ? 'idle' : waiting > 9 ? 'warn' : 'ok',",
+  "test": "pnpm --dir ui exec vitest run src/pages/automation"
+ },
+ {
+  "name": "a trigger that waits for the vault says nothing",
+  "file": "ui/src/pages/automation/Schedules.tsx",
+  "old": "{trigger.waits_for_vault && <WaitsForVault",
+  "new": "{trigger.waits_for_vault && !trigger.enabled && <WaitsForVault",
+  "test": "pnpm --dir ui exec vitest run src/pages/automation"
+ },
+ {
+  "name": "a channel that sends nothing for another reason is said to wait for the vault",
+  "file": "ui/src/pages/monitoring/ChannelDrawer.tsx",
+  "old": "{channel?.locked && !channel.refused && (",
+  "new": "{channel?.locked && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/monitoring"
+ },
+ {
+  "name": "a login behind the lock looks like a device that does not answer",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "if (details.reason === 'vault_locked') {",
+  "new": "if (details.reason === 'locked') {",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ },
+ {
+  "name": "a refused key has no way to the question from the connection test",
+  "file": "ui/src/pages/devices/TestResult.tsx",
+  "old": "if (error.code === 'host_key' && typeof host === 'string' && typeof port === 'number') {",
+  "new": "if (error.code === 'host_key' && typeof host === 'string' && typeof port === 'string') {",
+  "test": "pnpm --dir ui exec vitest run src/pages/devices/TestResult.test.tsx"
+ }
+]
