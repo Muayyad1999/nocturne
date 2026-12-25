@@ -140,8 +140,9 @@ A tab after Health (icon `ListChecks`), offered when the build answers
 Address: `/monitoring/services?status=&kind=&dev=&q=&check=`. (`device=` is
 taken: Monitoring opens a device's page with it.)
 
-**The list** reads `checks.list` with the filters, 200 a page, "Show more"
-below when there is a `next_cursor`; again on `checks.ran` and on
+**The list** reads `checks.list` with the filters, 200 rows at a time
+(`cursor` is the number of rows already there; a shorter page is the last),
+with "Show more" below; and again on `checks.ran` and on
 `monitor.status_changed {what: "checks"}`.
 
 | Column | Shows |
@@ -298,5 +299,321 @@ loopback): `a_check_is_added_run_and_seen_to_go_down`,
 `services_are_found_on_a_device_and_added_together`,
 `a_rule_about_one_check_is_made_from_the_check`,
 `the_filters_are_in_the_address_and_survive_a_reload`.
+
+---
+## 2. Parents: one alert for an outage
+
+**Today** (read): every silent device raises its own critical alert. A core
+switch that fails takes thirty others with it, and thirty-one messages go out
+within a minute, the one that matters somewhere among them. Within one device
+the monitor already has the right idea — a device that is down holds back its
+interface and threshold alerts — but nothing knows that one device is reached
+through another.
+
+The monitor gains a list of what each device hangs on, fills it in from the
+map, and tells people about the cause. The devices behind it are still
+recorded, still shown, and still announced if they do not come back with it.
+
+### What a device hangs on (contract)
+
+A record per device in the collection `monitor_parents`, its id the device's:
+
+```rust
+struct Hangs {
+    device_id: String,
+    parents: Vec<Parent>,        // at most 8; empty = nothing is known
+    updated_at: i64,
+}
+struct Parent {
+    device_id: String,
+    interface: Option<String>,   // the parent's port towards this device, spelled as the parent spells it
+    via: Option<String>,         // what stands between them and cannot be asked: "switch in the gatehouse", at most 64
+    source: ParentSource,        // who says so
+    since: i64,
+}
+enum ParentSource { Typed, Map, Feature }   // snake_case; `feature`: another feature wrote it by method name
+```
+
+Seen from where Nocturne runs: the parent is the *nearer* one. A device with
+two uplinks has two parents and is cut off only when both are out.
+
+| Method | Params → Result |
+|---|---|
+| `monitor.parents.list` | `{device_ids?, filter?, limit?: 500, cursor?}` → `{rows: [ParentRow], next_cursor?, root: {device_id?, device?, how: "chosen"\|"gateway"\|"unknown"}, without: n}` |
+| `monitor.parents.save` | `{device_ids: [..], parents: [{device_id, interface?, via?}], mode?: "replace"\|"add"\|"remove", source?: "typed"\|"feature"}` → `{rows: [ParentRow]}`; 1 to 500 devices; `replace` with an empty list says "hangs on nothing", which the map does not fill again |
+| `monitor.parents.suggest` | `{device_ids?}` → `{suggestions: [Suggestion], not_on_the_map: [device_id], root, warnings: [..]}`; nothing is written |
+| `monitor.parents.below` | `{device_id, interface?}` → `{devices: [{device_id, name}], total, also_unasked: n}`: the asked devices that would be cut off if this alone were out |
+| `monitor.outages` | `{}` → `{outages: [Outage], generated_at}` |
+
+```rust
+struct ParentRow { device_id, device, lab: bool, asked: bool,
+    status: Option<Status>,                 // up | silent | cut_off | not_polled; None when not asked
+    parents: Vec<ParentView>,               // Parent + { device, asked, port_up: Option<bool>, port_read_at }
+    below: u32 }                            // asked devices that hang on it, at any depth
+struct Suggestion { device_id, device, parents: Vec<Parent>, why: String,
+    confidence: Confidence,                 // of the weakest link it rests on, as in the topology
+    replaces: Vec<Parent> }                 // what a person typed and this would change; empty for a new one
+struct Outage { alert_id, what: "device"|"port"|"not_asked",
+    device_id, device, interface: Option<String>, via: Option<String>,
+    since, devices: Vec<{device_id, name, since}>, /* at most 200 */ total: u32 }
+```
+
+What `monitor.parents.save` refuses (`invalid`, `details.field`):
+
+| Field | When | Words |
+|---|---|---|
+| `parents` | the device itself | "`SW-A` cannot hang on itself" |
+| `parents` | a loop | "`SW-A` already hangs on `SW-B` (SW-A → SW-C → SW-B), so `SW-B` cannot hang on `SW-A`" |
+| `parents` | more than 8, or the same device and port twice | "at most 8 parents, each named once" |
+| `device_ids` | none, or more than 500 | "name 1 to 500 devices" |
+| — | an unknown device | `not_found`, naming it |
+
+`interface` is matched against the parent's last interface table
+(`ifname::long` on both sides) and stored in the table's spelling; a name the
+table does not have is stored as typed. Audit: `monitor.parents.save`, one
+entry a call, with how many devices and the first ten names.
+
+### Filling it in from the map
+
+`monitor.parents.suggest` asks, by name, `topology.get {layer: "physical",
+include_endpoints: true}` and walks it outwards from the root:
+
+1. **The root** is the setting `root_device_id`. Without one it is worked out:
+   the default gateways of the machine Nocturne runs on
+   (`nocturne_netprobe::local::default_gateways`), matched to a device's
+   address, then to an address on any device's interface, then through the
+   last ARP tables to the MAC address of a device. When none matches, `how`
+   is `unknown`, nothing is suggested, and the answer says: "Nocturne does
+   not know which device this computer is plugged into. Choose it, and the
+   map can say what hangs on what."
+2. Every device one step further from the root than a neighbour has that
+   neighbour as a parent, at the port the link names. Equal steps give several
+   parents: that is redundancy.
+3. A link of confidence `confirmed` or `one_sided` counts, whatever protocol,
+   lab wiring or person reported it. An inferred link counts when it rests on
+   a MAC table; one that rests on a shared subnet never does.
+4. An asked device without any link: `locate.hosts` with its address where the
+   build has that method, else `locate.host`, 200 at most per call. The answer
+   counts when its best port is on a device that is on the map. This is how a
+   server, a printer or a camera behind a switch nobody manages is placed: at
+   the port of the last switch that can be asked.
+5. Lab devices form islands of their own: the root of a lab is its node with
+   the role `nms`, else its first router by name.
+
+`parents_from_map: fill` (the default) applies the suggestions by itself: at
+start, and at most every five minutes after `topology.changed`. It writes only
+where nobody typed anything (`source: map`, or no record at all), replaces its
+own earlier answers when the map says something new, and leaves one audit entry
+a run ("Filled in what 14 devices hang on, from the map"). `off` waits for a
+person. A wrong guess is harmless: a notice is only ever held back while the
+parent itself does not answer.
+
+### The rule: `outages.rs`
+
+One function says what stands between a silent device and the people who would
+be told. `announce_if_due` asks it, through a new field of `Look`, for an alert
+whose rule's condition is `device_down` and for no other.
+
+```rust
+enum Standing {
+    /// Nothing nearer is out. This is the device's own failure.
+    Own,
+    /// Something nearer, or something beside it, has not been asked since this
+    /// device fell silent.
+    Asking { until: i64 },
+    /// It cannot be reached because of this.
+    Behind(Cause),
+    /// What it was behind has come back; the device may still be starting.
+    Settling { until: i64 },
+}
+struct Cause { device_id, device, interface: Option<String>, via: Option<String>, alert_id: String, since: i64 }
+```
+
+* **A parent is out** when it is asked and silent. A parent that is not asked
+  is looked through: it is out when all of *its* parents are, or when the
+  devices on it are a silent group.
+* **A silent group**: two or more asked devices whose only parent is the same
+  device at the same port (or the same device that is not asked), every one of
+  them silent. The parent answers; what sits on that port, or the device
+  itself, does not. This is an unmanaged switch that lost its power.
+* **A device is behind** a cause when every one of its parents is out. Among
+  several causes the one that began first is named.
+* **The cause is the furthest one up**: from an out parent the walk goes on
+  while that parent is itself behind something. At most 32 steps, no device
+  twice.
+
+Thirty devices do not fall silent in the order of the cables. So, when a
+device is judged down, before anybody is told:
+
+* its *witnesses* are its asked parents (looking through those that are not)
+  and up to 50 devices that share its port. Each one that has not been polled
+  since this device's first unanswered poll — `DeviceRecord` gains
+  `failing_since` — is due at the next tick, and again every two seconds until
+  it has answered or is judged down. (`runtime.devices[id].last_poll_mono` is
+  put back; the polls go through the same gate as all others.)
+* the notice waits, `Asking`, until every witness is decided, or for
+  `outage_wait_s` (60 s) after the device was judged down. With the shipped
+  settings that is two or three seconds: an unanswered ping takes one.
+
+**Somebody is always told.** `Behind` names an open alert, never just a
+device. If the cause has none:
+
+* a silent device outside every `device_down` rule's scope gets its alert
+  under the rule of the device behind it, with the key that rule would use for
+  it, so a later evaluation finds the same alert;
+* a silent group uses the open `interface_down` alert of that port if there is
+  one. Else one is raised under the rule of the devices in it, key
+  `dedup_key(rule, parent, "behind:<port>")`, about the parent, instance the
+  port: "10 devices behind SW-CORE Gi1/0/5 do not answer", or, with a `via`,
+  "10 devices behind the switch in the gatehouse (SW-CORE Gi1/0/5) do not
+  answer". The detail names the first ten and says what is known of the port:
+  "The port is down." / "The port is up, so whatever is on it has lost its
+  power or failed." / "The port was last read 40 min ago." It resolves when one
+  of them answers. (The sweep in `rules.rs` that resolves an alert whose
+  instance no finding names leaves keys with `behind:` to this module.)
+
+**When the cause ends** every device that was behind it is due at once and
+every 15 s, and its notice waits for `outage_settle_s` (180 s): a switch powers
+its cameras, and a camera takes a minute to start. One that answers resolves
+without a word. One that does not is announced: "CAM-14 is down", with
+"SW-CORE came back at 14:22; this one did not" in its detail.
+
+**A single device on its port** is never a group. Its alert says what it can:
+"Its port, SW-CORE Gi1/0/5, is down as well."
+
+The title of a silent device's own alert says how much hangs on it: "SW-CORE is
+down; 31 devices hang on it" (`monitor.parents.below`, counted when the alert
+is raised).
+
+*Consequences that need no code*: a maintenance window over a switch keeps
+everything behind it quiet, because the devices are behind an outage whose
+notice is muted; acknowledging the cause does not wake anybody about the
+others; a device with monitoring switched off for the work is looked through.
+
+### Alerts (contract)
+
+```rust
+struct Alert { /* … */
+    behind: Option<Behind>,       // the outage it is part of, while that lasts: Cause as above
+    waits_until: Option<i64>,     // Asking or Settling: when people are told unless something changes
+}
+```
+
+Answers add `carries: u32`, how many open alerts name this one in `behind`
+(counted by the store, with an index on `json_extract(body,
+'$.behind.alert_id')` over open alerts).
+
+* `alerts.list` gains `behind: "with"|"without"|"only"` and `cause: <alert
+  id>`. Left out, `behind` is `with` when `device_id` or `cause` is given and
+  `without` otherwise: a list of the network counts an outage once, and the
+  page of a device is never silent about that device.
+* `alerts.summary`: `open`, `by_severity` and `newest` count alerts that stand
+  for themselves; `behind: n` says how many do not. So the overview, the badge,
+  the wall and the desktop's tray count one.
+* `monitor.status` gains `outages: n` and `cut_off: n`; `devices_down` counts
+  silent devices that are not behind another.
+* `monitor.device` gains `behind` and `parents`.
+
+Event: `monitor.outages.changed {alert_id, device_id, total}` when one begins,
+grows or ends, at most once a second.
+
+Settings, section `monitoring`: `one_notice_per_outage: true`,
+`root_device_id: null`, `parents_from_map: "fill"|"off"` (`fill`),
+`outage_wait_s: 60` (0–600), `outage_settle_s: 180` (0–3600). With
+`one_notice_per_outage` off every silent device is announced for itself, as
+today; the records and the tree stay.
+
+### Switches nobody can ask, and places
+
+Nothing above needs a record of the switch in between: "behind SW-CORE
+Gi1/0/5" is enough to group its devices, and `via` gives it the name people
+use. Where a feature keeps such switches as devices of the inventory (without
+an address, `transport: none`), they are parents like any other, not asked and
+looked through, and the group is on the device itself. A feature that knows
+places or cables writes what it knows with `monitor.parents.save {source:
+"feature"}`; that ranks above the map and below a person. Rules and
+maintenance windows by place belong to the feature that owns places.
+
+### Screens
+
+**Monitoring → Health** gets a switch, *List* | *What hangs on what*
+(`?view=tree`). The tree (`parents/Tree.tsx`, on `design/Tree`, virtualised):
+
+* first row "Nocturne runs here", and under it the root: "EDGE — from this
+  computer's gateway" [Change…], or, when unknown, the sentence above with
+  [Choose the device];
+* a device's row: state, name, `LAB`, the port it hangs on (`Gi1/0/5`), how
+  many hang on it ("31 below"), its open alerts. Devices that share a port sit
+  under a row for the port: "Gi1/0/5 — 10 devices · the switch in the
+  gatehouse" [Name it…], which writes `via` for all of them;
+* a device with two parents appears under both; the second time dimmed, "also
+  under DS2", and not opened again;
+* a device behind an outage reads **Cut off**, in the idle tone with its own
+  icon, never red: "Cut off: SW-CORE is down since 14:02";
+* at the bottom, "Not placed (14)": devices that hang on nothing known.
+
+Keys: the tree's own (arrows, Enter opens the device), `H` *Hangs on…* for the
+selected rows, `F2` names the port's row. The row menu: Open · Hangs on… · What
+if this fails… · Mark as hanging on nothing · Go by the map again. *Hangs on…*
+is a dialog: a device, its port (from its interface table, or typed), "What is
+between them, if anything" and "Also hangs on…" for a second one. Dragging a
+row onto another opens it filled in. *What if this fails…* marks the rows of
+`monitor.parents.below` and says "31 devices would be cut off".
+
+**From the map…** (toolbar of the tree) opens `SuggestDrawer`: each suggestion
+with its reason ("one step nearer: LLDP between SW-A Gi1/0/48 and SW-CORE
+Gi1/0/2"), its confidence in words, and a tick, set except where it would
+change what a person typed. [Take 187]. With nothing to suggest: "The map and
+this list agree."
+
+**Alerts**: a cause's row carries a button "+31 behind it". It opens the rows
+underneath, indented (→ and ← on the row do the same), read with `alerts.list
+{cause}`: the first 50, "and 12 more" opens the drawer. A chip "Devices behind
+an outage" puts all of them in the list. `AlertDrawer` of a cause has a panel
+"Cannot be reached because of this", with names and times. That of a device
+behind one begins: "Part of an outage: SW-CORE has been down since 14:02.
+Nobody was told of this one separately." [Open the outage]. While
+`waits_until` is in the future: "Nobody has been told yet. DS1 is being asked
+first; people are told by 14:03:10 at the latest", or "SW-CORE is back and
+this one may still be starting. People are told at 14:25 if it stays silent."
+
+**A device's page** (`parents/HangsOn.tsx`, on Monitoring's page of a device):
+"Hangs on SW-CORE, port Gi1/0/5 (from the map)" [Change…]; "31 devices hang on
+it" [Show]; with nothing known: "What this hangs on is not known, so if
+something nearer fails, this device is announced for itself" [Choose…].
+
+**Status strip**: "Devices answering 5 of 36", and under it "30 cut off by one
+outage" where there is one.
+
+### Tests
+
+Engine (`crates/nocturne-monitor/src/tests/outages.rs`, with the fake
+transports): `thirty_devices_behind_one_switch_are_one_notice`,
+`the_children_are_recorded_and_say_what_they_are_behind`,
+`a_child_that_falls_silent_first_waits_for_its_parent_to_be_asked`,
+`a_parent_that_answers_makes_it_the_childs_own_failure`,
+`two_parents_must_both_be_out`,
+`a_device_that_cannot_be_asked_is_looked_through`,
+`ten_devices_on_one_port_are_one_alert_about_the_port`,
+`one_device_on_a_port_is_its_own_alert`,
+`the_open_alert_of_the_port_is_used_instead_of_a_second_one`,
+`a_group_alert_is_not_swept_away_by_the_parents_own_evaluation`,
+`a_device_that_does_not_come_back_with_its_switch_is_announced_after_the_settling`,
+`one_that_comes_back_in_time_is_never_mentioned`,
+`somebody_is_told_even_when_no_rule_covers_the_parent`,
+`the_wait_ends_when_a_parent_cannot_be_asked_in_time`,
+`a_window_over_the_parent_keeps_the_children_quiet`,
+`a_restart_in_the_middle_of_an_outage_announces_nothing_twice`,
+`a_loop_is_refused_and_named`,
+`the_map_never_overwrites_what_a_person_typed`,
+`a_shared_subnet_is_not_a_parent`,
+`a_host_is_placed_at_the_port_its_mac_was_learnt_on`,
+`the_summary_counts_an_outage_once`,
+`the_list_of_a_device_shows_its_alert_whatever_it_is_behind`,
+`two_thousand_devices_are_judged_in_under_a_second`.
+Interface: unit tests of the tree's order and of a device with two parents;
+end to end (`ui/tests/outages.spec.ts`): the demo campus with DS1, AS1 and AS2
+powered off in one go shows one alert with two devices behind it, and none
+after they are powered on.
 
 ---
