@@ -51,6 +51,9 @@ const TOGETHER_MS = 50;
  * Runs `refetch` soon after an event `matches`: once for a burst, never while
  * the read before it is still under way (starting over is how a slow one
  * never ends), and once more after the last event.
+ *
+ * `refetch` asks even for a query that is switched off, so `matches` is also
+ * where a build without the method is spared the call.
  */
 function useRefetchOn(
   topics: readonly string[],
@@ -101,7 +104,7 @@ export function useRadioStatus() {
   const enabled = useHasMethod('radio.status') === true;
   const status = useRpc<RadioStatusSummary>('radio.status', undefined, { enabled });
   // A planned move back stops waiting when its change is applied or thrown away.
-  useRefetchOn([...LINK_EVENTS, 'changes.changed'], anyEvent, status.refetch);
+  useRefetchOn([...LINK_EVENTS, 'changes.changed'], () => enabled, status.refetch);
   return status;
 }
 
@@ -224,7 +227,7 @@ export function useSurvey(id: string) {
 /** The latest move of a link, for a list whose rows do not carry it. */
 export function useLastMove(linkId: string, { enabled }: { enabled: boolean }) {
   const history = useRpc<RadioPage<Move>>('radio.history', { link_id: linkId, limit: 1 }, { enabled });
-  useRefetchOn(['radio.moved'], (event) => names(event, linkId), history.refetch);
+  useRefetchOn(['radio.moved'], (event) => enabled && names(event, linkId), history.refetch);
   return { move: history.data ? (history.data.rows[0] ?? null) : undefined, error: history.error };
 }
 
@@ -272,7 +275,7 @@ export function useMoves(linkId: string): Moves {
 export function useLedger() {
   const enabled = useHasMethod('changes.guards') === true;
   const ledger = useRpc<LedgerGuard[]>('changes.guards', {}, { enabled });
-  useRefetchOn(['changes.changed'], anyEvent, ledger.refetch);
+  useRefetchOn(['changes.changed'], () => enabled, ledger.refetch);
   return ledger;
 }
 

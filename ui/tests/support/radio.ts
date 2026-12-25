@@ -757,11 +757,9 @@ export class RadioWorld {
     await page.clock.setFixedTime(NOW);
     await page.route('**/api/rpc', async (route) => {
       const { method, params } = route.request().postDataJSON() as { method: string; params?: Record<string, unknown> };
-      const call: Call = { method, params: params ?? {} };
-      this.calls.push(call);
       let body: unknown;
       try {
-        body = { ok: true, result: await this.answer(call) };
+        body = { ok: true, result: await this.reply(method, params) };
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
         body = { ok: false, error: { code: error.code, message: error.message } };
@@ -774,6 +772,13 @@ export class RadioWorld {
     });
     const url = `http://127.0.0.1:${process.env.NOCTURNE_UI_PORT ?? 5273}`;
     return { url, token: 'not-a-real-token', dataDir: '', log: () => '', stop: () => Promise.resolve() };
+  }
+
+  /** One call answered, or refused by throwing a `Refusal`: over HTTP for a browser, directly for a unit test. */
+  async reply(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    const call: Call = { method, params };
+    this.calls.push(call);
+    return this.answer(call);
   }
 
   /** Publishes an event, as the engine would. */

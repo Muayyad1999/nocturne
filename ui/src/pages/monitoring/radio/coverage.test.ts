@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import type { RadioDeviceCoverage, RadioReadState } from '@/api/types/monitor';
+import { countStates, coverageSentence, unread, whyNoLinks } from './coverage';
+
+function devices(...states: RadioReadState[]): RadioDeviceCoverage[] {
+  return states.map((state, index) => ({ device_id: `d${index}`, state, at: null, unverified: false, error: null }));
+}
+
+describe('how far the radio reads got', () => {
+  it('names every state that occurs, each in its own words', () => {
+    const sentence = coverageSentence(countStates(devices('ok', 'ok', 'failed', 'held', 'held', 'never', 'no_radio', 'unsupported')));
+    expect(sentence).toBe(
+      'Radios were read on 2 devices. Of the others, 1 could not be read; 2 are not read while a radio change holds them; 1 has not been read yet; 1 has no radio; 1 is of a type whose radios are not collected.',
+    );
+  });
+
+  it('says nothing of others where there are none', () => {
+    expect(coverageSentence(countStates(devices('ok')))).toBe('Radios were read on 1 device.');
+  });
+
+  it('does not count a device that was not asked as one without a radio', () => {
+    expect(coverageSentence(countStates(devices('unsupported', 'unsupported')))).toBe(
+      'No radio was read. Of the devices, 2 are of a type whose radios are not collected.',
+    );
+  });
+
+  it('lists the devices something can be done about, the failed ones first', () => {
+    const rows = unread(devices('never', 'ok', 'failed', 'unsupported', 'held', 'no_radio'));
+    expect(rows.map((row) => row.state)).toEqual(['failed', 'held', 'never']);
+  });
+});
+
+describe('an empty list of links', () => {
+  it.each([
+    [[], 'No device to read radios from', 'add_devices'],
+    [['unsupported', 'unsupported'], 'Radios are not collected from your devices', 'device_types'],
+    [['no_radio', 'no_radio'], 'None of your devices has a radio', null],
+    // Nobody asked the second one: it may well have a radio.
+    [['no_radio', 'unsupported'], 'No radio was found', 'device_types'],
+    [['failed', 'no_radio'], 'No radio could be read', 'read'],
+    [['never', 'no_radio'], 'The radios have not been read yet', 'read'],
+    [['held'], 'The radios have not been read yet', null],
+    [['ok', 'failed'], 'No point-to-point link was found', 'pair'],
+  ] as [RadioReadState[], string, string | null][])('of devices that are %j says “%s”', (states, title, next) => {
+    expect(whyNoLinks(devices(...states), 3)).toMatchObject({ title, next });
+  });
+
+  it('says how many reads a pair takes, as the settings have it, and does not guess when they were not read', () => {
+    expect(whyNoLinks(devices('ok'), 5).description).toContain('on 5 reads running');
+    expect(whyNoLinks(devices('ok'), 1).description).toContain('on 1 read running');
+    expect(whyNoLinks(devices('ok'), undefined).description).toContain('on several reads running');
+  });
+
+  it('tells a person what the devices that were not asked are', () => {
+    expect(whyNoLinks(devices('no_radio', 'unsupported', 'unsupported'), 3).description).toBe(
+      'One device was read, and it has none. 2 are of a type whose radios Nocturne cannot read.',
+    );
+  });
+});
