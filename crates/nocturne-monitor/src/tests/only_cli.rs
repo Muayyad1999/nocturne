@@ -314,10 +314,18 @@ async fn a_device_read_only_over_the_cli_that_stops_answering_is_called_down() {
     assert_eq!(switch.view().await["down"], json!(true));
 
     // Down is a verdict too: it stands until somebody asks again, and that
-    // is at the usual pace, not once a minute.
+    // is at the usual pace, not once a minute. So does the reason for it,
+    // which is what whoever comes to look needs first.
+    let down = switch.view().await;
+    let reason = down["sources"]["cli"]["error"].clone();
+    assert!(reason.is_string(), "{down:#}");
+    assert_eq!(down["state"]["last_error"], reason);
     for _ in 1..5 {
         switch.poll_after(MINUTE).await;
         assert_eq!(switch.reachable().await, json!(false));
+        let later = switch.view().await;
+        assert_eq!(later["sources"], down["sources"]);
+        assert_eq!(later["state"]["last_error"], reason);
     }
     assert_eq!(switch.console.logins(), 3);
     assert_eq!(switch.seen(), [1.0, 0.0, 0.0]);
@@ -326,6 +334,37 @@ async fn a_device_read_only_over_the_cli_that_stops_answering_is_called_down() {
     switch.poll_after(MINUTE).await;
     assert_eq!(switch.reachable().await, json!(true));
     assert!(switch.open_alerts().await.is_empty(), "and it is over");
+}
+
+#[tokio::test]
+async fn why_a_login_failed_is_said_until_the_next_one_although_echoes_are_answered_in_between() {
+    let switch = Switch::new().await;
+    switch
+        .rpc(
+            "devices.update",
+            json!({"id": switch.id, "monitor": {"enabled": true, "icmp": true, "snmp": false,
+                                                "interval_s": 60}}),
+        )
+        .await;
+    switch.console.refuse(true);
+    switch.poll().await;
+    let failed = switch.view().await["sources"]["cli"].clone();
+    assert_eq!(failed["ok"], json!(false), "{failed:#}");
+    assert!(failed["error"].is_string(), "{failed:#}");
+
+    for _ in 1..5 {
+        switch.poll_after(MINUTE).await;
+        let view = switch.view().await;
+        assert_eq!(view["sources"]["icmp"]["ok"], json!(true), "it was asked");
+        assert_eq!(view["sources"]["cli"], failed, "and nobody logged in");
+    }
+    assert_eq!(switch.console.logins(), 1);
+
+    switch.console.refuse(false);
+    switch.poll_after(MINUTE).await;
+    let view = switch.view().await;
+    assert_eq!(view["sources"]["cli"]["ok"], json!(true), "{view:#}");
+    assert!(view["sources"]["cli"]["error"].is_null(), "{view:#}");
 }
 
 #[tokio::test]
