@@ -15,6 +15,11 @@ use crate::model::collections::{CREDENTIALS, DEVICE_STATE, DEVICES};
 use crate::model::{Credential, Device, DeviceRow, DeviceState, LabRef, MonitorSpec, Transport};
 use crate::util::{matches_query, new_id, now_ms};
 
+/// The shortest time between two polls of a device, in seconds.
+pub const MIN_INTERVAL_S: u32 = 5;
+/// The longest: a day.
+pub const MAX_INTERVAL_S: u32 = 86_400;
+
 /// Fields the UI may set on a device. Absent = leave unchanged (on update) or
 /// default (on create).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -260,10 +265,45 @@ pub fn update(app: &App, id: &str, input: DeviceInput) -> AppResult<DeviceRow> {
 /// Validate and store. `others` lets bulk operations pass the device list once.
 fn save(
     app: &App,
+    device: Device,
+    input: DeviceInput,
+    others: Option<&[Device]>,
+) -> AppResult<Device> {
+    let device = checked(app, device, input, others)?;
+    app.store().put(DEVICES, &device.id, &device)?;
+    Ok(device)
+}
+
+/// A refusal that names the parameter it is about, so that a form can say it
+/// at the field.
+fn refused(field: &str, message: impl Into<String>) -> AppError {
+    AppError::invalid(message).with_details(json!({"field": field}))
+}
+
+/// What is wrong with a login SNMP cannot be asked with.
+pub(crate) fn holds_no_snmp(login: &str) -> String {
+    format!(
+        "`{login}` holds neither an SNMP community nor a version 3 user, so no device can be asked over SNMP with it"
+    )
+}
+
+/// Refuse a login SNMP cannot be asked with, in the name of `field`.
+fn check_snmp_login(app: &App, id: &str, field: &str) -> AppResult<()> {
+    match app.store().get::<Credential>(CREDENTIALS, id)? {
+        None => Err(refused(field, "the selected SNMP login no longer exists")),
+        Some(login) if !login.snmp.can_ask() => Err(refused(field, holds_no_snmp(&login.name))),
+        Some(_) => Ok(()),
+    }
+}
+
+/// `device` with `input` laid over it, or why it cannot be. Nothing is stored.
+fn checked(
+    app: &App,
     mut device: Device,
     input: DeviceInput,
     others: Option<&[Device]>,
 ) -> AppResult<Device> {
+    let snmp_login_before = device.monitor.snmp_credential_id.clone();
     if let Some(name) = input.name {
         device.name = name.trim().to_string();
     }
@@ -299,6 +339,12 @@ fn save(
     }
     if let Some(monitor) = input.monitor {
         device.monitor = monitor;
+        // Empty and zero mean "nothing of its own", as they do above.
+        device.monitor.snmp_credential_id = device
+            .monitor
+            .snmp_credential_id
+            .filter(|id| !id.is_empty());
+        device.monitor.snmp_port = device.monitor.snmp_port.filter(|port| *port != 0);
     }
     if let Some(lab) = input.lab {
         device.lab = Some(lab).filter(|lab| !lab.lab_id.is_empty());
@@ -312,32 +358,36 @@ fn save(
         device.name = device.address.clone();
     }
     if device.name.is_empty() {
-        return Err(AppError::invalid("a device needs a name or an address"));
+        return Err(refused("name", "a device needs a name or an address"));
     }
     if device.lab.is_some() {
         device.transport = Transport::Sim;
     }
     if device.address.is_empty() && !matches!(device.transport, Transport::Sim) {
-        return Err(AppError::invalid(format!(
-            "`{}` needs an address (hostname or IP)",
-            device.name
-        )));
+        return Err(refused(
+            "address",
+            format!("`{}` needs an address (hostname or IP)", device.name),
+        ));
     }
     if device.address.chars().any(char::is_whitespace) {
-        return Err(AppError::invalid(format!(
-            "the address `{}` contains spaces",
-            device.address
-        )));
+        return Err(refused(
+            "address",
+            format!("the address `{}` contains spaces", device.address),
+        ));
     }
     if let Some(port) = device.port {
         let is_serial = device.transport == Transport::Serial;
         if !is_serial && port > 65_535 {
-            return Err(AppError::invalid(format!(
-                "{port} is not a valid TCP port (1–65535)"
-            )));
+            return Err(refused(
+                "port",
+                format!("{port} is not a valid TCP port (1–65535)"),
+            ));
         }
     }
-    device.monitor.interval_s = device.monitor.interval_s.clamp(5, 86_400);
+    device.monitor.interval_s = device
+        .monitor
+        .interval_s
+        .clamp(MIN_INTERVAL_S, MAX_INTERVAL_S);
 
     // A caller importing a hundred devices has the list already and passes it;
     // one device at a time asks the store, which looks the name up in an index
@@ -363,13 +413,24 @@ fn save(
             .get::<Credential>(CREDENTIALS, credential)?
             .is_none()
     {
-        return Err(AppError::invalid(
+        return Err(refused(
+            "credential_id",
             "the selected credential no longer exists",
         ));
     }
+    // Only a login that is being chosen: one that has lost its community since
+    // must not keep anybody from changing the device's name.
+    if let Some(login) = &device.monitor.snmp_credential_id
+        && snmp_login_before.as_ref() != Some(login)
+    {
+        check_snmp_login(app, login, "monitor.snmp_credential_id")?;
+    }
     if let Some(jump) = &device.jump_device_id {
         if jump == &device.id {
-            return Err(AppError::invalid("a device cannot be its own jump host"));
+            return Err(refused(
+                "jump_device_id",
+                "a device cannot be its own jump host",
+            ));
         }
         // Follow the chain to refuse loops and absurd depths. Five hops at
         // most, so this reads at most five devices by id rather than all of
@@ -379,7 +440,8 @@ fn save(
         while let Some(current) = hop {
             depth += 1;
             if current == device.id || depth > 5 {
-                return Err(AppError::invalid(
+                return Err(refused(
+                    "jump_device_id",
                     "the jump-host chain loops or is more than five hops long",
                 ));
             }
@@ -388,14 +450,15 @@ fn save(
                 None => app.store().get::<Device>(DEVICES, &current)?,
             };
             hop = found
-                .ok_or_else(|| AppError::invalid("the selected jump host no longer exists"))?
+                .ok_or_else(|| {
+                    refused("jump_device_id", "the selected jump host no longer exists")
+                })?
                 .jump_device_id
                 .clone();
         }
     }
 
     device.updated_at = now_ms();
-    app.store().put(DEVICES, &device.id, &device)?;
     Ok(device)
 }
 
@@ -462,11 +525,92 @@ pub struct BulkPatch {
     pub credential_id: Option<String>,
     pub protected: Option<bool>,
     pub monitor_enabled: Option<bool>,
+    pub monitor_snmp: Option<bool>,
+    /// The login SNMP asks with; empty for the one of the command line.
+    pub snmp_credential_id: Option<String>,
+    /// Where the agents listen; `0` for the usual port, 161.
+    pub snmp_port: Option<u32>,
+    /// Seconds between polls, [`MIN_INTERVAL_S`] to [`MAX_INTERVAL_S`].
+    pub interval_s: Option<u32>,
     pub add_tags: Vec<String>,
     pub remove_tags: Vec<String>,
 }
 
-pub fn bulk_update(app: &App, ids: &[String], patch: BulkPatch) -> AppResult<usize> {
+impl BulkPatch {
+    /// What is wrong with it whichever devices it is for.
+    fn check(&self, app: &App) -> AppResult<()> {
+        if let Some(login) = self.snmp_credential_id.as_deref()
+            && !login.is_empty()
+        {
+            check_snmp_login(app, login, "snmp_credential_id")?;
+        }
+        if let Some(port) = self.snmp_port
+            && u16::try_from(port).is_err()
+        {
+            return Err(refused(
+                "snmp_port",
+                format!("{port} is not a valid UDP port (1–65535)"),
+            ));
+        }
+        if let Some(seconds) = self.interval_s
+            && !(MIN_INTERVAL_S..=MAX_INTERVAL_S).contains(&seconds)
+        {
+            return Err(refused(
+                "interval_s",
+                format!(
+                    "a device can be asked every {MIN_INTERVAL_S} seconds to every {MAX_INTERVAL_S} (a day), not every {seconds}"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn is_about_snmp(&self) -> bool {
+        self.monitor_snmp.is_some() || self.snmp_credential_id.is_some() || self.snmp_port.is_some()
+    }
+
+    /// What `device` is monitored with once this is applied.
+    ///
+    /// A simulated device has no agent, and its address belongs to somebody
+    /// else on the real network, so it is never given anything to ask with:
+    /// what is said of SNMP is for the other devices of the selection.
+    fn monitor(&self, device: &Device) -> MonitorSpec {
+        let mut monitor = device.monitor.clone();
+        if let Some(enabled) = self.monitor_enabled {
+            monitor.enabled = enabled;
+        }
+        if let Some(seconds) = self.interval_s {
+            monitor.interval_s = seconds;
+        }
+        if device.lab.is_some() {
+            return monitor;
+        }
+        if let Some(snmp) = self.monitor_snmp {
+            monitor.snmp = snmp;
+        }
+        if let Some(login) = &self.snmp_credential_id {
+            monitor.snmp_credential_id = Some(login.clone());
+        }
+        if let Some(port) = self.snmp_port {
+            monitor.snmp_port = u16::try_from(port).ok();
+        }
+        monitor
+    }
+}
+
+/// What a bulk edit came to.
+#[derive(Debug, Default, Serialize)]
+pub struct BulkUpdated {
+    pub count: usize,
+    /// How many of them are simulated and so were not given what the patch
+    /// says of SNMP; `0` when it says nothing of it.
+    pub without_snmp: usize,
+}
+
+/// Lay `patch` over many devices: all of them, or none when one of them
+/// cannot take it.
+pub fn bulk_update(app: &App, ids: &[String], patch: BulkPatch) -> AppResult<BulkUpdated> {
+    patch.check(app)?;
     let devices: Vec<Device> = app.store().list(DEVICES)?;
     let mut changed = Vec::new();
     for id in ids {
@@ -481,36 +625,40 @@ pub fn bulk_update(app: &App, ids: &[String], patch: BulkPatch) -> AppResult<usi
                 .any(|removed| removed.eq_ignore_ascii_case(tag))
         });
         tags.extend(patch.add_tags.iter().cloned());
-        let monitor = patch.monitor_enabled.map(|enabled| MonitorSpec {
-            enabled,
-            ..device.monitor.clone()
-        });
         let input = DeviceInput {
             site: patch.site.clone(),
             role: patch.role.clone(),
             profile: patch.profile.clone(),
             credential_id: patch.credential_id.clone(),
             protected: patch.protected,
-            monitor,
+            monitor: Some(patch.monitor(&device)),
             tags: Some(tags),
             ..DeviceInput::default()
         };
-        save(app, device, input, Some(&devices))?;
-        changed.push(id.clone());
+        changed.push(checked(app, device, input, Some(&devices))?);
+    }
+    for device in &changed {
+        app.store().put(DEVICES, &device.id, device)?;
     }
     if !changed.is_empty() {
+        let ids: Vec<&str> = changed.iter().map(|device| device.id.as_str()).collect();
         app.audit(
             "device.bulk_update",
             None,
             format!("Updated {} devices", changed.len()),
-            json!({"ids": changed}),
+            json!({"ids": ids}),
         );
-        app.publish(
-            "devices.changed",
-            &json!({"ids": changed, "change": "updated"}),
-        );
+        app.publish("devices.changed", &json!({"ids": ids, "change": "updated"}));
     }
-    Ok(changed.len())
+    let simulated = changed.iter().filter(|device| device.lab.is_some());
+    Ok(BulkUpdated {
+        count: changed.len(),
+        without_snmp: if patch.is_about_snmp() {
+            simulated.count()
+        } else {
+            0
+        },
+    })
 }
 
 /// Counts per site, role, tag and profile, for filter menus.
@@ -1440,11 +1588,7 @@ pub fn init(builder: &mut AppBuilder) {
     });
     router.add(
         "devices.bulk_update",
-        |app: App, params: BulkParams| async move {
-            Ok(Count {
-                count: bulk_update(&app, &params.ids, params.patch)?,
-            })
-        },
+        |app: App, params: BulkParams| async move { bulk_update(&app, &params.ids, params.patch) },
     );
     router.add("devices.facets", |app: App, _: NoParams| async move {
         facets(&app)
@@ -1727,6 +1871,264 @@ mod tests {
                 a["monitor"]["enabled"].as_bool()
             ),
             (Some("DC1"), &json!(["keep", "new"]), Some(false))
+        );
+    }
+
+    /// A login called `name`, with whatever `extra` puts in it.
+    async fn login(app: &App, name: &str, extra: Value) -> String {
+        let mut params = json!({"name": name});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().cloned().unwrap_or_default());
+        app.rpc("credentials.create", params).await.unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// What the device called `name` is monitored with.
+    async fn monitored(app: &App, name: &str) -> Value {
+        app.rpc("devices.get", json!({"id": name})).await.unwrap()["monitor"].clone()
+    }
+
+    fn community() -> Value {
+        json!({"snmp_version": "v2c", "snmp_community": "campusread"})
+    }
+
+    /// The code of a refusal and the parameter it names.
+    fn refusal(refused: AppResult<Value>) -> (&'static str, String) {
+        let err = refused.expect_err("this should be refused");
+        let field = err.details.as_ref().map(|details| &details["field"]);
+        (
+            err.code,
+            field
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        )
+    }
+
+    #[tokio::test]
+    async fn bulk_update_sets_how_devices_are_monitored() {
+        let app = app();
+        let snmp = login(&app, "Switches over SNMP", community()).await;
+        let a = add(&app, "a", "10.0.0.1", json!({"monitor": {"icmp": false}})).await;
+        let b = add(&app, "b", "10.0.0.2", json!({"transport": "none"})).await;
+        let ids = json!([a["id"], b["id"]]);
+        let answer = app
+            .rpc(
+                "devices.bulk_update",
+                json!({"ids": ids, "monitor_snmp": true, "snmp_credential_id": snmp, "snmp_port": 1161, "interval_s": 300}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer, json!({"count": 2, "without_snmp": 0}));
+        // What is not in the patch stays as it was, each device its own.
+        assert_eq!(
+            monitored(&app, "a").await,
+            json!({"enabled": true, "icmp": false, "snmp": true, "snmp_credential_id": snmp, "snmp_port": 1161, "interval_s": 300})
+        );
+        assert_eq!(monitored(&app, "b").await["icmp"], true);
+
+        // Back to the login of the command line and to the usual port.
+        app.rpc(
+            "devices.bulk_update",
+            json!({"ids": ids, "snmp_credential_id": "", "snmp_port": 0}),
+        )
+        .await
+        .unwrap();
+        let after = monitored(&app, "a").await;
+        assert_eq!(after["snmp_credential_id"], Value::Null);
+        assert_eq!(after["snmp_port"], Value::Null);
+        assert_eq!(
+            (&after["snmp"], &after["interval_s"]),
+            (&json!(true), &json!(300))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bulk_edit_one_device_cannot_take_changes_none_of_them() {
+        let app = app();
+        let a = add(&app, "a", "10.0.0.1", json!({"site": "HQ"})).await;
+        // Nobody can save a device without an address, so one that has none
+        // cannot be saved again either.
+        let broken = Device {
+            id: "broken".into(),
+            name: "broken".into(),
+            ..Device::default()
+        };
+        app.store().put(DEVICES, "broken", &broken).unwrap();
+        let mut events = app.subscribe();
+        let refused = app
+            .rpc(
+                "devices.bulk_update",
+                json!({"ids": [a["id"], "broken"], "site": "DC1", "interval_s": 300}),
+            )
+            .await;
+        assert_eq!(refusal(refused), ("invalid", "address".into()));
+        let a = app.rpc("devices.get", json!({"id": "a"})).await.unwrap();
+        assert_eq!(
+            (&a["site"], &a["monitor"]["interval_s"]),
+            (&json!("HQ"), &json!(60))
+        );
+        assert!(events.try_recv().is_err(), "nothing changed, nothing said");
+    }
+
+    #[tokio::test]
+    async fn a_simulated_device_is_not_given_anything_to_ask_over_snmp_with() {
+        let app = app();
+        let snmp = login(&app, "Switches over SNMP", community()).await;
+        let real = add(&app, "real", "10.0.0.1", json!({})).await;
+        let simulated = add(
+            &app,
+            "Campus/R1",
+            "10.0.0.2",
+            json!({"lab": {"lab_id": "lab1", "node": "R1"}}),
+        )
+        .await;
+        let answer = app
+            .rpc(
+                "devices.bulk_update",
+                json!({"ids": [real["id"], simulated["id"]], "monitor_snmp": true, "snmp_credential_id": snmp, "snmp_port": 1161, "interval_s": 300}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer, json!({"count": 2, "without_snmp": 1}));
+        let after = app
+            .rpc("devices.get", json!({"id": simulated["id"]}))
+            .await
+            .unwrap();
+        assert_eq!(
+            after["monitor"],
+            json!({"enabled": true, "icmp": true, "snmp": false, "snmp_credential_id": null, "snmp_port": null, "interval_s": 300})
+        );
+        // Nothing was said of SNMP, so nothing was left out.
+        let answer = app
+            .rpc(
+                "devices.bulk_update",
+                json!({"ids": [simulated["id"]], "site": "Lab"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answer, json!({"count": 1, "without_snmp": 0}));
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_monitored_with_is_refused_by_the_name_of_its_field() {
+        let app = app();
+        let plain = login(
+            &app,
+            "Campus",
+            json!({"username": "admin", "password": "pw"}),
+        )
+        .await;
+        let device = add(&app, "sw1", "10.0.0.1", json!({})).await;
+        let id = &device["id"];
+        for wrong in ["gone", plain.as_str()] {
+            let refused = app
+                .rpc(
+                    "devices.create",
+                    json!({"address": "10.0.0.2", "monitor": {"snmp": true, "snmp_credential_id": wrong}}),
+                )
+                .await;
+            assert_eq!(
+                refusal(refused),
+                ("invalid", "monitor.snmp_credential_id".into()),
+                "{wrong}"
+            );
+            let refused = app
+                .rpc(
+                    "devices.bulk_update",
+                    json!({"ids": [id], "snmp_credential_id": wrong}),
+                )
+                .await;
+            assert_eq!(
+                refusal(refused),
+                ("invalid", "snmp_credential_id".into()),
+                "{wrong}"
+            );
+        }
+        for (field, wrong) in [
+            ("snmp_port", 65_536),
+            ("interval_s", 4),
+            ("interval_s", 86_401),
+        ] {
+            let refused = app
+                .rpc("devices.bulk_update", json!({"ids": [id], field: wrong}))
+                .await;
+            assert_eq!(refusal(refused), ("invalid", field.to_string()), "{wrong}");
+        }
+        let after = app.rpc("devices.get", json!({"id": id})).await.unwrap();
+        assert_eq!(after["monitor"], device["monitor"], "nothing was changed");
+
+        // The others say where they belong, too.
+        for (field, params) in [
+            ("address", json!({"name": "x"})),
+            ("address", json!({"address": "10.0.0.5 and more"})),
+            ("port", json!({"address": "10.0.0.5", "port": 70_000})),
+            (
+                "credential_id",
+                json!({"address": "10.0.0.5", "credential_id": "gone"}),
+            ),
+            (
+                "jump_device_id",
+                json!({"address": "10.0.0.5", "jump_device_id": "gone"}),
+            ),
+        ] {
+            let refused = app.rpc("devices.create", params).await;
+            assert_eq!(refusal(refused), ("invalid", field.to_string()));
+        }
+    }
+
+    #[tokio::test]
+    async fn editing_a_device_keeps_its_snmp_login() {
+        let app = app();
+        let snmp = login(&app, "Switches over SNMP", community()).await;
+        let device = add(
+            &app,
+            "PoE-SW-05",
+            "10.0.0.5",
+            json!({"transport": "none", "monitor": {"snmp": true, "snmp_credential_id": snmp, "snmp_port": 1161}}),
+        )
+        .await;
+        let renamed = app
+            .rpc(
+                "devices.update",
+                json!({"id": device["id"], "name": "PoE-SW-06"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(renamed["name"], "PoE-SW-06");
+        assert_eq!(renamed["monitor"], device["monitor"]);
+
+        // The login loses its community. The device is not read any more, but
+        // it can still be given another name, or be moved to another building.
+        app.rpc(
+            "credentials.update",
+            json!({"id": snmp, "snmp_community": ""}),
+        )
+        .await
+        .unwrap();
+        let moved = app
+            .rpc(
+                "devices.update",
+                json!({"id": device["id"], "site": "Block C", "monitor": renamed["monitor"]}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(moved["site"], "Block C");
+        assert_eq!(moved["monitor"], device["monitor"]);
+        // To choose it anew is refused all the same.
+        let refused = app
+            .rpc(
+                "devices.create",
+                json!({"address": "10.0.0.6", "monitor": {"snmp": true, "snmp_credential_id": snmp}}),
+            )
+            .await;
+        assert_eq!(
+            refusal(refused),
+            ("invalid", "monitor.snmp_credential_id".into())
         );
     }
 

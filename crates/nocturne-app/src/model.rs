@@ -152,3 +152,15 @@ pub struct SnmpAccess {
     pub priv_protocol: String,
     pub has_priv_password: bool,
 }
+
+impl SnmpAccess {
+    /// Whether there is something here to ask a device with: a community, or
+    /// a version 3 user.
+    pub fn can_ask(&self) -> bool {
+        if self.version == "v3" {
+            !self.user.is_empty()
+        } else {
+            self.has_community
+        }
+    }
+}

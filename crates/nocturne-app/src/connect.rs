@@ -804,11 +804,19 @@ fn login_error(device: &Device, err: DriverError) -> AppError {
 
 // ----------------------------------------------------------------------- rpc
 
+mod try_snmp;
+pub use try_snmp::SnmpTest;
+
 /// The outcome of "Test connection".
-#[derive(Debug, Serialize)]
+///
+/// For a device with a command line, `ok` and everything up to `warnings` are
+/// about logging in to it, whatever SNMP says; for one that is only monitored
+/// they are what [`snmp`](Self::snmp) came to.
+#[derive(Debug, Default, Serialize)]
 pub struct ConnectionTest {
     pub ok: bool,
-    /// `connect` or `login`: how far it got when it failed.
+    /// `connect` or `login`: how far it got when it failed. `snmp` for a
+    /// device that is only monitored; `None` when there was nothing to try.
     pub failed_at: Option<&'static str>,
     pub error: Option<AppError>,
     pub elapsed_ms: u64,
@@ -819,11 +827,24 @@ pub struct ConnectionTest {
     /// Present when the device type was worked out during this test: how, and from what.
     pub detection: Option<Detection>,
     pub warnings: Vec<String>,
+    /// Whether it answers SNMP; `None` when that is not switched on for it.
+    pub snmp: Option<SnmpTest>,
 }
 
+/// Try what is switched on for a device: its command line, SNMP, or both.
 pub async fn test(app: &App, device_id: &str) -> AppResult<ConnectionTest> {
-    let started = Instant::now();
     let device = inventory::find(app, device_id)?;
+    if device.transport == Transport::None {
+        return Ok(try_snmp::whole_test(app, &device).await);
+    }
+    // Side by side, so that a login that fails or takes its time says nothing
+    // about SNMP, and SNMP nothing about the login.
+    let (login, snmp) = tokio::join!(test_login(app, &device), try_snmp::ask(app, &device));
+    Ok(ConnectionTest { snmp, ..login })
+}
+
+async fn test_login(app: &App, device: &Device) -> ConnectionTest {
+    let started = Instant::now();
     let elapsed = |started: Instant| started.elapsed().as_millis() as u64;
     match cli_staged(
         app,
@@ -853,22 +874,17 @@ pub async fn test(app: &App, device_id: &str) -> AppResult<ConnectionTest> {
                 profile_detected: session.detected,
                 detection: session.detection.clone(),
                 warnings,
+                snmp: None,
             };
             session.close().await;
-            Ok(result)
+            result
         }
-        Err((stage, err)) => Ok(ConnectionTest {
-            ok: false,
+        Err((stage, err)) => ConnectionTest {
             failed_at: Some(stage),
             error: Some(err),
             elapsed_ms: elapsed(started),
-            info: None,
-            hostname: None,
-            profile: None,
-            profile_detected: false,
-            detection: None,
-            warnings: Vec::new(),
-        }),
+            ..ConnectionTest::default()
+        },
     }
 }
 
@@ -1379,7 +1395,11 @@ mod tests {
             .rpc("devices.test", json!({"id": probe["id"]}))
             .await
             .unwrap();
-        assert_eq!(refused["failed_at"], "connect");
+        assert_eq!(
+            (refused["ok"].as_bool(), &refused["failed_at"]),
+            (Some(false), &Value::Null),
+            "nothing was tried, so it got nowhere in particular"
+        );
         assert!(
             refused["error"]["message"]
                 .as_str()
@@ -1432,7 +1452,7 @@ mod tests {
         }
     }
 
-    async fn ssh_server(bind: SocketAddr, fake: &FakeDevice) -> ServerHandle {
+    pub(super) async fn ssh_server(bind: SocketAddr, fake: &FakeDevice) -> ServerHandle {
         let config = SshServerConfig {
             bind,
             users: vec![("admin".into(), "pw".into())],

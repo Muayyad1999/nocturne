@@ -37,6 +37,7 @@ export interface MonitorSpec {
   snmp: boolean;
   /** Credential holding the SNMP community / v3 user; defaults to the device credential. */
   snmp_credential_id?: string | null;
+  /** `null` = 161. */
   snmp_port?: number | null;
   /** Seconds between polls (5…86400). */
   interval_s: number;
@@ -177,6 +178,17 @@ export interface BulkPatch {
   credential_id?: string;
   protected?: boolean;
   monitor_enabled?: boolean;
+  /**
+   * SNMP on or off. This and the two below are about devices that have an
+   * agent: a simulated one in the selection keeps what it has.
+   */
+  monitor_snmp?: boolean;
+  /** The login SNMP asks with; `''` for the one of the command line. */
+  snmp_credential_id?: string;
+  /** Where the agents listen; `0` for the usual port, 161. */
+  snmp_port?: number;
+  /** Seconds between polls (5…86400). */
+  interval_s?: number;
   add_tags?: string[];
   remove_tags?: string[];
 }
@@ -185,7 +197,14 @@ export interface DeviceBulkUpdateParams extends BulkPatch {
   ids: string[];
 }
 
-/** `devices.bulk_update` {@link DeviceBulkUpdateParams} → {@link CountResult} */
+/** What a bulk edit came to: all of the devices, or a refusal and none. */
+export interface BulkUpdateResult {
+  count: number;
+  /** Simulated devices among them, which were not given the SNMP settings. */
+  without_snmp: number;
+}
+
+/** `devices.bulk_update` {@link DeviceBulkUpdateParams} → {@link BulkUpdateResult} */
 
 /** A facet value and how many devices carry it. */
 export type FacetCount = [value: string, count: number];
@@ -331,11 +350,41 @@ export interface AppErrorBody {
 /** How far "Test connection" got before it failed. */
 export type TestStage = 'connect' | 'login';
 
-/** The outcome of "Test connection". A failed test is a successful call. */
+/** What came of asking a device over SNMP with the login it is monitored with. */
+export interface SnmpTest {
+  ok: boolean;
+  /** What the device calls itself (`sysName`), when it has a name. */
+  sys_name?: string | null;
+  /** How it describes itself (`sysDescr`). */
+  sys_descr?: string | null;
+  /** The device type that description belongs to, when one is known. */
+  detection?: Detection | null;
+  /** What to know although it answered: a login that may read its name and no port. */
+  warnings: string[];
+  /**
+   * Silence is `timeout`: a device never says that a community is wrong. For
+   * `invalid` the `details` are `{field}`, the setting that has to change:
+   * `monitor.snmp_credential_id` or `address`.
+   */
+  error?: AppErrorBody | null;
+  /** How long the answer took, or how long it was waited for. */
+  elapsed_ms: number;
+}
+
+/**
+ * The outcome of "Test connection". A failed test is a successful call.
+ *
+ * For a device with a command line everything but `snmp` is about logging in
+ * to it. For one that is only monitored, `ok`, `error` and `elapsed_ms` are
+ * those of `snmp`.
+ */
 export interface ConnectionTest {
   ok: boolean;
-  /** `connect` or `login`; absent when the test succeeded. */
-  failed_at?: TestStage | null;
+  /**
+   * `connect` or `login`; `snmp` for a device that is only monitored. Absent
+   * when the test succeeded, and when there was nothing to try.
+   */
+  failed_at?: TestStage | 'snmp' | null;
   error?: AppErrorBody | null;
   elapsed_ms: number;
   info?: ConnectionInfo | null;
@@ -348,6 +397,8 @@ export interface ConnectionTest {
   detection?: Detection | null;
   /** Plain sentences: legacy crypto, a profile that only half fits, … */
   warnings: string[];
+  /** Whether it answers SNMP; `null` when that is not switched on for it. */
+  snmp?: SnmpTest | null;
 }
 
 /** `devices.test` {@link DeviceIdParams} → {@link ConnectionTest} */
