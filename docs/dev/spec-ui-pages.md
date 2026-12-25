@@ -207,6 +207,17 @@ back (or exactly what remains), and the transcript. Afterwards: verification
 results, before/after diff, *Roll back…*, *Export as Ansible playbook*.
 A stale plan (config drifted) says so and offers *Plan again*.
 
+A **radio change** (one device; `spec-radio.md`, "The interface") has a card
+of its own in the same page: what it does to the link; the steps in order,
+each with the device it runs on, the exact lines and the longest it may take;
+how the device is reached, hop by hop, and what could not be seen; the
+deadlines and what set them; what has to hold; the engine's figures beside
+the proposer's; which parts have not met a real device; and the reverts still
+armed at either end, with *Remove the leftover revert…*. Above the typed name
+the approve bar says what the name confirms. A check that was not run reads
+as neither passed nor failed. Above the list, a notice names the reverts that
+no running change accounts for.
+
 ## Automation — `automation.md`
 
 Tabs: **Run** (device picker + a command box, one per line; non-read-only

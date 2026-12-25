@@ -95,7 +95,7 @@ function limitOf(name: string, { step, plan }: RadioFacts, again = false): numbe
 export function orderOf(facts: RadioFacts, plan: Plan): OrderStep[] {
   const radio = facts.plan;
   if (!radio) return [];
-  const steps = [before(facts), ...body(facts, plan, radio), after(facts)];
+  const steps = facts.nothing ? [] : [before(facts), ...body(facts, plan, radio), after(facts)];
 
   const shown = new Set(steps.flatMap((step) => [...(step.lines ?? []), ...(step.read ? [step.read] : [])]));
   const guard = radio.guard ?? undefined;
@@ -364,7 +364,7 @@ function drill(facts: RadioFacts, guard: Guard | undefined, other: readonly stri
 /** What happens when the change is not confirmed, fails or is stopped, and the lines for it. */
 export function fallbackOf(facts: RadioFacts, plan: Plan): Fallback | undefined {
   const { step, device, peer, plan: radio } = facts;
-  if (!radio) return undefined;
+  if (!radio || (facts.nothing && plan.rollback.length === 0)) return undefined;
   const from = radio.from ? channelText(radio.from) : 'the old channel';
   switch (step) {
     case 'retune': {

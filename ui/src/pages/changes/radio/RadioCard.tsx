@@ -311,17 +311,25 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
         </Block>
       )}
 
-      <div className={styles.columns}>
-        <div className={styles.column}>
-          <Block title="Step by step">
-            <OrderView steps={steps} label={`Steps of this change on ${device}`} proof={<ProofLine facts={facts} />} />
-          </Block>
-          {fallback && (
-            <Block title={fallback.title}>
-              <FallbackView fallback={fallback} device={device} />
-            </Block>
-          )}
-        </div>
+      <div className={styles.columns} data-single={(steps.length === 0 && !fallback) || undefined}>
+        {(steps.length > 0 || fallback) && (
+          <div className={styles.column}>
+            {steps.length > 0 && (
+              <Block title="Step by step">
+                <OrderView
+                  steps={steps}
+                  label={`Steps of this change on ${device}`}
+                  proof={<ProofLine facts={facts} />}
+                />
+              </Block>
+            )}
+            {fallback && (
+              <Block title={fallback.title}>
+                <FallbackView fallback={fallback} device={device} />
+              </Block>
+            )}
+          </div>
+        )}
 
         <div className={styles.column}>
           <Block
@@ -338,25 +346,27 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
               <TimesView timing={timing} label={`Deadlines of this change on ${device}`} />
             </Block>
           )}
-          <Block title="What has to hold">
-            <ul className={styles.bullets} data-testid="radio-holds">
-              {holds.map((hold) => (
-                <li key={hold.id} data-hold={hold.id}>
-                  {hold.text}
-                </li>
-              ))}
-            </ul>
-            {assumed.length > 0 && (
-              <Notice tone="idle" testId="radio-assumed">
-                <strong>Assumed, because it could not be read</strong>
-                <ul className={styles.bullets}>
-                  {assumed.map((name) => (
-                    <li key={name}>{name}</li>
-                  ))}
-                </ul>
-              </Notice>
-            )}
-          </Block>
+          {holds.length > 0 && (
+            <Block title="What has to hold">
+              <ul className={styles.bullets} data-testid="radio-holds">
+                {holds.map((hold) => (
+                  <li key={hold.id} data-hold={hold.id}>
+                    {hold.text}
+                  </li>
+                ))}
+              </ul>
+              {assumed.length > 0 && (
+                <Notice tone="idle" testId="radio-assumed">
+                  <strong>Assumed, because it could not be read</strong>
+                  <ul className={styles.bullets}>
+                    {assumed.map((name) => (
+                      <li key={name}>{name}</li>
+                    ))}
+                  </ul>
+                </Notice>
+              )}
+            </Block>
+          )}
           <Block title="What changes in the configuration">
             <ConfigurationChanges radio={radio} facts={facts} />
           </Block>

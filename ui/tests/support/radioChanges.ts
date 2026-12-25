@@ -406,6 +406,35 @@ export function prepare(over: Partial<ChangeParts> = {}): ChangeView {
   });
 }
 
+/** The same change when TOWER-B looks on 5795 already: planned, and without a line. */
+export function prepareNothing(over: Partial<ChangeParts> = {}): ChangeView {
+  const radio = retunePlan({
+    step: 'prepare',
+    role: 'slave',
+    reach: THROUGH_ITS_LINK,
+    witness: { device_id: TOWER_A, interface: 'wlan1', mac: MAC_A, manageable: true },
+    changes: [],
+    to: undefined,
+    from: CH_5745,
+    link_effect: 'none',
+    engine: undefined,
+    notes: ['The scan list of wlan1 is default,5745,5795: there is nothing to add.'],
+    setting_opened: false,
+    unverified: [],
+    guard: undefined,
+    outage_worst_s: 0,
+  });
+  return prepare({
+    plan: planOf(radio, {
+      commands: [],
+      rollback: [],
+      protected_hits: [],
+      risk: { level: 'medium', reasons: ['Every radio change is at least a medium risk.'] },
+    }),
+    ...over,
+  });
+}
+
 export function survey(over: Partial<ChangeParts> = {}): ChangeView {
   const radio = retunePlan({
     step: 'survey',

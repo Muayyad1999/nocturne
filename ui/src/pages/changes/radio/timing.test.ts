@@ -8,6 +8,7 @@ import {
   NAMES,
   NOW,
   prepare,
+  prepareNothing,
   retune,
   survey,
 } from '../../../../tests/support/radioChanges';
@@ -126,6 +127,11 @@ describe('the deadlines of a longer list', () => {
     expect(worst?.detail).toBe(
       'By then TOWER-B has found TOWER-A again with its old list. If it does not answer within 120\u00a0s (2m) more, the change fails and says what may still be armed there.',
     );
+  });
+
+  it('are left out, with every figure, when nothing is sent', () => {
+    expect(timingOf(facts(prepareNothing()))).toBeUndefined();
+    expect(keyFigures(facts(prepareNothing()))).toEqual([]);
   });
 
   it('are not made up for the kinds that have none', () => {

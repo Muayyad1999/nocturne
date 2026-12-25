@@ -325,6 +325,20 @@ test.describe('each kind of radio change', () => {
     );
   });
 
+  test('a list that holds the frequency already is a plan that sends nothing, and says so', async ({ page }) => {
+    const console = await open(page, { changes: [radio.prepareNothing()] });
+    const why = 'The list on TOWER-B holds 5795 MHz already, so this plan sends nothing.';
+
+    await expect(page.getByTestId('state-sentence')).toHaveText(`${why} The change can be cancelled.`);
+    await expect(page.getByRole('region', { name: 'Approval' })).toContainText(why);
+    // No step, wait, condition or dead-man of a change that would send something.
+    for (const id of ['radio-step', 'radio-line', 'radio-moment', 'radio-figures', 'radio-holds', 'confirm-statement']) {
+      await expect(page.getByTestId(id), id).toHaveCount(0);
+    }
+    await expect(page.getByTestId('device-card')).toContainText('Nothing in the configuration of the radio changes.');
+    expect(console.messages).toEqual([]);
+  });
+
   test('a survey says that nothing protects it, and which frequencies it covers', async ({ page }) => {
     await open(page, { changes: [radio.survey()] });
 

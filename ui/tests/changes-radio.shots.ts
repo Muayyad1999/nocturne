@@ -187,6 +187,7 @@ const SHOTS_OF: Record<string, Shot> = {
     width: 1280,
   },
   prepare: { world: { changes: [radio.prepare()], proofs: [] }, route: change(radio.PREPARE), width: 1280 },
+  'nothing-to-add': { world: { changes: [radio.prepareNothing()], proofs: [] }, route: change(radio.PREPARE), width: 1280 },
   survey: { world: { changes: [radio.survey()] }, route: change('survey2survey2su'), width: 1280 },
   'survey-heard': { world: { changes: [heard] }, route: change('survey2survey2su'), width: 1280 },
   drill: { world: { changes: [radio.drill(2)] }, route: change('drill2drill2dril'), width: 1280 },

@@ -81,6 +81,8 @@ export interface RadioFacts {
   peer: PeerEnd;
   plan?: RadioPlan;
   verify?: RadioVerify;
+  /** It is planned, and there is nothing to send: the device already has what the change asks for. */
+  nothing: boolean;
 }
 
 /** Nothing for a target that is not a radio change. */
@@ -104,6 +106,9 @@ export function radioFacts(
     peer: peerOf(change, intent, plan, names),
     plan,
     verify: change.options.verify?.radio ?? undefined,
+    // Only these two can find their work done already. The others have no
+    // configuration line by nature: what they send is elsewhere in the plan.
+    nothing: (step === 'prepare' || step === 'retune') && plan !== undefined && target.plan?.commands.length === 0,
   };
 }
 
@@ -243,10 +248,18 @@ export function whatItDoes(facts: RadioFacts): string {
   }
 }
 
+/** Why a plan has no lines. */
+export function nothingToSend({ step, device, intent }: RadioFacts): string {
+  return step === 'prepare' && intent?.type === 'radio_prepare'
+    ? `The list on ${device} holds ${frequencies(intent.add)} already, so this plan sends nothing.`
+    : `${device} already has what this change asks for, so this plan sends nothing.`;
+}
+
 /** What the change does to the link, as far as the plan can tell. */
 export function linkEffect(facts: RadioFacts): string | undefined {
   const { step, device, peer, plan } = facts;
   if (!plan) return undefined;
+  if (facts.nothing) return nothingToSend(facts);
   const channel = plan.to ? channelText(plan.to) : 'the new channel';
   switch (step) {
     case 'retune':
@@ -328,8 +341,9 @@ export function stateSentence(
     case 'draft':
       return 'Nothing has been worked out yet. Planning reads the radios, works out the exact lines and the way back, and sends nothing.';
     case 'planned':
-      return lapsed
-        ? 'Nothing has been sent, and the plan has lapsed: plan it again before it is approved.'
+      if (lapsed) return 'Nothing has been sent, and the plan has lapsed: plan it again before it is approved.';
+      return facts.nothing
+        ? `${nothingToSend(facts)} The change can be cancelled.`
         : 'Nothing has been sent. Read the plan below, then approve it.';
     case 'approved':
       return lapsed
@@ -359,7 +373,8 @@ export function stateSentence(
   }
 }
 
-function doneSentence({ step, plan }: RadioFacts): string {
+function doneSentence({ step, plan, device, nothing }: RadioFacts): string {
+  if (nothing) return `Done: ${device} had what was asked for already, and nothing was sent.`;
   switch (step) {
     case 'retune':
       return `Done: the link was verified on ${plan?.to ? channelText(plan.to) : 'the new channel'}, and the dead-man was removed.`;
@@ -399,6 +414,7 @@ export function planningSentence(facts: RadioFacts): string {
 /** What approving means. The sentence that binds it to the plan is the approve bar's own. */
 export function approveSentence(facts: RadioFacts, risk: RiskLevel | undefined): string {
   const { step, device, peer, plan } = facts;
+  if (facts.nothing) return `${nothingToSend(facts)} Approving it changes nothing on ${device}.`;
   const at = risk ? ` at ${RISK_LABEL[risk].toLowerCase()}` : '';
   // After a clause of its own the risk would read as part of that clause.
   const andAt = at && `,${at}`;
@@ -430,6 +446,7 @@ export function approveSentence(facts: RadioFacts, risk: RiskLevel | undefined):
 /** What applying will do, for the bar with the Apply button. */
 export function applySentence(facts: RadioFacts): string {
   const { step, device, peer, plan } = facts;
+  if (facts.nothing) return `Applying reads ${device} again and sends nothing.`;
   const again =
     step === 'retune' && plan?.home
       ? `Applying reads ${device} again and stops if anything differs from this plan`
@@ -470,6 +487,7 @@ export function stopSentence(facts: RadioFacts): string {
 /** Why a change has no way back; nothing for a retune that has one. */
 export function noUndo(facts: RadioFacts, change?: Pick<Change, 'targets'>): string | undefined {
   const { step, intent } = facts;
+  if (facts.nothing) return 'There is nothing to undo: nothing was sent.';
   switch (step) {
     case 'retune':
       return change && throughRadar(change)
@@ -565,7 +583,13 @@ export function radioNotices(
  * so when it was approved.
  */
 export function canUndo(facts: RadioFacts, change: Pick<Change, 'state' | 'undoes' | 'targets'>): boolean {
-  return facts.step === 'retune' && change.state === 'applied' && !change.undoes && !throughRadar(change);
+  return (
+    facts.step === 'retune' &&
+    !facts.nothing &&
+    change.state === 'applied' &&
+    !change.undoes &&
+    !throughRadar(change)
+  );
 }
 
 function throughRadar(change: Pick<Change, 'targets'>): boolean {

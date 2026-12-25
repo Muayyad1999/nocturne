@@ -57,7 +57,7 @@ function signal(facts: RadioFacts, ran: boolean): Hold {
 /** `ran`: the change has been applied, or was tried. */
 export function holdsOf(facts: RadioFacts, ran: boolean): Hold[] {
   const { step, device, peer, plan, verify } = facts;
-  if (!plan) return [];
+  if (!plan || facts.nothing) return [];
   switch (step) {
     case 'retune': {
       const on = verify?.on ?? plan.to;

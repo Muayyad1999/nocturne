@@ -470,7 +470,7 @@
 }
 
 @container (min-width: 920px) {
-  .columns {
+  .columns:not([data-single]) {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     column-gap: var(--sp-32);

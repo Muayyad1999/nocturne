@@ -8,6 +8,7 @@ import {
   moveHome,
   NAMES,
   prepare,
+  prepareNothing,
   resultOf,
   retune,
   steps,
@@ -177,6 +178,25 @@ describe('approving', () => {
     expect(approveSentence(facts(drill(2)), undefined)).toBe(
       'Approving lets Nocturne arm a revert on TOWER-A and wait until it has run.',
     );
+  });
+});
+
+describe('a list that holds the frequency already', () => {
+  const done = prepareNothing();
+
+  it('says that nothing is sent, and asks nobody to approve it', () => {
+    const why = 'The list on TOWER-B holds 5795\u00a0MHz already, so this plan sends nothing.';
+    expect(linkEffect(facts(done))).toBe(why);
+    expect(stateSentence('planned', facts(done), undefined)).toBe(`${why} The change can be cancelled.`);
+    expect(approveSentence(facts(done), 'medium')).toBe(`${why} Approving it changes nothing on TOWER-B.`);
+    expect(applySentence(facts(done))).toBe('Applying reads TOWER-B again and sends nothing.');
+  });
+
+  it('claims no list that was set, and no entries to take out, once it is applied', () => {
+    expect(stateSentence('applied', facts(done), resultOf({ state: 'applied' }))).toBe(
+      'Done: TOWER-B had what was asked for already, and nothing was sent.',
+    );
+    expect(noUndo(facts(done))).toBe('There is nothing to undo: nothing was sent.');
   });
 });
 

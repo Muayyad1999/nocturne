@@ -7,6 +7,7 @@ import {
   moveHome,
   NAMES,
   prepare,
+  prepareNothing,
   resultOf,
   retune,
   steps,
@@ -31,6 +32,7 @@ const EVERY_KIND: [string, () => ChangeView][] = [
   ['a move whose slave is not managed', masterOnly],
   ['a move home', moveHome],
   ['a longer list', prepare],
+  ['a list that is long enough already', prepareNothing],
   ['a survey', survey],
   ['a test in two stages', () => drill(2)],
   ['a test in one stage', () => drill(1)],
@@ -130,6 +132,22 @@ describe('the order of a radio change', () => {
     plan.commands = [...plan.radio!.guard!.arm, ...plan.commands];
     const lines = orderOf(facts, plan).flatMap((step) => step.lines ?? []);
     expect(lines.filter((line) => line === plan.radio!.guard!.arm[0])).toHaveLength(1);
+  });
+});
+
+describe('a change that finds its work done', () => {
+  it('has no steps and no way back, because nothing is sent', () => {
+    const { facts, plan } = read(prepareNothing());
+    expect(orderOf(facts, plan)).toEqual([]);
+    expect(fallbackOf(facts, plan)).toBeUndefined();
+  });
+
+  it('is not taken for one by a survey or a test, whose lines are not commands', () => {
+    for (const change of [survey(), drill(1), drill(2)]) {
+      expect(read(change).plan.commands).toEqual([]);
+      expect(read(change).facts.nothing).toBe(false);
+      expect(ids(change)).toContain('before');
+    }
   });
 });
 

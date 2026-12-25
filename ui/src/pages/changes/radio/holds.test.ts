@@ -7,6 +7,7 @@ import {
   moveHome,
   NAMES,
   prepare,
+  prepareNothing,
   retune,
   survey,
   verifyOf,
@@ -81,6 +82,10 @@ describe('what the other kinds have to hold', () => {
 
   it('closes the removal of a revert by a read alone', () => {
     expect([...holds(guardRemove()).values()]).toEqual(['A read of TOWER-B shows no revert of that name.']);
+  });
+
+  it('asks for nothing of a change that sends nothing', () => {
+    expect(holds(prepareNothing()).size).toBe(0);
   });
 
   it('has nothing to say before there is a plan', () => {

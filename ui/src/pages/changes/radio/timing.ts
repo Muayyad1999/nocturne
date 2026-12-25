@@ -21,7 +21,7 @@ export interface KeyFigure {
 /** The figures a person approves by, for the top of the plan. */
 export function keyFigures(facts: RadioFacts): KeyFigure[] {
   const { step, device, peer, plan } = facts;
-  if (!plan) return [];
+  if (!plan || facts.nothing) return [];
   const guard = plan.guard ?? undefined;
   const figures: KeyFigure[] = [];
   if (step === 'retune') {
@@ -87,7 +87,7 @@ export interface Timing {
  */
 export function timingOf(facts: RadioFacts): Timing | undefined {
   const { step, device, peer, plan } = facts;
-  if (!plan || (step !== 'retune' && step !== 'prepare')) return undefined;
+  if (!plan || facts.nothing || (step !== 'retune' && step !== 'prepare')) return undefined;
   const guard = plan.guard ?? undefined;
   if (step === 'prepare' && !guard) return undefined;
   const to = plan.to ? channelText(plan.to) : 'the new channel';
