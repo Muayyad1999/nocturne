@@ -46,18 +46,30 @@ here is, yet.
 ## The model (contract)
 
 ```ts
-Observation { field /* "rtsp.sdp" */, value, at, first_at, via /* "192.0.2.31:554", "SW-B2 port 7" */,
-    asked: 'we_asked'|'it_announced'|'told' /* another device said it */, login?: credential_id,
-    state: 'value'|'empty'|'refused'|'needs_login'|'closed'|'timeout'|'not_asked'|'broken'|'not_supported', note? }
-Thing { ref: 'thing:<id>', keys: { macs, serial?, maker?, guid?, engine?, ssh_key?, host? },
-    addresses: [{ address, at, via }], device_id?, identity, first_seen, last_seen, changed_at, lab_id? }
-Identity { kind: Said, brand: Said, builder: Said, model: Said, serial: Said, firmware: Said,
-    label?: string /* the name it gives itself */, place_told?: { text, at, via } /* never a place by itself */,
+Observation { field /* "rtsp.sdp" */, value, at, first_at, via /*
+"192.0.2.31:554", "SW-B2 port 7" */,
+    asked: 'we_asked'|'it_announced'|'told' /* another device said it */,
+    login?: credential_id,
+    state:
+    'value'|'empty'|'refused'|'needs_login'|'closed'|'timeout'|'not_asked'|'broken'|'not_supported',
+    note? }
+Thing { ref: 'thing:<id>', keys: { macs, serial?, maker?, guid?, engine?,
+ssh_key?, host? },
+    addresses: [{ address, at, via }], device_id?, identity, first_seen,
+    last_seen, changed_at, lab_id? }
+Identity { kind: Said, brand: Said, builder: Said, model: Said, serial: Said,
+firmware: Said,
+    label?: string /* the name it gives itself */, place_told?: { text, at, via
+    } /* never a place by itself */,
     careful: bool, not_asked: [{ source, why }], next?: Step, pack: string }
-Said { value?: string, or?: [string] /* "camera or recorder" */, word: 'confirmed'|'sure'|'likely'|'possible'|'unknown',
+Said { value?: string, or?: [string] /* "camera or recorder" */, word:
+'confirmed'|'sure'|'likely'|'possible'|'unknown',
     why: [Reason], against: [Reason], by?: { who, at } }
-Reason { family, rule?, field, value, at, via, says: string /* in plain words */ }
-Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_it_is', text, device_id? }
+Reason { family, rule?, field, value, at, via, says: string /* in plain words */
+}
+Step { do:
+'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_it_is',
+text, device_id? }
 ```
 
 * **Nothing has nine names**, and no screen turns one into another. `empty`: it
@@ -177,7 +189,7 @@ itself.** Field names are exact: rules, tests and exports use them.
 | **Tables Nocturne already has** | nothing is sent: MAC, ARP, neighbour, power and lease tables, counters | `mac.registry` (the whole registered name), `mac.local`; `lldp.{chassis, system_name, system_descr, capabilities, med.class, med.manufacturer, med.model, med.serial, med.firmware, med.location}`; `cdp.{platform, version, system_name, capabilities}`; `dhcp.{host_name, class, client_id, options}`; `port.{poe_state, poe_class, traffic_shape, behind}` | D · B · B/E · E |
 | **Lists of others** | one question to a recorder, a wireless controller, a telephone exchange | `told.{by, name, address, mac, brand, model, serial, firmware}` | B |
 | **What announces itself** | listened to: mDNS, SSDP, WS-Discovery `Hello`, the routers' own neighbour broadcast on UDP 5678 | `mdns.*`, `ssdp.*`, `wsd.*`, `mndp.{identity, platform, board, version}` | B |
-| **Finders of the makes** | one packet to everybody or to one address, from the profiles (`finders:` in `spec-cameras.md`): Dahua, Hikvision; access points and radios of one maker | `maker.{search, class, brand, model, serial, firmware, label, oem, state, mac, mask, gateway, dhcp, channels, http_port}` | B |
+| **Finders of the makes** | one packet to everybody or to one address, from the packs (`finders` in `asks.yaml`): Dahua, Hikvision; access points and radios of one maker | `maker.{search, class, brand, model, serial, firmware, label, oem, state, mac, mask, gateway, dhcp, channels, http_port}` | B |
 | **ONVIF search** | three separate questions (video devices, devices, everything), again after 250 ms and 1 s, listening for 5 s on every card; the same to single addresses | `onvif.{answers, types, endpoint, scope.hardware, scope.name, scope.location, scope.serial, scope.mac}` | B · C |
 | **mDNS, SSDP** | which services are there, then their details; an SSDP description is fetched only from the address that answered | `mdns.{type, host, txt.ty, txt.note, txt.usb_mfg, txt.usb_mdl}`, `ssdp.{device_type, manufacturer, model, serial, friendly_name}` | B |
 | **SNMP** | with a login a person chose: what it is, chassis, printer and battery objects, whether it forwards | `snmp.{sys_descr, sys_object_id, sys_name, sys_location, forwards}`, `entity.*`, `ups.*`, `printer.*` | B · A |
@@ -285,9 +297,14 @@ file. The rows come while one reads:
 * **Wants a look** groups what is alike: same maker, same open ports, same page
   or port. "14 devices answer alike: nothing but port 9999, on SW-B2 and
   ATTIC-B. What are these?" *Card readers.* Groups come first whose answer
-  settles most.
-* **Strangers**: "New since Monday: 3. An unknown box on SW-A4 port 11,
-  Building A", with *It belongs here* and *What is it?*
+  settles most. One group is there although nobody ever heard it: **ports that
+  give power to something that has not spoken for 30 days**, with their watts,
+  the first place to look when a switch has none left.
+* **Since Monday** (`identity.changes`, any day can be chosen): what is new,
+  gone, back, somewhere else, at another address, with another firmware, or
+  another box at an old address; each kind of change counted, each a filter.
+  Strangers stand first: "An unknown box on SW-A4 port 11, Building A", with *It
+  belongs here* and *What is it?*
 * **Two with one address**: both rows, both ports, because each switch saw
   another MAC.
 * Everything a thing ever said is found by the search: serial, model, an old
@@ -423,6 +440,7 @@ delivery, in the build plan of `spec-cameras.md`.
 | `identity.ask` | `{refs ≤ 500, deeper?, sources?}` → `{job_id}`; one thing at a time, within the manners; `deeper` allows a careful kind, one thing only | ask | thing | S7 |
 | `identity.asks` | `{set?: {id: on}}` → `[{id, name, finds, sends, to, how_often, on, last_at?, answered?, from}]` | see; `set` manage | any | S7 |
 | `identity.wants` | `{in?}` → `[{group, count, alike: [{field, value}], where: [string], examples: [Row]}]` | see | narrow | S12 |
+| `identity.changes` | `{since, until?, what?: [string], kinds?, in?}` → `[{ref, name, kind, at, what: 'new'\|'gone'\|'back'\|'moved'\|'address'\|'firmware'\|'state'\|'other_box', was?, is?, text}]` and `counts` by `what`; `reading` says who could not be asked in that time | see | narrow | S12 |
 | `identity.teach` | `{from: ref \| group, gives: {kind, brand?, model?}, fields?, except?, dry_run?}` → `{rule, would_name: [Row], unlike: [Row]}` or `{rule_id, named}` | arrange | whole | S12 |
 | `identity.rules.list`, `.save`, `.remove`, `.switch`, `.export`, `.import` | rules in the form of the packs; `.switch {id, on}` for built-in ones too; `.import {text, dry_run}` | arrange | whole | S12 |
 | `discovery.scan` | gains `{networks?, in?, kinds?, finders?, first_look?: bool, lab_id?}`; its ports, rate and logins as today | ask | whole | S7 |
@@ -432,10 +450,15 @@ delivery, in the build plan of `spec-cameras.md`.
 | `discovery.why_nothing` | `{networks}` → `[{word, text, fix?}]`, the first true one first | see | any | S7 |
 
 ```ts
-Row { ref, device_id?, name, name_from: 'written'|'inventory'|'recorder'|'device'|'dhcp'|'dns'|'maker', kind, word,
-    or?: [string], maker?, model?, serial?, firmware?, mac?, addresses: [string], same_address?: int /* others with it */,
-    state: { word: 'new'|'set_up'|'old'|'signed_in'|'refused'|'locked'|'quiet'|'left_alone'|'gone'|'unknown', at?, until? },
-    on?: { device_id, device, interface, others }, place?: { id?, name, sure }, said_by?, stranger: bool, careful: bool,
+Row { ref, device_id?, name, name_from:
+'written'|'inventory'|'recorder'|'device'|'dhcp'|'dns'|'maker', kind, word,
+    or?: [string], maker?, model?, serial?, firmware?, mac?, addresses:
+    [string], same_address?: int /* others with it */,
+    state: { word:
+    'new'|'set_up'|'old'|'signed_in'|'refused'|'locked'|'quiet'|'left_alone'|'gone'|'unknown',
+    at?, until? },
+    on?: { device_id, device, interface, others }, place?: { id?, name, sure },
+    said_by?, stranger: bool, careful: bool,
     first_seen, last_seen, why: string /* one line */ }
 ```
 
@@ -461,15 +484,16 @@ looking hourly.
 
 ## Screens
 
-The page **Discovery** (`/discovery`) gets five tabs; *Scans* and *Ignored*
-stay as they are.
+The page **Discovery** (`/discovery`) gets five tabs, and one drawer that opens
+from everywhere; *Scans* and *Ignored* stay as they are.
 
 | Screen | Layout | States, keys, extras |
 |---|---|---|
 | **Everything** `/discovery` | on top one sentence and its counts, each a filter: "412 things: 214 cameras, 61 telephones, 23 unknown; 3 new since Monday". Table: sign and kind · name · maker and model · state · switch and port · building · address · last seen. The word stands as text beside the kind | first time: *Find devices* with its networks ticked, and what is already known without asking. `/` search, `Enter` open, `N` this is…, `A` add…, `R` ask again, `K` it belongs here, `I` ignore |
 | **What is this** (drawer, also from any list that shows a MAC) | the sentence; the nine lines (kind, brand, builder, model, serial, firmware, name, place told, address), each with word and reasons to unfold; *What does not fit*; *Not asked, and why*; **Next**: one button; then where it is, its story, what it said, line by line | *This is…* is a field with kind and maker; a photo of the label can be laid beside it |
 | **New now** | the last find large, those before below, switches to watch on the left, "stops at 14:20", *Longer* | one sound, `M` mute, Space holds the list still. Useful with nothing found: what `why_nothing` says |
-| **Wants a look** | groups as cards, largest first: what they have in common, where, four examples, one field "What are these?" | Enter names the group; what it would name is shown before |
+| **Since Monday** | the day on top (`←` `→`, or a date), counts by kind of change, then a row a change: when, what, was, is, port, building | `E` exports it; `K` it belongs here. "SW-A4 was not asked from Tuesday to Thursday" stands above the rows, not among them |
+| **Wants a look** | groups as cards, largest first: what they have in common, where, four examples, one field "What are these?" | Enter names the group; what it would name is shown before. The card *Power for something that never speaks*: port, watts, since when, *Which one is it?* |
 | **What Nocturne asks** | a table: question, finds, to whom, how often, last, answered, switch; *Print* | also under Settings → Discovery |
 
 *Printed pages, exports and reports* carry "as of" and the word of certainty.
@@ -568,6 +592,9 @@ lab's cameras with model and port, three of them added.
 `ticked_off_devices_become_counter_examples`,
 `a_delivery_note_names_the_three_that_are_missing`,
 `a_stranger_is_told_once`,
+`what_is_different_since_monday_is_one_list`,
+`a_time_in_which_nobody_asked_is_no_calm`,
+`a_port_that_feeds_a_silent_thing_is_listed`,
 `a_pack_from_elsewhere_arrives_with_its_questions_off`,
 `a_new_pack_works_everything_out_again_and_asks_nobody`.
 
@@ -587,9 +614,9 @@ Every rule and finder is `unverified` until it has met a real device; the page
 
 ## Appendix: the packs
 
-Whoever builds S1 copies these five blocks into `crates/nocturne-identify/data/`.
-They were read back from this page and run: all examples, counter-examples,
-whole devices and finders give what is written.
+Whoever builds S1 copies these five blocks into
+`crates/nocturne-identify/data/`. They were read back from this page and run:
+all examples, counter-examples, whole devices and finders give what is written.
 
 `fields.yaml`
 
