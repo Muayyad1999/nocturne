@@ -252,8 +252,13 @@ test('a handover survives a look at an alert', async ({ page, request, context }
   await expect(taken.first()).toContainText('Ali looks at it', { timeout: 30_000 });
   await taken.first().getByRole('link').first().click();
   await expect(page).toHaveURL(/#\/(monitoring|devices)/);
+  // Meanwhile the night goes on. The sheet was read a moment ago and only an
+  // open page hears what happens, so coming back has to read it again: at
+  // once, not when its minute is over.
+  await rpc('alerts.ack', { id: night.alertId, note: 'Omar is on his way to it' });
   await page.goBack();
   await expect(notesBox(page)).toHaveValue(HASANS_WORDS);
+  await expect(taken.filter({ hasText: 'Omar is on his way to it' })).toHaveCount(1, { timeout: 10_000 });
 
   // A reload, and another window of the same browser, which writes on.
   await page.reload();

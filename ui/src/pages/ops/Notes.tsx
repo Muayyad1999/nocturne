@@ -18,7 +18,7 @@
 import { Notebook, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type { NoteHead } from '@/api/types/ops';
+import type { Note, NoteHead } from '@/api/types/ops';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { confirm } from '@/design/Dialog';
@@ -192,11 +192,17 @@ function Editor({
   const [body, setBody] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [sites, setSites] = useState<string[]>([]);
-  // One load into the form, then it is the person's: a `notes.changed` event
-  // from somebody else's save must not overwrite what is being typed.
-  const [loaded, setLoaded] = useState<string | null>(null);
-  if (note && loaded !== note.id) {
-    setLoaded(note.id);
+  const holds = (one: Note) =>
+    title === one.title &&
+    body === one.body &&
+    tags.join() === one.tags.join() &&
+    sites.join() === one.sites.join();
+  // The form has what is stored until somebody types in it. Then it is
+  // theirs: a `notes.changed` event from somebody else's save must not
+  // overwrite what is being typed.
+  const [loaded, setLoaded] = useState<Note | null>(null);
+  if (note && note !== loaded && (loaded === null || holds(loaded) || holds(note))) {
+    setLoaded(note);
     setTitle(note.title);
     setBody(note.body);
     setTags(note.tags);
@@ -229,13 +235,7 @@ function Editor({
   }
   if (id !== null && existing.isPending) return <Skeleton shape="block" height={360} />;
 
-  const dirty =
-    note === undefined
-      ? title.trim() !== '' || body.trim() !== ''
-      : title !== note.title ||
-        body !== note.body ||
-        tags.join() !== note.tags.join() ||
-        sites.join() !== note.sites.join();
+  const dirty = note === undefined ? title.trim() !== '' || body.trim() !== '' : !holds(note);
 
   return (
     <Panel

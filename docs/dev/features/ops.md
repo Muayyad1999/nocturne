@@ -269,7 +269,7 @@ shift, in the incident it belongs to and in the search.
 
 | Method | Params → Result |
 |---|---|
-| `ops.log.add` | `{text, at?: now, called?, author?, device_id?, alert_id?, incident_id?}` → `LogLine`. `called` is whom somebody rang, and `text` what they said; one of the two is required. At most 2,000 characters together, on one line; `at` not in the future. A line about an alert is about its device too. An unknown device, alert or incident is `not_found`; an alert that cannot be read does not hold the line up, it is stored without its title |
+| `ops.log.add` | `{text, at?: now, called?, author?, device_id?, alert_id?, incident_id?}` → `LogLine`. `called` is whom somebody rang, and `text` what they said; one of the two is required. At most 2,000 characters together, on one line, and 200 for the `author`; `at` not in the future. A line about an alert is about its device too. An unknown device, alert or incident is `not_found`; an alert that cannot be read does not hold the line up, it is stored without its title |
 | `ops.log.list` | `{since?, until?, device_id?, alert_id?, query?, limit?: 100, cursor?}` → `{lines: [LogLine], next_cursor?}`, newest first, at most 1,000 a page |
 | `ops.log.delete` | `{id}` → `{deleted}`: the way back from a slip. The line leaves the incidents it went into as well |
 

@@ -11,7 +11,8 @@
  * inside its own answers, and `useHasMethod` decides whether a *control* that
  * needs one is offered at all.
  *
- * Nothing here polls on a timer. Each read names the events that can change
+ * One read polls on a timer, the sheet of a shift that goes on
+ * (`useHandover` says why). Every other one names the events that can change
  * it, which is enough: an incident's own record moves on `incidents.changed`,
  * and the sources its timeline gathers from announce themselves too, so a
  * note typed in another window appears here without a refresh.
@@ -19,6 +20,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
+  hashKey,
   useMutation,
   useQueryClient,
   type UseMutationResult,
@@ -26,7 +28,7 @@ import {
 } from '@tanstack/react-query';
 import { rpc, subscribe } from '@/api/client';
 import { isRpcError, type RpcError } from '@/api/errors';
-import { invalidateMethods, useRpc, useRpcMutation } from '@/api/hooks';
+import { invalidateMethods, rpcQueryKey, useRpc, useRpcMutation, type UseRpcOptions } from '@/api/hooks';
 import type { AiEventEnvelope, AiStatus, Chat } from '@/api/types/ai';
 import type { Alert } from '@/api/types/monitor';
 import type { ChangeSummary } from '@/api/types/changes';
@@ -75,6 +77,34 @@ import type {
 } from '@/api/types/ops';
 import { toast } from '@/design/Toast';
 import { utcOffsetMinutes } from './moments';
+
+/**
+ * {@link useRpc} for a record that somebody else can change or delete.
+ *
+ * That is announced, and heard only while something shows the record. What
+ * the cache still has from an earlier look may be a note that was deleted
+ * since, or a sheet that says nobody has the alert which was taken a moment
+ * ago on another page. So it stops being fresh when the look ends: the next
+ * one shows it and reads it again.
+ */
+function useRecord<T>(
+  method: string,
+  params: unknown,
+  options: UseRpcOptions,
+): UseQueryResult<T, RpcError> {
+  const queryClient = useQueryClient();
+  const hash = hashKey(rpcQueryKey(method, params));
+  useEffect(
+    () => () => {
+      void queryClient.invalidateQueries({
+        predicate: ({ queryHash }) => queryHash === hash,
+        refetchType: 'none',
+      });
+    },
+    [queryClient, hash],
+  );
+  return useRpc<T>(method, params, options);
+}
 
 /** The topics that can change an incident, including the ones it gathers from. */
 const INCIDENT_TOPICS = ['incidents.changed', 'alerts.changed', 'changes.changed', 'audit.appended'];
@@ -195,7 +225,7 @@ const SHEET_REFETCH_MS = 60_000;
  */
 export function useHandover(since: number | null, until: number | null) {
   const params = since === null ? undefined : until === null ? { since } : { since, until };
-  const query = useRpc<Handover>('handover.generate', params, {
+  const query = useRecord<Handover>('handover.generate', params, {
     enabled: since !== null,
     refetchInterval: until === null ? SHEET_REFETCH_MS : undefined,
   });
@@ -233,16 +263,16 @@ export function useHandover(since: number | null, until: number | null) {
 export const SAVED_PAGE = 20;
 
 export function useSavedHandovers(params: { query?: string; limit: number }) {
-  return useRpc<HandoverListResult>('handover.list', params, { invalidateOn: ['handover.changed'] });
+  return useRecord<HandoverListResult>('handover.list', params, { invalidateOn: ['handover.changed'] });
 }
 
 /** The newest one there is: where the next begins, and what may still wait for somebody. */
 export function useLastHandover() {
-  return useRpc<HandoverListResult>('handover.list', { limit: 1 }, { invalidateOn: ['handover.changed'] });
+  return useRecord<HandoverListResult>('handover.list', { limit: 1 }, { invalidateOn: ['handover.changed'] });
 }
 
 export function useSavedHandover(id: string | null) {
-  return useRpc<SavedHandover>('handover.get', id ? { id } : undefined, {
+  return useRecord<SavedHandover>('handover.get', id ? { id } : undefined, {
     enabled: id !== null,
     invalidateOn: ['handover.changed'],
   });
@@ -355,7 +385,7 @@ export function useDeleteHandover(arrived: () => void) {
 
 /** The lines of a span of time, newest first. */
 export function useShiftLog(params: LogListParams | null) {
-  return useRpc<LogListResult>('ops.log.list', params ?? undefined, {
+  return useRecord<LogListResult>('ops.log.list', params ?? undefined, {
     enabled: params !== null,
     invalidateOn: ['ops.log.changed'],
   });
@@ -410,7 +440,7 @@ export function useReport(params: ReportsGenerateParams | null) {
 }
 
 export function useSavedReports() {
-  return useRpc<{ reports: ReportHead[]; next_cursor: string | null }>(
+  return useRecord<{ reports: ReportHead[]; next_cursor: string | null }>(
     'reports.list',
     { limit: 50 },
     { invalidateOn: ['reports.changed'] },
@@ -418,7 +448,10 @@ export function useSavedReports() {
 }
 
 export function useSavedReport(id: string | null) {
-  return useRpc<SavedReport>('reports.get', id ? { id } : undefined, { enabled: id !== null });
+  return useRecord<SavedReport>('reports.get', id ? { id } : undefined, {
+    enabled: id !== null,
+    invalidateOn: ['reports.changed'],
+  });
 }
 
 export function useSaveReport() {
@@ -439,7 +472,7 @@ export function useDeleteReport() {
 // ---------------------------------------------------------------------- notes
 
 export function useNotes(params: { query?: string; tag?: string; device_id?: string }) {
-  return useRpc<{ notes: NoteHead[]; next_cursor: string | null }>(
+  return useRecord<{ notes: NoteHead[]; next_cursor: string | null }>(
     'notes.list',
     { ...params, limit: 100 },
     { invalidateOn: ['notes.changed'] },
@@ -447,7 +480,7 @@ export function useNotes(params: { query?: string; tag?: string; device_id?: str
 }
 
 export function useNote(id: string | null) {
-  return useRpc<Note>('notes.get', id ? { id } : undefined, {
+  return useRecord<Note>('notes.get', id ? { id } : undefined, {
     enabled: id !== null,
     invalidateOn: ['notes.changed', 'devices.changed'],
   });

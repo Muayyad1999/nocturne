@@ -178,7 +178,7 @@
 
 /* It is there for a mistake, not an invitation; the keyboard finds it too. */
 .remove {
-  opacity: 0.55;
+  opacity: 0.7;
 }
 
 .line:hover .remove,

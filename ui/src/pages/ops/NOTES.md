@@ -123,6 +123,13 @@ and the event `evidence.changed`. It is specified in
   before the moment it was chosen, and a look at an alert moves neither: a
   period that slides under somebody who is writing would tell another night
   than the notes do.
+* **A record is read again when it is opened again** (`useRecord` in
+  `data.ts`). What changed is announced and heard only by a page that is
+  open, and an answer counts as fresh for ten seconds. Whoever went from the
+  sheet to an alert, took it and came straight back read "nobody has it", and
+  a note that was deleted between two looks was still there. `useRpc` does
+  the same for every other screen; here an answer stops being fresh when the
+  look at it ends.
 * **An end that is still to come is told as what it is.** The engine ends a
   shift when it is told; whoever types "until 08:00" at 07:40 is told that it
   will end when it is saved.

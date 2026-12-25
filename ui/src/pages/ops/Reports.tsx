@@ -104,9 +104,11 @@ export function ReportsTab() {
     );
   }
 
-  const shown = openSaved !== null ? saved.data : report.data;
+  // One that was deleted since is still in the cache, and cannot be had.
+  const kept = saved.isError ? undefined : saved.data;
+  const shown = openSaved !== null ? kept : report.data;
   // A kept report is in the format it was kept in, whatever the selector says.
-  const printable = (openSaved !== null ? saved.data?.format : format) === 'html';
+  const printable = (openSaved !== null ? kept?.format : format) === 'html';
   const coverage = openSaved === null && report.data ? reportCoverage(report.data) : null;
 
   return (
