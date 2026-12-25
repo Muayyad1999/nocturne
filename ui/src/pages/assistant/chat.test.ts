@@ -109,13 +109,6 @@ class Engine {
   private steps: { turn: string; run: () => void }[] = [];
   /** The turn the last step was of. */
   private at: string | null = null;
-  /**
-   * The answer is written in two parts, first that no turn is running and
-   * then the message. An engine killed between the two has lost the answer
-   * and does not know it, which no window can make good: it is not killed
-   * there.
-   */
-  storing = false;
 
   constructor(
     scripts: Script[],
@@ -153,15 +146,16 @@ class Engine {
 
   private store(turn: string, role: 'user' | 'assistant', blocks: UiBlock[]): void {
     this.messages.push({ id: `${this.messages.length}`, chat_id: CHAT, turn_id: turn, role, at: 0, blocks });
-    this.changed();
   }
 
   private plan({ turn, ours, events, end }: Script): void {
     const next = (run: () => void) => this.steps.push({ turn, run });
     const done = (stop: AiStop) => next(() => this.say(turn, { type: 'done', stop }));
+    // A message is stored first, and then the chat it belongs to.
+    next(() => this.store(turn, 'user', [{ type: 'text', text: `${turn}?` }]));
     next(() => {
       this.pending = turn;
-      this.store(turn, 'user', [{ type: 'text', text: `${turn}?` }]);
+      this.changed();
       if (ours) this.answerSend(turn);
     });
     if (end === 'never began') {
@@ -185,16 +179,13 @@ class Engine {
       next(() => this.say(turn, event));
     }
     if (end === 'done') {
-      // `save_context` clears the running turn, then the message is stored,
-      // then `done` is said, and last the number is stored.
+      // What the model is to remember, then the message, then the chat, which
+      // no longer runs a turn, then `done`, and last the number.
+      next(() => this.changed());
+      next(() => this.store(turn, 'assistant', blocksOf(events)));
       next(() => {
         this.pending = null;
-        this.storing = true;
         this.changed();
-      });
-      next(() => {
-        this.storing = false;
-        this.store(turn, 'assistant', blocksOf(events));
       });
       done('end');
       next(() => {
@@ -204,10 +195,11 @@ class Engine {
     } else if (end === 'failed') {
       next(() => this.say(turn, { type: 'error', code: 'unavailable', message: `${turn} failed` }));
       done('end');
+      next(() => this.store(turn, 'assistant', [{ type: 'notice', text: `${turn} failed` }]));
       next(() => {
         this.pending = null;
         this.storedAt = this.seq;
-        this.store(turn, 'assistant', [{ type: 'notice', text: `${turn} failed` }]);
+        this.changed();
       });
     }
   }
@@ -220,8 +212,12 @@ class Engine {
     this.steps = this.steps.filter((step) => step.turn !== this.at);
     const turn = this.pending;
     if (turn === null) return;
+    const last = this.messages.at(-1);
+    if (last?.role !== 'assistant' || last.turn_id !== turn) {
+      this.store(turn, 'assistant', [{ type: 'notice', text: 'Nocturne was closed while this answer was being written.' }]);
+    }
     this.pending = null;
-    this.store(turn, 'assistant', [{ type: 'notice', text: 'Nocturne was closed while this answer was being written.' }]);
+    this.changed();
   }
 }
 
@@ -342,7 +338,7 @@ class World {
         often(1, 'socket drops', () => this.drop());
       } else often(4, 'socket returns', () => this.restore());
     }
-    if (weather.restarts && this.online && !engine.idle && !engine.storing) {
+    if (weather.restarts && this.online && !engine.idle) {
       often(1, 'engine restarts', () => {
         this.drop();
         engine.restart();

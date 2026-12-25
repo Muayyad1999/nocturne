@@ -150,6 +150,70 @@ async fn a_turn_interrupted_by_a_restart_is_repaired_on_the_next_start() {
     assert_eq!(harness.messages().await.len(), messages.len());
 }
 
+/// The end of a turn is several writes, and the process can be killed after
+/// any of them. What it leaves behind has to be the answer, or a turn that the
+/// next start finds interrupted: never a question with nothing under it and
+/// nobody at work on it.
+#[tokio::test]
+async fn an_answer_is_not_lost_between_two_writes_at_the_end_of_its_turn() {
+    let harness = Harness::new().await;
+    harness.script(vec![Step::text("hello")]);
+    // The database itself notes, at every write of the chat, what a process
+    // killed just after it would find.
+    harness
+        .app()
+        .store()
+        .with(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE left_behind (chat TEXT, messages INTEGER);
+                 CREATE TRIGGER left_behind AFTER UPDATE ON docs
+                 WHEN new.collection = 'ai_chats' BEGIN
+                     INSERT INTO left_behind SELECT new.body, count(*) FROM docs
+                     WHERE collection = 'ai_messages.' || new.id;
+                 END;",
+            )
+        })
+        .unwrap();
+    harness.send("hello").await;
+    let left_behind: Vec<(bool, u32)> = harness
+        .app()
+        .store()
+        .with(|conn| {
+            conn.prepare("SELECT chat, messages FROM left_behind")?
+                .query_map([], |row| {
+                    let chat: String = row.get(0)?;
+                    let chat: serde_json::Value = serde_json::from_str(&chat).unwrap();
+                    Ok((!chat["pending_turn"].is_null(), row.get(1)?))
+                })?
+                .collect()
+        })
+        .unwrap();
+    // Running with the question alone, then over with the answer.
+    assert!(left_behind.contains(&(true, 1)), "{left_behind:?}");
+    assert!(left_behind.contains(&(false, 2)), "{left_behind:?}");
+    assert!(!left_behind.contains(&(false, 1)), "{left_behind:?}");
+}
+
+#[tokio::test]
+async fn a_turn_whose_answer_was_stored_is_not_said_to_have_been_interrupted() {
+    let harness = Harness::new().await;
+    harness.script(vec![Step::text("hello")]);
+    let turn = harness.send("hello").await;
+    let messages = harness.messages().await;
+    assert_eq!(messages.len(), 2);
+
+    // Killed after the answer was stored and before the chat knew of it.
+    let mut chat = nocturne_assistant::chats::get(harness.app(), &harness.chat_id).unwrap();
+    chat.pending_turn = Some(turn.turn_id.clone());
+    chat.messages = 1;
+    nocturne_assistant::chats::save(harness.app(), &chat).unwrap();
+
+    nocturne_assistant::chats::repair_interrupted(harness.app()).unwrap();
+    assert_eq!(harness.messages().await, messages);
+    let chat = nocturne_assistant::chats::get(harness.app(), &harness.chat_id).unwrap();
+    assert_eq!((chat.pending_turn, chat.messages), (None, 2));
+}
+
 /// The number stored with a chat is where the running turn began. A screen
 /// whose first event of it is further on tells the reader that the answer was
 /// already being written when the screen opened, so a turn that failed before

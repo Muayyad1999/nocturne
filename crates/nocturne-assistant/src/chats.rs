@@ -322,6 +322,17 @@ pub fn repair_interrupted(app: &App) -> AppResult<()> {
         let Some(turn_id) = chat.pending_turn.take() else {
             continue;
         };
+        // An answer is stored just before the chat that counts it. A turn that
+        // got that far was not interrupted.
+        let messages = ui_messages(app, &chat.id)?;
+        if messages
+            .last()
+            .is_some_and(|last| last.role == UiRole::Assistant && last.turn_id == turn_id)
+        {
+            chat.messages = messages.len();
+            save(app, &chat)?;
+            continue;
+        }
         append_ui(
             app,
             &mut chat,

@@ -188,6 +188,11 @@ after it. An engine that is started again after stopping in the middle of a
 turn counts on from the number before that turn, so a number seen before says
 nothing about a turn not seen before.
 
+An answer is stored before the chat that says no turn is running. A process
+killed at any moment therefore leaves the answer, or a turn in `pending_turn`,
+which the next start ends with a notice in the chat; never a question with
+nothing under it.
+
 History is stored append-only and verbatim (`nocturne_ai::Message` including
 `raw` provider blocks — Anthropic thinking signatures must be replayed
 unchanged); a chat is bound to the provider kind it started with (switching

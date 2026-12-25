@@ -691,8 +691,11 @@ async fn run_turn(
     }
 
     redactor.save(app, &chat.id);
-    chat.pending_turn = None;
     chats::save_context(app, &mut chat, &history, collector.compacted)?;
+    // With the answer and not before it: a process killed in between leaves a
+    // turn that was interrupted, which the next start says in the chat. The
+    // other way round it would leave no answer and not a word about it.
+    chat.pending_turn = None;
     chats::append_ui(
         app,
         &mut chat,
