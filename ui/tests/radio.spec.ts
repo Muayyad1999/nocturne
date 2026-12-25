@@ -127,6 +127,28 @@ test('what the backend says of a link is on its page without asking for it again
   await expect(page.getByText('This link is no longer there')).toBeVisible();
 });
 
+test('a reading says how far it is until it has ended, and its button keeps its name', async ({ page }) => {
+  await open(page, '/monitoring/radio');
+  const button = page.getByRole('button', { name: 'Read the radios…' });
+  await button.click();
+  await page.getByRole('button', { name: 'Read now' }).click();
+  // What a button is called is worked out from what can be seen of it, and a busy one shows a spinner.
+  await expect(button).toHaveAttribute('aria-busy', 'true');
+
+  Object.assign(world.reading!, { done: 7 });
+  world.emit('jobs.changed', world.reading);
+  await expect(page.getByRole('link', { name: 'Reading… 7 of 11 devices done' })).toBeVisible();
+  // Nothing beside it is pushed off the page by the words.
+  expect((await widths(page)).beyond).toBe(0);
+
+  const failed = [{ device_id: 'd-school', name: 'SCHOOL-ROOF', error: 'the session timed out after 10 s' }];
+  Object.assign(world.reading!, { state: 'succeeded', done: 11, result: { asked: 11, failed, made: [] } });
+  world.emit('jobs.changed', world.reading);
+  await expect(page.getByText('1 device could not be read')).toBeVisible();
+  await expect(page.getByText('SCHOOL-ROOF: the session timed out after 10 s')).toBeVisible();
+  await expect(button).not.toHaveAttribute('aria-busy', 'true');
+});
+
 test('a link is deleted after a question, and the list is without it', async ({ page }) => {
   await open(page, '/monitoring/radio?link=rl-barn');
   await page.getByRole('button', { name: 'More', exact: true }).click();

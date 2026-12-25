@@ -21,7 +21,7 @@ LinkPage.tsx        one link: puts the panels below in order
   History.tsx         every move, and what it was predicted and found to be worth
 Asks.tsx            the question before each of the five changes that can be asked for
 LinkSettings.tsx    name, committed rates, policy (linkForm.ts: what the form sends)
-parts.tsx           notices, the unchecked-read banner, buttons with their reason
+parts.tsx           notices, the unchecked-read banner, buttons with their reason, a reading
 data.ts             every read, the events that repeat it, and how a change is asked for
 can.ts              what may be asked of a link, and why not           (unit tested)
 words.ts            every sentence and label                           (unit tested)
@@ -37,9 +37,10 @@ five that make a change (`radio.survey.request`, `radio.retune.propose`,
 `radio.prepare.propose`, `radio.drill.propose`, `radio.guard.remove.propose`),
 `changes.guards`, `monitor.radio` (the radios of a device, when two are paired
 by hand), `metrics.series`, `metrics.query_many`, `settings.get`,
-`devices.list`, `app.methods`. A build that lacks one of them loses the button
-or the panel and says so; it is never asked for what `app.methods` does not
-list. Events: the five of the feature, `monitor.radio.updated`,
+`devices.list`, `jobs.get`, `app.methods`. A build that lacks one of them
+loses the button or the panel and says so; it is never asked for what
+`app.methods` does not list. Events: the five of the feature,
+`monitor.radio.updated`, `collect.updated`, `jobs.changed`,
 `changes.changed`, `settings.changed`.
 
 ## Decisions
@@ -63,6 +64,17 @@ list. Events: the five of the feature, `monitor.radio.updated`,
   full stop, cleaned of what could turn the text around them. The first words
   that may take a capital are listed (`ORDINARY` in `words.ts`): a sentence
   can also begin with the name of a device, and `tower-a` is not `Tower-a`.
+* **Saving is accepting.** A sector with one station awake looks like a link,
+  so a link whose master was ever seen with more is held until a person says
+  that it is one. The feature takes any save for that. The page has a button
+  that saves nothing but the id, and none while the master serves several.
+* **A name is sent only when it was changed.** A link nobody named is called
+  by its two ends and follows them when a device is renamed; sending back the
+  name the form was opened with would end that.
+* **A reading is followed to its end.** It is a job, it can take minutes, a
+  read that failed is announced by no event, and nothing else on screen tells
+  of a job: its button is busy until then, says how far it is, says how it
+  ended, and the page is read again.
 * **An hour nobody read is not a quiet hour.** The strip has five kinds and
   never merges two of them (`week.ts`). An hour in which the link moved is an
   average of two channels and counts as neither.
@@ -85,6 +97,15 @@ of `nocturne-rf`. Fields the screens can use and the contract does not have
 are marked *(not in the contract)* in `api/types/radio.ts`; every one is
 optional, and without them the list asks `radio.history` for the last move of
 the rows in sight.
+
+On 25 December 2026 the screens were driven once in a browser in front of the
+real `nocturne-radio` as far as it was built then (its links, not its
+evaluations), in a server made for that and thrown away. Its answers fit the
+types: `radio.links`, `radio.link.get`, `.save`, `.delete`,
+`radio.links.refresh` and the job it starts, `radio.history`. What nothing
+real has answered yet: `radio.status`, every method that makes a change,
+`radio.surveys`, an evaluation, `changes.guards`, a reach and a proof, and
+`monitor.radio` with its series.
 
 Whether it writes `null` for what it has nothing for or leaves the field out
 does not matter: `nulls.test.tsx` reads every screen both ways. A field the
