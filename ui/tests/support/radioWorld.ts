@@ -48,6 +48,7 @@ interface Served {
   calls: Call[];
   replace(change: Change): void;
   setGuards(guards: GuardEntry[]): void;
+  setSettings(settings: ChangesSettings): void;
   setJob(job: Job): void;
 }
 
@@ -57,7 +58,8 @@ declare global {
   }
 }
 
-const SETTINGS = {
+/** The settings a world has unless it brings its own: the engine's defaults, and unverified writes allowed. */
+export const SETTINGS = {
   allow_unverified_writes: true,
   radio: {
     stable_s: 60,
@@ -309,6 +311,10 @@ export async function serve(page: Page, world: World): Promise<void> {
       setGuards(guards) {
         state.guards = guards;
       },
+      setSettings(settings) {
+        state.settings = settings;
+        controls?.emit('settings.changed', { section: 'changes', value: settings });
+      },
       setJob(job) {
         const index = state.jobs.findIndex((entry) => entry.id === job.id);
         if (index >= 0) state.jobs[index] = job;
@@ -342,6 +348,11 @@ export async function replaceChange(page: Page, change: Change): Promise<void> {
 /** A read elsewhere changes the list of armed reverts. The contract has no event for it. */
 export async function setGuards(page: Page, guards: GuardEntry[]): Promise<void> {
   await page.evaluate((next) => window.__RADIO_WORLD__?.setGuards(next), guards);
+}
+
+/** Somebody changes the engine's settings, here or in another window. */
+export async function setSettings(page: Page, settings: ChangesSettings): Promise<void> {
+  await page.evaluate((next) => window.__RADIO_WORLD__?.setSettings(next), settings);
 }
 
 export async function setJob(page: Page, job: Job): Promise<void> {

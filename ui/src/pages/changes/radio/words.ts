@@ -84,14 +84,24 @@ export interface RadioFacts {
   verify?: RadioVerify;
   /** A move or a longer list that is planned and has nothing to send: the device already has what was asked for. */
   nothing: boolean;
+  /**
+   * The engine refuses to apply this plan as things stand: not all it rests on
+   * has met a real device, and the setting that lets such a plan through is
+   * off now, whatever it was when this was planned.
+   */
+  heldBack: boolean;
 }
 
-/** Nothing for a target that is not a radio change. */
+/**
+ * Nothing for a target that is not a radio change. `writesAllowed`: the
+ * setting `changes.allow_unverified_writes`, where it has been read.
+ */
 export function radioFacts(
   change: Pick<Change, 'options' | 'radio'>,
   target: Pick<Target, 'device_id' | 'intent' | 'plan'>,
   names: ReadonlyMap<string, string>,
   lab: boolean,
+  writesAllowed?: boolean,
 ): RadioFacts | undefined {
   const step = radioStep(target);
   if (!step) return undefined;
@@ -108,6 +118,7 @@ export function radioFacts(
     plan,
     verify: change.options.verify?.radio ?? undefined,
     nothing: (step === 'prepare' || step === 'retune') && target.plan != null && sendsNothing(target.plan),
+    heldBack: target.plan != null && target.plan.maturity !== 'verified' && writesAllowed === false,
   };
 }
 
@@ -624,9 +635,20 @@ export function operationWords(name: string): string {
   return OPERATION[name] ?? name;
 }
 
-/** The setting that opens one unverified write opens them all, and the plan has to say so. */
-export function settingOpened(state: ChangeState): string {
+/** Said before anybody signs a plan the engine would only refuse once it is to be applied. */
+export const HELD_BACK =
+  'As things stand Nocturne refuses to apply this plan: the installation-wide setting “allow unverified writes” (changes.allow_unverified_writes) is off.';
+
+/**
+ * The setting that opens one unverified write opens them all, and the plan has
+ * to say so. Nothing where it needs none.
+ */
+export function settingSentence(state: ChangeState, { plan, heldBack }: RadioFacts): string | undefined {
   const ahead = state === 'draft' || state === 'planned' || state === 'approved';
+  if (ahead && heldBack) {
+    return `${HELD_BACK} Turned on, it also opens the unverified writes of every other device type.`;
+  }
+  if (!plan?.setting_opened) return undefined;
   return `This plan ${ahead ? 'can' : 'could'} be applied only because the installation-wide setting “allow unverified writes” ${ahead ? 'is' : 'was'} on; that setting also opens the unverified writes of every other device type.`;
 }
 

@@ -49,6 +49,15 @@ describe('what approving and applying stand for', () => {
     }
   });
 
+  it('says that the plan would be refused as things stand, instead of what applying it does', () => {
+    const held = radioFacts(retune(), retune().targets[0]!, NAMES, false, false)!;
+    expect(approveLead(held, 'critical', fresh)).toMatch(
+      /^Approving lets Nocturne move TOWER-A .* As things stand Nocturne refuses to apply this plan: .* is off\.$/,
+    );
+    expect(applyLead(held, fresh)).toMatch(/^Bound to this plan\. As things stand Nocturne refuses to apply this plan: /);
+    expect(applyLead(held, fresh)).not.toMatch(/It arms the dead-man/);
+  });
+
   it('names no time while the engine’s setting is not known', () => {
     expect(approveLead(facts, 'critical', undefined)).not.toMatch(/lapse/);
     expect(applyLead(facts, undefined)).not.toMatch(/lapse/);

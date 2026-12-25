@@ -12,7 +12,7 @@ import type { Channel, Plan, RiskLevel } from '@/api/types/changes';
 import { hitKindLabel } from '../change';
 import { ledgerTime, restoresText, type Ledger } from './ledger';
 import { lapseSentence, type Lapse } from './timing';
-import { applySentence, approveSentence, channelText, type RadioFacts } from './words';
+import { applySentence, approveSentence, channelText, HELD_BACK, type RadioFacts } from './words';
 
 /** A lapsed plan can still be signed on this page: the clock that judges it is the engine's, not this one. */
 const lapsedLead = (lapse: Lapse) => `${lapseSentence(lapse)} Plan it again, and approve the new plan.`;
@@ -24,13 +24,18 @@ export function approveLead(facts: RadioFacts, risk: RiskLevel | undefined, laps
     approveSentence(facts, risk),
     'The approval is bound to the plan above: if it is worked out again, it stops being valid.',
     ...(lapse ? [lapseSentence(lapse)] : []),
+    ...(facts.heldBack ? [HELD_BACK] : []),
   ].join(' ');
 }
 
 /** Beside the button that applies an approved one. */
 export function applyLead(facts: RadioFacts, lapse: Lapse | undefined): string {
   if (lapse?.lapsed) return lapsedLead(lapse);
-  return ['Bound to this plan.', applySentence(facts), ...(lapse ? [lapseSentence(lapse)] : [])].join(' ');
+  return [
+    'Bound to this plan.',
+    facts.heldBack ? HELD_BACK : applySentence(facts),
+    ...(lapse ? [lapseSentence(lapse)] : []),
+  ].join(' ');
 }
 
 /** What is known of the reverts still armed at the far end. */

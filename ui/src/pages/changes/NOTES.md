@@ -134,6 +134,11 @@ what they answer.
   repeated from memory or read from the settings. The one exception is how
   long a plan counts (`changes.radio.plan_valid_h`), which the plan does not
   carry; while that is not known the page says nothing about it.
+* **Whether a plan can be applied is said before it is signed.** The engine
+  judges `changes.allow_unverified_writes` only when a change is applied, so a
+  plan that rests on something unverified while the setting is off is read,
+  typed for and approved, and then refused. The page looks at the setting as
+  it is now, not as it was when the plan was made.
 * **A line no step has a place for is still shown**, in a last step called
   "Also in this plan": what is approved is on the screen, whatever the engine
   files it under.

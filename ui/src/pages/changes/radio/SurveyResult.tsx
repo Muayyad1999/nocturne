@@ -9,7 +9,7 @@ import { useMemo } from 'react';
 import type { Survey, SurveyNetwork, SurveyRow } from '@/api/types/changes';
 import { Badge } from '@/design/Badge';
 import { Table, type TableColumn } from '@/design/Table';
-import { EMPTY, formatCount, formatNumber, formatPercent, plural } from '@/lib/format';
+import { EMPTY, formatCount, formatNumber, formatPercent } from '@/lib/format';
 import { Notice } from './Notice';
 import { coverageText, surveyFinding } from './survey';
 import { airText, channelText, inSeconds } from './words';
@@ -146,9 +146,6 @@ export function SurveyResult({ survey, realDevice }: { survey: Survey; realDevic
           maxHeight={360}
           empty={null}
         />
-      )}
-      {heard && networks.length > 200 && (
-        <p className={styles.text}>{plural(networks.length, 'network')} in all.</p>
       )}
     </div>
   );

@@ -13,7 +13,16 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ChangeView, GuardEntry } from '../src/api/types/changes';
 import { openApp, watchConsole, type ConsoleWatch, type OpenOptions } from './support/app';
 import * as radio from './support/radioChanges';
-import { callsTo, replaceChange, serve, setGuards, setJob, type World } from './support/radioWorld';
+import {
+  callsTo,
+  replaceChange,
+  serve,
+  setGuards,
+  setJob,
+  setSettings,
+  SETTINGS,
+  type World,
+} from './support/radioWorld';
 
 const MINUTE = 60_000;
 
@@ -190,6 +199,24 @@ test.describe('the plan of a radio change', () => {
     const top = await banner.boundingBox();
     const first = await step(page, 'before').boundingBox();
     expect(top?.y ?? Infinity).toBeLessThan(first?.y ?? 0);
+  });
+
+  test('says before anybody signs it that Nocturne would refuse to apply it, while that setting is off', async ({
+    page,
+  }) => {
+    const refuses = 'As things stand Nocturne refuses to apply this plan: the installation-wide setting';
+    const settings = { ...SETTINGS, allow_unverified_writes: false };
+    await open(page, { changes: [radio.retune({}, { setting_opened: false })], settings });
+    await expect(page.getByTestId('radio-unverified')).toContainText(refuses);
+    await expect(page.getByRole('region', { name: 'Approval' })).toContainText(refuses);
+
+    // Turned on elsewhere while the page is open: the page takes it back.
+    await setSettings(page, SETTINGS);
+    await expect(page.getByTestId('device-card')).not.toContainText(refuses);
+    await expect(page.getByRole('region', { name: 'Approval' })).not.toContainText(refuses);
+
+    await open(page, { changes: [radio.retune({ state: 'approved' })], settings });
+    await expect(page.getByRole('region', { name: 'Apply' })).toContainText(refuses);
   });
 
   test('of a lab’s radios is marked as a lab’s, with the lab’s own waits and nothing unverified', async ({ page }) => {
@@ -984,7 +1011,7 @@ test.describe('the page around it', () => {
         }),
       ],
     });
-    await expect(page.getByTestId('survey-result')).toContainText('networks in all.');
+    await expect(page.getByTestId('survey-result')).toContainText(/1\s000 networks decoded\./);
     // Only what is in view is drawn.
     const drawn = await page.getByRole('table', { name: 'Networks this survey decoded' }).locator('tbody tr').count();
     expect(drawn).toBeGreaterThan(5);

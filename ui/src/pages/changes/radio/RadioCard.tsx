@@ -56,7 +56,7 @@ import {
   linkEffect,
   noUndo,
   operationWords,
-  settingOpened,
+  settingSentence,
   targetStateLabel,
   whatItDoes,
   type RadioFacts,
@@ -260,6 +260,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
   const figures = figureRows(claimed, engine?.recomputed);
   const read = [...radio.notes, ...plan.warnings];
   const effect = linkEffect(facts);
+  const setting = settingSentence(change.state, facts);
   const waiting = canApprove(change.state);
   const started = result !== undefined || change.state === 'applying';
 
@@ -274,7 +275,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
         </Outcome>
       )}
 
-      {(radio.unverified.length > 0 || radio.setting_opened) && (
+      {(radio.unverified.length > 0 || setting) && (
         <Notice tone="warn" testId="radio-unverified">
           {radio.unverified.length > 0 && (
             <>
@@ -286,7 +287,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
               </ul>
             </>
           )}
-          {radio.setting_opened && <span>{settingOpened(change.state)}</span>}
+          {setting && <span>{setting}</span>}
         </Notice>
       )}
 

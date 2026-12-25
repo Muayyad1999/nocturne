@@ -214,9 +214,10 @@ how the device is reached, hop by hop, and what could not be seen; the
 deadlines and what set them; what has to hold; the engine's figures beside
 the proposer's; which parts have not met a real device; and the reverts still
 armed at either end, with *Remove the leftover revert…*. Above the typed name
-the approve bar says what the name confirms. A check that was not run reads
-as neither passed nor failed. Above the list, a notice names the reverts that
-no running change accounts for.
+the approve bar says what the name confirms, and before anybody signs whether
+the engine would refuse to apply the plan as things stand. A check that was
+not run reads as neither passed nor failed. Above the list, a notice names
+the reverts that no running change accounts for.
 
 ## Automation — `automation.md`
 

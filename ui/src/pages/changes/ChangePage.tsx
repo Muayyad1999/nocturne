@@ -103,6 +103,7 @@ import {
   planningSentence,
   radioFacts,
   radioNotices,
+  radioStep,
   stateSentence,
   stopSentence,
   undoQuestion,
@@ -172,23 +173,24 @@ export default function ChangePage({ id }: ChangePageProps) {
   // A radio change has exactly one device, and everything said about it comes
   // from these facts; every other change has none.
   const only = data?.targets.length === 1 ? data.targets[0] : undefined;
+  const settings = useRpc<ChangesSettings>(
+    'settings.get',
+    { section: 'changes' },
+    { enabled: only !== undefined && radioStep(only) !== undefined, invalidateOn: ['settings.changed'] },
+  );
+  const writesAllowed = settings.data?.allow_unverified_writes;
   const radio = useMemo(
     () =>
       data && only
-        ? radioFacts(data, only, names, Boolean(deviceById.get(only.device_id)?.lab))
+        ? radioFacts(data, only, names, Boolean(deviceById.get(only.device_id)?.lab), writesAllowed)
         : undefined,
-    [data, only, names, deviceById],
+    [data, only, names, deviceById, writesAllowed],
   );
   const inventory = useMemo(
     () => (devices.data ? new Set(devices.data.map((device) => device.id)) : undefined),
     [devices.data],
   );
   const ledger = useLedger(radio, inventory);
-  const settings = useRpc<ChangesSettings>(
-    'settings.get',
-    { section: 'changes' },
-    { enabled: radio !== undefined, invalidateOn: ['settings.changed'] },
-  );
   const now = useNow(60_000);
 
   // A plan that was replaced takes its review with it: nothing the person

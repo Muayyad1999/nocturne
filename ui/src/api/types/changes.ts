@@ -475,7 +475,10 @@ export interface Plan {
   planned_at: number;
   /** The device type the plan was computed for. */
   profile: string;
-  /** `verified`, `community` or `experimental`. */
+  /**
+   * `verified`, `community` or `experimental`; `unverified` for a radio plan
+   * that rests on something no real device has met.
+   */
   maturity: string;
   /** A radio change's plan; `diff` is then empty, because its prediction is `radio.changes`. */
   radio?: RadioPlan;

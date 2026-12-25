@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type OpenOptions, type Theme } from './support/app';
 import * as radio from './support/radioChanges';
-import { replaceChange, serve, type World } from './support/radioWorld';
+import { replaceChange, serve, SETTINGS, type World } from './support/radioWorld';
 
 const SHOTS = resolve(fileURLToPath(new URL('./shots/changes-radio', import.meta.url)));
 const THEME_FOLDER: Record<Theme, string> = { dark: 'night', light: 'day' };
@@ -289,6 +289,14 @@ const SHOTS_OF: Record<string, Shot> = {
           over: { created_at: radio.NOW - 14 * 60 * MINUTE },
         }),
       ],
+    },
+    route: change(radio.RETUNE),
+    width: 1280,
+  },
+  'held-back': {
+    world: {
+      changes: [radio.retune({ state: 'approved' }, { setting_opened: false })],
+      settings: { ...SETTINGS, allow_unverified_writes: false },
     },
     route: change(radio.RETUNE),
     width: 1280,

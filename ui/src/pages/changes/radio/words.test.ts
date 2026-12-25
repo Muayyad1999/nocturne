@@ -4,6 +4,7 @@ import { undoNotices, type Linked } from '../change';
 import {
   drill,
   guardRemove,
+  labMove,
   masterOnly,
   moveHome,
   NAMES,
@@ -35,7 +36,7 @@ import {
   radioStep,
   reachSentence,
   sameMac,
-  settingOpened,
+  settingSentence,
   stateSentence,
   stopSentence,
   targetStateLabel,
@@ -389,13 +390,38 @@ describe('the way to the device', () => {
 });
 
 describe('the setting that opens every unverified write', () => {
+  const read = (change: ChangeView, allowed?: boolean) =>
+    radioFacts(change, change.targets[0]!, NAMES, false, allowed)!;
+  const AHEAD = ['draft', 'planned', 'approved'] as const;
+  const PAST = ['applying', 'applied', 'failed', 'rolled_back'] as const;
+
   it('is what lets a plan ahead be applied, and what let one be that has been', () => {
-    for (const state of ['draft', 'planned', 'approved'] as const) {
-      expect(settingOpened(state)).toMatch(/^This plan can be applied only because .* is on; that setting also opens/);
+    for (const allowed of [true, undefined]) {
+      const move = read(retune(), allowed);
+      for (const state of AHEAD) {
+        expect(settingSentence(state, move)).toMatch(/^This plan can be applied only because .* is on; that setting also opens/);
+      }
+      for (const state of PAST) {
+        expect(settingSentence(state, move)).toMatch(/^This plan could be applied only because .* was on; that setting also opens/);
+      }
     }
-    for (const state of ['applying', 'applied', 'failed', 'rolled_back'] as const) {
-      expect(settingOpened(state)).toMatch(/^This plan could be applied only because .* was on; that setting also opens/);
+  });
+
+  it('is said to be off when it is, whatever it was when the plan was made', () => {
+    for (const change of [retune(), retune({}, { setting_opened: false })]) {
+      for (const state of AHEAD) {
+        expect(settingSentence(state, read(change, false))).toMatch(
+          /^As things stand Nocturne refuses to apply this plan: .* is off\. Turned on, it also opens/,
+        );
+      }
     }
+    // What was applied is not refused any more, whatever the setting is by now.
+    expect(settingSentence('applied', read(retune(), false))).toMatch(/^This plan could be applied only because/);
+    expect(settingSentence('applied', read(retune({}, { setting_opened: false }), false))).toBeUndefined();
+  });
+
+  it('is not spoken of where nothing in the plan needs it', () => {
+    expect(settingSentence('planned', read(labMove().change, false))).toBeUndefined();
   });
 });
 
