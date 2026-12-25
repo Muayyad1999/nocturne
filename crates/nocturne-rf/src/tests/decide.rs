@@ -948,7 +948,7 @@ fn the_answer_does_not_depend_on_the_order_of_surveys_radios_links_or_samples() 
 }
 
 #[test]
-fn a_figure_that_rounds_to_nothing_is_never_written_as_minus_nothing() {
+fn a_figure_that_rounds_to_nothing_loses_its_minus_and_any_other_keeps_it() {
     // The best other channel gives 0.925 of the need, and the link achieves
     // 0.925 in its busy hours: the same on paper, and in binary the baseline
     // is a digit in the last place above the channel. "Would gain -0.000" is
@@ -982,20 +982,28 @@ fn a_figure_that_rounds_to_nothing_is_never_written_as_minus_nothing() {
         after.why,
         "5805/20 would gain 0.000 over 0.925, where a move needs 0.10 and 1.20 times the baseline"
     );
-
-    // The same of a signal-to-noise a hair under nothing.
-    let slave = &mut input.link.slave;
-    slave.signal_dbm = Some(-95.0 + 0.02);
-    let faint = evaluate(&input);
-    let snr = scored(&faint, ch(5805, 20)).ends.slave.quiet_snr_db;
-    assert!(snr < 0.0 && snr > -0.05, "{snr}");
-    assert!(
-        scored(&faint, ch(5805, 20))
-            .not_a_target
-            .contains(&"quiet SNR 0.0 dB at the slave".to_string()),
-        "{:?}",
-        scored(&faint, ch(5805, 20)).not_a_target
+    input.achieved[0][0].up_bps = Some(0.94 * need);
+    assert_eq!(
+        evaluate(&input).why,
+        "5805/20 would gain -0.015 over 0.940, where a move needs 0.10 and 1.20 times the baseline"
     );
+
+    // The same of a signal-to-noise: a hair under nothing, and well under it.
+    for (signal, low, high, words) in [
+        (-94.98, -0.05, 0.0, "quiet SNR 0.0 dB at the slave"),
+        (-98.0, -3.05, -2.95, "quiet SNR -3.0 dB at the slave"),
+    ] {
+        input.link.slave.signal_dbm = Some(signal);
+        let faint = evaluate(&input);
+        let there = scored(&faint, ch(5805, 20));
+        let snr = there.ends.slave.quiet_snr_db;
+        assert!(low < snr && snr < high, "{snr}");
+        assert!(
+            there.not_a_target.contains(&words.to_string()),
+            "{:?}",
+            there.not_a_target
+        );
+    }
 }
 
 #[test]
