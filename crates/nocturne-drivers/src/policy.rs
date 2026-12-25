@@ -134,40 +134,52 @@ impl Policy {
             split_commands(command)
         };
         for part in parts {
-            // A control character is a key press to a device that lets its
-            // user edit the line: Ctrl+U takes back everything before it, so
-            // `show version^Ureload` reads as a `show` and runs as a reload.
-            // Either side of a key can be all that runs, so each is judged.
-            for typed in part.split(is_key_press).map(str::trim) {
-                if typed.is_empty() {
-                    continue;
-                }
-                let verdict = if self.shell {
-                    self.classify_shell(typed)
-                } else {
-                    self.classify_one(typed)
-                };
-                if verdict.class > worst.class || worst.reason.is_empty() {
-                    worst = verdict;
-                }
-            }
-            // And when both sides only read, what the device makes of them
-            // together (a backspace, a recalled line) is still not known.
-            if worst.class == CommandClass::ReadOnly
-                && let Some(key) = part.chars().find(|ch| is_key_press(*ch))
-            {
-                worst = Classification {
-                    class: CommandClass::Change,
-                    reason: format!(
-                        "`{}` holds a control character (U+{:04X}), which is a key press to the \
-                         device, so what it runs is not what is written here",
-                        with_keys_shown(part),
-                        key as u32
-                    ),
-                };
+            let verdict = self.classify_typed(part);
+            if verdict.class > worst.class || worst.reason.is_empty() {
+                worst = verdict;
             }
         }
         worst
+    }
+
+    /// One command of a line, as the device gets it: typed.
+    ///
+    /// To a device that lets its user edit the line, a control character is a
+    /// key. Ctrl+U takes back everything before it, so `show version^Ureload`
+    /// reads as a `show` and runs as a reload; Ctrl+L only draws the line
+    /// again, so `relo^Lad` runs as one too. A listed command on either side
+    /// of a key, or in both sides as one, is therefore what the line is. And a
+    /// line with a key in it is never a read: what the device makes of others
+    /// (a backspace, an earlier line recalled) is not known.
+    fn classify_typed(&self, command: &str) -> Classification {
+        let judge = |typed: &str| {
+            if self.shell {
+                self.classify_shell(typed)
+            } else {
+                self.classify_one(typed)
+            }
+        };
+        let Some(key) = command.chars().find(|ch| is_key_press(*ch)) else {
+            return judge(command);
+        };
+        let without_keys = command.replace(is_key_press, "");
+        command
+            .split(is_key_press)
+            .chain([without_keys.as_str()])
+            .map(str::trim)
+            .filter(|typed| !typed.is_empty())
+            .map(judge)
+            .filter(|verdict| verdict.class > CommandClass::Change)
+            .max_by_key(|verdict| verdict.class)
+            .unwrap_or_else(|| Classification {
+                class: CommandClass::Change,
+                reason: format!(
+                    "`{}` holds a control character (U+{:04X}), which is a key press to the \
+                     device, so what it runs is not what is written here",
+                    with_keys_shown(command),
+                    key as u32
+                ),
+            })
     }
 
     pub fn is_read_only(&self, command: &str) -> bool {
@@ -732,6 +744,8 @@ policy:
             // Ctrl+U and Ctrl+C take the `show` back, and the rest is run.
             ("show version\u{15}reload", Dangerous),
             ("show version\u{3}configure terminal", Change),
+            // Ctrl+L draws the line again and leaves it as it is.
+            ("relo\u{c}ad", Dangerous),
             // A line break in quotes is the Enter key all the same.
             ("show \"version\nreload\"", Dangerous),
             // What a backspace, by either of its codes, a recalled line or a
@@ -748,12 +762,30 @@ policy:
         ] {
             assert_eq!(Policy::ios().classify(line).class, class, "{line:?}");
         }
+        // Where neither side is on a list the key is what there is to say, and
+        // not that `[A` is no known command; it is shown, since a person
+        // cannot see it.
+        for (line, shown, key) in [
+            (
+                "show version\u{15}show clock",
+                "show version^Ushow clock",
+                "15",
+            ),
+            ("show version\u{1b}[A", "show version^[[A", "1B"),
+            ("show version\u{7f}", "show version^?", "7F"),
+        ] {
+            assert_eq!(
+                Policy::ios().classify(line).reason,
+                format!(
+                    "`{shown}` holds a control character (U+00{key}), which is a key press to \
+                     the device, so what it runs is not what is written here"
+                )
+            );
+        }
+        // One side on a list has that list's words, for that side alone.
         assert_eq!(
-            Policy::ios()
-                .classify("show version\u{15}show clock")
-                .reason,
-            "`show version^Ushow clock` holds a control character (U+0015), which is a key press \
-             to the device, so what it runs is not what is written here"
+            Policy::ios().classify("show version\u{15}reload").reason,
+            "`reload` can take the device, its configuration or its software away"
         );
         // In a shell the same keys edit the line.
         let shell = Policy::new(&[r"^uname\b"], &[r"^reboot\b"])
