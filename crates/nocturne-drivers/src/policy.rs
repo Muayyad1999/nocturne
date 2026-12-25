@@ -147,7 +147,7 @@ impl Policy {
     /// To a device that lets its user edit the line, a control character is a
     /// key. Ctrl+U takes back everything before it, so `show version^Ureload`
     /// reads as a `show` and runs as a reload; Ctrl+L only draws the line
-    /// again, so `relo^Lad` runs as one too. A listed command on either side
+    /// again, so `re^Lload` runs as one too. A listed command on either side
     /// of a key, or in both sides as one, is therefore what the line is. And a
     /// line with a key in it is never a read: what the device makes of others
     /// (a backspace, an earlier line recalled) is not known.
@@ -744,8 +744,9 @@ policy:
             // Ctrl+U and Ctrl+C take the `show` back, and the rest is run.
             ("show version\u{15}reload", Dangerous),
             ("show version\u{3}configure terminal", Change),
-            // Ctrl+L draws the line again and leaves it as it is.
-            ("relo\u{c}ad", Dangerous),
+            // Ctrl+L draws the line again and leaves it as it is. Neither
+            // half is a word of any list, or short for one.
+            ("re\u{c}load", Dangerous),
             // A line break in quotes is the Enter key all the same.
             ("show \"version\nreload\"", Dangerous),
             // What a backspace, by either of its codes, a recalled line or a
