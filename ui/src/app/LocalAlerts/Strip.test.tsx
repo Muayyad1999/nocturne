@@ -188,7 +188,11 @@ describe('the strip', () => {
       engine.answers['alerts.ack'] = new Promise((resolve) => (arrive = () => resolve({})));
       await announce(alert, 1_000);
       act(() => button('Acknowledge…', strip()!).click());
-      await act(async () => button('Acknowledge', dialog()!).click());
+      // A double click sends it once.
+      for (let press = 0; press < 2; press += 1) {
+        act(() => button('Acknowledge', dialog()!).click());
+        await act(() => vi.advanceTimersByTimeAsync(80));
+      }
       // The engine has said it to every screen before it answers the one that asked.
       act(() => started.change({ ...alert, state: 'acknowledged', acked_at: Date.now() }));
       expect(dialog()?.textContent).toContain('Acknowledge this alert?');
@@ -284,6 +288,9 @@ describe('the strip', () => {
     }
     await announce(firing({ title: 'Core switch is not answering', device: 'R1', lab: true }));
     expect(strip()?.querySelector('[data-lab]')?.textContent).toBe('CriticalCore switch is not answeringR1LABRinging');
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    act(() => button('Acknowledge…', strip()!).click());
+    expect(dialog()?.textContent).toContain('CriticalCore switch is not answeringR1LAB');
   });
 
   it('a press that began on another line does nothing, however long it was held', async () => {

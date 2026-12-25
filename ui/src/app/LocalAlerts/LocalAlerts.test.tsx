@@ -163,7 +163,12 @@ describe('local alerts in the shell', () => {
   });
 
   it('the click that turns sound on does not open the settings as well; the next one does', async () => {
+    /** Something on the page keeps presses to itself, as menus and editors do: they are heard on their way down. */
+    const kept = () => {
+      for (const type of ['pointerdown', 'keydown']) soundItem()!.addEventListener(type, (event) => event.stopPropagation());
+    };
     await openPage();
+    kept();
     expect(soundItem()?.textContent).toBe('Sound waits for a click');
     expect(audio.made).toHaveLength(0);
     await click(soundItem()!);
@@ -180,6 +185,7 @@ describe('local alerts in the shell', () => {
       act(() => root?.unmount());
       Object.assign(activation, { hasBeenActive: false, isActive: false });
       await openPage();
+      kept();
       expect(soundItem()?.textContent).toBe('Sound waits for a click');
       activation.use();
       if (key) soundItem()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
@@ -360,6 +366,7 @@ describe('local alerts in the shell', () => {
     await change(screenChannel('builtin.screens', {}, { quiet }));
     expect(strip()?.textContent).toContain('Quiet hours');
     expect(soundItem()?.textContent).toBe(`Quiet hours until ${quiet.to}`);
+    expect(soundItem()?.getAttribute('title')).toBe('In their quiet hours: Nocturne screens. Alerts are still shown.');
     await change(screenChannel('builtin.screens', { enabled: false }));
     expect(strip()).toBeNull();
     expect(document.querySelector('footer button')).toBeNull();
