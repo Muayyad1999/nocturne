@@ -111,11 +111,11 @@ this work.
   position beside every colour. What a person can filter or open is in the
   address (part 11.7).
 * **What a page offers while it is closed** — commands of the palette, entries
-  in the menu of a device, what the box in the header can find, the list of
-  keys — stands in an `offers.ts` in that page's own folder and is picked up by
-  itself (part 13, *What `base` writes*), so that no shared list is edited. A
-  delivery that owns the folder of a page moves the page's commands there
-  (11.4).
+  in the menus of a device and of a port, what the box in the header can find,
+  the list of keys — stands in an `offers.ts` in that page's own folder and is
+  picked up by itself (part 13, *What `base` writes*), so that no shared list
+  is edited. A delivery that owns the folder of a page moves the page's
+  commands there (11.4).
 * **A build may meet data of a later one.** The first delivery merged after a
   release that stores something the release cannot read (a new kind of check,
   a new intent of a change) appends a step to `SCHEMA` in
@@ -2122,8 +2122,8 @@ of a node on the map, of the device in an alert's drawer and of its page. Each
 feature adds its own: Terminal · Open · Collect · Back up · New change… · Save
 its configuration… · Restart… · Run commands… · Poll now · Hangs on… · Quiet
 for… (a maintenance window) · Look into it over SNMP… · Show on the map · Its
-web page · Ping, Trace the way, Scan its ports · Ask the assistant · Copy link ·
-Edit… · Duplicate… · Delete….
+web page · Ping, Trace the way, Scan its ports · Ask the assistant · Copy
+link · Edit… · Duplicate… · Replace it… · Put aside… · Delete….
 
 **The page.** *Terminal* is its primary button; *Collect* and the menu beside
 it.
@@ -2940,12 +2940,18 @@ for racks; this is what becomes of the device.
 
 * **Put aside.** `devices.retire {ids, why?}` → `{retired: [id], skipped: [{id,
   why}]}` moves the records to a collection of their own. For every feature the
-  device is gone: in no list, not polled, not backed up, nothing hangs on it,
-  its alerts are resolved as taken out of service. What was collected, saved
-  and measured stays: `devices.changed` says `retired`, and whoever forgets a
-  *deleted* device does not forget this one. `config.versions` and `config.get`
-  answer for both. `devices.unretire {id}` brings it back; when its name has
-  been given away it is a `conflict` that names to whom.
+  device is gone: in no list, not polled, not backed up, nothing hangs on it.
+  What was collected, saved and measured stays. Skipped, with the reason: a
+  device others are reached through, one with a change being applied, and one
+  that belongs to a lab.
+* `devices.changed` says `retired`, and four features react. The monitor closes
+  the device's alerts as taken out of service; today it looks a changed device
+  up in the inventory, finds none, and would leave them open for good
+  (`stand_down_unmonitored`). Insights and IPAM forget its findings and its
+  sightings, as for a deleted one. `config.versions` and `config.get` answer
+  for it as before, with its name.
+* `devices.unretire {id}` brings it back; when its name has been given away it
+  is a `conflict` that names to whom.
 * Devices gets the view *Put aside*: since when, why, [Its last configuration]
   [Bring it back] [Delete for good…]. *Delete…* offers *Put aside* first.
 * **Replace it…** on the page of a device: four steps, each with its state, to
@@ -2966,7 +2972,9 @@ for racks; this is what becomes of the device.
   since 3 March, FOC1 before". The inventory report gets a column for it.
 
 Tests: `a_device_put_aside_keeps_its_configurations`,
+`the_alerts_of_a_device_put_aside_are_closed`,
 `nobody_polls_a_device_that_was_put_aside`,
+`a_jump_host_is_not_put_aside_while_others_need_it`,
 `a_name_given_away_is_not_taken_back`,
 `another_host_key_is_expected_while_a_device_is_replaced`,
 `a_new_serial_number_is_remembered_with_its_day`,
@@ -3007,6 +3015,221 @@ device that drops what comes while it is busy),
 
 Tests: `the_next_device_keeps_the_site_and_not_the_name`,
 `the_log_of_a_failed_poll_is_readable_without_a_shell`.
+
+### 11.15 From a notice to its page, on a phone
+
+An alert finds a person on the way, on a phone. Three things stand between the
+notice and what it is about; the first two are read, the third was seen at
+390 × 844 with the demo campus.
+
+**A notice says where it leads.** None holds a link today. The setting
+`access.address` is the address people open Nocturne at (`http` or `https`, a
+host, a port, a path; no name or password in it; 200 characters). The plan for
+people brings the same setting; whoever is built first declares it, as two
+modules may (`settings.rs`). With it every notice about an alert leads to
+`<address>/#/monitoring/alerts?alert=<id>`: a last line in an e-mail, the link
+of the title in Slack (`title_link`) and Discord (`url`), a button in Teams
+(`OpenUri`), `link` in a webhook's JSON. A report that was kept (11.14) and a
+change that waits for its approval are linked in the same way. The link never
+holds a token. Without an address there is none, and the form of a channel says
+why: "Notices cannot lead here yet: Nocturne does not know the address you open
+it at." [Use http://10.0.0.5:8080, as in this window].
+
+**A link opened in a new tab is signed out.** The token of a server lives in
+the tab that was opened with it (`token.ts`, `sessionStorage`), so a link from
+a chat, a copied link (11.7) and a second tab all end in "The access token is
+missing or no longer valid. Open the link printed by the server again." Until
+people sign in by name, `app/TokenGate` stands there instead:
+
+* first it asks the other tabs of this browser (`BroadcastChannel`, which only
+  the same address hears). One that is signed in hands its token over, and the
+  page opens;
+* otherwise: "This Nocturne asks for its access token" [field] ☐ *Stay signed
+  in on this device* [Open], and where to find it: `nocturne-server token`
+  prints it on its machine. A wrong one: "That is not the token of this
+  server", and the field stays;
+* then the page that was asked for opens, not the overview. *Sign out* is in
+  Settings → Security.
+
+**A narrow screen.** Seen: the menu takes 216 of 390 pixels and leaves the page
+174; collapsed by hand it leaves 334. The title of a page is cut to its first
+letter, the words of the status bar lie on top of each other, the assistant's
+dock is wider than the screen, names in tables end after four letters, the
+sentence of an empty table is cut off, and the list of 45 tools shows nothing
+until something is typed. With the menu taken away no page was wider than the
+screen. So this is work on the shell and a few components, not on every page.
+
+Below 640 pixels of width (by a container query on the shell: a narrow window
+on a desk is the same):
+
+* The menu leaves the page. A button in the header opens it as a sheet; a
+  choice, a tap beside it or Escape closes it.
+* The header holds that button, the page's name, the search as a button (the
+  palette fills the screen) and the bell. Of the page's own buttons the first
+  stays with the page, the others go behind "⋯".
+* The status bar is left out. What it would say in red or amber is the band of
+  11.6. The assistant is a page and not a dock.
+* `Drawer` and `Dialog` fill the screen, with their buttons in view above the
+  keyboard (`100dvh`); menus come up from the lower edge.
+* `Table` draws a row as a block: its state, its name in full, and under it the
+  next two columns; the rest is in what a tap opens. A column may say otherwise
+  (`narrow: 'mark' | 'title' | 'line' | 'end' | 'none'`). Sorting is in the
+  table's menu, a long press starts ticking, and the sentence of an empty table
+  is as wide as the screen.
+* Where the pointer is a finger (`pointer: coarse`, at any width) whatever can
+  be tapped is at least 44 × 44 pixels, whatever *Density* says, and what
+  hovering shows a tap shows. The type in text fields is 16 pixels; a phone
+  zooms into anything smaller.
+* The terminal gets a row of the keys a phone does not have: Esc, Tab, Ctrl,
+  ↑, ↓, `?`, `|`, Ctrl+C.
+* Maps, labs and network designs open to be looked at. Their tools are absent,
+  with one line: "Drawing needs a larger screen."
+
+What has to work with a thumb, from a link in a chat: sign in; read the alert
+and what to do; *I have it*; quieten the device for two hours; open the device,
+its ports, its neighbour; ping it; read the plan of a change and approve it,
+name typed; write a line into the incident. From the third wave on whoever owns
+a page looks at it at 390 × 844 as well; `last` goes over all of them.
+
+Tests: `a_notice_leads_to_its_alert`, `a_link_never_holds_a_token`,
+`without_an_address_a_notice_has_no_link_and_the_form_says_why`,
+`a_second_tab_is_let_in_by_the_first`,
+`after_the_token_the_page_that_was_asked_for_opens`. In the browser, on a
+project with touch at 390 × 844:
+`from_a_link_in_a_chat_to_an_acknowledged_alert`,
+`nothing_is_wider_than_a_phone` (every page of the menu),
+`a_name_in_a_table_is_readable_on_a_phone`,
+`no_target_is_smaller_than_a_fingertip`.
+
+Built in: the link `notices`, the gate `shell`, the rest `phone`.
+
+### 11.16 Where a VLAN goes, and the tree
+
+"VLAN 20 does not arrive in building C" is answered today by opening one
+switch after the other (read). What it takes is collected already: VLANs,
+ports, links, and the lists of the trunks from the configuration
+(`insights/checks/l2.rs` reads them for two findings). Nothing puts it
+together.
+
+`insights.vlan {vid, site?}` →
+
+```ts
+{ vid, names: [{name, devices}],
+  devices: [{device_id, device, access: [port], root?: bool,
+             gateways: [{interface, address}],
+             trunks: [{port, state, to?: End}]}],
+  pieces: [[device_id]],                    // what the VLAN joins
+  gaps: [{a: End, b: End, missing: 'a' | 'b' | 'both', why}],
+  unknown: [{device_id, device, why}], oldest_at }
+// End: {device_id, device, port}
+// state: 'carries' | 'not_allowed' | 'not_created' | 'blocked' | 'unknown'
+```
+
+and `insights.vlans {site?}` → one line for each: `{vid, names, devices, ports,
+pieces, gaps}`.
+
+* A link carries the VLAN when both ends let it through and both switches have
+  it: a Cisco switch does not forward a VLAN it was not given, whatever its
+  trunk allows (`not_created`). A port-channel is one link.
+* A gap is a link between two *different* pieces of which each has ports in
+  use or a gateway in this VLAN. The same number used in two places that no
+  link joins is not a gap, and neither is a switch that does not need the VLAN.
+* What was not read is said and never guessed: a trunk whose list cannot be
+  read, a switch without management ("what passes through SW-12 is not known").
+  A piece that ends at one is not called cut off.
+
+**Where it is shown.** `/topology?vlan=20` (from the map's menu, a VLAN in
+IPAM, the table of VLANs of a device, and "vlan 20" typed into the palette):
+what has no part in it is dimmed, the links that carry it are drawn thick, a
+gap is a cross on the line with its sentence: "DS2 does not let VLAN 20
+through to AS3 on Gi1/0/4." Beside it the pieces, the gateway, how many ports,
+how old. [Let it through…] opens a change with *Add a VLAN to a trunk* filled
+in, a new ready-made change that writes `switchport trunk allowed vlan add`
+and never a whole list. IPAM's table of VLANs gains *In one piece* ("in 2
+pieces" in amber).
+
+**The tree.** Which switch is the root, and which port is blocked, explains
+half of the strange paths in a switched network, and any new switch can become
+the root unasked. Two kinds of collected data, because the two reads fail
+independently: `stp`, one row for each tree (`Stp {instance, vlan?, root_id?,
+root_priority?, root_cost?, root_port?, is_root?}`), and `stp_ports` (`StpPort
+{instance, vlan?, interface, role?, state, cost?}`). From IOS (`show
+spanning-tree root`, `show spanning-tree`; both templates are bundled, and the
+simulator answers both), RouterOS (`/interface bridge monitor`, `… port
+monitor`, once), and over SNMP for whatever speaks BRIDGE-MIB (`dot1dStp`: one
+tree, the first).
+
+* On the map, for the VLAN shown or the only tree there is: a bar at a port
+  that blocks, *root* at the switch that is. A device's *Summary*: "Root of
+  VLANs 10 and 99."
+* The finding `stp_root_by_chance` (medium): the root has the default priority,
+  and it is an access switch or a distribution or core switch is in the same
+  tree: "AS3 is the root of VLAN 20. Nobody chose it: all priorities are the
+  default, and the lowest address wins." Devices without a role are not judged.
+  Its suggestion is the ready-made change *Make this switch the root*, which
+  counts as a change of an uplink: the network stands still while the tree is
+  built again.
+* How often a tree was built again (`dot1dStpTopChanges`) joins the readings of
+  part 6, with a rule: more than ten in ten minutes, `medium`.
+
+Tests: `a_vlan_missing_at_one_end_of_a_trunk_is_a_gap_with_its_port`,
+`a_trunk_that_allows_all_carries_only_what_the_switch_has`,
+`a_switch_nobody_can_read_is_unknown_and_no_gap`,
+`the_same_number_in_two_places_is_no_gap`,
+`letting_it_through_adds_and_never_replaces`,
+`a_blocked_port_is_drawn_blocked`, `a_chosen_root_is_no_finding`,
+`an_access_switch_that_became_root_is_a_finding`. End to end: in the demo
+campus VLAN 20 is taken off one trunk; the map names the port, and the change
+it offers closes the gap.
+
+Built in: the two kinds in `base` and `leases`, the reading and its rule in
+`readings`, the rest `vlans`.
+
+### 11.17 Looking ahead
+
+**Coming up.** What happens next is in four places: changes with a time (part
+9), quiet windows, schedules, certificates that end. `overview.get` gains
+`upcoming: {items: [{at, until?, kind: "change"|"quiet"|"schedule"|
+"certificate", title, to, device_ids}], missing: [source]}`: the next seven
+days, 50 at most, each source asked by name; one that is absent or fails is in
+`missing`. Schedules appear when a person would notice them: playbooks, scans,
+reports; not the backup of every night. A certificate appears with less than
+30 days left. Two entries that overlap and share a device say so: "at the same
+time as *Restart DS2*". Overview shows it by day (Tonight, Tomorrow,
+Saturday), and it is a tile of the wall, `upcoming`. Empty: "Nothing is
+planned for the next seven days."
+
+**What is filling up.** Which uplink has to be faster next year is asked once
+a quarter, and only the ISP edition answers something like it. A report,
+`growth` (`reports.generate`, and by itself: 11.14): for each port with a
+known speed the busy hour of each week (95th percentile of its hourly
+averages, the greater direction, as a share of the speed), and for memory and
+every reading in per cent the highest day of each week.
+
+* A trend takes eight weeks at least. It is the middle one of all slopes
+  between two weeks, so one week with a copy of everything does not bend it;
+  and it is called one when seven of ten pairs of weeks rise.
+* "Po1 of DS1: 61 % in the busy hour, 9 points more than half a year ago; 80 %
+  in about four months." Never further ahead than there is history behind: then
+  it says "not within half a year". Without a trend: "no clear direction".
+* Ports without a known speed, and those with less than eight weeks, are listed
+  apart with the reason, and the head says what an hourly average hides.
+
+**Pinned.** The desktop has no bookmarks, and with 11.7 every filter has an
+address: *Pin* in the header keeps the page on the screen under a name ("North
+building, down"), 20 at most (`general.pinned: [{title, to}]`). They stand
+under the menu's last group, first in the empty palette, and can be renamed,
+moved and taken away there. One whose thing is gone says "no longer there"
+[Remove].
+
+Tests: `the_next_seven_days_are_in_their_order`,
+`a_source_that_is_absent_is_named_and_the_others_are_there`,
+`two_plans_for_one_device_at_one_time_are_said`,
+`one_busy_week_is_no_trend`, `a_port_that_fills_up_is_named_with_its_month`,
+`a_forecast_reaches_no_further_than_its_history`,
+`a_pinned_filter_opens_with_its_filter`, `a_pin_without_its_thing_says_so`.
+
+Built in: `wall`, `growth` and `addresses`.
 
 ---
 
@@ -3202,7 +3425,7 @@ does), `an_action_without_its_method_is_not_offered`,
 | **`transfers`** Files on devices | Through the browser, folders, names, text; the break signal; the web page of a device behind another; a configuration over a console (11.12, 11.14) | `ui/src/pages/terminal/**`; `crates/nocturne-terminal/src/{sftp, tunnel, send_lines}.rs`; `crates/nocturne-transport/src/ssh/client.rs`; `ui/src/api/types/terminal.ts`; `docs/dev/features/terminal.md`; `ui/tests/terminal.spec.ts` | `lib.rs` of the terminal; `connect.rs` of the core | `devices` (for `terminal/index.tsx`) | M |
 | **`routines`** Work that happens by itself | Reports that arrive; schedules, triggers and variables in words (11.14) | `crates/nocturne-automation/src/**` but `settings_check.rs`; `ui/src/pages/automation/**`; `crates/nocturne-ops/src/reports.rs`; `crates/nocturne-monitor/src/{send, smtp}.rs`; `ui/src/pages/ops/{Reports, SendReport}.tsx`; `ui/src/pages/ops/data.ts`; `ui/src/api/types/{automation, ops}.ts`; `docs/dev/features/{automation, ops}.md`; `ui/tests/automation.spec.ts` | `lib.rs` of the monitor | `parents` (for `alerts.raised`), `follow-ups-2` | L |
 | **`leases`** Who has which address | Leases collected from routers, names and use in IPAM (11.14) | `crates/nocturne-drivers/tests/profiles/**`; `crates/nocturne-ipam/src/**` but `settings_check.rs`; `ui/src/pages/ipam/**`; `crates/nocturne-drivers/profiles/{cisco_ios, mikrotik_routeros}.yaml`; `ui/src/api/types/ipam.ts`; `docs/dev/features/ipam.md`; `ui/tests/ipam.spec.ts` | — | `base`, `changes` (for the profiles), `words` | M |
-| **`swap`** A device replaced, or taken out of service | Putting aside and bringing back, the four steps of a replacement, serial numbers with their days (11.14) | `ui/src/pages/devices/**`; `crates/nocturne-app/src/{inventory, collect, model}.rs`; `crates/nocturne-config/src/versions.rs`; `ui/tests/devices.spec.ts` | — | `devices`, `shell` (for the host key), `twins` | M |
+| **`swap`** A device replaced, or taken out of service | Putting aside and bringing back, the four steps of a replacement, serial numbers with their days (11.14) | `ui/src/pages/devices/**`; `crates/nocturne-app/src/{inventory, collect, model}.rs`; `crates/nocturne-config/src/versions.rs`; `ui/tests/devices.spec.ts` | `scheduler.rs` of the monitor; `scan.rs` of the insights; `api.rs` of IPAM; a column in `reports.rs` of ops | `devices`, `shell` (for the host key), `twins` | M |
 
 #### Third wave
 
@@ -3327,8 +3550,9 @@ checked.
     adds later can never have the same name.
 11. **A tile of the wall is a piece of the interface, not of the engine.** The
     engine keeps where it stands; a feature brings its own.
-12. **Two operations, not a way to run anything.** Saving and restarting have a
-    beginning, an end and a proof. The profile spells them; nobody types them.
+12. **Three operations, not a way to run anything.** Saving, restarting and a
+    new login have a beginning, an end and a proof. The profile spells them;
+    nobody types them.
 13. **The time of a change belongs to its approval.** Schedules go on refusing
     to apply changes.
 14. **One click opens a row.** Marking without opening helps nobody who has
@@ -3341,6 +3565,14 @@ checked.
 18. **The contract comes first** (`base`): the shared fields are written once,
     by one builder, so that the others need not wait for each other; and what a
     page offers elsewhere lies in its own folder, so that no list is shared.
+19. **A password enters a line when the line is sent, and not before.** A plan
+    is shown, hashed, kept and read by an assistant, and none of that needs it.
+20. **A trigger runs on the notice people get**, not on every alert. What is
+    muted, snoozed or behind an outage sets off nothing.
+21. **Quiet for everything is a window that ends**, not a switch somebody
+    forgets.
+22. **A device is put aside before it is deleted.** Its last configuration is
+    worth most on the day it broke.
 
 ---
 
@@ -3365,6 +3597,18 @@ nothing here was built or measured.
   by hand.
 * That macOS saves nothing for a *Download* button is read from the shell's
   source. It needs a Mac.
+* The comparison of parameter names (11.14) covers the 284 calls a script could
+  read. A call whose parameters are put together elsewhere was not compared;
+  the test it asks for has to say which ones it leaves out.
+* Every `login` block starts `unverified`: the line that sets a password, and
+  the one that shows today's, are from what is written about each platform. The
+  first device of each type is done alone.
+* What a DHCP server answers can only be heard on port 68. Linux asks for
+  rights for it, and on Windows the system's own client may hold it. Whether
+  both can listen at once has to be tried there; if not, the check says
+  `cannot_run` on Windows and the leases (11.14) remain.
+* The protocol of iperf3 is written down in its source and in no standard.
+  Without the test against the real program the tool is not finished.
 * `navigator.wakeLock`, a second window in full screen, and Web Locks between
   two windows of the desktop differ by platform; the wall must work without
   them.
