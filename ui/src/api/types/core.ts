@@ -562,6 +562,98 @@ export interface InventoryItem {
   serial: string;
 }
 
+/**
+ * A row of `radio`: one radio interface. Only `interface`, `stack` and `role`
+ * are always there; anything else absent was not given by the read, and is
+ * never "no" (`virtual_of: 'none'` is a "no") and never zero.
+ */
+export interface Radio {
+  interface: string;
+  /** The factory name the configuration export addresses the radio by. */
+  default_name?: string | null;
+  /** Which of the platform's radio stacks produced the row: `wireless`, `wifi`, `w60g`. */
+  stack: string;
+  /** `other`: a mode that is neither, such as a sniffer or an alignment mode. */
+  role: 'master' | 'slave' | 'other';
+  /** The platform's own word for the mode. */
+  mode?: string | null;
+  /** The master can serve one station only. Absent is read as "many". */
+  single_peer?: boolean | null;
+  /** The physical radio a virtual interface sits on; `none` for a physical one. */
+  virtual_of?: string | null;
+  enabled?: boolean | null;
+  mac?: string | null;
+  /** A slave: the master it says it is connected to. */
+  bssid?: string | null;
+  ssid?: string | null;
+  /** What the peer sees this radio as. */
+  name?: string | null;
+  /** `802.11`, `nv2`, `nstreme`. */
+  protocol?: string | null;
+  band?: string | null;
+  /** The platform's live status word. */
+  state?: string | null;
+  /** `state` is one of the profile's radar-wait words. */
+  radar_wait?: boolean | null;
+  /** The control frequency in use now. */
+  frequency_mhz?: number | null;
+  /** The width of the whole channel. A slave has none of its own. */
+  width_mhz?: number | null;
+  /** The centre of the channel minus the control frequency. */
+  offset_mhz?: number | null;
+  /** As written: a number, `auto`, a channel name. */
+  configured_frequency?: string | null;
+  configured_width?: string | null;
+  /** A slave's list of places to look, as written (`default,5560`). */
+  scan_list?: string | null;
+  /** The plain frequencies in it, MHz, comma separated. */
+  scan_numbers?: string | null;
+  /** The entries that are not plain frequencies: what they cover is not known. */
+  scan_opaque?: string | null;
+  /** The list the device says it will walk, where it prints one. */
+  scan_effective?: string | null;
+  country?: string | null;
+  regulatory_mode?: string | null;
+  installation?: string | null;
+  tx_power_dbm?: number | null;
+  /** On the working channel. */
+  noise_floor_dbm?: number | null;
+  peers?: number | null;
+  /** A master is choosing its own channel. Always false for a slave. */
+  auto_channel?: boolean | null;
+  /** What else owns this radio's settings (`capsman`, `nv2-sync`); `none` when nothing does. */
+  managed_by?: string | null;
+}
+
+/** A row of `radio_peers`: one peer registered on a radio interface. */
+export interface RadioPeer {
+  interface: string;
+  peer_mac: string;
+  peer_name?: string | null;
+  /** What this end receives from the peer. */
+  signal_dbm?: number | null;
+  /** Per chain, `-61,-63`. */
+  signal_chains?: string | null;
+  /** What the peer says it receives from this end. */
+  remote_signal_dbm?: number | null;
+  noise_floor_dbm?: number | null;
+  snr_db?: number | null;
+  tx_rate_bps?: number | null;
+  rx_rate_bps?: number | null;
+  tx_mcs?: number | null;
+  rx_mcs?: number | null;
+  /** The platform's own link-quality figure; `quality_kind` says which. */
+  tx_quality_pct?: number | null;
+  rx_quality_pct?: number | null;
+  /** `ccq`, where 100 is good, or `per`, an error rate, where 0 is good. */
+  quality_kind?: string | null;
+  tx_frames?: number | null;
+  tx_retries?: number | null;
+  /** Starts again when the link drops. */
+  uptime_s?: number | null;
+  distance_m?: number | null;
+}
+
 /** The row type each kind stores. */
 export interface KindRow {
   facts: Facts;

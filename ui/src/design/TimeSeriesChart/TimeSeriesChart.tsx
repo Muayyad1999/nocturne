@@ -75,6 +75,14 @@ export interface ChartExportMenu {
   extra?: readonly MenuEntry[];
 }
 
+/** A moment something happened, on the chart's time axis: a move, a change. */
+export interface ChartMark {
+  /** Milliseconds since the epoch. One outside the plotted times is not drawn. */
+  at: number;
+  /** What happened, short: it is written at the top of the line, and in the tooltip. */
+  label: string;
+}
+
 export interface TimeSeriesChartProps {
   /** Names what is plotted. A single series has no legend: the title is its name. */
   title: string;
@@ -103,6 +111,12 @@ export interface TimeSeriesChartProps {
   loading?: boolean;
   /** Label the time axis in UTC instead of local time. */
   utc?: boolean;
+  /**
+   * Moments drawn as dashed lines across the plot, for reading a line
+   * against what was done to it. They are said in the chart's description
+   * and in the tooltip too; a screen that has many also lists them.
+   */
+  marks?: readonly ChartMark[];
   /**
    * Adds an export menu to the header (PNG, copy image, CSV, and whatever
    * the screen adds). Absent by default: no existing chart changes.
@@ -167,6 +181,49 @@ function textWidth(text: string): number {
   return context.measureText(text).width;
 }
 
+/**
+ * A dashed line at each mark that falls inside the plot, its label beside it
+ * at the top. A label that would run into the one before it is left out: the
+ * line stays, and the tooltip has the words.
+ */
+function drawMarks(plot: uPlot, marks: readonly ChartMark[], color: string): void {
+  if (marks.length === 0) return;
+  const ratio = window.devicePixelRatio || 1;
+  const { left, top, width, height } = plot.bbox;
+  const { ctx } = plot;
+  let free = left;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.5 * ratio;
+  ctx.setLineDash([6 * ratio, 4 * ratio]);
+  ctx.font = AXIS_FONT.replace(/^\d+px/, `${11 * ratio}px`);
+  ctx.textBaseline = 'top';
+  for (const mark of [...marks].sort((a, b) => a.at - b.at)) {
+    const x = plot.valToPos(mark.at, 'x', true);
+    if (!(x >= left && x <= left + width)) continue;
+    ctx.beginPath();
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, top + height);
+    ctx.stroke();
+    const room = ctx.measureText(mark.label).width + 6 * ratio;
+    // Beside the line on whichever side it fits, never over an earlier label.
+    const start = x + room <= left + width ? x + 4 * ratio : x - room;
+    if (start < free) continue;
+    ctx.fillText(mark.label, start, top + 2 * ratio);
+    free = start + room;
+  }
+  ctx.restore();
+}
+
+/** The marks between the sample before `index` and the one at it: what the tooltip there names. */
+function marksAt(marks: readonly ChartMark[], timestamps: readonly number[], index: number): ChartMark[] {
+  const until = timestamps[index];
+  if (until === undefined) return [];
+  const since = index === 0 ? Number.NEGATIVE_INFINITY : (timestamps[index - 1] ?? Number.NEGATIVE_INFINITY);
+  return marks.filter((mark) => mark.at > since && mark.at <= until);
+}
+
 interface Hover {
   index: number;
   /** Crosshair position in pixels from the plot container's left edge. */
@@ -198,6 +255,7 @@ export function TimeSeriesChart({
   max,
   loading = false,
   utc = false,
+  marks,
   exportMenu,
   className,
 }: TimeSeriesChartProps) {
@@ -219,9 +277,20 @@ export function TimeSeriesChart({
   const plotRef = useRef<HTMLDivElement>(null);
   const chart = useRef<uPlot | null>(null);
   const format = useRef(formatValue);
+  const drawnMarks = useRef(marks);
   useEffect(() => {
     format.current = formatValue;
+    drawnMarks.current = marks;
   });
+  // The marks are on the plot's own canvas, so that a picture of the chart has
+  // them too. A new mark is no new data: the plot is only drawn again.
+  const markKey = JSON.stringify(marks ?? []);
+  const drawnMarkKey = useRef(markKey);
+  useEffect(() => {
+    if (drawnMarkKey.current === markKey) return;
+    drawnMarkKey.current = markKey;
+    chart.current?.redraw(false);
+  }, [markKey]);
 
   const data: uPlot.AlignedData = [
     timestamps as number[],
@@ -355,6 +424,8 @@ export function TimeSeriesChart({
               });
             },
           ],
+          // After the axes and before the lines: the data stays on top.
+          drawAxes: [(self) => drawMarks(self, drawnMarks.current ?? [], tokens['--chart-label'])],
           draw: [
             (self) => {
               if (!directLabels) return;
@@ -453,6 +524,9 @@ export function TimeSeriesChart({
 
   const firstTime = timestamps[0];
   const lastTime = timestamps.at(-1);
+  const plottedMarks = (marks ?? []).filter(
+    (mark) => firstTime !== undefined && lastTime !== undefined && mark.at >= firstTime && mark.at <= lastTime,
+  );
   const hoverTime = hover ? timestamps[hover.index] : undefined;
 
   // The table view: the same numbers, one row per sample. A row is its index.
@@ -472,6 +546,18 @@ export function TimeSeriesChart({
         ),
       sortValue: (index) => timestamps[index],
     },
+    ...(plottedMarks.length > 0
+      ? [
+          {
+            id: 'marks',
+            header: 'Marked',
+            cell: (index: number) =>
+              marksAt(plottedMarks, timestamps, index)
+                .map((mark) => mark.label)
+                .join(', '),
+          },
+        ]
+      : []),
     ...series.map((entry) => ({
       id: entry.id,
       header: entry.label,
@@ -633,7 +719,7 @@ export function TimeSeriesChart({
           data-stale={loading || undefined}
           role="group"
           tabIndex={0}
-          aria-label={`${title}: line chart, ${formatCount(series.length)} series, ${formatCount(timestamps.length)} points from ${formatDateTime(firstTime, { utc })} to ${formatDateTime(lastTime, { utc })}. Use the arrow keys to read values, or show it as a table.`}
+          aria-label={`${title}: line chart, ${formatCount(series.length)} series, ${formatCount(timestamps.length)} points from ${formatDateTime(firstTime, { utc })} to ${formatDateTime(lastTime, { utc })}.${plottedMarks.map((mark) => ` Marked at ${formatDateTime(mark.at, { utc })}: ${mark.label}.`).join('')} Use the arrow keys to read values, or show it as a table.`}
           onKeyDown={onKeyDown}
           onFocus={() => {
             setFocused(true);
@@ -663,6 +749,11 @@ export function TimeSeriesChart({
                     {formatDateTime(hoverTime, { utc })}
                     {utc && ' UTC'}
                   </div>
+                  {marksAt(plottedMarks, timestamps, hover.index).map((mark) => (
+                    <div key={`${mark.at}:${mark.label}`} className={styles.tooltipLabel} data-mark="">
+                      {formatTime(mark.at, { utc })} {mark.label}
+                    </div>
+                  ))}
                   {series.map((entry, index) =>
                     hidden.has(entry.id) ? null : (
                       <div key={entry.id} className={styles.tooltipRow}>

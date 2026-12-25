@@ -89,6 +89,33 @@ export type MetricName =
   /** Queue depth in packets at the read: a gauge. */
   | 'qos.queue_len'
   /**
+   * Radio links, per radio interface (the instance is the interface), then
+   * per peer registered on it (`<interface>|<peer mac>`). Take the instance
+   * from `metrics.series`; do not build it.
+   */
+  /** Control frequency in use, MHz: a step in it is a move. */
+  | 'radio.freq_mhz'
+  | 'radio.width_mhz'
+  /** Noise floor on the working channel, where the stack has one. */
+  | 'radio.noise_dbm'
+  | 'radio.peers'
+  /** Lab devices only: the lab's own time at the sample. */
+  | 'radio.clock_ms'
+  | 'radio.signal_dbm'
+  /** What the peer reports receiving. */
+  | 'radio.remote_signal_dbm'
+  | 'radio.snr_db'
+  /** The platform's own quality figure, where 100 is good. */
+  | 'radio.quality_tx_pct'
+  | 'radio.quality_rx_pct'
+  /** A packet error rate, where 0 is good. */
+  | 'radio.per_pct'
+  | 'radio.tx_rate_bps'
+  | 'radio.rx_rate_bps'
+  | 'radio.retry_pct'
+  /** Starts again at every drop. */
+  | 'radio.peer_uptime_s'
+  /**
    * Service checks. The instance is the **check's id**, not its name, so a
    * rename does not split the series; `checks.list` maps id to name.
    */
@@ -767,6 +794,60 @@ export interface QosCoverage {
   devices: QosDeviceCoverage[];
 }
 
+/** One peer of a radio, as `monitor.radio` last read it. */
+export interface RadioStatusPeer {
+  peer_mac: string;
+  peer_name: string | null;
+  signal_dbm: number | null;
+  remote_signal_dbm: number | null;
+  snr_db: number | null;
+  quality_tx_pct: number | null;
+  quality_rx_pct: number | null;
+  tx_rate_bps: number | null;
+  rx_rate_bps: number | null;
+  retry_pct: number | null;
+  uptime_s: number | null;
+}
+
+/**
+ * One radio interface as monitoring last read it (`monitor.radio`). Copied
+ * from `docs/dev/spec-radio.md`, "Monitoring".
+ */
+export interface RadioStatus {
+  device_id: string;
+  interface: string;
+  stack: string;
+  role: string;
+  state: string | null;
+  frequency_mhz: number | null;
+  width_mhz: number | null;
+  noise_dbm: number | null;
+  peers: RadioStatusPeer[];
+  /** Figures this stack or protocol does not have: not the same as not read. */
+  not_available: string[];
+  at: number;
+  /** The read has not been checked against a real device of its platform. */
+  unverified: boolean;
+}
+
+/**
+ * Where a device stands with the radio read. What a screen must not confuse:
+ * `unsupported` (not collected for this device type), `no_radio` (read, and
+ * it has none), `failed` and `never` (nothing known, for now), and `held`
+ * (not asked while a radio change holds the device).
+ */
+export type RadioReadState = 'ok' | 'unsupported' | 'no_radio' | 'failed' | 'held' | 'never';
+
+/** One device's entry in the coverage of `monitor.radio` and `radio.links`. */
+export interface RadioDeviceCoverage {
+  device_id: string;
+  state: RadioReadState;
+  /** When the read that `state` describes was made. */
+  at: number | null;
+  unverified: boolean;
+  error: string | null;
+}
+
 /** The device-level numbers of the last poll that produced them. */
 export interface DeviceHealth {
   cpu_pct: number | null;
@@ -925,6 +1006,8 @@ export interface MonitorSettings {
   qos_interval_s: number;
   /** The most classes of one device that get time series; the table holds them all. */
   qos_max_series: number;
+  /** How often radios are read over the CLI (lab devices: every 30 s of the lab's time). */
+  radio_interval_s?: number;
 }
 
 // -------------------------------------------------------------- parameters
@@ -970,6 +1053,23 @@ export interface QosQueryParams {
   limit?: number;
   /** The `next_cursor` of the page before. */
   cursor?: string;
+}
+
+export interface RadioQueryParams {
+  device_id?: string;
+  interface?: string;
+  problem_only?: boolean;
+  /** Default 200. */
+  limit?: number;
+  cursor?: string;
+}
+
+/** What `monitor.radio` answers. */
+export interface RadioStatusPage {
+  rows: RadioStatus[];
+  next_cursor: string | null;
+  /** What the absence of rows means, per device. */
+  coverage: { devices: RadioDeviceCoverage[] };
 }
 
 /** What `monitor.qos` answers. */
@@ -1348,6 +1448,10 @@ export interface CheckKindInfo {
  * `next_cursor`.
  */
 /**
+ * `monitor.radio` — the radios as last read, one row per radio interface.
+ * `RadioQueryParams` → `RadioStatusPage`.
+ */
+/**
  * `monitor.ifindex` — which SNMP ifIndex is which interface of a device, as
  * its agent last said. `DeviceIdParams` → `IfIndexMap`.
  */
@@ -1461,6 +1565,11 @@ export interface MonitorQosUpdatedEvent {
   device_id: string;
 }
 
+/** `monitor.radio.updated` — what `monitor.radio` answers for a device changed. */
+export interface MonitorRadioUpdatedEvent {
+  device_id: string;
+}
+
 /**
  * `alerts.changed` — an alert was raised, counted, announced late,
  * acknowledged, snoozed or resolved.
@@ -1513,6 +1622,7 @@ export type MonitorEvent =
   | { topic: 'monitor.polled'; payload: MonitorPolledEvent }
   | { topic: 'monitor.interfaces'; payload: MonitorInterfacesEvent }
   | { topic: 'monitor.qos.updated'; payload: MonitorQosUpdatedEvent }
+  | { topic: 'monitor.radio.updated'; payload: MonitorRadioUpdatedEvent }
   | { topic: 'alerts.changed'; payload: AlertsChangedEvent }
   | { topic: 'checks.ran'; payload: ChecksRanEvent }
   | { topic: 'monitor.status_changed'; payload: MonitorStatusChangedEvent };
