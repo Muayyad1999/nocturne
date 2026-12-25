@@ -65,7 +65,8 @@ else is needed.
   a switch without management, monitoring off — is *not asked*. Nothing is
   known of its health, and nothing here ever calls it down.
 * **Silent**: an asked device whose record says `down`: `down_after` polls in
-  a row went unanswered.
+  a row went unanswered. One that answers and lets nobody read it is **not
+  readable**, and not silent (part 2, *Down says why*).
 * **Parent**: a device that another one hangs on, seen from where Nocturne
   runs: if every parent is out, the device cannot be reached whatever its own
   health.
@@ -509,6 +510,13 @@ last tables may be the very outage somebody is about to be told of. So the
 record stays as it is and `seen_at` says how old it is ("from the map, last
 seen on 3 December"); only another answer, or a person, replaces it.
 
+**Its cables, too.** The same run keeps every link of the map that is
+`confirmed` or `one_sided` and has a port at both ends, in the collection
+`monitor_links`: `{id, a: {device_id, interface}, b: {device_id, interface},
+seen_at}`. Here as well a link the map no longer gives is kept, and another
+one at either port takes its place. *The same event, seen from two ends* rests
+on it.
+
 **A wrong guess corrects itself.** A device that answered after its parent was
 judged down can be reached without it, whatever the map or a person says. Its
 later failure is then its own and is announced as such, and the tree marks the
@@ -606,7 +614,8 @@ without a word. One that does not is announced: "CAM-14 is down", with
 "SW-CORE came back at 14:22; this one did not" in its detail.
 
 **A single device on its port** is never a group. Its alert says what it can:
-"Its port, SW-CORE Gi1/0/5, is down as well."
+"Its port, SW-CORE Gi1/0/5, is down as well", and an alert about that port
+stands behind it (next section).
 
 The title of a silent device's own alert says how much hangs on it: "SW-CORE is
 down; 31 devices hang on it" (`monitor.parents.below`, counted when the alert
@@ -618,12 +627,133 @@ everything behind it quiet, because the devices are behind an outage whose
 notice is muted; acknowledging the cause does not wake anybody about the
 others; a device with monitoring switched off for the work is looked through.
 
+### The same event, seen from two ends
+
+**Today** (seen): one loose cable made eleven alerts — *Uplink down* at both
+ends, "is up but has no link" at both ends, "is flapping" from the log,
+"changed state 4 times" for the port and for every VLAN interface over it —,
+and one dead switch made three, with a fourth when it came back. All of them
+were true, and that is how people stop reading.
+
+So an alert about a port, and one that another feature raised, can stand
+behind another as well. It does when an open alert is about the same thing or
+about the other end of the same cable. In this order:
+
+1. **The device is silent.** What another feature raises about it, or about a
+   port of it, goes behind its *Device down*. (The monitor's own rules hold
+   theirs back already.)
+2. **The other end is silent.** An alert about a port goes behind the *Device
+   down* of the device its cable leads to. That device is a witness as above:
+   the notice waits, `Asking`, until it has been asked since the port went
+   down.
+3. **The other end says the same.** Of two alerts about the two ports of one
+   cable the first leads; of two found in one pass, that of the nearer device.
+4. **The same port, another voice.** A finding, a detection or a line of a log
+   goes behind the monitor's own alert about that port, which knows when it is
+   over; where there is none, behind the first of them.
+5. **What rests on it.** A sub-interface goes behind its port (`parent` in the
+   interface table), a bond or a port-channel behind the last of its `members`
+   once all of them are down; while one carries, its members stand for
+   themselves. A VLAN interface has no cable: one that is down in the same
+   reading as a port of that switch goes behind that port's alert.
+
+Nothing is joined along an inferred link, and nothing because it came at the
+same moment. And **nothing gets quieter by it**: an alert goes behind another
+only when that one tells at least the same people at least as loudly, as for a
+silent group; otherwise both are told. While it is behind it tells nobody.
+When the leading one ends and this one is still open, it is due after
+`outage_settle_s`.
+
+The list shows the leading alert with "+3 behind it", and its drawer has *Also
+seen by*: "the other end: B-SW07 Gi0/1 is down", "a line in its log", "a
+finding: …", each a link.
+
+**A restart belongs to the outage it ended.** `alerts.raise` takes
+`with_outage`, a sentence. Where the device has a *Device down* that is open,
+or that ended less than ten minutes ago, the sentence is written on that alert
+("It had restarted at 14:05, after a loss of power"), nothing is raised, and
+the answer says `{alert_id, joined: true}`. The detection of a restart nobody
+planned passes one; and where a window that was open at that moment covers the
+device it is no detection at all (`reload.rs` asks `maintenance.list` by name,
+as `protected.rs` beside it does).
+
+**What flaps is a port.** The findings' check `interface_flapping` leaves out
+what has no cable of its own: VLAN interfaces, loopbacks, sub-interfaces.
+
+### Down says why (contract)
+
+**Today** (seen): a cut cable, a switch without power, a refused login and a
+changed host key are one sentence, "The device has not answered for several
+polls in a row", in the alert, on the page and in the message; for two of the
+four it is not even true. Which of its ways failed, and how, is known at every
+poll (`sources` of the `DeviceRecord`), and no screen shows it beside the word
+*Down*.
+
+What every screen gets with a device says it (`nocturne-app/src/model.rs`,
+written by the monitor):
+
+```rust
+struct DeviceState { /* … */
+    why: Option<Why>,          // what does not work, for as long as it does not
+    quiet: Option<Quiet>,      // the window that covers it now
+}
+struct Why { kind: WhyKind, text: String, since: i64,
+    answers: Vec<String> }     // what does answer: "icmp", "tcp/22", "snmp"
+enum WhyKind { NoAnswer, NoSuchName, NoRoute, PortClosed, LoginRefused, HostKey, SshTooOldOrNew, Session, SnmpSilent }
+struct Quiet { window_id: String, window: String, until: i64 }
+```
+
+| What happened | It is | and says |
+|---|---|---|
+| nothing answers | **Down** | "No answer to a ping or on port 22 since 04:34" |
+| nobody knows its name, or there is no way to it | **Down** | "The name service does not know `sw-block-c`" · "This computer has no route to 10.9.0.4" |
+| the connection is refused | **Not readable** | "It is there, and nothing listens on port 22" |
+| the login is refused | **Not readable** | "It answers, and refuses the login *Switch login* since 04:34" [Correct it…] |
+| the host key is another one | **Not readable** | "Its host key has changed, so Nocturne does not log in" [Look…], the dialog of 11.1 |
+| it answers a ping and no SNMP, and nothing else reads it | **Not readable** | "It answers a ping and nothing over SNMP: the community may be wrong, or SNMP is off there" [Its SNMP login…] |
+| one way fails, and another reads it | **Up** | under *Monitoring* on its page, as today |
+
+**There, and not readable, is not down.** A refusal is an answer. Today a
+device that is only logged in to is called down for one (read: `poll.rs`
+counts it as a failed poll). Such a poll now counts as answered. *Not
+readable* is amber wherever a state is drawn, and people hear of it from a
+rule of its own: the condition `not_readable`, built in as "A device answers
+and cannot be read", medium, after 30 minutes. The strip of Monitoring has one
+problem for a reason, not one for a device: "3 devices refuse the login
+*Switch login*" [Show them] [Correct it…].
+
+The kinds come from the typed errors the connection test tells apart (11.3,
+`dev-try`), never from words in a message. `since` is the first poll that
+failed for this reason. The alert of a silent device takes the sentence for
+its own (`said`, part 5), and so does the message; when the reason changes
+while the device is silent, the next sighting rewrites it. The sentence "this
+is the one alert you get for it" (`monitoring/Device.tsx`) stood beside a
+device that had three (seen). It is drawn when it is so, which this part makes
+the rule; else "Its own ports and limits are not judged while it is silent",
+and under it the other open alerts about it and about the port it hangs on.
+
+**Planned work looks planned.** During announced work every page showed the
+alarm of a real outage, and the one real failure was one more red row (seen).
+A device that an open window covers keeps its state and gets `quiet`, written
+when a window opens, closes or is moved: "Down", and muted beside it "in the
+window CampusFibre until 05:09", in the list, on the map, on its page and in
+Health. Nocturne knows that a window covers it, not why it is silent, and says
+no more than that. Counts keep the two apart ("0 down, 11 in a window": the
+strip, the status bar, `overview.get`), and the overview has one row for the
+window in place of eleven: "CampusFibre until 05:09: 11 of 11 do not answer".
+
+**What is old says so.** What is not measured is "—": Health shows "Loss 0 %"
+for a device nobody pings (seen). A value older than 2.5 times its `every_s`
+(part 6) is grey and has its age; today the load of a switch that died half an
+hour ago stands there as if it were now.
+
 ### Alerts (contract)
 
 ```rust
 struct Alert { /* … */
-    behind: Option<Behind>,       // the outage it is part of, while that lasts: Cause as above
+    behind: Option<Behind>,       // the alert that stands for it, while that lasts: Cause as above
     waits_until: Option<i64>,     // Asking or Settling: when people are told unless something changes
+    added: Vec<Added>,            // what became known later, 20 at most: {at: i64, text: String}
 }
 ```
 
@@ -764,10 +894,32 @@ told after 3, not after 15 or 60),
 `two_thousand_devices_are_judged_in_under_a_second`. Interface: unit tests of
 the tree's order and of a device with two parents; end to end
 (`ui/tests/outages.spec.ts`): the demo campus with DS1, AS1 and AS2 powered
-off in one go shows one alert with two devices behind it, and none after they
-are powered on.
+off in one go shows one alert, with two devices and the ports of their
+neighbours behind it, and none after they are powered on.
 
-Built in: `parents`; the new fields `base`.
+One event, two ends: `a_loose_cable_is_one_alert_with_both_ends_in_it`,
+`a_port_waits_until_the_device_at_its_other_end_was_asked`,
+`a_finding_about_a_port_stands_behind_that_ports_own_alert`,
+`a_channel_with_one_member_left_is_not_down`,
+`a_vlan_interface_goes_with_the_port_that_went_down_beside_it`,
+`two_alerts_along_an_inferred_link_stay_two`,
+`an_alert_that_would_tell_fewer_people_does_not_lead`,
+`a_restart_is_written_on_the_outage_it_ended`,
+`a_restart_while_a_window_is_open_is_no_detection`,
+`only_a_port_with_a_cable_flaps`.
+
+Why: `a_refused_login_is_not_down`, `a_changed_host_key_is_not_down`,
+`down_says_which_ways_failed_and_since_when`,
+`three_devices_with_one_wrong_login_are_one_problem`,
+`a_reason_that_changes_rewrites_the_alert`,
+`a_device_in_a_window_is_down_and_says_so_beside_it`,
+`the_overview_has_one_row_for_a_window`,
+`a_loss_nobody_measured_is_not_zero`,
+`the_load_of_a_dead_switch_has_an_age`.
+
+Built in: *Down says why* `monitor-says`, before everything else here;
+`parents` the rest, whose new fields are in `base`; the restart and its window
+`follow-ups-1`, the check of what flaps `follow-ups-2`.
 
 ---
 
@@ -1331,11 +1483,61 @@ still open.
 **Somebody has it already.** Today a second *Acknowledge* writes over the time
 and the note of a colleague without a word (seen). `alerts.ack` on an alert
 that is acknowledged is a `conflict` that says since when and with which note,
-unless `take_over: true` comes with it: "Somebody has it since 14:02, “on my
+unless `take_over: true` comes with it: "Hasan has it since 14:02, “on my
 way”. [Take it over]". `alerts.note {id, note}` adds a note without changing
 who has it. The drawer lists all that was done to an alert, notes and times,
 from the audit trail, which keeps them (`audit.search {reference: {type:
-"alert", id}}`).
+"alert", id}}`), and follows its record: today it goes on saying *Firing*
+after somebody took it, also after one took it oneself (seen). The dialog of
+the strip that rings (`LocalAlerts/AckDialog.tsx`) meets the same conflict in
+the same words.
+
+*Who* is a name the browser already has: the one Operations remembers for
+incidents and notes (`ops/author.ts`, moved to `lib/author.ts`). It goes with
+`alerts.ack`, `.note`, `.snooze` and `.resolve` as `by`, 64 characters at most,
+is asked for once where there is none, and stands under the title: "Hasan,
+04:42: the cable is being changed". Where people sign in (`spec-people.md`)
+their own name takes its place.
+
+**Was this here before?** The question of every night, and nothing answers it
+(seen). `alerts.list` gains `dedup_key`. The drawer has *Before*: "3 times in
+the last 90 days, last today at 04:12 for 3 min: “breaker on floor 2”", and
+each of them opens. What is over is kept for 90 days, so it never says "for
+the first time". The note typed when one closes an alert gets a field of its
+own, `closed_note`; today it takes the place of the `detail` (read). The list
+of what is over gains the columns *Ended* and *Lasted*.
+
+**Not for this one…** A switch in a warm cabinet reports 74 degrees, and there
+that is normal. A rule can be switched off for everybody or told whom it
+covers, and it cannot leave one out: a scope holds only what is in it
+(`Scope`), a port cannot be named, and *Not now* ends after a day at the
+longest. In the drawer and in the menu of a row: this device, or this port of
+it; why; until when, or for good. It is written into the rule:
+
+```rust
+struct AlertRule { /* … */ exceptions: Vec<Exception> }        // 200 at most
+struct Exception { device_id: String, instance: Option<String>,  // None: whatever this rule finds on the device
+    why: String, until: Option<i64>, by: Option<String>, at: i64 }
+```
+
+`alerts.rules.except {rule_id, device_id, instance?, why, until?}` and
+`alerts.rules.unexcept {rule_id, device_id, instance?}` → `AlertRule`,
+audited. The evaluation passes over what an exception names; an open alert of
+it ends with "left out since 04:42: warm cabinet, normal there". `why` is
+asked for ("say why: the next one will wonder"). The table of rules says
+"Every device, 2 exceptions", the form of the rule lists them with [Take it
+back], and saving a rule without `exceptions` keeps them. An alert that no
+rule raised leads to its own place: a finding to *Dismiss…*, a line of a log
+to its rule.
+
+**One hand on the telephone.** While a row of the list has the focus, `A`
+takes it and then opens the line for a note, so that typing delays nothing;
+`S` opens *Not now*; `N` goes to the next one nobody has. They are keys of
+that table and work nowhere else, and `?` lists them. The list holds still
+while the focus or the pointer is in it: "2 new" stands above it, and they come
+in when one leaves. A press within half a second after a row has moved does
+nothing, as on the strip that rings. (Seen: Enter pressed on one alert took
+another, which had moved under it.)
 
 ### What was sent to whom
 
@@ -1377,6 +1579,18 @@ opens the alert (11.15). `docs/dev/features/monitor.md` says that a workflow
 belongs to the person who made it and stops when they leave, unless somebody
 is made its second owner. It counts as done when one real workflow has shown
 an alert, a reminder and an end.
+
+**Mail.** The form asks for a server, a port and STARTTLS and knows nothing
+about any (seen). *Microsoft 365*, *Gmail* and *Another* fill in server and
+port, and each has its sentence. For Gmail: "Use an app password; your own is
+refused". For Microsoft 365: "Your administrator has to allow signing in with
+a password for this mailbox". (Microsoft switches that off for everybody at
+the end of December 2026 and lets an administrator switch it on again, for
+now: its Exchange team, 27 January and 16 December 2026. Signing in over the
+web, which stays, is not here.) Port 465, which many providers hand out, is
+TLS from the first byte: `smtp.rs` speaks STARTTLS only (read). A message
+names times on the clock of the machine with its zone, UTC behind it, and the
+device once: "[ALERT] Block B switch is down (critical)".
 
 **Telegram and ntfy.** In many places the message people read is the one in a
 messenger, and there is no kind of channel for one. Two more, each one POST
@@ -1450,6 +1664,17 @@ the list says who has it.
 
 ### Tests
 
+`the_drawer_says_that_a_colleague_took_it`,
+`a_name_is_asked_for_once_and_stands_with_the_note`,
+`an_alert_says_how_often_it_was_here_and_never_that_it_is_new`,
+`the_note_on_closing_does_not_replace_what_was_wrong`,
+`one_device_is_left_out_of_a_rule_and_the_others_are_not`,
+`an_exception_with_an_end_ends`,
+`saving_a_rule_keeps_its_exceptions`,
+`a_key_takes_the_row_that_has_the_focus_and_no_other`,
+`a_row_that_has_just_moved_is_not_taken`,
+`a_mail_leaves_over_port_465` (against a listener of the test's own),
+`a_message_names_the_device_once`,
 `a_reminder_goes_out_until_somebody_has_it`,
 `acknowledging_stops_the_reminders_and_giving_it_back_starts_them`,
 `a_snoozed_alert_reminds_nobody`, `reminders_end_at_their_number`,
@@ -1484,7 +1709,9 @@ Microsoft's page),
 Built in: `notices`; the new fields `base`; the settings `flap_*` and
 `messages_not_wanted`, the titles of an alert (`titles.rs`) and saving
 `what_to_do` with a rule `parents`, which has those files open one wave
-before.
+before. *Somebody has it already*, *Was this here before?*, *Not for this
+one…* and *One hand on the telephone* `who-has-it`, at once and before the
+others; *Mail* `routines`, which has `smtp.rs`.
 
 ---
 
