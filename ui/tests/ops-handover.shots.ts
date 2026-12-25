@@ -276,7 +276,7 @@ for (const theme of ['dark', 'light'] as const) {
 
     // One line, from the page it is about.
     await goTo(page, `/ops/audit?device=${seen.data.devices?.went_down[0]?.id ?? ''}`);
-    await page.keyboard.press('ControlOrMeta+Shift+L');
+    await page.keyboard.press('ControlOrMeta+Shift+H');
     await expect(page.getByRole('dialog', { name: 'Note for the shift' })).toBeVisible({ timeout: 60_000 });
     for (const [size, viewport] of Object.entries(SIZES)) {
       await page.setViewportSize(viewport);

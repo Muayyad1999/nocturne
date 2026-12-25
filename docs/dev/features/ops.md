@@ -288,7 +288,7 @@ Event: `ops.log.changed` — the `LogLine`, or `{id, deleted: true}`. Audit:
 be taken back, and the trail cannot.
 
 In the interface the lines are written on the Handover page and, with
-`Ctrl+Shift+L` or the palette's *Note for the shift*, wherever
+`Ctrl+Shift+H` or the palette's *Note for the shift*, wherever
 `ui/src/pages/ops/ShiftLogKey.tsx` is mounted: it reads from the address of
 the page which device, alert or incident the line is about.
 

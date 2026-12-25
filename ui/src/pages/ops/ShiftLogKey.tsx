@@ -44,7 +44,9 @@ export default function ShiftLogKey() {
       title: 'Note for the shift',
       group: destination('ops').label,
       keywords: ['shift log', 'write down', 'called', 'phone', 'log line'],
-      shortcut: 'mod+shift+l',
+      // H for the handover it goes into. Not L: a password manager fills in a
+      // login with Ctrl+Shift+L, and no page can take that key from it.
+      shortcut: 'mod+shift+h',
       icon: PenLine,
       run: () => setAbout(aboutAddress(here.current.pathname, here.current.search)),
     });

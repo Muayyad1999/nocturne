@@ -35,10 +35,11 @@ import { titleOf } from './shift';
 
 export function HandoverChange({ id, onDone }: { id: string; onDone: () => void }) {
   const saved = useSavedHandover(id);
-  // The form begins with what is stored now and is not moved by what is
-  // stored later: that is what `seen_at` is there to find out.
+  // The form begins with what is stored now, which is not what an earlier look
+  // left in the cache, and is not moved by what is stored later: that is what
+  // `seen_at` is there to find out.
   const [opened, setOpened] = useState<SavedHandover | null>(null);
-  if (opened === null && saved.data) setOpened(saved.data);
+  if (opened === null && saved.isSuccess && !saved.isFetching) setOpened(saved.data);
 
   if (opened !== null) return <Form opened={opened} onDone={onDone} />;
   if (saved.isError) {

@@ -6,14 +6,15 @@
  */
 
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import { topicMatches, type AppEvent } from '@/api/events';
 import { createQueryClient } from '@/api/queryClient';
-import type { Note } from '@/api/types/ops';
+import type { Handover, HandoverSaveParams, Note, SavedHandover } from '@/api/types/ops';
+import { HandoverChange } from './HandoverChange';
 import { NotesTab } from './Notes';
 
 const backend = vi.hoisted(() => ({
@@ -46,24 +47,33 @@ const KEY: Note = {
   updated_at: 1_798_130_000_000,
 };
 
+const HASANS: SavedHandover = {
+  id: 'h1',
+  period: { since: 1_798_130_000_000, until: 1_798_170_000_000 },
+  data: { sheet: { sections: [] } } as unknown as Handover,
+  notes: 'Quiet.',
+  author: 'Hasan',
+  created_at: 1_798_170_000_000,
+  updated_at: 1_798_170_000_000,
+};
+
 /** The note as the engine has it now; `null` once it is deleted. */
 let stored: Note | null;
+let handover: SavedHandover;
 let queryClient: QueryClient;
 const looks = new Set<() => void>();
 
 const settle = (ms = 20) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
-/** The page of notes with this one open, until it is left. */
-async function look(): Promise<{ page: HTMLElement; leave: () => void }> {
+/** A page with one record open, until it is left. */
+async function look(what: ReactNode = <NotesTab />): Promise<{ page: HTMLElement; leave: () => void }> {
   const page = document.createElement('div');
   document.body.append(page);
   const root = createRoot(page);
   act(() =>
     root.render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={['/ops/notes?note=n1']}>
-          <NotesTab />
-        </MemoryRouter>
+        <MemoryRouter initialEntries={['/ops/notes?note=n1']}>{what}</MemoryRouter>
       </QueryClientProvider>,
     ),
   );
@@ -91,9 +101,13 @@ function type(field: HTMLTextAreaElement | null, words: string): void {
 
 beforeEach(() => {
   queryClient = createQueryClient();
+  localStorage.clear();
   stored = KEY;
+  handover = HASANS;
   backend.subscriptions.clear();
   backend.rpc.mockReset().mockImplementation(async (method) => {
+    if (method === 'app.methods') return [];
+    if (method === 'handover.get' || method === 'handover.save') return handover;
     if (method === 'notes.list') return { notes: [], next_cursor: null };
     if (stored === null) throw new RpcError('not_found', 'no note n1');
     return stored;
@@ -138,5 +152,29 @@ describe('a note that somebody else has as well', () => {
     type(body(page), 'Ali has it now. He is on the');
     await changed('Omar has it.');
     expect(body(page)?.value).toBe('Ali has it now. He is on the');
+  });
+});
+
+describe('a handover that somebody else has as well', () => {
+  it('is changed from what it says now, not from what it said at the last look', async () => {
+    localStorage.setItem('nocturne.ops.author', JSON.stringify('Hasan'));
+    const change = <HandoverChange id="h1" onDone={() => undefined} />;
+    (await look(change)).leave();
+    handover = { ...HASANS, notes: 'Quiet, but for the pump.', updated_at: HASANS.updated_at + 1_000 };
+
+    const { page } = await look(change);
+    expect(body(page)?.value).toBe('Quiet, but for the pump.');
+    // Saved at once, it goes over the words that were read. The state of the
+    // last look would be refused, though nobody changed it since it was opened.
+    type(body(page), 'Quiet, but for the pump. It stopped.');
+    const save = [...page.querySelectorAll('button')].find((button) => button.textContent === 'Save the change');
+    act(() => save?.click());
+    await settle();
+    const sent = backend.rpc.mock.calls.find(([method]) => method === 'handover.save')?.[1] as HandoverSaveParams;
+    expect(sent).toMatchObject({
+      id: 'h1',
+      seen_at: HASANS.updated_at + 1_000,
+      notes: 'Quiet, but for the pump. It stopped.',
+    });
   });
 });

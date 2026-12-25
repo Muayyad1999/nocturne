@@ -28,7 +28,7 @@ SavedHandovers.tsx the list: whose it is, which shift, who has taken it over
 NotesBox.tsx       the notes for the next shift, and *Tidy my notes*
 ShiftLog.tsx       the lines of a shift, with Undo
 LogComposer.tsx    one line for it: what, when, whom I called, what it is about
-ShiftLogKey.tsx    the same line from any page (Ctrl+Shift+L); see "For the shell"
+ShiftLogKey.tsx    the same line from any page (Ctrl+Shift+H); see "For the shell"
 shift.ts           what a period may be and what it is called    (unit tested)
 moments.ts         times as a person says them                    (unit tested)
 logLine.ts         what the page behind a log line is about       (unit tested)
@@ -395,7 +395,7 @@ not otherwise be worked from the keyboard or shown at all:
 ## For the shell
 
 **Note for the shift, on every page.** `ShiftLogKey` is the command: its key
-(Ctrl+Shift+L), its entry in the palette, and a small dialog with one line,
+(Ctrl+Shift+H), its entry in the palette, and a small dialog with one line,
 the time, whom one called, and what the page behind is about. It draws nothing
 until it is asked for and nothing at all when the engine has no `ops.log.add`.
 It is mounted in this folder's `index.tsx` only, because `ui/src/app` was

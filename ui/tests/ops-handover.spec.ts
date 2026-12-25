@@ -185,7 +185,7 @@ test('a note for the shift is one key and one line, and knows what the page is a
 
   await openApp(page, `/ops/audit?device=${night.switchId}`, { backend });
   await expect(page.getByTestId('audit-entry').first()).toBeVisible({ timeout: 30_000 });
-  await page.keyboard.press('ControlOrMeta+Shift+L');
+  await page.keyboard.press('ControlOrMeta+Shift+H');
   const dialog = page.getByRole('dialog', { name: 'Note for the shift' });
   await expect(dialog).toContainText(`About ${SWITCH}`);
 
