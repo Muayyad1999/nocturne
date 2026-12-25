@@ -4,10 +4,11 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useConnection } from '@/api/connection';
 import type { ChannelRow, ScreenSettings } from '@/api/types/monitor';
-import { fakeStorage } from './fakes.fixture';
+import { fakeActivation, fakeAudio, fakeStorage, fullStorage } from './fakes.fixture';
 import { DEFAULT_PREFS, getThisScreen, parsePrefs, PREFS_KEY, reloadThisScreen, setThisScreen } from './prefs';
-import { soundState } from './thisScreen';
+import { askForBrowserNotifications, soundState } from './thisScreen';
 import type { ThisScreenPrefs } from './types';
 
 afterEach(() => {
@@ -59,6 +60,74 @@ describe('this screen', () => {
     expect(JSON.parse(storage.getItem(PREFS_KEY) ?? 'null')).toMatchObject({ v: 1, volume: 100, sound: false });
     setThisScreen({ listen: 'some' as never });
     expect(getThisScreen().listen).toBe('all');
+
+    // A browser that keeps nothing: the choice holds while the page is open.
+    vi.stubGlobal('localStorage', fullStorage());
+    setThisScreen({ volume: 20 });
+    expect(getThisScreen().volume).toBe(20);
+    setThisScreen({ ...DEFAULT_PREFS });
+  });
+});
+
+describe('what the settings ask of this screen', () => {
+  /** The page's own gate, made anew over a browser with this audio. */
+  async function pageWith(audio: ReturnType<typeof fakeAudio>, activation: ReturnType<typeof fakeActivation>) {
+    vi.resetModules();
+    vi.stubGlobal('AudioContext', audio.Context);
+    vi.stubGlobal('navigator', { userActivation: activation });
+    vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('localStorage', fakeStorage());
+    return { ...(await import('./thisScreen')), ...(await import('./prefs')) };
+  }
+
+  it('a sample sounds on this screen at its volume, muted or not, and says so when it cannot', async () => {
+    const audio = fakeAudio({ allowed: true });
+    const activation = fakeActivation();
+    const page = await pageWith(audio, activation);
+    // Not from a click: the browser would refuse, and say so in its console.
+    await expect(page.playSample('siren')).resolves.toBe('waiting_for_click');
+    expect(audio.made).toHaveLength(0);
+    activation.use();
+    page.setThisScreen({ muted_until: 'manual' });
+    await expect(page.playSample('double')).resolves.toBe('played');
+    expect(audio.frequencies()).toEqual([660, 660]);
+    // No sound of one's own was chosen.
+    await expect(page.playSample('own')).resolves.toBe('unavailable');
+    await expect(page.turnOnSound()).resolves.toBe(true);
+
+    const none = await pageWith({ ...fakeAudio({ allowed: true }), Context: undefined as never }, activation);
+    await expect(none.playSample('siren')).resolves.toBe('unavailable');
+    await expect(none.turnOnSound()).resolves.toBe(false);
+  });
+
+  it('permission is asked for only where a browser has notifications, and turns them on only when given', async () => {
+    vi.stubGlobal('localStorage', fakeStorage());
+    reloadThisScreen();
+    let answer: NotificationPermission = 'denied';
+    const asked = vi.fn(async () => answer);
+    class FakeNotification {
+      static permission: NotificationPermission = 'default';
+      static requestPermission = asked;
+    }
+    vi.stubGlobal('isSecureContext', true);
+    await expect(askForBrowserNotifications()).resolves.toBe('unavailable');
+    vi.stubGlobal('Notification', FakeNotification);
+    await expect(askForBrowserNotifications()).resolves.toBe('denied');
+    expect(getThisScreen().browser_notifications).toBe(false);
+    answer = 'granted';
+    await expect(askForBrowserNotifications()).resolves.toBe('granted');
+    expect(getThisScreen().browser_notifications).toBe(true);
+    expect(asked).toHaveBeenCalledTimes(2);
+
+    // Plain HTTP on a network, and the desktop, whose stand-in is not to be touched.
+    vi.stubGlobal('isSecureContext', false);
+    await expect(askForBrowserNotifications()).resolves.toBe('unavailable');
+    vi.stubGlobal('isSecureContext', true);
+    useConnection.setState({ transport: 'tauri' });
+    await expect(askForBrowserNotifications()).resolves.toBe('unavailable');
+    useConnection.setState({ transport: null });
+    expect(asked).toHaveBeenCalledTimes(2);
+    setThisScreen({ ...DEFAULT_PREFS });
   });
 });
 

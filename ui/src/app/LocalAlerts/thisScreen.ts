@@ -7,7 +7,9 @@
  * nothing for anybody else.
  */
 
+import type { UseQueryResult } from '@tanstack/react-query';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { RpcError } from '@/api/client';
 import { useConnection } from '@/api/connection';
 import { useRpc } from '@/api/hooks';
 import type { ChannelRow, ScreenSound } from '@/api/types/monitor';
@@ -44,8 +46,13 @@ export function isDesktop(): boolean {
 }
 
 /** The channel list, from the same cached query Monitoring uses. */
+export function useChannelQuery(): UseQueryResult<ChannelRow[], RpcError> {
+  return useRpc<ChannelRow[]>('notify.channels.list', undefined, { invalidateOn: ['monitor.status_changed'] });
+}
+
+/** Its rows, or undefined while the engine has not answered. */
 export function useChannelRows(): ChannelRow[] | undefined {
-  return useRpc<ChannelRow[]>('notify.channels.list', undefined, { invalidateOn: ['monitor.status_changed'] }).data;
+  return useChannelQuery().data;
 }
 
 /** The mutes a person can choose, as the strip, the palette and the settings offer them. */

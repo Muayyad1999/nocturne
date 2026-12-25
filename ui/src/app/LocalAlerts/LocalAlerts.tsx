@@ -29,7 +29,10 @@ import { severityWord } from './severity';
 import { browserSpeech, createSpeaker } from './speech';
 import { useSoundStatusItem } from './statusItem';
 import { alertPath, Strip } from './Strip';
-import { useChannelRows, useIsDesktop, useThisScreen } from './thisScreen';
+import { useChannelQuery, useIsDesktop, useThisScreen } from './thisScreen';
+
+/** How often a channel list that could not be read is asked for again. */
+const CHANNELS_RETRY_MS = 10_000;
 
 /** Calls back each time the event stream comes back after a break: events may have been missed. */
 function onReconnect(callback: () => void): () => void {
@@ -70,7 +73,7 @@ export function LocalAlerts() {
 }
 
 function LocalAlertsOn() {
-  const rows = useChannelRows();
+  const { data: rows, isError: channelsFailed, refetch: readChannels } = useChannelQuery();
   const desktop = useIsDesktop();
   const [prefs] = useThisScreen();
   const queryClient = useQueryClient();
@@ -121,6 +124,15 @@ function LocalAlertsOn() {
   useEffect(() => {
     runtime?.setChannels(rows);
   }, [runtime, rows]);
+
+  // A failed read is not retried by itself (`api/queryClient.ts`): a screen
+  // shows it with a button. This one has no screen to show it on, and until
+  // it is answered nothing here rings.
+  useEffect(() => {
+    if (!channelsFailed) return;
+    const timer = setInterval(() => void readChannels(), CHANNELS_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [channelsFailed, readChannels]);
 
   useEffect(() => {
     runtime?.setPrefs(prefs);
