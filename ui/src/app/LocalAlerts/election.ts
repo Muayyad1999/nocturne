@@ -181,12 +181,11 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
 
   /** Withdraws the request, or gives the lock back. */
   const letGo = () => {
-    const was = holding;
     current?.abort.abort();
     current?.release();
     current = null;
     holding = false;
-    if (was) notify();
+    notify();
   };
 
   /** Only a tab whose audio runs asks for the lock, so whoever holds it plays. */
@@ -236,20 +235,10 @@ interface Beat {
  * the lowest id; while none can play, the lowest id holds the role, so that
  * one tab still shows browser notifications.
  */
-export function electFrom(tabs: readonly Omit<Beat, 'gone'>[]): string | null {
+export function electFrom(tabs: readonly Omit<Beat, 'gone'>[]): string | undefined {
   const able = tabs.filter((tab) => tab.canPlay);
-  const pool = able.length > 0 ? able : tabs;
-  let best: Omit<Beat, 'gone'> | null = null;
-  for (const tab of pool) {
-    if (
-      best === null ||
-      tab.clickedAt > best.clickedAt ||
-      (tab.clickedAt === best.clickedAt && tab.id < best.id)
-    ) {
-      best = tab;
-    }
-  }
-  return best?.id ?? null;
+  const [best] = [...(able.length > 0 ? able : tabs)].sort((a, b) => b.clickedAt - a.clickedAt || (a.id < b.id ? -1 : 1));
+  return best?.id;
 }
 
 /**
@@ -269,7 +258,7 @@ function broadcastElection(
   const channel = new Channel(ELECTION_CHANNEL);
   const self: Beat = { id: apis.id, canPlay: false, clickedAt: 0 };
   const peers = new Map<string, Beat & { seen: number }>();
-  let speaker: string | null = self.id;
+  let speaker: string | undefined = self.id;
   let beatAt = 0;
 
   const recount = () => {
@@ -293,13 +282,12 @@ function broadcastElection(
 
   const leave = () => channel.postMessage({ ...self, gone: true });
 
-  channel.onmessage = (event: MessageEvent) => {
-    const data = event.data as Partial<Beat> | null;
-    if (!data || typeof data.id !== 'string' || data.id === self.id) return;
+  // Nothing else posts on this channel, and a tab does not hear itself.
+  channel.onmessage = ({ data }: MessageEvent<Beat>) => {
     if (data.gone) peers.delete(data.id);
     else {
       const now = apis.now();
-      peers.set(data.id, { id: data.id, canPlay: Boolean(data.canPlay), clickedAt: Number(data.clickedAt) || 0, seen: now });
+      peers.set(data.id, { ...data, seen: now });
       if (now - beatAt >= HEARTBEAT_MS) beat();
     }
     recount();
@@ -316,7 +304,7 @@ function broadcastElection(
   return {
     isSpeaker: () => speaker === self.id,
     speakerExists: async () => true,
-    playsElsewhere: async () => speaker !== null && Boolean(peers.get(speaker)?.canPlay),
+    playsElsewhere: async () => speaker !== undefined && Boolean(peers.get(speaker)?.canPlay),
     setCanPlay(canPlay) {
       if (self.canPlay === canPlay) return;
       self.canPlay = canPlay;

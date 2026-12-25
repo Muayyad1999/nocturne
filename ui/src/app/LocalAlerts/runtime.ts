@@ -663,10 +663,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const notice = (event: AlertsChangedEvent, mark: SilenceMark | undefined): boolean => {
     const { alert } = event;
     if (event.notification === 'firing' && !alerts.has(alert.id)) return true;
-    const decision = channelsKnown ? decideNotice(event, context()) : { kind: 'nothing' as const };
-    if (decision.kind === 'nothing') {
-      return event.notification === null || (channelsKnown && unknownScreens(alert, { channels }).length === 0);
-    }
+    const decision = decideNotice(event, context());
+    if (decision.kind === 'nothing') return event.notification === null || unknownScreens(alert, { channels }).length === 0;
     if (decision.kind === 'firing') {
       ring(alert);
       const silent = heldByChoice(alert.severity, decision.channel, decision.sound) !== null;
@@ -719,7 +717,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const onTested = (event: NotifyScreenTestedEvent): void => {
     lookUp([event.channel_id]);
     whenKnown(() => {
-      const channel = channelsKnown ? decideTest(event, context()) : null;
+      const channel = decideTest(event, context());
       if (!channel) return channels.has(event.channel_id);
       test = { channel, until: apis.localNow() + TEST_LINE_MS, owed: apis.gate.snapshot().state === 'waiting' && !elsewhere };
       fromSpeaker(() => apis.notifier?.test(channel, prefs, screenSilent() !== null));

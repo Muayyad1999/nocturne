@@ -91,6 +91,12 @@ describe('browser notifications', () => {
     const other = tab('other');
     playing.start();
     other.start();
+    // Nobody has clicked in either, so neither can play: each shows it, and the system keeps one for the alert.
+    const early = firing();
+    for (const screen of [other, playing]) screen.announce(early);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.shown.map(({ tag }) => tag)).toEqual([early.id]);
+    fake.shown.length = 0;
     for (const screen of [playing, other, playing]) {
       screen.click();
       await vi.advanceTimersByTimeAsync(0);

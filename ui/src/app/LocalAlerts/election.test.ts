@@ -106,12 +106,17 @@ describe('one tab plays', () => {
     const tabs = ['one', 'two', 'three'].map((id) =>
       createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() }),
     );
+    /** What each tab was last told: whether it is the one. */
+    const told: boolean[] = [];
+    for (const [index, tab] of tabs.entries()) tab.subscribe(() => (told[index] = tab.isSpeaker()));
     for (const tab of tabs) tab.setCanPlay(true);
     for (const clicked of [2, 1, 0, 2, 0, 1]) {
       await vi.advanceTimersByTimeAsync(0);
       tabs[clicked]?.clicked();
       await vi.advanceTimersByTimeAsync(0);
       expect(tabs.map((tab) => tab.isSpeaker())).toEqual(tabs.map((_, index) => index === clicked));
+      expect(told[clicked]).toBe(true);
+      expect(told.filter(Boolean)).toHaveLength(1);
     }
   });
 
@@ -128,6 +133,11 @@ describe('one tab plays', () => {
     }
     expect([one.isSpeaker(), two.isSpeaker()]).toEqual([true, false]);
     expect(locks.waiting(SPEAKER_LOCK)).toBe(1);
+    // The one that waits stops waiting when its sound goes, and not only when its turn comes.
+    two.setCanPlay(false);
+    expect(locks.waiting(SPEAKER_LOCK)).toBe(0);
+    two.setCanPlay(true);
+    await vi.advanceTimersByTimeAsync(0);
     // Clicked again where it plays already: nothing changes.
     const lost = vi.fn();
     one.subscribe(lost);
@@ -317,15 +327,21 @@ describe('one tab plays', () => {
     });
     for (const election of [staying, closed]) election.setCanPlay(true);
     expect([staying.isSpeaker(), closed.isSpeaker()]).toEqual([false, true]);
+    const told = vi.fn();
+    staying.subscribe(told);
     leave();
     expect(staying.isSpeaker()).toBe(true);
+    expect(told).toHaveBeenCalledTimes(1);
     closed.dispose();
 
     // A crash says nothing.
     const crashed = new Channel('nocturne.screen');
     crashed.postMessage({ id: '0', canPlay: true, clickedAt: Date.now() });
     expect(staying.isSpeaker()).toBe(false);
-    await vi.advanceTimersByTimeAsync(6_000);
+    // Busy for some seconds is not gone.
+    await vi.advanceTimersByTimeAsync(3_400);
+    expect(staying.isSpeaker()).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_600);
     expect(staying.isSpeaker()).toBe(true);
     staying.dispose();
   });
