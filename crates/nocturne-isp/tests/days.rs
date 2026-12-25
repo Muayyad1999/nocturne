@@ -700,6 +700,68 @@ async fn a_rounded_bill_says_so_in_a_line_of_its_own() {
     assert_eq!(read["total"]["minor"], json!(47_297));
 }
 
+/// The place where somebody sees that no notes pay 27,097 is the draft, and
+/// that draft was written before anybody had decided to round. It is rounded
+/// where it is asked for, and no other one is.
+#[tokio::test]
+async fn a_draft_that_exists_is_rounded_when_somebody_asks_for_it() {
+    let isp = Isp::start(false, &[]).await;
+    let first = json!({"first_day": "2025-12-08"});
+    let december = json!({"month": "2025-12"});
+    let one = on_a_plan(&isp, "IQD", 35_000, "monthly", first.clone()).await;
+    let other = on_a_plan(&isp, "IQD", 35_000, "monthly", first).await;
+    let draft = bill(&isp, &one, december.clone()).await;
+    let beside = bill(&isp, &other, december).await;
+    let round = |to: i64| json!({"invoice_id": draft["id"], "round_to": to});
+
+    let rounded = isp.ok("isp.invoice.line.add", round(250)).await;
+    let lines = list(&rounded["lines"]);
+    assert_eq!(
+        (
+            &rounded["total"]["minor"],
+            &lines[1]["kind"],
+            &lines[1]["amount"]["minor"]
+        ),
+        (&json!(27_000), &json!("rounding"), &json!(-97)),
+        "{rounded:#}"
+    );
+    // Asked again, for other notes: one line of rounding, not two.
+    let again = isp.ok("isp.invoice.line.add", round(1_000)).await;
+    assert_eq!(list(&again["lines"]).len(), 2, "{again:#}");
+    assert_eq!(again["total"]["minor"], json!(27_000));
+    // The other draft is what it was, and so is the setting.
+    let read = isp.ok("isp.invoice.get", json!({"id": beside["id"]})).await;
+    assert_eq!(read["total"]["minor"], json!(27_097));
+    let settings = isp.ok("settings.get", json!({"section": "isp"})).await;
+    assert_eq!(settings["bill_rounding"], json!({}));
+
+    // What is no rounding, or two things at once, or on an issued bill, is
+    // refused, and the draft is what it was.
+    for (params, why) in [
+        (round(0), "to nothing"),
+        (round(-250), "below nothing"),
+        (round(250_000), "a nought too many"),
+        (
+            json!({"invoice_id": draft["id"], "round_to": 250, "description": "Cable",
+                   "amount": {"currency": "IQD", "minor": 10_000}}),
+            "a charge and the rounding at once",
+        ),
+        (
+            json!({"invoice_id": draft["id"], "description": "Cable"}),
+            "no amount",
+        ),
+    ] {
+        let err = isp.err("isp.invoice.line.add", params).await;
+        assert_eq!(err.code, "invalid", "{why}: {}", err.message);
+    }
+    let read = isp.ok("isp.invoice.get", json!({"id": draft["id"]})).await;
+    assert_eq!(read["total"]["minor"], json!(27_000));
+    isp.ok("isp.invoice.issue", json!({"id": draft["id"]}))
+        .await;
+    let err = isp.err("isp.invoice.line.add", round(250)).await;
+    assert_eq!(err.code, "conflict", "{}", err.message);
+}
+
 #[tokio::test]
 async fn a_rounding_that_is_no_rounding_is_refused_where_it_is_set() {
     let isp = Isp::start(false, &[]).await;

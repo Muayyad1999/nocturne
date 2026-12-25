@@ -78,6 +78,7 @@ import { Amount, Words } from './Figures';
 import { digitsOf, formatMoney, parseAmount, rateText } from './money';
 import { PaymentDialog } from './PaymentDialog';
 import { Refused } from './Refused';
+import { RoundOffer } from './RoundOffer';
 import styles from './isp.module.css';
 
 export interface InvoiceDrawerProps {
@@ -311,6 +312,9 @@ function Body({
           </tr>
         </tfoot>
       </table>
+
+      <Refused error={removeLine.error} />
+      {invoice.state === 'draft' && <RoundOffer totals={[invoice.total]} draft={invoice} />}
 
       {/* The sum, in the order it is done: total, less paid, less credited.
           Only an issued invoice is owed: a draft has not been asked for and

@@ -1498,6 +1498,48 @@ test('a bill in dinars is rounded to a note there is, on a line of its own, whil
   expect(console.messages).toEqual([]);
 });
 
+test('a draft there are no notes to pay offers to be rounded, alone or with every bill after it', async ({
+  page,
+}) => {
+  const console = watchConsole(page);
+  const subscriber = (await rpc<CustomerPage>('isp.customers', { query: 'Subscriber 0011' }))
+    .customers[0];
+  expect(subscriber?.currency).toBe('IQD');
+  await openApp(page, `/isp/customer/${subscriber?.id}`, { backend });
+  await page.getByRole('button', { name: 'Draft an invoice…' }).click();
+  const drafting = page.getByRole('dialog', { name: /Draft an invoice for Subscriber 0011/ });
+  await choose(drafting, /^One charge, for no period/);
+  await drafting.getByLabel('Description').fill('Cable');
+  await drafting.getByLabel('Amount').fill('27097');
+  const wouldSay = drafting.getByRole('status', { name: 'What it would say' });
+  await expect(wouldSay.getByRole('group', { name: 'Rounding' })).toContainText(
+    /27\s*097\s*IQD cannot be paid in notes: the smallest is 250\s*IQD\./,
+  );
+  await drafting.getByRole('button', { name: 'Create the draft' }).click();
+
+  // The bill in front of them, and no other one.
+  const drawer = page.getByRole('dialog', { name: 'Draft invoice' });
+  const offer = drawer.getByRole('group', { name: 'Rounding' });
+  await offer.getByRole('button', { name: 'Only this one' }).click();
+  await expect(drawer).toContainText(/Rounded to the nearest 250\s*IQD\s*−97\s*IQD/);
+  await expect(offer).toHaveCount(0);
+  const rounding = async () =>
+    (await rpc<{ bill_rounding: Record<string, number> }>('settings.get', { section: 'isp' }))
+      .bill_rounding.IQD ?? 0;
+  expect(await rounding()).toBe(0);
+
+  // Taken off again it is what it was, and offered again: this time for good.
+  await drawer.getByRole('button', { name: /^Remove Rounded to the nearest/ }).click();
+  await offer.getByRole('button', { name: /^Round bills to 250\s*IQD$/ }).click();
+  await expect(page.getByText(/This one comes to 27\s*000\s*IQD/).first()).toBeVisible();
+  await expect(drawer).toContainText(/Total\s*27\s*000\s*IQD/);
+  expect(await rounding()).toBe(250);
+
+  // The tests after this one count on exact sums.
+  await rpc('settings.set', { section: 'isp', value: { bill_rounding: { IQD: 0 } } });
+  expect(console.messages).toEqual([]);
+});
+
 test('a plan is given its last day, and the bill for the days up to it is offered at once', async ({
   page,
 }) => {

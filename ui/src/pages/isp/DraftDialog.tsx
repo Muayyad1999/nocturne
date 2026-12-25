@@ -58,6 +58,7 @@ import { Amount, Dated, Words } from './Figures';
 import { digitsOf, formatMoney, parseAmount } from './money';
 import { STATE_WORDS } from './records';
 import { Refused } from './Refused';
+import { RoundOffer } from './RoundOffer';
 import { useSettled } from './settled';
 import styles from './isp.module.css';
 
@@ -378,6 +379,7 @@ function Drafted({
         </table>
       </div>
 
+      <RoundOffer totals={[invoice.total]} />
       {earlier && (
         <div className={styles.warning}>
           <p className={styles.note}>

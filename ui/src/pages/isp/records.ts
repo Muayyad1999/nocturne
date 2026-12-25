@@ -14,10 +14,12 @@
  */
 
 import type {
+  CurrencyCode,
   CurrencyRow,
   CustomerState,
   Link,
   LinkInput,
+  Money,
   MoneyInput,
   Period,
   SubscriptionRow,
@@ -121,24 +123,31 @@ export function minorText(row: Pick<CurrencyRow, 'code' | 'digits'>, minor: numb
 }
 
 /**
+ * The notes of a currency that has no coins, the smallest first, in its minor
+ * units. Only where that is known: elsewhere there is small change, or nobody
+ * has said, and then nothing is claimed about what can be paid.
+ */
+const NOTES: Readonly<Record<string, readonly number[]>> = { IQD: [250, 500, 1000] };
+
+/**
  * What a bill in a currency can be rounded to, in its minor units: what
- * people have in their pockets. For the dinar that is its notes, of which 250
- * is the smallest; elsewhere the small coins, and round sums above them. A
- * step some script stored is in the list too, or it could not be shown.
+ * people have in their pockets. For the dinar that is its notes; elsewhere
+ * the small coins, and round sums above them. A step some script stored is in
+ * the list too, or it could not be shown.
  */
 export function roundingChoices(
   row: Pick<CurrencyRow, 'code' | 'digits'>,
   stored = 0,
 ): { value: number; label: string }[] {
+  const notes = NOTES[row.code];
   const steps =
-    row.code === 'IQD'
-      ? [250, 500, 1000]
-      : row.digits === 0
-        ? [10, 50, 100, 500, 1000]
-        : row.digits >= 3
-          ? [5, 10, 50, 100, 250, 500, 1000]
-          : [5, 10, 25, 50, 100];
-  const all = stored > 0 && !steps.includes(stored) ? [...steps, stored] : steps;
+    notes ??
+    (row.digits === 0
+      ? [10, 50, 100, 500, 1000]
+      : row.digits >= 3
+        ? [5, 10, 50, 100, 250, 500, 1000]
+        : [5, 10, 25, 50, 100]);
+  const all = stored > 0 && !steps.includes(stored) ? [...steps, stored] : [...steps];
   return [
     { value: 0, label: 'Off: the exact sum' },
     ...all
@@ -146,10 +155,57 @@ export function roundingChoices(
       .map((step) => ({
         value: step,
         label: `To the nearest ${minorText(row, step)}${
-          row.code === 'IQD' && step === 250 ? ', the smallest note' : ''
+          step === notes?.[0] ? ', the smallest note' : ''
         }`,
       })),
   ];
+}
+
+/** Bills whose sums no notes add up to. */
+export interface NotPaidInNotes {
+  currency: CurrencyCode;
+  digits: number;
+  /** The smallest note there is, in minor units. */
+  note: number;
+  /** What the first of them comes to. */
+  total: Money;
+  /** How many of them there are, and among how many bills. */
+  bills: number;
+  among: number;
+}
+
+/**
+ * Which of these sums cannot be paid with the notes there are: 27 097 dinars,
+ * where the smallest is 250. `null` when they all can, and for a currency
+ * with small change.
+ */
+export function notPaidInNotes(totals: readonly Money[]): NotPaidInNotes | null {
+  const smallest = (total: Money) => NOTES[total.currency]?.[0];
+  const over = totals.filter((total) => {
+    const note = smallest(total);
+    return note !== undefined && total.minor > 0 && total.minor % note !== 0;
+  });
+  const [first] = over;
+  const note = first && smallest(first);
+  if (!first || note === undefined) return null;
+  return {
+    currency: first.currency,
+    digits: first.digits,
+    note,
+    total: first,
+    bills: over.filter((total) => total.currency === first.currency).length,
+    among: totals.length,
+  };
+}
+
+/** The same, said under the bill or above a run's. */
+export function notPaidText(bills: NotPaidInNotes): string {
+  const note = minorText({ code: bills.currency, digits: bills.digits }, bills.note);
+  const what =
+    bills.among === 1
+      ? formatMoney(bills.total)
+      : `${formatCount(bills.bills)} of these bills in ${bills.currency}`;
+  return `${what} cannot be paid in notes: the smallest is ${note}.`;
 }
 
 /** Why a subscription's figures do not move when the tariff does. */

@@ -1202,13 +1202,25 @@ export interface Reissued {
   note: string;
 }
 
-/** `isp.invoice.line.add` params. Drafts only. */
-export interface LineInput {
-  invoice_id: string;
-  description: string;
-  /** Must be in the invoice's currency. */
-  amount: MoneyInput;
-}
+/**
+ * `isp.invoice.line.add` params. Drafts only: a line somebody writes, or the
+ * one that rounds the bill, which has no words and no amount of its own.
+ */
+export type LineInput = { invoice_id: string } & (
+  | {
+      description: string;
+      /** Must be in the invoice's currency. */
+      amount: MoneyInput;
+    }
+  | {
+      /**
+       * Round this draft's total to this many minor units, now and as often as
+       * its lines change ({@link Invoice.rounding}), whatever the setting is.
+       * Taking the rounding line off again undoes it.
+       */
+      round_to: number;
+    }
+);
 
 /** `isp.invoice.line.remove` params. Drafts only. */
 export interface LineRemoveParams {

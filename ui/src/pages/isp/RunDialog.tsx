@@ -65,6 +65,7 @@ import { IssueDraftsDialog } from './IssueDraftsDialog';
 import { formatMoney, totalsLine } from './money';
 import { STATE_WORDS } from './records';
 import { Refused } from './Refused';
+import { RoundOffer } from './RoundOffer';
 import styles from './isp.module.css';
 
 export interface RunDialogProps {
@@ -286,6 +287,13 @@ function Run({ onClose, onOpenInvoice }: Omit<RunDialogProps, 'open'>) {
             skips={left.decide}
             preview={result.dry_run}
             tools={rowTools}
+          />
+        )}
+
+        {result?.dry_run && (
+          <RoundOffer
+            totals={result.invoices.map((row) => row.total)}
+            onRounded={() => askPreview(ticked)}
           />
         )}
 

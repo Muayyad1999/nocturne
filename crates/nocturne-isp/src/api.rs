@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::billing::counted;
 use crate::calendar::{Calendar, day_text};
-use crate::model::{Customer, Invoice, InvoiceView, Settings, Subscription};
+use crate::model::{Customer, Invoice, InvoiceView, LARGEST_ROUNDING, Settings, Subscription};
 use crate::money::{CURRENCIES, Currency, Money};
 use crate::reports::open_end;
 use crate::{billing, db, network, plans, records, reports, runs};
@@ -33,12 +33,6 @@ fn config(app: &App) -> AppResult<Settings> {
 fn calendar(app: &App) -> AppResult<Calendar> {
     Calendar::of(&config(app)?)
 }
-
-/// The largest step a bill may be rounded to, in minor units. Rounding is to
-/// the smallest note people pay with, and the largest of those anywhere is
-/// far below this; a step typed with a nought too many would give away, or
-/// add, half of every bill.
-const LARGEST_ROUNDING: i64 = 10_000;
 
 /// What may be stored in this feature's settings. Only the rounding is judged
 /// where it is written: it is a map, so a wrong figure in it would not be
@@ -921,21 +915,30 @@ pub fn init(builder: &mut AppBuilder) {
         "isp.invoice.line.add",
         |app: App, params: billing::LineInput| async move {
             let description = params.description.trim().to_string();
-            let amount = params.amount;
+            let (amount, round_to) = (params.amount, params.round_to);
             let invoice = billing::add_line(&app, params)?;
             app.audit(
                 "isp.invoice.line.add",
                 None,
-                format!(
-                    "Added a line of {} to a draft invoice for customer {}",
-                    amount.said(),
-                    invoice.customer_id
-                ),
+                match amount {
+                    Some(amount) => format!(
+                        "Added a line of {} to a draft invoice for customer {}",
+                        amount.said(),
+                        invoice.customer_id
+                    ),
+                    None => format!(
+                        "Rounded a draft invoice for customer {} to the nearest {}: it comes to {}",
+                        invoice.customer_id,
+                        Money::new(round_to.unwrap_or_default(), invoice.currency).said(),
+                        invoice.total.said()
+                    ),
+                },
                 json!({
                     "invoice": invoice.id,
                     "customer": invoice.customer_id,
                     "description": description,
                     "amount": amount,
+                    "round_to": round_to,
                     "total": invoice.total,
                 }),
             );

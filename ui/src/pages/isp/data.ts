@@ -374,6 +374,7 @@ export function useAddLine() {
 export function useRemoveLine() {
   return useRpcMutation<Invoice, LineRemoveParams>('isp.invoice.line.remove', {
     invalidates: INVALIDATES,
+    errorToast: false,
   });
 }
 
@@ -496,14 +497,15 @@ export function useMargin(params: MarginParams) {
 }
 
 /**
- * The devices a customer's service or a link can be joined to.
+ * The devices a customer's service or a link can be joined to, or `null` when
+ * they could not be read: that there are none is something else.
  *
  * `devices.list` is another feature's method, so it is asked for only when
- * the build answers it, and its absence is not an error here: the screen then
- * takes the device id as text, which is what the backend stores anyway.
+ * the build answers it.
  */
-export function useDeviceNames(): DeviceRow[] {
-  return useDeviceList().data ?? [];
+export function useDevices(): { devices: DeviceRow[] | null; reading: boolean } {
+  const list = useDeviceList();
+  return { devices: list.data ?? null, reading: list.isFetching && !list.data };
 }
 
 function useDeviceList() {

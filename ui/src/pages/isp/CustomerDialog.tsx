@@ -30,7 +30,8 @@ import { TagInput } from '@/design/TagInput';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { sentences } from './closing';
-import { useCurrencies, useDeviceNames, useSaveCustomer } from './data';
+import { useCurrencies, useSaveCustomer } from './data';
+import { DeviceField } from './DeviceField';
 import { useOnOpen } from './opening';
 import { Refused } from './Refused';
 import styles from './isp.module.css';
@@ -80,7 +81,6 @@ function draftOf(customer: Customer | null): Draft {
 
 export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerDialogProps) {
   const currencies = useCurrencies();
-  const devices = useDeviceNames();
   const save = useSaveCustomer();
   const reset = save.reset;
   const [draft, setDraft] = useState<Draft>(() => draftOf(customer));
@@ -244,28 +244,12 @@ export function CustomerDialog({ open, customer, onClose, onCreated }: CustomerD
         </div>
 
         <div className={styles.pair}>
-          <Field
+          <DeviceField
             label="Serving device"
             hint="Without a device and an interface they have no usage figure at all — not a usage of zero."
-          >
-            {devices.length > 0 ? (
-              <Select
-                value={draft.deviceId}
-                onChange={(event) => setDraft({ ...draft, deviceId: event.target.value })}
-                options={[
-                  { value: '', label: 'None recorded' },
-                  ...devices.map((device) => ({ value: device.id, label: device.name })),
-                ]}
-              />
-            ) : (
-              <Input
-                mono
-                value={draft.deviceId}
-                onChange={(event) => setDraft({ ...draft, deviceId: event.target.value })}
-                placeholder="an inventory device id"
-              />
-            )}
-          </Field>
+            value={draft.deviceId}
+            onChange={(deviceId) => setDraft({ ...draft, deviceId })}
+          />
           <Field label="Serving interface" hint="As the device reports it: ether3, Gi0/2.">
             <Input
               mono

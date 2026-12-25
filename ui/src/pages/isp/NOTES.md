@@ -22,6 +22,7 @@ which mirrors the engine's structs and is brought up to them when they move.
 | `SubscriptionDialog.tsx` | selling a plan and amending one, the tariff first |
 | `RunDialog.tsx`, `IssueDraftsDialog.tsx` | billing a period; issuing several drafts in one go |
 | `PortNote.tsx` | which port serves them, with the way to the device: a change to it is made there |
+| `RoundOffer.tsx` | under a sum no notes add up to: round it, alone or with every bill after it |
 | `Refused.tsx` | a refusal of the engine, in the dialog that got it |
 | `bidi.ts` | names written from right to left, kept from turning round the figures beside them |
 | `settled.ts` | what somebody is typing, once they have stopped: a preview is not asked for at every letter |
@@ -268,9 +269,10 @@ credit note, what a link save sends when a field is emptied, and the words
 that must not promise to disconnect anybody; what a bill is proposed for and
 what is sent for it, what a last day leaves to settle, which list a customer
 left out of a run belongs in, and which stretch of a sentence is written from
-right to left. Two render something: `opening.test.tsx` (a dialog's form is
+right to left. Three render something: `opening.test.tsx` (a dialog's form is
 prepared when it opens and is left alone when what the dialog was given
-changes under it) and `settled.test.tsx` (half a word is never asked about).
+changes under it), `settled.test.tsx` (half a word is never asked about) and
+`RoundOffer.test.tsx` (what one press on the offer writes, and in what order).
 
 `pnpm --dir ui e2e tests/isp.spec.ts` runs against a real
 `nocturne-server --features isp` on a fresh data directory, seeded through

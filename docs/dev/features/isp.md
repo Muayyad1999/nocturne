@@ -193,7 +193,7 @@ nothing here touches a device.
 | `isp.invoice.get` | `{id}` | the invoice, its status, what is paid, what is outstanding, its payments |
 | `isp.invoice.draft` | `{customer_id, month \| first_day + last_day \| period_start + period_end, subscription_id?, charge?, allow_empty?, dry_run?}` | `{invoice, skipped, warnings, earlier, dry_run}`. `month` is `"2025-10"`, a month of the business's calendar (decision 13); `first_day` and `last_day` are both charged. `subscription_id` bills one plan alone, and with no period its next one (decision 21). `charge {description, amount}` is one line beside the plans or, with no period and no plan, a bill of its own for no period; `allow_empty` a draft with no lines. `dry_run` writes nothing and is what the draft would say. A plan that is not charged is in `skipped` with a `code` (`billed`, `own_period`, `currency`), its reason, the quarter or year of its own that would charge it (`own_period`) and the bill its days are on (`on`); `earlier` is the days before the period that are on no bill either. A refusal carries `details {reason, invoice_id, number, skipped, unbilled}`, so that a screen can offer the way on beside it |
 | `isp.invoice.run` | `{month \| first_day + last_day \| period_start + period_end, customer_ids?, suspended_ids?, dry_run?, issue?}` | `{period_start, period_end, first_day, last_day, utc_offset_minutes, dry_run, considered, not_reached, drafted, issued, invoices, skipped, totals, warnings, note}`: a per-customer preview (default) or the invoices it wrote, with what each plan is charged and for which days; everyone left out, by name, with a `code` and why; and the totals per currency. Everybody who had a plan in the period, and whom a shutdown kept it from (decision 16) |
-| `isp.invoice.line.add` | `{invoice_id, description, amount}` | drafts only |
+| `isp.invoice.line.add` | `{invoice_id, description, amount}` or `{invoice_id, round_to}` | drafts only. `round_to` is the line that rounds this draft, to so many minor units (1 to 10,000), whatever the setting says; it replaces the rounding the draft had (decision 25) |
 | `isp.invoice.line.remove` | `{invoice_id, line_id}` | drafts only |
 | `isp.invoice.issue` | `{id, due_at?, issued_at?}` or `{ids, dry_run?, due_at?, issued_at?}` | the frozen invoice, with its number. `due_at` is read as a day and may be the day of issue (decision 15). Refused (`invalid`) when the lines come to less than nothing (decision 18). With `ids`, several drafts in one go, a preview unless `dry_run` is `false`: `{dry_run, considered, not_reached, issued, invoices, not_issued, totals, warnings, note}` (decision 24) |
 | `isp.invoice.void` | `{id, reason}` | the void invoice; the reason is required. Refused (`conflict`) while a recorded payment or an issued credit note stands against it |
@@ -683,7 +683,17 @@ test reads the schema back to keep it that way. TypeScript:
     still says what it charges for, and it is worked out afresh whenever a
     draft's lines change. The step is kept on the draft (`rounding`):
     changing the setting moves no bill that exists, and taking the line off
-    leaves that one draft unrounded.
+    leaves that one draft unrounded. `isp.invoice.line.add {round_to}` puts
+    it on one draft, whatever the setting says.
+
+    Nobody opens the settings while a customer waits, so the interface offers
+    it **where the sum is seen that no notes pay**: under a draft, under what
+    a draft would say, and above the bills of a run's preview. One press
+    switches the setting on, and rounds the draft that is open with it; under
+    a draft there is a second one for that draft alone. It is offered for the
+    dinar only, because of that currency it is known that there is nothing
+    smaller than its notes; of the others nobody has said, and nothing is
+    claimed about them.
 26. **The book is not the network, and says so.** Suspending or cancelling
     an account, ending a plan and amending one change this ledger and
     nothing else (see the top of this page). The answer to a change of state

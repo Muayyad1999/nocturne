@@ -23,7 +23,8 @@ import { Select } from '@/design/Select';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
-import { useCurrencies, useDeviceNames, useSaveLink } from './data';
+import { useCurrencies, useSaveLink } from './data';
+import { DeviceField } from './DeviceField';
 import { digitsOf, parseAmount } from './money';
 import { linkInput } from './records';
 import { Refused } from './Refused';
@@ -37,7 +38,6 @@ export interface LinkDialogProps {
 
 export function LinkDialog({ open, link, onClose }: LinkDialogProps) {
   const currencies = useCurrencies();
-  const devices = useDeviceNames();
   const save = useSaveLink();
   const reset = save.reset;
 
@@ -146,28 +146,12 @@ export function LinkDialog({ open, link, onClose }: LinkDialogProps) {
         </Field>
 
         <div className={styles.pair}>
-          <Field
+          <DeviceField
             label="Device"
             hint="Without a device and an interface the link has no measured load — which is not a load of zero."
-          >
-            {devices.length > 0 ? (
-              <Select
-                value={deviceId}
-                onChange={(event) => setDeviceId(event.target.value)}
-                options={[
-                  { value: '', label: 'None recorded' },
-                  ...devices.map((device) => ({ value: device.id, label: device.name })),
-                ]}
-              />
-            ) : (
-              <Input
-                mono
-                value={deviceId}
-                onChange={(event) => setDeviceId(event.target.value)}
-                placeholder="an inventory device id"
-              />
-            )}
-          </Field>
+            value={deviceId}
+            onChange={setDeviceId}
+          />
           <Field label="Interface" hint="As the device reports it.">
             <Input
               mono

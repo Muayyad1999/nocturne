@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { Link } from '@/api/types/isp';
+import type { Link, Money } from '@/api/types/isp';
 import {
   AGREED_NOTE,
   agreedText,
   AMEND_NOTE,
   linkInput,
   minorText,
+  notPaidInNotes,
+  notPaidText,
   parseBands,
   parseWholeNumber,
   PERIOD_NOUNS,
@@ -209,6 +211,41 @@ describe('what a bill can be rounded to', () => {
     ]);
     // Asking twice does not leave it behind in the list of everybody else.
     expect(roundingChoices(dinar).map((choice) => choice.value)).toEqual([0, 250, 500, 1000]);
+  });
+});
+
+describe('a sum there are no notes for', () => {
+  const dinars = (minor: number): Money => ({
+    currency: 'IQD',
+    minor,
+    digits: 0,
+    text: String(minor),
+  });
+  const dollars: Money = { currency: 'USD', minor: 4_645, digits: 2, text: '46.45' };
+  const said = (...totals: Money[]) => {
+    const found = notPaidInNotes(totals);
+    return found && notPaidText(found);
+  };
+
+  it('is named, with the smallest note there is', () => {
+    expect(said(dinars(27_097))).toBe(
+      '27\u202f097\u00a0IQD cannot be paid in notes: the smallest is 250\u00a0IQD.',
+    );
+    expect(notPaidInNotes([dinars(27_097)])?.note).toBe(250);
+  });
+
+  it('is counted among the bills of a run, whatever else is in it', () => {
+    expect(said(dinars(35_000), dinars(27_097), dollars, dinars(7_903))).toBe(
+      '2 of these bills in IQD cannot be paid in notes: the smallest is 250\u00a0IQD.',
+    );
+    expect(said(dinars(35_000), dollars)).toBeNull();
+  });
+
+  it('is not claimed of a sum that can be paid, nor of nothing, nor where nobody has said', () => {
+    // 250 itself, and what somebody is owed, are no bill that is over or short.
+    for (const minor of [250, 27_000, 0, -97]) expect(said(dinars(minor)), String(minor)).toBeNull();
+    expect(said(dollars)).toBeNull();
+    expect(said()).toBeNull();
   });
 });
 

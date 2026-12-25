@@ -97,6 +97,11 @@ async fn the_trail_of_a_day_has_dates_currencies_and_no_id_but_the_customers() {
     )
     .await;
     remember(&more["lines"][1]["id"]);
+    isp.ok(
+        "isp.invoice.line.add",
+        json!({"invoice_id": draft["id"], "round_to": 250}),
+    )
+    .await;
     let issued = isp
         .ok("isp.invoice.issue", json!({"id": draft["id"]}))
         .await;
