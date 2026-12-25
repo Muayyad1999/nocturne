@@ -57,6 +57,28 @@ pub struct Device {
     pub updated_at: i64,
 }
 
+impl Device {
+    /// The network this device is part of: `None` for the real one, else the
+    /// lab it is simulated in.
+    ///
+    /// A lab, and above all a twin of the real network, has the names, the
+    /// addresses, the MAC addresses and the VLANs of the real devices on
+    /// purpose. So whatever a device reports — a neighbour's name, an address
+    /// in a table, a route's next hop — is only ever matched with devices
+    /// whose `network()` is the same, and never looked up among all of them.
+    ///
+    /// A simulated device that names no lab (nothing in Nocturne makes one,
+    /// but a record can say so) is still not on the real network. Which lab it
+    /// belonged to is not known, so it is a network of its own.
+    pub fn network(&self) -> Option<String> {
+        match &self.lab {
+            Some(lab) => Some(lab.lab_id.clone()),
+            None if self.transport == Transport::Sim => Some(format!("sim:{}", self.id)),
+            None => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MonitorSpec {
@@ -151,4 +173,53 @@ pub struct SnmpAccess {
     /// `des`, `aes128`, `aes192`, `aes256` or empty.
     pub priv_protocol: String,
     pub has_priv_password: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(id: &str, transport: Transport, lab: Option<&str>) -> Device {
+        Device {
+            id: id.into(),
+            transport,
+            lab: lab.map(|lab_id| LabRef {
+                lab_id: lab_id.into(),
+                node: "CORE1".into(),
+            }),
+            ..Device::default()
+        }
+    }
+
+    #[test]
+    fn a_device_is_in_the_real_network_or_in_its_own_lab() {
+        // However it is reached, or not reached at all, it is real hardware.
+        for transport in [
+            Transport::Ssh,
+            Transport::Telnet,
+            Transport::Serial,
+            Transport::None,
+        ] {
+            assert_eq!(device("d1", transport, None).network(), None);
+        }
+        let one = device("d1", Transport::Sim, Some("campus"));
+        let same = device("d2", Transport::Sim, Some("campus"));
+        let twin = device("d3", Transport::Sim, Some("twin"));
+        assert_eq!(one.network().as_deref(), Some("campus"));
+        assert_eq!(one.network(), same.network());
+        assert_ne!(one.network(), twin.network());
+        // What names a lab is in it, whatever else its record says.
+        assert_eq!(
+            device("d4", Transport::Ssh, Some("campus")).network(),
+            one.network()
+        );
+    }
+
+    #[test]
+    fn a_simulated_device_of_no_lab_is_a_network_of_its_own() {
+        let one = device("d1", Transport::Sim, None);
+        let other = device("d2", Transport::Sim, None);
+        assert!(one.network().is_some(), "it is not on the real network");
+        assert_ne!(one.network(), other.network(), "and shares nothing");
+    }
 }
