@@ -234,7 +234,7 @@ impl Judge<'_> {
         }
         self.out.mutual = agree == [true, true];
         self.out.connected = agree[SLAVE];
-        self.words_for(agree);
+        self.words_for(agree, words.map(|word| word.is_some()));
         self.silence();
         self.out
     }
@@ -394,8 +394,9 @@ impl Judge<'_> {
     }
 
     /// Put into words what speaks for the link, and why the other end does
-    /// not when only one does.
-    fn words_for(&mut self, [registered, named]: [bool; 2]) {
+    /// not when only one does. `spoke`: which ends have said anything of the
+    /// matter.
+    fn words_for(&mut self, [registered, named]: [bool; 2], spoke: [bool; 2]) {
         let (master, slave) = (self.title(MASTER), self.title(SLAVE));
         let evidence = &mut self.out.evidence;
         if registered {
@@ -404,18 +405,24 @@ impl Judge<'_> {
         if named {
             evidence.push(format!("{slave} says it is connected to {master}"));
         }
-        let silent = match [registered, named] {
-            [true, false] => &self.link.ends[SLAVE],
-            [false, true] => &self.link.ends[MASTER],
+        let end = match [registered, named] {
+            [true, false] => SLAVE,
+            [false, true] => MASTER,
             _ => return,
         };
+        let silent = &self.link.ends[end];
         let place = silent.place(self.air);
+        let read = silent.spot().and_then(|spot| self.air.radio(&spot));
         let why = match silent.device(self.air) {
             None => format!("{place} is not in the inventory"),
-            Some(device) => match silent.spot().and_then(|spot| self.air.radio(&spot)) {
-                Some(_) => format!("{place} does not say who it is connected to"),
-                None => format!("{place}: {}", unread(self.air, &device.id)),
-            },
+            Some(device) if read.is_none() => {
+                format!("{place}: {}", unread(self.air, &device.id))
+            }
+            Some(_) if spoke[end] => format!("{place} was read earlier, and said otherwise then"),
+            Some(_) if end == MASTER => {
+                format!("{place}: what is registered on it is not known")
+            }
+            Some(_) => format!("{place} does not say who it is connected to"),
         };
         evidence.push(format!("seen from one end only: {why}"));
     }

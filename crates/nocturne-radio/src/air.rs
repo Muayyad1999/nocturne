@@ -235,7 +235,7 @@ impl<'a> Moment<'a> {
             match found.get_mut(physical(radio)) {
                 Some(master) => {
                     let both = master.stations.count.zip(here.count);
-                    master.stations.count = both.map(|(a, b)| a + b);
+                    master.stations.count = both.map(|(a, b)| a.saturating_add(b));
                     master.stations.rows.extend(here.rows);
                     master.interfaces.push(&radio.interface);
                     if physical(radio) == radio.interface {

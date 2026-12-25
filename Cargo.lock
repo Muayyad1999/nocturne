@@ -4090,9 +4090,11 @@ dependencies = [
 name = "nocturne-radio"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "nocturne-app",
  "nocturne-drivers",
  "nocturne-rf",
+ "nocturne-transport",
  "pretty_assertions",
  "serde",
  "serde_json",

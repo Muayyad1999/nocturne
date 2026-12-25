@@ -10,12 +10,12 @@
 //! configuration that changed was changed by Nocturne when one of its own
 //! channel changes ran at that time, and otherwise by somebody else.
 
-use nocturne_app::App;
-use nocturne_app::AppResult;
 use nocturne_app::util::new_id;
+use nocturne_app::{App, AppError, AppResult};
 use nocturne_drivers::model::{Radio, RadioRole};
 use nocturne_rf::Channel;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::air::Air;
 use crate::calls::{self, Change, Gap};
@@ -94,7 +94,9 @@ pub fn seen(air: &Air, link: &LinkRecord, slave_connected: bool) -> Option<Sight
         let record = &link.ends[end];
         let spot = record.spot()?;
         let radio = air.radio(&spot)?;
-        let same = record.mac.is_none() || air.mac_of(&spot) == record.mac;
+        // An address that was not read this time is not another address.
+        let is = air.mac_of(&spot);
+        let same = is.zip(record.mac).is_none_or(|(is, was)| is == was);
         let working = radio.role == role && radio.enabled != Some(false) && same;
         let at = air.reads(&spot.device_id)?.radios.as_ref()?.at;
         Some((working, radio, at))
@@ -183,9 +185,9 @@ impl Reason {
 /// Who moved a link, from what was read before and after and from what
 /// Nocturne did to its master in between.
 ///
-/// `silent` is why the change engine gave no answer to an earlier question
-/// of the same round. It is then not asked again: a hundred links that moved
-/// at once would otherwise wait for it a hundred times.
+/// `silent` is that the change engine did not come back to an earlier
+/// question of the same round. It is then not asked again: a hundred links
+/// that moved at once would otherwise wait for it a hundred times.
 pub async fn explain(
     app: &App,
     link: &LinkRecord,
@@ -224,7 +226,10 @@ pub async fn explain(
         Err(gap) if gap.is_absent() => {}
         Err(gap) => {
             let why = gap.sentence();
-            *silent = Some(gap);
+            // An answer that failed is about this one move.
+            if gap.is_lasting() {
+                *silent = Some(gap);
+            }
             return Reason::unknown(format!("whether Nocturne did it is not known: {why}"));
         }
     }
@@ -353,18 +358,23 @@ pub fn record(app: &App, step: &Step, reason: Reason) -> AppResult<Move> {
     };
     app.store().put(&collection, &entry.id, &entry)?;
     if app.store().count(&collection)? > KEPT as u64 {
-        let mut entries = entries(app, &step.link_id)?;
-        for old in entries.split_off(KEPT) {
-            app.store().delete(&collection, &old.id)?;
+        for (old, _) in entries(app, &step.link_id)?.split_off(KEPT) {
+            app.store().delete(&collection, &old)?;
         }
     }
     Ok(row)
 }
 
-/// Every move of a link, newest first.
-fn entries(app: &App, link_id: &str) -> AppResult<Vec<Entry>> {
-    let mut entries: Vec<Entry> = app.store().list(&moves(link_id))?;
-    entries.sort_by(|a, b| b.id.cmp(&a.id));
+/// Every move of a link by its id, newest first. They are left as they are
+/// stored: only a page has to understand them, and one that this build
+/// cannot read must not keep the next move from being written down.
+fn entries(app: &App, link_id: &str) -> AppResult<Vec<(String, Value)>> {
+    let stored: Vec<Value> = app.store().list(&moves(link_id))?;
+    let mut entries: Vec<(String, Value)> = stored
+        .into_iter()
+        .map(|entry| (entry["id"].as_str().unwrap_or_default().to_string(), entry))
+        .collect();
+    entries.sort_by(|(a, _), (b, _)| b.cmp(a));
     Ok(entries)
 }
 
@@ -374,21 +384,27 @@ pub fn page(
     limit: usize,
     cursor: Option<&str>,
 ) -> AppResult<HistoryPage> {
-    let mut rows = entries(app, link_id)?;
+    let mut found = entries(app, link_id)?;
     if let Some(cursor) = cursor {
-        rows.retain(|entry| entry.id.as_str() < cursor);
+        found.retain(|(id, _)| id.as_str() < cursor);
     }
-    let more = rows.len() > limit;
-    rows.truncate(limit);
+    let more = found.len() > limit;
+    found.truncate(limit);
+    let next_cursor = found.last().filter(|_| more).map(|(id, _)| id.clone());
+    let read = |(id, entry): (String, Value)| {
+        serde_json::from_value(entry).map_err(|err| {
+            AppError::internal(format!("the stored move `{id}` cannot be read: {err}"))
+        })
+    };
     Ok(HistoryPage {
-        next_cursor: rows.last().filter(|_| more).map(|last| last.id.clone()),
-        rows: rows.into_iter().map(|entry| entry.step).collect(),
+        rows: found.into_iter().map(read).collect::<AppResult<_>>()?,
+        next_cursor,
     })
 }
 
 pub fn forget(app: &App, link_id: &str) -> AppResult<()> {
-    for entry in entries(app, link_id)? {
-        app.store().delete(&moves(link_id), &entry.id)?;
+    for (id, _) in entries(app, link_id)? {
+        app.store().delete(&moves(link_id), &id)?;
     }
     Ok(())
 }

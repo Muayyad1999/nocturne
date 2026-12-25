@@ -178,6 +178,8 @@ pub struct Hub {
     /// Stored links this build cannot read.
     unreadable: usize,
     removed: Vec<Removed>,
+    /// Pairs a person took apart that this build cannot read.
+    unreadable_removed: usize,
     shown: BTreeMap<String, Shown>,
     /// Every radio that is no end of a link, and every sector.
     pub stands: Vec<Stand>,
@@ -235,7 +237,7 @@ impl Hub {
         self.missed.clear();
         if !self.knows_links {
             let (links, unreadable) = links::load(app)?;
-            self.removed = links::load_removed(app)?;
+            (self.removed, self.unreadable_removed) = links::load_removed(app)?;
             self.unreadable = unreadable;
             for link in links {
                 self.stored.insert(link.id.clone(), link.clone());
@@ -468,7 +470,17 @@ impl Hub {
             .map(|link| link.id.clone())
             .collect();
         for id in gone {
+            let title = self.links.get(&id).map(|link| link.title(&self.air));
             self.drop_link(app, &id)?;
+            app.audit(
+                "radio.link.delete",
+                None,
+                format!(
+                    "Deleted radio link `{}` with the lab devices it was between",
+                    title.unwrap_or_default()
+                ),
+                json!({"link_id": id}),
+            );
         }
         Ok(())
     }
@@ -538,6 +550,18 @@ impl Hub {
                 "{several} stored links cannot be read by this version of Nocturne and are not shown"
             )),
         }
+        match self.unreadable_removed {
+            0 => {}
+            1 => gaps.push(
+                "one pair a person took apart cannot be read by this version of Nocturne and may \
+                 be made again"
+                    .to_string(),
+            ),
+            several => gaps.push(format!(
+                "{several} pairs a person took apart cannot be read by this version of Nocturne \
+                 and may be made again"
+            )),
+        }
         if !self.settings.enabled {
             gaps.push(
                 "radio links are switched off in the settings: none is made or followed by itself"
@@ -579,15 +603,26 @@ impl Hub {
         }
         let before = self.links.insert(id.clone(), link);
         if let Err(err) = self.pass(app) {
-            // What could not be stored has not happened.
-            match before {
-                Some(before) => self.links.insert(id, before),
-                None => self.links.remove(&id),
-            };
-            self.stale = true;
+            self.take_back(app, &id, before);
             return Err(err);
         }
         Ok(self.link(&id)?.1.link.clone())
+    }
+
+    /// What could not be saved has not happened, whatever of it was written
+    /// down before that was found out.
+    fn take_back(&mut self, app: &App, id: &str, before: Option<LinkRecord>) {
+        self.stale = true;
+        if let Some(before) = before {
+            self.links.insert(id.to_string(), before);
+            return;
+        }
+        if let Err(err) = self.drop_link(app, id) {
+            tracing::error!(%err, id, "a part of a radio link that was not saved was left behind");
+        }
+        if !self.stored.contains_key(id) {
+            self.links.remove(id);
+        }
     }
 
     /// Take a link apart. The pair is remembered, so that it does not come
@@ -595,6 +630,7 @@ impl Hub {
     pub fn remove(&mut self, app: &App, id: &str) -> AppResult<()> {
         if let Some(removed) = Removed::of(self.link(id)?.0, now_ms()) {
             links::put_removed(app, &removed)?;
+            self.removed.retain(|it| it.id != removed.id);
             self.removed.push(removed);
         }
         self.drop_link(app, id)?;
@@ -607,13 +643,15 @@ impl Hub {
     fn drop_link(&mut self, app: &App, id: &str) -> AppResult<()> {
         links::delete(app, id)?;
         self.links.remove(id);
-        self.stored.remove(id);
         self.shown.remove(id);
         self.steps.retain(|step| step.link_id != id);
-        app.publish(
-            "radio.link.changed",
-            &json!({"id": id, "change": "deleted"}),
-        );
+        // Nobody has heard of one that was never stored.
+        if self.stored.remove(id).is_some() {
+            app.publish(
+                "radio.link.changed",
+                &json!({"id": id, "change": "deleted"}),
+            );
+        }
         if let Err(err) = history::forget(app, id) {
             // The link is gone either way, and nothing reads these any more.
             tracing::error!(%err, id, "the history of a deleted radio link was left behind");
@@ -670,12 +708,12 @@ fn settle(air: &Air, index: &Index, taken: &Taken, link: &mut LinkRecord) -> boo
         }
     }
     for end in [MASTER, SLAVE] {
-        // The name a person gave a bare address is theirs.
-        let given = link.source == Source::Manual
-            && link.ends[end].device_id.is_none()
-            && link.ends[end].seen_as.is_some();
-        if !given && let Some(name) = pairing::reported(air, link, end) {
+        // The name a person gave a bare address is theirs, for as long as it
+        // is one.
+        let theirs = link.ends[end].named && link.ends[end].device_id.is_none();
+        if !theirs && let Some(name) = pairing::reported(air, link, end) {
             link.ends[end].seen_as = Some(name);
+            link.ends[end].named = false;
         }
     }
     moved

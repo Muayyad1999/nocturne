@@ -10,6 +10,7 @@ use nocturne_app::App;
 use nocturne_app::AppResult;
 use nocturne_app::util::new_id;
 use nocturne_drivers::model::RadioRole;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -44,6 +45,8 @@ pub struct EndRecord {
     /// The name the other end reports for it, or the one a person gave with
     /// a bare address.
     pub seen_as: Option<String>,
+    /// `seen_as` is a person's word and not the other end's.
+    pub named: bool,
 }
 
 impl EndRecord {
@@ -52,6 +55,19 @@ impl EndRecord {
             self.device_id.as_deref()?,
             self.interface.as_deref()?,
         ))
+    }
+
+    /// The same radio as a person now names it: where it is and what it is
+    /// called are theirs to say, and what they left out stays known.
+    pub fn named_as(self, given: EndRecord) -> EndRecord {
+        let same_device = given.device_id == self.device_id;
+        let reported = self.seen_as.filter(|_| !self.named);
+        EndRecord {
+            interface: given.interface.or(self.interface.filter(|_| same_device)),
+            mac: given.mac.or(self.mac),
+            seen_as: given.seen_as.or(reported),
+            ..given
+        }
     }
 
     /// The device, as long as it is in the inventory.
@@ -338,22 +354,28 @@ pub fn manageable(air: &Air, device: Option<&Device>) -> Manageable {
 
 // ----------------------------------------------------------------- the store
 
-/// Every stored link, and how many this build cannot read. One document of a
-/// newer Nocturne must not take all the others with it.
-pub fn load(app: &App) -> AppResult<(Vec<LinkRecord>, usize)> {
-    let stored: Vec<Value> = app.store().list(LINKS)?;
+/// The documents of a collection, and how many of them this build cannot
+/// read. One of a newer Nocturne must not take all the others with it.
+fn readable<T: DeserializeOwned>(app: &App, collection: &str) -> AppResult<(Vec<T>, usize)> {
+    let stored: Vec<Value> = app.store().list(collection)?;
     let count = stored.len();
-    let links: Vec<LinkRecord> = stored
+    let read: Vec<T> = stored
         .into_iter()
         .filter_map(|document| {
             let id = document["id"].as_str().unwrap_or("?").to_string();
             serde_json::from_value(document)
-                .inspect_err(|err| tracing::error!(%err, id, "a stored radio link cannot be read"))
+                .inspect_err(
+                    |err| tracing::error!(%err, id, collection, "a stored record cannot be read"),
+                )
                 .ok()
         })
         .collect();
-    let unreadable = count - links.len();
-    Ok((links, unreadable))
+    let unreadable = count - read.len();
+    Ok((read, unreadable))
+}
+
+pub fn load(app: &App) -> AppResult<(Vec<LinkRecord>, usize)> {
+    readable(app, LINKS)
 }
 
 pub fn put(app: &App, link: &LinkRecord) -> AppResult<()> {
@@ -391,8 +413,8 @@ impl Removed {
     }
 }
 
-pub fn load_removed(app: &App) -> AppResult<Vec<Removed>> {
-    app.store().list(REMOVED)
+pub fn load_removed(app: &App) -> AppResult<(Vec<Removed>, usize)> {
+    readable(app, REMOVED)
 }
 
 pub fn put_removed(app: &App, removed: &Removed) -> AppResult<()> {

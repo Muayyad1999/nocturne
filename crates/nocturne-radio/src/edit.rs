@@ -207,10 +207,7 @@ fn with_ends(before: &LinkRecord, world: &World, ends: [EndRecord; 2], now: i64)
     let mut link = before.clone();
     if before.world() == *world && before.ends.iter().zip(&ends).all(|(a, b)| same(a, b)) {
         for (kept, given) in link.ends.iter_mut().zip(ends) {
-            // The name a person gives a bare address.
-            if kept.device_id.is_none() && given.seen_as.is_some() {
-                kept.seen_as = given.seen_as;
-            }
+            *kept = std::mem::take(kept).named_as(given);
         }
         return link;
     }
@@ -338,7 +335,7 @@ fn by_device<'a>(air: &'a Air, given: &EndInput) -> AppResult<Option<(&'a Device
         interface: Some(interface),
         mac: read.or(stated),
         // What the other end calls it is read, not said.
-        seen_as: None,
+        ..EndRecord::default()
     };
     Ok(Some((device, end)))
 }
@@ -425,9 +422,11 @@ fn by_address(air: &Air, index: &Index, world: &World, given: &EndInput) -> AppR
              or the address (MAC) of a radio that is not in it",
         )
     })?;
+    let seen_as = text("the name of the radio", given.seen_as.as_deref())?;
     let bare = EndRecord {
         mac: Some(mac),
-        seen_as: text("the name of the radio", given.seen_as.as_deref())?,
+        named: seen_as.is_some(),
+        seen_as,
         ..EndRecord::default()
     };
     match pairing::place(air, index, world, mac) {
