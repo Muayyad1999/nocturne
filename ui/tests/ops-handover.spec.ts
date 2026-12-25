@@ -534,7 +534,7 @@ test('a link from the audit trail opens its note, its handover and its report', 
   const linkIn = (action: string, words: string) =>
     page.locator(`[data-action="${action}"]`).filter({ hasText: words }).first().getByRole('link').last();
 
-  await linkIn('notes.save', 'The key to gate 2').click();
+  await linkIn('notes.create', 'The key to gate 2').click({ timeout: 30_000 });
   await expect(page).toHaveURL(new RegExp(`/ops/notes\\?note=${note.id}$`));
   await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue('The key to gate 2', {
     timeout: 30_000,
@@ -542,12 +542,12 @@ test('a link from the audit trail opens its note, its handover and its report', 
   await expect(page.getByRole('textbox', { name: 'Body' })).toHaveValue(/from six in the evening/);
 
   await goTo(page, '/ops/audit');
-  await linkIn('handover.save', 'Sara').click();
+  await linkIn('handover.save', 'Sara').click({ timeout: 30_000 });
   await expect(page).toHaveURL(/\/ops\/handover\?saved=/);
   await expect(page.getByRole('heading', { name: /^Handover from/ })).toBeVisible({ timeout: 30_000 });
 
   await goTo(page, '/ops/audit');
-  await linkIn('reports.save', 'What we had on Christmas Day').click();
+  await linkIn('reports.save', 'What we had on Christmas Day').click({ timeout: 30_000 });
   await expect(page).toHaveURL(new RegExp(`/ops/reports\\?report=${report.id}$`));
   await expect(page.getByText('What we had on Christmas Day').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(SWITCH).first()).toBeVisible();

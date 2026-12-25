@@ -937,8 +937,13 @@ body.sheet h2 { font-size: 1rem; margin: .9rem 0 .2rem; padding-bottom: .1rem; }
 body.sheet p { margin: .1rem 0; }
 body.sheet dl.meta { margin-bottom: .5rem; }
 @media print { @page { margin: 12mm; }
+                @page sheet { margin: 10mm 12mm; }
                 body { margin: 0; max-width: none; font-size: 11pt; }
-                body.sheet { margin: 0; padding: 0; font-size: 9pt; line-height: 1.32; }
+                body.sheet { margin: 0; padding: 0; font-size: 9pt; line-height: 1.3; page: sheet; }
+                body.sheet h1 { font-size: 13pt; margin-bottom: 3pt; }
+                body.sheet h2 { font-size: 10pt; margin: 7pt 0 1.5pt; padding-bottom: 1pt; }
+                body.sheet dl.meta { grid-template-columns: max-content 3fr max-content 2fr;
+                                     font-size: 1em; margin-bottom: 4pt; }
                 h2, h3 { break-after: avoid; } table { break-inside: auto; } tr { break-inside: avoid; }
                 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8pt; } }
 </style>

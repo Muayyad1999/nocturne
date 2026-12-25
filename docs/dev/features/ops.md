@@ -116,6 +116,7 @@ where it ends. A period is half-open, so two in a row neither overlap nor
 leave a minute out.
 
 ```rust
+// `?` after a part of it: `null` when it could not be read, and `unavailable` says why.
 struct Handover {
   period: {since, until},
   alerts: { fired, resolved,
@@ -127,12 +128,12 @@ struct Handover {
   config_changes: [ {device, lab?, device_id, version_id, previous_version_id?, at, lines_added?, lines_removed?, lines,
                      source, note, first, made_by?: {id, title, undone?}, unplanned, checked, why?, who?} ]?,
   config_changes_cut?,                                     // there were more versions than one read holds
-  devices: { added, removed, went_down: [..], unreachable_now, without_reachability_samples, not_measured },
-  happened: [Event],                                       // `went_down`, one entry for one event
+  devices: { added, removed, went_down: [..], unreachable_now, without_reachability_samples, not_measured }?,
+  happened: [Event]?,                                      // `went_down`, one entry for one event
   planned: [PlannedWork]?,                                 // maintenance windows
-  log: [LogLine],                                          // the shift log, oldest first
-  backups: { failed: [..] }?, jobs_failed: [..],
-  evidence: { captured: [Evidence without body ..] },      // what was captured in the period, oldest first: real records with ids and hashes, never their content
+  log: [LogLine]?,                                         // the shift log, oldest first
+  backups: { failed: [..] }?, jobs_failed: [..]?,
+  evidence: { captured: [Evidence without body ..] }?,     // what was captured in the period, oldest first: real records with ids and hashes, never their content
   last: {id, author, period, saved_at}?,                   // the handover saved before this one
   notes: "", unavailable: [..], generated_at,
   sheet: Sheet }                                           // all of the above as the page and the paper say it

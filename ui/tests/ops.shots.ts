@@ -340,7 +340,7 @@ for (const theme of THEMES) {
     await shoot(page, theme, 'incident-evidence');
 
     await goTo(page, '/ops/handover');
-    await expect(page.locator('[data-section="incidents"]')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('handover-line').first()).toBeVisible({ timeout: 60_000 });
     await shoot(page, theme, 'handover');
 
     await goTo(page, '/ops/reports');
@@ -503,7 +503,7 @@ for (const theme of THEMES) {
     await shoot(page, theme, 'incident-1280-dock');
 
     await goTo(page, '/ops/handover');
-    await expect(page.locator('[data-section="incidents"]')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('handover-line').first()).toBeVisible({ timeout: 60_000 });
     await shoot(page, theme, 'handover-1280-dock');
 
     await goTo(page, '/ops/audit');
@@ -522,7 +522,7 @@ for (const theme of THEMES) {
     await shoot(page, theme, 'empty-incidents');
 
     await goTo(page, '/ops/handover');
-    await expect(page.locator('[data-section="incidents"]')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('handover-line').first()).toBeVisible({ timeout: 60_000 });
     await shoot(page, theme, 'empty-handover');
 
     await goTo(page, '/ops/notes');
