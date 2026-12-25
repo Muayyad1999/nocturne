@@ -19,8 +19,8 @@ to works exactly as before, with its token.
 **What this is not.** No company directory (see "Not building"). No accounts
 on the devices: Nocturne still logs in with its stored credentials, so a
 switch's own log shows that login and Nocturne's trail shows the person. And
-no wall against somebody who holds the data folder: he can make himself an
-owner, which is also how an owner who is locked out gets back in.
+no wall against somebody who holds the data folder: they can make themselves
+an owner, which is also how an owner who is locked out gets back in.
 
 A builder reads down to "Which method needs what", then the part of their
 delivery and its row in the build plan.
@@ -56,18 +56,12 @@ delivery and its row in the build plan.
 
 ## Words
 
-* **Caller**: who makes a call, with their rights at that moment.
-* **Person**: somebody with an account on a server. **Owner**: a person with
-  the role of that name. **Limited person**: one who holds the right a call
-  needs only in some places.
-* **Right**, **role**, **grant**: above; the lists are below.
 * **Place**: a site, or whatever the racks feature makes of it (building,
   floor, closet). Written `site:hq`, `place:<id>` or, for one thing alone,
-  `device:<id>`.
-* **Reach**: how a method can be held to places.
-* **Session**: one browser that signed in. **Key**: a named secret for
-  scripts, sent as `Authorization: Bearer`.
-* **Visit**, **visitor**: one job opened to somebody without an account.
+  `device:<id>`. **Limited person**: one who holds the right a call needs
+  only in some places.
+* **Session**: one browser that signed in. **Key**: a named secret for a
+  script or a wall screen, sent as `Authorization: Bearer`.
 * **Proof**: showing once more that it is you, for the few acts a stolen
   session must not be enough for.
 
@@ -92,7 +86,7 @@ enum ViaKind { Assistant, Schedule, Trigger, Phone }
 
 ```rust
 impl App {
-    fn caller(&self) -> &Caller;            // who(), via(), visit(), from(): the address the request came from
+    fn caller(&self) -> &Caller;            // who(), via(), visit(), from() (the address asked from), rights_key()
     fn through(&self, via: Via) -> App;     // the same caller, by way of the assistant
     fn background(&self) -> App;            // Nocturne itself
     fn acting(&self, caller: Caller) -> App;       // for nocturne-server and the automation's clock only
@@ -210,7 +204,7 @@ struct Grant { give: String,            // a role or a right
   *Auditor* (viewer, `read`, `audit`). A set without `see` has no network
   screens at all.
 * `manage` cannot be ticked and `owner` cannot be held to places (`invalid`).
-  So only owners make owners, and nobody can hand on a right he lacks.
+  So only owners make owners, and nobody hands on a right they lack.
 * **On a lab device that holds nothing real, `lab` stands for `read`, `ask`,
   `propose`, `approve`, `apply` and `terminal`**, so a trainee can take a
   change through the whole pipeline. `nocturne-lab` knows which labs were
@@ -252,7 +246,10 @@ not do this to is `forbidden`, `details: {needs: "place", right, device}`;
 without the right anywhere it is `{needs: "right", right}`. `must` answers
 the same way.
 
-`me` is everybody who signed in, and every key; not a visitor.
+`me` is everybody who signed in, and every key; not a visitor. The table is
+the finished one: until the handler of a `narrow` or `thing` method asks (P8b
+to P8d) its row says `whole`, so that a filter nobody has written yet refuses
+and never leaks, and before P8a `people.save` takes no places.
 
 ```
 me            any     app.{info, methods} settings.{get, set, all} vault.state
@@ -368,7 +365,7 @@ under `manage` (`whole`).
 | any method is called with `redact: false` | `unhide`: somewhere at the door, and on the device itself where each feature already records such a view (`audit_unredacted`) |
 | `devices.exec`, `runner.run`, `probe.http` | `ask`: they read, and go out to do it |
 | `terminal.open` with `adhoc.credential_id`; `discovery.scan` with `snmp_credential_ids`; `discovery.crawl` with `credential_ids` or `add` | `logins`: a stored login goes to an address the caller chose. `add` needs `arrange` as well |
-| a device that has or gets a login (`credential_id`, `monitor.snmp_credential_id`) and whose `address`, `port`, `transport`, `jump_device_id` or login changes, by whatever method | `logins`, for the same reason: whoever may point "SW1" at his own laptop would be handed the password. Decided where devices are saved, `inventory.rs`, from the device before and after |
+| a device that has or gets a login (`credential_id`, `monitor.snmp_credential_id`) and whose `address`, `port`, `transport`, `jump_device_id` or login changes, by whatever method | `logins`, for the same reason: whoever may point "SW1" at their own laptop would be handed the password. Decided where devices are saved, `inventory.rs`, from the device before and after |
 | a device gets a `site`, or another one | the right in both places |
 | `changes.cancel` of a change that is approved or being applied | `apply` |
 | `labs.twin` | `read` on each source device |
@@ -533,6 +530,10 @@ struct Me { who: Who, rights: Vec<Right> /* held everywhere */, limited: Vec<{ r
     first: bool,                      // a server nobody has added a person to
     must: Option<String>,             // "second": set a second factor up before anything else
     session: Option<{ id, phone: bool, keep: bool, ends_at, proof_until? }>, prefs: Prefs }
+struct Session { id, device: String /* "Firefox on Windows" */, from: String, opened_at, used_at,
+    keep: bool, phone: bool, this: bool }
+struct Key { id, name: String, grants: Vec<Grant>, networks: Vec<String>, until: Option<i64>, off: bool,
+    made_by: Who, made_at, used_at: Option<i64>, used_from: Option<String> }
 ```
 
 * `name` is unique among accounts that are not removed (case ignored), 1 to
@@ -573,14 +574,14 @@ media feature closes their streams.
 
 ### Passwords
 
-* At least 15 characters, or 8 for somebody with a second factor; at most
-  256; any characters. No rules about digits or signs, no expiry. This is
-  what NIST SP 800-63B-4 asks for. The page normalises to NFC before it sends
-  and allows pasting and password managers.
+* 15 to 256 characters, any characters. No rules about digits or signs, no
+  expiry: what NIST SP 800-63B-4 asks of a password that stands alone. The
+  page normalises to NFC before it sends and allows pasting and password
+  managers.
 * Refused, with why: the login or the name with little added, fewer than five
   different characters, one run or one repeated piece, and the thousand most
-  used passwords of eight characters or more (a list whose licence allows it,
-  named in `THIRD-PARTY-NOTICES.md`).
+  used passwords of that length (from a published list whose licence allows
+  it, named in `THIRD-PARTY-NOTICES.md`).
 * One run of Argon2id (the crate's defaults: 19 MiB, two passes) over the
   password and a salt gives 64 bytes. SHA-256 of the first half is stored
   with salt and parameters; the second half is a key that **seals the
@@ -663,12 +664,12 @@ cannot be the result of a method. Everything else is RPC.
 
 | Route | Body → answer (in the usual envelope) |
 |---|---|
-| `GET /api/session` | → `{open, first, ways: ["password", "passkey"?], encrypted}`; no names |
+| `GET /api/session` | → `{open, first, ways: ["password", "passkey"?], encrypted}`: whether this browser is signed in, whether nobody has been added yet; no names |
 | `POST /api/session` | `{login, password, code?, keep?}` → `{page, me}` and the cookie |
 | `DELETE /api/session` | signs out |
 | `POST /api/session/first` | `{name, login, password}` with the server key as bearer, only while nobody has been added → the first owner, signed in |
-| `POST /api/session/link` | `{secret}` → what the link is for and what it needs; `{secret, …}` with that → signed in |
-| `POST /api/session/visit` | `{number, name}` or `{secret, name}` → `{page, visit}` and the cookie |
+| `POST /api/session/link` | `{secret}` → `{for: "join" \| "again" \| "recover" \| "phone", name?, owners?: [{id, name}]}`. Then `{secret, password}`, after `recover` with `person_id` or with `name` and `login` → `{page, me}` and the cookie. `phone`: see "Phones" |
+| `POST /api/session/visit` | `{number}` or `{secret}`, and `name` → `{page, visit}` and the cookie, or `{asked: "Sara", wait}` when the visit has its phones: the page asks again with `wait` every five seconds |
 | `POST /api/session/proof` | `{password}` or a passkey's answer → `{until}` |
 | `POST /api/session/passkey` | `{}` → a challenge; the answer → `{page, me}` |
 
@@ -957,6 +958,10 @@ struct Visit { id, kind: String, about: { id, name }, for_name: String, ticks: V
   number is ten random digits, said and typed in three groups. Both are
   stored as digests, so an old one cannot be shown again; `visits.again`
   makes a new one.
+* Every visit has two halves of its own, like a session (cookie
+  `nocturne-visit-<id>`, header `X-Nocturne-Visit: <id>.<half>`). So a phone
+  can hold two visits, and one opened in a colleague's browser stands beside
+  the session there and takes nothing from it.
 * **The first two phones** (`phones`, 1 to 5) get in; whoever opens the link
   must type a name, which is kept as they gave it. The next one is told "this
   visit is open on another phone; Sara was asked", and Sara gets
@@ -1022,13 +1027,13 @@ struct PublicKind { id: &'static str, title: &'static str, ticks: &'static [Tick
    `people.phone_start {base?}` (*proof*) → `{link, svg, until}`, good for two
    minutes.
 2. The phone's camera opens the link. `POST /api/session/link {secret}`
-   answers `{step: "wait", number: 37}`; the phone shows the 37 and asks
-   again every two seconds.
+   answers `{for: "phone", number: 37, wait}`; the phone shows the 37 and asks
+   again with `{secret, wait}` every two seconds until it gets `{page, me}`.
 3. The desk gets `people.phone_asks {id, device, from, numbers: [12, 37,
    88]}` and asks: "A phone wants in: iPhone, 192.0.2.40. Which number does
    it show?" `people.phone_answer {id, number}`, or `{id, no: true}`. A
-   wrong number or a second phone ends the attempt: whoever photographed the
-   desk's screen gets a number nobody will pick.
+   wrong number, or a second phone (one without `wait`), ends the attempt:
+   whoever photographed the desk's screen gets a number nobody will pick.
 4. The phone is in, for `access.keep_days`, with the rights a phone keeps
    ("Rights, roles, grants"). It is one row in the person's list of devices,
    with *Sign out*. What it does is written as "Sara, on her phone" (`via`
@@ -1048,7 +1053,9 @@ default, opens a door for phones and visitors and for nothing else:
 
 * The shell gives the core the means (`access::set_phone_door(&app, Arc<dyn
   PhoneDoor>)`), as the terminal gives the lab a console opener, and serves
-  the running application with `nocturne_server::serve`. `ServerOptions`
+  the running application with `nocturne_server::serve`. That makes
+  `nocturne-server` a dependency of the shell, whose binary then holds the
+  interface twice (about 4 MB). `ServerOptions`
   gains `door: Door`: `Server` as today, or `Phones`, which has no key and no
   passwords and answers only `/api/session/link` for a phone,
   `/api/session/visit`, and calls with a session from one of the two.
@@ -1073,13 +1080,14 @@ but Settings → You (one field, *Your name in records*) and the phone door.
 
 ### Signing in
 
-A browser starts with `GET /api/session` unless its address carries
-`#token=` (a key, as today). What it finds decides what is drawn, outside the
+A browser starts with `GET /api/session` unless it was opened with a key
+(`#token=`, as today). What it finds decides what is drawn, outside the
 shell, in one narrow column that works at 360 pixels:
 
 | Situation | Page |
 |---|---|
 | nobody added yet, opened with the key | the application, as today, and a card on the Overview and in Settings → People: "Everybody who has the link is the same person here. Add yourself, and the records carry your name." *Add myself* (name, login, password) · *Not now*, which does not come back by itself |
+| nobody added yet, opened without the key | as today: "Open Nocturne with the link the server printed when it started" |
 | signed out | *Sign in*: login, password, *Keep me signed in on this device* (off), and "I have a visit number". `autocomplete` is `username` and `current-password`; a password manager fills it; Enter sends |
 | … over plain HTTP from another machine | the same with a line in the warning colour: "This connection is not encrypted: anybody on this network can read your password" |
 | a code is needed | the six digits (`one-time-code`), *Use a recovery code* |
@@ -1090,8 +1098,8 @@ shell, in one narrow column that works at 360 pixels:
 
 * **A link never swaps who you are in silence.** Opened where somebody is
   signed in already, `#/in/` and `#token=` ask first ("You are Sara here.
-  Open this as somebody else?"), and a visit opens in its own tab beside the
-  session. Otherwise a link sent by a stranger could have Sara work in *his*
+  Open this as somebody else?"), and a visit stands beside the session.
+  Otherwise a link sent by a stranger could have Sara work in the stranger's
   session and type her notes into it.
 * **The session ends while somebody works.** A sheet over the page, which
   stays as it is: "You were signed out (*why*). Sign in to go on." The same
@@ -1130,7 +1138,7 @@ before (`people.me`, read at the start and on `people.me_changed`).
 | … on a phone let in by picture | "Not from this phone. Do it at a desk, or sign in here with your password" |
 | a row action or a column nobody there could use | left out |
 | a field they may read and not write | the text, without a box |
-| a list held to places | above it, once: "Building B only" |
+| lists held to places | once, in the header beside the page's title: "Building B only" |
 
 * `useMay(method, {deviceId?})` → `{may: true}` or `{may: false, why: build |
   right | place | phone, sentence}` decides, in one place, with the words.
@@ -1139,17 +1147,15 @@ before (`people.me`, read at the start and on `people.me_changed`).
   hides what it guards. A sentence that says a feature "is not in this build"
   asks `useMay` which of the two it is; the pages that have one are changed
   with it (list in the build plan).
-* `Button`, `IconButton`, menu items and row actions take `denied?: string`.
-  It is `aria-disabled`, not `disabled`: it can be reached by keyboard, a
-  screen reader says the reason (`aria-describedby`), and pressing it shows
-  the reason instead of calling.
+* `Button`, `IconButton` and `MenuAction` (so row actions too) take
+  `denied?: string`. Unlike a disabled one, a denied control is reached by
+  keyboard, a screen reader says the reason (`aria-disabled`,
+  `aria-describedby`), and pressing it shows the reason instead of calling.
 * A person lands on the first destination they may open. With none (a guard
   before the cameras feature is there) the page says so and names an owner.
-* Destinations gain `needs`, the method each lives on: `overview.get`,
-  `devices.list`, `terminal.open`, `topology.get`, `alerts.list`,
-  `config.devices`, `changes.list`, `tasks.list`, `labs.list`,
-  `ipam.prefixes`, `tools.list`, `incidents.list`, `isp.customers`,
-  `ai.send`; Settings is always there.
+* A destination gains `needs`, the method it lives on (`devices.list`,
+  `terminal.open`, `config.devices`, `isp.customers`, `ai.send`…). Settings
+  has none and is always there.
 
 ### Settings
 
@@ -1214,8 +1220,7 @@ call still there. The first screen is the name; nothing else is asked.
    (`docs/ARCHITECTURE.md`, "Upgrades"). In that copy there are no people and
    the token opens it, so going back locks nobody out either.
 
-`local_access`, `ops.author` and the e2e helpers (`#token=`) keep working in
-that order: nothing here needs a person until one is added.
+The end-to-end tests open their servers with `#token=` and go on doing so.
 
 ## What was considered against
 
@@ -1229,12 +1234,13 @@ that order: nothing here needs a person until one is added.
 | wants to keep Sara out | her own browser is not held back, no wait lasts over an hour, an owner's link and `recover` are not counted | a new browser may wait while somebody hammers |
 | guesses a visit's number | ten digits, thirty tries in ten minutes from one address, dead when the visit is over | with ten visits open, one address can try 2,880 numbers a day: a chance of one in 347,000 |
 | passes a visit's link on, or takes the visitor's phone | two phones, the third asks; *Withdraw*; an end in hours; nothing behind it but the job | the job's own content |
-| sends a colleague a link that signs them into his session | a link asks before it replaces anybody | |
+| sends a colleague a link that signs them into another's session | a link asks before it replaces anybody | |
 | is a visitor who types a script, an order to the assistant, a book | shown as text; a data block; limits | |
 | photographs the codes in a building | one sentence for every code; public views are few, listed, counted, dated | a public view is public |
-| has few rights and looks for a side door: events, a call inside a call, a job's log, a kept report, a cached overview, the assistant, a schedule, the audit stream read as a log, a changed address that brings the stored password to his own machine, a device type that calls everything "read-only", a retention of one day | each is a rule above, and each has a test below | |
-| is an owner's script key that leaked | cannot give proof, so it makes no people and no keys; networks; *last used*; off in one click | what the key's role allows, until then |
-| holds the data folder | verifiers and digests only, the authenticator's secret sealed with the password | he can make himself an owner: guard the folder like the vault's key |
+| has few rights and looks for a side door: events, a call inside a call, a job's log, a kept report, a cached overview, the assistant, a schedule, the audit stream read as a log, a changed address that brings the stored password to their own machine, a device type that calls everything "read-only", a retention of one day | each is a rule above, and each has a test below | |
+| uses the server to look where they cannot (probes, `probe.http`) | `ask`, and `read` for what comes back; in the trail with a name | it is what a network tool is for |
+| finds a key of an owner's script | cannot give proof, so it makes no people and no keys; networks; *last used*; off in one click | what the key's role allows, until then |
+| holds the data folder | verifiers and digests only, the authenticator's secret sealed with the password | they can make themselves an owner: guard the folder like the vault's key |
 | floods the sign-in | two Argon2 runs at a time, 20 waiting, counters bounded | sign-in is slow meanwhile, the rest is not |
 
 ## For a feature that uses this
@@ -1246,7 +1252,7 @@ What the author of a feature does, and the whole of it:
    when others edit the same file at the same time. Until then nobody but the
    desktop application can call it, and the suite's test says so.
 2. In a `narrow` method ask `app.within(right)`, in a `thing` method
-   `app.must(right, &ids)`. Call other features as always: they check for
+   `app.must(right, what, &ids)`. Call other features as always: they check for
    themselves, and a `forbidden` is a gap that says "not part of what you may
    see", not a failure.
 3. Keep `by: Who` (`app.caller().who()`) in records people make, and send
@@ -1311,6 +1317,8 @@ record in the store and come through the same door as the server's.
   `only_the_listed_pairs_reach_beyond_the_callers_rights`
 * `a_job_and_its_audit_entries_carry_who_started_it_after_the_call_returned`
 * `work_that_outlives_its_call_is_nocturnes_own`
+* `only_the_server_and_the_automations_clock_act_for_somebody` — reads the
+  sources for `acting(` and `standing_of(`
 * `a_name_sent_in_the_parameters_changes_nothing_for_a_person`
 * `redact_false_needs_unhide_on_every_method_that_takes_it` — the methods are
   found by calling each with it
@@ -1336,7 +1344,8 @@ record in the store and come through the same door as the server's.
   `an_owners_link_opens_while_strangers_wait` (tokio's paused time)
 * `a_login_nobody_has_is_counted_and_never_written_down`
 * `the_last_owner_cannot_be_switched_off_lowered_or_removed`
-* `switching_a_person_off_ends_sessions_streams_terminals_turns_and_visits`
+* `switching_a_person_off_ends_every_session_and_says_so` (`people.ended`)
+* `a_limited_grant_is_refused_until_places_are_there` (goes with P8a)
 * `starting_a_person_over_kills_the_old_password_at_once`
 * `once_there_is_an_owner_no_key_can_make_a_person_or_a_key`
 * `no_verifier_secret_or_digest_is_in_any_answer_event_log_line_or_export` —
@@ -1394,9 +1403,11 @@ record in the store and come through the same door as the server's.
   `a_schedule_from_before_names_runs_as_before`
 * assistant: `the_assistant_offers_and_reaches_only_what_the_asker_may`,
   `a_chat_does_not_exist_for_anybody_else_owners_included`,
-  `nobody_else_can_answer_a_chats_question`
+  `nobody_else_can_answer_a_chats_question`,
+  `a_turn_stops_when_its_person_is_switched_off`
 * terminal: `a_session_is_heard_read_and_typed_into_by_its_own_person_only`,
-  `an_owner_sees_that_it_is_open_and_can_close_it`
+  `an_owner_sees_that_it_is_open_and_can_close_it`,
+  `a_person_switched_off_has_no_terminal_left`
 * logs, detections: `the_audit_stream_is_closed_to_whoever_may_not_read_the_trail`
   (`query`, `histogram`, `top`, `bursts`, `around`, `follow`, search),
   `a_customers_entries_need_the_ledgers_right`,
@@ -1424,7 +1435,8 @@ record in the store and come through the same door as the server's.
   `a_call_a_visitors_handler_makes_sees_only_what_the_visit_covers`,
   `a_field_added_to_an_answer_does_not_reach_a_visitor`,
   `a_kind_that_names_a_method_beyond_see_field_or_watch_stops_the_start`
-* `the_third_phone_waits_for_the_one_who_made_the_visit`,
+* `a_visit_opened_in_a_colleagues_browser_leaves_their_session_alone`,
+  `the_third_phone_waits_for_the_one_who_made_the_visit`,
   `a_visit_ends_with_its_time_its_thing_its_maker_or_one_click`
 * `an_unknown_code_a_closed_one_and_a_known_one_without_a_view_read_the_same`,
   `a_public_view_shows_exactly_what_its_preview_showed_and_ends_on_its_day`
@@ -1447,39 +1459,40 @@ record in the store and come through the same door as the server's.
 ## Build plan
 
 No file belongs to two deliveries at the same time; where one adds a line to
-a file another made, the table says which. P1 to P5 are the first version a
-team notices. P1 alone is worth having: from then on the trail says "Server
-key", "the schedule Nightly backup" and "through the assistant", also in the
+a file another made, the table says so. P1 to P5 are the first version a team
+notices. P1 alone is worth having: from then on the trail says "Server key",
+"the schedule Nightly backup" and "through the assistant", also in the
 desktop application.
 
 | # | Delivery | Owns | Needs | Size |
 |---|---|---|---|---|
-| **P1** | **A name on every call**: caller, rights, table, door, events' and settings' rules, the trail's columns, jobs with names | `crates/nocturne-app/src/access/{mod,caller,rights,table,door,sections,hide}.rs` (new), `app.rs`, `store.rs` (one step of `SCHEMA`), `jobs.rs`, `system.rs`, `settings.rs`, `inventory.rs` (the rule about logins), `connect.rs` (the handler of `devices.exec`), `testing.rs`, `lib.rs`; the lines named above in `nocturne-lab` and `nocturne-logs` (`background`, `lab_is_made_up`); `crates/nocturne-suite/tests/access.rs` (new); `ui/src/api/types/people.ts` (new, this document's types); `docs/dev/features/README.md`, `docs/ARCHITECTURE.md` (a paragraph each) | the SNMP table work in `nocturne-app` landed | large |
-| **P2** | **People, the engine's half**: accounts, passwords, sessions, keys, links, waits, `people.*`, `access.*`; a link drawn as a picture | `crates/nocturne-app/src/access/{people,password,sessions,keys,links,slow,picture,rpc}.rs`, `access/common.txt` (new); one line in `access/mod.rs`; `qrcode` in the core's `Cargo.toml`; `THIRD-PARTY-NOTICES.md` | P1 | large |
+| **P1** | **A name on every call**: caller, rights, table, door, the rules for events and settings, the trail's columns, jobs with names | `crates/nocturne-app/src/access/{mod,caller,rights,table,door,sections,hide}.rs` (new), `app.rs`, `store.rs` (one step of `SCHEMA`), `jobs.rs`, `system.rs`, `settings.rs`, `inventory.rs` (the rule about logins), `connect.rs` (the handler of `devices.exec`), `testing.rs`, `lib.rs`; the lines named above in `nocturne-lab` and `nocturne-logs` (`background`, `lab_is_made_up`); `crates/nocturne-suite/tests/access.rs` (new); `ui/src/api/types/people.ts` (new, this document's types); `docs/dev/features/README.md`, `docs/ARCHITECTURE.md` (a paragraph each) | the SNMP work in `nocturne-app` landed | large |
+| **P2** | **People, the engine's half**: accounts, passwords, sessions, keys, links, waits, `people.*`, `access.*`; a link drawn as a picture | `access/{people,password,sessions,keys,links,slow,picture,rpc}.rs`, `access/common.txt` (new), a line in `access/mod.rs`; `qrcode` in the core's `Cargo.toml`; `THIRD-PARTY-NOTICES.md` | P1 | large |
 | **P3** | **People, the server's half**: routes, cookies, the filtered stream, proxies, `recover` | `crates/nocturne-server/src/{auth,events,guard,options,router,rpc,server,state,lib}.rs`, `session.rs`, `recover.rs` (new), `cli/{mod,serve}.rs`, `tests/it/*`; `docs/dev/spec-server.md` | P1; P2's functions, whose signatures P2 lands first | medium |
-| **P4** | **Signing in, and what a person may press** | `ui/src/app/Access/` (new), `ui/src/api/{client,errors,hooks,token}.ts`, `transports/http.ts`, `ui/src/main.tsx`, `ui/src/app/{routes.tsx,destinations.ts,builtins.ts}`, `Nav/Nav.tsx`, `Header/Header.tsx`, `ui/src/design/{Button,DropdownMenu,Table}` (`denied`), `ui/src/dev/mock.ts`; `docs/dev/spec-ui.md` | P1's types; P3 for the end-to-end test; the discovery screen and local alerts landed (they edit the same shell files) | large |
-| **P5** | **People, keys, rules, you** | `ui/src/pages/settings/{People,PersonDrawer,Keys,Rules,You}.tsx` (new), `sections.ts`, `index.tsx`; the sentences "not in this build" of the pages config, devices, insights, ipam, isp, logs, monitoring, overview, tools, topology; `ui/tests/people.spec.ts`, `people.shots.ts` (new); `docs/dev/spec-ui-pages.md` | P2, P3; P4's first step (`useMay`, `Who`, `ProofDialog`) | medium |
-| **P6** | **Changes with two names** | `crates/nocturne-changes/src/{model,rpc,db,rollback,autonomy,settings}.rs`, `tests/two_people.rs` (new); `ui/src/pages/changes/*`, `ui/src/api/types/changes.ts`; `docs/dev/features/changes.md` | P1; the dead-man-switch work in this crate landed; its screen P4's first step | medium |
-| **P7a** | **Operations with names** | `crates/nocturne-ops/src/*`, `ui/src/pages/ops/*`, `ui/src/app/KeepAsEvidence/`, `types/ops.ts`; `features/ops.md` | P1; its screen P4 | medium |
-| **P7b** | **What runs by itself has a person** | `crates/nocturne-automation/src/{model,schedules,triggers,tasks,runner}.rs`, `ui/src/pages/automation/*`, `types/automation.ts`; `features/automation.md` | P1, `access::standing_of` of P2 | small |
+| **P4** | **Signing in, and what a person may press** | `ui/src/app/Access/` (new), `ui/src/api/{client,errors,hooks,token}.ts`, `transports/http.ts`, `ui/src/main.tsx`, `ui/src/app/{App.tsx,AppShell.tsx,routes.tsx,destinations.ts,builtins.ts}`, `Nav/Nav.tsx`, `Header/Header.tsx`, `ui/src/design/{Button,Menu}` (`denied`), `ui/src/dev/mock.ts`; `docs/dev/spec-ui.md` | P1's types for the first step (`useMay`, `Who`, `ProofDialog`), P3 for the end-to-end test; the discovery screen and local alerts landed (they edit the same shell files) | large |
+| **P5** | **People, keys, rules, you** | `ui/src/pages/settings/{People,PersonDrawer,Keys,Rules,You}.tsx` (new), `sections.ts`, `index.tsx`; the sentences "not in this build" of the pages config, devices, insights, ipam, isp, logs, monitoring, overview, tools, topology; `ui/tests/people.{spec,shots}.ts` (new); `docs/dev/spec-ui-pages.md` | P2, P3, P4's first step | medium |
+| **P6** | **Changes with two names** | `crates/nocturne-changes/src/{model,rpc,db,apply,rollback,autonomy,settings}.rs`, `tests/two_people.rs` (new); `ui/src/pages/changes/*`, `types/changes.ts`; `features/changes.md` | P1; the dead-man-switch work in this crate landed | medium |
+| **P7a** | **Operations with names** | `crates/nocturne-ops/src/*`, `ui/src/pages/ops/*`, `ui/src/app/KeepAsEvidence/`, `types/ops.ts`; `features/ops.md` | P1 | medium |
+| **P7b** | **What runs by itself has a person** | `crates/nocturne-automation/src/{model,db,schedules,triggers,tasks,runner}.rs`, `ui/src/pages/automation/*`, `types/automation.ts`; `features/automation.md` | P1, `standing_of` of P2 | small |
 | **P7c** | **The assistant as the person asking** | `crates/nocturne-assistant/src/{chats,turn,usage,prompt}.rs`, `tools/{mod,boundary}.rs`, `ui/src/pages/assistant/*`, `types/ai.ts`; `features/assistant.md` | P1; the approvals fix in this crate landed | small |
 | **P7d** | **Terminals of one's own** | `crates/nocturne-terminal/src/{model,session,api,open,sftp,logs}.rs`, `ui/src/pages/terminal/*`, `types/terminal.ts`; `features/terminal.md` | P1 | small |
 | **P7e** | **Logs and detections** | `crates/nocturne-logs/src/{query,tail,lib}.rs`, `forward/{mod,wire}.rs`, `crates/nocturne-detect/src/{catalogue.rs,checks/audit.rs}`; `features/{logs,detect}.md` | P1 | small |
-| **P8a** | **Places, the core** | `access/places.rs` (new), `inventory.rs`; `crates/nocturne-suite/tests/places.rs` (new) with the methods that are ready | P2; P1's edit of `inventory.rs` | medium |
-| **P8b** | … monitoring and the map | the `narrow` and `thing` methods of `nocturne-monitor` and `nocturne-topology`; their rows in the test | P8a | medium |
+| **P8a** | **Places, the core** | `access/places.rs` (new), `inventory.rs`; *where* in `PersonDrawer.tsx`; `crates/nocturne-suite/tests/places.rs` (new) with the rows that are ready | P2, P5 | medium |
+| **P8b** | … monitoring and the map | the handlers of the `narrow` and `thing` rows of `nocturne-monitor` and `nocturne-topology`; those rows, in the table and in the test | P8a | medium |
 | **P8c** | … configurations, logs, insights | the same in `nocturne-config`, `-logs`, `-detect`, `-insights` | P8a, P7e | medium |
 | **P8d** | … operations, changes, automation | the same in `nocturne-ops`, `-changes`, `-automation` | P8a, P6, P7a, P7b | medium |
-| **P9** | **Visits and codes on walls** | `access/{visits,public}.rs` (new); the visit's lines in the server's `session.rs` and `rpc.rs`; `ui/src/visit/` (new), `ui/src/pages/settings/Visits.tsx` (new), one route | P2, P3, P4 | large |
-| **P10** | **The second factor** | `access/second.rs` (new), `ui/src/app/Access/Second.tsx` (new), its place in `You.tsx`; `hmac` and `sha1` in the core's `Cargo.toml` | P2, P5 | small |
-| **P11** | **A phone by picture** | `access/phones.rs` (new), `ui/src/app/Access/Phone.tsx` (new), its lines in `session.rs` | P3, P4 | medium |
-| **P12** | **Let my phone in, from the desktop application** | `apps/desktop/src-tauri/src/phone_door.rs` (new), one call in `lib.rs`, `Cargo.toml`; `Door` in the server's `options.rs` and `session.rs`; `ui/src/app/Access/PhoneDoor.tsx` (new) with its status item; `docs/dev/spec-desktop.md` | P11; P9 for visitors | medium |
-| **P13** | **Passkeys** | `access/passkeys.rs` (new), its lines in `session.rs`, `ui/src/app/Access/Passkeys.tsx` (new); `webauthn-rs` | P3, P5 | small |
+| **P9** | **Visits and codes on walls** | `access/{visits,public}.rs` (new); the visit's lines in the server's `session.rs` and `rpc.rs`; `ui/src/visit/`, `ui/src/pages/settings/Visits.tsx`, `ui/tests/visit.spec.ts` (new), a line each in `routes.tsx` and `sections.ts` | P2 to P5 | large |
+| **P10** | **The second factor** | `access/second.rs`, `ui/src/app/Access/Second.tsx` (new), a line in `You.tsx`; `hmac` and `sha1` in the core's `Cargo.toml` | P2, P5 | small |
+| **P11** | **A phone by picture** | `access/phones.rs`, `ui/src/app/Access/Phone.tsx` (new), a line in `You.tsx` and in the person's menu, its lines in `session.rs` | P3 to P5 | medium |
+| **P12** | **Let my phone in, from the desktop application** | `apps/desktop/src-tauri/src/phone_door.rs` (new), a call in `lib.rs`, `nocturne-server` in its `Cargo.toml`; `Door` in the server's `options.rs` and `session.rs`; `ui/src/app/Access/PhoneDoor.tsx` (new) with its status item; `docs/dev/spec-desktop.md` | P11; P9 for visitors | medium |
+| **P13** | **Passkeys** | `access/passkeys.rs`, `ui/src/app/Access/Passkeys.tsx` (new), a line in `You.tsx`, its lines in `session.rs`; `webauthn-rs` in the core's `Cargo.toml` | P3, P5 | small |
 
-Order: P1. Then P2, P6 and P7a to P7e side by side; P2 first lands the
-signatures P3 and P7b call. Then P3 and P4 side by side, P5, and the first
-version. After it P8a, P9 and P10 side by side; P8b to P8d; P11, P12; P13.
-The racks and the cameras need P1 to put real names in their records, P8a for
-rights by place and P9 for visits, and work without any of it until then.
+Order: P1. Then P2, P4's first step, P6 and P7a to P7e side by side (their
+screens use `Who` and `useMay`); P2 first lands the signatures P3 and P7b
+call. Then P3 and the rest of P4 side by side, P5, and the first version.
+After it P8a, P9 and P10 side by side; P8b to P8d; P11, P12; P13. The racks
+and the cameras need P1 to put real names in their records, P8a for rights by
+place and P9 for visits, and work without any of it until then.
 
 Shared lists (`access/table.rs` and `nocturne-assistant`'s `boundary.rs`)
 are edited by one hand: a delivery that runs beside another quotes its rows
@@ -1513,57 +1526,35 @@ in its report, and they are added when it is merged.
 
 ## Decisions
 
-1. **The caller travels in the handle**, not as an argument beside it
-   (`rpc_as`). A handler that forgets to pass it on is then impossible, and
-   none of the 482 had to change.
+Reasons that stand beside their rule above are not repeated.
+
+1. **The caller travels in the handle**, not as an argument beside it. A
+   handler that forgets to pass it on is then impossible, and none of the 482
+   had to change.
 2. **One table in the core**, not a word at each registration: who may do
    what is read and reviewed in one place, as the assistant's boundary is.
 3. **What is not placed is refused to people and served at the desktop**, so
-   a feature can be tried by its author before it is placed and shipped by
-   nobody.
-4. **Grants add, and carry their own places.** It is one idea for a role, an
-   extra right and "engineer in B, viewer elsewhere".
-5. **`terminal` is the engineer's.** Typing on a device goes round the change
+   a feature can be tried by its author before it is placed.
+4. **`terminal` is the engineer's.** Typing on a device goes round the change
    pipeline; an operator proposes instead. **A viewer reads no
    configuration**: it holds the whole network's addresses and rules.
-6. **`approve` is no role's but the owner's**, and is ticked for an engineer
-   by the dialog: taking it away is then one click, and "who may approve" is
-   a list one can read.
-7. **A login follows its device's address**, so whoever may change one must be
-   trusted with the other.
-8. **Two halves of a session.** A cookie alone is sent to every port of the
-   host and by foreign pages; a value in the page alone can be read by a
-   script. Neither is enough here.
-9. **Routes for the door, methods for everything else.** The answer to a
-   password is a cookie no script may see, so it cannot travel as a result.
-10. **Verifiers outside the vault**, because the vault may be locked when its
-    owner signs in; the authenticator's secret is sealed with the password
-    instead.
-11. **Waits, not locks**, and a browser that is known: an account that can be
-    locked from outside is a way to switch the night shift off.
-12. **A key cannot prove itself**, so a leaked script key is an incident and
-    not the end.
-13. **A schedule acts as whoever saved it last, with today's rights.** As
-    whoever ran the server it would be a ladder; with the rights of the day it
-    was saved, a leaver would keep working at night.
-14. **A limited person sees a thing only when all of it is theirs.** The other
-    rule needs every feature to cut every answer right.
-15. **A visitor's answers are built, not trimmed**, and a visit may only name
-    methods that look, tick or watch. The rule is checked when the
-    application is assembled, not when a visitor finds the hole.
-16. **Ten digits for a visit**: read out on the telephone, typed on a number
-    pad, the same in every script. A letter code is shorter and worse.
-17. **Codes on walls are answered from the core's own list**, so a code's
-    existence cannot be found out.
-18. **Everything here is in both editions.** An IT engineer with two
-    colleagues needs it (`spec-editions.md`). The ledger's rights are offered
-    only where `isp.*` is in the build.
-19. **Passkeys come last.** They need a name the browser accepts (a passkey is
-    bound to a domain name, never to an address) and a certificate it trusts;
-    many installations have neither. `webauthn-rs` 0.6.3 (10 Dec 2026,
-    MPL-2.0) no longer needs OpenSSL; `cargo tree -i openssl-sys` and `-i
-    aws-lc-rs` have to agree before it is added, and the licence is named in
-    the notices.
+5. **`approve` is no role's but the owner's**, and is ticked for an engineer
+   by the dialog: taking it away is one click, and "who may approve" is a
+   list one can read.
+6. **A schedule acts as whoever saved it last, with today's rights.** As
+   whoever runs the server it would be a ladder; with the rights of the day it
+   was saved, somebody who left would keep working at night.
+7. **Waits, not locks**: an account that can be locked from outside is a way
+   to switch the night shift off.
+8. **Ten digits for a visit**: read out on the telephone, typed on a number
+   pad, the same in every script.
+9. **Everything here is in both editions.** An IT engineer with two
+   colleagues needs it (`spec-editions.md`). The ledger's rights are offered
+   only where `isp.*` is in the build.
+10. **Passkeys come last.** Many installations have neither the name nor the
+    certificate they need. `webauthn-rs` 0.6.3 (10 Dec 2026, MPL-2.0) lists no
+    OpenSSL any more; `cargo tree -i openssl-sys` and `-i aws-lc-rs` have to
+    find nothing before it is added, and the notices name its licence.
 
 ## Open
 
