@@ -270,18 +270,20 @@ deleted, so finding it is the record that this step has run. When it is not
    this does not quietly stop, every alert rule whose `notify` list names
    channels, and not `builtin.screens`, gets `builtin.screens` added to it.
    Rules with an empty list already reach it.
-2. If any rule was changed: one audit entry, `alert.rule.screens_added`,
+2. If there is any such rule: one audit entry, `alert.rule.screens_added`,
    "Added the built-in screen channel to N alert rules that name their own
    channels, so that the desktop keeps showing what it showed", with the rule
-   ids; and `monitor.status_changed {what: "rules"}`.
+   ids, written before the rules are; and `monitor.status_changed {what:
+   "rules"}` after them.
 3. The built-in channel is written, and `monitor.status_changed {what:
    "channel", channel_id: "builtin.screens"}` published.
 
-The channel is written last, so a start interrupted in between repeats the
-step: it finds nothing left to add, and at worst the audit entry is written
-twice. A person can take the channel off any rule afterwards, and it is never
-added again. A fresh installation has no rule that names channels, so it gets
-the channel and no audit entry.
+The audit entry is written first and the channel last, so a start interrupted
+in between repeats the step and finds only what is left to add: at worst there
+is an entry too many, and never a changed rule that no entry names. A person
+can take the channel off any rule afterwards, and it is never added again. A
+fresh installation has no rule that names channels, so it gets the channel and
+no audit entry.
 
 Every app that starts has the built-in channel from now on — every test
 harness included, since `AppBuilder::build` runs the starters. Two existing
