@@ -253,6 +253,28 @@ async fn a_clash_found_before_labs_were_kept_apart_is_resolved() {
 }
 
 #[tokio::test]
+async fn whoever_wants_no_labs_in_a_scan_wants_no_other_simulated_device_either() {
+    let app = builder(With::default()).build();
+    campus(&app, REAL);
+    campus(&app, TWIN);
+    let of_no_lab = DeviceInput {
+        name: Some("Spare".to_string()),
+        transport: Some(Transport::Sim),
+        profile: Some("cisco_ios".to_string()),
+        ..DeviceInput::default()
+    };
+    inventory::create(&app, of_no_lab).expect("the device is created");
+    assert_eq!(scan(&app, json!({})).await["devices"], 7);
+    app.rpc(
+        "settings.set",
+        json!({"section": "insights", "value": {"include_lab": false}}),
+    )
+    .await
+    .expect("the setting is stored");
+    assert_eq!(scan(&app, json!({})).await["devices"], 3);
+}
+
+#[tokio::test]
 async fn the_links_of_the_whole_map_are_asked_for_and_not_those_of_a_view() {
     let app = builder(With {
         topology: true,
