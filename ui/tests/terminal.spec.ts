@@ -264,7 +264,7 @@ test.describe('Terminal', () => {
     await expect(sheet).toBeVisible();
     await expect(sheet.getByText('reload', { exact: true })).toBeVisible();
     // The policy's own words about the worst line in it.
-    await expect(sheet.getByText('disruptive', { exact: true })).toBeVisible();
+    await expect(sheet.getByText('dangerous', { exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
     expect(await screenText(page)).not.toContain('[PASTED-ONE]');
@@ -283,6 +283,91 @@ test.describe('Terminal', () => {
     await page.keyboard.press('Control+Shift+V');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expectOnScreen(page, 'SW1> show version');
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('says that a survey takes the radio off the air, and tells it from a change and from a reload', async ({
+    page,
+    context,
+  }) => {
+    const console = watchConsole(page);
+    // A device type of the person's own whose policy lists a survey: no type
+    // that ships lists one yet. The scan also looks like a read to it, which
+    // is how a survey gets taken for one.
+    await engine.rpc('profiles.save', {
+      yaml: [
+        'id: e2e_radio',
+        'name: Radio with a survey',
+        'extends: generic',
+        'policy:',
+        "  read_only_extra: ['^radio (?:print|scan)\\b']",
+        "  disruptive: ['^radio scan\\b']",
+        '',
+      ].join('\n'),
+    });
+    await engine.rpc('devices.create', {
+      name: 'AP1-RADIO',
+      address: '127.0.0.1',
+      port: engine.device.port,
+      transport: 'telnet',
+      profile: 'e2e_radio',
+    });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await page.getByRole('button', { name: /AP1-RADIO/ }).first().click();
+    await expect(page.getByRole('tab', { name: /AP1-RADIO/ })).toBeVisible();
+    await expectOnScreen(page, 'FakeOS 1.0 console');
+
+    const paste = async (text: string) => {
+      await page.evaluate((copied) => navigator.clipboard.writeText(copied), text);
+      await page.locator('.xterm-screen:visible').first().click();
+      await page.keyboard.press('Control+Shift+V');
+    };
+    /** What reached the radio, apart from the `say` lines typed to wait for. */
+    const ran = () => engine.device.executed.filter((line) => /^(?:radio|reload)\b/.test(line));
+    const sheet = page.getByRole('dialog', { name: /Paste into AP1-RADIO/ });
+    const survey =
+      '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links';
+
+    // One line of every class: each has its own word, and the worst is the
+    // one the sheet talks about.
+    await paste('radio print\nradio set wlan1 channel 36\nradio scan wlan1\nreload\n');
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole('listitem')).toHaveText([
+      /radio print$/,
+      /channel 36\s*changes$/,
+      /radio scan wlan1\s*disruptive$/,
+      /reload\s*dangerous$/,
+    ]);
+    await expect(sheet.getByText('disruptive', { exact: true })).toHaveAttribute('title', survey);
+    await expect(sheet).toContainText(
+      '4 lines, of which 1 is dangerous, 1 is disruptive and 1 changes the configuration. ' +
+        '`reload` can take the device, its configuration or its software away.',
+    );
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+
+    // The survey alone is one line, and is still asked about, in the policy's words.
+    await paste('radio scan wlan1\n');
+    await expect(sheet).toContainText(`One line, and it is disruptive. ${survey}.`);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    // What was typed after it has arrived, so whatever had been sent before has too.
+    await typeInTerminal(page, 'say BOTH-REFUSED\r');
+    await expectOnScreen(page, '[BOTH-REFUSED]');
+    expect(ran()).toEqual([]);
+
+    // A seat belt, not a lock: Enter sends it, once.
+    await paste('radio scan wlan1\n');
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(sheet).toBeHidden();
+    await expectOnScreen(page, '% Unknown command: radio scan wlan1');
+    // And a read of the same radio is not worth a sheet.
+    await paste('radio print\n');
+    await expectOnScreen(page, '% Unknown command: radio print');
+    expect(ran()).toEqual(['radio scan wlan1', 'radio print']);
 
     expect(console.messages, engine.backend.log()).toEqual([]);
   });
