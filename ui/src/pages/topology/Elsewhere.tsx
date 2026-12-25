@@ -46,7 +46,6 @@ export function Elsewhere({ network, alsoIn, what, found, nodes, onLook }: Elsew
               </span>
               <Button
                 size="sm"
-                variant="ghost"
                 aria-label={`Look there, in ${networkName(other)}`}
                 onClick={() => onLook(other)}
               >

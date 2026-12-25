@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use nocturne_drivers::ifname;
 
-use super::{Margins, clip, outlines, timestamp, xml_text};
+use super::{Margins, clip, labs_apart, outlines, timestamp, xml_text};
 use crate::layout::Y_GAP;
 use crate::model::{Confidence, Graph, GroupKind, Layer, Link, LinkKind, Node, NodeKind, Status};
 
@@ -13,6 +13,10 @@ const CARD_WIDTH: f64 = 190.0;
 const CARD_HEIGHT: f64 = 52.0;
 const PAD: f64 = 48.0;
 const HEADER: f64 = 86.0;
+/// About how wide a letter is in the line of counts and in the name of an
+/// outline, a little on the safe side: nothing here can measure text.
+const HEADING_LETTER: f64 = 6.2;
+const OUTLINE_LETTER: f64 = 6.6;
 /// Interface names are only worth drawing while they can still be read.
 const LABEL_LIMIT: usize = 70;
 
@@ -208,6 +212,64 @@ fn subtitle(node: &Node) -> String {
     clip(&parts.join(" · "), 27)
 }
 
+/// How many of the devices counted are simulated, in words, on a drawing that
+/// has a lab beside another network: nobody can walk to those. Where all of
+/// them are, or none is, the number needs no explaining.
+fn simulated(graph: &Graph) -> String {
+    let labs: Vec<(&str, usize)> = labs_apart(graph)
+        .into_iter()
+        .map(|(lab, nodes)| {
+            let devices = nodes.iter().filter(|node| node.device_id.is_some());
+            (lab, devices.count())
+        })
+        .filter(|(_, devices)| *devices > 0)
+        .collect();
+    let in_labs: usize = labs.iter().map(|(_, devices)| devices).sum();
+    if in_labs == graph.stats.devices {
+        return String::new();
+    }
+    match labs.as_slice() {
+        [] => String::new(),
+        [(lab, _)] => format!(", {in_labs} of them in the lab {}", clip(lab, 40)),
+        several => format!(", {in_labs} of them in {} labs", several.len()),
+    }
+}
+
+/// The line under the title: what is drawn, and when it was collected.
+fn heading(graph: &Graph) -> String {
+    let mut counts = format!(
+        "{} device{}{} · {} link{}",
+        graph.stats.devices,
+        if graph.stats.devices == 1 { "" } else { "s" },
+        simulated(graph),
+        graph.stats.links,
+        if graph.stats.links == 1 { "" } else { "s" }
+    );
+    if graph.stats.unmanaged > 0 {
+        let _ = write!(counts, " · {} not in inventory", graph.stats.unmanaged);
+    }
+    if graph.stats.endpoints > 0 {
+        let _ = write!(
+            counts,
+            " · {} host{}",
+            graph.stats.endpoints,
+            if graph.stats.endpoints == 1 { "" } else { "s" }
+        );
+    }
+    if let (Some(oldest), Some(newest)) = (graph.data_age.oldest_at, graph.data_age.newest_at) {
+        let _ = write!(
+            counts,
+            " · collected {}",
+            if oldest == newest {
+                timestamp(newest)
+            } else {
+                format!("{} to {}", timestamp(oldest), timestamp(newest))
+            }
+        );
+    }
+    counts
+}
+
 pub fn render(graph: &Graph) -> String {
     let places: BTreeMap<&str, (f64, f64)> = graph
         .nodes
@@ -249,7 +311,12 @@ pub fn render(graph: &Graph) -> String {
     let origin_y = min_y - PAD - HEADER;
     let width = (max_x - min_x) + PAD * 2.0;
     let height = (max_y - min_y) + PAD * 2.0 + HEADER + legend_height;
-    let width = width.max(620.0);
+    // The line that says what is drawn has to be whole on a drawing of two
+    // cards as well.
+    let counts = heading(graph);
+    let width = width
+        .max(620.0)
+        .max(counts.chars().count() as f64 * HEADING_LETTER + PAD);
 
     let mut out = String::with_capacity(4096 + graph.nodes.len() * 512);
     let _ = writeln!(
@@ -270,35 +337,6 @@ pub fn render(graph: &Graph) -> String {
         Layer::Physical => "Physical topology",
         Layer::L3 => "Layer 3 topology",
     };
-    let mut counts = format!(
-        "{} device{} · {} link{}",
-        graph.stats.devices,
-        if graph.stats.devices == 1 { "" } else { "s" },
-        graph.stats.links,
-        if graph.stats.links == 1 { "" } else { "s" }
-    );
-    if graph.stats.unmanaged > 0 {
-        let _ = writeln!(counts, " · {} not in inventory", graph.stats.unmanaged);
-    }
-    if graph.stats.endpoints > 0 {
-        let _ = writeln!(
-            counts,
-            " · {} host{}",
-            graph.stats.endpoints,
-            if graph.stats.endpoints == 1 { "" } else { "s" }
-        );
-    }
-    if let (Some(oldest), Some(newest)) = (graph.data_age.oldest_at, graph.data_age.newest_at) {
-        let _ = writeln!(
-            counts,
-            " · collected {}",
-            if oldest == newest {
-                timestamp(newest)
-            } else {
-                format!("{} to {}", timestamp(oldest), timestamp(newest))
-            }
-        );
-    }
     let _ = writeln!(
         out,
         "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"19\" font-weight=\"600\" fill=\"#0f172a\">{}</text>\n\
@@ -335,7 +373,12 @@ pub fn render(graph: &Graph) -> String {
             outline.height,
             outline.left + 12.0,
             outline.top + 16.0,
-            xml_text(&clip(&outline.group.label, 42))
+            // A lab may be called anything, and its name stays inside its own
+            // outline: beside it is somebody else's.
+            xml_text(&clip(
+                &outline.group.label,
+                (((outline.width - 24.0) / OUTLINE_LETTER) as usize).min(42)
+            ))
         );
     }
 

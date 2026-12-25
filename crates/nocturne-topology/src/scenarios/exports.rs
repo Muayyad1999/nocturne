@@ -59,7 +59,7 @@ fn find_from(haystack: &[char], from: usize, needle: &str) -> Option<usize> {
 /// A deliberately strict XML well-formedness check: tags balance, attribute
 /// values are double-quoted and hold no markup, and character data holds no
 /// `<` and no `&` that is not a known entity. Returns the text nodes.
-fn parse_xml(document: &str) -> Result<Vec<String>, String> {
+pub fn parse_xml(document: &str) -> Result<Vec<String>, String> {
     let chars: Vec<char> = document.chars().collect();
     let mut at = 0;
     let mut stack: Vec<String> = Vec::new();

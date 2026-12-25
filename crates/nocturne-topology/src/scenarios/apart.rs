@@ -1794,3 +1794,59 @@ async fn a_lab_takes_no_outline_off_the_real_sites_in_an_export() {
         );
     }
 }
+
+/// The text nodes of the SVG export.
+async fn written(app: &App, params: Value) -> Vec<String> {
+    let mut params = params;
+    params["format"] = json!("svg");
+    let export = call(app, "topology.export", params).await;
+    let text = export["text"].as_str().expect("a drawing");
+    exports::parse_xml(text).expect("the SVG parses")
+}
+
+#[tokio::test]
+async fn the_heading_of_an_export_says_how_many_of_its_devices_are_simulated() {
+    let app = with_labs(TWO_LABS).build();
+    let counts = async |params: Value| {
+        let texts = written(&app, params).await;
+        let line = texts.into_iter().find(|text| text.contains(" devices"));
+        line.expect("a line of counts")
+    };
+    small_campus(&app, REAL);
+    let line = counts(json!({})).await;
+    assert!(line.starts_with("4 devices · 4 links · 1 not"), "{line}");
+    small_campus(&app, TWIN);
+    let line = counts(json!({})).await;
+    assert!(
+        line.starts_with("8 devices, 4 of them in the lab Campus · 8 links"),
+        "{line}"
+    );
+    small_campus(&app, BRANCH);
+    let line = counts(json!({})).await;
+    assert!(
+        line.starts_with("12 devices, 8 of them in 2 labs · 12 links"),
+        "{line}"
+    );
+    // Of a drawing of one lab every device is, and so its name says.
+    let line = counts(json!({"filter": {"lab_id": "campus"}})).await;
+    assert!(line.starts_with("4 devices · 4 links · 1 not"), "{line}");
+}
+
+#[tokio::test]
+async fn the_name_of_a_lab_stays_inside_the_outline_of_a_small_one_in_an_export() {
+    const LONG: &str = "Twin of the main building, spring rebuild with the new switches";
+    let labs: &'static [(&str, &str)] = &[("twin", LONG)];
+    let app = with_labs(labs).build();
+    small_campus(&app, REAL);
+    let core = lab_device(&app, "twin", LONG, "CORE9", "core");
+    lab_device(&app, "twin", LONG, "SW9", "access");
+    let wire = neighbor("Gi1/0/1", "SW9", "Gi1/0/48", "lldp");
+    store(&app, &core, vec![(Kind::Neighbors, vec![wire])]);
+    let texts = written(&app, json!({})).await;
+    let name = texts.iter().find(|text| text.starts_with("Lab Twin of"));
+    let name = name.expect("the name of the outline");
+    // Its two cards stand one above the other, so the outline is one card
+    // wide, and that is room for about thirty letters.
+    assert!(name.ends_with('…'), "{name}");
+    assert!(name.chars().count() <= 31, "{name}");
+}

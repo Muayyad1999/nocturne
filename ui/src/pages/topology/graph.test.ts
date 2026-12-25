@@ -256,6 +256,12 @@ describe('a name that does not fit its card', () => {
       expect(fitName(name).length).toBeLessThanOrEqual(14);
     }
   });
+
+  it('cuts the name of an outline to the room the outline has', () => {
+    const name = 'Lab Twin of the main building, spring rebuild';
+    expect(fitName(name, name.length)).toBe(name);
+    expect(fitName(name, 24)).toBe('Lab Twin of the m…ebuild');
+  });
 });
 
 describe('group outlines', () => {
@@ -282,9 +288,36 @@ describe('group outlines', () => {
     expect(drawn.map((group) => group.label)).toEqual(['Lab: Campus']);
   });
 
+  it('draws the outline of a lab as a lab’s, whatever site its devices are given', () => {
+    const [drawn] = drawableGroups([{ ...lab, id: 'site:Test', kind: 'site', label: 'Test' }, lab]);
+    expect(drawn).toMatchObject({ kind: 'lab', label: 'Test · Lab 1' });
+  });
+
   it('keeps groups that cover different nodes, biggest first', () => {
     const drawn = drawableGroups([subnet, site]);
     expect(drawn.map((group) => group.id)).toEqual(['site:HQ', 'net']);
+  });
+
+  const depths = (...members: string[][]) =>
+    drawableGroups(members.map((nodes, index) => ({ ...site, id: String(index), nodes }))).map(
+      ({ id, depth }) => [id, depth],
+    );
+
+  it('moves no outline because of a lab or a site that stands beside it', () => {
+    expect(depths(['a', 'b', 'c', 'd'], ['e', 'f', 'g'], ['h', 'i'])).toEqual([
+      ['0', 0],
+      ['1', 0],
+      ['2', 0],
+    ]);
+  });
+
+  it('draws an outline inside every bigger one around the same node', () => {
+    expect(depths(['a', 'b', 'c', 'd'], ['a', 'b', 'c'], ['c', 'd'], ['e', 'f'])).toEqual([
+      ['0', 0],
+      ['1', 1],
+      ['2', 2],
+      ['3', 0],
+    ]);
   });
 });
 

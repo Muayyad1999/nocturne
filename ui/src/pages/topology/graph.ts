@@ -527,13 +527,13 @@ const NAME_LIMIT = 14;
  * same name on them. Cutting it here puts an ellipsis where the cut is, so a
  * shortened name cannot be read as the whole one.
  */
-export function fitName(name: string): string {
-  if (name.length <= NAME_LIMIT) return name;
+export function fitName(name: string, limit: number = NAME_LIMIT): string {
+  if (name.length <= limit) return name;
   // The cut goes in the middle, not at the end: what tells two switches apart
   // is almost always their last few characters, and `Campus/Guest-Laptop1`
   // and `Campus/Guest-Laptop2` cut at the end are the same card twice.
   const tail = 6;
-  return `${name.slice(0, NAME_LIMIT - tail - 1)}…${name.slice(-tail)}`;
+  return `${name.slice(0, limit - tail - 1)}…${name.slice(-tail)}`;
 }
 
 export function shortInterface(name: string | undefined): string {
@@ -580,28 +580,55 @@ export function groupBounds(members: readonly Node[]): Bounds | null {
   };
 }
 
+/** A group as it is drawn: one line around its nodes, with a name on it. */
+export interface Outline {
+  id: string;
+  kind: GroupKind;
+  label: string;
+  nodes: string[];
+  /**
+   * How far in it is drawn: one step further than any bigger outline around
+   * one of its nodes, so that the two do not lie on each other. An outline
+   * that shares no node with another has its full size, whatever else is on
+   * the drawing: a lab beside a real site must not push that site's outline
+   * into its cards.
+   */
+  depth: number;
+}
+
 /**
  * Groups to draw, with groups that cover exactly the same nodes merged into
  * one. The campus lab is both a site and a lab, so two outlines were drawn on
  * the same rectangle with their labels on top of each other; one outline with
- * both names is the same information and one line.
+ * both names is the same information and one line. It is drawn as the lab's:
+ * that its devices are simulated is what a reader has to see first.
  */
-export function drawableGroups(groups: readonly Group[]): { id: string; kind: GroupKind; label: string; nodes: string[] }[] {
+export function drawableGroups(groups: readonly Group[]): Outline[] {
   // The site a lab's devices are given is called after the lab: `Lab: Campus`
   // and `Lab Campus` are one name, and one outline says it once.
   const words = (label: string) => label.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
-  const byMembers = new Map<string, { id: string; kind: GroupKind; label: string; nodes: string[] }>();
+  const byMembers = new Map<string, Outline>();
   for (const group of groups) {
     const key = [...group.nodes].sort().join('\u0000');
     const seen = byMembers.get(key);
     if (seen) {
       if (words(seen.label) !== words(group.label)) seen.label = `${seen.label} · ${group.label}`;
+      if (group.kind === 'lab') seen.kind = 'lab';
       continue;
     }
-    byMembers.set(key, { id: group.id, kind: group.kind, label: group.label, nodes: [...group.nodes] });
+    byMembers.set(key, { id: group.id, kind: group.kind, label: group.label, nodes: [...group.nodes], depth: 0 });
   }
   // Biggest first, so a group inside another is drawn on top of it.
-  return [...byMembers.values()].sort((one, other) => other.nodes.length - one.nodes.length);
+  const drawn = [...byMembers.values()].sort((one, other) => other.nodes.length - one.nodes.length);
+  const around = new Map<string, number>();
+  for (const outline of drawn) {
+    for (const id of outline.nodes) {
+      const deepest = around.get(id);
+      if (deepest !== undefined) outline.depth = Math.max(outline.depth, deepest + 1);
+    }
+    for (const id of outline.nodes) around.set(id, outline.depth);
+  }
+  return drawn;
 }
 
 // --------------------------------------------------------------------- indexes
