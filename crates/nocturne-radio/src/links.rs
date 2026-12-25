@@ -12,9 +12,9 @@ use nocturne_app::util::new_id;
 use nocturne_drivers::model::RadioRole;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::air::{Air, Device, Spot, World};
+use crate::documents::Collection;
 use crate::history::Sighting;
 use crate::mac::Mac;
 use crate::model::{
@@ -22,10 +22,6 @@ use crate::model::{
     Source,
 };
 use crate::pairing::{Judgement, Pair};
-
-const LINKS: &str = "radio.links";
-/// Pairs a person took apart. They are not made again by themselves.
-const REMOVED: &str = "radio.links.removed";
 
 /// The master's place in [`LinkRecord::ends`].
 pub const MASTER: usize = 0;
@@ -356,17 +352,15 @@ pub fn manageable(air: &Air, device: Option<&Device>) -> Manageable {
 
 /// The documents of a collection, and how many of them this build cannot
 /// read. One of a newer Nocturne must not take all the others with it.
-fn readable<T: DeserializeOwned>(app: &App, collection: &str) -> AppResult<(Vec<T>, usize)> {
-    let stored: Vec<Value> = app.store().list(collection)?;
+fn readable<T: DeserializeOwned>(app: &App, of: Collection) -> AppResult<(Vec<T>, usize)> {
+    let stored = of.list(app)?;
     let count = stored.len();
     let read: Vec<T> = stored
         .into_iter()
         .filter_map(|document| {
             let id = document["id"].as_str().unwrap_or("?").to_string();
             serde_json::from_value(document)
-                .inspect_err(
-                    |err| tracing::error!(%err, id, collection, "a stored record cannot be read"),
-                )
+                .inspect_err(|err| tracing::error!(%err, id, ?of, "a stored record cannot be read"))
                 .ok()
         })
         .collect();
@@ -375,15 +369,15 @@ fn readable<T: DeserializeOwned>(app: &App, collection: &str) -> AppResult<(Vec<
 }
 
 pub fn load(app: &App) -> AppResult<(Vec<LinkRecord>, usize)> {
-    readable(app, LINKS)
+    readable(app, Collection::Links)
 }
 
 pub fn put(app: &App, link: &LinkRecord) -> AppResult<()> {
-    app.store().put(LINKS, &link.id, link)
+    Collection::Links.put(app, &link.id, link)
 }
 
 pub fn delete(app: &App, id: &str) -> AppResult<bool> {
-    app.store().delete(LINKS, id)
+    Collection::Links.delete(app, id)
 }
 
 /// A pair a person took apart.
@@ -414,13 +408,13 @@ impl Removed {
 }
 
 pub fn load_removed(app: &App) -> AppResult<(Vec<Removed>, usize)> {
-    readable(app, REMOVED)
+    readable(app, Collection::Removed)
 }
 
 pub fn put_removed(app: &App, removed: &Removed) -> AppResult<()> {
-    app.store().put(REMOVED, &removed.id, removed)
+    Collection::Removed.put(app, &removed.id, removed)
 }
 
 pub fn delete_removed(app: &App, id: &str) -> AppResult<bool> {
-    app.store().delete(REMOVED, id)
+    Collection::Removed.delete(app, id)
 }

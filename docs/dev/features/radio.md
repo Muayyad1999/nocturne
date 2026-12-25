@@ -37,7 +37,10 @@ Of the fifteen this build uses eight: `devices.list`, `collect.get`,
 `collect.run`, `monitor.radio`, `changes.list`, `changes.get`,
 `changes.reach` and `changes.proofs`. Of the core it uses the store, the
 settings, the profiles' registry (which device types read radios), the jobs
-and the audit trail, directly, as every feature does.
+and the audit trail, directly, as every feature does. The store is
+everybody's, and a change with who approved it is a document in it; so this
+crate reaches it in one file, `src/documents.rs`, which knows its own three
+collections and no other. The same tests hold that.
 
 A call gets ten seconds. One that is not in the build, that fails or that
 does not come back never fails the answer it was for: what it would have
@@ -349,8 +352,9 @@ feature crate links no other, not even in a test. The reads are stored as a
 collector stores them; the refresh reads the core's fake devices over a
 command-line session.
 
-* `tests/boundaries.rs`: the list of methods, and that no source file but
-  `calls.rs` reaches another one or the core's module for device sessions.
+* `tests/boundaries.rs`: the list of methods, the list of collections, and
+  that no source file but `calls.rs` reaches another method, none but
+  `documents.rs` the store, and none the core's module for device sessions.
 * `tests/pairing.rs`: what is made a link, what is not and why, and what
   holds one.
 * `tests/links.rs`: the list, one link, the coverage, and neighbours that

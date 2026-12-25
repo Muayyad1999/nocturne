@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::air::Air;
 use crate::calls::{self, Change, Gap};
+use crate::documents::Collection;
 use crate::links::{LinkRecord, MASTER, SLAVE};
 use crate::model::{HistoryPage, Move, MovedBy};
 
@@ -342,10 +343,6 @@ struct Entry {
     step: Move,
 }
 
-fn moves(link_id: &str) -> String {
-    format!("radio.moves.{link_id}")
-}
-
 pub fn entry_id(at: i64) -> String {
     format!("{at:013}-{}", new_id())
 }
@@ -366,15 +363,15 @@ pub fn record(app: &App, step: &Step, reason: Reason) -> AppResult<Move> {
         realised_gain: None,
         outcome: None,
     };
-    let collection = moves(&step.link_id);
+    let moves = Collection::Moves(&step.link_id);
     let entry = Entry {
         id: step.entry_id.clone(),
         step: row.clone(),
     };
-    app.store().put(&collection, &entry.id, &entry)?;
-    if app.store().count(&collection)? > KEPT as u64 {
+    moves.put(app, &entry.id, &entry)?;
+    if moves.count(app)? > KEPT as u64 {
         for (old, _) in entries(app, &step.link_id)?.split_off(KEPT) {
-            app.store().delete(&collection, &old)?;
+            moves.delete(app, &old)?;
         }
     }
     Ok(row)
@@ -384,8 +381,8 @@ pub fn record(app: &App, step: &Step, reason: Reason) -> AppResult<Move> {
 /// stored: only a page has to understand them, and one that this build
 /// cannot read must not keep the next move from being written down.
 fn entries(app: &App, link_id: &str) -> AppResult<Vec<(String, Value)>> {
-    let stored: Vec<Value> = app.store().list(&moves(link_id))?;
-    let mut entries: Vec<(String, Value)> = stored
+    let mut entries: Vec<(String, Value)> = Collection::Moves(link_id)
+        .list(app)?
         .into_iter()
         .map(|entry| (entry["id"].as_str().unwrap_or_default().to_string(), entry))
         .collect();
@@ -419,7 +416,7 @@ pub fn page(
 
 pub fn forget(app: &App, link_id: &str) -> AppResult<()> {
     for (id, _) in entries(app, link_id)? {
-        app.store().delete(&moves(link_id), &id)?;
+        Collection::Moves(link_id).delete(app, &id)?;
     }
     Ok(())
 }

@@ -11,7 +11,8 @@
 //! It never opens a session to a device and never sends a line to one. It
 //! reads through `collect.*` and `monitor.radio`, and everything it asks of
 //! the rest of Nocturne goes through [`calls`], a closed list of method names
-//! held by a test.
+//! held by a test. What it writes goes through `documents`, a closed list of
+//! its own collections held by the same one.
 
 pub mod calls;
 pub mod model;
@@ -20,6 +21,7 @@ mod air;
 mod api;
 mod coverage;
 mod detail;
+mod documents;
 mod edit;
 mod ends;
 mod history;

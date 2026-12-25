@@ -4,9 +4,11 @@
 //! layer tells a feature from a person. So "it can only ask, read and
 //! propose" is a property of the code and not of one run of it, and these
 //! tests read the code: the list of methods in `src/calls.rs` is exactly the
-//! one in the specification, no other file calls a method, and no file
-//! reaches the core's module for device sessions or any other part of the
-//! core that would do what no method on the list does.
+//! one in the specification, no other file calls a method, what is written
+//! to the store is the feature's own (a change and its approval are
+//! documents there too), and no file reaches the core's module for device
+//! sessions or any other part of the core that would do what no method on
+//! the list does.
 //!
 //! The check reads tokens, not lines, because there are many ways to write
 //! one import. It is itself tested on planted sources, the innocent ones
@@ -76,6 +78,30 @@ fn is_a_method_name(text: &str) -> bool {
     parts.len() > 1 && parts.iter().all(word)
 }
 
+// ------------------------------------------------------------- the documents
+
+/// The collections in `docs/dev/features/radio.md`.
+const KEPT: [&str; 3] = [
+    "radio.links",
+    "radio.links.removed",
+    "radio.moves.{link_id}",
+];
+
+#[test]
+fn the_feature_writes_documents_of_its_own_and_no_others() {
+    let documents = read_source("documents.rs");
+    assert_eq!(strings(&documents), KEPT, "every name in `documents.rs`");
+    // The store is asked for a collection by such a name, and for nothing
+    // else it can do.
+    let tokens = tokens(&documents);
+    let asked: Vec<String> = (1..tokens.len())
+        .filter(|at| tokens[at - 1] == "." && tokens[*at] == "store")
+        .map(|at| tokens[at..].iter().take(12).cloned().collect())
+        .collect();
+    let of_its_own = |what: &str| format!("store().{what}(&self.name()");
+    assert_eq!(asked, ["put", "list", "delete", "count"].map(of_its_own));
+}
+
 // ----------------------------------------------------------------- the files
 
 #[test]
@@ -138,6 +164,8 @@ fn every_way_to_write_a_forbidden_reach_is_found() {
         "use nocturne_app::inventory;",
         "use nocturne_app::credentials;",
         "fn f(app: &App) { app.vault(); }",
+        "fn f(app: &App) { app.store().put(\"changes\", id, &approved); }",
+        "fn f(app: &App) { app\n        .store ()\n        .with(|db| db.execute(sql, [])); }",
         "use nocturne_transport::Connection;",
         // Another way to call a method.
         "async fn f(app: &App) { App::rpc(app, name, params).await; }",
@@ -166,6 +194,7 @@ fn what_only_mentions_a_forbidden_word_is_let_through() {
         "const S: &str = \"use nocturne_app::connect; app.rpc(\\\"x\\\")\";",
         "const S: &str = r##\"connect::cli(\"#app.rpc(\")\"##;",
         "fn f(judged: &Judgement) -> bool { judged.connected }",
+        "fn f(app: &App) { Collection::Links.put(app, id, &link); } // not app.store()",
         "fn reconnect(a: i64) -> i64 { a }",
         "use nocturne_app::{App, AppError, AppResult, Event};",
         "use nocturne_app::collect::{Stored, supported_kinds};",
@@ -257,6 +286,9 @@ fn offences(file: &str, text: &str) -> Vec<String> {
             }
             "session" if before == Some(".") => refuse("asks for a session".to_string()),
             "vault" if before == Some(".") => refuse("opens the vault".to_string()),
+            "store" if before == Some(".") && file != "documents.rs" => {
+                refuse("touches the store itself".to_string());
+            }
             "nocturne_app" => {
                 if after != Some("::") {
                     refuse("gives the core another name".to_string());

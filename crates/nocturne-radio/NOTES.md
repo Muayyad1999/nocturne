@@ -19,6 +19,7 @@ alerts, `radio.status`).
 | File | What it does |
 |---|---|
 | `calls.rs` | every method of another part of Nocturne this crate may call, and what is read of the answers |
+| `documents.rs` | every collection of the store this crate may write |
 | `model.rs` | the types the interface is written against |
 | `air.rs` | the inventory and what every radio last said, side by side; how often in a row; who has which address |
 | `pairing.rs` | pure: which radios belong together (`standings`), and whether a link still does (`judge`) |
