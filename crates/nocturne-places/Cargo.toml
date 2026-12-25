@@ -1,0 +1,36 @@
+[package]
+name = "nocturne-places"
+description = "Where everything is: buildings, closets, racks, ports and cables, with one door for every write, one history and one Undo."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nocturne-app.workspace = true
+nocturne-cabling.workspace = true
+nocturne-drivers.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+# The records live in tables of their own (`SCHEMA` in the core): one socket
+# holds one cable, and that is a unique index, not a check in a program.
+rusqlite.workspace = true
+# Every row before and after, compressed, so a step can be taken back.
+flate2.workspace = true
+sha2.workspace = true
+hex.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+nocturne-app = { workspace = true, features = ["testing"] }
+nocturne-cabling = { workspace = true, features = ["testing"] }
+pretty_assertions.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
