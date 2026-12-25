@@ -889,6 +889,14 @@ collect:
                 "{step:?}"
             );
         }
+
+        // Tried on the pasted answer, the step says the same.
+        let (collector, platform) = load(STACKS);
+        let listing = &platform.profile.collect[&Kind::Radio][0];
+        assert_eq!(
+            collector.map_output(&platform, listing, NO_WIRELESS),
+            Ok(vec![])
+        );
     }
 
     /// The peers' counters, printed by a command of their own.

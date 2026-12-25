@@ -496,7 +496,12 @@ impl Collector {
                 Some(error) => Err(error),
                 None => Ok(mapped.rows),
             });
-        result.map_err(|error| Secrets::of(platform, [output]).hide(&error))
+        match result {
+            // The device has no such stack, here as in a collection.
+            Err(_) if radio::says_absent(step, output) => Ok(Vec::new()),
+            Err(error) => Err(Secrets::of(platform, [output]).hide(&error)),
+            rows => rows,
+        }
     }
 
     fn map_rows(

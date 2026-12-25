@@ -424,7 +424,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `errors` | Patterns for a rejected configuration line, when they differ from `cli.errors`. |
 | `answers` | Questions asked while configuring. |
 | `guard` | The platform's dead-man switch: `name`, `arm` (with `{minutes}`), `disarm`, `effect`. `reload in 5` on IOS, `commit confirmed` on Junos. If the platform has none that can be armed by sending a command, leave it out and say why — do not invent one. |
-| `secrets` | Extra patterns with a `(?P<secret>…)` group, so passwords and keys are redacted before anything is shown, logged or sent to the AI. |
+| `secrets` | Extra patterns with a `(?P<secret>…)` group, so passwords and keys are redacted before anything is shown, logged or sent to the AI. Where a collection quotes what a command printed (the line no parser could place, a row that did not fit), no other patterns are asked: have one for every secret a listing can print, and begin it with the word the device prints in front. |
 
 ### `policy`
 
