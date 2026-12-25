@@ -3,8 +3,8 @@
 import { useMemo } from 'react';
 import { useRpc } from '@/api/hooks';
 import type { DeviceRow } from '@/api/types/core';
-import type { GearKind, Ref } from '@/api/types/places/door';
-import type { ThingRow } from '@/api/types/places/tree';
+import type { GearKind } from '@/api/types/places/door';
+import type { OfRow, Rows, ThingRow } from '@/api/types/places/tree';
 import { compareNatural } from '@/lib/net';
 import { GEAR_LABELS, NETWORK_KINDS } from '../shared/kinds';
 import type { Places } from '../shared/places';
@@ -33,34 +33,40 @@ export function thingOf(row: ThingRow, device: DeviceRow | undefined): Thing {
   };
 }
 
-export function useThings(places: Places, ready: boolean) {
-  const tops = useMemo(
-    () => places.top.filter((placed) => placed.row.lab_id === undefined).map((placed) => placed.row.ref),
-    [places],
-  );
-  const without = useAllRows<ThingRow>('places.contents', [{ tray: 'without_place' }]);
-  const placed = useAllRows<ThingRow>(
-    'places.contents',
-    tops.map((ref: Ref) => ({ ref, deep: true })),
-    { enabled: ready },
-  );
+/** Whether it is of a lab: that never gets a place of the real network. */
+function isLab(row: ThingRow, device: DeviceRow | undefined, places: Places): boolean {
+  if (device?.lab) return true;
+  return row.place !== undefined && places.byRef.get(row.place.ref)?.row.lab_id !== undefined;
+}
+
+export function useThings(places: Places) {
+  const all = useAllRows<ThingRow>('places.contents', [{}]);
+  // Of these somebody said that they have no place. That is an answer too, and
+  // the list of all does not have it.
+  const none = useAllRows<ThingRow>('places.contents', [{ tray: 'nowhere' }]);
+  const refs = none.data?.map((row) => row.ref) ?? [];
+  const words = useRpc<Rows<OfRow>>('places.of', { refs }, { enabled: refs.length > 0, invalidateOn: ['places.changed'] });
   const devices = useRpc<DeviceRow[]>('devices.list', undefined, { invalidateOn: ['devices.changed'] });
 
   const things = useMemo(() => {
     const byId = new Map(devices.data?.map((device) => [device.id, device]));
-    const rows = new Map<Ref, Thing>();
-    for (const row of [...(without.data ?? []), ...(placed.data ?? [])]) {
-      if (row.standing === 'retired') continue;
-      rows.set(row.ref, thingOf(row, row.device_id === undefined ? undefined : byId.get(row.device_id)));
-    }
-    return [...rows.values()].sort((a, b) => compareNatural(a.name, b.name) || compareNatural(a.ref, b.ref));
-  }, [without.data, placed.data, devices.data]);
+    const nowhere = new Map(words.data?.rows.map((row) => [row.ref, row.nowhere]));
+    return (all.data ?? [])
+      .map((row) => ({ row, device: row.device_id === undefined ? undefined : byId.get(row.device_id) }))
+      .filter(({ row, device }) => row.standing !== 'retired' && !isLab(row, device, places))
+      .map(({ row, device }): Thing => {
+        const word = nowhere.get(row.ref);
+        const thing = thingOf(row, device);
+        return word ? { ...thing, was: { is: 'nowhere', nowhere: word } } : thing;
+      })
+      .sort((a, b) => compareNatural(a.name, b.name) || compareNatural(a.ref, b.ref));
+  }, [all.data, words.data, devices.data, places]);
 
   return {
     things,
-    /** The first answer is still awaited. */
-    loading: without.isPending || (ready && placed.isPending),
-    error: without.error ?? placed.error,
-    refetch: () => void Promise.all([without.refetch(), placed.refetch(), devices.refetch()]),
+    /** The first answer is still awaited: which of them are of a lab stands in the inventory. */
+    loading: all.isPending || devices.isPending || (refs.length > 0 && words.isPending),
+    error: all.error ?? devices.error,
+    refetch: () => void Promise.all([all.refetch(), none.refetch(), devices.refetch()]),
   };
 }

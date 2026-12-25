@@ -361,6 +361,14 @@ export function pickLines({
   return { lines, more: Math.max(0, found.length - most), why };
 }
 
+/** Every place a text finds, the best first: for looking, not for choosing. */
+export function findPlaces(all: readonly Placed[], text: string): Placed[] {
+  if (fold(text).key === '') return [];
+  return hits(all, text)
+    .sort((a, b) => a.cost - b.cost || a.placed.level - b.placed.level)
+    .map((hit) => hit.placed);
+}
+
 /** The choice a line stands for. */
 export function choiceOf(line: PickLine): Choice {
   if (line.line === 'nowhere') return { is: 'nowhere', nowhere: line.nowhere };

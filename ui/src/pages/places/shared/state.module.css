@@ -1,0 +1,16 @@
+.unknown {
+  display: inline-flex;
+  color: var(--text-2);
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  white-space: nowrap;
+}
+
+.state[data-tone='quiet'],
+.state[data-tone='unknown'] {
+  color: var(--text-2);
+}

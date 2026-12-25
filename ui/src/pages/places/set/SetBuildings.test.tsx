@@ -29,7 +29,7 @@ function things(count: number): ThingRow[] {
     kind,
     name,
     state: { word: 'answers' },
-    basis: { mark: 'assumed', because: [] },
+    basis: { mark: 'assumed', because: '' },
   });
   return [
     ...Array.from({ length: count }, (_, at) => one(at + 1, 'switch', `SW-${String(at + 1).padStart(2, '0')}`)),
@@ -37,8 +37,10 @@ function things(count: number): ThingRow[] {
   ];
 }
 
+/** Things without a place, those in one, and those that have none. */
 let without: ThingRow[] = [];
 let within: ThingRow[] = [];
+let nowhere: ThingRow[] = [];
 let devices: Partial<DeviceRow>[] = [];
 /** What the door says to an operation, by its number. */
 let judge: (op: Op, i: number) => Problem[] = () => [];
@@ -59,6 +61,7 @@ beforeEach(() => {
   localStorage.clear();
   without = things(5);
   within = [];
+  nowhere = [];
   devices = [];
   judge = () => [];
   nextStep = 1;
@@ -71,8 +74,11 @@ beforeEach(() => {
     if (refuses && method === 'places.contents') throw refuses;
     if (method === 'places.list') return { places: campus(), without_place: without.length, nowhere: 0, rev: 1 };
     if (method === 'places.contents') {
-      const rows = asked.tray ? without : within;
+      const rows = asked.tray ? nowhere : [...without, ...within, ...nowhere];
       return { rows, total: rows.length };
+    }
+    if (method === 'places.of') {
+      return { rows: nowhere.map((row) => ({ ref: row.ref, nowhere: 'virtual' })), total: nowhere.length };
     }
     if (method === 'places.mine') return { favourites: [], recent: [], views: {}, shows: {} };
     if (method === 'devices.list') return devices;
@@ -144,7 +150,7 @@ describe('with the keyboard', () => {
     expect(saves()).toHaveLength(1);
     const { ops } = saves()[0] as { ops: Op[] };
     expect(ops).toHaveLength(40);
-    expect(new Set(ops.map((op) => (op.op === 'gear.put' ? op.place : op.op)))).toEqual(new Set(['place:b']));
+    expect(new Set(ops.map((op) => (op.op === 'gear.put' && 'place' in op ? op.place : op.op)))).toEqual(new Set(['place:b']));
     expect(useToasts.getState().toasts.at(-1)).toMatchObject({ title: '40 things have their place', action: { label: 'Undo' } });
   });
 
@@ -317,7 +323,7 @@ describe('what cannot be saved', () => {
   it('stands beside its row, stays on the sheet, and holds nobody else back', async () => {
     judge = (op) =>
       op.op === 'gear.put' && op.ref === 'gear:dev:2'
-        ? [{ level: 'stop', code: 'lab_mixed', text: 'SW-02 is of a lab.' }]
+        ? [{ level: 'stop', code: 'lab_in_real', text: 'SW-02 is of a lab.' }]
         : [];
     await open();
     type(field(), 'building b');
@@ -373,6 +379,15 @@ describe('what was chosen and not saved', () => {
 });
 
 describe('which rows there are', () => {
+  it('counts nothing as missing that has no place, and leaves out what is of a lab', async () => {
+    nowhere = [{ ...(things(1)[0] as ThingRow), ref: 'gear:dev:77', device_id: '77', name: 'SW-VIRTUAL' }];
+    devices = [{ id: '5', name: 'SW-05', address: '', site: '', lab: { lab_id: 'demo', node: 'R1' }, state: {} as DeviceRow['state'] }];
+    await open('/places/set?only=no');
+    expect(document.body.textContent).toContain('4 of 5 have no place yet');
+    expect(placeText('SW-VIRTUAL')).toBe('No place (virtual)');
+    expect(rows().some((row) => row.textContent?.includes('SW-05'))).toBe(false);
+  });
+
   it('lists switches first and everything on request, and counts what is left', async () => {
     await open();
     expect(rows()).toHaveLength(5);
@@ -411,6 +426,7 @@ describe('which rows there are', () => {
     within = [];
     await open();
     expect(document.body.textContent).toContain('No switches yet');
-    expect(button('Find devices')).toBeTruthy();
+    expect(button(/^(Find|Add) devices$/)).toBeTruthy();
+    expect(button('Write one down')).toBeTruthy();
   });
 });

@@ -1,0 +1,17 @@
+.mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-badge);
+  color: var(--text-3);
+  font-size: var(--fs-13);
+  line-height: 1;
+}
+
+/* It was so once: the sign is broken, not only paler. */
+.mark[data-old] {
+  border: 1px dashed currentcolor;
+}

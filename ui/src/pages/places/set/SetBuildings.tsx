@@ -35,6 +35,7 @@ import { type Choice, choiceText, plannedOf } from '../pick/choice';
 import { certain, choiceOfPlace } from '../pick/match';
 import { PlacePicker, type PlacePickerHandle } from '../pick/PlacePicker';
 import { fold } from '../shared/fold';
+import { GET_DEVICES } from '../shared/doors';
 import { buildingOf, type Placed, type Places, wayTo, withPlanned } from '../shared/places';
 import { apart } from '../shared/text';
 import { useHeld } from '../shared/useHeld';
@@ -99,7 +100,7 @@ export function SetBuildings() {
     );
 
   const { places: written, query } = usePlaces();
-  const { things, loading, error, refetch } = useThings(written, query.isSuccess);
+  const { things, loading, error, refetch } = useThings(written);
   const { mine } = useMine();
   const door = useDoor();
   const { sheet, change, undo, redo, reset, leftAt, canUndo, canRedo } = useSheet();
@@ -567,8 +568,8 @@ export function SetBuildings() {
                   description="Nocturne shows here what it found or what was added. A switch nobody can read can be written down in the line below, right now."
                   action={
                     <>
-                      <Button variant="primary" onClick={() => void navigate('/discovery')}>
-                        Find devices
+                      <Button variant="primary" onClick={() => void navigate(GET_DEVICES.to)}>
+                        {GET_DEVICES.label}
                       </Button>
                       <Button icon={Plus} onClick={() => boxRef.current?.focus()}>
                         Write one down
