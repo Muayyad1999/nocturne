@@ -1073,7 +1073,9 @@ and no AUTH, `never` with a user name or password refused at save, a refused
 password named and not quoted; a channel stored before the rule listed with
 `refused`, then brought back by ticking `own_network` alone (its URL stored
 with a pasted newline included) with the stale refusal gone from
-`last_error`; an e-mail channel stored set to `never` with a user name not
+`last_error`; a failure keeping when the channel last worked, and the next
+notice that goes out ending the error; an e-mail channel stored set to
+`never` with a user name not
 even greeting its server; a webhook client that cannot be built not replaced
 by the library's default; a read of a series nobody records creating no
 row and answering `recorded: false`, apart from a recorded series quiet in
@@ -1160,14 +1162,16 @@ delete leaving nothing behind; a check moved to another device starting
 from `unknown` there, closing its alert on the old device and taking its
 history with it; monitoring switched off for a device closing its alerts
 (but not one raised through `alerts.raise`, nor a configuration-change
-alert) and taking its checks out of the counts, `checks.run_now` leaving such checks
+alert) and taking its checks out of the counts, which the screens are told
+once and not at every edit of a device; `checks.run_now` leaving such checks
 (and switched-off ones) alone and saying so, and a poll by hand raising
 nothing about such a device; a rule that is made to cover fewer devices, or
 whose device moves to another site, closing what it leaves behind and
 keeping the rest, and an evaluation closing what its rules no longer look at
 without having been told; a configuration-change alert staying open when its
 rule is switched off or narrowed and closing when it is deleted; a condition
-waiting out its `for_s` from nothing when its rule is switched on again;
+waiting out its `for_s` from nothing when its rule, or its device's
+monitoring, is switched on again;
 switching a check off closing its alert at
 once; the scheduler, the CLI cadence and a `for_s` wait all carrying on
 when the time of day is set back an hour;
