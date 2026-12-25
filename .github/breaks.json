@@ -1,0 +1,22 @@
+[
+ {"name": "a line feed goes out bare again", "file": "crates/nocturne-transport/src/telnet/mod.rs",
+  "old": "Some(Input::Data(data)) => encode_typed(&data, &mut after_cr, &mut wire),",
+  "new": "Some(Input::Data(data)) => protocol::encode_data(&data, &mut wire),",
+  "test": "cargo test -p nocturne-transport --lib telnet"},
+ {"name": "a line feed goes out bare again, the real daemon", "file": "crates/nocturne-transport/src/telnet/mod.rs",
+  "old": "Some(Input::Data(data)) => encode_typed(&data, &mut after_cr, &mut wire),",
+  "new": "Some(Input::Data(data)) => { let _ = &mut after_cr; protocol::encode_data(&data, &mut wire); wire.extend_from_slice(if data.ends_with(b\"\\n\") && !data.ends_with(b\"\\r\\n\") { b\"\\r\\0\" } else { b\"\" }) }",
+  "test": "cargo test -p nocturne-transport --test telnetd_interop"},
+ {"name": "a pair cut in two becomes two line ends", "file": "crates/nocturne-transport/src/telnet/protocol.rs",
+  "old": "let belongs = line.last().map_or(*after_cr, |&byte| byte == b'\\r');",
+  "new": "let belongs = line.last().is_some_and(|&byte| byte == b'\\r');",
+  "test": "cargo test -p nocturne-transport --lib telnet"},
+ {"name": "decoded is said before the records are on the queue", "file": "crates/nocturne-netprobe/src/flow/mod.rs",
+  "old": "        let count = records.len();\n        let batch = FlowBatch {",
+  "new": "        tell();\n        let count = records.len();\n        let batch = FlowBatch {",
+  "test": "cargo test -p nocturne-netprobe --lib flow"},
+ {"name": "a datagram nobody can read is not counted", "file": "crates/nocturne-netprobe/src/flow/mod.rs",
+  "old": "                tracing::debug!(%exporter, %error, \"flow datagram rejected\");\n                tell();",
+  "new": "                tracing::debug!(%exporter, %error, \"flow datagram rejected\");",
+  "test": "cargo test -p nocturne-netprobe --lib flow"}
+]
