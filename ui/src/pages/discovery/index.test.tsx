@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 /**
- * The page where somebody else scans too: a second window, another person on
- * the same server, the assistant. The list of scans then moves while one of
- * them is being read, against an engine that is a few lines of test.
+ * The page and its list of scans, against an engine that is a few lines of
+ * test: somebody else scans too (a second window, another person on the same
+ * server, the assistant), so the list moves while one of them is being read;
+ * and a scan is deleted once the question is answered, not before.
  */
 
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -13,21 +14,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEvent } from '@/api/events';
 import { createQueryClient } from '@/api/queryClient';
 import type { Scan } from '@/api/types/discovery';
+import { ConfirmHost } from '@/design/Dialog';
 import DiscoveryPage from './index';
 import { RUNNING_SCAN, SNMP_ONLY_SCAN, SWEEP_NEW, SWEEP_SCAN } from './recorded.fixture';
 
 const engine = vi.hoisted(() => ({
   scans: [] as unknown[],
+  /** The scans it was asked to delete. */
+  deleted: [] as string[],
   handlers: new Map<string, Set<(event: AppEvent<never>) => void>>(),
 }));
 
 vi.mock('@/api/client', () => ({
-  rpc: (method: string, params: { scan_id?: string } | null) => {
+  rpc: (method: string, params: { scan_id?: string; scan_ids?: string[] } | null) => {
     if (method === 'app.methods') return Promise.resolve(['discovery.scan']);
     if (method === 'discovery.scans') return Promise.resolve([...engine.scans]);
     if (method === 'discovery.scan_get') {
       const scan = (engine.scans as Scan[]).find((kept) => kept.id === params?.scan_id);
       return Promise.resolve({ scan, hosts: [SWEEP_NEW], total: 1 });
+    }
+    if (method === 'discovery.scan_delete') {
+      engine.deleted.push(...(params?.scan_ids ?? []));
+      return Promise.resolve({ deleted: params?.scan_ids?.length });
     }
     return new Promise(() => {});
   },
@@ -44,6 +52,7 @@ let host: HTMLElement | null = null;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   engine.handlers.clear();
+  engine.deleted = [];
   host = document.createElement('div');
   host.id = 'root';
   document.body.append(host);
@@ -77,6 +86,7 @@ async function openPage(scans: Scan[]): Promise<void> {
           <Routes>
             <Route path="discovery/:id?" element={<DiscoveryPage />} />
           </Routes>
+          <ConfirmHost />
         </MemoryRouter>
       </QueryClientProvider>,
     );
@@ -112,5 +122,32 @@ describe('the scan that is open when somebody else starts one', () => {
     expect(opened()).toBe(SWEEP_SCAN.targets);
     become([SNMP_ONLY_SCAN], { deleted: 1 });
     await until(() => opened() === SNMP_ONLY_SCAN.targets);
+  });
+});
+
+describe('deleting a scan', () => {
+  const press = (name: string) => {
+    const button = [...document.querySelectorAll('button')].find(
+      (entry) => (entry.getAttribute('aria-label') ?? entry.textContent) === name,
+    );
+    if (!button) throw new Error(`no button ${name}`);
+    act(() => button.click());
+  };
+  const asked = () => document.querySelector('[role="dialog"]') !== null;
+
+  it('waits for the answer, and a no keeps it', async () => {
+    await openPage([SWEEP_SCAN]);
+    press(`Delete the sweep of ${SWEEP_SCAN.targets}`);
+    await until(asked);
+    expect(engine.deleted).toEqual([]);
+    press('Cancel');
+    await until(() => !asked());
+    expect(engine.deleted).toEqual([]);
+
+    press(`Delete the sweep of ${SWEEP_SCAN.targets}`);
+    await until(asked);
+    press('Delete the scan');
+    await until(() => engine.deleted.length > 0);
+    expect(engine.deleted).toEqual([SWEEP_SCAN.id]);
   });
 });
