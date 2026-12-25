@@ -246,12 +246,13 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   and KDE, XFCE, dunst and mako just dismiss it; GNOME and macOS bring the
   application forward by themselves, a hidden window included only through
   the handler). On Windows that is a click while the notification is on the
-  screen. One that has gone by waits in the notification centre, and a click
-  on it there does nothing: Windows then calls a COM class named in the
-  program's Start menu entry, or opens an address whose scheme an installer
-  registered, and the plugin and the installers make neither. The taskbar
-  button, the tray icon and starting Nocturne again are the ways back from
-  there. The shell does not decide what is new: the monitor says on which
+  screen, which is six seconds. One that has gone by waits in the
+  notification centre, and a click on it there does nothing: Windows then
+  calls a COM class named in the program's Start menu entry, or opens an
+  address whose scheme an installer registered, and the plugin and the
+  installers make neither (`docs/dev/spec-local-alerts.md`, "Open"). The
+  taskbar button, the tray icon and starting Nocturne again are the ways back
+  from there. The shell does not decide what is new: the monitor says on which
   one event an alert's firing notice went to the channels
   (`docs/dev/features/monitor.md`), so maintenance windows, snoozes and a
   notice held back until a window closes are honoured here by reading that
@@ -542,12 +543,17 @@ the free edition's identifier and name.
    * a critical alert with the window in front: nothing flashes, no
      notification; the tray icon takes its mark and says "Nocturne — 1 alert
      needs attention" when it is pointed at, and the taskbar button has the
-     dot, which Windows 11 puts in its top-right corner;
+     dot, which Windows 11 puts in its top-right corner. Both are plain to
+     see on a light taskbar and on a dark one;
    * one while the window is minimised: the button flashes red until the
      window is back (fourteen times in the first fifteen seconds), and
      "Critical alert" / "Device down" comes up under Nocturne's name and
      icon, silently. A lesser alert flashes four times, and the button stays
      red until the window is back;
+   * a notification is on the screen for six seconds, whether somebody works
+     or nobody has touched the machine for half a minute, longer only while
+     the pointer rests on it. Windows does not show it again: three with
+     nobody there are three entries in the notification centre;
    * four at once: the first in its own words, and ten seconds after it
      "Nocturne" / "3 more alerts need attention";
    * while the window is hidden there is no button; the tray icon counts on,

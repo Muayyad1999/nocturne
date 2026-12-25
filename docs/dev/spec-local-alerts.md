@@ -1080,7 +1080,10 @@ the window behind a small trait, as `src/events.rs` puts the windows:
   dealt with, seen or silenced inside the gap; a channel saved a moment
   before the alert; a channel list and a count that cannot be read; at most
   one reading of the count a second, and the last one never left out; a
-  lesser alert after a critical one; a build without monitoring
+  lesser alert after a critical one; a build without monitoring; and when
+  the signs are painted again, against places that write down what they are
+  told — a change refused while Windows' taskbar restarts, a window back
+  with a new button, a system without a taskbar
 * the existing tests that assert today's words (`body == "critical"`) take
   the new ones; the source checks are extended: notifications, attention
   and the tray read only the engine's stream, and click handlers are
@@ -1416,4 +1419,15 @@ And what this review settled:
 
 ## Open
 
-None.
+* **A click in Windows' notification centre** (delivery 5). A notification is
+  on the screen for six seconds; clicked in the notification centre after
+  that, it does nothing (`docs/dev/spec-desktop.md`, "Notifications"). Tried
+  by hand on 25 December 2026, with notifications made for it: one that opens
+  an address (`activationType="protocol"`, the scheme registered for the
+  user) brings the window forward from there too, and starts Nocturne when it
+  is not running; and one with a tag takes the place of the one before it at
+  once, on the screen and in the centre. It would take notifications of our
+  own on Windows — the `windows` crate that is in the program already, and
+  only calls that are safe — and a scheme that both installers register. That
+  is a door from outside, which any page in a browser may knock at, so it is
+  the owner's to decide.
