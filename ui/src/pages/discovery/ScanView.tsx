@@ -38,6 +38,7 @@ import { FindDrawer } from './FindDrawer';
 import { FindsTable } from './FindsTable';
 import { IgnoreDialog } from './IgnoreDialog';
 import {
+  beyondReachLine,
   countersOf,
   coverageLine,
   kindLabel,
@@ -48,7 +49,6 @@ import {
   progressOf,
   stateLabel,
   stateTone,
-  streamedVisible,
   unreadLine,
 } from './live';
 import { findKey, leftOut, selectionPlan, standing } from './reading';
@@ -137,14 +137,9 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
   const job = useScanJob(scan?.job_id ?? '', running || logOpen);
   const stop = useStopScan();
 
-  const typed = query.trim() !== '';
   const rows = useMemo(
-    () =>
-      mergeFinds(
-        finds.read?.hosts ?? [],
-        typed ? [] : finds.streamed.filter((host) => streamedVisible(host, onlyNew)),
-      ),
-    [finds.read, finds.streamed, typed, onlyNew],
+    () => mergeFinds(finds.read?.hosts ?? [], finds.streamed),
+    [finds.read, finds.streamed],
   );
   const total = Math.max(finds.read?.total ?? 0, rows.length);
   const plan = selectionPlan(rows, selected);
@@ -183,6 +178,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
   const progress = running ? progressOf(job.data) : null;
   const coverage = coverageLine(rows.length, total);
   const unread = running ? null : unreadLine(scan);
+  const beyond = beyondReachLine(scan);
   const more = nextLimit(limit, total);
   const clearFilters = () => {
     setQuery('');
@@ -271,6 +267,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
           </p>
         )}
         {unread && <p className={styles.caution}>{unread}</p>}
+        {beyond && <p className={styles.caution}>{beyond}</p>}
         {scan.allow_public && (
           <p className={styles.notice}>This scan covered public address space, as it was asked to.</p>
         )}
@@ -361,7 +358,7 @@ export function ScanView({ scanId, searchRef, onNewScan }: ScanViewProps) {
           onOpen={(found) => setOpenKey(findKey(found))}
           onAdd={(addresses) => setAdding(addresses)}
           onIgnore={(addresses) => setIgnoring(addresses)}
-          empty={emptyFor(scan, typed || onlyNew, clearFilters, onNewScan)}
+          empty={emptyFor(scan, onlyNew || query.trim() !== '', clearFilters, onNewScan)}
         />
       </div>
 

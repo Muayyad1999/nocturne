@@ -14,10 +14,11 @@
  * on `discovery.progress` (the engine's signal that finds have stopped
  * streaming and are to be read instead), and whenever the inventory or the
  * ignore list moves, because where each find stands is re-evaluated on every
- * read. Finds that stream in (`discovery.found`) are merged without a read.
+ * read. Finds that stream in (`discovery.found`) are merged without a read,
+ * except into a filtered list, which is read again for them.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useEvent, useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
 import type { RpcError } from '@/api/errors';
 import type { Credential, DeviceRow, Facets, Job, JobCancelled } from '@/api/types/core';
@@ -41,8 +42,11 @@ import type {
   Suggestions,
   UnignoreResult,
 } from '@/api/types/discovery';
-import { PAGE } from './live';
+import { PAGE, paced } from './live';
 import { findKey } from './reading';
+
+/** However fast hosts answer, a filtered list is read again at most this often. */
+const REREAD_MS = 1_000;
 
 /** Is discovery in this build? `undefined` while `app.methods` is on its way. */
 export function useDiscoveryInstalled(): boolean | undefined {
@@ -65,7 +69,11 @@ export interface FindsQuery {
 /** What the table needs about one scan: the record, its finds, and how many there are. */
 export interface ScanFinds {
   read: ScanGetResult | undefined;
-  /** Finds that streamed in for this scan since the page opened it. */
+  /**
+   * What was announced while the page had the scan open and may not be in the
+   * last read. None once the scan has ended or while the list is filtered:
+   * the read is then all there is to show.
+   */
   streamed: readonly Found[];
   /** False once the engine has said it stopped streaming finds for this scan. */
   streaming: boolean;
@@ -75,16 +83,17 @@ export interface ScanFinds {
 }
 
 export function useScanFinds(scanId: string | null, { onlyNew, query, limit }: FindsQuery): ScanFinds {
+  const typed = query.trim();
+  const filtered = onlyNew || typed !== '';
   const params = useMemo(() => {
     if (scanId === null) return undefined;
-    const trimmed = query.trim();
     return {
       scan_id: scanId,
       ...(onlyNew ? { only_new: true } : {}),
-      ...(trimmed ? { query: trimmed } : {}),
+      ...(typed ? { query: typed } : {}),
       limit,
     };
-  }, [scanId, onlyNew, query, limit]);
+  }, [scanId, onlyNew, typed, limit]);
 
   const read = useRpc<ScanGetResult>('discovery.scan_get', params, {
     enabled: scanId !== null,
@@ -121,28 +130,29 @@ export function useScanFinds(scanId: string | null, { onlyNew, query, limit }: F
     setStreamed((state) => (state.scanId === scanId ? { ...state, streaming: false } : state));
   });
 
-  // A free-text query is matched by the engine, so streamed finds cannot be
-  // filtered here; while one is typed and the scan runs, the read is repeated
-  // instead — at most once a second, however fast hosts answer.
-  const lastRefetch = useRef(0);
+  // What a filter lets through is the engine's to say: it matches the text,
+  // and it knows where a find stands now, which an announcement made when the
+  // host answered does not. So nothing that streams in is put into a filtered
+  // list; the list is read again for it.
   const refetch = read.refetch;
+  const again = useMemo(() => paced(() => void refetch(), REREAD_MS), [refetch]);
+  useEffect(() => () => again.stop(), [again]);
   useEvent<DiscoveryFoundEvent>('discovery.found', (payload) => {
-    if (payload.scan_id !== scanId || query.trim() === '') return;
-    const now = Date.now();
-    if (now - lastRefetch.current < 1_000) return;
-    lastRefetch.current = now;
-    void refetch();
+    if (payload.scan_id === scanId && filtered) again.ask();
   });
 
+  const running = read.data?.scan.state === 'running';
   return {
     read: read.data,
-    streamed: current.hosts,
+    streamed: running && !filtered ? current.hosts : NONE,
     streaming: current.streaming,
     isPending: read.isPending && scanId !== null,
     error: read.error,
     refetch: () => void refetch(),
   };
 }
+
+const NONE: readonly Found[] = [];
 
 /** The job behind a scan: progress while it runs, and its log. */
 export function useScanJob(jobId: string, enabled: boolean) {

@@ -1,0 +1,183 @@
+// @vitest-environment happy-dom
+/**
+ * A scan that is open while it runs, against an engine that is a few lines of
+ * test. It answers as `discovery.scan_get` does: what the scan holds, where
+ * each find stands now, and only what the filter lets through. What a filter
+ * lets through is the engine's to say, so the table must not add to it from
+ * what streamed in; and what streamed in last must not be missing from it.
+ * The records are recorded ones; one that is changed for a case says so where
+ * it is made.
+ */
+
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppEvent } from '@/api/events';
+import { createQueryClient } from '@/api/queryClient';
+import type { Found, Scan } from '@/api/types/discovery';
+import { standing } from './reading';
+import { CRAWL_SCAN, RUNNING_JOB, RUNNING_SCAN, SWEEP_NEW } from './recorded.fixture';
+import { ScanView } from './ScanView';
+
+const engine = vi.hoisted(() => ({
+  scan: null as unknown,
+  hosts: [] as unknown[],
+  reads: 0,
+  handlers: new Map<string, Set<(event: AppEvent<never>) => void>>(),
+}));
+
+vi.mock('@/api/client', () => ({
+  rpc: (method: string, params: { only_new?: boolean; query?: string } | null) => {
+    if (method === 'discovery.scan_get') {
+      engine.reads += 1;
+      const hosts = (engine.hosts as Found[])
+        .filter((host) => !params?.only_new || standing(host) === 'new')
+        .filter((host) => !params?.query || host.address.includes(params.query));
+      return Promise.resolve({ scan: engine.scan, hosts, total: hosts.length });
+    }
+    if (method === 'jobs.get') return Promise.resolve(RUNNING_JOB);
+    if (method === 'app.methods') return Promise.resolve([]);
+    return new Promise(() => {});
+  },
+  subscribe: (topic: string, handler: (event: AppEvent<never>) => void) => {
+    const handlers = engine.handlers.get(topic) ?? new Set();
+    engine.handlers.set(topic, handlers.add(handler));
+    return () => handlers.delete(handler);
+  },
+}));
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  engine.scan = RUNNING_SCAN;
+  engine.hosts = [];
+  engine.reads = 0;
+  engine.handlers.clear();
+  host = document.createElement('div');
+  host.id = 'root';
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  vi.useRealTimers();
+});
+
+/** Lets this much time pass, and everything that was waiting for it happen. */
+async function pass(ms: number): Promise<void> {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
+
+async function open(scan: Scan): Promise<void> {
+  engine.scan = scan;
+  act(() => {
+    root?.render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <ScanView scanId={scan.id} searchRef={{ current: null }} onNewScan={() => undefined} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  });
+  await pass(100);
+}
+
+function publish(topic: string, payload: unknown): void {
+  for (const handler of engine.handlers.get(topic) ?? []) {
+    handler({ topic, payload: payload as never, at: Date.now() });
+  }
+}
+
+/** A recorded find at another address of the block, held and announced as the engine does it. */
+function answers(address: string): Found {
+  const found: Found = { ...SWEEP_NEW, address };
+  engine.hosts.push(found);
+  act(() => publish('discovery.found', { scan_id: RUNNING_SCAN.id, host: found }));
+  return found;
+}
+
+/** What the inventory took of it since. */
+function becomesManaged(address: string): void {
+  engine.hosts = (engine.hosts as Found[]).map((found) =>
+    found.address === address ? { ...found, device_id: 'dev-1', device_name: 'SW1' } : found,
+  );
+}
+
+function shown(): string[] {
+  return [...document.querySelectorAll<HTMLElement>('tr[data-row]')].map((line) => line.dataset.row ?? '');
+}
+
+async function onlyNew(): Promise<void> {
+  const box = [...document.querySelectorAll('label')].find((label) => label.textContent === 'Only new');
+  if (!box) throw new Error('no "Only new"');
+  act(() => box.click());
+  await pass(100);
+}
+
+async function search(text: string): Promise<void> {
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Search the finds"]');
+  if (!field) throw new Error('no search field');
+  act(() => {
+    // As typing does it: React hears of a value it did not set itself.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await pass(100);
+}
+
+describe('a crawl that was told of more than it may probe', () => {
+  it('says so over its finds', async () => {
+    await open({ ...CRAWL_SCAN, planned: CRAWL_SCAN.found + 40 });
+    expect(host?.textContent).toContain('named 40 more addresses than a crawl may probe');
+  });
+});
+
+describe('a scan that is open while it runs', () => {
+  it('lists what answers as it is announced, without reading the scan again', async () => {
+    await open(RUNNING_SCAN);
+    const reads = engine.reads;
+    answers('127.77.1.3');
+    answers('127.77.1.2');
+    await pass(0);
+    expect(shown()).toEqual(['127.77.1.2', '127.77.1.3']);
+    expect(engine.reads).toBe(reads);
+  });
+
+  it('lists what is new only as long as it is', async () => {
+    await open(RUNNING_SCAN);
+    await onlyNew();
+    answers('127.77.1.2');
+    answers('127.77.1.3');
+    await pass(2_000);
+    expect(shown()).toEqual(['127.77.1.2', '127.77.1.3']);
+
+    // Somebody adds one of them, here or in another window.
+    becomesManaged('127.77.1.2');
+    act(() => publish('devices.changed', {}));
+    await pass(2_000);
+    expect(shown()).toEqual(['127.77.1.3']);
+  });
+
+  it('does not miss the last of a burst while a search is typed', async () => {
+    await open(RUNNING_SCAN);
+    await search('127.77.1.');
+    const reads = engine.reads;
+    for (let last = 1; last <= 12; last += 1) {
+      answers(`127.77.1.${last}`);
+      await pass(50);
+    }
+    await pass(2_000);
+    expect(shown()).toHaveLength(12);
+    // Twelve answers in six tenths of a second are not twelve reads.
+    expect(engine.reads - reads).toBeLessThanOrEqual(3);
+  });
+});

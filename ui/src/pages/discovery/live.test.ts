@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatCount } from '@/lib/format';
 import {
+  beyondReachLine,
   countersOf,
   coverageLine,
   mergeFinds,
@@ -17,7 +18,6 @@ import {
   scanLine,
   stateLabel,
   stateTone,
-  streamedVisible,
   unreadLine,
 } from './live';
 import {
@@ -30,7 +30,6 @@ import {
   RUNNING_JOB,
   RUNNING_SCAN,
   SNMP_IDENTIFIED,
-  SWEEP_IGNORED,
   SWEEP_MANAGED,
   SWEEP_NEW,
   SWEEP_SCAN,
@@ -59,14 +58,6 @@ describe('finds that stream in', () => {
     const merged = mergeFinds([inside], [outside]);
     expect(merged).toHaveLength(2);
     expect(merged.map((host) => host.lab_id).sort()).toEqual([inside.lab_id, null].sort());
-  });
-
-  it('are left out of "only new" when they are not new', () => {
-    expect(streamedVisible(SWEEP_NEW, true)).toBe(true);
-    expect(streamedVisible(SWEEP_MANAGED, true)).toBe(false);
-    expect(streamedVisible(SWEEP_IGNORED, true)).toBe(false);
-    expect(streamedVisible(CRAWL_LAB_ONLY, true)).toBe(false);
-    expect(streamedVisible(SWEEP_IGNORED, false)).toBe(true);
   });
 
   it('are ordered by address, numerically', () => {
@@ -122,6 +113,23 @@ describe('the counters of a scan', () => {
     );
     expect(unreadLine(CRAWL_SCAN)).toBeNull();
     expect(unreadLine(SWEEP_SCAN)).toBeNull();
+  });
+
+  it('come with what was left out when a crawl was told of more than it may probe', () => {
+    // As the engine records it: it counts what was named, and lists what it looked at.
+    const capped = { ...CRAWL_SCAN, planned: CRAWL_SCAN.found + 1_904 };
+    expect(beyondReachLine(capped)).toBe(
+      `The devices read named ${formatCount(1_904)} more addresses than a crawl may probe. Nothing was sent to them, and they are not in this list: start from fewer devices, or go fewer levels out.`,
+    );
+    expect(beyondReachLine({ ...capped, planned: CRAWL_SCAN.found + 1 })).toContain(
+      '1 more address than a crawl may probe. Nothing was sent to it, and it is not in this list',
+    );
+    expect(beyondReachLine(CRAWL_SCAN)).toBeNull();
+    // A crawl that was stopped has not got to all of them, which is not the same.
+    expect(beyondReachLine({ ...capped, state: 'cancelled' })).toBeNull();
+    // Of a sweep, `planned` is what it set out to probe and `found` what answered.
+    expect(SWEEP_SCAN.planned).toBeGreaterThan(SWEEP_SCAN.found);
+    expect(beyondReachLine(SWEEP_SCAN)).toBeNull();
   });
 
   it('read as one line in the list of scans', () => {

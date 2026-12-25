@@ -7,8 +7,9 @@
  * so a /16 does not flood a bus every window shares; past the cap
  * `discovery.progress` carries only counters and the finds are in
  * `discovery.scan_get`, which serves the live set. So the table is the union
- * of the last read and what streamed in since, keyed by `findKey` — and the
- * job (`jobs.changed`) is the progress, because the scan's own record is
+ * of the last read and what streamed in since, keyed by `findKey`, unless a
+ * filter is on: then it is what was read, read again as finds stream in. And
+ * the job (`jobs.changed`) is the progress, because the scan's own record is
  * written about once a second and says how far it was, not how far it is.
  *
  * The record's counters are what the scan saw *when it ran*. "New" in
@@ -23,7 +24,7 @@ import type { Found, Scan, ScanKind, ScanState } from '@/api/types/discovery';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { compareIp } from '@/lib/net';
-import { findKey, standing } from './reading';
+import { findKey } from './reading';
 
 /**
  * The finds to show: the last read, plus what has streamed in since that the
@@ -39,12 +40,30 @@ export function mergeFinds(read: readonly Found[], streamed: readonly Found[]): 
 }
 
 /**
- * Whether a streamed find belongs in a filtered view. Only "only new" can be
- * judged here; a free-text query is the engine's to match, so while one is
- * typed the table shows reads only.
+ * Runs `run` when it is asked to, at most once every `every` milliseconds:
+ * the first of a burst at once, and all that ask while it is held back
+ * together when the time is over. The last of a burst always counts.
  */
-export function streamedVisible(host: Found, onlyNew: boolean): boolean {
-  return !onlyNew || standing(host) === 'new';
+export function paced(run: () => void, every: number): { ask: () => void; stop: () => void } {
+  let earliest = 0;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  const go = () => {
+    waiting = undefined;
+    earliest = performance.now() + every;
+    run();
+  };
+  return {
+    ask() {
+      if (waiting !== undefined) return;
+      const left = earliest - performance.now();
+      if (left <= 0) go();
+      else waiting = setTimeout(go, left);
+    },
+    stop() {
+      clearTimeout(waiting);
+      waiting = undefined;
+    },
+  };
 }
 
 // ------------------------------------------------------------------ state
@@ -166,7 +185,7 @@ export function countersOf(scan: Scan): Counter[] | null {
   const finds = count(
     'Finds',
     scan.found,
-    'Every address the devices read had in their tables, whether it answered or not.',
+    'Addresses the devices read had in their tables, whether they answered or not. Where a long table was cut short is under “What it did”.',
   );
   // A crawl recorded before the engine counted them does not say how many.
   if (scan.devices_read === null) return [finds, probed, ...rest];
@@ -185,6 +204,17 @@ export function countersOf(scan: Scan): Counter[] | null {
 export function unreadLine(scan: Scan): string | null {
   if (scan.kind !== 'crawl' || !scan.devices_failed) return null;
   return `${plural(scan.devices_failed, 'device')} could not be read, so what ${scan.devices_failed === 1 ? 'it knows' : 'they know'} is missing here. The reason is under “What it did”.`;
+}
+
+/**
+ * What a crawl that ended was told of and did not look at, or null when there
+ * is no such address: a crawl probes as many as a scan may cover and no more,
+ * and those past that are not among its finds.
+ */
+export function beyondReachLine(scan: Scan): string | null {
+  const more = scan.planned - scan.found;
+  if (scan.kind !== 'crawl' || scan.state !== 'finished' || more <= 0) return null;
+  return `The devices read named ${plural(more, 'more address', 'more addresses')} than a crawl may probe. Nothing was sent to ${more === 1 ? 'it, and it is' : 'them, and they are'} not in this list: start from fewer devices, or go fewer levels out.`;
 }
 
 /** One line for the list of scans: what it found, as it ran. */
