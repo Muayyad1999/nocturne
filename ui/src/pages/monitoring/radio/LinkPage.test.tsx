@@ -6,7 +6,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Job } from '@/api/types/core';
 import type { ChartMark } from '@/design/TimeSeriesChart';
+import { useToasts } from '@/design/Toast';
 import {
   evaluation,
   ladder,
@@ -494,12 +496,72 @@ describe('a build that plans nothing', () => {
   });
 });
 
+describe('reading the two radios again', () => {
+  const button = () => control('Read again…');
+  const said = () => useToasts.getState().toasts.map(({ tone, title, description }) => [tone, title, description]);
+  /** The job ends as the backend ends it: it is stored, and then said. */
+  const end = async (outcome: Partial<Job>) => {
+    world.reading = { ...world.reading!, state: 'succeeded', finished_at: Date.now(), ...outcome };
+    emit('jobs.changed', { ...world.reading, result: undefined });
+    await later(200);
+  };
+
+  beforeEach(async () => {
+    useToasts.setState({ toasts: [], history: [], unread: 0 });
+    await open();
+    await press('Read again…');
+    await press('Read now');
+  });
+
+  it('keeps its button busy until the reading has ended, and then shows what was read', async () => {
+    expect(world.asked('radio.links.refresh')).toEqual([{ device_ids: ['d-tower-a', 'd-tower-b'] }]);
+    expect(button().getAttribute('aria-busy')).toBe('true');
+    // A job says how far it is, and that is not its end.
+    emit('jobs.changed', world.reading);
+    await later(1_000);
+    expect(button().getAttribute('aria-busy')).toBe('true');
+
+    world.find('rl-tower').detail.ends[1].peer!.signal_dbm = -71;
+    await end({ result: { asked: 2, failed: [], made: [] } });
+    expect(button().getAttribute('aria-busy')).toBeNull();
+    expect(text(panel('Slave: TOWER-B'))).toMatch(/Signal it receives−71\sdBm/);
+    expect(said()).toEqual([['success', 'The radios were read again', undefined]]);
+  });
+
+  it('says what could not be read, on the page and as a message', async () => {
+    const why = 'the session to TOWER-B timed out after 10 s';
+    // Nothing but the end of the job tells of a read that failed.
+    world.find('rl-tower').detail.ends[1].read_error = why;
+    await end({ result: { asked: 2, failed: [{ device_id: 'd-tower-b', name: 'TOWER-B', error: why }], made: [] } });
+    expect(text(panel('Slave: TOWER-B'))).toContain(`Not read at the latest attempt: ${why}.`);
+    expect(said()).toEqual([['warning', '1 device could not be read', `TOWER-B: ${why}`]]);
+  });
+
+  it('says why when nothing was read, and that it was cancelled', async () => {
+    await end({ state: 'failed', error: 'the radios were not read: the vault is locked' });
+    expect(said()).toEqual([['error', 'The radios could not be read again', 'the radios were not read: the vault is locked']]);
+    await press('Read again…');
+    await press('Read now');
+    await end({ state: 'cancelled' });
+    expect(said().at(-1)).toEqual(['info', 'Reading the radios was cancelled', undefined]);
+    expect(button().getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('does not stay busy over a job that nobody knows any more', async () => {
+    world.reading = null;
+    emit('jobs.changed', {});
+    await later(5_000);
+    expect(button().getAttribute('aria-busy')).toBeNull();
+    expect(said()).toEqual([]);
+  });
+});
+
 describe('what a person says about the link', () => {
   it('is deleted only after a question that says what is forgotten and what is not touched', async () => {
     await open();
     await press('More');
     await press('Delete the link…');
-    expect(text()).toContain('The radios are not touched.');
+    expect(text()).toContain('The radios are not touched. The two are not paired again by themselves');
     expect(world.asked('radio.link.delete')).toEqual([]);
     await press('Delete the link');
     expect(world.asked('radio.link.delete')).toEqual([{ id: 'rl-tower' }]);

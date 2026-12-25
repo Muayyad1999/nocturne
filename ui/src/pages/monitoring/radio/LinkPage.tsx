@@ -156,7 +156,7 @@ function LinkView({
     const ok = await confirm({
       title: `Delete the link ${airText(link.name)}?`,
       description:
-        'Nocturne forgets the link and what a person said about it. The radios are not touched. If the two still serve only each other, they are paired again by themselves.',
+        'Nocturne forgets the link, the history of its channels and what a person said about it. The radios are not touched. The two are not paired again by themselves: pair them by hand to have the link back.',
       confirmLabel: 'Delete the link',
       tone: 'danger',
     });

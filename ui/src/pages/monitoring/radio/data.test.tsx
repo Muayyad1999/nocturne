@@ -183,11 +183,22 @@ describe('the page of one link', () => {
     expect(reads()).toBe(1);
   });
 
-  it('is read again when the radio of one of its ends was', async () => {
+  it('is read again when the radio of one of its ends was, by the monitor or because somebody asked', async () => {
     await mount(<One />);
     emit('monitor.radio.updated', { device_id: 'd-tower-b' });
     await later(3_000);
     expect(reads()).toBe(2);
+    emit('collect.updated', { device_id: 'd-tower-a', kinds: ['interfaces', 'radio_peers'], at: NOW, source: 'cli' });
+    await later(3_000);
+    expect(reads()).toBe(3);
+  });
+
+  it('is left alone by reads of anything else, and by the radios of other devices', async () => {
+    await mount(<One />);
+    emit('collect.updated', { device_id: 'd-tower-a', kinds: ['interfaces', 'arp'], at: NOW, source: 'cli' });
+    emit('collect.updated', { device_id: 'd-gate', kinds: ['radio'], at: NOW, source: 'cli' });
+    await later(3_000);
+    expect(reads()).toBe(1);
   });
 });
 

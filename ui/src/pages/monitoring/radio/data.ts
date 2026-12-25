@@ -7,13 +7,20 @@
  * would not finish being read before the last of them.
  */
 
-import { keepPreviousData, useInfiniteQuery, useQuery, type InfiniteData, type QueryKey } from '@tanstack/react-query';
-import { useEffect, useEffectEvent, useMemo } from 'react';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryKey,
+} from '@tanstack/react-query';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { rpc, subscribe, type AppEvent } from '@/api/client';
 import type { RpcError } from '@/api/errors';
-import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
-import type { DeviceRow } from '@/api/types/core';
+import { invalidateMethods, useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
+import type { DeviceRow, Job } from '@/api/types/core';
 import type { JobStarted } from '@/api/types/monitor';
 import type {
   LedgerGuard,
@@ -25,11 +32,13 @@ import type {
   RadioLinksParams,
   RadioPage,
   RadioRefreshParams,
+  RadioRefreshResult,
   RadioSettings,
   RadioStatusSummary,
   Survey,
 } from '@/api/types/radio';
 import { confirm } from '@/design/Dialog';
+import { toast } from '@/design/Toast';
 import { plural } from '@/lib/format';
 import { useDevices } from '../data';
 import { airText } from './words';
@@ -190,18 +199,21 @@ function names(event: AppEvent, linkId: string): boolean {
   return id === linkId || link_id === linkId;
 }
 
+/** Whether an event says that a radio of one of these devices was read. */
+function readsRadioOf(event: AppEvent, devices: readonly unknown[]): boolean {
+  const { device_id, kinds } = (event.payload ?? {}) as { device_id?: string; kinds?: readonly string[] };
+  // The monitor's own event names no kinds, because it is about nothing else.
+  return devices.includes(device_id) && (kinds === undefined || kinds.some((kind) => kind.startsWith('radio')));
+}
+
+/** The monitor's own reads, and those a person or the assistant asked for. */
+const READ_EVENTS = ['monitor.radio.updated', 'collect.updated'];
+
 export function useRadioLink(id: string) {
   const link = useRpc<LinkDetail>('radio.link.get', { id }, { refetchInterval: 60_000 });
-  const devices = link.data?.ends.map(({ end }) => end.device_id);
+  const devices = (link.data?.ends ?? []).map(({ end }) => end.device_id).filter((device) => device != null);
   useRefetchOn(LINK_EVENTS, (event) => names(event, id), link.refetch);
-  useRefetchOn(
-    ['monitor.radio.updated'],
-    (event) => {
-      const { device_id } = (event.payload ?? {}) as { device_id?: string };
-      return Boolean(device_id && devices?.includes(device_id));
-    },
-    link.refetch,
-  );
+  useRefetchOn(READ_EVENTS, (event) => readsRadioOf(event, devices), link.refetch);
   // The proofs, the ladder and the reach test are the change engine's, and it
   // writes them when a change of its own ends.
   useRefetchOn(['changes.changed'], anyEvent, link.refetch);
@@ -308,16 +320,57 @@ export function useAsk<P>(method: string) {
   };
 }
 
+/** How a reading ended. Nothing else on screen tells of a job. */
+function tell(job: Job): void {
+  if (job.state === 'cancelled') {
+    toast.info('Reading the radios was cancelled');
+    return;
+  }
+  if (job.state === 'failed') {
+    toast.error('The radios could not be read again', { description: job.error ? airText(job.error) : undefined });
+    return;
+  }
+  const { failed, made } = (job.result ?? {}) as RadioRefreshResult;
+  if (failed?.length) {
+    const [first] = failed;
+    toast.warning(`${plural(failed.length, 'device')} could not be read`, {
+      description: `${failed.length > 1 ? 'The first: ' : ''}${airText(`${first?.name}: ${first?.error}`)}`,
+    });
+    return;
+  }
+  toast.success('The radios were read again', {
+    description: made?.length ? `${plural(made.length, 'new link')}: ${airText(made.map(({ name }) => name).join(', '))}` : undefined,
+  });
+}
+
 /**
  * Reads the radios again. It opens a session to each device, so it says
- * which before it does; the work runs as a job, which the status bar shows.
+ * which before it does. The reading is a job that can take minutes: until it
+ * has ended its button is busy, and then what is on screen is asked for
+ * again, because a read that failed is announced by nothing.
  */
 export function useReadAgain() {
+  const queryClient = useQueryClient();
+  const [jobId, setJobId] = useState<string | null>(null);
   const refresh = useRpcMutation<JobStarted, RadioRefreshParams>('radio.links.refresh', {
     errorToast: 'The radios could not be read again',
   });
+  const job = useRpc<Job>('jobs.get', { id: jobId }, { enabled: jobId !== null, invalidateOn: ['jobs.changed'] });
+  const ended = job.data !== undefined && job.data.state !== 'running' ? job.data : null;
+  // Jobs are kept until the backend is started again, and a list of them can be cleared.
+  const lost = job.isError && (job.data === undefined || job.error.code === 'not_found');
+
+  const onEnd = useEffectEvent(() => {
+    setJobId(null);
+    void invalidateMethods(queryClient, ['radio.links', 'radio.link.get']);
+    if (ended) tell(ended);
+  });
+  useEffect(() => {
+    if (ended || lost) onEnd();
+  }, [ended, lost]);
+
   return {
-    pending: refresh.isPending,
+    pending: refresh.isPending || jobId !== null,
     /** `what` names the devices for the question. Without ids: every device whose radios are collected. */
     run: async (what: string, deviceIds?: readonly string[]) => {
       const ok = await confirm({
@@ -327,7 +380,7 @@ export function useReadAgain() {
         } and reads its radios and their peers. Nothing is changed on them.`,
         confirmLabel: 'Read now',
       });
-      if (ok) refresh.mutate(deviceIds ? { device_ids: [...deviceIds] } : {});
+      if (ok) refresh.mutate(deviceIds ? { device_ids: [...deviceIds] } : {}, { onSuccess: ({ job_id }) => setJobId(job_id) });
     },
   };
 }

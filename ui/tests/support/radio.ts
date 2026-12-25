@@ -13,7 +13,7 @@
  */
 
 import type { Page, WebSocketRoute } from '@playwright/test';
-import type { DeviceRow, Radio, RadioPeer } from '../../src/api/types/core';
+import type { DeviceRow, Job, Radio, RadioPeer } from '../../src/api/types/core';
 import type {
   AlertSummary,
   MetricName,
@@ -41,6 +41,7 @@ import type {
   RadioLinksPage,
   RadioLinksParams,
   RadioPage,
+  RadioRefreshParams,
   RadioSettings,
   RadioStatusSummary,
   Reach,
@@ -772,6 +773,7 @@ const OTHER_METHODS = [
   'alerts.list',
   'devices.list',
   'devices.get',
+  'jobs.get',
   'metrics.series',
   'metrics.query_many',
   'settings.get',
@@ -820,6 +822,8 @@ export class RadioWorld {
   };
   /** Answers for one method, before anything else is tried. */
   overrides: Record<string, (params: Record<string, unknown>) => unknown> = {};
+  /** The job of the latest `radio.links.refresh`. It runs until a test ends it, and says so with `jobs.changed`. */
+  reading: Job | null = null;
   readonly calls: Call[] = [];
   /** Methods the interface asked for that this backend does not have. */
   readonly unknown = new Set<string>();
@@ -940,7 +944,24 @@ export class RadioWorld {
         this.links = this.links.filter((entry) => entry !== this.find(params['id']));
         return null;
       case 'radio.links.refresh':
-        return { job_id: 'job-1' };
+        this.reading = {
+          id: `job-${this.asked(method).length}`,
+          kind: 'radio.refresh',
+          title: 'Read the radios',
+          state: 'running',
+          origin: 'user',
+          device_ids: (params as RadioRefreshParams).device_ids ?? [],
+          done: 0,
+          total: 0,
+          message: '',
+          started_at: NOW,
+          log: [],
+          log_dropped: 0,
+        };
+        return { job_id: this.reading.id };
+      case 'jobs.get':
+        if (params['id'] !== this.reading?.id) throw new Refusal('not_found', 'there is no such job');
+        return this.reading;
       default:
         // The five requests: each makes a change and starts planning it.
         return { change_id: 'ch-new', job_id: 'job-2' };
