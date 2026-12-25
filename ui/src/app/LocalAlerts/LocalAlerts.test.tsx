@@ -13,7 +13,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEvent } from '@/api/events';
 import type { Alert } from '@/api/types/monitor';
-import { fakeActivation, fakeAudio, fakeBroadcast } from './fakes.fixture';
+import { fakeActivation, fakeAudio, fakeBroadcast, fakeSpeech, LOCAL_VOICE } from './fakes.fixture';
 import { firing, quietAroundT0, screenChannel, T0 } from './harness.fixture';
 import { DEFAULT_PREFS } from './prefs';
 
@@ -223,7 +223,11 @@ describe('local alerts in the shell', () => {
     expect(listening.map(({ type }) => type)).toEqual(['storage']);
   });
 
-  it('an alert reaches the strip, the speakers, the bell and the tab, and stops at a choice made in the settings', async () => {
+  it('an alert reaches the strip, the speakers, the voice, the bell and the tab, and stops at a choice made in the settings', async () => {
+    const speech = fakeSpeech([LOCAL_VOICE]);
+    vi.stubGlobal('speechSynthesis', speech.apis.synthesis);
+    vi.stubGlobal('SpeechSynthesisUtterance', speech.apis.Utterance);
+    engine.answers['notify.channels.list'] = [screenChannel('builtin.screens', {}, { speak: true })];
     const { useToasts, setThisScreen, getThisScreen } = await openPage();
     await click(document.body);
     const alert = firing({ title: 'Core switch is not answering', device: 'CORE-SW1', lab: true });
@@ -237,6 +241,8 @@ describe('local alerts in the shell', () => {
     });
     await pass(2_000);
     expect(audio.frequencies().slice(0, 2)).toEqual([960, 770]);
+    await pass(3_000);
+    expect(speech.lines).toEqual(['Critical alert: Device down.']);
 
     // The page goes to the background: the tab carries a count and no name.
     expect(document.title).toBe('Devices · Nocturne');

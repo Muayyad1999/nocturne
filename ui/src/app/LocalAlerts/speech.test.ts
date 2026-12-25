@@ -68,8 +68,11 @@ describe('speech', () => {
     );
     // A name that ends its own sentence is not given another end.
     expect(spokenLine(alert({ rule_name: 'Is the core down?' }), PLAIN, 'firing')).toBe('Critical alert: Is the core down?');
+    // One of which nothing can be said leaves the severity, and where it is.
+    expect(spokenLine(alert({ rule_name: '🚨' }), DEVICE, 'firing')).toBe('Critical alert on CORE-SW1.');
     // The table's other rows.
     expect(burstLine(['critical', 'high', 'critical', 'medium', 'low'])).toBe('5 new alerts, 2 critical.');
+    expect(burstLine(['high', 'medium', 'low', 'high'], 1)).toBe('4 new alerts. 1 alert resolved.');
     expect(testSpokenLine('Nocturne screens')).toBe(
       'This is a test of the screen channel Nocturne screens. No device is in trouble.',
     );
@@ -261,14 +264,41 @@ describe('the speaker', () => {
     vi.useRealTimers();
   });
 
+  it('a line that is over does not cut a later one short, and none is said twice', () => {
+    vi.useFakeTimers();
+    const fake = fakeSynthesis([local]);
+    const cancel = vi.spyOn(fake.apis.synthesis, 'cancel');
+    const speaker = createSpeaker(fake.apis, () => {});
+    const options = { voice: null, volume: 70 };
+    speaker.say('first', options);
+    speaker.say('second', options);
+    vi.advanceTimersByTime(3_000);
+    fake.spoken[0]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    // The first one's time limit, four seconds after it began, went with it.
+    vi.advanceTimersByTime(3_000);
+    fake.spoken[1]?.onend?.(new Event('end') as SpeechSynthesisEvent);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(fake.spoken.map((utterance) => utterance.text)).toEqual(['first', 'second']);
+
+    speaker.say('stopped', options);
+    vi.advanceTimersByTime(3_000);
+    speaker.stop();
+    speaker.say('after it', options);
+    vi.advanceTimersByTime(3_000);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
   it('asks for the voices as soon as it is made: a browser loads them only when asked', () => {
     const fake = fakeSynthesis([local]);
     const voices = vi.spyOn(fake.apis.synthesis, 'getVoices');
     createSpeaker(fake.apis, () => {});
     expect(voices).toHaveBeenCalledTimes(1);
-    // No speech in this browser at all.
-    const none = createSpeaker({ synthesis: undefined, Utterance: undefined }, () => {});
-    expect(none.say('anything', { voice: null, volume: 70 }).pending()).toBe(false);
-    expect(() => none.stop()).not.toThrow();
+    // No speech in this browser, or half of it.
+    for (const missing of [{ synthesis: undefined, Utterance: undefined }, { synthesis: undefined }, { Utterance: undefined }]) {
+      const none = createSpeaker({ ...fake.apis, ...missing }, () => {});
+      expect(none.say('anything', { voice: null, volume: 70 }).pending()).toBe(false);
+      expect(() => none.stop()).not.toThrow();
+    }
   });
 });
