@@ -307,6 +307,34 @@ async fn a_device_name_finds_where_that_device_is_plugged_in() {
 }
 
 #[tokio::test]
+async fn ports_that_are_equally_likely_are_named_in_the_order_of_their_switches() {
+    let app = app();
+    // Added in another order, and with ids that are random.
+    for (host, name) in ["ACC10", "ACC2", "acc7", "ACC1", "ACC3", "ACC9"]
+        .into_iter()
+        .enumerate()
+    {
+        let id = device(&app, name, &format!("10.1.10.{host}"), "access", "HQ");
+        store(
+            &app,
+            &id,
+            vec![
+                (Kind::Interfaces, vec![access_port("Gi1/0/5", 10)]),
+                (Kind::MacTable, vec![mac_entry(HOST_MAC, "Gi1/0/5", 10)]),
+            ],
+        );
+    }
+    let found = locate(&app, HOST_MAC).await;
+    let switches: Vec<&str> = found
+        .locations
+        .iter()
+        .map(|location| location.device.as_str())
+        .collect();
+    assert_eq!(switches, ["ACC1", "ACC2", "ACC3", "acc7", "ACC9", "ACC10"]);
+    assert_eq!(found.best, Some(0));
+}
+
+#[tokio::test]
 async fn the_vendor_of_the_card_is_reported() {
     let net = three_switches();
     let found = locate(&net.app, HOST_IP).await;

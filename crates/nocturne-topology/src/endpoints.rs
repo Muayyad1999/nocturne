@@ -107,11 +107,16 @@ pub fn sightings(
     max_access_macs: usize,
 ) -> BTreeMap<String, Vec<Sighting>> {
     let mut found: BTreeMap<String, Vec<Sighting>> = BTreeMap::new();
-    // By name, because the ids are random: which of two equal ports is named
-    // first, and called the best, must not depend on them.
-    let mut devices: Vec<&String> = scope.iter().collect();
-    devices.sort_by_cached_key(|id| (collected.name_of(id).to_lowercase(), *id));
-    for device_id in devices {
+    // In the order of the inventory, which is by name, and not of the scope,
+    // which is by id. Ids are random: which of two equally likely ports is
+    // named first, and called the best, must not depend on them.
+    let in_scope = |id: &&String| scope.contains(*id);
+    for device_id in collected
+        .devices
+        .iter()
+        .map(|row| &row.device.id)
+        .filter(in_scope)
+    {
         let Some(aged) = collected.mac_table.get(device_id) else {
             continue;
         };

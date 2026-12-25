@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nocturne_app::App;
+use nocturne_app::util::now_ms;
 use nocturne_drivers::model::Kind;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -551,6 +552,38 @@ async fn a_view_of_one_lab_shows_that_lab_and_nothing_real() {
 }
 
 #[tokio::test]
+async fn a_wire_that_cannot_be_drawn_is_said_once_and_only_of_its_own_lab() {
+    let mut builder = with_labs(TWO_LABS);
+    builder
+        .router
+        .add("labs.links", |_: App, _: NoParams| async move {
+            Ok(json!([{
+                "lab_id": "branch", "lab": "Branch", "link": 1, "up": true, "running": true,
+                "a": {"device_id": null, "node": "R8", "interface": "Gi0/1"},
+                "b": {"device_id": null, "node": "R9", "interface": "Gi0/2"},
+            }]))
+        });
+    let app = builder.build();
+    small_campus(&app, REAL);
+    small_campus(&app, TWIN);
+    small_campus(&app, BRANCH);
+    let not_drawn = async |params: Value| -> Vec<Value> {
+        rows(&call(&app, "topology.get", params).await, "warnings")
+            .iter()
+            .filter(|text| text.as_str().expect("a sentence").contains("not drawn"))
+            .cloned()
+            .collect()
+    };
+    let said = [json!(
+        "lab `Branch` has a link to a node that is not in the inventory, so it is not drawn"
+    )];
+    assert_eq!(not_drawn(Value::Null).await, said);
+    let of = |lab_id: &str| json!({"filter": {"lab_id": lab_id}});
+    assert_eq!(not_drawn(of("branch")).await, said);
+    assert_eq!(not_drawn(of("campus")).await, Vec::<Value>::new());
+}
+
+#[tokio::test]
 async fn a_lab_goes_by_its_id_when_nobody_can_say_its_name() {
     // A build without the lab feature, over an inventory that has its devices.
     let app = app();
@@ -619,6 +652,47 @@ async fn the_neighbours_of_a_real_switch_are_real() {
         .map(|row| row["peer"]["name"].as_str().expect("a name"))
         .collect();
     assert_eq!(peers, ["Campus/SW1", "Campus/SW2", "Campus/R1"]);
+}
+
+#[tokio::test]
+async fn a_device_is_looked_for_among_the_real_ones_first_and_no_reference_means_none() {
+    let app = with_labs(CAMPUS).build();
+    // Both simulated devices were there first: one somebody gave the address of
+    // a real switch, and one of a lab, which has none.
+    let copy = inventory::create(
+        &app,
+        DeviceInput {
+            name: Some("Copy of SW1".to_string()),
+            address: Some("10.0.0.2".to_string()),
+            transport: Some(Transport::Sim),
+            ..DeviceInput::default()
+        },
+    )
+    .expect("the device is created")
+    .device;
+    lab_device(&app, "campus", "Campus", "SPARE", "access");
+    let next = now_ms() + 1;
+    while now_ms() < next {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let real = small_campus(&app, REAL);
+    let whose = async |reference: &str| {
+        asked(&app, "topology.neighbors", json!({"device_id": reference})).await
+    };
+    assert_eq!(whose("10.0.0.2").await["device_id"], json!(real.sw1));
+    assert_eq!(whose(&copy.name).await["device_id"], json!(copy.id));
+    assert_eq!(whose(&copy.id).await["device_id"], json!(copy.id));
+    for nothing in ["", "  "] {
+        let refused = whose(nothing).await;
+        assert_eq!(refused["message"], "say which device", "{refused:#}");
+    }
+    let drawn = call(
+        &app,
+        "topology.manual.save",
+        json!({"a": {"device": "10.0.0.2"}, "b": {"device": "CORE1"}}),
+    )
+    .await;
+    assert_eq!(drawn["a"]["device"], json!(real.sw1), "{drawn:#}");
 }
 
 #[tokio::test]
@@ -1524,6 +1598,47 @@ async fn placing_something_in_a_lab_moves_nothing_in_the_real_network() {
     let after = call(&app, "topology.get", Value::Null).await;
     assert_eq!(places(&after, false), places(&before, false));
     assert_eq!(places(&after, true)[&twin.core1].x, core.x + 40.0);
+}
+
+#[tokio::test]
+async fn nothing_is_arranged_on_top_of_what_somebody_pinned_in_another_network() {
+    let app = with_labs(CAMPUS).build();
+    let real = small_campus(&app, REAL);
+    let twin = small_campus(&app, TWIN);
+    let arranged = call(&app, "topology.autolayout", json!({})).await;
+    // The core of the lab, right where the real one is drawn, and a real
+    // switch where the lab has one.
+    let place = |id: &str| -> Position {
+        let at = arranged["positions"][id].clone();
+        Position {
+            pinned: true,
+            ..serde_json::from_value(at).expect("a position")
+        }
+    };
+    let pinned = BTreeMap::from([
+        (twin.core1.clone(), place(&real.core1)),
+        (real.sw2.clone(), place(&twin.sw1)),
+    ]);
+    call(
+        &app,
+        "topology.layout.save",
+        json!({"positions": pinned.clone()}),
+    )
+    .await;
+    for algorithm in ["layered", "force", "radial"] {
+        let params = json!({"algorithm": algorithm, "save": false});
+        let answer = call(&app, "topology.autolayout", params).await;
+        let positions: BTreeMap<String, Position> =
+            serde_json::from_value(answer["positions"].clone()).expect("positions");
+        for (id, at) in &pinned {
+            assert_eq!(
+                (positions[id].x, positions[id].y),
+                (at.x, at.y),
+                "{algorithm} moved a pin"
+            );
+        }
+        assert_eq!(layout::overlapping(&positions), None, "{algorithm}");
+    }
 }
 
 #[tokio::test]
