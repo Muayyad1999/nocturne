@@ -1,0 +1,274 @@
+// @vitest-environment happy-dom
+/**
+ * The side panels where a real network and a lab have the same addresses: an
+ * answer says which of them it is about, and offers the other.
+ */
+
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { RpcError } from '@/api/errors';
+import type {
+  Graph,
+  InNetwork,
+  LabNetwork,
+  Located,
+  Location,
+  Node,
+  Trace,
+} from '@/api/types/topology';
+import { HostPanel, type HostPanelProps } from './HostPanel';
+import { PathPanel, type PathPanelProps } from './PathPanel';
+import { Warnings } from './Warnings';
+
+const campus: LabNetwork = { lab_id: 'l1', name: 'Campus' };
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+
+function render(element: React.ReactElement): void {
+  if (!host) {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+  }
+  act(() => root?.render(element));
+}
+
+/** The words on the screen, one space between any two. */
+function words(): string {
+  return (host?.textContent ?? '').replace(/\s+/g, ' ');
+}
+
+function press(name: string): void {
+  const found = [...document.querySelectorAll('button')].find(
+    (candidate) => (candidate.getAttribute('aria-label') ?? candidate.textContent) === name,
+  );
+  if (!found) throw new Error(`no button called “${name}”`);
+  act(() => found.click());
+}
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+});
+
+function location(device: string): Location {
+  return {
+    device_id: device,
+    device,
+    interface: 'GigabitEthernet1/0/5',
+    vlan: 10,
+    kind: 'access',
+    seen_at: 0,
+    macs_on_port: 1,
+    entry_kind: 'dynamic',
+    why: 'the port is configured as an access port',
+  };
+}
+
+function located(network: InNetwork, also_in: InNetwork[], device: string): Located {
+  return {
+    network,
+    also_in,
+    ip: '10.1.10.55',
+    locations: [location(device)],
+    best: 0,
+    how: [],
+  };
+}
+
+describe('find a host', () => {
+  const asked: InNetwork[] = [];
+  const panel = (props: Partial<HostPanelProps>) => (
+    <HostPanel
+      query="10.1.10.55"
+      located={undefined}
+      pending={false}
+      error={null}
+      several
+      onSelectDevice={() => undefined}
+      onLook={(network) => asked.push(network)}
+      {...props}
+    />
+  );
+
+  beforeEach(() => {
+    asked.length = 0;
+  });
+
+  it('says whose port it is, and offers the lab that has the address too', () => {
+    render(panel({ located: located(null, [campus], 'SW1') }));
+    expect(words()).toContain('This is about the real network.');
+    expect(words()).toContain('The lab Campus has this address too.');
+    press('Look there, in the lab Campus');
+    expect(asked).toEqual([campus]);
+  });
+
+  it('marks the answer of a lab as one, and leads back to the real network', () => {
+    render(panel({ located: located(campus, [null], 'Campus/SW1') }));
+    expect(words()).toContain('LAB');
+    expect(words()).toContain('This is about the lab Campus.');
+    expect(words()).toContain('The real network has this address too.');
+    press('Look there, in the real network');
+    expect(asked).toEqual([null]);
+  });
+
+  it('offers the lab when the real network has never seen the address', () => {
+    const error = new RpcError('not_found', 'no collected ARP table of this network has it', {
+      query: '10.1.10.55',
+      step: 'arp',
+      network: null,
+      also_in: [campus],
+    });
+    render(panel({ error }));
+    expect(words()).toContain('Nothing found for “10.1.10.55”');
+    expect(words()).toContain('no collected ARP table of this network has it');
+    press('Look there, in the lab Campus');
+    expect(asked).toEqual([campus]);
+  });
+
+  it('says nothing about networks where there is only a lab', () => {
+    render(panel({ located: located(campus, [], 'Campus/SW1'), several: false }));
+    expect(words()).toContain('The port it decided on');
+    expect(words()).not.toContain('This is about');
+    expect(document.querySelector('[aria-label="Which network this is about"]')).toBeNull();
+  });
+
+  it('says that an answer is a lab’s although no other network could have given it', () => {
+    render(panel({ located: located(campus, [], 'Campus/SW1') }));
+    expect(words()).toContain('This is about the lab Campus.');
+    expect(words()).not.toContain('Look there');
+  });
+
+  it('shows a plain failure as it is, with nothing to look for elsewhere', () => {
+    render(panel({ error: new RpcError('unavailable', 'Nocturne is not reachable.') }));
+    expect(words()).toContain('Nocturne is not reachable.');
+    expect(words()).not.toContain('This is about');
+  });
+});
+
+function node(id: string, extra: Partial<Node> = {}): Node {
+  return {
+    id,
+    kind: 'switch',
+    name: id,
+    device_id: id,
+    lab: false,
+    status: 'up',
+    unmanaged: false,
+    x: 0,
+    y: 0,
+    pinned: false,
+    ...extra,
+  };
+}
+
+function graph(nodes: Node[], extra: Partial<Graph> = {}): Graph {
+  return {
+    nodes,
+    links: [],
+    groups: [],
+    warnings: [],
+    stats: { devices: nodes.length, links: 0, unmanaged: 0, stale_devices: 0, endpoints: 0 },
+    generated_at: 0,
+    data_age: {},
+    layer: 'physical',
+    view: 'default',
+    ...extra,
+  };
+}
+
+const simulated = (id: string, extra: Partial<Node> = {}) =>
+  node(id, { lab: true, network: campus, ...extra });
+
+describe('trace a path', () => {
+  const trace = (network: InNetwork, also_in: InNetwork[]): Trace => ({
+    network,
+    also_in,
+    from: 'SW1',
+    to: 'SW2',
+    hops: [],
+    complete: true,
+    notes: [],
+  });
+  const panel = (props: Partial<PathPanelProps>) => (
+    <PathPanel
+      graph={graph([node('SW1'), simulated('Campus/SW1')])}
+      from="SW1"
+      to="SW2"
+      onFrom={() => undefined}
+      onTo={() => undefined}
+      asked
+      trace={undefined}
+      pending={false}
+      error={null}
+      onTrace={() => undefined}
+      onClear={() => undefined}
+      onLook={() => undefined}
+      {...props}
+    />
+  );
+
+  it('offers to follow it in the lab that has both ends too', () => {
+    const asked: InNetwork[] = [];
+    render(panel({ trace: trace(null, [campus]), onLook: (network) => asked.push(network) }));
+    expect(words()).toContain('This is about the real network.');
+    expect(words()).toContain('The lab Campus has both ends too.');
+    press('Look there, in the lab Campus');
+    expect(asked).toEqual([campus]);
+  });
+
+  it('says that a path is in a lab, and says nothing where there is only the lab', () => {
+    render(panel({ trace: trace(campus, []) }));
+    expect(words()).toContain('This is about the lab Campus.');
+    render(panel({ trace: trace(campus, []), graph: graph([simulated('Campus/SW1')]) }));
+    expect(words()).not.toContain('This is about');
+  });
+});
+
+describe('how old the data is', () => {
+  const day = 86_400_000;
+  const band = (nodes: Node[]) => (
+    <Warnings
+      graph={graph(nodes, {
+        data_age: { oldest_at: 1 },
+        stats: {
+          devices: nodes.length,
+          links: 0,
+          unmanaged: 0,
+          stale_devices: nodes.filter((entry) => entry.stale).length,
+          endpoints: 0,
+        },
+      })}
+      staleAfterHours={24}
+      now={3 * day}
+      onRefresh={() => undefined}
+      refreshing={false}
+    />
+  );
+
+  it('says that it is a lab whose data is old, and not the real network', () => {
+    render(
+      band([
+        node('SW1'),
+        simulated('Campus/SW1', { stale: true }),
+        simulated('Campus/SW2', { stale: true }),
+      ]),
+    );
+    expect(words()).toContain('2 devices past the 24-hour limit, all in the lab Campus.');
+  });
+
+  it('makes no such claim when a real device is among them, or there is only the lab', () => {
+    render(band([node('SW1', { stale: true }), simulated('Campus/SW1', { stale: true })]));
+    expect(words()).toContain('2 devices past the 24-hour limit.');
+    render(band([simulated('Campus/SW1', { stale: true })]));
+    expect(words()).toContain('1 device past the 24-hour limit.');
+  });
+});

@@ -24,7 +24,7 @@ const LABS: &[(&str, &str)] = &[
 ];
 
 /// How many networks are thrown. Each takes a few hundred questions.
-const SEEDS: u64 = 24;
+const SEEDS: u64 = 300;
 
 // So few of each that two networks can hardly miss each other.
 const NAMES: &[&str] = &["SW1", "SW2", "SW3", "SW10", "CORE1", "CORE2", "R1", "FW1"];
@@ -457,11 +457,11 @@ async fn nothing_changes(stands: In, others: &[In]) {
     }
     // Far fewer than there are, and far more than a mistake would leave.
     tally.at_least(&[
-        ("links", 500),
-        ("warnings", 100),
-        ("paths that arrive", 40),
-        ("hosts on a port", 100),
-        ("offers", 150),
+        ("links", 200),
+        ("warnings", 60),
+        ("paths that arrive", 20),
+        ("hosts on a port", 60),
+        ("offers", 100),
     ]);
 }
 

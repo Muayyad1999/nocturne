@@ -23,7 +23,16 @@ function hop(name: string, extra: Partial<Hop> = {}): Hop {
 }
 
 function trace(hops: Hop[], extra: Partial<Trace> = {}): Trace {
-  return { from: 'a', to: 'b', hops, complete: true, notes: [], ...extra };
+  return {
+    network: null,
+    also_in: [],
+    from: 'a',
+    to: 'b',
+    hops,
+    complete: true,
+    notes: [],
+    ...extra,
+  };
 }
 
 const nodes = [
@@ -143,6 +152,34 @@ describe('a path drawn on the graph', () => {
     const host = node('h:1', { name: '10.10.30.100', address: '10.10.30.100', device_id: undefined });
     const overlay = traceOverlay(trace([hop('10.10.30.100')]), [...nodes, host], links);
     expect(overlay?.steps[0]?.node?.id).toBe('h:1');
+  });
+});
+
+describe('a path beside a lab that has the same hosts', () => {
+  const campus = { lab_id: 'campus', name: 'Campus' };
+  const host = (id: string, extra: Partial<Node> = {}) =>
+    node(id, { name: '10.10.30.100', address: '10.10.30.100', device_id: undefined, ...extra });
+  const simulated = host('h:1@campus', { lab: true, network: campus, x: 5_000 });
+
+  it('does not end in the lab when the real host is not on the drawing', () => {
+    const overlay = traceOverlay(
+      trace([hop('DS1', { device_id: 'ds1' }), hop('10.10.30.100')]),
+      [...nodes, simulated],
+      links,
+    );
+    expect(overlay?.steps[1]?.node).toBeUndefined();
+    expect(overlay?.segments).toHaveLength(0);
+    expect([...(overlay?.onPath ?? [])]).toEqual(['ds1']);
+  });
+
+  it('is drawn over the lab’s own host when it was followed there', () => {
+    // The lab's is the later of the two in the list.
+    const overlay = traceOverlay(
+      trace([hop('10.10.30.100')], { network: campus }),
+      [...nodes, host('h:1'), simulated],
+      links,
+    );
+    expect(overlay?.steps[0]?.node?.id).toBe('h:1@campus');
   });
 });
 

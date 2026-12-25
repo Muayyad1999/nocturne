@@ -85,6 +85,21 @@ function session(extra: Partial<SessionInfo> = {}): SessionInfo {
 }
 
 describe('a node that cannot be given a session says why', () => {
+  it('does not send anybody to add to the inventory what only a lab has seen', () => {
+    const offer = sessionOffer(
+      node('u:ap-lobby@campus', {
+        name: 'AP-LOBBY',
+        unmanaged: true,
+        lab: true,
+        network: { lab_id: 'campus', name: 'Campus' },
+      }),
+      undefined,
+      undefined,
+    );
+    expect(offer.ok === false && offer.why).toContain('of the lab Campus');
+    expect(offer.ok === false && offer.why).not.toContain('Add it');
+  });
+
   it('tells an unmanaged neighbour apart from a host and from a name somebody typed', () => {
     const neighbour = sessionOffer(node('u:1', { name: 'SW-CUPBOARD', unmanaged: true }), undefined, undefined);
     expect(neighbour.ok).toBe(false);

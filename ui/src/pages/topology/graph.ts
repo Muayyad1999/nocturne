@@ -587,12 +587,15 @@ export function groupBounds(members: readonly Node[]): Bounds | null {
  * both names is the same information and one line.
  */
 export function drawableGroups(groups: readonly Group[]): { id: string; kind: GroupKind; label: string; nodes: string[] }[] {
+  // The site a lab's devices are given is called after the lab: `Lab: Campus`
+  // and `Lab Campus` are one name, and one outline says it once.
+  const words = (label: string) => label.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
   const byMembers = new Map<string, { id: string; kind: GroupKind; label: string; nodes: string[] }>();
   for (const group of groups) {
     const key = [...group.nodes].sort().join('\u0000');
     const seen = byMembers.get(key);
     if (seen) {
-      seen.label = `${seen.label} · ${group.label}`;
+      if (words(seen.label) !== words(group.label)) seen.label = `${seen.label} · ${group.label}`;
       continue;
     }
     byMembers.set(key, { id: group.id, kind: group.kind, label: group.label, nodes: [...group.nodes] });
@@ -676,6 +679,18 @@ export function facetsOf(graph: Graph | undefined): { sites: string[]; roles: st
     sites: [...sites].sort((a, b) => a.localeCompare(b)),
     roles: [...roles].sort((a, b) => a.localeCompare(b)),
   };
+}
+
+/**
+ * Whether a node can be made a device: a neighbour another device reported.
+ *
+ * An endpoint learnt from a MAC table is a printer or a laptop, and an end of a
+ * drawn link is a name somebody typed: neither is something to try to log in
+ * to. What a lab's device has seen is in the lab and nowhere else — in the
+ * inventory it would be a real device that does not exist.
+ */
+export function canBeAdded(node: Pick<Node, 'id' | 'unmanaged' | 'network'>): boolean {
+  return node.unmanaged && node.id.startsWith('u:') && !node.network;
 }
 
 /** The device ids in the drawing: what "Refresh data" collects from. */

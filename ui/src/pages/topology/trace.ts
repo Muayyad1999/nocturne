@@ -10,11 +10,14 @@
  *
  * A hop the drawing does not contain (a host that was never collected, a next
  * hop belonging to nobody we manage) is not invented as a node: it becomes the
- * end of the line, which is what it is.
+ * end of the line, which is what it is. Nor is it looked for in another
+ * network: a lab has a host of the same address, and a path that ends there on
+ * the drawing would say the real one goes into the lab.
  */
 
 import type { Hop, Link, Node, Trace } from '@/api/types/topology';
 import { centre, edgeExit, type Point } from './graph';
+import { sameNetwork } from './network';
 
 export interface TraceStep {
   hop: Hop;
@@ -88,8 +91,9 @@ export function traceOverlay(
   links: readonly Link[],
 ): TraceOverlay | null {
   if (!trace) return null;
+  const here = nodes.filter((node) => sameNetwork(node.network, trace.network));
   const steps: TraceStep[] = trace.hops.map((hop, index) => {
-    const node = nodeFor(hop, nodes);
+    const node = nodeFor(hop, here);
     return node ? { hop, node, index: index + 1 } : { hop, index: index + 1 };
   });
 

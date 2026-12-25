@@ -13,10 +13,13 @@
  * suggestions, because `topology.path` takes a device id, a name *or* an IP
  * address, and tracing to an address nobody manages is one of the questions
  * worth asking.
+ *
+ * A path stays in one network. The panel says in which when there is another
+ * it could have been in, and offers to follow it there.
  */
 
 import { CircleSlash, Flag, Route } from 'lucide-react';
-import type { Graph, Trace } from '@/api/types/topology';
+import type { Graph, InNetwork, Trace } from '@/api/types/topology';
 import type { RpcError } from '@/api/errors';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
@@ -25,6 +28,8 @@ import { Icon } from '@/design/Icon';
 import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
 import { plural } from '@/lib/format';
+import { Elsewhere } from './Elsewhere';
+import { severalNetworks } from './network';
 import styles from './PathPanel.module.css';
 import { viaLabel } from './trace';
 
@@ -41,6 +46,8 @@ export interface PathPanelProps {
   error: RpcError | null;
   onTrace: () => void;
   onClear: () => void;
+  /** Follow the same path in another network. */
+  onLook: (network: InNetwork) => void;
 }
 
 const SUGGESTIONS = 'topology-path-devices';
@@ -57,6 +64,7 @@ export function PathPanel({
   error,
   onTrace,
   onClear,
+  onLook,
 }: PathPanelProps) {
   const names = [...new Set(graph.nodes.map((node) => node.name))].sort((one, other) =>
     one.localeCompare(other),
@@ -130,7 +138,18 @@ export function PathPanel({
 
       {error && <p className={styles.error}>{error.message}</p>}
 
-      {trace && !pending && <TraceResult trace={trace} />}
+      {trace && !pending && (
+        <>
+          <Elsewhere
+            network={trace.network}
+            alsoIn={trace.also_in}
+            what="both ends"
+            several={severalNetworks(graph.nodes)}
+            onLook={onLook}
+          />
+          <TraceResult trace={trace} />
+        </>
+      )}
     </section>
   );
 }

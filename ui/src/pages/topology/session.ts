@@ -43,7 +43,7 @@ export type SessionDevice = Pick<Device, 'id' | 'transport' | 'address' | 'crede
  * would be worse than letting `terminal.open` say so itself.
  */
 export function sessionOffer(
-  node: Pick<Node, 'id' | 'name' | 'device_id' | 'unmanaged'>,
+  node: Pick<Node, 'id' | 'name' | 'device_id' | 'unmanaged' | 'network'>,
   device: SessionDevice | undefined,
   lab: LabView | undefined,
 ): SessionOffer {
@@ -117,12 +117,15 @@ export function sessionOffer(
 }
 
 /** Why a node that is not a device cannot be logged in to. Its id says which kind it is. */
-function notADevice(node: Pick<Node, 'id' | 'name'>): string {
+function notADevice(node: Pick<Node, 'id' | 'name' | 'network'>): string {
   if (node.id.startsWith('h:')) {
     return 'This is a host learnt from a MAC table, not a device Nocturne manages. There is no session to open on it.';
   }
   if (node.id.startsWith('m:')) {
     return 'This end of a link is a name somebody typed, not a device. There is nothing to log in to.';
+  }
+  if (node.network) {
+    return `${node.name} is something a device of the lab ${node.network.name} has seen, and not one of the lab’s own devices. There is no console to open on it.`;
   }
   return `A neighbour protocol reported ${node.name}, but it is not in the inventory. Add it as a device and give it a credential, and a terminal becomes possible.`;
 }

@@ -4,6 +4,7 @@ import {
   NODE_H,
   NODE_W,
   bows,
+  canBeAdded,
   dataAge,
   drawableGroups,
   deviceIdsOf,
@@ -272,9 +273,37 @@ describe('group outlines', () => {
     expect(drawn[0]?.label).toBe('HQ · Lab 1');
   });
 
+  it('says the name of a lab once, although its site is called after it too', () => {
+    const campus = (id: string, label: string) => ({ ...lab, id, label });
+    const drawn = drawableGroups([
+      campus('site:Lab: Campus@campus', 'Lab: Campus'),
+      campus('lab:campus', 'Lab Campus'),
+    ]);
+    expect(drawn.map((group) => group.label)).toEqual(['Lab: Campus']);
+  });
+
   it('keeps groups that cover different nodes, biggest first', () => {
     const drawn = drawableGroups([subnet, site]);
     expect(drawn.map((group) => group.id)).toEqual(['site:HQ', 'net']);
+  });
+});
+
+describe('what can be made a device', () => {
+  const network = { lab_id: 'campus', name: 'Campus' };
+
+  it('is a neighbour somebody can walk to', () => {
+    expect(canBeAdded(node('u:ap-lobby', { unmanaged: true }))).toBe(true);
+  });
+
+  it('is nothing a lab has seen, which would be a real device that does not exist', () => {
+    expect(canBeAdded(node('u:ap-lobby@campus', { unmanaged: true, lab: true, network }))).toBe(
+      false,
+    );
+  });
+
+  it('is neither a host from a MAC table nor a name somebody typed', () => {
+    expect(canBeAdded(node('h:001b21aa0055', { unmanaged: true }))).toBe(false);
+    expect(canBeAdded(node('m:isp uplink', { unmanaged: true }))).toBe(false);
   });
 });
 

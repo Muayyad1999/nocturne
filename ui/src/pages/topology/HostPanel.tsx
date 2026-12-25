@@ -9,24 +9,35 @@
  * so in `how`. This panel prints `how` in full, marks the port it decided on,
  * and keeps the dismissed sightings visible underneath — a guess that hides
  * its workings is worse than no answer.
+ *
+ * The answer is about one network. Where a lab has the address too, the panel
+ * says so and offers to look there; a port nobody can walk to is never in the
+ * list of a real host.
  */
 
 import { MapPin, Search } from 'lucide-react';
-import type { Located, Location } from '@/api/types/topology';
+import type { InNetwork, Located, Location } from '@/api/types/topology';
 import type { RpcError } from '@/api/errors';
 import { Badge } from '@/design/Badge';
 import { EmptyState } from '@/design/EmptyState';
 import { Skeleton } from '@/design/Skeleton';
 import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
+import { Elsewhere } from './Elsewhere';
 import styles from './HostPanel.module.css';
+import { answerFromDetails } from './network';
+import { classify } from './search';
 
 export interface HostPanelProps {
   query: string;
   located: Located | undefined;
   pending: boolean;
   error: RpcError | null;
+  /** There is more than one network on the map. */
+  several: boolean;
   onSelectDevice: (deviceId: string) => void;
+  /** Ask the same question in another network. */
+  onLook: (network: InNetwork) => void;
 }
 
 const KIND_WORD: Record<Location['kind'], string> = {
@@ -35,7 +46,15 @@ const KIND_WORD: Record<Location['kind'], string> = {
   uplink: 'uplink',
 };
 
-export function HostPanel({ query, located, pending, error, onSelectDevice }: HostPanelProps) {
+export function HostPanel({
+  query,
+  located,
+  pending,
+  error,
+  several,
+  onSelectDevice,
+  onLook,
+}: HostPanelProps) {
   if (query.trim() === '') {
     return (
       <section className={styles.panel} aria-label="Find a host">
@@ -48,6 +67,10 @@ export function HostPanel({ query, located, pending, error, onSelectDevice }: Ho
     );
   }
 
+  const from = error
+    ? answerFromDetails(error.details)
+    : located && { network: located.network, alsoIn: located.also_in };
+
   return (
     <section className={styles.panel} aria-label="Find a host">
       {pending && (
@@ -59,14 +82,26 @@ export function HostPanel({ query, located, pending, error, onSelectDevice }: Ho
       )}
 
       {/* `not_found` is an answer, not a breakage: it is the engine's sentence. */}
-      {error && (
+      {error && !pending && (
         <div className={styles.nothing}>
           <h3>Nothing found for “{query}”</h3>
           <p>{error.message}</p>
         </div>
       )}
 
-      {located && !pending && <Answer located={located} onSelectDevice={onSelectDevice} />}
+      {/* Before the answer: whose port it is comes before which port it is. */}
+      {from && !pending && (
+        <Elsewhere
+          {...from}
+          what={classify(query).kind === 'name' ? 'a device of this name' : 'this address'}
+          several={several}
+          onLook={onLook}
+        />
+      )}
+
+      {located && !error && !pending && (
+        <Answer located={located} onSelectDevice={onSelectDevice} />
+      )}
     </section>
   );
 }
