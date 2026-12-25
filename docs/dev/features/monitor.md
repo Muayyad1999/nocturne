@@ -530,9 +530,9 @@ until the check's own next run, on its own schedule.
 | `checks.run_now` | `{id? , ids?, device_id?}` → `{ran, checks: [{check_id, name, kind, status, previous, changed, code, message, rtt_ms, facts} \| {check_id, name, kind, skipped, error} \| {check_id, name, kind, error}]}` — runs inline, bounded by `concurrency`, at most 50. `ran` counts the checks that ran and were recorded. A check that is not being watched is not run: `skipped` is `disabled`, `monitoring_off` or `checks_off` and `error` says which switch. A check edited or deleted while it ran has `error` alone. |
 | `checks.history` | `{id, since?, until?, limit?}` → `{current: CheckState, events: [{at, status, previous, held_s?, code, message}], events_total, truncated, summary: {up_s, warning_s, down_s, cannot_run_s, unknown_s, measured_s, availability_pct?, down_count, last_down_at?, last_down_for_s?}, series}` — `events` is the newest `limit` changes in the window, oldest first; `summary` is computed from all `events_total` of them |
 | `checks.kinds` | → what a form can offer: each kind with its default timeout and whether it sees certificates |
-| `alerts.summary` | → `{open, by_severity, newest, on_screens: {firing, worst}}` — `on_screens.firing` counts the open alerts in state `firing` (snoozed ones included: a snooze silences, it does not answer) whose `screens` holds at least one screen channel that exists and is switched on now; `worst` is the highest severity among them, `null` when there are none. It is what the desktop's tray and badge show, so a channel switched off takes its alerts out at once (Notifications, *Screen channels*) |
+| `alerts.summary` | → `{open, by_severity, newest, on_screens: {firing, worst}}` — every open alert is counted, however many there are (`alerts.list` gives at most 2,000). `on_screens.firing` counts the open alerts in state `firing` (snoozed ones included: a snooze silences, it does not answer) whose `screens` holds at least one screen channel that exists and is switched on now; `worst` is the highest severity among them, `null` when there are none. It is what the desktop's tray and badge show, so a channel switched off takes its alerts out at once (Notifications, *Screen channels*) |
 | `maintenance.list` / `.save` / `.delete` | windows that mute alerts: `{id, name, scope, starts_at, ends_at, recurring?: weekly}` |
-| `notify.channels.list` / `.save` / `.delete` / `.test` | `.list` → `[Channel & {refused: String?}]` by name; `refused` is why nothing is sent to the channel as it is stored (the words of `nothing was sent: <why>`), or `null` — always `null` for a screen channel. `.save {id?, name, kind, enabled?, min_severity?, email?, url?, password?, own_network?, screen?}` → `Channel`. `url` (the URL kinds) and `password` (e-mail) go to the vault and are never returned: absent leaves what is stored, `""` clears it. `min_severity` left out of a new channel is `info`, and `high` for a screen channel. `screen` is a screen channel's settings: absent or `null` keeps what is stored (the defaults for a new one), given it replaces what is stored whole, a field it leaves out taking its default; `builtin` is not a parameter. The kind changes only within a family — the URL kinds, e-mail, screen. A refusal is `invalid` with `details.field` naming the field it is about (`name`, `kind`, `url`, `own_network`, `host`, `from`, `to`, `starttls`, and for screen channels `password`, `email`, `screen`, `repeat_every_s`, `repeat_max`, `quiet`); nothing is written when a save is refused. `.delete {id}` → `{deleted: true}`; `forbidden` for the built-in screen channel. `.test {id}` → `{sent: true, attempts}`, or `unavailable` saying what happened in words; when the channel as stored may not be sent to, the message starts `nothing was sent:` and says why, and no attempt is made. A screen channel's test sends nothing over the network: it publishes `notify.screen_tested` and answers `{sent: true, attempts: 1}`. See Notifications, below |
+| `notify.channels.list` / `.save` / `.delete` / `.test` | `.list` → `[Channel & {refused: String?}]` by name; `refused` is why nothing is sent to the channel as it is stored (the words of `nothing was sent: <why>`), or that the vault does not give its secret, or `null` — always `null` for a screen channel. `.save {id?, name, kind, enabled?, min_severity?, email?, url?, password?, own_network?, screen?}` → `Channel`. `url` (the URL kinds) and `password` (e-mail) go to the vault and are never returned: absent leaves what is stored, `""` clears it. `min_severity` left out of a new channel is `info`, and `high` for a screen channel. `screen` is a screen channel's settings: absent or `null` keeps what is stored (the defaults for a new one), given it replaces what is stored whole, a field it leaves out taking its default; `builtin` is not a parameter. The kind changes only within a family — the URL kinds, e-mail, screen. A refusal is `invalid` with `details.field` naming the field it is about (`name`, `kind`, `url`, `own_network`, `host`, `from`, `to`, `starttls`, and for screen channels `password`, `email`, `screen`, `repeat_every_s`, `repeat_max`, `quiet`); nothing is written when a save is refused. `.delete {id}` → `{deleted: true}`; `forbidden` for the built-in screen channel. `.test {id}` → `{sent: true, attempts}`, or `unavailable` saying what happened in words; when the channel as stored may not be sent to, the message starts `nothing was sent:` and says why, and no attempt is made. A screen channel's test sends nothing over the network: it publishes `notify.screen_tested` and answers `{sent: true, attempts: 1}`. See Notifications, below |
 
 ```rust
 struct Alert { id, rule_id?, rule_name, device_id?, device?, instance?, severity: info|low|medium|high|critical,
@@ -593,17 +593,52 @@ resolve. When a device is down, its interface/threshold alerts are not raised
 whoever raises it, an alert about a lab device is announced only when
 `notify_for_lab` says so (see Notifications).
 
-**The rules stand down for a device whose monitoring is off**
-(`rules::stand_down`). An alert is a claim that something is wrong now, kept
-true by the next poll or run, and such a device has no next one. When
-`monitor.enabled` is switched off (the `devices.changed` event), every alert
-the rules have open on the device is resolved with a note that says so —
-its resolved notice goes out if its firing notice did — and any evaluation
-that still reaches the device (`monitor.poll_now` polls whatever it is given;
-`checks.save` evaluates) raises nothing and resolves the same way. Alerts
-raised by other features through `alerts.raise`, and configuration-change
-alerts (a record of something that happened), are left alone. Switching
-monitoring back on starts from the next poll and the next run.
+**The rules stand down where they no longer look** (`rules::stand_down`). An
+alert is a claim that something is wrong now, kept true by the next poll or
+run. There is no next one when `monitor.enabled` is switched off for the
+device, and none when the rule is switched off, deleted, or no longer covers
+the device — its scope was edited, or the device moved to another site, role
+or tag. Whatever the rule has open there is then resolved, with a note that
+says which of these it was, and its resolved notice goes out if its firing
+notice did: whoever switches a rule off to have quiet has quiet, on every
+screen, and no incident stays open in a chat or a pager. The monitor's event
+task does it, on `devices.changed` and on `monitor.status_changed {what:
+"rules"}`, not the call that saves the rule, which answers at once however
+many alerts there are to end. It is done again at the end of every
+evaluation, on the device and the rules as they are by then, so an alert
+raised by an evaluation that was under way does not outlive its rule; and
+`monitor.poll_now` and `checks.save`, which still evaluate a device whose
+monitoring is off, raise nothing on it.
+
+Alerts raised by other features through `alerts.raise` are left alone. So are
+configuration-change alerts, a record of something that happened, until their
+rule is deleted. A rule that is deleted leaves the channels it named on the
+alerts it has open (`Alert.notify`): the end of each goes to whom the rule
+told, and not to everybody, whoever ends it and whenever. Switched on again,
+a rule or a device starts from the next poll and the next run, and a
+condition waits out its `for_s` from nothing.
+
+**A deleted device's alerts end before they go** (`alerts::forget_device`).
+Its alerts are dropped with it, and the open ones are resolved first, whoever
+raised them, with a note that says why: `alerts.changed` for each, and the
+resolved notice of those whose firing notice went out. Dropped without a
+word, an alert would leave every screen it rang on ringing about a row that
+is no longer there to acknowledge, and an incident in a chat or a pager that
+never closes. None comes after them: raising asks, inside the transaction
+that writes the alert, whether the inventory still has the device
+(`not_found` otherwise), so an evaluation that was under way when it was
+deleted adds nothing.
+
+**What was not heard is looked for.** All of this, a device deleted or taken
+off monitoring and a rule that stopped looking, is heard of from the event
+bus, and an event can be missed: the application closes a moment after the
+click, or the bus has dropped it by the time this feature gets to it (it
+keeps so many, and one busy terminal fills it). So what the open alerts are
+about is compared with the inventory and the rules at every start and
+whenever this feature has fallen behind the bus, and what those events would
+have ended is ended then.
+An inventory that cannot be read is not a device that is gone: its alerts
+stay.
 
 **One key, one open alert** holds under concurrency: looking for the open
 alert and writing the new one (or the counted one, the acknowledged one, the
@@ -725,7 +760,13 @@ after that the audience stays, so the resolved notice reaches the people
 who got the firing one. A channel deleted since is simply no longer sent
 to; the alert does not fall back to everybody. A raise under a key whose
 open alert belongs to an alert rule counts a sighting of it, as it always
-has, and cannot change who that alert is announced to.
+has, and cannot change who that alert is announced to: when that raise is the
+look that pays a notice held back, the notice goes to the rule's channels and
+no others. Nor the other way round: a rule that finds an alert raised by hand
+open under its key sights it and closes it like its own, and the notices of
+that alert — its end included — go to everybody, or to whom the raise named,
+not to the channels the rule names. (Nothing in the application raises under
+a rule's key; a script can.)
 
 **Taking an alert back** (`alerts.clear`). A feature that raised an alert
 because of something that has an opposite — a neighbour lost and found, a
@@ -753,8 +794,15 @@ the network: open Nocturne windows listen to it (*Screen channels*, below),
 plus the event `alerts.changed` that the desktop shell turns into a system
 notification. URLs and SMTP passwords live in the vault
 (`monitor:channel:<id>:secret`), never in documents. A notification failure
-is retried with back-off (3×) and recorded, never blocks polling.
-`notify.channels.test` sends a clearly marked test message.
+is retried with back-off (3×) and recorded, never blocks polling. What a
+delivery writes on its channel is `last_sent_at` and `last_error` and nothing
+else, in one statement (`db::record_delivery`): somebody who switches a
+channel off in the middle of a storm is not undone by the notice that was on
+its way, and a channel deleted then does not come back.
+`notify.channels.test` sends a clearly marked test message. A save is audited
+(`notify.channel.save`) with the kind, whether the channel is on, its
+`min_severity`, the own-network mark and a screen channel's settings — "why
+did nothing ring last night" is answered there — and never with the secret.
 
 ```rust
 struct Channel { id, name, kind: webhook|slack|teams|discord|email|screen, enabled, min_severity,
@@ -801,10 +849,22 @@ e-mail, screen.
   that the desktop keeps showing what it showed for those rules' alerts:
   one audit entry, `alert.rule.screens_added`, with the rule ids, and
   `monitor.status_changed {what: "rules"}`. Then the channel is written
-  (`monitor.status_changed {what: "channel"}`), last, so an interrupted
-  start does it again and finds nothing left to add. Finding the channel is
-  the record that this ran: a person can take it off a rule afterwards, and
-  it is never added again.
+  (`monitor.status_changed {what: "channel"}`). The entry goes before the
+  rules it names and the channel last, so a start interrupted in between
+  does it again and finds only what is left to add: at worst there is an
+  entry too many, never a changed rule that no entry names. Finding the
+  channel is the record that this ran: a person can take it off a rule
+  afterwards, and it is never added again.
+* *Where they are kept.* In a collection of their own (`monitor_screens`),
+  the others in `monitor_channels` as before; no method shows the
+  difference. A stored document a build cannot read is the whole list it
+  cannot read, and both editions open one data folder and are updated apart:
+  among the others, the first start of an updated edition would have stopped
+  every webhook and e-mail of the other, which does not know the kind. The
+  same goes for what a later build stores in turn: screen channels this one
+  cannot read cost the screens and nothing else — said in the log, with the
+  alert recorded, everybody else told and the open alerts counted — and a
+  kind of the others it does not know leaves the screens ringing.
 * *Which screens an alert reaches* (`Alert.screens`) is decided once, in
   the transaction that sets `notified_at` (`alerts::announce_if_due`, at
   the raise, a later sighting or evaluation, or the scheduler's pass): the
@@ -889,7 +949,12 @@ on the channel as stored, and only an edit changes it. The audit entry of
 the test says `A test message to `<name>` was not sent`. So that nobody
 learns of it from the first alert that was lost, `notify.channels.list`
 gives each channel `refused`: the same `<why>`, worked out for each answer
-from the channel as stored, or `null` — and the channel screen shows it.
+from the channel as stored, or `null` — and the channel screen shows it. The
+same place says that a channel's secret cannot be read, in the vault's own
+words: after a restart with a master password, every channel that has one
+sends nothing until the password has been entered. The list itself answers
+all the same, because the screens take their sounds from it, and an alarm
+that needs no secret must not fall silent over a webhook that does.
 A save that succeeds drops a `last_error` that was such a refusal: it has
 just passed the rules the refusal named, and the stale words would tell the
 person to do what they have just done.
@@ -1008,7 +1073,10 @@ and no AUTH, `never` with a user name or password refused at save, a refused
 password named and not quoted; a channel stored before the rule listed with
 `refused`, then brought back by ticking `own_network` alone (its URL stored
 with a pasted newline included) with the stale refusal gone from
-`last_error`; an e-mail channel stored set to `never` with a user name not
+`last_error`; a failure keeping when the channel last worked, the next
+notice that goes out ending the error, and a failure logged by the name the
+channel has by then, or not at all once it is deleted; an e-mail channel
+stored set to `never` with a user name not
 even greeting its server; a webhook client that cannot be built not replaced
 by the library's default; a read of a series nobody records creating no
 row and answering `recorded: false`, apart from a recorded series quiet in
@@ -1029,7 +1097,13 @@ own list; screens given when a window's end lets the notice out, at a
 sighting and at the scheduler's pass, from the channels as they are then;
 `screens` unchanged by later edits of the rule and the channels and by a
 later severity, and the resolved notice marking the same channels; none for
-an alert announced before screen channels existed; a screen channel marked
+an alert announced before screen channels existed; the alerts about a
+deleted device ending for everybody who was told, and only for them, before
+they go with it, also when one of them cannot be read, when the deletion was
+pushed off the bus, and when the application closed before it was heard of,
+and none raised about it afterwards; the alerts of a rule that is switched
+off or deleted ending for whom the rule told, and for nobody else, also when
+that is not before the next start; a screen channel marked
 sent for both notices in place, with nothing delivered or logged; a test
 publishing one `notify.screen_tested` and audited, also while the channel is
 switched off; `alerts.summary` counting firing alerts on screen channels
@@ -1038,12 +1112,29 @@ channel to the rules that name channels once and auditing it once, and a
 start that finds the channel changing nothing; a deleted screen channel
 staying in the alerts that rang on it and skipped by their resolved notice;
 a raise that announces a rule's alert telling the rule's channels and no
-others; real restarts on one data directory never adding the built-in
-channel twice or joining a rule to it again, and keeping it as a person
-left it (renamed, switched off); and every way a notice goes out or an
-alert ends finishing on a thread of its own within a minute — a read of
-the store inside an alert's transaction waits for itself, and the test
-says so instead of hanging. Service checks:
+others, webhooks included, and an alert raised by hand under a rule's key
+ending for everybody who heard it begin; a key that changes hands between a
+rule and a raise, many times over on two threads, never lending one alert the
+other's audience; a notice paid by an evaluation that sighted nothing new
+going to the rule's channels too; an acknowledgement silencing every screen
+with the end still reaching those that rang, and an alert taken on while it
+was held back never ringing; nothing sent for a screen channel, by any of its
+methods, even with a URL in the vault under its id; a build from before
+screen channels reading every channel it knows after everything that writes
+one has run, and channels a later build wrote, of either sort, costing their
+own notices and never an alert, a raise for another channel or the count of
+what is open; the screens ringing, listed, saved and tested while the vault
+is locked, with every other channel saying what the vault keeps from it; a
+storm of alerts marking the channel while it is switched off,
+renamed and deleted, a hundred times over, undoing none of it; the summary
+right for 2,600 open alerts of which the oldest is the one critical; real
+restarts on one data directory never adding the built-in channel twice or
+joining a rule to it again, and keeping it as a person left it (renamed,
+switched off); a first start cut short among the rules finished by the next,
+with no changed rule that no audit entry names; and every way a notice goes
+out or an alert ends finishing on a thread of its own within a minute — a
+read of the store inside an alert's transaction waits for itself, and the
+test says so instead of hanging. Service checks:
 every state against servers the test starts on loopback on an
 OS-chosen port — a TCP listener, an HTTP server, a hand-built DNS responder,
 an SNTP responder whose clock is deliberately wrong, and TLS servers whose
@@ -1072,9 +1163,17 @@ delete leaving nothing behind; a check moved to another device starting
 from `unknown` there, closing its alert on the old device and taking its
 history with it; monitoring switched off for a device closing its alerts
 (but not one raised through `alerts.raise`, nor a configuration-change
-alert) and taking its checks out of the counts, `checks.run_now` leaving such checks
+alert) and taking its checks out of the counts, which the screens are told
+once and not at every edit of a device; `checks.run_now` leaving such checks
 (and switched-off ones) alone and saying so, and a poll by hand raising
-nothing about such a device; switching a check off closing its alert at
+nothing about such a device; a rule that is made to cover fewer devices, or
+whose device moves to another site, closing what it leaves behind and
+keeping the rest, and an evaluation closing what its rules no longer look at
+without having been told; a configuration-change alert staying open when its
+rule is switched off or narrowed and closing when it is deleted; a condition
+waiting out its `for_s` from nothing when its rule, or its device's
+monitoring, is switched on again, and no other wait with it;
+switching a check off closing its alert at
 once; the scheduler, the CLI cadence and a `for_s` wait all carrying on
 when the time of day is set back an hour;
 per-check alerts through the rules engine with `for_s` damping, maintenance
