@@ -589,7 +589,7 @@ pub async fn plan_on(
             String::new()
         } else {
             format!(
-                " The device is as it was before `{earlier}`, so nothing is left for it to undo."
+                " The running configuration is as it was before `{earlier}`, so nothing is left for it to undo."
             )
         };
         let what_now = match &guard {

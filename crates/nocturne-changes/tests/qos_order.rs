@@ -430,6 +430,48 @@ fn between_any_two_policies_the_router_takes_no_line_of_the_way_is_refused_there
     }
 }
 
+/// Pairs the generator hardly ever makes, each the reason for a rule: only
+/// one order of their lines is taken all the way there and back.
+#[test]
+fn between_policies_that_are_rare_no_line_of_the_way_is_refused_either() {
+    let classes =
+        "class-map match-any A\n match dscp ef\nclass-map match-any B\n match dscp af41\n";
+    // Two classes that are both served first change units against each other:
+    // on the way back 60 percent does not fit beside 40.
+    let crossing = |a: &str, b: &str| {
+        format!(
+            "{classes}policy-map P\n class A\n  {a}\n class B\n  {b}\ninterface GigabitEthernet0/1\n bandwidth 10000\n service-policy output P\n"
+        )
+    };
+    // A shaper goes from inside one that is smaller until it is raised.
+    let nested = |around: u32, within: &str, share: u32| {
+        format!(
+            "{classes}policy-map P\n class B\n  bandwidth {share}\npolicy-map PARENT\n class class-default\n{within}  service-policy P\npolicy-map TOP\n class class-default\n  shape average {around}\n  service-policy PARENT\ninterface GigabitEthernet0/1\n service-policy output TOP\n"
+        )
+    };
+    for (what, a, b) in [
+        (
+            "two priority classes that change units",
+            crossing("priority percent 60", "priority 3000"),
+            crossing("priority 5000", "priority percent 40"),
+        ),
+        (
+            "a shaper that goes from inside a smaller one",
+            nested(4_000_000, "  shape average 10000000\n", 9_000),
+            nested(20_000_000, "", 15_000),
+        ),
+    ] {
+        let [a, b] = [a, b].map(|config| {
+            Router::with(&config)
+                .unwrap_or_else(|| panic!("{what}: the router does not take\n{config}"))
+                .running()
+        });
+        if let Err(problem) = there_and_back(&a, &b) {
+            panic!("{what}: {problem}");
+        }
+    }
+}
+
 /// The way back from half way: the change from `a` to `b` stops after its
 /// first `sent` lines (the device refused the next one, or the session was
 /// lost), and the pipeline undoes it: the plan's own rollback, which was

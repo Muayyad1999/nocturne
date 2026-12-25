@@ -4828,6 +4828,42 @@ interface GigabitEthernet0/1
     }
 
     #[test]
+    fn of_two_priority_classes_that_cross_one_is_served_all_along_and_the_other_gives_way() {
+        // No `bandwidth` changes its unit here, so nothing else takes a share
+        // off. At 10 000 kbit/s the way there fits line by line, and the way
+        // back asks for 60 percent beside 40.
+        let one = policy_of(&[("A", "priority percent 60"), ("B", "priority 3000")], "");
+        let other = policy_of(&[("A", "priority 5000"), ("B", "priority percent 40")], "");
+        for (from, to, served, again) in [
+            (&one, &other, "priority 5000", "priority percent 40"),
+            (&other, &one, "priority percent 60", "priority 3000"),
+        ] {
+            let commands = reaches(from, to);
+            let off = place(&commands, "class B", "no priority");
+            let served = place(&commands, "class A", served);
+            let again = commands.iter().rposition(|line| line == again).unwrap();
+            assert!(off < served && served < again, "{commands:#?}");
+            let gives_way = commands.iter().filter(|line| *line == "no priority");
+            assert_eq!(gives_way.count(), 1, "{commands:#?}");
+        }
+
+        // It is a class of the other kind that gives way where there is one,
+        // wherever it stands: what is not served first can wait.
+        let one = policy_of(&[("A", "bandwidth percent 40"), ("B", "priority 3000")], "");
+        let other = policy_of(&[("A", "priority 5000"), ("B", "priority percent 40")], "");
+        let commands = reaches(&one, &other);
+        assert!(
+            place(&commands, "class A", "no bandwidth")
+                < place(&commands, "class B", "priority percent 40"),
+            "{commands:#?}"
+        );
+        assert!(
+            !commands.contains(&"no priority".to_string()),
+            "{commands:#?}"
+        );
+    }
+
+    #[test]
     fn a_policy_given_in_the_other_unit_has_every_old_bandwidth_off_before_the_first_new_one() {
         // "The bandwidth units within the same policy map must be identical":
         // edited class by class, the first one was refused beside the others.
@@ -5022,6 +5058,30 @@ interface GigabitEthernet0/1
             at(&back, port, "no bandwidth") < at(&back, "class B", "bandwidth percent 50"),
             "{back:#?}"
         );
+    }
+
+    #[test]
+    fn what_is_around_a_shaper_grows_before_that_shaper_is_taken_away() {
+        // Without its shaper a class gives the policy inside it the rate above
+        // it, and until that is raised it is the smaller one here: taken away
+        // first, 9000 kbit/s would have to come out of 4000.
+        let nested = |around: &str, within: &str, share: &str| {
+            format!(
+                "class-map match-any BULK\n match dscp cs1\npolicy-map P\n class BULK\n  {share}\npolicy-map PARENT\n class class-default\n{within}  service-policy P\npolicy-map TOP\n class class-default\n  {around}\n  service-policy PARENT\ninterface GigabitEthernet0/1\n service-policy output TOP\n"
+            )
+        };
+        let commands = reaches(
+            &nested(
+                "shape average 4000000",
+                "  shape average 10000000\n",
+                "bandwidth 9000",
+            ),
+            &nested("shape average 20000000", "", "bandwidth 15000"),
+        );
+        let raised = place(&commands, "policy-map TOP", "shape average 20000000");
+        let gone = place(&commands, "policy-map PARENT", "no shape average 10000000");
+        let more = place(&commands, "policy-map P", "bandwidth 15000");
+        assert!(raised < gone && gone < more, "{commands:#?}");
     }
 
     #[test]
