@@ -32,6 +32,12 @@ pub const BIN_MHZ: u32 = 5;
 /// `u32::MAX` that is gigabytes, and hours.
 pub const MAX_WIDTH_MHZ: u32 = 8_640;
 
+/// Above every band a radio link uses: the highest, the D band, ends at
+/// 174.8 GHz. Spectrum past it is in no bin, whatever a device printed. A
+/// scan of three thousand wide networks, each at a frequency of its own
+/// between here and `u32::MAX`, took two gigabytes of bins.
+pub const MAX_FREQUENCY_MHZ: u32 = 200_000;
+
 /// A channel: written `5795/40`, centre and width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Channel {
@@ -97,21 +103,18 @@ impl Span {
 
     /// The survey bins this span lies on, lowest first: every `k` (a multiple
     /// of 5 MHz) whose bin `[k, k + 5)` it overlaps. A span on the 5 MHz grid
-    /// lies on exactly the bins inside it.
+    /// lies on exactly the bins inside it. Spectrum below zero or past
+    /// [`MAX_FREQUENCY_MHZ`] names none.
     pub fn bins(&self) -> Vec<u32> {
         let mut bins = Vec::new();
         if self.is_empty() {
             return bins;
         }
         let step = i64::from(BIN_MHZ) * 1000;
-        let mut lo = self.lo_khz.div_euclid(step) * step;
-        while lo < self.hi_khz {
-            // Spectrum below zero or past u32 MHz names no bin.
-            if lo >= 0
-                && let Ok(k) = u32::try_from(lo / 1000)
-            {
-                bins.push(k);
-            }
+        let mut lo = self.lo_khz.max(0).div_euclid(step) * step;
+        let hi = self.hi_khz.min(i64::from(MAX_FREQUENCY_MHZ) * 1000);
+        while lo < hi {
+            bins.extend(u32::try_from(lo / 1000));
             lo += step;
         }
         bins

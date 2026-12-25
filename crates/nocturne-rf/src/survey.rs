@@ -38,14 +38,16 @@
 //!   average, contradicts itself and measures nothing;
 //! * a width wider than any radio's ([`MAX_WIDTH_MHZ`]) is no channel: a
 //!   usage row with one measures nothing, a network with one is heard on its
-//!   control channel alone, and a working channel with one spreads no floor.
+//!   control channel alone, and a working channel with one spreads no floor;
+//! * a frequency above every radio's ([`MAX_FREQUENCY_MHZ`]) is in no bin: a
+//!   row or a network there measures nothing.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::channel::{CONTROL_WIDTH_MHZ, Channel, MAX_WIDTH_MHZ, Span};
+use crate::channel::{BIN_MHZ, CONTROL_WIDTH_MHZ, Channel, MAX_FREQUENCY_MHZ, MAX_WIDTH_MHZ, Span};
 use crate::level::{db, lin};
 
 /// Which end of a link a survey looked from.
@@ -503,8 +505,9 @@ impl Survey {
         let rows: Vec<(u32, f64, f64)> = self
             .rows
             .iter()
+            .filter(|row| row.control_mhz < MAX_FREQUENCY_MHZ)
             .filter_map(|row| {
-                let k = row.control_mhz - row.control_mhz % crate::channel::BIN_MHZ;
+                let k = row.control_mhz - row.control_mhz % BIN_MHZ;
                 let (avg, peak) = (finite(row.avg_dbm)?, finite(row.peak_dbm)?);
                 // A peak under its own average contradicts itself, and where
                 // it is also at the band's floor the busy fraction below

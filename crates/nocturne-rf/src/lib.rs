@@ -37,7 +37,8 @@ pub mod survey;
 pub mod timers;
 
 pub use channel::{
-    BIN_MHZ, CONTROL_WIDTH_MHZ, Channel, ListRow, MAX_WIDTH_MHZ, Radar, Span, Spanned, rows_spanned,
+    BIN_MHZ, CONTROL_WIDTH_MHZ, Channel, ListRow, MAX_FREQUENCY_MHZ, MAX_WIDTH_MHZ, Radar, Span,
+    Spanned, rows_spanned,
 };
 pub use level::{db, hundredths, lin, meets};
 pub use need::{Airtime, AirtimeFrom, Need, NeedInput, NeedSource, Sample, achieved, need};

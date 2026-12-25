@@ -451,6 +451,38 @@ fn a_width_no_radio_has_is_not_laid_over_the_bins() {
 }
 
 #[test]
+fn a_frequency_no_radio_has_is_in_no_bin() {
+    // Every wide network a scan lists has bins of its own where its frequency
+    // is its own. Below 200 GHz there are forty thousand bins and no more,
+    // however long the scan; up to u32::MAX there were 860 million.
+    let nowhere = 4_000_000_000;
+    let mut wide = network("02:00:00:00:00:08", nowhere, 8_640, 0, -61);
+    let heard = |network: &SurveyNetwork| {
+        let walked_there = scan("far", End::Master, &[nowhere], vec![network.clone()]);
+        bins(&walked_there, false)
+    };
+    assert!(heard(&wide).is_empty());
+    wide.offset_mhz = None;
+    assert!(heard(&wide).is_empty());
+    assert!(bins(&usage("far", nowhere, 30.0, -95.0, Some(-70.0)), true).is_empty());
+    let mut spectrum = survey("far", End::Master, Measures::Spectrum);
+    spectrum.rows = vec![SurveyRow {
+        control_mhz: nowhere,
+        avg_dbm: Some(-100.0),
+        peak_dbm: Some(-60.0),
+        ..SurveyRow::default()
+    }];
+    assert!(bins(&spectrum, true).is_empty());
+
+    // The highest band a link uses is measured like any other.
+    let highest = bins(&usage("d-band", 174_700, 30.0, -95.0, Some(-70.0)), true);
+    assert_eq!(
+        highest.iter().map(|(k, _)| k).collect::<Vec<u32>>(),
+        [174_690, 174_695, 174_700, 174_705]
+    );
+}
+
+#[test]
 fn a_spectrum_survey_measures_busy_as_how_far_the_average_rises_toward_the_peak() {
     let mut spectrum = survey("spectrum", End::Master, Measures::Spectrum);
     let row = |control_mhz, avg_dbm, peak_dbm| SurveyRow {

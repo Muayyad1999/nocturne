@@ -1519,6 +1519,46 @@ fn a_channel_in_use_nobody_watched_and_evidence_gone_old_hold_a_proposal() {
 }
 
 #[test]
+fn a_survey_dated_after_the_evaluation_is_not_a_fresh_one() {
+    // The machine's clock was ahead when the slave was surveyed, or the
+    // machine has just started and does not know the date: how old such a
+    // survey is nobody can say. Counted as taken this minute, every survey
+    // ever made was a fresh one, on a day of its own.
+    let best = ch(5795, 40);
+    let taken = |end: End, hours_ago: [i64; 3]| {
+        hours_ago
+            .map(|ago| t1_survey(end, ago, true, qualified(best)))
+            .to_vec()
+    };
+    let mut input = t1_achieving();
+    input.link.master.surveys = taken(End::Master, [48, 24, 0]);
+    input.link.slave.surveys = taken(End::Slave, [48, 24, 0]);
+    assert!(evaluate(&input).held_by.is_empty(), "one is of this minute");
+    let not_known = "row 7 (fresh): a survey of the slave the gain rests on is dated after this \
+                     evaluation, and its age is not known";
+
+    // Beside three whose ages are known it takes part in the worst per bin:
+    // the gain rests on it, and says so.
+    let ahead = t1_survey(End::Slave, -1, true, qualified(best));
+    input.link.slave.surveys.push(ahead);
+    assert_eq!(evaluate(&input).held_by, vec![not_known]);
+
+    // Three of them on three days are no day of the last five.
+    input.link.slave.surveys = taken(End::Slave, [-1, -25, -49]);
+    let all_ahead = evaluate(&input);
+    assert_eq!(all_ahead.decision, Decision::Proposal);
+    assert_eq!(
+        all_ahead.held_by,
+        vec![
+            "row 5 (persistence): surveys of 5795/40 that qualified on 3 different days at the master \
+             and 0 different days at the slave within the last 5 days, where 3 different days are \
+             needed at each end, one of them taken in the busy hours; none at the slave was",
+            not_known,
+        ]
+    );
+}
+
+#[test]
 fn a_proposal_for_a_link_whose_need_is_not_known_says_so() {
     let why = |need: NeedInput| {
         let mut input = t1();

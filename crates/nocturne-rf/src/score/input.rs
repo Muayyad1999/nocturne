@@ -19,7 +19,9 @@ use crate::survey::{BinConstants, End, Survey};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EngineInput {
     /// When the evaluation is made, milliseconds since the epoch. The engine
-    /// reads no clock: rows 5 and 7 measure the surveys' ages from this.
+    /// reads no clock: rows 5 and 7 measure the surveys' ages from this, and a
+    /// survey dated after it has an age nobody knows, which is never a fresh
+    /// one.
     pub at: i64,
     pub link: LinkInput,
     /// The channels the radios say they may use, each with the radar
@@ -88,7 +90,9 @@ pub struct EndInput {
     pub surveys: Vec<EvidenceSurvey>,
     /// Every address of the peer's radios: never an interferer in a survey of
     /// this end. Empty: not known, and then an end whose survey decoded a
-    /// network can score no channel, because that network may be the peer.
+    /// network can score no channel, because that network may be the peer
+    /// (unless the survey was stored with the peer already out of it:
+    /// `Survey::removed`).
     pub peer: Vec<String>,
     /// The operator's other radios at this end's site, one entry for each
     /// radio however many virtual interfaces it has. Never the link's own two,

@@ -26,7 +26,7 @@ use crate::channel::Radar;
 use crate::need::Need;
 use crate::survey::End;
 
-use super::end::{DAY_MS, EndEvidence, word};
+use super::end::{DAY_MS, EndEvidence, SurveyCover, word};
 use super::output::{Class, Decision, Finding, FindingKind, NotScored, Outcome, Scored};
 use super::{Ctx, Draft, at_least, key, millionths, of_need, rank, rules, shown};
 
@@ -477,7 +477,7 @@ fn rows(ctx: &Ctx, current: &Draft, best: &Draft, achieved: Option<f64>) -> Vec<
             .surveys
             .iter()
             .filter(|survey| best_bins.is_subset(&survey.keys))
-            .filter(|survey| age(at, survey.started_at) <= window)
+            .filter(|survey| age(at, survey.started_at).is_some_and(|age| age <= window))
             .filter(|survey| {
                 // No verdict: this evaluation is the one made when it was
                 // stored, and it qualifies with this best.
@@ -550,28 +550,33 @@ fn rows(ctx: &Ctx, current: &Draft, best: &Draft, achieved: Option<f64>) -> Vec<
         ),
     ] {
         let end = word(evidence.end);
-        let newest = evidence
-            .surveys
-            .iter()
-            .filter(|survey| best_bins.is_subset(&survey.keys))
-            .map(|survey| survey.started_at)
-            .max();
-        match newest {
-            None => stale.push(format!("no survey of {best_channel} at the {end}")),
-            Some(started) if age(at, started) > max_age => stale.push(format!(
+        let ages = |of: &dyn Fn(&SurveyCover) -> bool| -> Vec<Option<i64>> {
+            let surveys = evidence.surveys.iter().filter(|survey| of(survey));
+            surveys.map(|survey| age(at, survey.started_at)).collect()
+        };
+        let of_best = ages(&|survey| best_bins.is_subset(&survey.keys));
+        match of_best.iter().flatten().min() {
+            Some(newest) if *newest > max_age => stale.push(format!(
                 "the newest survey of {best_channel} at the {end} is {} hours old",
-                age(at, started) / HOUR_MS
+                newest / HOUR_MS
             )),
             Some(_) => {}
+            None if of_best.is_empty() => {
+                stale.push(format!("no survey of {best_channel} at the {end}"))
+            }
+            // Every one of them is dated after this evaluation, and the gain
+            // rests on them: said below.
+            None => {}
         }
         let rests_on: BTreeSet<u32> = cur_bins.iter().chain(best_counting).copied().collect();
-        let oldest = evidence
-            .surveys
-            .iter()
-            .filter(|survey| !survey.keys.is_disjoint(&rests_on))
-            .map(|survey| age(at, survey.started_at))
-            .max();
-        if let Some(oldest) = oldest.filter(|oldest| *oldest > window) {
+        let of_gain = ages(&|survey| !survey.keys.is_disjoint(&rests_on));
+        if of_gain.contains(&None) {
+            stale.push(format!(
+                "a survey of the {end} the gain rests on is dated after this evaluation, and its \
+                 age is not known"
+            ));
+        }
+        if let Some(oldest) = of_gain.iter().flatten().max().filter(|age| **age > window) {
             stale.push(format!(
                 "a survey of the {end} the gain rests on is {} days old",
                 oldest / DAY_MS
@@ -593,9 +598,12 @@ fn days(n: usize) -> String {
     }
 }
 
-/// How long ago, never less than nothing.
-fn age(at: i64, started: i64) -> i64 {
-    at.saturating_sub(started).max(0)
+/// How long ago a survey was started. `None`: it is dated after this
+/// evaluation. The machine's clock was ahead then, or is behind now (one that
+/// started without knowing the date), and nobody knows: taken as "this
+/// minute", every survey ever made would be a fresh one.
+fn age(at: i64, started: i64) -> Option<i64> {
+    (started <= at).then(|| at.saturating_sub(started))
 }
 
 /// Fills the scored channels into the answer: the current channel, the
