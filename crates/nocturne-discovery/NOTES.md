@@ -4,7 +4,7 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-TESTCOUNT tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+80 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
 crate for CIDR containment and block sizes). `nocturne-transport`, a workspace
@@ -153,7 +153,14 @@ Written in full at the top of `lib.rs`; in short:
   name simulated addresses all the same. A crawl asks `labs.exposed` (by name;
   a build without labs has none) and treats a seed reached at a served
   address and port as the lab's device. Matched by address and port, so it
-  ends when the console is no longer served there.
+  ends when the console is no longer served there. A build that has labs and
+  cannot say what they serve gets no crawl: not knowing which seeds are
+  simulated is not knowing what may be sent packets.
+* **A next hop has no name.** Its route's prefix used to sit in
+  `told_by.reported_name`, and the evidence said a device was "listed as
+  `10.20.0.0/16`". It has a field of its own (`told_by.prefix`) and a sentence
+  of its own; finds stored the old way are put right when read
+  (`scan::refresh`).
 * **A crawl ends like a sweep.** `run` closes the record around `walk`, so
   that a crawl the user stops keeps its finds and says `cancelled`. (The walk
   used to leave by `?`, and a stopped crawl stayed `running` until the next
@@ -196,9 +203,19 @@ Written in full at the top of `lib.rs`; in short:
   `defaults.monitor: false` is honoured (the device joins with monitoring
   off but configured), the preview row says `monitor`, and a transport
   other than `ssh`/`telnet`/`none` is refused instead of becoming `none`.
+  An address named twice is added once.
   `discovery.crawl` has the same rule for its seeds: left out means every
   device, an empty list is refused (`Option<Vec<String>>`, because serde
   cannot tell the two apart otherwise).
+* **Only a find that is added takes a name.** Names in the inventory are
+  unique, so a second `CORE1` gets its address appended; a find the import
+  skips used to take the name all the same, and the one that was added then
+  carried an address in its name because of a device that never came to be.
+  The evidence says who has the name: a device that exists, or another one of
+  the same import.
+* **The search looks through what the rows show**, the inventory's name of a
+  managed device, its neighbour's word for it and who told us included: in a
+  crawl's finds those are the names there are.
 * **A device is asked where it answered.** The find keeps the UDP port its
   agent answered on, and a port other than 161 becomes the device's
   `monitor.snmp_port`. Without it a device found by SNMP alone on 1161 was
