@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest';
+import type { Applied } from '@/api/types/places/door';
+import type { Choice } from '../pick/choice';
+import { placesOf } from '../shared/places';
+import { campus } from '../shared/testing';
+import {
+  addBox,
+  choose,
+  countOf,
+  dropBox,
+  EMPTY_SHEET,
+  fromSites,
+  opsOf,
+  placeOf,
+  problemsOf,
+  sitesToUse,
+  stoppedRows,
+  type Thing,
+  without,
+  writtenRows,
+} from './sheet';
+
+const b: Choice = { is: 'place', ref: 'place:b' };
+const d: Choice = {
+  is: 'new',
+  under: 'place:hq',
+  levels: [
+    { name: 'Building D', kind: 'building' },
+    { name: 'Floor 1', kind: 'floor' },
+  ],
+};
+const free = (key: string) => ({ key, was: null });
+const thing = (ref: string, site = '', was: Choice | null = null): Thing => ({
+  ref,
+  name: ref,
+  kind: 'switch',
+  hint: '',
+  site,
+  was,
+});
+
+describe('the sheet of Set buildings', () => {
+  it('counts only what would be written', () => {
+    let sheet = choose(EMPTY_SHEET, [free('gear:1'), free('gear:2')], b);
+    expect(countOf(sheet)).toBe(2);
+    // Back to where it is already: no change.
+    sheet = choose(sheet, [{ key: 'gear:1', was: b }], b);
+    expect(countOf(sheet)).toBe(1);
+    expect(placeOf(sheet, { key: 'gear:1', was: b })).toEqual(b);
+    sheet = choose(sheet, [{ key: 'gear:1', was: b }], null);
+    expect(placeOf(sheet, { key: 'gear:1', was: b })).toBeNull();
+    expect(opsOf(sheet).ops[1]).toEqual({ op: 'gear.save', ref: 'gear:1', place: null });
+  });
+
+  it('is one list of operations, with each new place in it once and first', () => {
+    const sheet = choose(choose(EMPTY_SHEET, [free('gear:1'), free('gear:2')], d), [free('gear:3')], b);
+    const made = opsOf(sheet);
+    expect(made.ops).toEqual([
+      { op: 'place.save', tmp: 'new1', name: 'Building D', kind: 'building', parent: 'place:hq' },
+      { op: 'place.save', tmp: 'new2', name: 'Floor 1', kind: 'floor', parent: 'tmp:new1' },
+      { op: 'gear.put', ref: 'gear:1', place: 'tmp:new2' },
+      { op: 'gear.put', ref: 'gear:2', place: 'tmp:new2' },
+      { op: 'gear.put', ref: 'gear:3', place: 'place:b' },
+    ]);
+    // A building that cannot be made is the trouble of every row in it.
+    expect(made.rows.slice(0, 2)).toEqual([
+      ['gear:1', 'gear:2'],
+      ['gear:1', 'gear:2'],
+    ]);
+  });
+
+  it('writes down a switch nobody can read, with what it hangs on, in the same step', () => {
+    const sheet = addBox(EMPTY_SHEET, { name: ' ATTIC-B ', ports: '8 ports', on: ' SW-CORE Gi1/0/5 ' }, d);
+    expect(opsOf(sheet).ops.slice(2)).toEqual([
+      { op: 'gear.save', tmp: 'box1', kind: 'unmanaged_switch', name: 'ATTIC-B', ports: '8', place: 'tmp:new2' },
+      { op: 'cable.connect', a: 'SW-CORE Gi1/0/5', b: 'tmp:box1' },
+    ]);
+  });
+
+  it('leaves empty what nobody knows about it, instead of guessing', () => {
+    const sheet = addBox(EMPTY_SHEET, { name: 'ATTIC-B', ports: '', on: '' }, null);
+    expect(opsOf(sheet).ops).toEqual([{ op: 'gear.save', tmp: 'box1', kind: 'unmanaged_switch', name: 'ATTIC-B' }]);
+  });
+
+  it('never gives two boxes one key, also after one was dropped', () => {
+    const box = { name: 'X', ports: '', on: '' };
+    let sheet = addBox(addBox(EMPTY_SHEET, box, b), box, b);
+    sheet = addBox(dropBox(sheet, 'box:1'), box, null);
+    expect(sheet.boxes.map((one) => one.key)).toEqual(['box:2', 'box:3']);
+    expect(sheet.chosen.has('box:1')).toBe(false);
+  });
+
+  it('holds back a whole row when one half of it is stopped: no box without its cable', () => {
+    const sheet = addBox(choose(EMPTY_SHEET, [free('gear:1')], b), { name: 'ATTIC-B', ports: '8', on: 'SW-CORE 99' }, b);
+    const made = opsOf(sheet);
+    const stop = { level: 'stop' as const, code: 'no_such_port' as const, text: 'SW-CORE has no port 99.' };
+    const look = { level: 'look' as const, code: 'port_not_read' as const, text: 'not read' };
+    const answer: Applied = {
+      hash: 'h',
+      counts: { new: 1, changed: 1, same: 0, stopped: 1 },
+      ops: [
+        { i: 0, status: 'changed', problems: [look] },
+        { i: 1, status: 'new' },
+        { i: 2, status: 'stopped', problems: [stop] },
+      ],
+    };
+    const problems = problemsOf(answer, made);
+    expect(problems.get('box:1')).toEqual([stop]);
+    const held = stoppedRows(problems);
+    expect([...held]).toEqual(['box:1']);
+    expect(opsOf(sheet, held).ops).toEqual([{ op: 'gear.put', ref: 'gear:1', place: 'place:b' }]);
+    // What was written goes, what was not stays to be put right.
+    const rest = without(sheet, writtenRows(opsOf(sheet, held).ops));
+    expect([countOf(rest), rest.boxes.length]).toEqual([1, 1]);
+    expect(countOf(without(sheet, writtenRows(made.ops)))).toBe(0);
+  });
+
+  it('does not hold back a row that only wants a reason: that is asked once, for all', () => {
+    const reason = { level: 'reason' as const, code: 'keep_off' as const, text: 'Do not touch.' };
+    expect(stoppedRows(new Map([['gear:1', [reason]]])).size).toBe(0);
+  });
+
+  it('hangs a box on what was meant, after the way out that was chosen', () => {
+    const way = { op: 'cable.remove' as const, ref: 'cable:9' };
+    const sheet = addBox(EMPTY_SHEET, { name: 'ATTIC-B', ports: '', on: 'CORE 5', onRef: 'port:x', first: [way] }, null);
+    expect(opsOf(sheet).ops.slice(1)).toEqual([way, { op: 'cable.connect', a: 'port:x', b: 'tmp:box1' }]);
+  });
+});
+
+describe('the names in Site', () => {
+  const places = placesOf({ places: campus() });
+
+  it('become places: the one of that name, else one new building for all that say it', () => {
+    const things = [
+      thing('gear:1', 'building b'),
+      thing('gear:2', 'Annex'),
+      thing('gear:3', ' annex '),
+      thing('gear:4'),
+      thing('gear:5', 'Annex', b),
+    ];
+    const sheet = fromSites(EMPTY_SHEET, things, places);
+    expect(opsOf(sheet).ops).toEqual([
+      { op: 'place.save', tmp: 'new1', name: 'Annex', kind: 'building' },
+      { op: 'gear.put', ref: 'gear:1', place: 'place:b' },
+      { op: 'gear.put', ref: 'gear:2', place: 'tmp:new1' },
+      { op: 'gear.put', ref: 'gear:3', place: 'tmp:new1' },
+    ]);
+    expect(sitesToUse(things)).toEqual({ sites: ['building b', 'Annex'], things: 3 });
+  });
+
+  it('never replace what somebody chose already', () => {
+    const chosen = choose(EMPTY_SHEET, [free('gear:1')], d);
+    expect(fromSites(chosen, [thing('gear:1', 'Annex')], places).chosen.get('gear:1')).toEqual(d);
+  });
+});

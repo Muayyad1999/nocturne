@@ -1,0 +1,27 @@
+.keys {
+  display: grid;
+  gap: var(--sp-6);
+  margin: 0 0 var(--sp-16);
+}
+
+.keys > div {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: var(--sp-12);
+}
+
+.keys dt,
+.keys dd {
+  margin: 0;
+}
+
+.keys[data-off] {
+  opacity: 0.5;
+}
+
+.note {
+  margin: var(--sp-6) 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}

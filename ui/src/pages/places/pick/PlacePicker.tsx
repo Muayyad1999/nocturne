@@ -39,6 +39,8 @@ import styles from './PlacePicker.module.css';
 
 export interface PlacePickerHandle {
   focus: () => void;
+  /** Focuses the field and opens its list: what a press on it does. */
+  open: () => void;
 }
 
 export interface PlacePickerProps {
@@ -48,8 +50,8 @@ export interface PlacePickerProps {
   onChange: (choice: Choice | null) => void;
   /** After Enter took what there was to take: a sheet goes to the next row. */
   onEnter?: () => void;
-  /** An arrow while the list is closed: a sheet goes to another row. */
-  onMove?: (delta: 1 | -1) => void;
+  /** An arrow while the list is closed: a sheet goes to another row; with Shift it selects. */
+  onMove?: (delta: 1 | -1, extend: boolean) => void;
   /** The field was left with a text that names no place without a doubt. */
   onLeave?: (text: string) => void;
   /** What Enter takes while nothing is typed: the place of the row above. */
@@ -114,7 +116,6 @@ export function PlacePicker({
   const control = useFieldControl(rest);
   const isInvalid = invalid ?? fieldInvalid;
 
-  useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }), []);
 
   const wanted: Wanted = { places, text: text ?? '', recent, favourites, beside, make, nowhere, lab, except, kinds };
   const picked = useMemo(
@@ -150,6 +151,14 @@ export function PlacePicker({
     const at = chosen ? pickLines({ ...wanted, text: '' }).lines.findIndex((line) => sameChoice(choiceOf(line), chosen)) : 0;
     setActive(at);
   };
+
+  useImperativeHandle(ref, () => ({
+    focus: () => inputRef.current?.focus(),
+    open: () => {
+      inputRef.current?.focus();
+      show();
+    },
+  }));
 
   const take = (choice: Choice | null) => {
     if (!sameChoice(choice, value)) onChange(choice);
@@ -193,6 +202,13 @@ export function PlacePicker({
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      // While somebody types, taking back is of the text. Else these keys are
+      // the page's; what stands here with the list open goes along.
+      if (event.key.toLowerCase() === 'z' && text !== null) event.stopPropagation();
+      if (event.key === 'Enter' && open && text !== null && current) take(choiceOf(current));
+      return;
+    }
     const arrow = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
     if (arrow !== 0 && event.altKey) {
       if (!open) show();
@@ -206,9 +222,14 @@ export function PlacePicker({
           const from = current ? Math.min(active, lines.length - 1) : arrow === 1 ? -1 : 0;
           setActive((from + arrow + lines.length) % lines.length);
         }
-      } else if (onMove) onMove(arrow);
+      } else if (onMove) onMove(arrow, event.shiftKey);
       else show();
     } else if (event.key === 'Enter') {
+      if (event.repeat) {
+        // One press, one row: a key held down would run through all of them.
+        event.preventDefault();
+        return;
+      }
       if (open && current) take(choiceOf(current));
       else if (text !== null && text.trim() === '') take(null);
       else if (text !== null) {

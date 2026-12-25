@@ -12,6 +12,8 @@ export interface MadeStep {
   step: number;
   /** "SW-B2 to Building B". */
   title: string;
+  /** Where this one took another back: which. */
+  tookBack?: number;
 }
 
 interface Steps {
@@ -35,7 +37,7 @@ export const steps = {
   takenBack(step: number, by: MadeStep): void {
     useSteps.setState((state) => ({
       made: state.made.filter((one) => one.step !== step),
-      takenBack: [...state.takenBack.filter((one) => one.step !== step), by].slice(-KEPT),
+      takenBack: [...state.takenBack.filter((one) => one.step !== step), { ...by, tookBack: step }].slice(-KEPT),
     }));
   },
   /** The step `back` that had taken one back was itself taken back, by `by`. */

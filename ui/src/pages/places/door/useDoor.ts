@@ -132,6 +132,7 @@ export function useDoor(): Door {
       }
       settled();
       if (outcome.is === 'done') {
+        outcome = { ...outcome, sent };
         await refresh();
         say(outcome.applied, words);
       } else if (outcome.is === 'failed' && !words.quiet) failed(outcome, words);

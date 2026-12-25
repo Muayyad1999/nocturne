@@ -1,0 +1,246 @@
+/**
+ * What is on the sheet of *Set buildings* before it is saved: which thing gets
+ * which place, and the switches nobody can read that were written down on the
+ * way. All of it is saved as one step, so one Undo takes all of it back.
+ */
+
+import type { Applied, GearKind, Op, Problem, Ref } from '@/api/types/places/door';
+import { type Choice, NewPlaces, sameChoice } from '../pick/choice';
+import { certain } from '../pick/match';
+import { cleanName, doorName } from '../shared/fold';
+import type { Places } from '../shared/places';
+
+/** A row: a thing that is there. */
+export interface Thing {
+  ref: Ref;
+  deviceId?: string;
+  name: string;
+  kind: GearKind;
+  /** What helps to recognise it: model and address. */
+  hint: string;
+  /** The Site of the inventory; empty where it has none. */
+  site: string;
+  /** Where somebody wrote it is. */
+  was: Choice | null;
+}
+
+/** A switch nobody can read, written down here and not saved yet. */
+export interface Box {
+  key: string;
+  name: string;
+  /** "8", "8p+2c"; empty where nobody counted. */
+  ports: string;
+  /** What it hangs on, as typed: "SW-CORE Gi1/0/5"; empty where nobody knows. */
+  on: string;
+  /** What was meant by it, where the text alone could mean two things. */
+  onRef?: Ref;
+  /** Ways out that were chosen for its cable: "take out the one that is there". */
+  first?: readonly Op[];
+}
+
+export interface Sheet {
+  /** By the ref of the thing or the key of the box; `null` takes it out of its place. */
+  chosen: ReadonlyMap<string, Choice | null>;
+  boxes: readonly Box[];
+  /** What was taken last: the next row is offered it. */
+  last: Choice | null;
+  /** How many boxes there were: their keys are never used twice. */
+  counted: number;
+}
+
+export const EMPTY_SHEET: Sheet = { chosen: new Map(), boxes: [], last: null, counted: 0 };
+
+export interface RowKey {
+  key: string;
+  was: Choice | null;
+}
+
+/** Gives these rows one place; a row that is there already is no change. */
+export function choose(sheet: Sheet, rows: readonly RowKey[], choice: Choice | null): Sheet {
+  const chosen = new Map(sheet.chosen);
+  for (const { key, was } of rows) {
+    if (sameChoice(choice, was) && !key.startsWith('box:')) chosen.delete(key);
+    else if (choice === null && key.startsWith('box:')) chosen.delete(key);
+    else chosen.set(key, choice);
+  }
+  return { ...sheet, chosen, last: choice ?? sheet.last };
+}
+
+/** The place of a row as the sheet shows it. */
+export function placeOf(sheet: Sheet, { key, was }: RowKey): Choice | null {
+  const chosen = sheet.chosen.get(key);
+  return chosen === undefined ? was : chosen;
+}
+
+export function addBox(sheet: Sheet, box: Omit<Box, 'key'>, place: Choice | null): Sheet {
+  const counted = sheet.counted + 1;
+  const key = `box:${counted}`;
+  const added = { ...sheet, counted, boxes: [...sheet.boxes, { key, ...box, name: cleanName(box.name) }] };
+  return place ? choose(added, [{ key, was: null }], place) : added;
+}
+
+export function changeBox(sheet: Sheet, key: string, change: Partial<Omit<Box, 'key'>>): Sheet {
+  return { ...sheet, boxes: sheet.boxes.map((box) => (box.key === key ? { ...box, ...change } : box)) };
+}
+
+export function dropBox(sheet: Sheet, key: string): Sheet {
+  const chosen = new Map(sheet.chosen);
+  chosen.delete(key);
+  return { ...sheet, chosen, boxes: sheet.boxes.filter((box) => box.key !== key) };
+}
+
+/** How many rows would be written. */
+export function countOf(sheet: Sheet): number {
+  const things = [...sheet.chosen.keys()].filter((key) => !key.startsWith('box:')).length;
+  return things + sheet.boxes.length;
+}
+
+/** What stays when these rows are written: those that could not be. */
+export function without(sheet: Sheet, written: ReadonlySet<string>): Sheet {
+  return {
+    ...sheet,
+    chosen: new Map([...sheet.chosen].filter(([key]) => !written.has(key))),
+    boxes: sheet.boxes.filter((box) => !written.has(box.key)),
+  };
+}
+
+/** `8 ports` is said as well as `8`. */
+export function portsText(typed: string): string {
+  return typed.trim().replace(/\s*ports?$/i, '');
+}
+
+export interface SheetOps {
+  ops: Op[];
+  /** By the number of the operation: the rows it is for. */
+  rows: string[][];
+}
+
+/** The operations that make the sheet true, new places first. */
+export function opsOf(sheet: Sheet, leave: ReadonlySet<string> = new Set()): SheetOps {
+  const made = new NewPlaces();
+  const users = new Map<string, string[]>();
+  const ops: { op: Op; key: string }[] = [];
+
+  /** `place` or `nowhere`, and who uses the places made for it. */
+  const where = (key: string, choice: Choice) => {
+    if (choice.is === 'nowhere') return { nowhere: choice.nowhere };
+    const place = made.said(choice);
+    if (choice.is === 'new') {
+      // Each level on the way is there because of this row too.
+      for (let depth = 1; depth <= choice.levels.length; depth++) {
+        const level = made.said({ ...choice, levels: choice.levels.slice(0, depth) });
+        users.set(level, [...(users.get(level) ?? []), key]);
+      }
+    }
+    return { place };
+  };
+
+  for (const [key, choice] of sheet.chosen) {
+    if (key.startsWith('box:') || leave.has(key)) continue;
+    ops.push({
+      key,
+      op:
+        choice === null
+          ? // Out of its place, and nobody says where it is.
+            { op: 'gear.save', ref: key, place: null }
+          : { op: 'gear.put', ref: key, ...where(key, choice) },
+    });
+  }
+  for (const box of sheet.boxes) {
+    if (leave.has(box.key)) continue;
+    const tmp = box.key.replace(':', '');
+    const choice = sheet.chosen.get(box.key);
+    const ports = portsText(box.ports);
+    ops.push({
+      key: box.key,
+      op: {
+        op: 'gear.save',
+        tmp,
+        kind: 'unmanaged_switch',
+        name: box.name,
+        ...(ports ? { ports } : {}),
+        ...(choice ? where(box.key, choice) : {}),
+      },
+    });
+    const on = box.onRef ?? box.on.trim();
+    if (on) {
+      ops.push(...(box.first ?? []).map((op) => ({ key: box.key, op })));
+      ops.push({ key: box.key, op: { op: 'cable.connect', a: on, b: `tmp:${tmp}` } });
+    }
+  }
+  const placed = made.ops;
+  return {
+    ops: [...placed, ...ops.map((one) => one.op)],
+    rows: [
+      ...placed.map((op) => ('tmp' in op && op.tmp ? (users.get(`tmp:${op.tmp}`) ?? []) : [])),
+      ...ops.map((one) => [one.key]),
+    ],
+  };
+}
+
+/** The problems of an answer beside the rows they are for. */
+export function problemsOf(applied: Applied, { rows }: SheetOps): Map<string, Problem[]> {
+  const found = new Map<string, Problem[]>();
+  for (const { i, problems } of applied.ops) {
+    for (const key of rows[i] ?? []) {
+      if (problems?.length) found.set(key, [...(found.get(key) ?? []), ...problems]);
+    }
+  }
+  return found;
+}
+
+/**
+ * The rows of which something is stopped: none of a row is written then. What
+ * only wants a reason is no such row: the reason is asked once, for all.
+ */
+export function stoppedRows(problems: ReadonlyMap<string, readonly Problem[]>): Set<string> {
+  return new Set([...problems].filter(([, all]) => all.some((problem) => problem.level === 'stop')).map(([key]) => key));
+}
+
+/** The rows that a list of operations wrote, whatever was asked in between. */
+export function writtenRows(sent: readonly Op[]): Set<string> {
+  const keys = new Set<string>();
+  for (const op of sent) {
+    if (op.op === 'gear.put') keys.add(op.ref);
+    else if (op.op === 'gear.save') {
+      if ('ref' in op) keys.add(op.ref);
+      else if (op.tmp) keys.add(op.tmp.replace(/^box/, 'box:'));
+    }
+  }
+  return keys;
+}
+
+/**
+ * What the Sites of the inventory say, as places: the place of that name, or
+ * a new building. Nothing is written by it: it only fills the sheet.
+ */
+export function fromSites(sheet: Sheet, things: readonly Thing[], places: Places): Sheet {
+  const known = new Map<string, Choice>();
+  let next = sheet;
+  for (const thing of things) {
+    const site = cleanName(thing.site);
+    if (site === '' || thing.was !== null || sheet.chosen.has(thing.ref)) continue;
+    const key = doorName(site);
+    const choice =
+      known.get(key) ??
+      certain({ places, text: site }) ??
+      ({ is: 'new', under: null, levels: [{ name: site, kind: 'building' }] } satisfies Choice);
+    known.set(key, choice);
+    next = choose(next, [{ key: thing.ref, was: null }], choice);
+  }
+  // Whoever goes on by hand is offered what they chose, not the last Site.
+  return { ...next, last: sheet.last };
+}
+
+/** How many different places the Sites name that are not written yet. */
+export function sitesToUse(things: readonly Thing[]): { sites: string[]; things: number } {
+  const sites = new Map<string, string>();
+  let count = 0;
+  for (const thing of things) {
+    const site = cleanName(thing.site);
+    if (site === '' || thing.was !== null) continue;
+    count += 1;
+    if (!sites.has(doorName(site))) sites.set(doorName(site), site);
+  }
+  return { sites: [...sites.values()], things: count };
+}

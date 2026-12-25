@@ -72,8 +72,11 @@ describe('the field a place is chosen in', () => {
     const move = vi.fn();
     mount(<Field onMove={move} />);
     press(field(), 'ArrowDown');
-    press(field(), 'ArrowUp');
-    expect(move.mock.calls).toEqual([[1], [-1]]);
+    press(field(), 'ArrowUp', { shiftKey: true });
+    expect(move.mock.calls).toEqual([
+      [1, false],
+      [-1, true],
+    ]);
     type(field(), 'closet');
     const first = current();
     press(field(), 'ArrowDown');
@@ -167,6 +170,34 @@ describe('the field a place is chosen in', () => {
     expect(press(field(), 'Enter')).toBe(true);
     expect(next).not.toHaveBeenCalled();
     expect(field().value).toBe('Floor [1-3]');
+  });
+
+  it('takes one row for one press: a key held down does nothing more', () => {
+    const next = vi.fn();
+    mount(<Field offer={{ is: 'place', ref: 'place:c' }} onEnter={next} />);
+    press(field(), 'Enter', { repeat: true });
+    expect(said).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('leaves the keys with Ctrl to the page, and what is typed goes along with them', () => {
+    const keys = vi.fn();
+    mount(
+      <div onKeyDown={(event) => keys(event.key, event.ctrlKey)}>
+        <Field />
+      </div>,
+    );
+    type(field(), 'building c');
+    // Taking back while typing is of the text.
+    press(field(), 'z', { ctrlKey: true });
+    expect(keys).not.toHaveBeenCalled();
+    press(field(), 'Enter', { ctrlKey: true });
+    expect(said.mock.calls).toEqual([[{ is: 'place', ref: 'place:c' }]]);
+    press(field(), 'z', { ctrlKey: true });
+    expect(keys.mock.calls).toEqual([
+      ['Enter', true],
+      ['z', true],
+    ]);
   });
 
   it('is used with the mouse alone', () => {

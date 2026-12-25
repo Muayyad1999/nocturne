@@ -8,10 +8,11 @@
 
 import { rpc } from '@/api/client';
 import { type RpcError, toRpcError } from '@/api/errors';
-import type { Applied, MovedRow, Problem } from '@/api/types/places/door';
+import type { Applied, MovedRow, Op, Problem } from '@/api/types/places/door';
 
 export type Outcome<A extends Applied = Applied> =
-  | { is: 'done'; applied: A }
+  /** `sent`: the operations as they were written after everything was asked. */
+  | { is: 'done'; applied: A; sent?: readonly Op[] }
   /** Rows were changed by somebody else in between; nothing was written. */
   | { is: 'moved'; text: string; rows: MovedRow[] }
   /** Something in the list cannot be done; nothing was written. */

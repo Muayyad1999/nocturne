@@ -1,0 +1,74 @@
+.box {
+  height: var(--control-md);
+}
+
+.input {
+  text-overflow: ellipsis;
+}
+
+.list {
+  z-index: var(--z-overlay);
+  max-width: min(480px, calc(100vw - 16px));
+  max-height: min(280px, var(--available-height));
+  padding: var(--sp-4);
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  background: var(--bg-2);
+  box-shadow: var(--shadow-float);
+  user-select: none;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: var(--control-md);
+  padding: 0 var(--sp-8);
+  border-radius: var(--radius-badge);
+  color: var(--text-1);
+  cursor: pointer;
+  scroll-margin: var(--sp-4);
+}
+
+.option[data-active] {
+  background: var(--bg-4);
+}
+
+.text {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.option[data-active] .hint {
+  color: var(--text-2);
+}
+
+.note {
+  flex: none;
+  color: var(--warn);
+  font-size: var(--fs-12);
+}
+
+@media (pointer: coarse) {
+  .input {
+    font-size: var(--fs-16);
+  }
+
+  .option {
+    min-height: 44px;
+  }
+}
