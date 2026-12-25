@@ -1140,6 +1140,44 @@ async fn a_crawl_that_cannot_tell_which_devices_are_simulated_does_not_start() {
 }
 
 #[tokio::test]
+async fn finds_can_be_read_and_added_while_the_labs_cannot_say_what_they_serve() {
+    let (lab, probes) = support::lab_with(&["SW1"], labs_exposed).await;
+    support::readdress(lab.fake("SW1"), "10.0.0.2");
+    collect::run(&lab.app, &lab.id("SW1"), &[Kind::Interfaces])
+        .await
+        .expect("the simulated device answers");
+    *lab.app.state::<Exposed>().0.lock() = None;
+    probes.host("10.0.0.2", FakeHost::alive().port(80, None));
+
+    let (scan_id, job) = support::scan(&lab.app, json!({"targets": "10.0.0.2", "ports": "80"}))
+        .await
+        .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(
+        hosts[0]["device_id"],
+        Value::Null,
+        "what the records say of labs still holds"
+    );
+    let added = lab
+        .app
+        .rpc(
+            "discovery.add",
+            json!({"scan_id": scan_id, "addresses": ["10.0.0.2"]}),
+        )
+        .await
+        .unwrap();
+    let created = added["created"].as_array().unwrap();
+    assert_eq!(created.len(), 1, "{added:#}");
+    let device = lab
+        .app
+        .rpc("devices.get", json!({"id": created[0]}))
+        .await
+        .unwrap();
+    assert_eq!(device["address"], "10.0.0.2", "{device:#}");
+}
+
+#[tokio::test]
 async fn a_lab_console_served_over_ssh_is_crawled_as_the_lab_device_it_is() {
     let (lab, probes) = support::lab_with(&["SW2"], labs_exposed).await;
     support::readdress(lab.fake("SW2"), "10.0.0.2");
