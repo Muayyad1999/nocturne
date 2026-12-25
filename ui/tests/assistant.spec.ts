@@ -776,6 +776,54 @@ test.describe('approvals', () => {
     expect(console.messages).toEqual([]);
   });
 
+  test('a question is asked whatever becomes of the event that asked it', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc, { confirmReads: true });
+    await seedDevice(rpc);
+
+    const commands = ['show version', 'show clock', 'show users'];
+    commands.forEach((command, index) => {
+      model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: [command] }, `call_lost_${index}`)]);
+    });
+    model.reply([text('Three times no.'), stopped()]);
+
+    // What can happen to it on its way: the server drops events for a window
+    // that has fallen behind, and says so; it is gone and nobody says a word;
+    // the socket goes with it.
+    let lost = 0;
+    await page.routeWebSocket(/\/api\/events/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (typeof message !== 'string' || !message.includes('"approval_needed"')) {
+          socket.send(message);
+          return;
+        }
+        lost += 1;
+        if (lost === 1) socket.send(JSON.stringify({ topic: 'events.lagged', payload: { missed: 1 }, at: Date.now() }));
+        if (lost === 3) void socket.close({ code: 1012, reason: 'the server is starting again' });
+      });
+    });
+
+    await openApp(page, '/assistant', { backend });
+    await ask(page, 'read three things off core-rtr1');
+    const card = page.getByRole('group', { name: 'Approval needed' });
+    for (const command of commands) {
+      await expect(card).toHaveCount(1);
+      await expect(card).toContainText(command);
+      await card.getByRole('button', { name: 'Deny' }).click();
+    }
+    await expect(page.getByText('Three times no.')).toBeVisible();
+    await expect(card).toHaveCount(0);
+    expect(lost).toBe(3);
+    // Every step is there once the turn has ended, the ones with a hole too.
+    await expect(page.getByRole('button', { name: /Run commands/ })).toHaveCount(3);
+    await expect(page.getByText(/did not reach this window/)).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
+
   test('the window that asked is not told that it came late when the chat is slow to be read', async ({
     page,
     request,
@@ -1202,7 +1250,8 @@ test.describe('questions that write a record', () => {
     // characters, a scan names at most sixteen ranges), so it never asks
     // anything like these. The screen must not lean on that. The turn, its
     // calls and the answers are real; only the words of each question are
-    // replaced on their way from the engine to the page.
+    // replaced on their way from the engine to the page, on both ways there:
+    // the event that asks, and the chat, which is read again while it waits.
     const console = watchConsole(page);
     const rpc = rpcFor(request, backend);
     await reset(rpc);
@@ -1243,6 +1292,14 @@ test.describe('questions that write a record', () => {
         }
         socket.send(message);
       });
+    });
+    await page.route('**/api/rpc', async (route) => {
+      const { method } = route.request().postDataJSON() as { method: string };
+      if (method !== 'ai.chats.get') return route.fallback();
+      const response = await route.fetch();
+      const answer = (await response.json()) as { result: { approvals: { call_id: string; detail: string }[] } };
+      for (const question of answer.result.approvals) question.detail = asked.get(question.call_id) ?? question.detail;
+      await route.fulfill({ response, json: answer });
     });
 
     await page.setViewportSize({ width: 1280, height: 720 });

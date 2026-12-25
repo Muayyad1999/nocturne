@@ -339,6 +339,33 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.approvals).toEqual([next.question]);
   });
 
+  it('keeps the question of the running turn while the end of the one before is still arriving', () => {
+    // A read can overtake the last events of a turn and be about the next one
+    // already. What then comes down the socket is about an answer that is in
+    // the history, or, for a turn that was stopped before it began, about
+    // one that never will be.
+    const ends: { before: UiMessage[]; last: AiEvent }[] = [
+      { before: [stored(TURN, 'user', 'up?'), stored(TURN, 'assistant', 'Yes.')], last: { type: 'done', stop: 'end' } },
+      { before: [stored(TURN, 'user', 'up?')], last: { type: 'done', stop: 'cancelled' } },
+    ];
+    for (const { before, last } of ends) {
+      const { question, event: asked } = ask('c2');
+      const stream = new ChatStream();
+      stream.attach(view([], 0));
+      stream.attach(view([...before, stored('turn2', 'user', 'and SW2?')], 3, 'turn2', { approvals: [question] }));
+      expect(stream.snapshot().live?.approvals, last.type).toEqual([question]);
+      stream.receive(event(1, last));
+      expect(stream.snapshot().live?.approvals, last.type).toEqual([question]);
+
+      // It also tells where the next turn begins: that one is whole here.
+      const start = { type: 'tool_start', call_id: 'c2', name: 'run_commands', title: 'Run commands', input_summary: '' } as const;
+      stream.receive(event(2, start, 'turn2'));
+      stream.receive(event(3, asked, 'turn2'));
+      expect(stream.snapshot().live).toMatchObject({ turn_id: 'turn2', partial: false, approvals: [question] });
+      expect(stream.snapshot().live?.blocks).toHaveLength(1);
+    }
+  });
+
   it('stops asking what has been answered, though the end of the call never arrived', () => {
     // The laptop slept: the question timed out, the turn went on, and none of
     // that reached this window. A card left standing would offer an answer
