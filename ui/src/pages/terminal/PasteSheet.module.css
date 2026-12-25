@@ -26,6 +26,7 @@
   background: var(--warn-soft);
 }
 
+.line[data-class='disruptive'],
 .line[data-class='dangerous'] {
   background: var(--crit-soft);
 }
@@ -64,6 +65,7 @@
   background: var(--warn-soft);
 }
 
+.tag[data-class='disruptive'],
 .tag[data-class='dangerous'] {
   color: var(--crit);
   background: var(--crit-soft);

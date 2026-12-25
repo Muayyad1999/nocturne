@@ -167,13 +167,33 @@ pub struct Validation {
     pub steps: usize,
 }
 
-/// `true` when at least one device type in this build would class the command
-/// as a read. The per-device gate still decides at run time; this only catches
-/// the obvious `reload` in a playbook before anybody runs it.
-fn read_only_somewhere(app: &App, command: &str) -> bool {
-    profiles::registry(app)
-        .platforms()
-        .any(|platform| platform.policy().classify(command).class == CommandClass::ReadOnly)
+/// Why no device can be sent this command as a read, or `None` when at least
+/// one device type in this build would class it as one. The per-device gate
+/// still decides at run time; this only catches the obvious `reload` in a
+/// playbook before anybody runs it.
+fn read_only_nowhere(app: &App, command: &str) -> Option<String> {
+    let mut survey = None;
+    for platform in profiles::registry(app).platforms() {
+        let verdict = platform.policy().classify(command);
+        match verdict.class {
+            CommandClass::ReadOnly => return None,
+            // An abstract base is no device's type: its name would say nothing.
+            CommandClass::Disruptive if survey.is_none() && !platform.is_abstract() => {
+                survey = Some(format!("On {}, {}", platform.profile.name, verdict.reason));
+            }
+            _ => {}
+        }
+    }
+    Some(match survey {
+        // Not "use a `template` step": such a command configures nothing, so
+        // a change is no place for it.
+        Some(survey) => format!("{survey}. A playbook cannot send it."),
+        None => format!(
+            "`{command}` is not a read-only command on any device type in this build; \
+             a playbook cannot send it. Use a `template` step, which becomes a \
+             change."
+        ),
+    })
 }
 
 pub fn validate(app: &App, yaml: &str) -> Validation {
@@ -220,13 +240,8 @@ pub fn validate(app: &App, yaml: &str) -> Validation {
                 for command in step.commands.clone().unwrap_or_default() {
                     if command.trim().is_empty() {
                         problems.push(problem("a command is empty".into()));
-                    } else if !read_only_somewhere(app, command.trim()) {
-                        problems.push(problem(format!(
-                            "`{}` is not a read-only command on any device type in this build; \
-                             a playbook cannot send it. Use a `template` step, which becomes a \
-                             change.",
-                            command.trim()
-                        )));
+                    } else if let Some(why) = read_only_nowhere(app, command.trim()) {
+                        problems.push(problem(why));
                     }
                 }
             }

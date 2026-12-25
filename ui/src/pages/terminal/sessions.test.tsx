@@ -164,6 +164,36 @@ describe('a paste the browser raises', () => {
     expect(called('terminal.input')).toEqual([]);
   });
 
+  it('is judged by every device a broadcast reaches, and by its own when it is not part of one', async () => {
+    const answer = backend.answer;
+    const devices = new Map<unknown, string | null>();
+    backend.answer = (method, params) =>
+      method === 'terminal.attach'
+        ? {
+            info: info(String(params.session_id), { device_id: devices.get(params.session_id) ?? null }),
+            scrollback: base64('SW1> '),
+            seq: 0,
+          }
+        : answer(method, params);
+    const open = async (device: string | null) => {
+      devices.set(`sess-${next + 1}`, device);
+      return adopt();
+    };
+    // Two sessions to one switch, one to a radio, and one to a host the inventory does not know.
+    const [one, two, radio, host] = [await open('switch'), await open('switch'), await open('radio'), await open(null)];
+    terminals.setBroadcast({ targets: [one, two, radio], send: () => undefined });
+    terminals.setPasteAsker(() => Promise.resolve(false));
+    const judges = async (id: string) => {
+      backend.calls.length = 0;
+      terminals.paste(id, 'radio scan wlan1');
+      await settle();
+      return called('terminal.classify').map(([, params]) => params.device_id);
+    };
+
+    expect(await judges(one)).toEqual(['switch', 'radio']);
+    expect(await judges(host)).toEqual([null]);
+  });
+
   it('is bracketed once the program at the far end has asked for that', async () => {
     const id = await adopt();
     terminals.setPasteAsker(() => Promise.resolve(true));
@@ -225,6 +255,43 @@ describe('a screen that lends a terminal without a paste sheet of its own', () =
         await settle();
       });
       expect(sentTo(id)).toEqual(['conf t\rreload\r']);
+    });
+  });
+
+  it('says what a line would take down, on a button in the colour for that', async () => {
+    const reasons: Partial<Record<TerminalLineClass['class'], string>> = {
+      change: "`radio set wlan1` is not on this platform's read-only list",
+      disruptive:
+        '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links',
+      dangerous: '`reload` can take the device, its configuration or its software away',
+    };
+    const asked = async (cls: TerminalLineClass['class']) => {
+      backendAt(0, (text) => text.split('\n').map((line) => ({ line, class: cls, reason: reasons[cls] ?? '' })));
+      const id = await adopt();
+      await act(async () => {
+        browserPaste(id, 'one line');
+        await settle();
+      });
+      const seen = {
+        text: document.querySelector('[role="dialog"]')?.textContent ?? '',
+        yes: button('Paste anyway')?.dataset.variant,
+      };
+      await act(async () => {
+        button('Cancel')?.click();
+        await settle();
+      });
+      expect(sentTo(id)).toEqual([]);
+      return seen;
+    };
+
+    await withConfirmHost(async () => {
+      const survey = await asked('disruptive');
+      expect(survey.text).toContain(`One line, and it is disruptive. ${reasons.disruptive}.`);
+      expect(survey.yes).toBe('danger');
+      expect((await asked('dangerous')).yes).toBe('danger');
+      const change = await asked('change');
+      expect(change.text).toContain(`One line, and it changes the configuration. ${reasons.change}.`);
+      expect(change.yes).toBe('primary');
     });
   });
 

@@ -21,6 +21,12 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   CLI access or whose profile defines no config command are reported as
   skipped with the reason, not failed. Job result:
   `{backed_up, unchanged, changed, skipped: [{device_id, reason}], failed: [{device_id, error}]}`.
+* The command a device type reads its configuration with is held to that type's
+  own policy before it is sent. One the policy does not know is refused with
+  the advice to add it to `policy.read_only`. One on its `disruptive` or
+  `dangerous` list is refused with the policy's reason and the key
+  (`config.running`, `config.startup`) that needs another command: both lists
+  are tested before the read-only one, so adding it there would change nothing.
 * A changed running-config publishes `config.changed {device_id, kind,
   version_id, previous_id, added, removed}` and audits it. First-ever backup
   publishes `config.first_backup`.
@@ -121,7 +127,8 @@ Events: `compliance.finished {run_id, summary}`.
 
 Backups against fake devices (first backup, unchanged second, changed third →
 event + audit + diff; startup vs running → `config.unsaved`; a device that
-fails; a monitor-only device skipped; cancellation mid-job; concurrency
+fails; a monitor-only device skipped; a device type whose own read is not a
+read, a radio survey among them; cancellation mid-job; concurrency
 bound); retention incl. pinned versions; search (plain, regex, section path,
 context lines, redaction of secrets in results, invalid regex); diff sections;
 compare; export/refusal; every `Check` variant with pass/fail/not-applicable

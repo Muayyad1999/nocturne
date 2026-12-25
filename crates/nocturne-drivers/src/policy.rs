@@ -4,11 +4,12 @@
 //! terminal — the AI's, a playbook's, a scheduled job's — is classified first.
 //! The rule is default-deny: a command is read-only only if it matches the
 //! platform's read-only list and does nothing sneaky afterwards (writing to a
-//! file through a pipe, chaining a second command). Everything else is a
-//! change. Two short lists are called out separately, and both are tested
-//! before the read-only list: commands that interrupt service while they run
-//! without changing any configuration (disruptive), and commands that can take
-//! the device, its configuration or its software away (dangerous).
+//! file through a pipe, chaining a second command, taking itself back with a
+//! control key). Everything else is a change. Two short lists are called out
+//! separately, and both are tested before the read-only list: commands that
+//! interrupt service while they run without changing any configuration
+//! (disruptive), and commands that can take the device, its configuration or
+//! its software away (dangerous).
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -133,16 +134,52 @@ impl Policy {
             split_commands(command)
         };
         for part in parts {
-            let verdict = if self.shell {
-                self.classify_shell(part)
-            } else {
-                self.classify_one(part)
-            };
+            let verdict = self.classify_typed(part);
             if verdict.class > worst.class || worst.reason.is_empty() {
                 worst = verdict;
             }
         }
         worst
+    }
+
+    /// One command of a line, as the device gets it: typed.
+    ///
+    /// To a device that lets its user edit the line, a control character is a
+    /// key. Ctrl+U takes back everything before it, so `show version^Ureload`
+    /// reads as a `show` and runs as a reload; Ctrl+L only draws the line
+    /// again, so `re^Lload` runs as one too. A listed command on either side
+    /// of a key, or in both sides as one, is therefore what the line is. And a
+    /// line with a key in it is never a read: what the device makes of others
+    /// (a backspace, an earlier line recalled) is not known.
+    fn classify_typed(&self, command: &str) -> Classification {
+        let judge = |typed: &str| {
+            if self.shell {
+                self.classify_shell(typed)
+            } else {
+                self.classify_one(typed)
+            }
+        };
+        let Some(key) = command.chars().find(|ch| is_key_press(*ch)) else {
+            return judge(command);
+        };
+        let without_keys = command.replace(is_key_press, "");
+        command
+            .split(is_key_press)
+            .chain([without_keys.as_str()])
+            .map(str::trim)
+            .filter(|typed| !typed.is_empty())
+            .map(judge)
+            .filter(|verdict| verdict.class > CommandClass::Change)
+            .max_by_key(|verdict| verdict.class)
+            .unwrap_or_else(|| Classification {
+                class: CommandClass::Change,
+                reason: format!(
+                    "`{}` holds a control character (U+{:04X}), which is a key press to the \
+                     device, so what it runs is not what is written here",
+                    with_keys_shown(command),
+                    key as u32
+                ),
+            })
     }
 
     pub fn is_read_only(&self, command: &str) -> bool {
@@ -151,12 +188,23 @@ impl Policy {
 
     /// Dangerous before disruptive, and both before the read-only list: a
     /// command takes the worst class any list gives it.
+    ///
+    /// A device takes any run of blanks for one, and patterns are written with
+    /// one. So these two lists are tried that way as well: a second space must
+    /// not take `radio monitor  scan` off its list and leave the read that
+    /// `radio monitor` is. The read-only list gets no such help, since missing
+    /// a read is the safe side.
     fn listed(&self, command: &str) -> Option<Classification> {
-        if self
-            .dangerous
-            .iter()
-            .any(|pattern| pattern.is_match(command))
-        {
+        let spaced_once = command
+            .split([' ', '\t'])
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let on = |list: &[Regex]| {
+            list.iter()
+                .any(|pattern| pattern.is_match(command) || pattern.is_match(&spaced_once))
+        };
+        if on(&self.dangerous) {
             return Some(Classification {
                 class: CommandClass::Dangerous,
                 reason: format!(
@@ -164,11 +212,7 @@ impl Policy {
                 ),
             });
         }
-        if self
-            .disruptive
-            .iter()
-            .any(|pattern| pattern.is_match(command))
-        {
+        if on(&self.disruptive) {
             return Some(Classification {
                 class: CommandClass::Disruptive,
                 reason: format!("`{command}` {DISRUPTIVE_REFUSAL}"),
@@ -246,6 +290,27 @@ impl Policy {
             reason: "read-only command".into(),
         }
     }
+}
+
+/// Whether a device acts on this character instead of taking it as text. A tab
+/// is left out: it completes the word before it, and takes back nothing.
+fn is_key_press(ch: char) -> bool {
+    ch.is_control() && ch != '\t'
+}
+
+/// The command with its control characters as a terminal shows them (`^U`),
+/// since a person cannot see the characters themselves.
+fn with_keys_shown(command: &str) -> String {
+    let mut shown = String::with_capacity(command.len());
+    for ch in command.chars() {
+        if ch.is_ascii() && is_key_press(ch) {
+            shown.push('^');
+            shown.push(char::from(ch as u8 ^ 0x40));
+        } else {
+            shown.push(ch);
+        }
+    }
+    shown
 }
 
 /// Shell syntax that runs a command or writes somewhere, wherever it appears
@@ -669,6 +734,99 @@ policy:
             ),
         ] {
             assert_eq!(shell.classify(line).class, class, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_line_with_a_key_press_in_it_is_what_it_lets_run_and_never_a_read() {
+        use CommandClass::{Change, Dangerous, ReadOnly};
+        for (line, class) in [
+            // Ctrl+U and Ctrl+C take the `show` back, and the rest is run.
+            ("show version\u{15}reload", Dangerous),
+            ("show version\u{3}configure terminal", Change),
+            // Ctrl+L draws the line again and leaves it as it is. Neither
+            // half is a word of any list, or short for one.
+            ("re\u{c}load", Dangerous),
+            // A line break in quotes is the Enter key all the same.
+            ("show \"version\nreload\"", Dangerous),
+            // What a backspace, by either of its codes, a recalled line or a
+            // key above ASCII makes of it is anybody's guess.
+            ("show version\u{8}\u{8}", Change),
+            ("show version\u{7f}", Change),
+            ("show version\u{1b}[A", Change),
+            ("show version\u{85}show clock", Change),
+            ("\u{3}", Change),
+            // It never makes a line better than it is without the key.
+            ("reload\u{15}show version", Dangerous),
+            // A tab completes a word and takes nothing back.
+            ("show\tversion", ReadOnly),
+        ] {
+            assert_eq!(Policy::ios().classify(line).class, class, "{line:?}");
+        }
+        // Where neither side is on a list the key is what there is to say, and
+        // not that `[A` is no known command; it is shown, since a person
+        // cannot see it.
+        for (line, shown, key) in [
+            (
+                "show version\u{15}show clock",
+                "show version^Ushow clock",
+                "15",
+            ),
+            ("show version\u{1b}[A", "show version^[[A", "1B"),
+            ("show version\u{7f}", "show version^?", "7F"),
+        ] {
+            assert_eq!(
+                Policy::ios().classify(line).reason,
+                format!(
+                    "`{shown}` holds a control character (U+00{key}), which is a key press to \
+                     the device, so what it runs is not what is written here"
+                )
+            );
+        }
+        // One side on a list has that list's words, for that side alone.
+        assert_eq!(
+            Policy::ios().classify("show version\u{15}reload").reason,
+            "`reload` can take the device, its configuration or its software away"
+        );
+        // In a shell the same keys edit the line.
+        let shell = Policy::new(&[r"^uname\b"], &[r"^reboot\b"])
+            .unwrap()
+            .shell(true);
+        for (line, class) in [
+            ("uname -a", ReadOnly),
+            ("uname -a\u{15}reboot", Dangerous),
+            ("uname -a\u{15}uname -r", Change),
+        ] {
+            assert_eq!(shell.classify(line).class, class, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_second_blank_does_not_take_a_command_off_its_list() {
+        use CommandClass::{Change, Dangerous, Disruptive, ReadOnly};
+        // The radio of docs/profiles.md, whose survey begins like a read.
+        let radio = Policy::new(&[r"^radio (?:print|monitor)\b"], &[r"^factory reset\b"])
+            .unwrap()
+            .disruptive(&[r"^radio monitor scan\b"])
+            .unwrap();
+        for policy in [radio.clone(), radio.shell(true)] {
+            for (line, class) in [
+                ("radio monitor wlan1", ReadOnly),
+                ("radio monitor scan wlan1", Disruptive),
+                ("radio monitor  scan wlan1", Disruptive),
+                ("radio monitor \t scan wlan1", Disruptive),
+                ("radio   monitor scan wlan1", Disruptive),
+                ("factory  reset", Dangerous),
+                // The help is for the lists where a miss does harm.
+                ("radio  monitor wlan1", Change),
+            ] {
+                assert_eq!(policy.classify(line).class, class, "{line:?}");
+            }
+            // It is quoted as it was written.
+            assert_eq!(
+                policy.classify("radio monitor  scan wlan1").reason,
+                format!("`radio monitor  scan wlan1` {DISRUPTIVE_REFUSAL}")
+            );
         }
     }
 

@@ -31,6 +31,15 @@ template exists; no template → `parsed` absent (not an error).
 Outputs are stored per run (documents, capped at 2 MiB per device/command
 with a truncation marker; keep the last 50 runs by default).
 
+The refusal of a command that is not a read says where such a command belongs:
+in a change. A command the device type lists under `policy.disruptive` (a
+radio survey, which takes the radio off the air) configures nothing, so it is
+refused with its classification's reason alone, which names the screen a
+survey is run from. That reason is given as soon as one selected device's type
+lists the command, wherever that device stands in the selection: to a switch
+beside the radio the same line is only not a read. Saved tasks and templates
+of kind `commands` go through the same check.
+
 A run whose process ended before it did (a crash, a kill, a power cut) is
 closed at the next start, before the scheduler and the triggers start:
 `finished_at` is set, `cancelled` is `true`, and every device its job had
@@ -380,6 +389,13 @@ created at the end — the playbook's result links to it; nothing is applied),
 `assert` or step stops that device (other devices continue) unless
 `ignore_errors: true`.
 
+A command that no device type of the build reads with is a problem when the
+playbook is validated, and the message says to use a `template` step instead.
+Where one of the device types lists the command under `policy.disruptive` it
+gives that reason and suggests no other step: a survey configures nothing. A
+command that reads on some device type passes, and is judged again by the
+policy of each device it runs on.
+
 | Method | Params → Result |
 |---|---|
 | `playbooks.list` / `.get` / `.save` / `.delete` | `{id?, name, yaml, updated_at}` |
@@ -509,7 +525,11 @@ node — so this is interop, not a dependency.
 
 ## Tests
 
-Runner: read-only gate (whole run refused, nothing sent), per-device
+Runner: read-only gate (whole run refused, nothing sent; a command hidden
+behind a control character, by the runner and by `devices.exec`; a radio
+survey in its own words, with no change suggested, however it is written, also
+when a switch comes before the radio and when a `commands` template renders
+it), per-device
 failures isolated, compare grouping with volatile-line trimming, parse with
 and without a template, output cap, retention. Templates: strict undefined,
 each variable kind's validation, render context from collected data and the
@@ -554,7 +574,8 @@ an escape sequence or a `^`, and a value with a second word, a `;` or a
 bracket in it is turned away by every older built-in. Device types: a device
 with no type yet is refused, a detected one is followed, a playbook's
 template step is refused the same way. Playbooks:
-validation errors with step numbers, each step kind, `when`, `register`,
+validation errors with step numbers (a survey called one, and no `template`
+step suggested), each step kind, `when`, `register`,
 assert failure isolates the device, accumulated template lines become one
 change per run. Schedules: every `When` form's next-run computation incl.
 DST and month ends, allow-list, catch-up-once, no overlap, disabled, injected

@@ -76,6 +76,18 @@ test.beforeAll(async () => {
     tags: ['interfaces'],
   });
   await engine.rpc('incidents.create', { title: 'SW2 uplink flapping', severity: 'sev3' });
+
+  // A radio whose type lists a survey, for the fourth class in the paste sheet.
+  await engine.rpc('profiles.save', {
+    yaml: "id: shots_radio\nname: Radio with a survey\nextends: generic\npolicy:\n  read_only_extra: ['^radio print\\b']\n  disruptive: ['^radio scan\\b']\n",
+  });
+  await engine.rpc('devices.create', {
+    name: 'AP1-RADIO',
+    address: '127.0.0.1',
+    port: engine.device.port,
+    transport: 'telnet',
+    profile: 'shots_radio',
+  });
 });
 
 test.afterAll(async () => {
@@ -165,6 +177,30 @@ for (const theme of THEMES) {
       await page.getByRole('textbox', { name: 'Find in scrollback' }).fill('line 003');
       await page.waitForTimeout(300);
       await shoot(page, theme, 'find');
+    });
+
+    test('a survey in a paste', async ({ page }) => {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await clearSessions();
+      await openApp(page, '/terminal', { backend: engine.backend, theme });
+      await page.getByRole('button', { name: /AP1-RADIO/ }).first().click();
+      await expect(page.getByRole('tab', { name: /AP1-RADIO/ })).toBeVisible();
+      const paste = async (text: string) => {
+        await page.evaluate((copied) => navigator.clipboard.writeText(copied), text);
+        await page.locator('.xterm-screen:visible').first().click();
+        await page.keyboard.press('Control+Shift+V');
+        await expect(page.getByRole('dialog')).toBeVisible();
+      };
+
+      // Every class at once, then the survey alone; the second in a narrow window too.
+      await paste('radio print\nradio set wlan1 channel 36\nradio scan wlan1\nreload\n');
+      await shoot(page, theme, 'paste-every-class');
+      await page.keyboard.press('Escape');
+      await paste('radio scan wlan1\n');
+      await shoot(page, theme, 'paste-survey');
+      await page.setViewportSize({ width: 760, height: 900 });
+      await page.waitForTimeout(300);
+      await shoot(page, theme, 'narrow-paste-survey');
     });
 
     test('snippets with variables, session logs, capture and clips', async ({ page }) => {

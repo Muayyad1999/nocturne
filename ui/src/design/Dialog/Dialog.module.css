@@ -47,6 +47,8 @@
   flex: 1;
   min-width: 0;
   padding-top: var(--sp-4);
+  /* Titles and descriptions quote names and commands, some without a space to break at. */
+  overflow-wrap: anywhere;
 }
 
 .title {

@@ -179,8 +179,13 @@ export interface TerminalLoggingParams {
   enabled?: boolean;
 }
 
-/** What a platform's policy thinks a command would do. */
-export type CommandClass = 'read_only' | 'change' | 'dangerous';
+/**
+ * What a platform's policy thinks a command would do, from harmless to worst.
+ * `disruptive` changes no configuration but interrupts service while it runs
+ * (a radio survey, which takes the radio off the air); `dangerous` can take
+ * the device, its configuration or its software away.
+ */
+export type CommandClass = 'read_only' | 'change' | 'disruptive' | 'dangerous';
 
 export interface TerminalClassifyParams {
   /** The device whose policy decides; the generic policy without it. */

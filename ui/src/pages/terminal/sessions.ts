@@ -44,7 +44,7 @@ import type {
 } from '@/api/types/terminal';
 import { confirm } from '@/design/Dialog';
 import { toast } from '@/design/Toast';
-import { pasteConfirmLabel, pasteRisk, pasteSummary, pasteTitle } from './paste';
+import { pasteConfirmLabel, pasteRisk, pasteSummary, pasteTitle, takesSomethingDown } from './paste';
 import { PasteFunnel, type PasteQuestion, type PasteSource } from './pasteFunnel';
 import { decodeBase64, SessionStream } from './stream';
 
@@ -120,7 +120,7 @@ function askPlainly(question: PasteQuestion): Promise<boolean> {
     title: pasteTitle(question),
     description: sentences.join(' '),
     confirmLabel: pasteConfirmLabel(question.source),
-    tone: risk && risk.dangerous > 0 ? 'danger' : 'default',
+    tone: takesSomethingDown(risk) ? 'danger' : 'default',
   });
 }
 
@@ -163,15 +163,16 @@ class Terminals {
     target: async (id) => {
       const entry = this.entries.get(id);
       if (!entry) return null;
+      const reached = this.broadcast?.targets.includes(id) ? this.broadcast.targets : [id];
       // The title and the device arrive with the attach answer. A paste made
       // before it waits, rather than being judged by the generic policy
       // because nobody had yet said which device this is.
-      await entry.ready;
+      await Promise.all(reached.map((other) => this.entries.get(other)?.ready));
       if (this.entries.get(id) !== entry) return null;
       return {
         title: entry.info?.title ?? 'this session',
-        deviceId: entry.info?.device_id ?? null,
-        targets: this.broadcast?.targets.includes(id) ? this.broadcast.targets.length : 1,
+        deviceIds: [...new Set(reached.map((other) => this.entries.get(other)?.info?.device_id ?? null))],
+        targets: reached.length,
         bracketedPaste: entry.term.modes.bracketedPasteMode,
       };
     },
