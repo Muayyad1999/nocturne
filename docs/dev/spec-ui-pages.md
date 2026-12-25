@@ -164,10 +164,11 @@ hop. One that answered no probe says so; one nothing was sent to says that,
 and why in the engine's words: it is already managed, exists only inside a
 lab, or the settings keep discovery away from it. A field nothing measured is
 empty, not "none". An address, its standing and what answered there are never
-cut off, whatever the window. A row opens the find with every field's evidence
-and, in words, what each line rests on. *Only new* and a search; a scan with
-more finds than one page states its coverage ("1 000 of 4 096") with *Load
-more*.
+cut off, whatever the window, and what a device said is shown letter by
+letter: the interface's face would otherwise print `x86_64` after a digit as
+`×86_64`. A row opens the find with every field's evidence and, in words, what
+each line rests on. *Only new* and a search; a scan with more finds than one
+page states its coverage ("1 000 of 4 096") with *Load more*.
 
 Nothing joins the inventory without a person choosing it. Selecting finds
 offers **Add N…** — the preview (`discovery.preview`): site, role, tags,
