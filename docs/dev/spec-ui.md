@@ -138,10 +138,10 @@ focus (`:focus-visible`).
 
   | Group | Destinations (route) |
   |---|---|
-  | Operate | Overview (`/`), Devices (`/devices`, `/devices/:id`), Terminal (`/terminal`), Topology (`/topology`), Monitoring (`/monitoring/:tab?`) |
+  | Operate | Overview (`/`), Devices (`/devices`, `/devices/:id`), Discovery (`/discovery`, `/discovery/:scan`), Terminal (`/terminal`), Topology (`/topology`), Monitoring (`/monitoring/:tab?`) |
   | Change | Config (`/config/:tab?`), Changes (`/changes`, `/changes/:id`), Automation (`/automation/:tab?`) |
   | Plan | Lab (`/lab`, `/lab/:id`), IPAM (`/ipam`), Tools (`/tools/:tool?`) |
-  | Record | Operations (`/ops/:tab?`) — incidents, shift handover, reports, audit log |
+  | Record | Operations (`/ops/:tab?`) — incidents, shift handover, reports, audit log; ISP (`/isp/:tab?`, `/isp/customer/:id`) in the edition that has it, and no sign of it in the one that does not |
   | (bottom) | Assistant (toggles the dock; `/assistant` is the full-page history), Settings (`/settings/:section?`) |
 
   Items can show a count badge (open alerts on Monitoring, pending approvals

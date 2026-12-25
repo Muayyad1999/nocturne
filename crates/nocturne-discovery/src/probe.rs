@@ -257,10 +257,12 @@ impl Rate {
             *next = Some(slot + spacing);
             slot
         };
-        self.sent.fetch_add(1, Ordering::Relaxed);
         if slot > now {
             tokio::time::sleep_until(slot).await;
         }
+        // Counted when its turn has come, not when it queued up: a scan that
+        // is stopped drops the ones still waiting, and those were never sent.
+        self.sent.fetch_add(1, Ordering::Relaxed);
     }
 
     /// How many permits have been handed out: the scan's packet count.

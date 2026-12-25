@@ -461,6 +461,44 @@ async fn cancelling_a_scan_stops_it_sending_and_keeps_what_it_already_found() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_scan_that_is_stopped_counts_only_the_probes_it_sent() {
+    let (lab, probes) = support::lab(&[]).await;
+    // Forty addresses at once, two probes a second: nearly all of them are
+    // still waiting for their turn when the scan is stopped.
+    let started = lab
+        .app
+        .rpc(
+            "discovery.scan",
+            json!({"targets": "10.0.0.1-10.0.0.40", "ports": "", "rate": 2, "concurrency": 40}),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(1_900)).await;
+    let job_id = started["job_id"].as_str().unwrap();
+    lab.app
+        .rpc("jobs.cancel", json!({"id": job_id}))
+        .await
+        .unwrap();
+    nocturne_app::jobs::wait(&lab.app, job_id).await.unwrap();
+
+    let sent = probes.sent_of("echo").len();
+    assert!(
+        (1..=6).contains(&sent),
+        "two a second for two seconds: {sent}"
+    );
+    let scan = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": started["scan_id"]}))
+        .await
+        .unwrap();
+    assert_eq!(scan["scan"]["state"], "cancelled");
+    assert_eq!(
+        scan["scan"]["probes_sent"], sent as u64,
+        "what was still queued up was never sent, and is not on the record as sent"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_probe_rate_is_what_the_scan_was_given() {
     let (lab, probes) = support::lab(&[]).await;
     for last in 1..=20u8 {

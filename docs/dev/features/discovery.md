@@ -18,13 +18,15 @@ Scanning is intrusive on someone else's network. Nothing scans unless a user
 |---|---|
 | `discovery.suggest` | → `{networks: [{cidr, interface, hosts, address, too_large, needs_allow_public}], gateways: [..], local, max_hosts}` — the workstation's own connected subnets, as starting points (local access only; server mode returns the server's) |
 | `discovery.scan` | `ScanRequest` → `{job_id, scan_id}` |
-| `discovery.scans` | `{limit?}` → `[{id, kind, targets, note, job_id, started_at, finished_at?, state, error?, planned, probed, found, identified, new, probes_sent, allow_public}]` |
+| `discovery.scans` | `{limit?: 50 (≤ 500)}` → `[{id, kind: sweep\|crawl, targets, note, job_id, started_at, finished_at?, state: running\|finished\|cancelled\|failed, error?, planned, probed, found, identified, new, probes_sent, allow_public, devices_read?, devices_failed?}]`, newest first |
 | `discovery.scan_get` | `{scan_id, only_new?, query?, limit?: 1000 (≤ 5000), cursor?}` → `{scan, hosts: [Found], total}` (also while running — hosts appear as they answer; event `discovery.found`). `cursor` is the number of finds already received, as a decimal string; `total` counts what matched the filters before paging, and a page shorter than `limit` is the last. `only_new` keeps the finds that are *new* (see below) |
-| `discovery.preview` | the params of `discovery.add` → `{scan_id, rows: [{address, name, profile, transport, site, role, tags, monitor, monitor_snmp, snmp_credential_id?, credential_id?, status: new\|skip, reason?, evidence}], new, skipped}` — exactly what `discovery.add` would do, creating nothing |
+| `discovery.preview` | the params of `discovery.add` → `{scan_id, rows: [{address, name, profile, transport, site, role, tags, monitor, monitor_snmp, snmp_credential_id?, snmp_port?, credential_id?, status: new\|skip, reason?, evidence}], new, skipped}` — exactly what `discovery.add` would do, creating nothing |
 | `discovery.add` | `{scan_id, addresses: [..] \| all: true, defaults: {site?, role?, tags?, credential_id?, transport?: ssh\|telnet\|none, monitor?: bool}}` → `{created: [device_id], skipped: [{address, reason}]}` |
-| `discovery.ignore` | `{addresses}` / `discovery.ignored` / `discovery.unignore` — addresses the user never wants offered again |
+| `discovery.ignore` | `{addresses, note?}` → `{ignored: [address]}` — addresses the user never wants offered again. All of them or none: one entry that is not an IP address refuses the call |
+| `discovery.unignore` | `{addresses}` → `{unignored: [address]}` |
+| `discovery.ignored` | → `[{address, note, at}]` |
 | `discovery.scan_delete` | `{scan_ids}` → `{deleted}` — stops a scan that still runs, then forgets it and its finds |
-| `discovery.crawl` | `{seed_device_ids?: all, depth?: 2, credential_ids?: [..], add?: false, use_arp?: true, use_routes?: false, ports?, allow_public?: false, note?}` → `{job_id, scan_id}` |
+| `discovery.crawl` | `{seed_device_ids?: all, depth?: 2, credential_ids?: [..], add?: false, use_arp?: true, use_routes?: false, ports?, allow_public?: false, note?}` → `{job_id, scan_id}`. Left out, `seed_device_ids` means every device in the inventory; an empty list is refused |
 
 ```rust
 struct ScanRequest {                               // #[serde(default)]
@@ -46,7 +48,7 @@ struct Found {
     address, alive: bool, rtt_ms?, via,               // "icmp" | "tcp/22" | "snmp" | "arp" | "neighbor"
     hostname?, mac?, vendor?,                         // vendor from the MAC OUI
     open_ports: [{port, service, banner?}],
-    snmp: Option<{credential_id, credential_name, sys_name, sys_descr, sys_object_id, uptime_s?}>,
+    snmp: Option<{credential_id, credential_name, port?, sys_name, sys_descr, sys_object_id, uptime_s?}>,
     ssh_banner?,
     profile?: {id, name, method: snmp|banner, evidence},   // detected device type, if any
     suggested: {name, transport: ssh|telnet|none, role, profile, site, snmp_credential_id?},  // what `discovery.add` would create
@@ -68,13 +70,25 @@ to it (already managed, inside a lab, or refused by the leash below).
 Evidence `source` is what the value rests on, and never a probe that was not
 sent: `icmp`, `tcp/<port>` (or `tcp` for 22 and 23 together), `snmp`, `arp`
 (this machine's table), `neighbor` (a managed device's table), `dns`, `oui`,
-`inventory`, `lab`, `settings`, `user` (the import's choice), `address` (a
+`inventory`, `lab`, `settings`, `user` (what a person asked for or did not:
+an import's choices, a crawl not asked to probe public space), `address` (a
 name that is only the address) or `default` (nothing was measured: a port
 nobody tried is not a closed port).
 
 A find is **new** — counted in `Scan.new`, kept by `only_new`, added by
 `all: true` — when it is not in the inventory, not ignored, and not an
 address that exists only inside a lab.
+
+The counters on a scan's record are what the scan saw **when it ran**. They
+are written about once a second while it runs (so a scan the process did not
+live to finish still says how far it got, and closes as `failed` at the next
+start with its finds counted) and are final when it ends. Where a find stands
+*now* is `discovery.scan_get`'s to say: `device_id` and `ignored` are
+re-evaluated on every read. `planned` is the addresses a sweep set out to
+probe, or the addresses the devices a crawl read had in their tables;
+`probes_sent` counts what was sent, not what was still queued when the scan
+was stopped; `devices_read` and `devices_failed` are a crawl's coverage — what
+a device that could not be read knows is missing from the finds.
 
 ## Behaviour
 
@@ -94,8 +108,8 @@ address that exists only inside a lab.
   A scan with no echo requests, no ports and no SNMP credential is refused.
 * Device type: `detect::from_snmp` then `from_banner`. No match → no profile
   (the UI shows "unknown device", the terminal still works with `generic`).
-  Role suggestion from sysDescr/profile where honest (a profile may say what
-  it is; do not guess from open ports).
+  A role is suggested only from the capabilities a managed device's
+  neighbour table reported (a crawl); never from open ports or `sysDescr`.
 * `discovery.add`: creates devices through `inventory::create` (name =
   sysName, else reverse-DNS short name, else the address; duplicates by
   name get the address appended), sets `profile`, `monitor.snmp` + the SNMP
@@ -106,27 +120,37 @@ address that exists only inside a lab.
   filtered down to nothing adds nothing. `defaults.monitor: false` adds the
   devices with monitoring switched off (still configured: ping, and SNMP
   with the credential that answered); absent or `true`, they are monitored.
-  `defaults.transport` other than `ssh`, `telnet`, `none` (or empty) is
-  refused. A find already in the inventory, inside a lab, or ignored is
-  skipped with its reason, in that order.
+  An agent that answered on another UDP port than 161 is monitored on that
+  port (`monitor.snmp_port`). `defaults.transport` other than `ssh`,
+  `telnet`, `none` (or empty) is refused. A find already in the inventory,
+  inside a lab, or ignored is skipped with its reason, in that order.
 * `discovery.scan_delete` writes an audit entry (`discovery.scan_delete`)
   naming the scans deleted — their ids and what they covered — when at least
   one was.
-* **Crawl**: for each seed device, `collect::run` neighbours (and
-  `arp` when `depth > 1` is asked for edge devices only if cheap); each
-  neighbour's management address not yet in the inventory becomes a
-  candidate, probed like a scan host; with `add: true` candidates that are
-  positively identified as network devices are added (with the seed's
-  credential and site) and crawled in turn until `depth`. Never crawls into
-  a device it could not identify, never tries credentials the user did not
-  list, records the path (`path: [seed, …]`, and `told_by`: the device, the
-  table and the interfaces) for every found device. An address is reported
-  once per crawl (per lab, see below).
+* **Crawl**: for each seed device, `collect::run` neighbours, its ARP cache
+  (`use_arp`, on unless switched off; the first 256 entries) and on request
+  its routes' next hops (`use_routes`; the first 128). Each address not yet
+  in the inventory becomes a candidate, probed like a scan host (at most 4096
+  per crawl, up to `concurrency` at the same time, reported in the order of
+  the tables); with `add: true` candidates that are positively identified as
+  network devices are added (with the seed's credential and site) and crawled
+  in turn until `depth`. Never crawls into a device it could not identify,
+  never tries credentials the user did not list, records the path (`path:
+  [seed, …]`, and `told_by`: the device, the table and the interfaces) for
+  every found device. An address is reported once per crawl (per lab, see
+  below). A device that cannot be read is said in the log and counted
+  (`devices_failed`); the crawl carries on.
+* **A stopped scan keeps what it found.** Cancelling the job of a sweep or a
+  crawl stops the sending at once, in the middle of a probe too; the record
+  closes as `cancelled` with its finds and counters, and
+  `discovery.finished` says so.
 * **A lab device's neighbours are inside its lab.** A candidate a lab device
-  (`lab` set, transport `sim`) reported gets `lab_id` and is never sent
-  anything on the real network — no echo, connection, SNMP GET or reverse
-  lookup — whatever the probe layer would answer. It is matched only to the
-  devices of the same lab, whose interface addresses are read through the
+  (`lab` set, transport `sim`; or an inventory device reached at the address
+  and port of a console the lab feature serves, asked of `labs.exposed` by
+  name) reported gets `lab_id` and is never sent anything on the real
+  network — no echo, connection, SNMP GET or reverse lookup — whatever the
+  probe layer would answer. It is matched only to the devices of the same
+  lab, whose interface addresses are read through the
   simulator (`collect::run`, interfaces) when nothing has read them yet; a
   match is reported as managed and crawled through like any managed device.
   One that no lab device holds is reported from the table alone (`via:
@@ -139,11 +163,30 @@ address that exists only inside a lab.
 * **The leash holds for a crawl too.** A candidate on the real network inside
   the settings' `never_scan` list, or in public address space unless the
   crawl asks for `allow_public` and the settings allow it (otherwise
-  `forbidden`), is reported but sent nothing, with the reason as evidence
-  (`address`/`settings`).
+  `forbidden`), is reported but sent nothing, with the reason as evidence:
+  `address`/`settings`, or `address`/`user` when the settings allow public
+  space and the crawl did not ask for it.
 * Results are stored per scan (documents; keep the last 20 scans).
-* Events: `discovery.found {scan_id, host: Found}` (throttled),
-  `discovery.finished {scan_id, summary}`.
+* Every mutation is audited when it changed something: `discovery.scan`,
+  `.crawl`, `.add`, `.ignore`, `.unignore`, `.scan_delete`.
+
+Events:
+
+| Topic | Payload |
+|---|---|
+| `discovery.found` | `{scan_id, host: Found}` — each find as it is made, by sweep and crawl alike, managed or not; at most 200 per scan, which the job log then says |
+| `discovery.progress` | `{scan_id, probed, found, streaming: false}` — about once a second after that cap: read the finds with `discovery.scan_get` |
+| `discovery.finished` | `{scan_id, summary: {scan_id, state, probed, planned?, found, identified, new, probes_sent, seeds_read?, error?}}` — however it ended; also the job's result |
+| `discovery.added` | `{scan_id, device_ids}` |
+| `discovery.ignored_changed` | `{ignored: [..]}` or `{unignored: [..]}` |
+| `discovery.scans_changed` | `{deleted}` |
+
+Settings (section `discovery`), the leash on every scan — a request may ask
+for less and never for more, and each value is brought into range when it is
+read: `max_hosts` 4096 (≤ 65536), `rate` 500 (≤ 20000), `concurrency` 64
+(≤ 512), `timeout_ms` 800 (50–30000), `ports` `"22,23,80,443,161,8291"`,
+`allow_public` false, `never_scan` [], `keep_scans` 20 (≤ 200),
+`max_crawl_depth` 3 (≤ 8).
 
 ## Tests
 
@@ -161,6 +204,9 @@ recording, `add: false` vs `true`) — give the fakes canned `show cdp
 neighbors detail` / `show lldp neighbors detail` outputs and a test profile
 that parses them; a crawl from devices on the real network (fakes served over
 SSH on loopback) and from lab devices (fakes behind the simulator), the
-latter sending no packet at all; the leash on crawl candidates; cancellation
-mid-scan; rate limiting (count probes per second with an injected probe
-layer); the audit entry of `scan_delete`.
+latter sending no packet at all, also when a lab console is reached over SSH
+like any device; the leash on crawl candidates; cancellation mid-scan, of a
+sweep and of a crawl; how many candidates a crawl probes at once; the cap on
+`discovery.found`; rate limiting (count probes per second with an injected
+probe layer) and the count of what was really sent; the audit entry of
+`scan_delete`; a scan interrupted by a restart.
