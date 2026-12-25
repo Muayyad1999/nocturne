@@ -10,7 +10,7 @@
  * null. Backend source: `crates/nocturne-ipam`. Specification:
  * `docs/dev/features/ipam.md`.
  *
- * Three things about this surface are worth building the screens around.
+ * Four things about this surface are worth building the screens around.
  *
  * 1. **A record is not an observation.** A {@link Prefix}, an address with
  *    `documented: true` and a {@link VlanRow} with `documented: true` are
@@ -210,6 +210,8 @@ export interface Observation {
   answered_at?: number;
   /** ARP: an entry that never ages, so nobody's answer. */
   fixed?: boolean;
+  /** ARP: remembered of an interface that has been shut down since. */
+  left_over?: boolean;
   /** Interface: switched on by its configuration, and working. */
   admin_up?: boolean;
   oper_up?: boolean;
@@ -841,10 +843,10 @@ export interface RereadOutcome {
 
 /** The result of the job `ipam.reread` starts. */
 export interface Reread {
-  /** Devices that were asked. */
+  /** Devices that were asked: `answered` and `not_answered` together. */
   asked: number;
   answered: number;
-  /** Answered, and a table is missing from the answer. */
+  /** Of those that answered, the ones with a table missing from the answer. */
   partly: RereadOutcome[];
   not_answered: RereadOutcome[];
   /** Never asked, because there was nothing to ask or nobody to answer. */

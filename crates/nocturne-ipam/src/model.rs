@@ -302,6 +302,10 @@ pub struct Observation {
     /// address or one typed in by hand, and nobody's answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed: bool,
+    /// ARP: what the table remembers of an interface that has been shut down
+    /// since it last answered. Tables keep that for hours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_over: bool,
     /// Interface: switched on by its configuration, and working. `None` where
     /// the device did not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -389,7 +393,10 @@ pub struct SeenBy {
     pub current: bool,
 }
 
-/// Why an address is taken although nothing answers on it.
+/// Why an address is taken although nothing answers on it. In the order in
+/// which somebody has to hear them, where there is more than one: who would
+/// answer for it, what the network does with it, what hands it out, and last
+/// what is only planned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TakenBy {
@@ -399,14 +406,14 @@ pub enum TakenBy {
     Glbp,
     /// One address on several routers on purpose.
     Anycast,
-    /// What a DHCP pool hands out as the gateway.
-    DhcpGateway,
     /// On an interface that is shut down.
     ShutInterface,
-    /// Inside a pool a router translates to.
-    NatPool,
     /// The far side of a fixed translation.
     StaticNat,
+    /// Inside a pool a router translates to.
+    NatPool,
+    /// What a DHCP pool hands out as the gateway.
+    DhcpGateway,
     /// The gateway the plan names for the block.
     PlannedGateway,
 }
@@ -460,6 +467,12 @@ impl Observation {
     /// Configured on an interface that is switched off.
     pub fn is_shut(&self) -> bool {
         self.kind == ObservationKind::Interface && self.admin_up == Some(false)
+    }
+
+    /// Evidence of the address, and none that anybody uses it: an interface
+    /// that is switched off, or what a neighbour remembers of one.
+    pub fn is_silent(&self) -> bool {
+        self.is_shut() || self.left_over
     }
 
     /// The last moment its holder is known to have been there: when it last
@@ -773,6 +786,7 @@ mod tests {
             last_seen: 20,
             answered_at: None,
             fixed: false,
+            left_over: false,
             admin_up: None,
             oper_up: None,
             collected_at: 20,

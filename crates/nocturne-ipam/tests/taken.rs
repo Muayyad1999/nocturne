@@ -172,6 +172,16 @@ async fn an_interface_that_is_shut_down_keeps_its_address_for_itself() {
     // It is counted as what it is, and not as an address in use.
     let row = &detail["prefix"];
     assert_eq!(row["taken"], 1, "{row:#}");
+    // The other router's table still has it, from before. That is shown, and
+    // it is nobody who uses the address.
+    let remembered = cell["observations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|sighting| sighting["kind"] == "arp")
+        .unwrap_or_else(|| panic!("{cell:#}"));
+    assert_eq!(remembered["device"], "DS1");
+    assert_eq!(remembered["left_over"], true, "{cell:#}");
 
     // Learned into the plan, it is held back and not said to be in use.
     let learned = campus.ok("ipam.learn", json!({"dry_run": false})).await;
@@ -495,7 +505,7 @@ async fn a_lab_that_is_deleted_takes_what_was_only_seen_in_it_along() {
     let site = format!("lab:{LAB}");
     documented(
         &network.app,
-        json!({"cidr": "10.9.0.0/16", "name": "Drawn by hand", "site": site}),
+        json!({"cidr": "10.9.2.0/24", "name": "Drawn by hand", "site": site}),
     )
     .await;
     for (device, cidr) in [("DS1", "10.10.10.2/24"), ("Branch test/R1", "10.9.1.1/24")] {
@@ -540,7 +550,7 @@ async fn a_lab_that_is_deleted_takes_what_was_only_seen_in_it_along() {
         .await;
     // What a person drew stays and says whose it was, by name.
     let left = network.ok("ipam.prefixes", json!({"site": site})).await;
-    assert_eq!(each(&left, "cidr"), ["10.9.0.0/16"]);
+    assert_eq!(each(&left, "cidr"), ["10.9.2.0/24"]);
     assert_eq!(
         left[0]["lab"],
         json!({"id": LAB, "name": "Branch test", "gone": true})

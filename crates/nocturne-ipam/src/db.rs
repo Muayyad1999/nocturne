@@ -12,6 +12,8 @@
 //! address, the host name, the description, the device, the interface and the
 //! MAC in both notations.
 
+use std::collections::HashMap;
+
 use nocturne_app::store::Store;
 use nocturne_app::{AppResult, util};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -165,6 +167,11 @@ fn observation_search(observation: &Observation) -> String {
 /// `aa:bb:cc`, `aabbcc` or `AABB.CC`.
 pub fn bare_mac(mac: &str) -> String {
     mac.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+/// One MAC in two notations is one MAC.
+pub fn same_mac(left: &str, right: &str) -> bool {
+    bare_mac(left).eq_ignore_ascii_case(&bare_mac(right))
 }
 
 // ---------------------------------------------------------------- records
@@ -374,7 +381,7 @@ pub(crate) fn write_observation(
             observation.collected_at,
             observation_search(observation),
             body,
-            observation.is_shut(),
+            observation.is_silent(),
         ],
     )?;
     Ok(())
@@ -477,6 +484,7 @@ pub fn shut_in(store: &Store, scope: &str, block: Option<&Net>) -> AppResult<Vec
             let mut statement = conn.prepare_cached(
                 "SELECT body FROM ipam_observation
                   WHERE shut = 1 AND scope = ?1 AND family = ?2 AND ip_key BETWEEN ?3 AND ?4
+                    AND kind = 'interface'
                   ORDER BY ip_key",
             )?;
             let rows = statement.query_map(
@@ -487,12 +495,80 @@ pub fn shut_in(store: &Store, scope: &str, block: Option<&Net>) -> AppResult<Vec
         }
         None => {
             let mut statement = conn.prepare_cached(
-                "SELECT body FROM ipam_observation WHERE shut = 1 AND scope = ?1
+                "SELECT body FROM ipam_observation
+                  WHERE shut = 1 AND scope = ?1 AND kind = 'interface'
                   ORDER BY family, ip_key",
             )?;
             let rows = statement.query_map(params![scope], observation_of)?;
             rows.collect()
         }
+    })
+}
+
+/// Tell what neighbours still remember of an interface that was shut down from
+/// what answers.
+///
+/// A router keeps an entry for hours after the last answer, and this feature
+/// keeps the sighting for weeks after that. For as long, the address of an
+/// interface that was switched off would count as in use, on the word of
+/// somebody who heard it before. The entry is of that interface when it has
+/// its MAC, and of the time before when it was heard no later than the reading
+/// that shows the interface shut.
+pub fn mark_left_over(store: &Store) -> AppResult<()> {
+    store.transaction(|tx| {
+        let silent: Vec<Observation> = tx
+            .prepare_cached("SELECT body FROM ipam_observation WHERE shut = 1")?
+            .query_map([], observation_of)?
+            .collect::<rusqlite::Result<_>>()?;
+        let (shut, marked): (Vec<Observation>, Vec<Observation>) =
+            silent.into_iter().partition(Observation::is_shut);
+        let mut by_address: HashMap<(&str, &str), Vec<&Observation>> = HashMap::new();
+        for interface in &shut {
+            by_address
+                .entry((interface.scope.as_str(), interface.ip.as_str()))
+                .or_default()
+                .push(interface);
+        }
+        let is_left_over = |heard: &Observation| {
+            by_address
+                .get(&(heard.scope.as_str(), heard.ip.as_str()))
+                .is_some_and(|shut| {
+                    shut.iter().any(|interface| {
+                        let own = match (&heard.mac, &interface.mac) {
+                            (Some(heard), Some(own)) => same_mac(heard, own),
+                            _ => false,
+                        };
+                        own && heard.heard_at() <= interface.collected_at
+                    })
+                })
+        };
+        // Somebody brought the interface up again.
+        for mut heard in marked {
+            if !is_left_over(&heard) {
+                heard.left_over = false;
+                write_observation(tx, &heard)?;
+            }
+        }
+        let mut entries = tx.prepare_cached(
+            "SELECT body FROM ipam_observation
+              WHERE scope = ?1 AND family = ?2 AND ip_key = ?3 AND kind = 'arp' AND shut = 0",
+        )?;
+        for (scope, ip) in by_address.keys() {
+            let Ok(address) = net::addr(ip) else { continue };
+            let heard: Vec<Observation> = entries
+                .query_map(
+                    params![scope, address.family, address.key()],
+                    observation_of,
+                )?
+                .collect::<rusqlite::Result<_>>()?;
+            for mut heard in heard {
+                if is_left_over(&heard) {
+                    heard.left_over = true;
+                    write_observation(tx, &heard)?;
+                }
+            }
+        }
+        Ok(())
     })
 }
 
@@ -1059,6 +1135,7 @@ mod tests {
             last_seen: 100,
             answered_at: None,
             fixed: false,
+            left_over: false,
             admin_up: None,
             oper_up: None,
             collected_at: 100,
@@ -1092,6 +1169,86 @@ mod tests {
     }
 
     #[test]
+    fn what_a_neighbour_remembers_of_a_shut_interface_is_not_somebody_using_it() {
+        let store = store();
+        let interface = Observation {
+            ip: "10.1.30.3".into(),
+            kind: ObservationKind::Interface,
+            device_id: "ds2".into(),
+            device: "DS2".into(),
+            interface: "Vlan30".into(),
+            prefix_len: Some(24),
+            cidr: Some("10.1.30.3/24".into()),
+            mac: Some("0000.5E00.5303".into()),
+            vendor: None,
+            scope: String::new(),
+            first_seen: 100,
+            last_seen: 5_000,
+            answered_at: None,
+            fixed: false,
+            left_over: false,
+            admin_up: Some(false),
+            oper_up: Some(false),
+            collected_at: 5_000,
+            collector: "cli".into(),
+            current: true,
+        };
+        let heard = |device: &str, mac: &str, answered_at: i64| Observation {
+            kind: ObservationKind::Arp,
+            device_id: device.to_lowercase(),
+            device: device.into(),
+            mac: Some(mac.into()),
+            // Read after the interface was, and it still has the entry.
+            last_seen: 9_000,
+            collected_at: 9_000,
+            answered_at: Some(answered_at),
+            prefix_len: None,
+            cidr: None,
+            admin_up: None,
+            oper_up: None,
+            ..interface.clone()
+        };
+        put_observations(
+            &store,
+            &[
+                interface.clone(),
+                heard("DS1", "00:00:5e:00:53:03", 4_000),
+                // It answered after that reading, so somebody has it now.
+                heard("DS3", "00:00:5e:00:53:03", 6_000),
+                // And this is not that interface at all.
+                heard("DS4", "00:00:5e:00:53:99", 4_000),
+            ],
+        )
+        .unwrap();
+        mark_left_over(&store).unwrap();
+        let block = net::net("10.1.30.0/24").unwrap().net;
+        let left_over = || -> Vec<String> {
+            observations_in(&store, "", &block)
+                .unwrap()
+                .into_iter()
+                .filter(|observation| observation.left_over)
+                .map(|observation| observation.device)
+                .collect()
+        };
+        assert_eq!(left_over(), ["DS1"]);
+        // It is evidence and no claim: the interface alone is what takes it.
+        let shut = shut_in(&store, "", Some(&block)).unwrap();
+        assert_eq!(shut.len(), 1);
+        assert_eq!(shut[0].device, "DS2");
+
+        // Somebody brings the interface up again.
+        let up = Observation {
+            admin_up: Some(true),
+            collected_at: 10_000,
+            last_seen: 10_000,
+            ..interface
+        };
+        put_observations(&store, &[up]).unwrap();
+        mark_left_over(&store).unwrap();
+        assert!(left_over().is_empty());
+    }
+
+    #[test]
     fn stale_arp_is_forgotten_and_interface_sightings_are_not() {
         let store = store();
         let arp = Observation {
@@ -1109,6 +1266,7 @@ mod tests {
             last_seen: 1_000,
             answered_at: None,
             fixed: false,
+            left_over: false,
             admin_up: None,
             oper_up: None,
             collected_at: 1_000,

@@ -48,7 +48,7 @@ struct Address { ip, scope, prefix_id?, status: active|reserved|dhcp|taken|free|
     holders: [Holder],                             // everybody who has it, when that is more than one
     taken: [Taken] }
 struct Observation { ip, kind: interface|arp, device_id, device, interface, prefix_len?, cidr?, mac?, vendor?,
-    scope, first_seen, last_seen, answered_at?, fixed?, admin_up?, oper_up?,
+    scope, first_seen, last_seen, answered_at?, fixed?, left_over?, admin_up?, oper_up?,
     collected_at, collector, current }
 struct Disagreement { field: device|interface|mac, documented, observed,
     documented_name?, observed_name?,              // for `device` the two sides are ids: these are their names
@@ -131,8 +131,8 @@ and a line in its log for each device; pressing it again while it reads the
 same devices gives the same job. The job's result:
 
 ```rust
-{ asked, answered,
-  partly:       [{device_id, device, reason}],     // it answered, and one of its tables is missing
+{ asked, answered,                                 // asked = answered + not_answered
+  partly:       [{device_id, device, reason}],     // of those that answered: one of its tables is missing
   not_answered: [{device_id, device, reason}],
   not_asked:    [{device_id, device, reason}],
   sync: {prefixes_added, addresses_updated, addresses_changed_hands,
@@ -248,7 +248,13 @@ read, never the maker: the platform's profile says which one its configurations
 have. A device of the block whose configuration is not stored, or cannot be
 read, is in `not_read`: a free address may be one of its. The claims follow
 `config.first_backup` and `config.changed` by themselves, and leave with their
-device.
+device. Where an address has more than one reason, the first is the one to hear
+first: who would answer for it, then what hands it out, last what is planned.
+
+What a neighbour's table still remembers of an interface that has been shut
+down since — its MAC, last heard no later than the reading that shows it shut —
+is marked (`left_over`), shown, and counted as nobody: a table keeps an entry
+for hours, and this feature a sighting for `arp_stale_days`.
 
 ## Labs
 

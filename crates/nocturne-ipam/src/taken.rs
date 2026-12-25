@@ -1049,9 +1049,11 @@ impl Claims {
         self
     }
 
-    /// Why this address is taken: every reason, not the first one.
+    /// Why this address is taken: every reason, the one to hear first in
+    /// front.
     pub fn of(&self, address: &Addr) -> Vec<Taken> {
-        self.0
+        let mut reasons: Vec<Taken> = self
+            .0
             .iter()
             .filter(|claim| {
                 claim.family == address.family
@@ -1059,7 +1061,9 @@ impl Claims {
                     && address.value <= claim.to
             })
             .map(|claim| claim.taken.clone())
-            .collect()
+            .collect();
+        reasons.sort_by(|a, b| (a.why, &a.device).cmp(&(b.why, &b.device)));
+        reasons
     }
 
     /// The runs of numbers that are spoken for, joined where they touch.
@@ -1081,9 +1085,17 @@ impl Claims {
         joined
     }
 
-    /// Everything that is spoken for, each once.
+    /// Everything that is spoken for, each once, in address order.
     pub fn list(&self) -> Vec<Taken> {
-        self.0.iter().map(|claim| claim.taken.clone()).collect()
+        let mut claims: Vec<&Claimed> = self.0.iter().collect();
+        claims.sort_by(|a, b| {
+            let place = |claim: &Claimed| (claim.family, claim.from, claim.to, claim.taken.why);
+            (place(a), &a.taken.device).cmp(&(place(b), &b.taken.device))
+        });
+        claims
+            .into_iter()
+            .map(|claim| claim.taken.clone())
+            .collect()
     }
 }
 

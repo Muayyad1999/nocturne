@@ -159,6 +159,7 @@ fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResul
             goes_on_from = goes_on_from.into_iter().chain(before).min();
         }
     }
+    db::mark_left_over(app.store())?;
     let floor = prefixes::arp_floor(settings, now);
     result.addresses_aged_out = count_of(db::prune_stale_arp(app.store(), floor)?);
     forget_old_holders(app, settings, now, goes_on_from)?;
@@ -1035,7 +1036,7 @@ fn learn_alone(
                 prefix_id: entry.map(|entry| entry.prefix.id.clone()),
                 // An interface that is shut down has the address and does
                 // not use it.
-                status: if observation.is_shut() {
+                status: if observation.is_silent() {
                     Status::Reserved
                 } else {
                     Status::Active

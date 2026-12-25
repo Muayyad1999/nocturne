@@ -29,6 +29,7 @@ function vlan(over: Partial<VlanRow> = {}): VlanRow {
     prefixes: [],
     documented: false,
     observed: true,
+    lab: null,
     ...over,
   };
 }

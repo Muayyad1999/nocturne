@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { PrefixRow } from '@/api/types/ipam';
+import type { LabName, PrefixRow } from '@/api/types/ipam';
 import {
   contentsText,
   descendantsOf,
   groupPrefixes,
+  isMeantToBeFull,
+  labNamesOf,
   recordState,
   scopeOfSite,
   seenOn,
@@ -31,6 +33,7 @@ function prefix(over: Partial<PrefixRow> = {}): PrefixRow {
     usable_text: '254',
     used: 0,
     reserved: 0,
+    taken: 0,
     free: 254,
     util_pct: 0,
     util_known: true,
@@ -38,43 +41,74 @@ function prefix(over: Partial<PrefixRow> = {}): PrefixRow {
     observed: 0,
     child_coverage_pct: 0,
     devices: [],
+    lab: null,
     ...over,
   };
 }
 
+const lab = (id: string, name: string | null, gone = false): LabName => ({ id, name, gone });
+const names = (...labs: LabName[]) => new Map(labs.map((entry) => [entry.id, entry]));
+
 describe('scopes', () => {
-  it('reads a lab site as a namespace of its own and names the lab when it can', () => {
-    const names = new Map([['abc123', 'Campus']]);
-    expect(scopeOfSite('lab:abc123', names)).toEqual({
+  it('reads a lab site as a namespace of its own, called by the name of the lab', () => {
+    expect(scopeOfSite('lab:abc123', names(lab('abc123', 'Campus')))).toEqual({
       id: 'abc123',
       kind: 'lab',
       labId: 'abc123',
       label: 'Lab: Campus',
+      gone: false,
     });
-    // No lab feature in the build means no name: the id is shown, not invented.
-    expect(scopeOfSite('lab:abc123').label).toBe('Lab: abc123');
     expect(scopeOfSite('HQ').kind).toBe('production');
     expect(scopeOfSite(undefined).kind).toBe('production');
+  });
+
+  it('never shows the id of a lab, whatever is known about it', () => {
+    const known = names(lab('x3yf9q', 'Branch', true), lab('k2m4aa', null, true), lab('p7', null));
+    for (const id of ['x3yf9q', 'k2m4aa', 'p7', 'nobody-knows']) {
+      expect(scopeOfSite(`lab:${id}`, known).label).not.toContain(id);
+      expect(siteLabel(`lab:${id}`, known)).not.toContain(id);
+      expect(siteLabel(`lab:${id}`)).not.toContain(id);
+    }
+    expect(scopeOfSite('lab:x3yf9q', known).label).toBe('Lab: Branch (deleted)');
+    expect(scopeOfSite('lab:k2m4aa', known).label).toBe('A lab that was deleted');
+  });
+
+  it('does not call the real network documented, because half of it may not be', () => {
+    expect(scopeOfSite('HQ').label).not.toMatch(/document/i);
   });
 
   it('shows a plain site as itself and no site as nothing at all', () => {
     expect(siteLabel('HQ')).toBe('HQ');
     expect(siteLabel(undefined)).toBeNull();
     expect(siteLabel('')).toBeNull();
-    expect(siteLabel('lab:x', new Map([['x', 'Bench']]))).toBe('Lab: Bench');
+    expect(siteLabel('lab:x', names(lab('x', 'Bench')))).toBe('Lab: Bench');
   });
 
   it('lists the sites in the answer, with lab roots named', () => {
     const rows = [
       prefix({ id: 'a', site: 'HQ' }),
       prefix({ id: 'b', site: 'HQ' }),
-      prefix({ id: 'c', site: 'lab:x' }),
+      prefix({ id: 'c', site: 'lab:x', lab: lab('x', 'Bench') }),
       prefix({ id: 'd' }),
     ];
-    expect(sitesOf(rows, new Map([['x', 'Bench']]))).toEqual([
+    expect(sitesOf(rows)).toEqual([
       { value: 'HQ', label: 'HQ' },
       { value: 'lab:x', label: 'Lab: Bench' },
     ]);
+  });
+
+  it('takes the name of a living lab from the lab, and of a deleted one from its rows', () => {
+    const known = labNamesOf(
+      [{ id: 'live', name: 'Renamed today' }],
+      [
+        prefix({ lab: lab('live', 'Old name') }),
+        prefix({ lab: lab('gone', 'Branch', true) }),
+        prefix(),
+      ],
+    );
+    expect(known.get('live')).toEqual(lab('live', 'Renamed today'));
+    expect(known.get('gone')).toEqual(lab('gone', 'Branch', true));
+    expect(known.size).toBe(2);
   });
 });
 
@@ -125,6 +159,19 @@ describe('the containment tree', () => {
     expect(descendantsOf(group, 'leaf')).toEqual([]);
   });
 
+  it('puts what is left of a deleted lab after the labs that are there', () => {
+    const groups = groupPrefixes([
+      prefix({ id: 'a', site: 'lab:a', lab: lab('a', 'Alpha', true) }),
+      prefix({ id: 'z', site: 'lab:z', lab: lab('z', 'Zulu') }),
+      prefix({ id: 'hq', site: 'HQ' }),
+    ]);
+    expect(groups.map((group) => group.scope.label)).toEqual([
+      'Your network',
+      'Lab: Zulu',
+      'Lab: Alpha (deleted)',
+    ]);
+  });
+
   it('has no groups at all for an empty answer, rather than an empty production root', () => {
     expect(groupPrefixes([])).toEqual([]);
   });
@@ -168,12 +215,29 @@ describe('utilisation', () => {
     expect(toneOf(prefix({ util_known: false, usable_text: '18446744073709551615' }))).toBeNull();
   });
 
+  it('a link between two routers and a loopback are meant to be full, and are not red', () => {
+    const full = (cidr: string) => {
+      const reading = utilisation(prefix({ cidr, used: 2, util_pct: 100, free: 0 }));
+      return reading.known ? [reading.tone, reading.meantFull] : null;
+    };
+    for (const cidr of ['10.0.0.0/30', '10.0.0.0/31', '10.255.0.1/32', '2001:db8::/127']) {
+      expect(full(cidr)).toEqual(['idle', true]);
+      expect(isMeantToBeFull(cidr)).toBe(true);
+    }
+    // Five to eight addresses is a small office with a printer too many.
+    expect(full('10.0.0.0/29')).toEqual(['crit', false]);
+    expect(full('2001:db8::/120')).toEqual(['crit', false]);
+  });
+
   it('counts what is documented and what was seen as two different numbers', () => {
     expect(contentsText(prefix({ documented: 0, observed: 7 }))).toBe(
       '0 documented · 7 seen on the network',
     );
     expect(contentsText(prefix({ documented: 2, observed: 0, reserved: 1 }))).toBe(
       '2 documented · 0 seen on the network · 1 reserved',
+    );
+    expect(contentsText(prefix({ documented: 2, observed: 5, taken: 3 }))).toBe(
+      '2 documented · 5 seen on the network · 3 spoken for without answering',
     );
   });
 });

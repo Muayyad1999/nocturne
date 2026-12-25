@@ -32,7 +32,7 @@ import { recordState, scopeOfSite, siteLabel } from './tree';
 export interface SearchPanelProps {
   query: string;
   result: SearchResult;
-  labNames: ReadonlyMap<string, string>;
+  labNames: LabNames;
   /** The site of a block by id, so an address row knows its namespace. */
   siteOf: (prefixId: string) => string | null | undefined;
   onOpenPrefix: (id: string) => void;

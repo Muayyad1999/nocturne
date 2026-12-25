@@ -140,7 +140,8 @@ async fn a_table_that_is_missing_from_an_answer_is_named() {
     assert!(reason.starts_with("its ARP table: "), "{reason}");
     assert_eq!(
         (&result["answered"], &result["not_answered"]),
-        (&json!(0), &json!([]))
+        (&json!(1), &json!([])),
+        "it did answer"
     );
     // The table of the reading before stays, with its age, as what it is.
     let ds1 = campus.id("DS1");

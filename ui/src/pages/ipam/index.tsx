@@ -1058,7 +1058,7 @@ function VlansTab({
   onDelete,
 }: {
   site: string;
-  labNames: ReadonlyMap<string, string>;
+  labNames: LabNames;
   onEdit: (row: VlanRow | null) => void;
   onDelete: (row: VlanRow) => void;
 }) {

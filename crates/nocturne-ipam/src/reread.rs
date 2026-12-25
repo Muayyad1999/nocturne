@@ -34,10 +34,10 @@ const AT_A_TIME: usize = 4;
 /// What came of reading the devices again.
 #[derive(Debug, Default, Serialize)]
 pub struct Reread {
-    /// Devices that were asked: the next three together.
+    /// Devices that were asked: `answered` and `not_answered` together.
     pub asked: u32,
     pub answered: u32,
-    /// Answered, and a table is missing from the answer.
+    /// Of those that answered, the ones with a table missing from the answer.
     pub partly: Vec<Outcome>,
     pub not_answered: Vec<Outcome>,
     /// Never asked, because there was nothing to ask or nobody to answer.
@@ -252,7 +252,10 @@ async fn read(
         };
         match answer? {
             Answer::Whole => result.answered += 1,
-            Answer::Partly(reason) => result.partly.push(outcome(reason)),
+            Answer::Partly(reason) => {
+                result.answered += 1;
+                result.partly.push(outcome(reason));
+            }
             Answer::Nothing(reason) => result.not_answered.push(outcome(reason)),
         }
     }
@@ -262,12 +265,11 @@ async fn read(
     let synced = sync::sync(&app, &settings, &[])?;
     crate::api::tell_sync(&app, &synced);
     result.sync = Changed::of(&synced);
-    let silent = result.not_answered.len();
     ctx.info(format!(
         "{} of {} devices answered{}",
-        result.asked as usize - silent,
+        result.answered,
         result.asked,
-        match silent {
+        match result.not_answered.len() {
             0 => String::new(),
             _ => format!(
                 "; not {}",

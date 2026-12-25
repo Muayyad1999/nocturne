@@ -34,7 +34,7 @@ import { recordState, siteLabel, sightingText, utilisation } from './tree';
 
 export interface PrefixPanelProps {
   detail: PrefixDetail;
-  labNames: ReadonlyMap<string, string>;
+  labNames: LabNames;
   selectedAddress: string | null;
   onSelectAddress: (ip: string) => void;
   onEdit: () => void;

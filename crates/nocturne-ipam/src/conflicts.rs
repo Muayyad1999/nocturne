@@ -1091,6 +1091,7 @@ mod tests {
             last_seen: after(to),
             answered_at: Some(after(to)),
             fixed: false,
+            left_over: false,
             admin_up: None,
             oper_up: None,
             collected_at: after(to),

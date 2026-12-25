@@ -47,17 +47,13 @@ fn strongest(observations: &[Observation]) -> Option<&Observation> {
     observations.iter().max_by_key(|observation| {
         let configured = observation.kind == ObservationKind::Interface;
         (
-            configured && !observation.is_shut(),
-            observation.current && !observation.is_shut(),
+            configured && !observation.is_silent(),
+            observation.current && !observation.is_silent(),
             observation.heard_at(),
             configured,
             observation.collected_at,
         )
     })
-}
-
-fn same_mac(left: &str, right: &str) -> bool {
-    db::bare_mac(left).eq_ignore_ascii_case(&db::bare_mac(right))
 }
 
 /// What is known about an address besides its record and its sightings. It is
@@ -86,13 +82,13 @@ pub fn compose(
     // use: it is waiting for one of them to come up.
     let in_use = observations
         .iter()
-        .any(|observation| !observation.is_shut());
+        .any(|observation| !observation.is_silent());
     let best = strongest(observations);
     // The two times are those of the holder this row shows. An address that
     // was somebody else's until this morning has not been *his* since March.
     let of_the_holder = |observation: &&Observation| {
         best.is_some_and(|best| match (&best.mac, &observation.mac) {
-            (Some(shown), Some(other)) => same_mac(shown, other),
+            (Some(shown), Some(other)) => db::same_mac(shown, other),
             _ => true,
         })
     };
@@ -165,7 +161,7 @@ pub fn compose(
                 });
             }
             if let (Some(documented), Some(seen)) = (&record.mac, &observation.mac)
-                && !same_mac(documented, seen)
+                && !db::same_mac(documented, seen)
             {
                 disagreements.push(Disagreement {
                     field: "mac".into(),
@@ -537,7 +533,7 @@ pub fn next_free(
     let observations = db::observations_in(store, scope, block)?;
     for observation in &observations {
         // An interface that is shut down is one of the claims below.
-        if is_too_old(observation, floor) || observation.is_shut() {
+        if is_too_old(observation, floor) || observation.is_silent() {
             continue;
         }
         let value = net::addr(&observation.ip)?.value;
@@ -1023,7 +1019,7 @@ fn refuse_when_spoken_for(
     let floor = prefixes::arp_floor(settings, now_ms());
     if let Some(holder) = observations
         .iter()
-        .find(|observation| !is_too_old(observation, floor) && !observation.is_shut())
+        .find(|observation| !is_too_old(observation, floor) && !observation.is_silent())
     {
         // No timestamp in the sentence: `involved` below carries every
         // sighting with its own `collected_at`, so a caller can say when in
@@ -1111,6 +1107,7 @@ mod tests {
             last_seen: 2_000,
             answered_at: None,
             fixed: false,
+            left_over: false,
             admin_up: None,
             oper_up: None,
             collected_at: 2_000,

@@ -1,17 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import type { Address, Disagreement, NextAddresses, Observation } from '@/api/types/ipam';
+import type {
+  Address,
+  Disagreement,
+  NextAddresses,
+  NextAddressSkipped,
+  Observation,
+  Taken,
+} from '@/api/types/ipam';
 import {
   addressHits,
-  addressScope,
   addressState,
+  DEVICE_GONE,
   disagreementText,
   documentedText,
   gridCounts,
   gridScopeText,
   groupDisagreements,
-  humaniseBasis,
   nextAddressSummary,
   planMarks,
+  rangeText,
   seenText,
   skippedLines,
   STATE_WORDS,
@@ -39,6 +46,7 @@ function observation(over: Partial<Observation> = {}): Observation {
 function address(over: Partial<Address> = {}): Address {
   return {
     ip: '10.10.10.4',
+    scope: '',
     prefix_id: 'p1',
     status: 'free',
     hostname: null,
@@ -56,11 +64,25 @@ function address(over: Partial<Address> = {}): Address {
     observed: false,
     observations: [],
     disagreements: [],
+    holders: [],
+    taken: [],
     ...over,
   };
 }
 
-describe('the four states of an address', () => {
+const shared: Taken = {
+  why: 'hsrp',
+  first: '10.10.10.1',
+  last: '10.10.10.1',
+  device_id: 'd-ds1',
+  device: 'Campus/DS1',
+  interface: 'Vlan10',
+  group: '10',
+  read_at: 2_000,
+  says: 'the HSRP address of group 10 on Campus/DS1 (Vlan10)',
+};
+
+describe('the states of an address', () => {
   it('tells documented, seen, both and neither apart', () => {
     expect(addressState(address())).toBe('unknown');
     expect(addressState(address({ documented: true, status: 'active' }))).toBe('documented');
@@ -72,6 +94,16 @@ describe('the four states of an address', () => {
     expect(addressState(address({ documented: true, observed: true, status: 'conflict' }))).toBe(
       'conflict',
     );
+  });
+
+  it('an address only a configuration speaks for is neither unknown nor in use', () => {
+    const silent = address({ ip: '10.10.10.1', status: 'taken', taken: [shared] });
+    expect(addressState(silent)).toBe('taken');
+    expect(STATE_WORDS.taken.meaning).toContain('It is not free');
+    // On an interface that is shut down it is in a table, and answers nobody.
+    expect(addressState({ ...silent, observed: true })).toBe('taken');
+    // Somebody wrote it down as well: that is what the plan is for.
+    expect(addressState({ ...silent, documented: true, status: 'reserved' })).toBe('documented');
   });
 
   it('never calls an address with nothing known about it free', () => {
@@ -87,12 +119,14 @@ describe('the four states of an address', () => {
       address({ ip: '10.10.10.3', observed: true, status: 'active' }),
       address({ ip: '10.10.10.9', documented: true, status: 'reserved' }),
       address({ ip: '10.10.10.150', documented: true, status: 'dhcp' }),
+      address({ ip: '10.10.10.1', status: 'taken', taken: [shared] }),
     ]);
     expect(counts).toEqual({
-      total: 5,
+      total: 6,
       both: 1,
       documented: 2,
       observed: 1,
+      taken: 1,
       unknown: 1,
       conflict: 0,
       reserved: 1,
@@ -104,6 +138,7 @@ describe('the four states of an address', () => {
       both: 0,
       documented: 0,
       observed: 0,
+      taken: 0,
       unknown: 0,
       conflict: 0,
       reserved: 0,
@@ -140,28 +175,27 @@ describe('a time that never happened is not an old time', () => {
 describe('a disagreement shows both sides and the evidence', () => {
   const now = 2_000_000;
 
-  it('resolves the device ids the backend puts on both sides of a device disagreement', () => {
+  it('names the two devices, and never shows an id for one that is gone', () => {
     const disagreement: Disagreement = {
       field: 'device',
       documented: 'd-as1',
       observed: 'd-ds1',
+      documented_name: 'Campus/AS1',
+      observed_name: 'Campus/DS1',
       device_id: 'd-ds1',
       device: 'Campus/DS1',
       interface: 'Vlan10',
       collected_at: now - 120_000,
     };
-    const names = new Map([
-      ['d-as1', 'Campus/AS1'],
-      ['d-ds1', 'Campus/DS1'],
-    ]);
-    expect(disagreementText(disagreement, (id) => names.get(id), now)).toEqual({
+    expect(disagreementText(disagreement, now)).toEqual({
       field: 'device',
       documented: 'Campus/AS1',
       observed: 'Campus/DS1',
       evidence: 'Campus/DS1 (Vlan10), read 2m ago',
     });
-    // An id with no name left is shown as the id: never as nothing.
-    expect(disagreementText(disagreement, () => undefined, now).documented).toBe('d-as1');
+    const { documented_name: _gone, ...orphan } = disagreement;
+    expect(disagreementText(orphan, now).documented).toBe(DEVICE_GONE);
+    expect(JSON.stringify(disagreementText(orphan, now))).not.toContain('d-as1');
   });
 
   it('leaves a MAC or an interface disagreement exactly as the backend wrote it', () => {
@@ -174,7 +208,7 @@ describe('a disagreement shows both sides and the evidence', () => {
       interface: 'Vlan10',
       collected_at: now,
     };
-    const text = disagreementText(disagreement, () => 'should not be used', now);
+    const text = disagreementText(disagreement, now);
     expect(text.documented).toBe('aa:bb:cc:dd:ee:ff');
     expect(text.observed).toBe('02:4e:43:d0:fd:40');
   });
@@ -200,7 +234,6 @@ describe('one contradiction, however many devices saw it', () => {
     // wrong MAC arrive as three identical disagreements.
     const grouped = groupDisagreements(
       [mac('DS1', now), mac('DS2', now - 60_000), mac('DS1', now)],
-      () => undefined,
       now,
     );
     expect(grouped).toHaveLength(1);
@@ -217,14 +250,16 @@ describe('one contradiction, however many devices saw it', () => {
       field: 'device',
       documented: 'd-as1',
       observed: 'd-ds1',
+      documented_name: 'Campus/AS1',
+      observed_name: 'Campus/DS1',
       device_id: 'd-ds1',
       device: 'Campus/DS1',
       interface: 'Vlan10',
       collected_at: now,
     };
-    const grouped = groupDisagreements([mac('DS1', now), device], (id) => `name:${id}`, now);
+    const grouped = groupDisagreements([mac('DS1', now), device], now);
     expect(grouped.map((entry) => entry.field)).toEqual(['mac', 'device']);
-    expect(grouped[1]?.documented).toBe('name:d-as1');
+    expect(grouped[1]?.documented).toBe('Campus/AS1');
   });
 
   it('says the right thing about an address that is documented, seen and wrong', () => {
@@ -245,6 +280,7 @@ describe('the address hits of a search', () => {
   const inLab = (ip: string, over: Partial<Address> = {}) =>
     address({
       ip,
+      scope: 'lab:x',
       documented: true,
       observed: true,
       status: 'active',
@@ -253,76 +289,56 @@ describe('the address hits of a search', () => {
       observations: [observation({ ip, scope: 'lab:x' })],
       ...over,
     });
-  /** What `ipam.search` adds for a whole typed address: production, empty. */
+  /** What `ipam.search` adds for a whole typed address: the real network, empty. */
   const typedInProduction = (ip: string) => address({ ip, prefix_id: null });
-  const siteOf = (id: string) => (id === 'lab-block' ? 'lab:x' : 'HQ');
 
-  it('reads a row’s namespace from its sighting, then from its block, then production', () => {
-    expect(addressScope(inLab('10.10.10.2'), siteOf)).toBe('lab:x');
-    // Documented in a lab with nothing seen yet: the block says where it is.
-    expect(
-      addressScope(
-        address({ ip: '10.10.10.9', documented: true, prefix_id: 'lab-block' }),
-        siteOf,
-      ),
-    ).toBe('lab:x');
-    expect(addressScope(typedInProduction('10.10.10.2'), siteOf)).toBe('');
-    // A production block is still production: only `lab:` is a namespace.
-    expect(
-      addressScope(address({ ip: '10.20.1.50', documented: true, prefix_id: 'hq' }), siteOf),
-    ).toBe('');
-  });
-
-  it('drops the empty production row the backend adds beside a real hit', () => {
-    // Since the engine learned to find an address (db.rs, c5fe67c) both rows
-    // arrive for one typed address; listing them both says the same address
-    // is known and unknown at once.
-    const hits = addressHits([inLab('10.10.10.2'), typedInProduction('10.10.10.2')], (row) =>
-      addressScope(row, siteOf),
-    );
+  it('drops the empty row the backend adds beside a real hit', () => {
+    const hits = addressHits([inLab('10.10.10.2'), typedInProduction('10.10.10.2')]);
     expect(hits).toHaveLength(1);
-    expect(hits[0]?.scope).toBe('lab:x');
+    expect(hits[0]?.address.scope).toBe('lab:x');
     expect(hits[0]?.known).toBe(true);
   });
 
   it('keeps the empty row when nothing knows the address anywhere', () => {
     // "Nothing is known about this address" is the answer to that search.
-    const hits = addressHits([typedInProduction('192.0.2.9')], (row) => addressScope(row, siteOf));
+    const hits = addressHits([typedInProduction('192.0.2.9')]);
     expect(hits).toHaveLength(1);
     expect(hits[0]?.known).toBe(false);
   });
 
+  it('an address only a configuration speaks for is known', () => {
+    const hits = addressHits([
+      address({ ip: '10.10.10.1', scope: 'lab:x', status: 'taken', taken: [shared] }),
+      typedInProduction('10.10.10.1'),
+    ]);
+    expect(hits.map((hit) => hit.address.scope)).toEqual(['lab:x']);
+  });
+
   it('lists one address known in two namespaces as two hits', () => {
-    const hits = addressHits(
-      [
-        inLab('10.10.10.2'),
-        address({
-          ip: '10.10.10.2',
-          documented: true,
-          status: 'active',
-          hostname: 'production gw',
-          prefix_id: 'hq',
-        }),
-      ],
-      (row) => addressScope(row, siteOf),
-    );
-    expect(hits.map((hit) => hit.scope).sort()).toEqual(['', 'lab:x']);
+    const hits = addressHits([
+      inLab('10.10.10.2'),
+      address({
+        ip: '10.10.10.2',
+        documented: true,
+        status: 'active',
+        hostname: 'production gw',
+        prefix_id: 'hq',
+      }),
+    ]);
+    expect(hits.map((hit) => hit.address.scope).sort()).toEqual(['', 'lab:x']);
   });
 
   it('collapses the same address and namespace, keeping the row that knows something', () => {
-    const hits = addressHits(
-      [address({ ip: '10.10.10.2', prefix_id: 'lab-block' }), inLab('10.10.10.2')],
-      (row) => addressScope(row, siteOf),
-    );
+    const hits = addressHits([
+      address({ ip: '10.10.10.2', scope: 'lab:x', prefix_id: 'lab-block' }),
+      inLab('10.10.10.2'),
+    ]);
     expect(hits).toHaveLength(1);
     expect(hits[0]?.address.hostname).toBe('gw-staff');
   });
 
   it('leaves unrelated addresses alone', () => {
-    const hits = addressHits(
-      [inLab('10.10.10.2'), typedInProduction('10.20.1.50')],
-      (row) => addressScope(row, siteOf),
-    );
+    const hits = addressHits([inLab('10.10.10.2'), typedInProduction('10.20.1.50')]);
     expect(hits.map((hit) => hit.address.ip)).toEqual(['10.10.10.2', '10.20.1.50']);
   });
 });
@@ -360,71 +376,56 @@ describe('what the plan marks on the grid', () => {
   });
 });
 
-describe('the basis of a next-free answer', () => {
+describe('a next-free answer', () => {
+  const nothingSkipped: NextAddressSkipped = {
+    network: 0,
+    broadcast: 0,
+    anycast: 0,
+    gateway: 0,
+    dhcp_range: 0,
+    documented: 0,
+    seen_on_an_interface: 0,
+    seen_in_arp: 0,
+    taken: 0,
+    too_few_together: 0,
+    asked_to_skip: 0,
+  };
+
   function answer(over: Partial<NextAddresses> = {}): NextAddresses {
     return {
       prefix_id: 'p1',
       cidr: '10.10.10.0/24',
       addresses: ['10.10.10.4'],
       exhausted: false,
-      skipped: {
-        network: 1,
-        broadcast: 1,
-        anycast: 0,
-        gateway: 0,
-        dhcp_range: 0,
-        documented: 0,
-        seen_on_an_interface: 2,
-        seen_in_arp: 1,
-        asked_to_skip: 0,
-      },
-      basis: '16 sighting(s) in this prefix',
+      skipped: nothingSkipped,
+      taken: [],
+      widest: null,
+      not_read: [],
+      basis: '16 sightings in this prefix',
+      seen_until: null,
       ...over,
     };
   }
 
-  it('turns the epoch milliseconds the backend embeds into a time a person can read', () => {
-    const at = 1_794_614_077_077;
-    const text = humaniseBasis(
-      `16 sighting(s) in this prefix, last collected at ${at}; an address nothing has answered on is not known to be free`,
-      at + 60_000,
-    );
-    expect(text).not.toContain('1794614077077');
-    expect(text).toContain('1m ago');
-    // The claim itself is quoted, not paraphrased.
-    expect(text).toContain('is not known to be free');
-  });
-
-  it('leaves a basis with no timestamp in it alone', () => {
-    const basis =
-      'nothing has ever been seen in this prefix: these addresses are not documented, which is not the same as known to be free';
-    expect(humaniseBasis(basis, 1_000)).toBe(basis);
-  });
-
   it('lists only the exclusions that applied, so nothing reads as a reason when it is zero', () => {
-    expect(skippedLines(answer()).map((line) => [line.label, line.count])).toEqual([
+    const skipped = {
+      ...nothingSkipped,
+      network: 1,
+      broadcast: 1,
+      seen_on_an_interface: 2,
+      seen_in_arp: 1,
+      taken: 4,
+      too_few_together: 9,
+    };
+    expect(skippedLines(answer({ skipped })).map((line) => [line.label, line.count])).toEqual([
       ['network address', 1],
       ['broadcast address', 1],
       ['configured on an interface', 2],
       ['answered in ARP recently', 1],
+      ['spoken for by a configuration', 4],
+      ['too few of them side by side', 9],
     ]);
-    expect(
-      skippedLines(
-        answer({
-          skipped: {
-            network: 0,
-            broadcast: 0,
-            anycast: 0,
-            gateway: 0,
-            dhcp_range: 0,
-            documented: 0,
-            seen_on_an_interface: 0,
-            seen_in_arp: 0,
-            asked_to_skip: 0,
-          },
-        }),
-      ),
-    ).toEqual([]);
+    expect(skippedLines(answer())).toEqual([]);
   });
 
   it('says when the block ran out instead of pretending the count was the ask', () => {
@@ -432,6 +433,27 @@ describe('the basis of a next-free answer', () => {
     expect(nextAddressSummary(answer({ addresses: ['a'], exhausted: true }))).toContain(
       'the block ran out',
     );
+  });
+
+  it('says how wide the widest gap is when ten side by side do not fit', () => {
+    const text = nextAddressSummary(
+      answer({
+        addresses: [],
+        exhausted: true,
+        widest: { start: '10.10.10.4', end: '10.10.10.9', count: 6, count_text: '6' },
+      }),
+    );
+    expect(text).toContain('10.10.10.4 – 10.10.10.9');
+    expect(text).toContain('6 addresses');
+  });
+
+  it('an empty answer is a sentence, not "0 addresses"', () => {
+    expect(nextAddressSummary(answer({ addresses: [], exhausted: true }))).toMatch(/^None\./);
+  });
+
+  it('a run of one is one address, not a range from it to itself', () => {
+    expect(rangeText('10.0.0.1', '10.0.0.1')).toBe('10.0.0.1');
+    expect(rangeText('10.0.0.1', '10.0.0.3')).toBe('10.0.0.1 – 10.0.0.3');
   });
 });
 

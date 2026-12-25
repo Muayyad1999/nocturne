@@ -18,7 +18,7 @@ import { Table, type TableColumn } from '@/design/Table';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Tooltip } from '@/design/Tooltip';
 import { formatCount } from '@/lib/format';
-import { siteLabel } from './tree';
+import { siteLabel, type LabNames } from './tree';
 import styles from './Vlans.module.css';
 import {
   hasLabDevice,
@@ -31,7 +31,7 @@ import {
 
 export interface VlansProps {
   rows: readonly VlanRow[];
-  labNames: ReadonlyMap<string, string>;
+  labNames: LabNames;
   loading: boolean;
   onEdit: (row: VlanRow | null) => void;
   onDelete: (row: VlanRow) => void;

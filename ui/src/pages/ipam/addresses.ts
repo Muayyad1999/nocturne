@@ -1,5 +1,5 @@
 /**
- * What one address is, with no React in it — the four states, and the words.
+ * What one address is, with no React in it — the states, and the words.
  *
  * The backend keeps a **record** (what a person wrote) and an **observation**
  * (what a device said) in different tables, different types and different
@@ -7,33 +7,32 @@
  * This module is the only place the screen decides what that pair means, and
  * it holds to three rules:
  *
- * 1. **Four states, not two.** Documented, seen, both, and neither are
- *    different facts about an address ({@link addressState}).
+ * 1. **Not just free and used.** Documented, seen, both, and neither are
+ *    different facts about an address ({@link addressState}), and so is one
+ *    that nobody wrote down, that never answers, and that a configuration
+ *    speaks for all the same: the shared address of two routers.
  * 2. **`free` is "nothing is known", never "available".** `Status.free` means
- *    no record and nothing has ever answered — which, in a block nobody has
- *    collected from, says nothing at all. So the word "free" is never used by
- *    itself: {@link STATE_WORDS} spells it out and the backend's own `note`
- *    and `coverage` are shown beside the grid.
+ *    no record, nothing has ever answered, and no stored configuration speaks
+ *    for it — which, in a block nobody has collected from, says nothing at
+ *    all. So the word "free" is never used by itself: {@link STATE_WORDS}
+ *    spells it out and the backend's own `note` and `coverage` are shown
+ *    beside the grid.
  * 3. **An absent time is not an old time.** `first_seen`, `last_seen` and
  *    `documented_at` are `null` when the thing never happened, and `null`
  *    through a relative-time formatter reads as 1970 — "56 years ago" — which
  *    is a lie with a timestamp on it. {@link seenText} and
  *    {@link documentedText} return `null` instead and the caller writes
  *    "never".
- *
- * {@link humaniseBasis} exists for one backend wart: `ipam.next_address`
- * returns a sentence with a raw epoch-millisecond number in it (see NOTES.md),
- * and a person cannot read 1794614077077.
  */
 
 import type { Address, Disagreement, NextAddresses, Observation } from '@/api/types/ipam';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { compareIp } from '@/lib/net';
-import { formatDateTime, formatRelative } from '@/lib/time';
+import { formatRelative } from '@/lib/time';
 
-/** The four states of one address, from the two halves of its row. */
-export type AddressState = 'both' | 'documented' | 'observed' | 'unknown' | 'conflict';
+/** The states of one address, from what is written, seen and configured. */
+export type AddressState = 'both' | 'documented' | 'observed' | 'taken' | 'unknown' | 'conflict';
 
 export interface StateWords {
   /** One word for a legend or a badge. */
@@ -60,6 +59,12 @@ export const STATE_WORDS: Record<AddressState, StateWords> = {
     meaning: 'A device has this address, or answered on it, and nobody wrote it down.',
     tone: 'warn',
   },
+  taken: {
+    label: 'Spoken for, silent',
+    meaning:
+      'Nobody wrote this address down and nothing answers on it, but a stored configuration uses it: a shared gateway, a pool, an interface that is shut down. It is not free.',
+    tone: 'maint',
+  },
   unknown: {
     label: 'No record, nothing seen',
     meaning:
@@ -77,6 +82,9 @@ export function addressState(address: Address): AddressState {
   if (address.status === 'conflict') return 'conflict';
   if (address.documented && address.observed) return 'both';
   if (address.documented) return 'documented';
+  // An address on an interface that is shut down has been "seen" in a table
+  // and answers nobody. The engine calls it taken, and so does this.
+  if (address.status === 'taken') return 'taken';
   if (address.observed) return 'observed';
   return 'unknown';
 }
@@ -101,6 +109,7 @@ export const STATUS_LABEL: Record<Address['status'], string> = {
   active: 'In use',
   reserved: 'Reserved',
   dhcp: 'DHCP pool',
+  taken: 'Spoken for',
   free: 'No record',
   conflict: 'Conflict',
 };
@@ -111,6 +120,7 @@ export interface GridCounts {
   both: number;
   documented: number;
   observed: number;
+  taken: number;
   unknown: number;
   conflict: number;
   reserved: number;
@@ -128,6 +138,7 @@ export function gridCounts(addresses: readonly Address[]): GridCounts {
     both: 0,
     documented: 0,
     observed: 0,
+    taken: 0,
     unknown: 0,
     conflict: 0,
     reserved: 0,
@@ -179,7 +190,7 @@ export function sightingsNewestFirst(address: Address): Observation[] {
 
 export interface DisagreementText {
   field: string;
-  /** What the record says. A device id is resolved to its name where possible. */
+  /** What the record says. */
   documented: string;
   /** What the device says. */
   observed: string;
@@ -187,27 +198,38 @@ export interface DisagreementText {
   evidence: string;
 }
 
+/** A device the inventory no longer has. Its id would name it to nobody. */
+export const DEVICE_GONE = 'a device that is no longer in the inventory';
+
 /**
- * A disagreement in words, with both sides and the evidence.
- *
- * For `field: "device"` the backend puts **device ids** on both sides (see
- * NOTES.md), so a name resolver is taken: an id with no name left is shown as
- * the id rather than as nothing.
+ * The two sides of a contradiction. For `field: "device"` they are ids, and
+ * the names stand beside them: an id is never what a person gets to read.
  */
+export function sidesOf(row: {
+  field: string;
+  documented: string;
+  observed: string;
+  documented_name?: string;
+  observed_name?: string;
+}): { documented: string; observed: string } {
+  if (row.field !== 'device') return { documented: row.documented, observed: row.observed };
+  return {
+    documented: row.documented_name ?? DEVICE_GONE,
+    observed: row.observed_name ?? DEVICE_GONE,
+  };
+}
+
+/** A disagreement in words, with both sides and the evidence. */
 export function disagreementText(
   disagreement: Disagreement,
-  deviceName: (id: string) => string | undefined,
   now: number = Date.now(),
 ): DisagreementText {
-  const resolve = (value: string): string =>
-    disagreement.field === 'device' ? (deviceName(value) ?? value) : value;
   const where = disagreement.interface
     ? `${disagreement.device} (${disagreement.interface})`
     : disagreement.device;
   return {
     field: disagreement.field,
-    documented: resolve(disagreement.documented),
-    observed: resolve(disagreement.observed),
+    ...sidesOf(disagreement),
     evidence: `${where}, read ${formatRelative(disagreement.collected_at, now)}`,
   };
 }
@@ -230,12 +252,11 @@ export interface GroupedDisagreement {
  */
 export function groupDisagreements(
   disagreements: readonly Disagreement[],
-  deviceName: (id: string) => string | undefined,
   now: number = Date.now(),
 ): GroupedDisagreement[] {
   const groups = new Map<string, GroupedDisagreement>();
   for (const disagreement of disagreements) {
-    const text = disagreementText(disagreement, deviceName, now);
+    const text = disagreementText(disagreement, now);
     const key = `${text.field}\u0000${text.documented}\u0000${text.observed}`;
     const group = groups.get(key);
     if (group) {
@@ -249,41 +270,20 @@ export function groupDisagreements(
 
 // ------------------------------------------------------------ search hits
 
-/**
- * Which namespace an address row belongs to.
- *
- * An {@link Address} carries no scope of its own: a sighting has one, and
- * otherwise the block the address falls in does. A row with neither — the
- * production-namespace row `ipam.search` adds for a whole typed address — is
- * production, which is what the backend asked about.
- */
-export function addressScope(
-  address: Address,
-  siteOf: (prefixId: string) => string | null | undefined,
-): string {
-  const seen = address.observations[0]?.scope;
-  if (seen !== undefined) return seen;
-  const site = address.prefix_id === null ? undefined : siteOf(address.prefix_id);
-  return site && site.startsWith('lab:') ? site : '';
-}
-
 export interface AddressHit {
   address: Address;
-  /** `''` for production, `lab:<id>` for a lab. */
-  scope: string;
-  /** A record, a sighting, or both: something is known here. */
+  /** A record, a sighting, or a configuration that speaks for it. */
   known: boolean;
 }
 
 /**
  * The address hits of a search, one per address **and namespace**.
  *
- * `ipam.search` answers a whole typed address with a production-namespace row
+ * `ipam.search` answers a whole typed address with a row for the real network
  * whether or not anything is known there, on top of the rows its text search
- * really found. Since the engine learned to find an address properly
- * (`db.rs`, commit c5fe67c), that extra row usually arrives *beside* the real
- * one, and the same address would otherwise be listed twice — once with its
- * record and its sightings, once saying nothing is known about it.
+ * really found. That extra row usually arrives *beside* the real one, and the
+ * same address would otherwise be listed twice — once with its record and its
+ * sightings, once saying nothing is known about it.
  *
  * So: an address known in one namespace is listed there, and the empty row is
  * dropped. An address nothing knows anywhere keeps its single empty row,
@@ -292,18 +292,14 @@ export interface AddressHit {
  * caller labels each with its namespace — a lab and production are different
  * places, not a duplicate.
  */
-export function addressHits(
-  addresses: readonly Address[],
-  scopeOf: (address: Address) => string,
-): AddressHit[] {
+export function addressHits(addresses: readonly Address[]): AddressHit[] {
   const hits = new Map<string, AddressHit>();
   for (const address of addresses) {
-    const scope = scopeOf(address);
-    const known = address.documented || address.observed;
-    const key = `${scope}\u0000${address.ip}`;
+    const known = address.documented || address.observed || address.taken.length > 0;
+    const key = `${address.scope}\u0000${address.ip}`;
     const existing = hits.get(key);
     // The same address and namespace twice: keep whichever row knows something.
-    if (!existing || (known && !existing.known)) hits.set(key, { address, scope, known });
+    if (!existing || (known && !existing.known)) hits.set(key, { address, known });
   }
   const informed = new Set(
     [...hits.values()].filter((hit) => hit.known).map((hit) => hit.address.ip),
@@ -344,21 +340,9 @@ export const PLAN_MARK_WORDS: Record<PlanMark, string> = {
 
 // ------------------------------------------------------- next free addresses
 
-/** Matches a run of digits long enough to be an epoch in milliseconds. */
-const EPOCH_MS = /\b1[0-9]{12}\b/g;
-
-/**
- * The backend's `basis` sentence, with any epoch-millisecond stamp in it
- * turned into a time a person can read. The sentence itself is kept word for
- * word — it is the backend's claim about what its answer rests on, and this
- * screen is not in the business of paraphrasing it.
- */
-export function humaniseBasis(basis: string, now: number = Date.now()): string {
-  return basis.replace(EPOCH_MS, (digits) => {
-    const at = Number(digits);
-    if (!Number.isFinite(at)) return digits;
-    return `${formatDateTime(at)} (${formatRelative(at, now)})`;
-  });
+/** `10.20.1.4 – 10.20.1.9`, or the one address when the run is one long. */
+export function rangeText(start: string, end: string): string {
+  return start === end ? start : `${start} – ${end}`;
 }
 
 export interface SkippedLine {
@@ -383,22 +367,31 @@ export function skippedLines(answer: NextAddresses): SkippedLine[] {
     { label: 'already documented', count: skipped.documented },
     { label: 'configured on an interface', count: skipped.seen_on_an_interface },
     { label: 'answered in ARP recently', count: skipped.seen_in_arp },
+    { label: 'spoken for by a configuration', count: skipped.taken },
+    { label: 'too few of them side by side', count: skipped.too_few_together },
     { label: 'asked to be skipped', count: skipped.asked_to_skip },
   ];
   return lines.filter((line) => line.count > 0);
 }
 
-/** "3 addresses, and the block has more" / "only 2 were left". */
+/** "3 addresses" / "only 2 are left" / why there is none. */
 export function nextAddressSummary(answer: NextAddresses): string {
-  const found = plural(answer.addresses.length, 'address', 'addresses');
-  if (answer.exhausted) return `${found} — the block ran out before the rest could be found`;
-  return found;
+  const { addresses, exhausted, widest } = answer;
+  const found = plural(addresses.length, 'address', 'addresses');
+  if (addresses.length > 0) {
+    return exhausted ? `${found} — the block ran out before the rest could be found` : found;
+  }
+  if (widest) {
+    const width = plural(widest.count, 'address', 'addresses');
+    return `There are not that many side by side. The widest gap is ${rangeText(widest.start, widest.end)}: ${width}`;
+  }
+  return 'None. Every address of this block has a record, has been seen, or is spoken for';
 }
 
 /** The DHCP range of a block as a phrase, or null when it has none. */
 export function dhcpText(range: { start: string; end: string } | null | undefined): string | null {
   if (!range) return null;
-  return `${range.start} – ${range.end}`;
+  return rangeText(range.start, range.end);
 }
 
 /** How many of a block's addresses the answer actually carries. */

@@ -33,11 +33,11 @@ import {
   unobservedReading,
   type Section,
 } from './reconciliation';
-import { siteLabel } from './tree';
+import { siteLabel, type LabNames } from './tree';
 
 export interface ReconcileProps {
   report: Reconciliation;
-  labNames: ReadonlyMap<string, string>;
+  labNames: LabNames;
   /** Names the device ids the backend puts on both sides of a `device` row. */
   deviceName: (id: string) => string | undefined;
   refreshing: boolean;

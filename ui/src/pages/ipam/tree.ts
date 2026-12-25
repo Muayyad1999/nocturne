@@ -19,17 +19,44 @@
  *
  * Lab blocks carry `site: "lab:<lab id>"` and are kept in a root of their own
  * ({@link groupPrefixes}): a simulated address must never be counted towards
- * production, and the backend already refuses to mix them.
+ * production, and the backend already refuses to mix them. The id in that
+ * marker is for the machine. A person reads the lab's name, or that the lab
+ * was deleted ({@link labLabel}), and never the id.
  */
 
-import type { PrefixRow, Sighting } from '@/api/types/ipam';
+import type { LabName, PrefixRow, Sighting } from '@/api/types/ipam';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
+import { parseCidr } from '@/lib/net';
 
 /** The site marker the backend puts on everything inside a lab. */
 export const LAB_SITE_PREFIX = 'lab:';
 
-/** Where a block lives: the real estate, or one lab's own namespace. */
+/** What the labs are called, by id. */
+export type LabNames = ReadonlyMap<string, LabName>;
+
+/**
+ * The names of the labs, from the feature that keeps them and from the rows
+ * themselves. A lab that was deleted is only in the rows: what somebody
+ * documented for it is still there, and still says whose it was.
+ */
+export function labNamesOf(
+  living: readonly { id: string; name: string }[],
+  rows: readonly { lab: LabName | null }[],
+): LabNames {
+  const names = new Map<string, LabName>();
+  for (const { lab } of rows) if (lab) names.set(lab.id, lab);
+  for (const { id, name } of living) names.set(id, { id, name: name || null, gone: false });
+  return names;
+}
+
+/** What to call a lab on screen. */
+export function labLabel(lab: LabName | null | undefined): string {
+  if (!lab?.name) return lab?.gone ? 'A lab that was deleted' : 'A lab without a name';
+  return lab.gone ? `Lab: ${lab.name} (deleted)` : `Lab: ${lab.name}`;
+}
+
+/** Where a block lives: the real network, or one lab's own namespace. */
 export interface Scope {
   /** `''` for production, the lab's id otherwise. */
   id: string;
@@ -38,40 +65,36 @@ export interface Scope {
   labId: string | null;
   /** What to call this root on screen. */
   label: string;
+  /** The lab was deleted; what somebody documented for it is still here. */
+  gone: boolean;
+}
+
+/** The lab's id out of a site or a namespace, or null for the real network. */
+export function labIdOf(site: string | null | undefined): string | null {
+  return site?.startsWith(LAB_SITE_PREFIX) ? site.slice(LAB_SITE_PREFIX.length) : null;
 }
 
 /**
  * Reads a prefix's `site`. A site is only a label in production, but
  * `lab:<id>` is a namespace: nothing in it shares arithmetic with anything
  * outside it.
+ *
+ * The root of the real network is not called "documented": half of what is in
+ * it may be blocks nobody has written down.
  */
-export function scopeOfSite(
-  site: string | null | undefined,
-  labNames?: ReadonlyMap<string, string>,
-): Scope {
-  if (site && site.startsWith(LAB_SITE_PREFIX)) {
-    const labId = site.slice(LAB_SITE_PREFIX.length);
-    const name = labNames?.get(labId);
-    return {
-      id: labId,
-      kind: 'lab',
-      labId,
-      // Without the lab feature in the build there is no name to ask for, so
-      // the id is shown rather than a prettier guess.
-      label: name ? `Lab: ${name}` : `Lab: ${labId}`,
-    };
+export function scopeOfSite(site: string | null | undefined, labNames?: LabNames): Scope {
+  const labId = labIdOf(site);
+  if (labId === null) {
+    return { id: '', kind: 'production', labId: null, label: 'Your network', gone: false };
   }
-  return { id: '', kind: 'production', labId: null, label: 'Documented network' };
+  const lab = labNames?.get(labId);
+  return { id: labId, kind: 'lab', labId, label: labLabel(lab), gone: lab?.gone ?? false };
 }
 
 /** A site as it should read in a cell: the lab marker spelt out. */
-export function siteLabel(
-  site: string | null | undefined,
-  labNames?: ReadonlyMap<string, string>,
-): string | null {
+export function siteLabel(site: string | null | undefined, labNames?: LabNames): string | null {
   if (!site) return null;
-  if (site.startsWith(LAB_SITE_PREFIX)) return scopeOfSite(site, labNames).label;
-  return site;
+  return labIdOf(site) === null ? site : scopeOfSite(site, labNames).label;
 }
 
 // ------------------------------------------------------------------ the tree
@@ -92,7 +115,7 @@ export interface Group {
 
 /**
  * Builds the containment tree, one root per namespace: production first, then
- * one root per lab in a stable order.
+ * one root per lab by name, and last what is left of labs that were deleted.
  *
  * `ipam.prefixes` already answers in address order with `parent_id` and
  * `depth` filled in, and keeps the ancestors of a match so a filtered tree
@@ -103,7 +126,7 @@ export interface Group {
  */
 export function groupPrefixes(
   rows: readonly PrefixRow[],
-  labNames?: ReadonlyMap<string, string>,
+  labNames: LabNames = labNamesOf([], rows),
 ): Group[] {
   const present = new Set(rows.map((row) => row.id));
   const branches = new Map<string, Branch>();
@@ -134,6 +157,7 @@ export function groupPrefixes(
 
   return [...groups.values()].sort((a, b) => {
     if (a.scope.kind !== b.scope.kind) return a.scope.kind === 'production' ? -1 : 1;
+    if (a.scope.gone !== b.scope.gone) return a.scope.gone ? 1 : -1;
     return a.scope.label.localeCompare(b.scope.label);
   });
 }
@@ -199,9 +223,13 @@ export type Utilisation =
       pct: number;
       used: number;
       reserved: number;
+      /** Spoken for by a configuration, without a record and without answering. */
+      taken: number;
       free: number;
       usableText: string;
       tone: StatusTone;
+      /** Being full is what this block is for: see {@link isMeantToBeFull}. */
+      meantFull: boolean;
     }
   | {
       known: false;
@@ -215,6 +243,15 @@ export type Utilisation =
 export const BUSY_PCT = 75;
 export const FULL_PCT = 90;
 
+/**
+ * Four addresses or fewer: a link between two routers, or a loopback. Every
+ * address of such a block is supposed to be in use, so being full is not news.
+ */
+export function isMeantToBeFull(cidr: string): boolean {
+  const block = parseCidr(cidr);
+  return block !== null && block.prefix >= (block.version === 4 ? 30 : 126);
+}
+
 export function utilisation(row: PrefixRow): Utilisation {
   if (!row.util_known) {
     return {
@@ -227,16 +264,25 @@ export function utilisation(row: PrefixRow): Utilisation {
     };
   }
   const pct = row.util_pct;
+  const meantFull = isMeantToBeFull(row.cidr);
   const tone: StatusTone =
-    pct >= FULL_PCT ? 'crit' : pct >= BUSY_PCT ? 'warn' : row.used + row.reserved === 0 ? 'idle' : 'ok';
+    meantFull || row.used + row.reserved === 0
+      ? 'idle'
+      : pct >= FULL_PCT
+        ? 'crit'
+        : pct >= BUSY_PCT
+          ? 'warn'
+          : 'ok';
   return {
     known: true,
     pct,
     used: row.used,
     reserved: row.reserved,
+    taken: row.taken,
     free: row.free,
     usableText: row.usable_text,
     tone,
+    meantFull,
   };
 }
 
@@ -251,6 +297,7 @@ export function contentsText(row: PrefixRow): string {
     `${formatCount(row.observed)} seen on the network`,
   ];
   if (row.reserved > 0) parts.push(`${formatCount(row.reserved)} reserved`);
+  if (row.taken > 0) parts.push(`${formatCount(row.taken)} spoken for without answering`);
   return parts.join(' · ');
 }
 
@@ -308,7 +355,7 @@ export function devicesText(row: PrefixRow): string | null {
 /** Which sites the answer contains, for the filter. Lab roots are named. */
 export function sitesOf(
   rows: readonly PrefixRow[],
-  labNames?: ReadonlyMap<string, string>,
+  labNames: LabNames = labNamesOf([], rows),
 ): { value: string; label: string }[] {
   const seen = new Map<string, string>();
   for (const row of rows) {

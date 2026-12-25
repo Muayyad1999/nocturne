@@ -934,6 +934,7 @@ mod tests {
             last_seen: at,
             answered_at: None,
             fixed: false,
+            left_over: false,
             admin_up: None,
             oper_up: None,
             collected_at: at,

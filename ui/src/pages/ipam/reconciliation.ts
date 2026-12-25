@@ -33,6 +33,7 @@ import type {
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
 import { formatRelative } from '@/lib/time';
+import { sidesOf } from './addresses';
 
 export type CoverageKind = 'none' | 'partial' | 'full';
 
@@ -160,6 +161,8 @@ export function unobservedReading(row: Unobserved, now: number = Date.now()): Un
 
 export interface GroupedMismatch {
   ip: string;
+  /** `''` for the real network, `lab:<id>` for a lab. */
+  scope: string;
   field: string;
   documented: string;
   observed: string;
@@ -171,22 +174,15 @@ export interface GroupedMismatch {
  * One contradiction per address and field, with its evidence listed under it.
  *
  * The report carries a row per *observation*, so one wrong MAC seen by three
- * devices is three rows that read as three faults. And for `field: "device"`
- * both sides are device **ids** (the same backend wart as
- * {@link module:addresses.disagreementText}), so a name resolver is taken and
- * an id with no name is shown as the id.
+ * devices is three rows that read as three faults.
  */
 export function groupMismatches(
   mismatches: readonly Mismatch[],
-  deviceName: (id: string) => string | undefined,
   now: number = Date.now(),
 ): GroupedMismatch[] {
   const groups = new Map<string, GroupedMismatch>();
   for (const row of mismatches) {
-    const resolve = (value: string) =>
-      row.field === 'device' ? (deviceName(value) ?? value) : value;
-    const documented = resolve(row.documented);
-    const observed = resolve(row.observed);
+    const { documented, observed } = sidesOf(row);
     const key = `${row.scope}\u0000${row.ip}\u0000${row.field}\u0000${documented}\u0000${observed}`;
     const where = row.interface ? `${row.device} (${row.interface})` : row.device;
     const evidence = `${where} · read ${formatRelative(row.collected_at, now)}`;
@@ -194,7 +190,14 @@ export function groupMismatches(
     if (group) {
       if (!group.evidence.includes(evidence)) group.evidence.push(evidence);
     } else {
-      groups.set(key, { ip: row.ip, field: row.field, documented, observed, evidence: [evidence] });
+      groups.set(key, {
+        ip: row.ip,
+        scope: row.scope,
+        field: row.field,
+        documented,
+        observed,
+        evidence: [evidence],
+      });
     }
   }
   return [...groups.values()];

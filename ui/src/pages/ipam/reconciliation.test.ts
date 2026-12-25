@@ -6,6 +6,7 @@ import type {
   Reconciliation,
   Unobserved,
 } from '@/api/types/ipam';
+import { DEVICE_GONE } from './addresses';
 import {
   coverageReading,
   foundSomething,
@@ -224,7 +225,6 @@ describe('the mismatches of a report', () => {
         mismatch({ device_id: 'd-ds2', device: 'Campus/DS2' }),
         mismatch({ device_id: 'd-ds1', device: 'Campus/DS1' }),
       ],
-      () => undefined,
       now,
     );
     expect(grouped).toHaveLength(1);
@@ -234,28 +234,29 @@ describe('the mismatches of a report', () => {
     ]);
   });
 
-  it('names the devices on both sides of a device mismatch, and keeps an id it cannot name', () => {
-    const names = new Map([['d-as1', 'Campus/AS1']]);
+  it('names the devices on both sides of a device mismatch, and never shows an id', () => {
     const [named] = groupMismatches(
-      [mismatch({ field: 'device', documented: 'd-as1', observed: 'd-ds1' })],
-      (id) => names.get(id),
+      [
+        mismatch({
+          field: 'device',
+          documented: 'd-as1',
+          observed: 'd-ds1',
+          documented_name: 'Campus/AS1',
+        }),
+      ],
       now,
     );
     expect(named?.documented).toBe('Campus/AS1');
-    expect(named?.observed).toBe('d-ds1');
+    expect(named?.observed).toBe(DEVICE_GONE);
   });
 
   it('leaves a MAC mismatch exactly as the backend wrote it', () => {
-    const [row] = groupMismatches([mismatch()], () => 'never used', now);
+    const [row] = groupMismatches([mismatch()], now);
     expect(row?.documented).toBe('aa:bb:cc:dd:ee:ff');
   });
 
   it('keeps two addresses apart even when they disagree about the same thing', () => {
-    const grouped = groupMismatches(
-      [mismatch(), mismatch({ ip: '10.10.10.3' })],
-      () => undefined,
-      now,
-    );
+    const grouped = groupMismatches([mismatch(), mismatch({ ip: '10.10.10.3' })], now);
     expect(grouped.map((row) => row.ip)).toEqual(['10.10.10.2', '10.10.10.3']);
   });
 });
