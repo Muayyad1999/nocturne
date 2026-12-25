@@ -103,6 +103,11 @@ settings::check_writes(builder, "section", check)                 // refuse a wr
 util::{now_ms(), new_id(), matches_query(haystack, query)}
 ```
 
+Read `docs/dev/spec-way-back-in.md` before you touch the vault, host keys, or
+anything that has to log in to a device in the background: it says what a
+locked vault means for a job that nobody is watching, and how such work goes
+on by itself once somebody has unlocked it.
+
 Engines (read their specs under `docs/dev/spec-*.md`): `nocturne-drivers`
 (profiles, CLI session, `hier` config diff/remediation, `policy`, `model`,
 collectors), `nocturne-transport`, `nocturne-snmp`, `nocturne-textfsm`,

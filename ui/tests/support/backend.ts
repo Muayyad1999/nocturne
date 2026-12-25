@@ -35,7 +35,7 @@ export interface Backend {
   readonly url: string;
   /** The access token from the printed link. */
   readonly token: string;
-  /** The server's data directory: a fresh temporary one, removed by `stop()`. */
+  /** The server's data directory: a fresh temporary one, removed by `stop()`, unless the caller gave one. */
   readonly dataDir: string;
   /** Everything the server wrote to stdout and stderr, for a failing test's report. */
   readonly log: () => string;
@@ -51,6 +51,12 @@ export interface BackendOptions {
   uiDir?: string;
   /** Extra command-line arguments for the server. */
   args?: readonly string[];
+  /**
+   * Run on this data directory instead of a fresh one, and leave it there:
+   * for a test that stops the engine and starts it again on the same data,
+   * as a restart does. Whoever made the directory removes it.
+   */
+  dataDir?: string;
   /**
    * Cargo features the server is built with (`['isp']` for the ISP edition).
    * Only used when the binary is compiled here: a `NOCTURNE_SERVER_BIN`
@@ -86,7 +92,10 @@ async function stopProcess(child: ChildProcess): Promise<void> {
 
 /** Starts an engine and waits for it to be ready. */
 export async function startBackend(options: BackendOptions = {}): Promise<Backend> {
-  const dataDir = await mkdtemp(join(tmpdir(), 'nocturne-e2e-'));
+  const dataDir = options.dataDir ?? (await mkdtemp(join(tmpdir(), 'nocturne-e2e-')));
+  const cleanUp = async () => {
+    if (options.dataDir === undefined) await rm(dataDir, { recursive: true, force: true });
+  };
   const { bin, args } = command(options, dataDir);
 
   const child = spawn(bin, args, {
@@ -142,12 +151,12 @@ export async function startBackend(options: BackendOptions = {}): Promise<Backen
       log,
       async stop() {
         await stopProcess(child);
-        await rm(dataDir, { recursive: true, force: true });
+        await cleanUp();
       },
     };
   } catch (error) {
     await stopProcess(child);
-    await rm(dataDir, { recursive: true, force: true });
+    await cleanUp();
     throw error;
   }
 }
