@@ -1815,38 +1815,55 @@ async fn the_heading_of_an_export_says_how_many_of_its_devices_are_simulated() {
     small_campus(&app, REAL);
     let line = counts(json!({})).await;
     assert!(line.starts_with("4 devices · 4 links · 1 not"), "{line}");
-    small_campus(&app, TWIN);
+    let campus = small_campus(&app, TWIN);
     let line = counts(json!({})).await;
     assert!(
         line.starts_with("8 devices, 4 of them in the lab Campus · 8 links"),
         "{line}"
     );
-    small_campus(&app, BRANCH);
+    let branch = small_campus(&app, BRANCH);
+    let labs: Vec<&str> = campus.ids().into_iter().chain(branch.ids()).collect();
     let line = counts(json!({})).await;
     assert!(
         line.starts_with("12 devices, 8 of them in 2 labs · 12 links"),
         "{line}"
     );
-    // Of a drawing of one lab every device is, and so its name says.
+    // Where every device is simulated, one lab or two, there is nothing to
+    // tell apart, and somebody trying the demo reads nothing about it.
     let line = counts(json!({"filter": {"lab_id": "campus"}})).await;
     assert!(line.starts_with("4 devices · 4 links · 1 not"), "{line}");
+    let line = counts(json!({"filter": {"device_ids": labs}})).await;
+    assert!(line.starts_with("8 devices · 8 links"), "{line}");
 }
 
 #[tokio::test]
-async fn the_name_of_a_lab_stays_inside_the_outline_of_a_small_one_in_an_export() {
+async fn an_export_has_room_for_the_name_of_a_lab_or_cuts_it() {
     const LONG: &str = "Twin of the main building, spring rebuild with the new switches";
-    let labs: &'static [(&str, &str)] = &[("twin", LONG)];
-    let app = with_labs(labs).build();
-    small_campus(&app, REAL);
+    const NAMED: &[(&str, &str)] = &[("twin", LONG)];
+    let app = with_labs(NAMED).build();
+    let real = device(&app, "CORE1", "10.0.0.1", "core", "HQ");
+    store(&app, &real, vec![(Kind::Neighbors, vec![])]);
     let core = lab_device(&app, "twin", LONG, "CORE9", "core");
     lab_device(&app, "twin", LONG, "SW9", "access");
     let wire = neighbor("Gi1/0/1", "SW9", "Gi1/0/48", "lldp");
     store(&app, &core, vec![(Kind::Neighbors, vec![wire])]);
-    let texts = written(&app, json!({})).await;
+
+    let export = call(&app, "topology.export", json!({"format": "svg"})).await;
+    let svg = export["text"].as_str().expect("a drawing");
+    let texts = exports::parse_xml(svg).expect("the SVG parses");
+    // The lab's two cards stand one above the other. Its outline is one card
+    // wide, which is room for about thirty letters.
     let name = texts.iter().find(|text| text.starts_with("Lab Twin of"));
     let name = name.expect("the name of the outline");
-    // Its two cards stand one above the other, so the outline is one card
-    // wide, and that is room for about thirty letters.
     assert!(name.ends_with('…'), "{name}");
     assert!(name.chars().count() <= 31, "{name}");
+    // The line of counts names the lab too, and the drawing is as wide as it.
+    let line = texts.iter().find(|text| text.contains(" devices"));
+    let line = line.expect("a line of counts").chars().count();
+    let width = svg
+        .split("width=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next());
+    let width: usize = width.expect("a width").parse().expect("a number");
+    assert!(width > 6 * line, "{width} for {line} letters");
 }

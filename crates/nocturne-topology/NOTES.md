@@ -143,6 +143,12 @@ nodes with six links or fewer, links that skip a row bowed away from the
 nearest card, group outlines chosen per layer and drawn all-or-nothing for
 sites. The result is 1238 × 1058 and readable.
 
+With a lab on the drawing the line of counts says how many of the devices are
+simulated, in the words the page uses ("19 devices, 13 of them in the lab
+Campus"), and the drawing is never narrower than that line. A lab may be
+called anything, so the name of an outline is cut to the outline's width:
+what runs out of it is read as the name of whatever stands beside it.
+
 Speed, 500 nodes, release build on four cores: layered 5 ms, force 60 ms,
 radial 2 ms. The test asserts a much looser bound because it runs unoptimised
 alongside the rest of the suite.

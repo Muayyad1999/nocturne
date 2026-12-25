@@ -119,8 +119,9 @@ that was not a second, quieter history screen; it is the obvious next piece.
   offer is there under "Nothing found" as well, read from the refusal's
   `details`: the address of a lab's host typed by somebody who has a real
   network is exactly that case. It says "too" only where the network that was
-  asked has it, or the panel would contradict itself in two sentences. "Look there" asks the same question with
-  `lab_id`; the lab stays chosen for the path until another start is typed.
+  asked has it, or the panel would contradict itself in two sentences. "Look
+  there" asks the same question with `lab_id`; the lab stays chosen for the
+  path until another start is typed.
 * **What only a lab has seen cannot be added as a device.** It carries the LAB
   pill and the panel says who reported it. A lab puts the devices it has into
   the inventory by itself, and an access point of a lab made into a real
@@ -468,6 +469,25 @@ rounds of it. In order:
   `Node.alerts` and `speed_bps` are absent rather than zero; the types say so
   and the screen shows a dash for what is missing, but it is worth knowing
   that a quiet link looks like `0.10%` and not like nothing.
+
+## What looking at a lab beside the real network changed
+
+1. An outline was drawn smaller by its place in the list of outlines, which
+   was right as long as they were one inside the other. Beside a lab of
+   thirteen devices the site of five came second, and its outline ran through
+   its own cards. An outline has its full size now, and moves in only for the
+   bigger ones that share a device with it (`drawableGroups`).
+2. A lab whose devices were given a site of their own was drawn with the
+   outline of the site, because of two groups with the same members the first
+   was taken. It is the lab's now, dashed and in the colour of a lab.
+3. The name of an outline was written in full whatever its width. A lab may
+   have a long name and two devices, and then its name ran across the network
+   beside it. It is cut like the name on a card, to the room there is.
+4. "Look there" was a button without a border inside a paragraph, which reads
+   as the end of the sentence. It has its border.
+5. The line that counts what is drawn got longer ("25 of them in 2 labs") and
+   touched the side panel at 900 pixels. It keeps the margin it has on the
+   left, and wraps.
 
 ## What the review found (third pass)
 
