@@ -28,7 +28,9 @@ impl Form {
         } else {
             let mut last = text.trim_end().chars().rev();
             match (last.next(), last.next()) {
-                (Some(letter), Some(before)) if letter.is_alphabetic() && !before.is_alphabetic() => {
+                (Some(letter), Some(before))
+                    if letter.is_alphabetic() && !before.is_alphabetic() =>
+                {
                     letter.to_lowercase().collect()
                 }
                 _ => String::new(),
@@ -74,9 +76,8 @@ impl<T: PartialEq> Nearest<T> {
     /// Look at one name. `make` is called only when it is near.
     pub fn offer(&mut self, other: &Form, make: impl FnOnce() -> T) {
         let apart = (self.form.letters ^ other.letters).count_ones() as usize;
-        let other_thing = self.form.tail != other.tail
-            && !self.form.tail.is_empty()
-            && !other.tail.is_empty();
+        let other_thing =
+            self.form.tail != other.tail && !self.form.tail.is_empty() && !other.tail.is_empty();
         if self.limit == 0 || apart > self.limit * 2 || other_thing {
             return;
         }
@@ -91,9 +92,9 @@ impl<T: PartialEq> Nearest<T> {
         if self.best.iter().any(|(_, _, there)| *there == made) {
             return;
         }
-        let at = self
-            .best
-            .partition_point(|(there, name, _)| (*there, name.as_str()) <= (cost, other.key.as_str()));
+        let at = self.best.partition_point(|(there, name, _)| {
+            (*there, name.as_str()) <= (cost, other.key.as_str())
+        });
         if at < OFFERED {
             self.best.insert(at, (cost, other.key.clone(), made));
             self.best.truncate(OFFERED);
@@ -132,7 +133,9 @@ fn distance(one: &[char], other: &[char], limit: usize) -> Option<usize> {
             }
             row.push(best);
         }
-        if row.iter().min().is_some_and(|least| *least > limit) && last.iter().min().is_some_and(|least| *least > limit) {
+        if row.iter().min().is_some_and(|least| *least > limit)
+            && last.iter().min().is_some_and(|least| *least > limit)
+        {
             return None;
         }
         before = std::mem::replace(&mut last, row);
@@ -154,7 +157,14 @@ mod tests {
 
     #[test]
     fn a_slip_of_the_finger_finds_its_name() {
-        let names = ["SW-CORE", "SW-CORE-2", "SW-B2", "SW-B3", "Building B", "Closet 2A"];
+        let names = [
+            "SW-CORE",
+            "SW-CORE-2",
+            "SW-B2",
+            "SW-B3",
+            "Building B",
+            "Closet 2A",
+        ];
         assert_eq!(near("SW-COER", &names), ["SW-CORE"]);
         assert_eq!(near("SW-CORRE", &names), ["SW-CORE"]);
         assert_eq!(near("Buidling B", &names), ["Building B"]);
@@ -164,12 +174,24 @@ mod tests {
     #[test]
     fn another_number_is_another_thing() {
         assert_eq!(near("SW-B9", &["SW-B2", "SW-B3"]), Vec::<String>::new());
-        assert_eq!(near("Floor 3", &["Floor 2", "Floor 13"]), Vec::<String>::new());
-        assert_eq!(near("Building D", &["Building B", "Building C"]), Vec::<String>::new());
-        assert_eq!(near("Closet 2A", &["Closet 2B", "Closet 2"]), Vec::<String>::new());
+        assert_eq!(
+            near("Floor 3", &["Floor 2", "Floor 13"]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            near("Building D", &["Building B", "Building C"]),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            near("Closet 2A", &["Closet 2B", "Closet 2"]),
+            Vec::<String>::new()
+        );
         assert_eq!(near("Room 12", &["Room 21"]), Vec::<String>::new());
         assert_eq!(near("Romo 12", &["Room 12", "Room 21"]), ["Room 12"]);
-        assert_eq!(near("SW-1-CORRE", &["SW-1-CORE", "SW-2-CORE"]), ["SW-1-CORE"]);
+        assert_eq!(
+            near("SW-1-CORRE", &["SW-1-CORE", "SW-2-CORE"]),
+            ["SW-1-CORE"]
+        );
     }
 
     #[test]

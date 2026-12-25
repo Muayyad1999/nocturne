@@ -17,7 +17,11 @@ pub enum PortMiss {
 /// family that is abbreviated, so `Gi1/0/5` and `GigabitEthernet1/0/5` are
 /// one; everywhere else a name is the device's own spelling.
 pub fn port_key(name: &str, long: bool) -> String {
-    if long { ifname::long(name) } else { name.trim().to_owned() }
+    if long {
+        ifname::long(name)
+    } else {
+        name.trim().to_owned()
+    }
 }
 
 /// The number at the end of a port's name: the 5 of `Gi1/0/5`.
@@ -31,18 +35,55 @@ pub fn port_number(name: &str) -> Option<u32> {
 /// says it in [`PortName::is_virtual`].
 pub fn is_virtual(name: &str) -> bool {
     const PREFIXES: [&str; 37] = [
-        "vlan", "vl", "loopback", "tunnel", "tu", "port-channel", "portchannel", "po", "bvi", "bdi",
-        "null", "nu", "bridge", "br", "bond", "bonding", "lag", "ae", "irb", "virbr", "docker", "veth",
-        "wg", "wireguard", "pppoe", "pppoe-out", "ppp", "l2tp", "ovpn", "sstp", "gre", "eoip", "ipip",
-        "vxlan", "nve", "dummy", "bundle-ether",
+        "vlan",
+        "vl",
+        "loopback",
+        "tunnel",
+        "tu",
+        "port-channel",
+        "portchannel",
+        "po",
+        "bvi",
+        "bdi",
+        "null",
+        "nu",
+        "bridge",
+        "br",
+        "bond",
+        "bonding",
+        "lag",
+        "ae",
+        "irb",
+        "virbr",
+        "docker",
+        "veth",
+        "wg",
+        "wireguard",
+        "pppoe",
+        "pppoe-out",
+        "ppp",
+        "l2tp",
+        "ovpn",
+        "sstp",
+        "gre",
+        "eoip",
+        "ipip",
+        "vxlan",
+        "nve",
+        "dummy",
+        "bundle-ether",
     ];
     let name = name.trim().to_ascii_lowercase();
-    let stem = name.trim_end_matches(|ch: char| ch.is_ascii_digit() || matches!(ch, '/' | '.' | ':' | '_' | ' '));
+    let stem = name.trim_end_matches(|ch: char| {
+        ch.is_ascii_digit() || matches!(ch, '/' | '.' | ':' | '_' | ' ')
+    });
     let stem = stem.trim_end_matches('-');
     // `Gi0/0.100`: a piece of a port, not a port.
-    let piece = name
-        .rsplit_once('.')
-        .is_some_and(|(port, tag)| port.ends_with(|ch: char| ch.is_ascii_digit()) && tag.bytes().all(|b| b.is_ascii_digit()) && port.contains(|ch: char| ch.is_ascii_alphabetic()));
+    let piece = name.rsplit_once('.').is_some_and(|(port, tag)| {
+        port.ends_with(|ch: char| ch.is_ascii_digit())
+            && tag.bytes().all(|b| b.is_ascii_digit())
+            && port.contains(|ch: char| ch.is_ascii_alphabetic())
+    });
     piece || name == "lo" || name == "lo0" || PREFIXES.contains(&stem)
 }
 
@@ -66,9 +107,12 @@ pub fn find_port(ports: &Ports, typed: &str) -> Result<PortName, PortMiss> {
     let only = |found: Vec<&PortName>| match found.as_slice() {
         [] => None,
         [one] => Some(Ok((*one).clone())),
-        several => Some(Err(PortMiss::Several(several.iter().copied().cloned().collect()))),
+        several => Some(Err(PortMiss::Several(
+            several.iter().copied().cloned().collect(),
+        ))),
     };
-    let with = |fits: &dyn Fn(&PortName) -> bool| only(all.iter().filter(|port| fits(port)).collect());
+    let with =
+        |fits: &dyn Fn(&PortName) -> bool| only(all.iter().filter(|port| fits(port)).collect());
 
     let number: Option<u32> = typed
         .bytes()
@@ -77,7 +121,11 @@ pub fn find_port(ports: &Ports, typed: &str) -> Result<PortName, PortMiss> {
         .flatten();
     // What is printed on the front comes first: that is what whoever stands
     // before it reads out.
-    if let Some(answer) = with(&|port| port.printed.as_deref().is_some_and(|printed| printed.eq_ignore_ascii_case(typed))) {
+    if let Some(answer) = with(&|port| {
+        port.printed
+            .as_deref()
+            .is_some_and(|printed| printed.eq_ignore_ascii_case(typed))
+    }) {
         return answer;
     }
     if let Some(answer) = with(&|port| port.shown == typed || port.key == typed) {
@@ -85,7 +133,9 @@ pub fn find_port(ports: &Ports, typed: &str) -> Result<PortName, PortMiss> {
     }
     let key = fold(typed).key;
     if number.is_none() {
-        if let Some(answer) = with(&|port| fold(&port.shown).key == key || fold(&port.key).key == key) {
+        if let Some(answer) =
+            with(&|port| fold(&port.shown).key == key || fold(&port.key).key == key)
+        {
             return answer;
         }
         if let Some(answer) = with(&|port| ifname::same(&port.shown, typed)) {
@@ -94,7 +144,11 @@ pub fn find_port(ports: &Ports, typed: &str) -> Result<PortName, PortMiss> {
         // `1/0/5` for `GigabitEthernet1/0/5`.
         if typed.starts_with(|ch: char| ch.is_ascii_digit())
             && let Some(answer) = with(&|port| {
-                !port.is_virtual && port.shown.trim_start_matches(|ch: char| !ch.is_ascii_digit()) == typed
+                !port.is_virtual
+                    && port
+                        .shown
+                        .trim_start_matches(|ch: char| !ch.is_ascii_digit())
+                        == typed
             })
         {
             return answer;
@@ -159,24 +213,44 @@ mod tests {
     #[test]
     fn a_port_is_found_by_every_way_people_write_it() {
         let switch = listed(&[
-            "Vlan5", "GigabitEthernet1/0/4", "GigabitEthernet1/0/5", "TenGigabitEthernet1/1/1", "Port-channel5",
+            "Vlan5",
+            "GigabitEthernet1/0/4",
+            "GigabitEthernet1/0/5",
+            "TenGigabitEthernet1/1/1",
+            "Port-channel5",
         ]);
-        for typed in ["GigabitEthernet1/0/5", "Gi1/0/5", "gi 1/0/5", "gigabitethernet1/0/5", "1/0/5", "5"] {
+        for typed in [
+            "GigabitEthernet1/0/5",
+            "Gi1/0/5",
+            "gi 1/0/5",
+            "gigabitethernet1/0/5",
+            "1/0/5",
+            "5",
+        ] {
             assert_eq!(key(&switch, typed), "GigabitEthernet1/0/5", "{typed}");
         }
         assert_eq!(key(&switch, "po5"), "Port-channel5", "named, so meant");
-        assert_eq!(key(&switch, "9"), "none of GigabitEthernet1/0/4 to TenGigabitEthernet1/1/1, 3 of them");
+        assert_eq!(
+            key(&switch, "9"),
+            "none of GigabitEthernet1/0/4 to TenGigabitEthernet1/1/1, 3 of them"
+        );
 
         let router = listed(&["ether1", "ether2", "sfp-sfpplus1", "bridge1", "vlan10"]);
         assert_eq!(key(&router, "ether2"), "ether2");
         assert_eq!(key(&router, "2"), "ether2");
-        assert_eq!(key(&router, "1"), "one of ether1 sfp-sfpplus1", "copper and uplink are both 1");
+        assert_eq!(
+            key(&router, "1"),
+            "one of ether1 sfp-sfpplus1",
+            "copper and uplink are both 1"
+        );
         assert_eq!(key(&router, "SFP-SFPPLUS1"), "sfp-sfpplus1");
     }
 
     #[test]
     fn what_is_printed_on_the_front_is_what_a_number_means() {
-        let Ports::Listed(ports) = listed(&["Gi0/1", "Gi0/2", "Gi0/3"]) else { unreachable!() };
+        let Ports::Listed(ports) = listed(&["Gi0/1", "Gi0/2", "Gi0/3"]) else {
+            unreachable!()
+        };
         let mut ports = ports.to_vec();
         ports[0].printed = Some("2".into());
         ports[1].printed = Some("1".into());
@@ -184,7 +258,11 @@ mod tests {
         assert_eq!(key(&ports, "2"), "Gi0/1");
         assert_eq!(key(&ports, "1"), "Gi0/2");
         assert_eq!(key(&ports, "3"), "Gi0/3");
-        assert_eq!(key(&ports, "Gi0/2"), "Gi0/2", "its own name is its own name");
+        assert_eq!(
+            key(&ports, "Gi0/2"),
+            "Gi0/2",
+            "its own name is its own name"
+        );
     }
 
     #[test]
@@ -193,16 +271,44 @@ mod tests {
         assert_eq!(key(&Ports::NotKnown { long: false }, "ether7"), "ether7");
         // Once it is read it will say GigabitEthernet1/0/5, and that is the
         // same port.
-        assert_eq!(key(&Ports::NotKnown { long: true }, "Gi1/0/5"), "GigabitEthernet1/0/5");
+        assert_eq!(
+            key(&Ports::NotKnown { long: true }, "Gi1/0/5"),
+            "GigabitEthernet1/0/5"
+        );
     }
 
     #[test]
     fn what_no_cable_fits_into_is_told_by_its_name() {
-        for name in ["Vlan10", "vlan10", "Loopback0", "Port-channel1", "bridge1", "bond0", "lo", "Tunnel1", "Gi0/0.100", "pppoe-out1", "Bundle-Ether3", "br-lan2", "wg0"] {
+        for name in [
+            "Vlan10",
+            "vlan10",
+            "Loopback0",
+            "Port-channel1",
+            "bridge1",
+            "bond0",
+            "lo",
+            "Tunnel1",
+            "Gi0/0.100",
+            "pppoe-out1",
+            "Bundle-Ether3",
+            "br-lan2",
+            "wg0",
+        ] {
             // `br-lan` is somebody's own word; only what is sure counts.
             assert_eq!(is_virtual(name), name != "br-lan2", "{name}");
         }
-        for name in ["GigabitEthernet1/0/5", "ether1", "sfp-sfpplus1", "eth0", "1", "mgmt0", "wlan1", "Te1/1/4", "A1", "1.2"] {
+        for name in [
+            "GigabitEthernet1/0/5",
+            "ether1",
+            "sfp-sfpplus1",
+            "eth0",
+            "1",
+            "mgmt0",
+            "wlan1",
+            "Te1/1/4",
+            "A1",
+            "1.2",
+        ] {
             assert!(!is_virtual(name), "{name}");
         }
     }

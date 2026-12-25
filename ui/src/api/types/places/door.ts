@@ -20,7 +20,10 @@
  *    {@link ApplyParams} with `dry_run` answers what would happen, with a
  *    `hash`; sent again with that `hash` it is written only if none of the
  *    rows moved in between, else it is refused with `conflict` and
- *    `details.rows`: what, who, when ({@link MovedRow}).
+ *    `details.rows`: what, who, when ({@link MovedRow}). A list with something
+ *    stopped in it, sent without `dry_run` and without `skip_stopped`, writes
+ *    nothing and is refused with `invalid`; `details` is the {@link Applied}
+ *    of its preview, so the reasons stand beside their operations.
  * 3. **`id` is what stands in an address of the application, `ref` is what a
  *    method takes**: `/places/p/<id>` and `place:<id>`.
  */
@@ -602,6 +605,8 @@ export type OpStatus = 'new' | 'changed' | 'same' | 'stopped';
 export interface AppliedOp {
   /** Which of the operations sent. */
   i: number;
+  /** The row of the reading it was made from. */
+  n?: number;
   status: OpStatus;
   /** What it made or changed; the first where it was several. */
   ref?: Ref;
@@ -634,6 +639,23 @@ export interface ApplyParams {
   once?: string;
   /** For what passes with a reason only, by the number of the operation. */
   whys?: Record<number, string>;
+  /**
+   * Fill the inventory's Site where it is empty. Missing: where the settings
+   * say so and nothing selects by that text yet; {@link SiteFill} says which.
+   */
+  fill_site?: boolean;
+}
+
+/** The inventory's Site for things that go to a place and have none. */
+export interface SiteFill {
+  /** What would stand in it: "Building B". */
+  text: string;
+  /** How many have none now, … */
+  devices: number;
+  /** … of how many that go there. */
+  of: number;
+  /** Whether they get it: as was asked for, else as it is ticked beforehand. */
+  fill: boolean;
 }
 
 export interface Applied {
@@ -642,6 +664,7 @@ export interface Applied {
   hash: string;
   counts: Record<OpStatus, number>;
   ops: AppliedOp[];
+  sites?: SiteFill[];
   /** What else will notice: "2 alert rules select by Site Building B". */
   touches?: string[];
   /** It had been written before, with the same `once`. */
@@ -673,7 +696,7 @@ export interface SetParams {
    * level is a problem that names the nearest.
    */
   create?: boolean | PlaceKind[];
-  /** Fill the inventory's Site where it is empty. Missing: as in Settings. */
+  /** As in {@link ApplyParams}. */
   fill_site?: boolean;
   dry_run?: boolean;
   hash?: string;
@@ -683,11 +706,8 @@ export interface SetParams {
 export interface SetResult extends Applied {
   /** What was or would be made, from the top. */
   made: { ref?: Ref; name: string; kind: PlaceKind }[];
-  /** How many devices get their Site filled, and with what. */
+  /** How many devices get their Site filled. With what: `sites`. */
   sites_filled: number;
-  site?: string;
-  /** Nothing selects by that text yet, so the tick may be on beforehand. */
-  fill_beforehand?: boolean;
   /** How many things have a building because of it; missing: not known. */
   behind?: number;
 }

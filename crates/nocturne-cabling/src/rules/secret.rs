@@ -9,14 +9,54 @@ use crate::ident::fold;
 /// Headings of columns that hold secrets, folded. A heading *is* one of them
 /// or holds it as a word: *Door code*, *Admin password*, *SNMP community*.
 const HEADINGS: &[&str] = &[
-    "password", "passwort", "passwd", "pwd", "pass", "kennwort", "motdepasse", "contrasena", "senha",
-    "pin", "secret", "geheimnis", "community", "doorcode", "accesscode", "entrycode", "turcode",
-    "tuercode", "zugangscode", "alarmcode", "gatecode", "psk", "presharedkey", "apikey", "token",
-    "passphrase", "wifikey", "wlankey", "enable", "enablesecret", "credential", "credentials", "login",
+    "password",
+    "passwort",
+    "passwd",
+    "pwd",
+    "pass",
+    "kennwort",
+    "motdepasse",
+    "contrasena",
+    "senha",
+    "pin",
+    "secret",
+    "geheimnis",
+    "community",
+    "doorcode",
+    "accesscode",
+    "entrycode",
+    "turcode",
+    "tuercode",
+    "zugangscode",
+    "alarmcode",
+    "gatecode",
+    "psk",
+    "presharedkey",
+    "apikey",
+    "token",
+    "passphrase",
+    "wifikey",
+    "wlankey",
+    "enable",
+    "enablesecret",
+    "credential",
+    "credentials",
+    "login",
 ];
 
 /// Words that hold one of the above and mean something else.
-const HARMLESS: &[&str] = &["keyholder", "keynumber", "keyno", "keycode", "postcode", "zipcode", "colourcode", "colorcode", "barcode", "qrcode"];
+const HARMLESS: &[&str] = &[
+    "keyholder",
+    "keynumber",
+    "keyno",
+    "keycode",
+    "postcode",
+    "zipcode",
+    "colourcode",
+    "colorcode",
+    "barcode",
+    "qrcode",
+];
 
 /// Whether the heading of a column says that secrets stand under it.
 pub fn heading_is_secret(heading: &str) -> bool {
@@ -95,7 +135,9 @@ pub fn looks_like_a_secret(text: &str) -> Option<&'static str> {
             let digits = word.chars().filter(char::is_ascii_digit).count();
             // A word after a colon is one; without it only what has the shape
             // of a code: "code 4711#", and not "pin the cable to the wall".
-            if (sign && word.chars().count() >= 3) || (digits >= 3 && digits * 2 >= word.chars().count()) {
+            if (sign && word.chars().count() >= 3)
+                || (digits >= 3 && digits * 2 >= word.chars().count())
+            {
                 return Some(what);
             }
         }
@@ -110,12 +152,33 @@ mod tests {
     #[test]
     fn a_column_of_secrets_is_told_by_its_heading() {
         for heading in [
-            "Password", "PIN", "Admin password", "Door code", "door-code", "Türcode", "Kennwort",
-            "SNMP community", "Enable secret", "WiFi key", "Login", "Entry code (night)",
+            "Password",
+            "PIN",
+            "Admin password",
+            "Door code",
+            "door-code",
+            "Türcode",
+            "Kennwort",
+            "SNMP community",
+            "Enable secret",
+            "WiFi key",
+            "Login",
+            "Entry code (night)",
         ] {
             assert!(heading_is_secret(heading), "{heading}");
         }
-        for heading in ["Port", "Room", "Key holder", "Postcode", "Colour code", "Name", "", "Shipping", "Pinned", "Key"] {
+        for heading in [
+            "Port",
+            "Room",
+            "Key holder",
+            "Postcode",
+            "Colour code",
+            "Name",
+            "",
+            "Shipping",
+            "Pinned",
+            "Key",
+        ] {
             assert!(!heading_is_secret(heading), "{heading}");
         }
     }
@@ -133,8 +196,14 @@ mod tests {
             assert_eq!(looks_like_a_secret(text), Some(what), "{text}");
         }
         for text in [
-            "pin the cable to the wall", "key hangs behind the door", "area code of the phone is odd",
-            "coded blue", "Ask Bob for the door code", "Spinning fan, 4711 rpm", "", "code",
+            "pin the cable to the wall",
+            "key hangs behind the door",
+            "area code of the phone is odd",
+            "coded blue",
+            "Ask Bob for the door code",
+            "Spinning fan, 4711 rpm",
+            "",
+            "code",
         ] {
             assert_eq!(looks_like_a_secret(text), None, "{text}");
         }

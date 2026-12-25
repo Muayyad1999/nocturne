@@ -183,15 +183,79 @@ fn usual_uses() -> Vec<Use> {
         },
     };
     vec![
-        one("camera", "Camera", "camera", Addresses::One, false, false, true),
+        one(
+            "camera",
+            "Camera",
+            "camera",
+            Addresses::One,
+            false,
+            false,
+            true,
+        ),
         one("door", "Door", "door", Addresses::One, false, false, true),
-        one("access_point", "Access point", "access_point", Addresses::Many, false, false, true),
-        one("phone", "Phone", "phone", Addresses::Few, false, false, true),
-        one("printer", "Printer", "printer", Addresses::One, true, false, false),
-        one("computer", "Computer", "computer", Addresses::Few, true, true, false),
-        one("server", "Server", "server", Addresses::Few, false, false, false),
-        one("uplink", "Uplink", "uplink", Addresses::Many, false, false, false),
-        one("provider", "Provider", "provider", Addresses::Many, false, false, false),
+        one(
+            "access_point",
+            "Access point",
+            "access_point",
+            Addresses::Many,
+            false,
+            false,
+            true,
+        ),
+        one(
+            "phone",
+            "Phone",
+            "phone",
+            Addresses::Few,
+            false,
+            false,
+            true,
+        ),
+        one(
+            "printer",
+            "Printer",
+            "printer",
+            Addresses::One,
+            true,
+            false,
+            false,
+        ),
+        one(
+            "computer",
+            "Computer",
+            "computer",
+            Addresses::Few,
+            true,
+            true,
+            false,
+        ),
+        one(
+            "server",
+            "Server",
+            "server",
+            Addresses::Few,
+            false,
+            false,
+            false,
+        ),
+        one(
+            "uplink",
+            "Uplink",
+            "uplink",
+            Addresses::Many,
+            false,
+            false,
+            false,
+        ),
+        one(
+            "provider",
+            "Provider",
+            "provider",
+            Addresses::Many,
+            false,
+            false,
+            false,
+        ),
     ]
 }
 
@@ -255,7 +319,11 @@ fn within(key: &str, settings: &PlacesSettings) -> AppResult<()> {
             }
         }
         "too_old_hours" | "look_again_hours" => {
-            let value = if key == "too_old_hours" { settings.too_old_hours } else { settings.look_again_hours };
+            let value = if key == "too_old_hours" {
+                settings.too_old_hours
+            } else {
+                settings.look_again_hours
+            };
             if !days(value, 1, 24 * 365) {
                 return refuse("from 1 hour to 8760".into());
             }
@@ -273,14 +341,22 @@ fn within(key: &str, settings: &PlacesSettings) -> AppResult<()> {
             for (at, field) in settings.fields.iter().enumerate() {
                 let fits = !field.key.is_empty()
                     && field.key.len() <= 60
-                    && field.key.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
+                    && field.key.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                    });
                 if !fits {
-                    return refuse(format!("`{}` is no key: small letters, digits and _", field.key));
+                    return refuse(format!(
+                        "`{}` is no key: small letters, digits and _",
+                        field.key
+                    ));
                 }
                 if fold(&field.name).is_empty() || field.name.chars().count() > 60 {
                     return refuse("every field needs a name of at most 60 characters".into());
                 }
-                if settings.fields[..at].iter().any(|other| other.key == field.key || fold(&other.name) == fold(&field.name)) {
+                if settings.fields[..at]
+                    .iter()
+                    .any(|other| other.key == field.key || fold(&other.name) == fold(&field.name))
+                {
                     return refuse(format!("there are two fields called {}", field.name));
                 }
                 if field.kind == FieldKind::Choice && field.choices.is_empty() {
@@ -332,21 +408,38 @@ mod tests {
         assert!(refused(json!({"keep_steps_days": 1})).contains("30 days"));
         assert!(refused(json!({"fill_site": "yes"})).contains("fill_site"));
         assert!(refused(json!({"alerts": {"wrong_port": "loud"}})).contains("loud"));
-        assert!(refused(json!({"fields": [{"key": "A b", "name": "x", "kind": "text"}]})).contains("no key"));
-        assert!(refused(json!({"fields": [
-            {"key": "a", "name": "Door colour", "kind": "text"},
-            {"key": "b", "name": "door-colour", "kind": "text"}
-        ]}))
-        .contains("two fields"));
-        assert!(refused(json!({"fields": [{"key": "a", "name": "A", "kind": "choice"}]})).contains("choose"));
+        assert!(
+            refused(json!({"fields": [{"key": "A b", "name": "x", "kind": "text"}]}))
+                .contains("no key")
+        );
+        assert!(
+            refused(json!({"fields": [
+                {"key": "a", "name": "Door colour", "kind": "text"},
+                {"key": "b", "name": "door-colour", "kind": "text"}
+            ]}))
+            .contains("two fields")
+        );
+        assert!(
+            refused(json!({"fields": [{"key": "a", "name": "A", "kind": "choice"}]}))
+                .contains("choose")
+        );
     }
 
     #[test]
     fn the_uses_that_are_there_from_the_start_are_the_nine_of_the_specification() {
         let uses = PlacesSettings::default().uses;
         assert_eq!(uses.len(), 9);
-        let by = |id: &str| uses.iter().find(|one| one.id == id).unwrap().expects.clone();
-        assert_eq!((by("camera").addresses, by("camera").poe), (Addresses::One, true));
+        let by = |id: &str| {
+            uses.iter()
+                .find(|one| one.id == id)
+                .unwrap()
+                .expects
+                .clone()
+        };
+        assert_eq!(
+            (by("camera").addresses, by("camera").poe),
+            (Addresses::One, true)
+        );
         assert!(by("computer").sleeps && by("computer").roams);
         assert!(!by("phone").sleeps);
     }

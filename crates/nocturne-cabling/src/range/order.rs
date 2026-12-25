@@ -47,17 +47,32 @@ mod tests {
 
     #[test]
     fn every_port_is_met_once_in_any_order() {
-        for order in [Order::Straight, Order::Reversed, Order::PairsCrossed, Order::UpperThenLower] {
+        for order in [
+            Order::Straight,
+            Order::Reversed,
+            Order::PairsCrossed,
+            Order::UpperThenLower,
+        ] {
             for count in 0..9 {
                 let mut met = order.of_a(count);
                 met.sort_unstable();
                 assert_eq!(met, (0..count).collect::<Vec<_>>(), "{order:?} of {count}");
             }
         }
-        let ports = |order: Order| order.of_a(6).into_iter().map(|at| at + 1).collect::<Vec<_>>();
+        let ports = |order: Order| {
+            order
+                .of_a(6)
+                .into_iter()
+                .map(|at| at + 1)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ports(Order::Reversed), [6, 5, 4, 3, 2, 1]);
         assert_eq!(ports(Order::PairsCrossed), [2, 1, 4, 3, 6, 5]);
         assert_eq!(ports(Order::UpperThenLower), [1, 3, 5, 2, 4, 6]);
-        assert_eq!(Order::PairsCrossed.of_a(3), [1, 0, 2], "the last one has no partner");
+        assert_eq!(
+            Order::PairsCrossed.of_a(3),
+            [1, 0, 2],
+            "the last one has no partner"
+        );
     }
 }

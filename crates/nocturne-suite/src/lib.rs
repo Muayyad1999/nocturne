@@ -25,6 +25,10 @@ pub fn init(builder: &mut AppBuilder) {
     nocturne_toolbox::init(builder);
     nocturne_topology::init(builder);
     nocturne_monitor::init(builder);
+    // After the map and monitoring, which it asks by name what a device is
+    // and what selects by a Site; before the features that ask it where
+    // something is.
+    nocturne_places::init(builder);
     // After everything it watches: the log collector's signals, new
     // configuration versions, the change engine's records, the core's audit
     // trail, and monitoring, through which every hit is raised as an alert.

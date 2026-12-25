@@ -21,5 +21,7 @@ pub use names::{By, Known, Names, PortName, Ports};
 pub use near::{Form, Nearest};
 pub use port::{PortMiss, find_port, is_virtual, port_key, port_number};
 pub use reference::{PortParts, Ref, RefKind, Side};
-pub use resolve::{Found, Miss, PlacePath, PortsOf, Wanted, find, find_path, find_ports, split_path};
+pub use resolve::{
+    Found, Miss, PlacePath, PortsOf, Wanted, find, find_path, find_ports, split_path,
+};
 pub use sockets::{Socket, Sockets};

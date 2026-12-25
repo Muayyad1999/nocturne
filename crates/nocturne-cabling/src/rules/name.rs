@@ -22,13 +22,19 @@ pub fn clean_name(what: &str, text: &str) -> Result<String, Problem> {
     }
     clean.truncate(clean.trim_end().len());
     if !clean.chars().any(is_seen) {
-        return Err(Problem::new(Code::NoName, format!("{} is empty.", capital(what))));
+        return Err(Problem::new(
+            Code::NoName,
+            format!("{} is empty.", capital(what)),
+        ));
     }
     let long = clean.chars().count();
     if long > MAX_NAME {
         return Err(Problem::new(
             Code::TooLong,
-            format!("{} has {long} characters; {MAX_NAME} is the most.", capital(what)),
+            format!(
+                "{} has {long} characters; {MAX_NAME} is the most.",
+                capital(what)
+            ),
         ));
     }
     Ok(clean)
@@ -74,10 +80,16 @@ pub fn listing(names: &[String], most: usize) -> String {
         [] => String::new(),
         [one] => one.clone(),
         _ if names.len() <= most => {
-            let (last, rest) = names.split_last().map_or(("", &[][..]), |(last, rest)| (last.as_str(), rest));
+            let (last, rest) = names
+                .split_last()
+                .map_or(("", &[][..]), |(last, rest)| (last.as_str(), rest));
             format!("{} and {last}", rest.join(", "))
         }
-        _ => format!("{} and {} more", names[..most].join(", "), names.len() - most),
+        _ => format!(
+            "{} and {} more",
+            names[..most].join(", "),
+            names.len() - most
+        ),
     }
 }
 
@@ -87,21 +99,47 @@ mod tests {
 
     #[test]
     fn a_name_is_one_line_and_somebody_can_see_it() {
-        assert_eq!(clean_name("the name", "  Closet\n 2A\t").unwrap(), "Closet 2A");
-        assert_eq!(clean_name("the name", "<script>alert(1)</script>").unwrap(), "<script>alert(1)</script>");
+        assert_eq!(
+            clean_name("the name", "  Closet\n 2A\t").unwrap(),
+            "Closet 2A"
+        );
+        assert_eq!(
+            clean_name("the name", "<script>alert(1)</script>").unwrap(),
+            "<script>alert(1)</script>"
+        );
         for empty in ["", " \n", "\u{200B}\u{202E}"] {
-            assert_eq!(clean_name("the name", empty).unwrap_err().code, Code::NoName);
+            assert_eq!(
+                clean_name("the name", empty).unwrap_err().code,
+                Code::NoName
+            );
         }
-        assert!(clean_name("the name", &"ä".repeat(200)).is_ok(), "characters, not bytes");
+        assert!(
+            clean_name("the name", &"ä".repeat(200)).is_ok(),
+            "characters, not bytes"
+        );
         let long = clean_name("the label", &"a".repeat(201)).unwrap_err();
-        assert_eq!((long.code, long.text.as_str()), (Code::TooLong, "The label has 201 characters; 200 is the most."));
+        assert_eq!(
+            (long.code, long.text.as_str()),
+            (
+                Code::TooLong,
+                "The label has 201 characters; 200 is the most."
+            )
+        );
     }
 
     #[test]
     fn a_note_keeps_its_lines() {
-        assert_eq!(clean_note("the note", "one\r\n\ttwo\u{7}\n\n").unwrap(), "one\n\ttwo");
+        assert_eq!(
+            clean_note("the note", "one\r\n\ttwo\u{7}\n\n").unwrap(),
+            "one\n\ttwo"
+        );
         assert!(clean_note("the note", &"a".repeat(MAX_NOTE)).is_ok());
-        assert_eq!(clean_note("the note", &"a".repeat(MAX_NOTE + 1)).unwrap_err().code, Code::TooLong);
+        assert_eq!(
+            clean_note("the note", &"a".repeat(MAX_NOTE + 1))
+                .unwrap_err()
+                .code,
+            Code::TooLong
+        );
     }
 
     #[test]

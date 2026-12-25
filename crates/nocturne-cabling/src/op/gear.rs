@@ -83,10 +83,39 @@ pub struct RemoveGear {
 
 impl Settable for Gear {
     const FIELDS: &'static [&'static str] = &[
-        "name", "kind", "place", "at", "nowhere", "model", "ports", "serial", "asset", "macs",
-        "device_id", "aliases", "notes", "fields", "code", "owner", "keep_off", "watch", "belongs",
-        "use", "slide", "budget_w", "needs_w", "volts", "rating", "weight_g", "mount", "handoff",
-        "sees", "away", "through", "hold", "dates",
+        "name",
+        "kind",
+        "place",
+        "at",
+        "nowhere",
+        "model",
+        "ports",
+        "serial",
+        "asset",
+        "macs",
+        "device_id",
+        "aliases",
+        "notes",
+        "fields",
+        "code",
+        "owner",
+        "keep_off",
+        "watch",
+        "belongs",
+        "use",
+        "slide",
+        "budget_w",
+        "needs_w",
+        "volts",
+        "rating",
+        "weight_g",
+        "mount",
+        "handoff",
+        "sees",
+        "away",
+        "through",
+        "hold",
+        "dates",
     ];
     const NAMES: &'static [&'static str] = &["place", "owner", "at.on", "sees[]"];
 }
@@ -117,8 +146,12 @@ impl Family for GearOp {
                 op.set.check::<Gear>()
             }
             GearOp::Put(op) => match (&op.place, op.nowhere) {
-                (Some(_), Some(_)) => Err("it is at a place, or it has none: give `place` or `nowhere`".into()),
-                (None, None) => Err("say where: `place`, or `nowhere` for what has no place".into()),
+                (Some(_), Some(_)) => {
+                    Err("it is at a place, or it has none: give `place` or `nowhere`".into())
+                }
+                (None, None) => {
+                    Err("say where: `place`, or `nowhere` for what has no place".into())
+                }
                 (None, Some(_)) if op.at.is_some() => Err("`at` says where at a `place`".into()),
                 _ => Ok(()),
             },

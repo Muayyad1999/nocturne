@@ -22,15 +22,20 @@ mod rec;
 
 pub use basis::{Basis, Tone};
 pub use body::{Body, Row};
-pub use cable::{Cable, CableKind, CableTest, End, Line, LineState, Look, LengthFrom, Sticker, Strands, UntilBack};
+pub use cable::{
+    Cable, CableKind, CableTest, End, LengthFrom, Line, LineState, Look, Sticker, Strands,
+    UntilBack,
+};
 pub use contact::Contact;
 pub use gear::{
-    At, Away, AwayWhy, Beside, Dates, Depth, Face, GearState, Gear, Half, Handoff, Hold, Member, Mount,
-    Nowhere, OtherOwner, Rating, Slide, Swapped,
+    At, Away, AwayWhy, Beside, Dates, Depth, Face, Gear, GearState, Half, Handoff, Hold, Member,
+    Mount, Nowhere, OtherOwner, Rating, Slide, Swapped,
 };
 pub use kinds::{Does, GearKind, Passes, PlaceKind};
 pub use note::{Decide, Decision, Remark};
-pub use place::{Accepted, Access, CordDefaults, Duct, FireSeal, Frame, FrameForm, Geo, Holes, Notice, Place};
+pub use place::{
+    Accepted, Access, CordDefaults, Duct, FireSeal, Frame, FrameForm, Geo, Holes, Notice, Place,
+};
 pub use port::{Port, PortMark};
 pub use rec::{Alias, Checked, Fields, How, KeepOff, Rec, Src, Who, WhoKind};
 

@@ -65,7 +65,11 @@ impl Set {
 
     /// Refuse a field that is none of `T`'s, by name.
     pub fn check<T: Settable>(&self) -> Result<(), String> {
-        match self.0.keys().find(|field| !T::FIELDS.contains(&field.as_str())) {
+        match self
+            .0
+            .keys()
+            .find(|field| !T::FIELDS.contains(&field.as_str()))
+        {
             Some(field) => Err(format!(
                 "`{field}` cannot be set; what can is {}",
                 T::FIELDS.join(", ")
@@ -89,7 +93,10 @@ impl Set {
                 Some((field, inner)) => (field, format!("/{}", inner.replace('.', "/"))),
                 None => (path, String::new()),
             };
-            let named = self.0.get_mut(field).and_then(|value| value.pointer_mut(&inner));
+            let named = self
+                .0
+                .get_mut(field)
+                .and_then(|value| value.pointer_mut(&inner));
             let Some(value) = named else {
                 continue;
             };
@@ -190,9 +197,14 @@ mod tests {
         }))
         .unwrap();
         // A list with a column for the colour alone must not cost the length.
-        let after = set(json!({"look": {"colour": "red"}})).onto(&before).unwrap();
+        let after = set(json!({"look": {"colour": "red"}}))
+            .onto(&before)
+            .unwrap();
         let look = after.look.unwrap();
-        assert_eq!((look.colour.as_deref(), look.length_mm), (Some("red"), Some(3000)));
+        assert_eq!(
+            (look.colour.as_deref(), look.length_mm),
+            (Some("red"), Some(3000))
+        );
         assert_eq!(after.number.as_deref(), Some("17"));
 
         let after = set(json!({"number": null, "look": {"colour": null, "length_mm": null}}))
@@ -203,10 +215,18 @@ mod tests {
 
     #[test]
     fn a_value_that_does_not_fit_names_its_field() {
-        let wrong = set(json!({"name": "B", "kind": "castle"})).onto(&Place::default()).unwrap_err();
+        let wrong = set(json!({"name": "B", "kind": "castle"}))
+            .onto(&Place::default())
+            .unwrap_err();
         assert_eq!(wrong.field, "kind");
-        assert!(wrong.why.contains("castle") && wrong.why.contains("building"), "{}", wrong.why);
-        let wrong = set(json!({"frame": {"units": 24}})).onto(&Place::default()).unwrap_err();
+        assert!(
+            wrong.why.contains("castle") && wrong.why.contains("building"),
+            "{}",
+            wrong.why
+        );
+        let wrong = set(json!({"frame": {"units": 24}}))
+            .onto(&Place::default())
+            .unwrap_err();
         assert_eq!(wrong.field, "frame");
     }
 
@@ -233,7 +253,10 @@ mod tests {
                 ("parent".into(), "Building B".into()),
             ]
         );
-        assert_eq!(fields.0["access"]["call"], json!(["contact:ann", "contact:sara"]));
+        assert_eq!(
+            fields.0["access"]["call"],
+            json!(["contact:ann", "contact:sara"])
+        );
         assert_eq!(fields.0["access"]["key"], "K-12", "no name of a record");
     }
 
@@ -277,7 +300,10 @@ mod tests {
             })),
             &["src", "checked", "rank"],
         );
-        of::<Contact>(with(json!({"phone": "1", "private": true})), &["src", "checked", "lab_id"]);
+        of::<Contact>(
+            with(json!({"phone": "1", "private": true})),
+            &["src", "checked", "lab_id"],
+        );
         of::<Gear>(
             with(json!({
                 "kind": "switch", "place": "place:a", "nowhere": "cloud", "at": {"spot": "above"},
@@ -289,7 +315,9 @@ mod tests {
                 "away": {"why": "lent", "to": "contact:b", "since": 1}, "through": {"1": "2"},
                 "hold": {"for": "f"}, "swapped": {"at": 1}, "dates": {"bought": 1}
             })),
-            &["src", "checked", "lab_id", "state", "site", "swapped", "member"],
+            &[
+                "src", "checked", "lab_id", "state", "site", "swapped", "member",
+            ],
         );
         of::<Port>(
             json!({

@@ -53,7 +53,9 @@ pub struct MovePlace {
     pub before: Option<Said>,
 }
 
-fn said_or_top<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Said>, D::Error> {
+fn said_or_top<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Said>, D::Error> {
     Option::<Said>::deserialize(deserializer)
 }
 
@@ -113,12 +115,18 @@ impl Settable for Place {
         "keep_off", "watch", "lab_id", "closed", "address", "room", "geo", "notices", "defaults",
         "frame", "pattern", "accepted", "duct", "access",
     ];
-    const NAMES: &'static [&'static str] =
-        &["parent", "owner", "access.holder", "access.deputy", "access.call[]"];
+    const NAMES: &'static [&'static str] = &[
+        "parent",
+        "owner",
+        "access.holder",
+        "access.deputy",
+        "access.call[]",
+    ];
 }
 
 impl Family for PlaceOp {
-    const WORDS: &'static [&'static str] = &["place.save", "place.move", "place.merge", "place.remove"];
+    const WORDS: &'static [&'static str] =
+        &["place.save", "place.move", "place.merge", "place.remove"];
 
     fn word(&self) -> &'static str {
         match self {

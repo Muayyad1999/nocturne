@@ -40,7 +40,8 @@ pub struct RemoveContact {
 
 impl Settable for Contact {
     const FIELDS: &'static [&'static str] = &[
-        "name", "phone", "private", "aliases", "notes", "fields", "code", "owner", "keep_off", "watch",
+        "name", "phone", "private", "aliases", "notes", "fields", "code", "owner", "keep_off",
+        "watch",
     ];
     const NAMES: &'static [&'static str] = &["owner"];
 }

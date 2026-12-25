@@ -27,9 +27,13 @@ pub enum CableKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum End {
-    Port { port: Ref },
+    Port {
+        port: Ref,
+    },
     /// It goes there, and nobody knows into which port.
-    Gear { gear: Ref },
+    Gear {
+        gear: Ref,
+    },
     /// It goes out of sight: "through the ceiling".
     Text {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,7 +191,11 @@ impl Cable {
     /// The end across from `letter` on line `n`.
     pub fn across(&self, n: u32, letter: char) -> Option<&End> {
         let line = self.lines.iter().find(|line| line.n == n)?;
-        if letter == 'a' { line.b.as_ref() } else { line.a.as_ref() }
+        if letter == 'a' {
+            line.b.as_ref()
+        } else {
+            line.a.as_ref()
+        }
     }
 
     /// Every thing it touches, once each, in the order of its ends.

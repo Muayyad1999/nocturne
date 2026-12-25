@@ -171,8 +171,9 @@ export interface PlaceOf {
 }
 
 /**
- * `places.of` `{refs? | device_ids? | macs?}` → {@link OfRow}[], in the order
- * asked. Cheap: for a column in another list. At most 2,000 at once.
+ * `places.of` `{refs? | device_ids? | macs?}` → {@link Rows}<{@link OfRow}>,
+ * in the order asked. Cheap: for a column in another list. At most 2,000 at
+ * once.
  */
 export interface OfRow {
   ref?: Ref;
@@ -212,7 +213,10 @@ export interface ThingRow {
   basis: Basis;
 }
 
-/** `places.summary` `{level, in?}` → {@link SummaryRow}[], trouble first. */
+/**
+ * `places.summary` {@link Paged} & `{level: 'building' | 'closet', in?: Said}`
+ * → {@link Rows}<{@link SummaryRow}>, trouble first.
+ */
 export interface SummaryRow {
   ref: Ref;
   id: string;

@@ -70,7 +70,10 @@ impl PlaceKind {
     /// camera behind a switch is said to be in, and what fills an empty Site
     /// where there is no site above it.
     pub const fn stands_alone(self) -> bool {
-        matches!(self, PlaceKind::Building | PlaceKind::Mast | PlaceKind::Outdoor)
+        matches!(
+            self,
+            PlaceKind::Building | PlaceKind::Mast | PlaceKind::Outdoor
+        )
     }
 }
 
@@ -246,7 +249,10 @@ gear_kinds! {
 
 impl GearKind {
     pub fn from_word(word: &str) -> Option<GearKind> {
-        GearKind::ALL.iter().copied().find(|kind| kind.word() == word)
+        GearKind::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.word() == word)
     }
 }
 
@@ -263,7 +269,10 @@ mod tests {
             assert_eq!(GearKind::from_word(kind.word()), Some(*kind));
         }
         for kind in PlaceKind::ALL {
-            assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{}\"", kind.word()));
+            assert_eq!(
+                serde_json::to_string(&kind).unwrap(),
+                format!("\"{}\"", kind.word())
+            );
         }
     }
 
@@ -275,6 +284,9 @@ mod tests {
             assert!(!(does.fills_units && does.electronics), "{}", kind.word());
         }
         assert_eq!(GearKind::Panel.does().passes, Passes::Through);
-        assert!(GearKind::Unknown.does() == NOTHING, "what is not known is counted as nothing");
+        assert!(
+            GearKind::Unknown.does() == NOTHING,
+            "what is not known is counted as nothing"
+        );
     }
 }

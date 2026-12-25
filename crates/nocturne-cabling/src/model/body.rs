@@ -216,21 +216,38 @@ mod tests {
         })
         .to_string();
         let body = Body::read(RefKind::Place, &text).unwrap();
-        let Body::Place(place) = &body else { panic!("a place") };
+        let Body::Place(place) = &body else {
+            panic!("a place")
+        };
         assert_eq!(place.rec.name, "Closet 2");
-        assert_eq!(place.rest, *json!({"humidity": {"max": 60}}).as_object().unwrap());
+        assert_eq!(
+            place.rest,
+            *json!({"humidity": {"max": 60}}).as_object().unwrap()
+        );
         let again = body.to_value();
         assert_eq!(again["humidity"]["max"], 60);
         assert_eq!(again["src"]["quote"], "Closet  2");
-        assert_eq!(again.get("rank"), None, "what is not known is absent, never 0 or empty");
+        assert_eq!(
+            again.get("rank"),
+            None,
+            "what is not known is absent, never 0 or empty"
+        );
         assert_eq!(again.get("aliases"), None);
     }
 
     #[test]
     fn a_row_that_cannot_be_read_says_why() {
-        assert!(Body::read(RefKind::Place, r#"{"kind": "castle"}"#).unwrap_err().contains("castle"));
+        assert!(
+            Body::read(RefKind::Place, r#"{"kind": "castle"}"#)
+                .unwrap_err()
+                .contains("castle")
+        );
         assert!(Body::read(RefKind::Gear, "{").is_err());
-        assert!(Body::read(RefKind::Photo, "{}").unwrap_err().contains("photo"));
+        assert!(
+            Body::read(RefKind::Photo, "{}")
+                .unwrap_err()
+                .contains("photo")
+        );
     }
 
     #[test]
