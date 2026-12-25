@@ -110,19 +110,28 @@ pub fn same(a: &str, b: &str) -> bool {
 /// lower case, the numbers without leading zeros. `fa0/1`, `Fa 0/1` and
 /// `fastethernet0/01` are one port to the device they are typed into.
 pub fn key(name: &str) -> String {
-    let long = long(name);
-    let mut out = String::with_capacity(long.len());
+    plain_numbers(&long(name)).to_ascii_lowercase()
+}
+
+/// `0010` → `10`, `1/0/01` → `1/0/1`: numbers the way a device writes them.
+pub fn plain_numbers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
     let mut in_number = false;
-    let mut chars = long.chars().peekable();
+    let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         let digit_follows = chars.peek().is_some_and(char::is_ascii_digit);
         if c == '0' && !in_number && digit_follows {
             continue;
         }
         in_number = c.is_ascii_digit();
-        out.push(c.to_ascii_lowercase());
+        out.push(c);
     }
     out
+}
+
+/// The kinds of interface whose long form is known here.
+pub fn kinds() -> impl Iterator<Item = &'static str> {
+    KINDS.iter().map(|(kind, _)| *kind)
 }
 
 /// Kinds of interface that exist because somebody configured one, not because
@@ -329,6 +338,21 @@ fn words(line: &str) -> Vec<(usize, &str)> {
         .collect()
 }
 
+/// Where in a configuration line the words of its command end and what
+/// somebody chose begins: a description, a name, a password. The word that
+/// says so (`description`) still belongs to the command.
+pub fn text_from(line: &str) -> usize {
+    for (start, word) in words(line) {
+        if word.starts_with('"') {
+            return start;
+        }
+        if TEXT_AFTER.contains(&word.to_ascii_lowercase().as_str()) {
+            return start + word.len();
+        }
+    }
+    line.len()
+}
+
 fn is_address(word: &str) -> bool {
     let address = word.split('/').next().unwrap_or(word);
     address.parse::<std::net::IpAddr>().is_ok()
@@ -353,7 +377,7 @@ fn precede(words: &[(usize, &str)], pattern: &str) -> bool {
 /// access list is as often called `VLAN10` as an interface is, and what
 /// follows `description` is nobody's business.
 pub fn mentions(line: &str) -> Vec<Range<usize>> {
-    let words = words(line);
+    let words = words(&line[..text_from(line)]);
     let first = words
         .iter()
         .position(|(_, word)| !matches!(*word, "no" | "undo" | "default"))
@@ -365,9 +389,6 @@ pub fn mentions(line: &str) -> Vec<Range<usize>> {
             continue;
         }
         let lower = word.to_ascii_lowercase();
-        if word.starts_with('"') || TEXT_AFTER.contains(&lower.as_str()) {
-            break;
-        }
         let by_interface = lower.ends_with("-interface") || (lower == "interface" && index > 0);
         if !by_interface
             && !BEFORE_A_NAME
@@ -698,6 +719,28 @@ mod tests {
             "default interface gi0/1",
         ] {
             assert_eq!(named(line), Vec::<&str>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn what_somebody_chose_starts_after_the_word_that_says_so() {
+        for (line, command) in [
+            ("description  uplink  gi0/1", "description"),
+            ("no description uplink", "no description"),
+            (
+                "ip route 0.0.0.0 0.0.0.0 10.0.0.1 name to isp",
+                "ip route 0.0.0.0 0.0.0.0 10.0.0.1 name",
+            ),
+            ("snmp-server community public RO", "snmp-server community"),
+            (
+                "neighbor 10.0.0.2 password 7 0822455D0A16",
+                "neighbor 10.0.0.2 password",
+            ),
+            ("name \"AP 01\"", "name"),
+            ("trunk \"a b\" x", "trunk "),
+            ("switchport mode access", "switchport mode access"),
+        ] {
+            assert_eq!(&line[..text_from(line)], command, "{line}");
         }
     }
 

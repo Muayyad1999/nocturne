@@ -145,6 +145,10 @@ config:
     - '^;\s*Ver\s*#'
     # Console log lines printed into the listing.
     - '^[IWE]\s+\d{2}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+\S+:'
+  # ProVision writes a section for a port only when something is set on it
+  # (from its manuals; no running configuration is recorded here), so a port
+  # that is missing says nothing.
+  lists_every_port: false
   # No `errors` here: configuration mode complains the way the exec prompt
   # does, so `cli.errors` apply. (Setting `config.errors` would *replace*
   # them in configuration mode, not add to them.)

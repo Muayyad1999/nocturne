@@ -271,6 +271,15 @@ pub struct ConfigSpec {
     pub guard: Option<Guard>,
     /// What the device keeps apart from the configuration it prints.
     pub apart: Option<Apart>,
+    /// The kinds of interface as the configuration writes them (`port-channel`
+    /// on NX-OS, `Port-Channel` on EOS, `TenGigE` on IOS XR), where that is not
+    /// the long form Nocturne knows from IOS. A name somebody types is written
+    /// out with them.
+    pub interface_kinds: Vec<String>,
+    /// Whether the running configuration has a section for every port of the
+    /// device, also for one that nothing is set on: only then does it mean
+    /// anything that a port is not in it.
+    pub lists_every_port: bool,
     /// Extra secret patterns for redaction (named group `secret`).
     pub secrets: Vec<String>,
 }
@@ -292,6 +301,10 @@ impl Default for ConfigSpec {
             answers: Vec::new(),
             guard: None,
             apart: None,
+            interface_kinds: Vec::new(),
+            // A port that is not there is worth a word unless the device type
+            // says that its configuration leaves ports out.
+            lists_every_port: true,
             secrets: Vec::new(),
         }
     }
@@ -1380,6 +1393,19 @@ impl Platform {
         if let Some(apart) = &profile.config.apart {
             check_apart(&mut problems, apart, expressions);
         }
+        for (index, kind) in profile.config.interface_kinds.iter().enumerate() {
+            let at = format!("config.interface_kinds[{index}]");
+            if kind.is_empty() || !kind.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+                problems.push(format!(
+                    "{at}: `{kind}` is not a kind of interface: give the letters in front of the number, as in `port-channel`"
+                ));
+            } else if profile.config.interface_kinds[..index]
+                .iter()
+                .any(|other| other.eq_ignore_ascii_case(kind))
+            {
+                problems.push(format!("{at}: `{kind}` is listed twice"));
+            }
+        }
         check_snmp(&mut problems, &profile.snmp);
 
         if !problems.is_empty() {
@@ -2339,6 +2365,7 @@ cli:
   prompt: '('
 config:
   enter: [configure]
+  interface_kinds: [Ethernet1/1, Vlan, VLAN]
 collect:
   interfaces:
     - command: ""
@@ -2358,6 +2385,8 @@ collect:
             "collect.interfaces[0].map.name",
             "collect.interfaces[0].when",
             "collect.interfaces[0].merge_on",
+            "config.interface_kinds[0]: `Ethernet1/1` is not a kind",
+            "config.interface_kinds[2]: `VLAN` is listed twice",
         ] {
             assert!(text.contains(expected), "missing `{expected}` in: {text}");
         }
@@ -2383,6 +2412,33 @@ collect:
             bad_parser.to_string().contains("unknown parser `xml`"),
             "{bad_parser}"
         );
+    }
+
+    #[test]
+    fn a_platform_says_how_it_writes_its_interfaces_and_whether_it_lists_them_all() {
+        let (registry, problems) = Registry::builtin();
+        assert!(problems.is_empty(), "{problems:?}");
+        let config = |id: &str| registry.get(id).expect(id).profile.config.clone();
+
+        // The IOS spellings are the ones Nocturne knows anyway.
+        assert!(config("cisco_ios").interface_kinds.is_empty());
+        for (id, kind) in [
+            ("cisco_nxos", "port-channel"),
+            ("arista_eos", "Port-Channel"),
+            ("cisco_xr", "TenGigE"),
+        ] {
+            let kinds = config(id).interface_kinds;
+            assert!(kinds.iter().any(|known| known == kind), "{id}: {kinds:?}");
+        }
+        for (id, lists) in [
+            ("cisco_ios", true),
+            ("cisco_nxos", true),
+            ("arista_eos", true),
+            ("cisco_xr", false),
+            ("hp_procurve", false),
+        ] {
+            assert_eq!(config(id).lists_every_port, lists, "{id}");
+        }
     }
 
     #[test]

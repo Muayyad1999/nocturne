@@ -60,6 +60,10 @@ config:
     - '^! Command: '
     - '^! device: '
     - '^[^%]{0,48}%[A-Z][A-Z0-9_]*-[0-7]-[A-Z0-9_]+: '
+  # How EOS writes the kinds: `Port-Channel1` with two capitals, where IOS has
+  # `Port-channel1`. All but `Management` and `Tunnel` are in the recorded
+  # `show` output; those two are from Arista's manual.
+  interface_kinds: [Ethernet, Port-Channel, Loopback, Management, Vlan, Vxlan, Tunnel]
   # No `guard`: EOS's dead-man switch is `configure session` with
   # `commit timer <hh:mm:ss>`, which is not a command that can be sent at the
   # exec prompt around an ordinary line-by-line change — it needs the whole

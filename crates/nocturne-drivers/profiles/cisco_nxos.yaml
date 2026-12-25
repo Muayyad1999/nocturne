@@ -81,6 +81,13 @@ config:
     - '^!Time: '
     - '^[^%]{0,48}%[A-Z][A-Z0-9_]*-[0-7]-[A-Z0-9_]+: '
     - '^.{0,64}%\$ VDC-\d+ %\$ %[A-Z][A-Z0-9_]*-[0-7]-[A-Z0-9_]+: '
+  # How `show running-config` writes the kinds, which is not how IOS does
+  # (`Port-channel`, `Loopback`). From the examples in Cisco's guides
+  # (`interface nve1` with `source-interface loopback0` in the VXLAN guide,
+  # `interface port-channel550` in the one for cross connects) and the
+  # recorded `show` output; no running configuration of a Nexus is recorded
+  # here.
+  interface_kinds: [Ethernet, port-channel, loopback, mgmt, Vlan, Tunnel, nve]
   # No `guard`: NX-OS has no scheduled reload to arm from the exec prompt
   # (there is no `reload in`), and its rollback is a checkpoint plus
   # `rollback running-config`, which is a change pipeline of its own rather

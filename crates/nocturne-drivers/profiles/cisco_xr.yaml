@@ -104,6 +104,27 @@ config:
     # Asked by `end` or `exit` when the candidate still holds something. "no":
     # a change that was not approved must not slip in on the way out.
     - {prompt: 'Uncommitted changes found, commit them before exiting\?.*\s*$', answer: 'no'}
+  # The kinds the way XR writes them, for a name that is typed and is not in
+  # the configuration yet: the recorded `show` output has `TenGigE`,
+  # `FortyGigE`, `HundredGigE`, `MgmtEth`, `Bundle-Ether`, `Loopback` and
+  # `tunnel-te`, the others are from Cisco's command reference.
+  interface_kinds:
+    - GigabitEthernet
+    - TenGigE
+    - TwentyFiveGigE
+    - FortyGigE
+    - HundredGigE
+    - FourHundredGigE
+    - Bundle-Ether
+    - Loopback
+    - MgmtEth
+    - BVI
+    - tunnel-te
+    - tunnel-ip
+  # An interface nothing is set on has no section: `show running-config
+  # interface …` answers `% No such configuration item(s)` for it. So a port
+  # that is missing says nothing.
+  lists_every_port: false
   # No `guard`. IOS XR has one (`commit confirmed <minutes>`, cancelled by a
   # plain `commit`), but it is a *parameter of the commit*, not a command that
   # can be sent beforehand: `config.guard.arm` runs in exec mode, before
