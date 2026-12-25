@@ -262,8 +262,9 @@ is `{mac, seen_as?}`: when a device of the link's world has that address the
 end is that device's radio.
 
 Refused with `invalid`: ends in two worlds, on one device or with one
-address, none of them in the inventory, a radio its device does not report,
-an address its radio does not have, the slave named before the master.
+address, neither of them named by its device (an address alone can be in the
+network and in a lab), a radio its device does not report, an address its
+radio does not have, the slave named before the master.
 Refused with `conflict`: a radio that is an end of another link. What the
 reads merely do not support is taken, and the link says what speaks against
 it.

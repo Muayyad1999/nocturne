@@ -225,7 +225,7 @@ async fn what_could_only_be_a_slip_is_refused_with_what_to_do() {
         (
             json!([far, {"mac": B}]),
             "invalid",
-            "at least one end has to be a device of the inventory",
+            "name at least one end by its device and radio interface",
         ),
         (
             json!([one, {"mac": "4C:5E"}]),

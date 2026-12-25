@@ -259,7 +259,8 @@ fn resolve(
         [Some((device, _)), _] | [_, Some((device, _))] => device.world.clone(),
         [None, None] => {
             return Err(AppError::invalid(
-                "at least one end has to be a device of the inventory with its radio interface",
+                "name at least one end by its device and radio interface: the same address can be \
+                 in the network and in a lab",
             ));
         }
     };
