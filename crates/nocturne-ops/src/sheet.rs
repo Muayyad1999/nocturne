@@ -2253,7 +2253,7 @@ mod tests {
     #[test]
     fn what_the_last_handover_had_is_told_in_full_once_that_one_is_gone() {
         let outage = json!({"from": SINCE - HOUR, "to": SINCE + MINUTE, "times": 1,
-            "longest_ms": HOUR, "known": true,
+            "longest_ms": HOUR + MINUTE, "known": true,
             "devices": [part("SW1", SINCE - HOUR, Some(SINCE + MINUTE))]});
         let data = json!({
             "devices": quiet_devices(),
