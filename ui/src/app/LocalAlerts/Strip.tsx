@@ -90,7 +90,7 @@ function Line({ line, runtime, describedBy, onLeave }: LineProps) {
 
   return (
     <div className={styles.line}>
-      <span className={styles.what} id={describedBy}>
+      <span className={styles.what} id={describedBy} data-lab={alert?.lab || undefined}>
         {line.kind === 'test' ? (
           <StatusPill tone="info" icon={BellRing}>
             Test

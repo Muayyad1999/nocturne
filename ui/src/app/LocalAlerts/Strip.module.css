@@ -72,14 +72,27 @@
   text-overflow: ellipsis;
 }
 
+/*
+ * On the strip the title loses no letter while anything after it still has
+ * room to give, so it does not shrink with the rest: it is cut only where the
+ * line itself ends, less the severity's pill — and the LAB mark, which is
+ * never the thing that is missing.
+ */
+.strip > .line .title {
+  flex-shrink: 0;
+  max-width: calc(100% - 92px);
+}
+
+.strip > .line .what[data-lab] .title {
+  max-width: calc(100% - 156px);
+}
+
 /* On the strip its parts stand in the line itself; in the list they are the second row. */
 .about {
   display: contents;
 }
 
 .device {
-  /* Gives way entirely before the title loses a letter. */
-  flex-shrink: 9999;
   min-width: 0;
   max-width: 40ch;
   overflow: hidden;
