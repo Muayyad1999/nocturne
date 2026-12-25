@@ -41,6 +41,8 @@ function row(patch: Partial<ChannelRow> = {}): ChannelRow {
     created_at: 0,
     updated_at: 0,
     refused: null,
+    locked: false,
+    held: 0,
     ...patch,
   };
 }

@@ -1,0 +1,69 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+/* Always in the layout, so that the dialog does not jump at the press of Caps Lock. */
+.sign {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: calc(var(--fs-12) * var(--lh));
+  margin: 0;
+  color: var(--warn);
+  font-size: var(--fs-12);
+}
+
+.wait {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.firing {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--crit) 40%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--crit-soft);
+  font-size: var(--fs-12);
+}
+
+.firingIcon {
+  flex: none;
+  color: var(--crit);
+}
+
+.firingText {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.band {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-6) var(--sp-16);
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+.bandIcon {
+  flex: none;
+  color: var(--warn);
+}
+
+.bandText {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}

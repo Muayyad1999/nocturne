@@ -7,7 +7,7 @@
  * missing value is not a zero (`lib/format` renders that as a dash).
  */
 
-import type { Condition, Severity } from '@/api/types/monitor';
+import type { ChannelRow, Condition, Severity } from '@/api/types/monitor';
 import type { StatusTone, Tone } from '@/design/tone';
 import {
   formatCount,
@@ -15,6 +15,7 @@ import {
   formatNumber,
   formatPercent,
   formatRate,
+  plural,
   type Numeric,
 } from '@/lib/format';
 
@@ -328,4 +329,13 @@ export function deviceStatus(device: {
 /** The tone of a count badge: quiet at zero, loud when it is a problem. */
 export function countTone(count: number, tone: Tone): Tone {
   return count > 0 ? tone : 'neutral';
+}
+
+/** What a locked vault means for a notification channel, and how many notices it holds up. */
+export function waitsForVault(channel: Pick<ChannelRow, 'held'>): string {
+  const goesOut =
+    channel.held > 0
+      ? `${plural(channel.held, 'notice waits and goes', 'notices wait and go')} out by itself then.`
+      : 'What there is to say goes out by itself then.';
+  return `Nothing is sent to this channel until somebody enters the master password: its address or password is in the vault. ${goesOut}`;
 }

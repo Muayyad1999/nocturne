@@ -37,6 +37,7 @@ const PROBLEM_LINK: Record<string, { to: string; label: string }> = {
   channel: { to: '/monitoring/rules', label: 'Show the channels' },
   snmp_credential: { to: '/settings/connections', label: 'Open settings' },
   no_probe: { to: '/devices', label: 'Open the device' },
+  vault_locked: { to: '/settings/security', label: 'Unlock the vault' },
 };
 
 export function StatusStrip({ status, devices, summary }: StatusStripProps) {

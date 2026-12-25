@@ -425,8 +425,11 @@ export interface RuleStatus {
   undelivered: number;
 }
 
-/** `disabled`; `idle`: on, nothing sent or tried yet; `ok`; `failing`. */
-export type ForwarderState = 'disabled' | 'idle' | 'ok' | 'failing';
+/**
+ * `disabled`; `idle`: on, nothing sent or tried yet; `ok`; `failing`;
+ * `waiting`: its destination is in the vault, and that is locked.
+ */
+export type ForwarderState = 'disabled' | 'idle' | 'ok' | 'failing' | 'waiting';
 
 /** What one forwarder has done since the application started. */
 export interface ForwarderStatus {

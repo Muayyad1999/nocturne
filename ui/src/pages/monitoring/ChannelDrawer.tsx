@@ -26,6 +26,7 @@ import type {
   EmailSettings,
   Severity,
 } from '@/api/types/monitor';
+import { openVaultGate } from '@/app/VaultGate';
 import { Button } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
 import { Drawer } from '@/design/Drawer';
@@ -38,7 +39,7 @@ import { formatCount } from '@/lib/format';
 import { channelSaveParams, refusalField } from './channelForm';
 import styles from './Monitoring.module.css';
 import { SecretField } from './SecretField';
-import { SEVERITIES, severityLabel } from './vocab';
+import { SEVERITIES, severityLabel, waitsForVault } from './vocab';
 
 const KINDS: readonly { value: ChannelKind; label: string; help: string }[] = [
   { value: 'webhook', label: 'Webhook', help: 'A JSON POST of the alert itself.' },
@@ -147,6 +148,14 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
           <p className={styles.error} role="status">
             Nothing is sent to this channel as it is saved: {channel.refused}.
           </p>
+        )}
+        {channel?.locked && !channel.refused && (
+          <div className={styles.waits} role="status">
+            <p className={styles.hint}>{waitsForVault(channel)}</p>
+            <Button size="sm" onClick={openVaultGate}>
+              Unlock the vault…
+            </Button>
+          </div>
         )}
         {save.error && refused === null && (
           <p className={styles.error} role="alert">

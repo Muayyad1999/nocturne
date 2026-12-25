@@ -361,9 +361,15 @@ async fn no_message_goes_to_the_model_while_the_vault_is_locked() {
     ] {
         harness.app().rpc(method, params).await.expect(method);
     }
-    let typed = format!("the switch says {} is wrong", VAULT_SECRETS[0]);
+    // On the user's screen, and no pattern a configuration has: only
+    // somebody who knows the vault's values can tell that it is one.
+    let on_screen = json!({"selection": format!("login failed: {} is wrong", VAULT_SECRETS[0])});
     let refused = harness
-        .start(&harness.chat_id, &typed)
+        .app()
+        .rpc(
+            "ai.send",
+            json!({"chat_id": harness.chat_id, "text": "why?", "context": on_screen}),
+        )
         .await
         .expect_err("nothing could be hidden from the model");
     assert!(refused.is_vault_locked(), "{refused:?}");
@@ -375,9 +381,9 @@ async fn no_message_goes_to_the_model_while_the_vault_is_locked() {
         .rpc("vault.unlock", json!({"password": "correct horse battery"}))
         .await
         .expect("vault.unlock");
-    harness.send(&typed).await;
+    harness.send_with("why?", on_screen).await;
     let sent = harness.sent_to_model();
-    assert!(sent.contains("the switch says <secret:"), "{sent}");
+    assert!(sent.contains("login failed: <secret:"), "{sent}");
     assert!(!sent.contains(VAULT_SECRETS[0]), "{sent}");
 }
 

@@ -37,7 +37,7 @@ import { windowState } from './datetime';
 import { MaintenanceDrawer } from './MaintenanceDrawer';
 import styles from './Monitoring.module.css';
 import { RuleDrawer } from './RuleDrawer';
-import { conditionText, scopeText, severityLabel, severityTone } from './vocab';
+import { conditionText, scopeText, severityLabel, severityTone, waitsForVault } from './vocab';
 
 export function RulesTab() {
   return (
@@ -332,6 +332,11 @@ function Channels() {
           {channel.refused && (
             <Badge tone="crit" title={`Nothing is sent to this channel: ${channel.refused}`}>
               Sends nothing
+            </Badge>
+          )}
+          {channel.enabled && channel.locked && (
+            <Badge tone="warn" title={waitsForVault(channel)}>
+              Waits for the vault
             </Badge>
           )}
         </span>

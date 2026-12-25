@@ -1749,15 +1749,14 @@ async fn a_forwarder_whose_url_is_behind_the_lock_holds_its_lines_until_the_vaul
         &id,
         5,
         "the forwarder to say what it waits for",
-        |row| row["state"] == json!("failing"),
+        |row| {
+            row["last_error"]
+                .as_str()
+                .is_some_and(|error| error.contains("the vault is locked"))
+        },
     )
     .await;
-    assert!(
-        row["last_error"]
-            .as_str()
-            .is_some_and(|error| error.contains("the vault is locked")),
-        "{row}"
-    );
+    assert_eq!(row["state"], json!("waiting"), "it has not failed: {row}");
     send_udp("127.0.0.1", port, &[CONFIGURED]).await;
 
     // Longer than the three attempts a batch is given at a collector that is

@@ -138,7 +138,9 @@ function Schedules({ creating, onCreatingChange }: SchedulesTabProps) {
       width: 150,
       sortValue: (schedule) => orNone(schedule.next_run_at) ?? Number.MAX_SAFE_INTEGER,
       cell: (schedule) =>
-        schedule.enabled && given(schedule.next_run_at) ? (
+        schedule.waits_for_vault ? (
+          <WaitsForVault what="It is due, and runs" />
+        ) : schedule.enabled && given(schedule.next_run_at) ? (
           <span title={`${formatDateTime(schedule.next_run_at)} ${formatUtcOffset(schedule.next_run_at)}`}>
             <TimeAgo at={schedule.next_run_at} />
           </span>
@@ -243,6 +245,18 @@ function Schedules({ creating, onCreatingChange }: SchedulesTabProps) {
         />
       )}
     </>
+  );
+}
+
+/** Held up by nothing but the locked vault: not failed, and not forgotten. */
+function WaitsForVault({ what }: { what: string }) {
+  return (
+    <Badge
+      tone="warn"
+      title={`${what} as soon as somebody has entered the master password: it needs a password out of the vault.`}
+    >
+      Waits for the vault
+    </Badge>
   );
 }
 
@@ -494,6 +508,7 @@ function Triggers() {
               passes the device
             </Badge>
           )}
+          {trigger.waits_for_vault && <WaitsForVault what="What it waits for has happened, and it fires" />}
         </span>
       ),
     },

@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use nocturne_app::model::Credential;
 use nocturne_app::model::collections::CREDENTIALS;
+use nocturne_app::vault::VaultState;
 use nocturne_app::{App, AppResult, inventory};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -32,7 +33,7 @@ use crate::db::{channel_secret_id, collections::CHANNELS, collections::HELD};
 use crate::model::{Alert, Channel, Severity};
 use crate::notify::{self, Stage};
 use crate::poll;
-use crate::state::MonitorState;
+use crate::state::{Locking, MonitorState};
 
 /// The alert a vault that stays locked is.
 const LOCKED: &str = "monitor:vault_locked";
@@ -326,8 +327,8 @@ pub fn watch(app: &App) -> AppResult<()> {
     let now = state.now();
     let tick = state.monotonic();
     let vault = app.vault().status();
-    if !app.vault().is_locked() {
-        state.runtime.lock().locked_since = None;
+    if vault.state != VaultState::Locked {
+        state.runtime.lock().locking = None;
         alerts::resolve_key(
             app,
             LOCKED,
@@ -338,8 +339,19 @@ pub fn watch(app: &App) -> AppResult<()> {
         )?;
         return Ok(());
     }
-    let since = *state.runtime.lock().locked_since.get_or_insert(tick);
-    if tick - since < LOCKED_FOR_MS {
+    let locking = {
+        let mut runtime = state.runtime.lock();
+        match runtime.locking {
+            Some(locking) if locking.since == vault.since => locking,
+            // Another than the one before, also when nobody looked in between.
+            _ => *runtime.locking.insert(Locking {
+                since: vault.since,
+                seen_at: now,
+                tick,
+            }),
+        }
+    };
+    if tick - locking.tick < LOCKED_FOR_MS {
         return Ok(());
     }
     let Some(detail) = Blind::of(app)?.sentence() else {
@@ -356,7 +368,7 @@ pub fn watch(app: &App) -> AppResult<()> {
             // The locking is what is observed, once. Looked at again every
             // few seconds it is no further sighting, and an alert somebody
             // closed by hand stays closed until the next locking.
-            observed_at: Some(vault.since),
+            observed_at: Some(locking.seen_at),
             ..AlertSpec::default()
         },
         now,

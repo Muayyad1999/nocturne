@@ -470,9 +470,9 @@ async fn a_vault_left_locked_is_one_alert_and_its_opening_ends_it() {
     held::watch(&harness.app).expect("looked at");
     assert!(harness.open_alerts().is_empty(), "they have been told");
 
-    // The next locking is another matter, and the opening ends it.
+    // The next locking is another matter, also when it was opened and locked
+    // again between two looks, and the opening ends it.
     open(&harness).await;
-    held::watch(&harness.app).expect("looked at");
     harness.rpc("vault.lock", json!({})).await;
     held::watch(&harness.app).expect("looked at");
     tokio::time::sleep(11 * MINUTES).await;

@@ -63,6 +63,10 @@
   font-size: var(--fs-12);
 }
 
+.way {
+  align-self: flex-start;
+}
+
 /* The stages a connection goes through, so a failure says where it stopped. */
 .stages {
   display: flex;

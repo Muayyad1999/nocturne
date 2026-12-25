@@ -4,11 +4,16 @@
  * This is where a user decides whether to trust Nocturne with their network,
  * so the answer is read like a sentence and not like JSON: how far it got,
  * what answered, what Nocturne decided the device is, and anything that
- * deserves a second look (legacy SSH algorithms, an unknown host key).
+ * deserves a second look (legacy SSH algorithms, an unknown host key). Two
+ * failures are not the device's and are put right here: its host key waits
+ * to be judged, or the vault with its password is locked.
  */
 
 import { CircleCheck, CircleX, TriangleAlert } from 'lucide-react';
 import { Fragment } from 'react';
+import { lookAtHostKey } from '@/app/HostKeyDialog';
+import { openVaultGate } from '@/app/VaultGate';
+import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { Skeleton } from '@/design/Skeleton';
@@ -23,9 +28,47 @@ const STAGES: { id: TestStage | 'ready'; label: string }[] = [
   { id: 'ready', label: 'Read the prompt' },
 ];
 
-function stageState(stage: TestStage | 'ready', result: ConnectionTest): 'done' | 'failed' | 'todo' {
+/** A failure whose reason says more than where the connection broke off. */
+interface Cause {
+  /** The stage it belongs to; `null` when the device was not tried at all. */
+  stage: TestStage | null;
+  hint: string;
+  /** What puts it right, from here. */
+  way?: { label: string; go: () => void };
+}
+
+function causeOf(result: ConnectionTest): Cause | null {
+  const { error } = result;
+  if (!error) return null;
+  const details = (error.details ?? {}) as { host?: unknown; port?: unknown; reason?: unknown };
+  const { host, port } = details;
+  if (error.code === 'host_key' && typeof host === 'string' && typeof port === 'number') {
+    return {
+      // It was reached: it answered with a key.
+      stage: 'login',
+      hint: 'The device answered, and Nocturne hung up before anything was sent to it.',
+      way: { label: 'Look at the key…', go: () => lookAtHostKey({ host, port }) },
+    };
+  }
+  if (details.reason === 'vault_locked') {
+    return {
+      stage: null,
+      hint: 'The device was not tried: what to log in with is in the vault.',
+      way: { label: 'Unlock the vault…', go: openVaultGate },
+    };
+  }
+  // Over SSH the login is part of connecting, so that is where it breaks off.
+  if (error.code === 'auth') return { stage: 'login', hint: STAGE_HINT.login };
+  return null;
+}
+
+function stageState(
+  stage: TestStage | 'ready',
+  result: ConnectionTest,
+  failedAt: TestStage | null | undefined,
+): 'done' | 'failed' | 'todo' {
   if (result.ok) return 'done';
-  const failedIndex = STAGES.findIndex((entry) => entry.id === result.failed_at);
+  const failedIndex = STAGES.findIndex((entry) => entry.id === failedAt);
   const index = STAGES.findIndex((entry) => entry.id === stage);
   if (failedIndex < 0) return 'todo';
   if (index < failedIndex) return 'done';
@@ -49,6 +92,9 @@ export interface TestResultProps {
 /** The outcome of one `devices.test` call. */
 export function TestResult({ result, profileName }: TestResultProps) {
   const info = result.info;
+  const cause = causeOf(result);
+  const failedAt = cause ? cause.stage : result.failed_at;
+  const hint = cause?.hint ?? (failedAt && STAGE_HINT[failedAt]);
   const type = result.profile ? (profileName?.(result.profile) ?? result.profile) : null;
 
   const facts: KeyValueItem[] = [];
@@ -95,7 +141,7 @@ export function TestResult({ result, profileName }: TestResultProps) {
                 →
               </li>
             )}
-            <li className={styles.stage} data-state={stageState(stage.id, result)}>
+            <li className={styles.stage} data-state={stageState(stage.id, result, failedAt)}>
               {stage.label}
             </li>
           </Fragment>
@@ -105,7 +151,12 @@ export function TestResult({ result, profileName }: TestResultProps) {
       {!result.ok && result.error && (
         <>
           <p className={styles.message}>{result.error.message}</p>
-          {result.failed_at && <p className={styles.hint}>{STAGE_HINT[result.failed_at]}</p>}
+          {hint && <p className={styles.hint}>{hint}</p>}
+          {cause?.way && (
+            <Button size="sm" className={styles.way} onClick={cause.way.go}>
+              {cause.way.label}
+            </Button>
+          )}
         </>
       )}
 

@@ -1,22 +1,27 @@
 /**
  * Security — the credential vault, and the SSH host keys Nocturne trusts.
  *
- * Both are things a person has to be able to check: whether the secrets on
- * this machine are protected by a password, and exactly which keys have been
- * accepted for which hosts.
+ * Both are things a person has to be able to check, and to put right:
+ * whether the secrets on this machine are protected by a password, which keys
+ * have been accepted for which hosts, and which are refused and wait for
+ * somebody to judge them.
  */
 
 import { KeyRound, Lock, LockOpen, ShieldCheck, Trash } from 'lucide-react';
 import { useState } from 'react';
-import { useRpc, useRpcMutation } from '@/api/hooks';
+import { useHasMethod, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
+  AppInfo,
   ConnectionSettings,
   HostKeyForgetResult,
   HostKeyRef,
   KnownHost,
+  RefusedHostKey,
   VaultSetPasswordParams,
   VaultStatus,
 } from '@/api/types/core';
+import { addressOf, hostKeyId, lookAtHostKey, useRefusedHostKeys, whose } from '@/app/HostKeyDialog';
+import { openVaultGate, useVault } from '@/app/VaultGate';
 import { Button } from '@/design/Button';
 import { confirm, Dialog } from '@/design/Dialog';
 import { EmptyState } from '@/design/EmptyState';
@@ -42,12 +47,12 @@ const VAULT_STATE: Record<string, { tone: 'ok' | 'warn' | 'crit'; label: string;
   unlocked: {
     tone: 'ok',
     label: 'Unlocked',
-    text: 'A master password protects the key file. It is unlocked for this session.',
+    text: 'A master password protects the key file. Nocturne asks for it after every start.',
   },
   locked: {
     tone: 'crit',
     label: 'Locked',
-    text: 'Nothing that needs a credential can run until the vault is unlocked.',
+    text: 'Nothing that needs a credential can run until somebody enters the master password. What has waited goes on by itself then.',
   },
 };
 
@@ -58,7 +63,7 @@ const COLUMNS: TableColumn<KnownHost>[] = [
     required: true,
     mono: true,
     sortValue: (host) => host.host,
-    cell: (host) => (host.port === 22 ? host.host : `${host.host}:${host.port}`),
+    cell: addressOf,
   },
   {
     id: 'algorithm',
@@ -95,12 +100,72 @@ const COLUMNS: TableColumn<KnownHost>[] = [
   },
 ];
 
+const REFUSED_COLUMNS: TableColumn<RefusedHostKey>[] = [
+  {
+    id: 'device',
+    header: 'Device',
+    required: true,
+    sortValue: whose,
+    cell: (key) => (
+      <span className={styles.refused}>
+        <span className={styles.refusedName} title={whose(key)}>
+          {whose(key)}
+        </span>
+        {key.devices.length > 0 && <span className={styles.refusedAddress}>{addressOf(key)}</span>}
+      </span>
+    ),
+  },
+  {
+    id: 'why',
+    header: 'Shows',
+    width: 170,
+    sortValue: (key) => (key.known ? 0 : 1),
+    cell: (key) =>
+      key.known ? (
+        <StatusPill tone="crit">Another key</StatusPill>
+      ) : (
+        <StatusPill tone="warn">An unconfirmed key</StatusPill>
+      ),
+  },
+  {
+    id: 'since',
+    header: 'Since',
+    width: 110,
+    align: 'right',
+    sortValue: (key) => key.since,
+    cell: (key) => <TimeAgo at={key.since} />,
+  },
+  {
+    id: 'at',
+    header: 'Last tried',
+    width: 110,
+    align: 'right',
+    sortValue: (key) => key.at,
+    cell: (key) => <TimeAgo at={key.at} />,
+  },
+  {
+    id: 'judge',
+    header: 'Decide',
+    width: 124,
+    align: 'right',
+    required: true,
+    cell: (key) => (
+      <Button size="sm" aria-label={`Look at the key of ${whose(key)}`} onClick={() => lookAtHostKey(key)}>
+        Look at it…
+      </Button>
+    ),
+  },
+];
+
 export function Security() {
   const [changing, setChanging] = useState(false);
 
-  const vault = useRpc<VaultStatus>('vault.state', undefined, { invalidateOn: ['vault.changed'] });
+  const vault = useVault();
+  const info = useRpc<AppInfo>('app.info');
+  const judges = useHasMethod('hostkeys.refused') === true;
+  const refused = useRefusedHostKeys(judges);
   const hosts = useRpc<KnownHost[]>('hostkeys.list', undefined, {
-    invalidateOn: ['connect.host_key_changed', 'connect.host_key_unknown'],
+    invalidateOn: ['connect.host_key_changed', 'connect.host_key_unknown', 'hostkeys.changed'],
   });
   const connections = useSettingsSection<ConnectionSettings>('connections');
 
@@ -137,9 +202,15 @@ export function Security() {
         description="Every password, enable secret and private key is encrypted before it is stored, and is never sent back to this interface."
         actions={
           <>
-            <Button icon={KeyRound} onClick={() => setChanging(true)}>
-              {state === 'open' ? 'Set a master password' : 'Change master password'}
-            </Button>
+            {state === 'locked' ? (
+              <Button icon={LockOpen} variant="primary" onClick={openVaultGate}>
+                Unlock…
+              </Button>
+            ) : (
+              <Button icon={KeyRound} onClick={() => setChanging(true)}>
+                {state === 'unlocked' ? 'Change master password' : 'Set a master password'}
+              </Button>
+            )}
             {state === 'unlocked' && (
               <Button icon={Lock} loading={lock.isPending} onClick={() => lock.mutate(undefined)}>
                 Lock now
@@ -164,6 +235,13 @@ export function Security() {
             </StatusPill>
             <span className={styles.muted}>{describe.text}</span>
           </div>
+        )}
+        {/* Not on a desktop: the person who starts that is there to be asked. */}
+        {info.data?.local_access === false && state !== undefined && state !== 'open' && (
+          <p className={styles.settingHelp}>
+            This is a server. Started with <code>--vault-password-file</code> and a file that only its owner can read,
+            it opens the vault by itself after a restart.
+          </p>
         )}
       </Group>
 
@@ -211,6 +289,43 @@ export function Security() {
           </p>
         )}
       </Group>
+
+      {judges && (
+        <Group
+          title="Refused host keys"
+          description="Nocturne does not connect to these until somebody has judged the key they show."
+        >
+          <Table
+            className={styles.table}
+            id="refused-host-keys"
+            aria-label="Refused SSH host keys"
+            columns={REFUSED_COLUMNS}
+            rows={refused.data ?? []}
+            rowKey={hostKeyId}
+            onRowActivate={lookAtHostKey}
+            loading={refused.isPending}
+            maxHeight={360}
+            defaultSort={{ columnId: 'why', direction: 'asc' }}
+            empty={
+              refused.isError ? (
+                <ErrorState
+                  size="compact"
+                  title="The refused host keys could not be read"
+                  error={refused.error}
+                  onRetry={() => void refused.refetch()}
+                />
+              ) : (
+                <EmptyState
+                  size="compact"
+                  icon={ShieldCheck}
+                  title="No key is refused"
+                  description="A device that shows another key than before is listed here until somebody has judged it."
+                />
+              )
+            }
+          />
+        </Group>
+      )}
 
       <Group
         title="Known hosts"
@@ -294,10 +409,7 @@ function MasterPassword({
 
   const submit = () => {
     save.mutate(
-      {
-        ...(existing ? { current } : {}),
-        ...(mode === 'remove' ? { new: '' } : { new: next }),
-      },
+      mode === 'remove' ? { current, remove: true } : { ...(existing ? { current } : {}), new: next },
       {
         onSuccess: () => {
           toast.success(
@@ -316,8 +428,8 @@ function MasterPassword({
       title={existing ? 'Change the master password' : 'Set a master password'}
       description={
         existing
-          ? 'Nocturne asks for it once per session before any credential can be used.'
-          : 'It encrypts the key that protects every stored secret. Without it, anyone who can read this computer’s disk can read them.'
+          ? 'Nocturne asks for it after every start, before any credential can be used.'
+          : 'It encrypts the key that protects every stored secret, and Nocturne asks for it after every start. Without it, anyone who can read this computer’s disk can read them.'
       }
       dismissible={!save.isPending}
       footer={

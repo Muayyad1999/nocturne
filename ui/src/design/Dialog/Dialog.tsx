@@ -23,6 +23,12 @@ export interface DialogProps {
    * button: for a step that must be answered, or while work is in flight.
    */
   dismissible?: boolean;
+  /**
+   * When false, a press outside does not close it; Escape and the close
+   * button still do. For a dialog that opens by itself: the press was on its
+   * way to whatever was there a moment ago.
+   */
+  closeOnPressOutside?: boolean;
   className?: string;
 }
 
@@ -40,13 +46,18 @@ export function Dialog({
   footer,
   size = 'md',
   dismissible = true,
+  closeOnPressOutside = true,
   className,
 }: DialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const id = useId();
   const close = dismissible ? onClose : undefined;
 
-  useLayer(open, dialogRef, { modal: true, onEscape: close, onPressOutside: close });
+  useLayer(open, dialogRef, {
+    modal: true,
+    onEscape: close,
+    onPressOutside: closeOnPressOutside ? close : undefined,
+  });
   useFocusScope(open, dialogRef);
 
   if (!open) return null;

@@ -258,6 +258,22 @@ a.tile:hover {
   font-size: var(--fs-12);
 }
 
+/* Held up by the locked vault: said, with the way out beside it. */
+.waits {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+}
+
+.waits .hint {
+  color: var(--text-1);
+}
+
 .testResult {
   display: flex;
   flex-direction: column;

@@ -1,0 +1,151 @@
+.dialog {
+  width: 620px;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-4) var(--sp-12);
+  align-items: baseline;
+}
+
+.keyLabel {
+  margin: 0;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.when {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.keyBody {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-12);
+  padding: var(--sp-8) var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-1);
+}
+
+.algorithm {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+/* In blocks of four, on as few lines as fit: read against another one. */
+.fingerprint {
+  display: flex;
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-8);
+  font-size: var(--fs-13);
+}
+
+.kind {
+  color: var(--text-2);
+}
+
+.aside {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.cases {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin: 0;
+  padding: var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  list-style: none;
+}
+
+.cases li {
+  display: flex;
+  gap: var(--sp-8);
+}
+
+.right,
+.wrong {
+  flex: none;
+  margin-top: 1px;
+}
+
+.right {
+  color: var(--ok);
+}
+
+.wrong {
+  color: var(--crit);
+}
+
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+.compare p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+/* Always in the layout, so that the fields below stay where they are. */
+.compare .verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  min-height: calc(var(--fs-12) * var(--lh));
+}
+
+.verdict svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.compare .verdict[data-found='true'] {
+  color: var(--ok);
+}
+
+.compare .verdict[data-found='false'] {
+  color: var(--crit);
+}
+
+.forms summary {
+  width: fit-content;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.forms[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.compare .form {
+  margin: var(--sp-6) 0;
+  overflow-wrap: anywhere;
+}
+
+/* The way out of a long row of the same question stands apart from its answers. */
+.others {
+  margin-inline-end: auto;
+}

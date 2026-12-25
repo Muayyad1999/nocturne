@@ -152,9 +152,22 @@ pub struct Runtime {
     /// Channels that are being sent what waited for the vault, so that the
     /// next pass does not send it to them a second time ([`crate::held`]).
     pub serving: HashSet<String>,
-    /// When the vault was first seen locked, as a reading of
-    /// [`Clock::monotonic_ms`]; `None` while it is open.
-    pub locked_since: Option<i64>,
+    /// The locking of the vault this has been watching; `None` while it is
+    /// open.
+    pub locking: Option<Locking>,
+}
+
+/// A locking of the vault, as the monitor first saw it.
+#[derive(Clone, Copy, Debug)]
+pub struct Locking {
+    /// What tells it from the next one: the vault's own time for it, which is
+    /// not compared with any other.
+    pub since: i64,
+    /// When it was seen, as an alert says it.
+    pub seen_at: i64,
+    /// The same moment as a reading of [`Clock::monotonic_ms`], for how long
+    /// it has lasted.
+    pub tick: i64,
 }
 
 /// This feature's runtime state, registered on the app.

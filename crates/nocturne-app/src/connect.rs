@@ -912,7 +912,7 @@ mod tests {
             let stored = app.rpc("credentials.create", params).await.unwrap();
             credentials.push(stored["id"].as_str().unwrap().to_string());
         }
-        let mut made = Vec::new();
+        let mut made: Vec<String> = Vec::new();
         for (name, credential, jump) in [
             ("EDGE-1", Some(0), None),
             ("EDGE-2", Some(1), None),

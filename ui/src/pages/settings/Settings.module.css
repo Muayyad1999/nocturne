@@ -247,6 +247,27 @@
   min-height: 160px;
 }
 
+/* A refused key: whose it is, and where that is. */
+.refused {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+
+.refusedName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.refusedAddress {
+  flex: none;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
 .secretState {
   display: flex;
   align-items: center;
