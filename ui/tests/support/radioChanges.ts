@@ -1,0 +1,608 @@
+/**
+ * Radio changes for the tests of the Changes page.
+ *
+ * The change engine's half of the radio feature is not built yet, so these
+ * are written by hand from its contract (`docs/dev/spec-radio.md`): the
+ * shapes are the interface's own types, the arithmetic of the deadlines is
+ * the specification's, and the device lines are the ones its profile example
+ * gives. None of it was recorded from a radio, and nothing here says how a
+ * real one behaves.
+ */
+
+import type {
+  Change,
+  ChangeState,
+  ChangeView,
+  Channel,
+  GuardEntry,
+  Options,
+  Plan,
+  Proof,
+  ProtectedHit,
+  RadioContext,
+  RadioIntent,
+  RadioPlan,
+  RadioVerify,
+  Step,
+  Survey,
+  TargetResult,
+} from '../../src/api/types/changes';
+import type { DeviceRow, Job, ProfileRow } from '../../src/api/types/core';
+
+/** The evening everything below happens on. Specs freeze the browser's clock here. */
+export const NOW = Date.UTC(2026, 10, 14, 21, 30, 0);
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export const TOWER_A = 'towera2towera2to';
+export const TOWER_B = 'towerb2towerb2to';
+export const MAC_A = '02:00:5E:10:00:0A';
+export const MAC_B = '02:00:5E:10:00:0B';
+
+/** Ids as the engine makes them: sixteen characters of a-z and 2-7. */
+export const RETUNE = 'retune2retune2re';
+export const PREPARE = 'prepare2prepare2';
+export const EARLIER = 'earlier2earlier2';
+
+export const CH_5745: Channel = { control_mhz: 5745, width_mhz: 40, offset_mhz: 10 };
+export const CH_5795: Channel = { control_mhz: 5795, width_mhz: 40, offset_mhz: 10 };
+
+export const NAMES: ReadonlyMap<string, string> = new Map([
+  [TOWER_A, 'TOWER-A'],
+  [TOWER_B, 'TOWER-B'],
+]);
+
+export function device(id: string, name: string, over: Partial<DeviceRow> = {}): DeviceRow {
+  return {
+    id,
+    name,
+    address: id === TOWER_A ? '192.0.2.10' : '192.0.2.11',
+    profile: 'mikrotik_routeros',
+    transport: 'ssh',
+    site: '',
+    role: 'radio',
+    tags: [],
+    notes: '',
+    monitor: { enabled: false, icmp: true, snmp: false, interval_s: 60 } as DeviceRow['monitor'],
+    protected: false,
+    created_at: NOW - 90 * DAY,
+    updated_at: NOW - DAY,
+    state: { device_id: id, reachable: true },
+    ...over,
+  };
+}
+
+export const DEVICES: DeviceRow[] = [device(TOWER_A, 'TOWER-A'), device(TOWER_B, 'TOWER-B')];
+
+export const ROUTEROS = {
+  id: 'mikrotik_routeros',
+  name: 'MikroTik RouterOS',
+  vendor: 'MikroTik',
+  os: 'RouterOS',
+} as ProfileRow;
+
+// --------------------------------------------------------------------- lines
+
+export const guardName = (changeId: string, stage?: 1 | 2) =>
+  `nocturne-guard-${changeId}${stage ? `-${stage}` : ''}`;
+
+export function armLine(name: string, delay: number, revert?: string): string {
+  const body = [`/system scheduler remove [find name=${name}]`, ...(revert ? [revert] : []), `:log info \\"${name} ran\\"`];
+  return `/system scheduler add name=${name} start-time=startup interval=${delay}s on-event="${body.join('; ')}"`;
+}
+
+export const checkLine = (name: string) =>
+  `/system scheduler print detail without-paging where name="${name}"`;
+
+export const disarmLine = (name: string) => `/system scheduler remove [find name=${name}]`;
+
+const setFrequency = (mhz: number) => `/interface wireless set wlan1 frequency=${mhz}`;
+const setList = (list: string) => `/interface wireless set wlan1 scan-list=${list}`;
+
+// --------------------------------------------------------------------- hits
+
+export function hit(kind: string, subject: string, why: string, command = ''): ProtectedHit {
+  return { kind, subject, why, command };
+}
+
+export const UNVERIFIED_HIT = hit(
+  'radio_unverified_write',
+  'set_channel, allowed, config_check, guard',
+  'These have met no real device, and the setting that allows them is installation-wide.',
+);
+
+export const SLAVE_UNSEEN_HIT = hit(
+  'radio_slave_unseen',
+  'the slave’s list, country, regulatory mode and power mode',
+  'If the slave does not look on 5795, the link is down until the revert, provided it still looks on 5745; Nocturne cannot read its list.',
+);
+
+export const ONLY_PATH_HIT = hit(
+  'radio_only_path',
+  'SW-HILL-1, SW-HILL-2 and possibly others Nocturne cannot see',
+  'They are reached across this link and are cut off for as long as it is down.',
+);
+
+export const LINK_DOWN_HIT = hit(
+  'radio_link_down_return',
+  'TOWER-A',
+  'The link may be down when this is sent, and Nocturne cannot test the path, the signal or the slave’s list first; the slave’s list is shown as it was last read on 2026-11-12.',
+);
+
+// --------------------------------------------------------------------- plans
+
+const WALK = [
+  'TOWER-A sees Nocturne at 192.0.2.200: taken from Nocturne’s socket, not from the device.',
+  'TOWER-A sends to 192.0.2.1 by ether1: a cable, by its kind.',
+  'TOWER-B was asked for both addresses of this stretch: neither is in its table.',
+  'CORE-1 holds 192.0.2.1 and reaches Nocturne by sfp1: a cable, by its kind.',
+];
+
+/** The plan of a move of TOWER-A from 5745/40 to 5795/40, both ends read, with the real link's estimates. */
+export function retunePlan(over: Partial<RadioPlan> = {}): RadioPlan {
+  const name = guardName(RETUNE);
+  return {
+    step: 'retune',
+    interface: 'wlan1',
+    stack: 'wireless',
+    role: 'master',
+    reach: { value: 'direct', evidence: WALK, not_seen: [] },
+    witness: { device_id: TOWER_B, interface: 'wlan1', mac: MAC_B, manageable: true },
+    changes: [{ property: 'frequency', from: '5745', to: '5795' }],
+    from: CH_5745,
+    to: CH_5795,
+    home: false,
+    link_down: false,
+    operate: [],
+    notes: ['TOWER-B also looks on 5180 to 5320, where no radio of yours carries this network name.'],
+    setting_opened: true,
+    link_effect: 'down',
+    guard: {
+      name,
+      delay_s: 510,
+      arm: [armLine(name, 510, setFrequency(5745))],
+      check: checkLine(name),
+      disarm: [disarmLine(name)],
+    },
+    follow_deadline_s: 180,
+    management_return_s: 120,
+    return_deadline_s: 360,
+    outage_worst_s: 870,
+    measured: false,
+    follow_set_by: 'estimated, never measured on this link',
+    engine: {
+      input_hash: 'c0ffee',
+      claimed: { channel: CH_5795, q: 1, gain: 0.42 },
+      recomputed: { channel: CH_5795, q: 1, gain: 0.42 },
+      agrees: true,
+    },
+    unverified: ['set_channel', 'allowed', 'config_check', 'guard'],
+    ...over,
+  };
+}
+
+export function planOf(radio: RadioPlan, over: Partial<Plan> = {}): Plan {
+  return {
+    commands: [setFrequency(5795)],
+    rollback: [setFrequency(5745)],
+    diff: { lines: [], added: 0, removed: 0 },
+    risk: { level: 'critical', reasons: ['It stands on writes that have met no real device.'] },
+    protected_hits: [UNVERIFIED_HIT, ONLY_PATH_HIT],
+    warnings: [],
+    base_version_id: 41,
+    base_sha256: 'b'.repeat(64),
+    predicted_sha256: '',
+    plan_hash: `${radio.step}${'0'.repeat(58)}`,
+    planned_at: NOW - 20 * MINUTE,
+    profile: 'mikrotik_routeros',
+    maturity: 'unverified',
+    radio,
+    ...over,
+  };
+}
+
+export function verifyOf(over: Partial<RadioVerify> = {}): RadioVerify {
+  return {
+    on: CH_5795,
+    peer_mac: MAC_B,
+    stable_s: 60,
+    signal_floor_dbm: [null, null],
+    assumed: [],
+    ...over,
+  };
+}
+
+const RETUNE_INTENT: RadioIntent = {
+  type: 'radio_retune',
+  interface: 'wlan1',
+  peer_mac: MAC_B,
+  to: CH_5795,
+};
+
+export interface ChangeParts {
+  id: string;
+  title: string;
+  deviceId?: string;
+  intent: RadioIntent;
+  state?: ChangeState;
+  plan?: Plan;
+  result?: TargetResult;
+  verify?: RadioVerify;
+  radio?: RadioContext;
+  over?: Partial<Change>;
+}
+
+export function changeOf(parts: ChangeParts): ChangeView {
+  const state = parts.state ?? (parts.plan ? 'planned' : 'draft');
+  const signed = !['draft', 'planned'].includes(state);
+  const options: Options = { verify: { radio: parts.verify } };
+  return {
+    id: parts.id,
+    title: parts.title,
+    description: '',
+    origin: 'radio',
+    state,
+    targets: [
+      {
+        device_id: parts.deviceId ?? TOWER_A,
+        intent: parts.intent,
+        plan: parts.plan,
+        result: parts.result,
+      },
+    ],
+    options,
+    approval:
+      signed && parts.plan
+        ? {
+            by: 'user',
+            at: NOW - 10 * MINUTE,
+            plan_hashes: [parts.plan.plan_hash],
+            confirmed_devices: ['TOWER-A'],
+            note: '',
+          }
+        : undefined,
+    created_at: NOW - 25 * MINUTE,
+    updated_at: NOW - 5 * MINUTE,
+    created_by: 'user',
+    radio: parts.radio,
+    redacted: true,
+    hidden: 0,
+    ...parts.over,
+  };
+}
+
+// ------------------------------------------------------------------- changes
+
+/** The proposer's word for who the two ends are, as the radio links feature sends it. */
+export const ENDS: RadioContext = {
+  ends: [
+    { role: 'master', device_id: TOWER_A, interface: 'wlan1', mac: MAC_A },
+    { role: 'slave', device_id: TOWER_B, interface: 'wlan1', mac: MAC_B },
+  ],
+};
+
+export function retune(over: Partial<ChangeParts> = {}, radio: Partial<RadioPlan> = {}): ChangeView {
+  return changeOf({
+    id: RETUNE,
+    title: 'Move Hill link to 5805/40',
+    intent: RETUNE_INTENT,
+    plan: planOf(retunePlan(radio)),
+    verify: verifyOf(),
+    radio: ENDS,
+    ...over,
+  });
+}
+
+/** A master Nocturne reads whose slave it does not manage. */
+export function masterOnly(): ChangeView {
+  const radio = retunePlan({ witness: undefined });
+  return retune({
+    plan: planOf(radio, { protected_hits: [UNVERIFIED_HIT, SLAVE_UNSEEN_HIT] }),
+    verify: verifyOf({ assumed: ['the slave’s permitted power on 5795/40'] }),
+    radio: undefined,
+  });
+}
+
+/** Back to 5745, the channel the last move left, while the link may be down. */
+export function moveHome(over: Partial<ChangeParts> = {}): ChangeView {
+  const name = guardName(RETUNE);
+  const radio = retunePlan({
+    witness: undefined,
+    home: true,
+    link_down: true,
+    from: CH_5795,
+    to: CH_5745,
+    changes: [{ property: 'frequency', from: '5795', to: '5745' }],
+    engine: undefined,
+    notes: [
+      'The list of TOWER-B, as last read on 2026-11-12: default,5745,5795.',
+      'A revert armed on TOWER-B at 2026-11-14 may still put back default,5745, which looks on 5745.',
+    ],
+    guard: {
+      name,
+      delay_s: 510,
+      arm: [armLine(name, 510, setFrequency(5795))],
+      check: checkLine(name),
+      disarm: [disarmLine(name)],
+    },
+  });
+  return retune({
+    title: 'Move Hill link home to 5755/40',
+    intent: { ...RETUNE_INTENT, to: CH_5745 } as RadioIntent,
+    plan: planOf(radio, {
+      commands: [setFrequency(5745)],
+      rollback: [setFrequency(5795)],
+      protected_hits: [UNVERIFIED_HIT, LINK_DOWN_HIT],
+    }),
+    verify: verifyOf({ on: CH_5745 }),
+    ...over,
+  });
+}
+
+/** TOWER-B, reached through its own link, gets 5795 added to where it looks. */
+export function prepare(over: Partial<ChangeParts> = {}): ChangeView {
+  const name = guardName(PREPARE);
+  const radio = retunePlan({
+    step: 'prepare',
+    role: 'slave',
+    reach: {
+      value: 'through_link',
+      via: 'TOWER-A wlan1',
+      evidence: [
+        'TOWER-B sees Nocturne at 192.0.2.200: taken from Nocturne’s socket, not from the device.',
+        'TOWER-B sends to 192.0.2.10 by wlan1: a radio.',
+      ],
+      not_seen: ['RIDGE-1 to RIDGE-2'],
+    },
+    witness: { device_id: TOWER_A, interface: 'wlan1', mac: MAC_A, manageable: true },
+    changes: [{ property: 'scan-list', from: 'default', to: 'default,5745,5795' }],
+    to: undefined,
+    from: CH_5745,
+    link_effect: 'unknown',
+    engine: undefined,
+    notes: ['Nocturne adds and does not remove: once applied, these entries are taken out by hand or not at all.'],
+    unverified: ['set_scan', 'allowed', 'config_check', 'guard'],
+    guard: {
+      name,
+      delay_s: 510,
+      arm: [armLine(name, 510, setList('default'))],
+      check: checkLine(name),
+      disarm: [disarmLine(name)],
+    },
+  });
+  return changeOf({
+    id: PREPARE,
+    title: 'Let Hill link’s far end look on 5795',
+    deviceId: TOWER_B,
+    intent: { type: 'radio_prepare', interface: 'wlan1', peer_mac: MAC_A, add: [5795] },
+    plan: planOf(radio, {
+      commands: [setList('default,5745,5795')],
+      rollback: [setList('default')],
+      protected_hits: [
+        UNVERIFIED_HIT,
+        hit('radio_management_path', 'TOWER-B', 'It is reached through the link its own list is for.'),
+      ],
+    }),
+    radio: ENDS,
+    ...over,
+  });
+}
+
+export function survey(over: Partial<ChangeParts> = {}): ChangeView {
+  const radio = retunePlan({
+    step: 'survey',
+    changes: [],
+    to: undefined,
+    operate: ['/interface wireless scan wlan1 rounds=1'],
+    coverage: { known: true, control_mhz: [5745, 5765, 5785, 5805] },
+    engine: undefined,
+    notes: [],
+    guard: undefined,
+    return_deadline_s: 360,
+    outage_worst_s: 480,
+    unverified: ['scan'],
+  });
+  return changeOf({
+    id: 'survey2survey2su',
+    title: 'Survey TOWER-A',
+    intent: { type: 'radio_survey', interface: 'wlan1', survey: 'scan' },
+    plan: planOf(radio, {
+      commands: [],
+      rollback: [],
+      protected_hits: [
+        hit('radio_survey_outage', 'wlan1', 'No revert protects a survey: it changes no configuration.'),
+      ],
+    }),
+    radio: ENDS,
+    ...over,
+  });
+}
+
+export function drill(stages: 1 | 2, over: Partial<ChangeParts> = {}): ChangeView {
+  const id = 'drill2drill2dril';
+  const first = guardName(id, 1);
+  const second = guardName(id, 2);
+  const radio = retunePlan({
+    step: 'drill',
+    changes: [],
+    to: undefined,
+    link_effect: stages === 2 ? 'unknown' : 'none',
+    engine: undefined,
+    notes: [],
+    guard: {
+      name: guardName(id),
+      delay_s: 60,
+      arm: [armLine(first, 60), ...(stages === 2 ? [armLine(second, 60, setFrequency(5745))] : [])],
+      check: checkLine(first),
+      disarm: [disarmLine(first), ...(stages === 2 ? [disarmLine(second)] : [])],
+    },
+    outage_worst_s: stages === 2 ? 540 : 0,
+    unverified: ['guard'],
+  });
+  return changeOf({
+    id,
+    title: 'Test the revert on TOWER-A',
+    intent: { type: 'radio_guard_drill', interface: 'wlan1' },
+    plan: planOf(radio, {
+      commands: [],
+      rollback: [],
+      protected_hits: [
+        hit(
+          'radio_drill_may_blink',
+          'wlan1',
+          'Setting a radio to the value it already has may restart it; whether it does on this device is what this test records.',
+        ),
+      ],
+    }),
+    radio: ENDS,
+    ...over,
+  });
+}
+
+export function guardRemove(over: Partial<ChangeParts> = {}): ChangeView {
+  const name = guardName(PREPARE);
+  const radio = retunePlan({
+    step: 'guard_remove',
+    role: 'slave',
+    witness: undefined,
+    changes: [],
+    to: undefined,
+    from: undefined,
+    link_effect: 'none',
+    engine: undefined,
+    notes: [
+      'It would put scan-list back to default. “Let Hill link’s far end look on 5795” armed it at 2026-11-14 20:10.',
+      'The device gives its own next run as 2026-11-14 20:24, and its mark is not in the log.',
+    ],
+    guard: undefined,
+    follow_deadline_s: 0,
+    management_return_s: 0,
+    return_deadline_s: 0,
+    outage_worst_s: 0,
+    unverified: ['guard'],
+  });
+  return changeOf({
+    id: 'remove2remove2re',
+    title: 'Remove the leftover revert on TOWER-B',
+    deviceId: TOWER_B,
+    intent: { type: 'radio_guard_remove', name },
+    plan: planOf(radio, {
+      commands: [disarmLine(name)],
+      rollback: [],
+      protected_hits: [hit('radio_guard_remove', name, 'It would have put scan-list back to default. Cannot be undone.')],
+    }),
+    over: { origin: 'user' },
+    ...over,
+  });
+}
+
+// ------------------------------------------------------------------- results
+
+export function steps(...entries: (string | [name: string, detail: string] | [name: string, detail: string, ok: boolean])[]): Step[] {
+  return entries.map((entry, index) => {
+    const [name, detail, ok] = typeof entry === 'string' ? [entry, '', true] : [entry[0], entry[1], entry[2] ?? true];
+    return { name, detail, ok, at: NOW - 8 * MINUTE + index * 4_000 };
+  });
+}
+
+export function resultOf(over: Partial<TargetResult> = {}): TargetResult {
+  return {
+    state: 'applying',
+    steps: [],
+    sent: [],
+    verification: [],
+    transcript: '',
+    before_version_id: 42,
+    ...over,
+  } as TargetResult;
+}
+
+export const SENT_RETUNE = [
+  armLine(guardName(RETUNE), 510, setFrequency(5745)),
+  setFrequency(5795),
+  disarmLine(guardName(RETUNE)),
+].map((command) => ({ command, output: '', elapsed_ms: 120 }));
+
+export function surveyResult(over: Partial<Survey> = {}): Survey {
+  return {
+    id: 'heard2heard2hear',
+    device_id: TOWER_A,
+    interface: 'wlan1',
+    end: 'master',
+    change_id: 'survey2survey2su',
+    survey: 'scan',
+    measures: 'networks',
+    started_at: NOW - 6 * MINUTE,
+    finished_at: NOW - 5 * MINUTE,
+    outage_s: 47,
+    covered: { known: true, control_mhz: [5745, 5765, 5785, 5805] },
+    rows: [],
+    networks: [
+      { address: '02:00:5E:20:00:01', ssid: 'valley-link', control_mhz: 5765, width_mhz: 20, signal_dbm: -74, own: false },
+      { address: '02:00:5E:20:00:02', ssid: '', control_mhz: 5805, width_mhz: 40, signal_dbm: -81, own: false },
+      { address: '02:00:5E:20:00:03', ssid: 'ridge', name: 'RIDGE-1', control_mhz: 5785, width_mhz: 20, signal_dbm: -69, own: true },
+    ],
+    removed: [MAC_B],
+    ok: true,
+    unverified: true,
+    ...over,
+  };
+}
+
+// -------------------------------------------------------------------- ledger
+
+export function guardEntry(over: Partial<GuardEntry> = {}): GuardEntry {
+  return {
+    device_id: TOWER_B,
+    mac: MAC_B,
+    name: guardName(PREPARE),
+    change_id: PREPARE,
+    restores: [{ property: 'scan-list', value: 'default,5745' }],
+    armed_at: NOW - 80 * MINUTE,
+    due_at: NOW - 71 * MINUTE,
+    open: true,
+    ...over,
+  };
+}
+
+export function guardProof(over: Partial<Proof> = {}): Proof {
+  return {
+    id: 'proof2proof2proo',
+    kind: 'guard',
+    device_id: TOWER_A,
+    interface: 'wlan1',
+    role: 'master',
+    software: '7.16.2',
+    peer: { device_id: TOWER_B, mac: MAC_B },
+    reach: 'direct',
+    account: 'nocturne',
+    lines_hash: 'feed',
+    stages: { frame: true, real_line: true },
+    measured: { fired_after_s: 61, blinked: true },
+    change_id: 'drill2drill2dril',
+    at: NOW - 3 * DAY,
+    valid: true,
+    ...over,
+  };
+}
+
+/** The job of a planner that refused. */
+export function refusedJob(reason: string): Job {
+  return {
+    id: 'job2job2job2job2',
+    kind: 'changes.plan',
+    title: 'Planning',
+    state: 'failed',
+    origin: 'user',
+    device_ids: [TOWER_A],
+    done: 1,
+    total: 1,
+    message: '',
+    started_at: NOW - 2 * MINUTE,
+    finished_at: NOW - MINUTE,
+    error: `1 of 1 devices could not be planned: ${reason}`,
+    log: [],
+    log_dropped: 0,
+  };
+}

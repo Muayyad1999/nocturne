@@ -1,0 +1,272 @@
+import { describe, expect, it } from 'vitest';
+import type { ChangeView } from '@/api/types/changes';
+import {
+  drill,
+  guardRemove,
+  masterOnly,
+  moveHome,
+  NAMES,
+  prepare,
+  resultOf,
+  retune,
+  steps,
+  survey,
+  TOWER_B,
+} from '../../../../tests/support/radioChanges';
+import {
+  airText,
+  anythingSent,
+  applySentence,
+  approveSentence,
+  channelInFull,
+  inSeconds,
+  kindLabel,
+  linkEffect,
+  noUndo,
+  operationWords,
+  radioFacts,
+  radioStep,
+  reachSentence,
+  sameMac,
+  stateSentence,
+  stopSentence,
+  targetStateLabel,
+  undoQuestion,
+  undoSentence,
+  whatItDoes,
+  type RadioFacts,
+} from './words';
+
+function facts(change: ChangeView, names = NAMES): RadioFacts {
+  const found = radioFacts(change, change.targets[0]!, names, false);
+  if (!found) throw new Error('not a radio change');
+  return found;
+}
+
+describe('which changes are radio changes', () => {
+  it('knows one by what it asks for, before there is a plan', () => {
+    const change = retune({ plan: undefined });
+    expect(radioStep(change.targets[0]!)).toBe('retune');
+    expect(facts(change).interface).toBe('wlan1');
+  });
+
+  it('leaves an ordinary change alone, planned or not', () => {
+    const target = { device_id: 'd', intent: { type: 'lines' as const, lines: ['interface Gi0/1'] } };
+    expect(radioStep(target)).toBeUndefined();
+    expect(radioFacts({ options: {} }, target, NAMES, false)).toBeUndefined();
+  });
+
+  it('takes the plan’s word over the intent’s, so a plan of a kind never slips past the radio view', () => {
+    const change = retune();
+    change.targets[0]!.intent = { type: 'lines', lines: [] };
+    expect(radioStep(change.targets[0]!)).toBe('retune');
+  });
+});
+
+describe('the other end', () => {
+  it('is named by the inventory where the plan reads it', () => {
+    expect(facts(retune()).peer).toMatchObject({ name: 'TOWER-B', deviceId: TOWER_B, read: true });
+  });
+
+  it('is its MAC, and not read, where Nocturne does not manage it', () => {
+    const { peer } = facts(masterOnly());
+    expect(peer.name).toBe('the radio 02:00:5E:10:00:0B');
+    expect(peer.read).toBe(false);
+  });
+
+  it('is named by the proposer’s word on a move home, and still not read', () => {
+    expect(facts(moveHome()).peer).toMatchObject({ name: 'TOWER-B', read: false });
+  });
+
+  it('is not named after a device the proposer calls it when the MAC is another one', () => {
+    const change = moveHome({ radio: { ends: [{ device_id: TOWER_B, mac: '02:00:5E:10:00:FF' }] } });
+    expect(facts(change).peer.name).toBe('the radio 02:00:5E:10:00:0B');
+  });
+
+  it('survives a proposer that sends something else as the ends', () => {
+    for (const ends of [undefined, null, 'x', { a: 1 }, [null, 3, { mac: 7 }]]) {
+      expect(facts(moveHome({ radio: { ends } })).peer.name).toBe('the radio 02:00:5E:10:00:0B');
+    }
+  });
+
+  it('is one radio however its MAC is written', () => {
+    expect(sameMac('02:00:5E:10:00:0B', '0200.5e10.000b')).toBe(true);
+    expect(sameMac('02:00:5E:10:00:0B', '02:00:5E:10:00:0C')).toBe(false);
+    expect(sameMac(undefined, undefined)).toBe(false);
+    expect(sameMac('', '')).toBe(false);
+  });
+});
+
+describe('figures', () => {
+  it('shows the control frequency beside a channel whose centre is another number', () => {
+    expect(channelInFull({ control_mhz: 5795, width_mhz: 40, offset_mhz: 10 })).toBe('5805/40 (control 5795)');
+    expect(channelInFull({ control_mhz: 5745, width_mhz: 20, offset_mhz: 0 })).toBe('5745/20');
+  });
+
+  it('gives a wait in seconds, and in minutes too once seconds stop saying much', () => {
+    expect(inSeconds(60)).toBe('60\u00a0s');
+    expect(inSeconds(870)).toBe('870\u00a0s (14m 30s)');
+  });
+});
+
+describe('what a radio change says of itself', () => {
+  it('names the radio, the channel it leaves and the one it goes to', () => {
+    expect(whatItDoes(facts(retune()))).toBe(
+      'Moves wlan1 of TOWER-A from 5755/40 (control 5745) to 5805/40 (control 5795).',
+    );
+  });
+
+  it('says of a move home that it goes back, and that the link may be down already', () => {
+    const home = facts(moveHome());
+    expect(kindLabel(home)).toBe('Move home');
+    expect(whatItDoes(home)).toContain('back to 5755/40');
+    expect(linkEffect(home)).toMatch(/may be down already/);
+  });
+
+  it('tells of the sessions a move tears down, in both directions', () => {
+    for (const change of [retune(), moveHome()]) {
+      expect(linkEffect(facts(change))).toMatch(
+        /sessions and routing adjacencies across this link will be torn down and rebuilt/i,
+      );
+    }
+  });
+
+  it('does not promise an effect the plan does not know', () => {
+    const unknown = survey();
+    unknown.targets[0]!.plan!.radio!.link_effect = 'unknown';
+    expect(linkEffect(facts(unknown))).toMatch(/not known: count on it being down/);
+    expect(linkEffect(facts(prepare()))).toMatch(/not known/);
+    expect(linkEffect(facts(drill(1)))).toMatch(/link stays up/);
+    expect(linkEffect(facts(drill(2)))).toMatch(/may restart it/);
+  });
+});
+
+describe('approving', () => {
+  it('states the worst outage, not only the hoped-for one', () => {
+    expect(approveSentence(facts(retune()), 'critical')).toBe(
+      'Approving lets Nocturne move TOWER-A to 5805/40 at critical risk. The link can be down for up to 870\u00a0s (14m 30s).',
+    );
+  });
+
+  it('makes the person say that an unread slave looks on the new channel', () => {
+    expect(approveSentence(facts(masterOnly()), 'high')).toContain(
+      'The radio 02:00:5E:10:00:0B cannot be read: by approving you state that it looks on 5805/40.',
+    );
+    // A move home goes where the slave already looked, and asks for no such statement.
+    expect(approveSentence(facts(moveHome()), 'high')).not.toMatch(/you state/);
+  });
+
+  it('says that the removal of a revert cannot be undone', () => {
+    expect(approveSentence(facts(guardRemove()), 'high')).toMatch(/cannot be undone/);
+  });
+});
+
+describe('the state of a radio change', () => {
+  it('does not call a failed move harmless', () => {
+    const failed = resultOf({ state: 'failed', steps: steps('arm', 'armed', 'set', ['home', 'no', false]) });
+    const text = stateSentence('failed', facts(retune()), failed);
+    expect(text).toMatch(/something may be left for a person to do/);
+    expect(text).not.toMatch(/nothing was left changed/i);
+  });
+
+  it('says so when it stopped before anything was sent', () => {
+    const stopped = resultOf({ state: 'failed', steps: steps('lock', ['ledger', 'a revert is still armed', false]) });
+    expect(anythingSent(stopped)).toBe(false);
+    expect(stateSentence('failed', facts(retune()), stopped)).toMatch(/before anything was sent/);
+  });
+
+  it('claims neither when there is no record of what was sent', () => {
+    expect(anythingSent(undefined)).toBeUndefined();
+    expect(stateSentence('failed', facts(retune()), undefined)).toMatch(/no record of what was sent/);
+  });
+
+  it('counts an arming that failed as something that was sent', () => {
+    expect(anythingSent(resultOf({ steps: steps('lock', ['arm', 'the line was refused', false]) }))).toBe(true);
+  });
+
+  it('names the channel a move was put back to', () => {
+    expect(stateSentence('rolled_back', facts(retune()), undefined)).toBe('Put back: TOWER-A is on 5755/40 again.');
+    expect(stateSentence('rolled_back', facts(moveHome()), undefined)).toBe('Put back: TOWER-A is on 5805/40 again.');
+  });
+
+  it('calls a dead-man that ran an ending, not something still to come', () => {
+    expect(targetStateLabel('guard_fired')).toBe('Put back by the device');
+    expect(targetStateLabel('failed')).toBe('Failed');
+  });
+});
+
+describe('stopping and undoing', () => {
+  it('never says that a move stops where it is', () => {
+    const text = stopSentence(facts(retune()));
+    expect(text).toMatch(/sets 5755\/40 again and waits for the link to come home, for up to 360\u00a0s/);
+  });
+
+  it('says that nothing stops a scan', () => {
+    expect(stopSentence(facts(survey()))).toMatch(/no command stops it/);
+  });
+
+  it('offers a way back for a move and says why the other kinds have none', () => {
+    expect(noUndo(facts(retune()))).toBeUndefined();
+    expect(noUndo(facts(prepare()))).toMatch(/does not take entries out of a slave’s list; this change adds 5795 MHz/);
+    expect(noUndo(facts(survey()))).toMatch(/nothing to undo/);
+    expect(noUndo(facts(drill(2)))).toMatch(/nothing to undo/);
+    expect(noUndo(facts(guardRemove()))).toMatch(/cannot be undone/i);
+  });
+
+  it('promises only the channel back, never the configuration', () => {
+    const question = undoQuestion(facts(retune()));
+    expect(question.description).toMatch(/back to 5755\/40/);
+    expect(question.description).toMatch(/Only the channel moves/);
+    const undone = undoSentence('original', 'applied', facts(retune()));
+    expect(undone).toBe('It moved TOWER-A back to 5755/40. Nothing else on the device was touched.');
+    expect(undone).not.toMatch(/configuration/);
+  });
+
+  it('says on the undo itself where it goes, in every state', () => {
+    const undo = facts(moveHome());
+    for (const state of ['draft', 'planned', 'approved', 'applying', 'applied'] as const) {
+      expect(undoSentence('undo', state, undo)).toContain('5755/40');
+    }
+    expect(undoSentence('undo', 'failed', undo)).toMatch(/still stands/);
+  });
+});
+
+describe('applying', () => {
+  it('says what is sent back when the link is not verified', () => {
+    expect(applySentence(facts(retune()))).toMatch(
+      /gives TOWER-B 180\u00a0s \(3m\) to follow. If the link is not verified, 5755\/40 is set again/,
+    );
+  });
+
+  it('reads only the master on a move home', () => {
+    expect(applySentence(facts(moveHome()))).toMatch(/^Applying reads TOWER-A again/);
+    expect(applySentence(facts(retune()))).toMatch(/^Applying reads the radios again/);
+  });
+});
+
+describe('the way to the device', () => {
+  it('claims a direct way only as far as the walk could see', () => {
+    expect(reachSentence('direct', 'TOWER-A', undefined)).toMatch(/as far as the walk below could see/);
+  });
+
+  it('treats a missing fact as a link in the way, and says so', () => {
+    expect(reachSentence('unknown', 'TOWER-A', undefined)).toMatch(/treated as if it were reached across a link/);
+  });
+
+  it('names the link in the way', () => {
+    expect(reachSentence('behind_link', 'TOWER-C', 'RIDGE-1 wlan2')).toContain('RIDGE-1 wlan2');
+  });
+});
+
+describe('text that is not ours', () => {
+  it('keeps an operation’s own name when there is no word for it', () => {
+    expect(operationWords('set_channel')).toBe('the line that sets the channel');
+    expect(operationWords('something_new')).toBe('something_new');
+  });
+
+  it('does not let a network’s name turn the direction of the line around it', () => {
+    expect(airText('abc\u202egnp.exe')).toBe('abc\ufffdgnp.exe');
+    expect(airText('a\u200bb\u0007c')).toBe('a\ufffdb\ufffdc');
+    expect(airText('Größe 5 ✓')).toBe('Größe 5 ✓');
+  });
+});
