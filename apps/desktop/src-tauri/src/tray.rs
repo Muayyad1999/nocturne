@@ -302,20 +302,32 @@ trait Places {
 /// held while the toolkit is called.
 #[derive(Default)]
 pub struct Signs {
+    said: Said,
+    /// The menu's first item, whose words say the number too.
+    show: Mutex<Option<MenuItem<Wry>>>,
+}
+
+/// The numbers said so far, and what follows from the next one.
+///
+/// Without the menu's item, because the tests make one of these. An item
+/// goes back to the toolkit when it is dropped, so a test program that can
+/// drop one has all of the toolkit in it, and Windows does not start that:
+/// it wants version 6 of comctl32, which only the application's own
+/// manifest asks for (STATUS_ENTRYPOINT_NOT_FOUND).
+#[derive(Default)]
+struct Said {
     /// How many alerts need attention, as last read from the engine.
     firing: AtomicU64,
     /// The number the tray icon says; `None` while there is no icon, and
     /// after a change of it was refused.
     on_icon: Mutex<Option<u64>>,
-    /// The menu's first item, whose words say the number too.
-    show: Mutex<Option<MenuItem<Wry>>>,
     /// The number on the taskbar button or the Dock icon.
     on_badge: AtomicU64,
     /// This system cannot be given a badge.
     no_badge: AtomicBool,
 }
 
-impl Signs {
+impl Said {
     fn firing(&self) -> u64 {
         self.firing.load(Ordering::SeqCst)
     }
@@ -386,7 +398,9 @@ impl Signs {
             self.badge(places);
         }
     }
+}
 
+impl Signs {
     /// The window came to the front, or left it.
     ///
     /// On Windows the mark belongs to the taskbar button, and the button to a
@@ -396,7 +410,7 @@ impl Signs {
     /// can be lost as well; once the person turns to another window, which is
     /// when the mark is needed, it is there.
     pub fn window_changed(&self, handle: &AppHandle) {
-        self.put_back(&self.toolkit(handle));
+        self.said.put_back(&self.toolkit(handle));
     }
 
     fn toolkit<'a>(&self, handle: &'a AppHandle) -> Toolkit<'a> {
@@ -462,7 +476,7 @@ impl Places for Toolkit<'_> {
 /// The number, from the engine to the main thread, where it is shown.
 pub fn show_count(handle: &AppHandle, signs: &Arc<Signs>, firing: u64) {
     let (main, signs) = (handle.clone(), signs.clone());
-    let _ = handle.run_on_main_thread(move || signs.count(&signs.toolkit(&main), firing));
+    let _ = handle.run_on_main_thread(move || signs.said.count(&signs.toolkit(&main), firing));
 }
 
 /// The tray icon's picture.
@@ -556,13 +570,13 @@ fn put_up(handle: &AppHandle, signs: &Signs) {
         match icon.set_visible(true) {
             Ok(()) => {
                 tracing::info!("the tray icon is up: closing the window hides it");
-                signs.paint(&signs.toolkit(handle));
+                signs.said.paint(&signs.toolkit(handle));
             }
             Err(err) => tracing::warn!(%err, "the tray icon could not be shown again"),
         }
         return;
     }
-    let firing = signs.firing();
+    let firing = signs.said.firing();
     // On Linux the icon is drawn by libayatana-appindicator, which is opened
     // when the first icon is made — and a library that is not there is a
     // panic in there, not an error. The packages depend on it; a build run
@@ -572,7 +586,7 @@ fn put_up(handle: &AppHandle, signs: &Signs) {
     match made {
         Ok(Ok(show)) => {
             tracing::info!("the tray icon is up: closing the window hides it");
-            *signs.on_icon.lock() = Some(firing);
+            *signs.said.on_icon.lock() = Some(firing);
             *signs.show.lock() = Some(show);
         }
         Ok(Err(err)) => tracing::warn!(
@@ -971,15 +985,15 @@ mod tests {
     }
 
     /// With an icon that was put up while nothing was firing.
-    fn at_rest() -> Signs {
-        let signs = Signs::default();
-        *signs.on_icon.lock() = Some(0);
-        signs
+    fn at_rest() -> Said {
+        let said = Said::default();
+        *said.on_icon.lock() = Some(0);
+        said
     }
 
     #[test]
     fn every_sign_follows_the_number_and_the_mark_is_drawn_only_when_it_comes_or_goes() {
-        let (signs, places) = (at_rest(), Told::default());
+        let (said, places) = (at_rest(), Told::default());
         for (firing, told) in [
             (1, vec!["marked", "says 1", "badge 1"]),
             (2, vec!["says 2", "badge 2"]),
@@ -988,69 +1002,69 @@ mod tests {
             (1, vec!["says 1", "badge 1"]),
             (0, vec!["plain", "says 0", "badge 0"]),
         ] {
-            signs.count(&places, firing);
+            said.count(&places, firing);
             assert_eq!(places.since(), told, "{firing} firing");
         }
     }
 
     #[test]
     fn a_change_the_taskbar_refused_is_made_at_the_next_look() {
-        let (signs, places) = (at_rest(), Told::default());
+        let (said, places) = (at_rest(), Told::default());
         places.restarting.set(true);
-        signs.count(&places, 3);
+        said.count(&places, 3);
         assert_eq!(places.since(), ["badge 3"], "the icon took nothing");
 
         // The taskbar is there again, and the number is what it was.
         places.restarting.set(false);
-        signs.count(&places, 3);
+        said.count(&places, 3);
         assert_eq!(places.since(), ["marked", "says 3"]);
 
         // Or the person comes to the window before the next number.
         places.restarting.set(true);
-        signs.count(&places, 0);
+        said.count(&places, 0);
         places.since();
         places.restarting.set(false);
-        signs.put_back(&places);
+        said.put_back(&places);
         assert_eq!(places.since(), ["plain", "says 0"]);
     }
 
     #[test]
     fn a_window_that_comes_back_with_a_new_taskbar_button_gets_its_mark_again() {
-        let signs = at_rest();
+        let said = at_rest();
         let windows = Told {
             loses_the_badge: true,
             ..Told::default()
         };
-        signs.count(&windows, 2);
+        said.count(&windows, 2);
         windows.since();
-        signs.put_back(&windows);
+        said.put_back(&windows);
         assert_eq!(windows.since(), ["badge 2"]);
 
         // A Dock icon is the application's, whatever becomes of its window.
         let dock = Told::default();
-        signs.put_back(&dock);
+        said.put_back(&dock);
         assert!(dock.since().is_empty());
     }
 
     #[test]
     fn a_system_without_a_taskbar_costs_the_badge_and_not_the_program() {
-        let signs = at_rest();
+        let said = at_rest();
         let places = Told {
             no_taskbar: true,
             loses_the_badge: true,
             ..Told::default()
         };
-        signs.count(&places, 1);
+        said.count(&places, 1);
         assert_eq!(places.since(), ["marked", "says 1", "badge 1"]);
         // Asked once. The tray icon goes on without it.
-        signs.count(&places, 2);
-        signs.put_back(&places);
+        said.count(&places, 2);
+        said.put_back(&places);
         assert_eq!(places.since(), ["says 2"]);
     }
 
     #[test]
     fn what_is_not_there_yet_is_told_the_number_once_it_is() {
-        let signs = Signs::default();
+        let said = Said::default();
         let places = Told {
             no_icon: true,
             no_window: Cell::new(true),
@@ -1058,14 +1072,14 @@ mod tests {
         };
         // Alerts were firing when Nocturne was started: the number is read
         // before the window is made.
-        signs.count(&places, 2);
+        said.count(&places, 2);
         assert!(places.since().is_empty());
         places.no_window.set(false);
-        signs.count(&places, 2);
+        said.count(&places, 2);
         assert_eq!(places.since(), ["badge 2"]);
         // The icon, when "Keep running in the tray" is turned on, is made
         // for the number there is by then (`put_up`).
-        assert_eq!(signs.firing(), 2);
+        assert_eq!(said.firing(), 2);
     }
 
     /// What the window does with one kind of event. Only a real window

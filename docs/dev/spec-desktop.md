@@ -579,14 +579,21 @@ the free edition's identifier and name.
    and — with the real engine behind `App::rpc` — which alert events become
    a notification and in what words (`src/notify.rs`), when attention is
    asked for and taken back (`src/attention.rs`), what the tray setting makes
-   closing do, how many alerts the tray and the badge count and what their
-   marked icons look like (`src/tray.rs`), and that quitting waits for a job
+   closing do, how many alerts the tray and the badge count, when their signs
+   are painted again and what the marked icons look like (`src/tray.rs`), and
+   that quitting waits for a job
    to record that it was stopped (`src/stopping.rs`). What the tests about
    alerts share is `src/testing.rs`: the engine, and a window that writes
    down what is done to it.
 5. What only Windows compiles is linted there in both editions, and the
    crate's tests run there: `ci.yml` does it for every change, and `try.yml`
-   with its input `desktop` for a branch that is being worked on.
+   with its input `desktop` for a branch that is being worked on. Passing on
+   Linux says little about that: a unit test that makes, or can drop, a
+   window or a menu item draws the window toolkit into the test program, and
+   Windows does not start one that has it in it
+   (`STATUS_ENTRYPOINT_NOT_FOUND`: the toolkit wants version 6 of comctl32,
+   which only the application's own manifest asks for). So what decides is
+   kept apart from what the toolkit holds (`Said` in `src/tray.rs`).
    `cargo check -p nocturne-desktop --target x86_64-pc-windows-gnu` is
    quicker for one line, where the toolchain allows it; otherwise report
    what blocked it.
