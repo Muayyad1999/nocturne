@@ -1,19 +1,19 @@
 /**
  * What the very first person sees: an inventory with nothing in it.
  *
- * Two doors, one sentence each. The first builds the demo campus — simulated
+ * Three doors, one sentence each. The first builds the demo campus — simulated
  * devices that behave like real ones, so within a few seconds this screen has
  * something true to show; everything from it carries the LAB mark for ever.
  * The second goes to the inventory, where "Add device" is the primary action.
- *
- * `spec-ui-pages.md` asks for a third door, *Discover my network*. There is no
- * discovery screen in this build (no route, no page folder — the engine has
- * `discovery.*` but nothing drives it), and a door that leads nowhere is worse
- * than a door that is not there. See NOTES.md.
+ * The third, *Discover my network*, opens Discovery, which offers this
+ * machine's own networks as places to start. It asks `app.methods` itself
+ * and is left out of a build without discovery: a door that leads to "not in
+ * this build" is worse than a door that is not there.
  */
 
-import { FlaskConical, Plus, Rocket } from 'lucide-react';
+import { FlaskConical, Plus, Radar, Rocket } from 'lucide-react';
 import { Link } from 'react-router';
+import { useHasMethod } from '@/api/hooks';
 import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
 import styles from './FirstRun.module.css';
@@ -26,6 +26,7 @@ export interface FirstRunProps {
 }
 
 export function FirstRun({ canSimulate, onExploreDemo, starting }: FirstRunProps) {
+  const canDiscover = useHasMethod('discovery.scan') === true;
   return (
     <section className={styles.welcome} aria-labelledby="overview-welcome">
       <h2 id="overview-welcome" className={styles.title}>
@@ -66,6 +67,22 @@ export function FirstRun({ canSimulate, onExploreDemo, starting }: FirstRunProps
             Go to Devices
           </Link>
         </article>
+
+        {canDiscover && (
+          <article className={styles.door}>
+            <span className={styles.icon}>
+              <Icon icon={Radar} size={18} />
+            </span>
+            <h3 className={styles.doorTitle}>Discover my network</h3>
+            <p className={styles.doorText}>
+              Sweep the networks this machine is on, or ranges you name, and see what answers and
+              what it is. Nothing joins the inventory until you choose it.
+            </p>
+            <Link className={styles.secondary} to="/discovery">
+              Go to Discovery
+            </Link>
+          </article>
+        )}
       </div>
     </section>
   );

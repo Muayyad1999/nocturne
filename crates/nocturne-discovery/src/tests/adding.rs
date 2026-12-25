@@ -57,7 +57,7 @@ async fn the_preview_says_what_would_be_created_and_why_before_anything_is() {
         .app
         .rpc(
             "discovery.preview",
-            json!({"scan_id": scan_id, "defaults": {"site": "HQ", "tags": ["found"]}}),
+            json!({"scan_id": scan_id, "all": true, "defaults": {"site": "HQ", "tags": ["found"]}}),
         )
         .await
         .unwrap();
@@ -199,7 +199,10 @@ async fn adding_everything_new_skips_what_is_already_managed_and_what_is_ignored
 
     let preview = lab
         .app
-        .rpc("discovery.preview", json!({"scan_id": scan_id}))
+        .rpc(
+            "discovery.preview",
+            json!({"scan_id": scan_id, "all": true}),
+        )
         .await
         .unwrap();
     let addresses: Vec<&str> = preview["rows"]
@@ -315,7 +318,7 @@ async fn an_address_that_is_not_part_of_the_scan_is_an_error_not_an_invention() 
 
     let error = lab
         .app
-        .rpc("discovery.preview", json!({"scan_id": "nope"}))
+        .rpc("discovery.preview", json!({"scan_id": "nope", "all": true}))
         .await
         .unwrap_err();
     assert_eq!(error.code, "not_found");
@@ -355,6 +358,7 @@ async fn the_import_may_override_the_transport_and_attach_a_login_credential() {
             "discovery.add",
             json!({
                 "scan_id": scan_id,
+                "addresses": ["10.0.0.8"],
                 "defaults": {"transport": "ssh", "credential_id": login},
             }),
         )
@@ -372,5 +376,176 @@ async fn the_import_may_override_the_transport_and_attach_a_login_credential() {
     assert!(
         !devices[0].monitor.snmp,
         "a CLI credential is not an SNMP credential"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_selection_adds_nothing_and_every_new_find_must_be_asked_for() {
+    let (lab, scan_id, _community) = scanned().await;
+
+    // A caller that filtered its list down to nothing gets nothing, and is
+    // told why, from the preview as from the add.
+    for method in ["discovery.preview", "discovery.add"] {
+        for params in [
+            json!({"scan_id": scan_id}),
+            json!({"scan_id": scan_id, "addresses": []}),
+            json!({"scan_id": scan_id, "addresses": [], "all": false}),
+        ] {
+            let error = lab.app.rpc(method, params.clone()).await.unwrap_err();
+            assert_eq!(error.code, "invalid", "{method} {params}");
+            assert!(
+                error.message.contains("`all: true`"),
+                "the refusal says how to ask for everything: {}",
+                error.message
+            );
+        }
+    }
+    assert!(
+        lab.app.store().list::<Device>(DEVICES).unwrap().is_empty(),
+        "nothing was added from an empty selection"
+    );
+
+    // Naming addresses and asking for all of them are two different requests.
+    let error = lab
+        .app
+        .rpc(
+            "discovery.add",
+            json!({"scan_id": scan_id, "addresses": ["10.0.0.1"], "all": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invalid");
+    assert!(lab.app.store().list::<Device>(DEVICES).unwrap().is_empty());
+
+    // Everything new is a choice made out loud.
+    let preview = lab
+        .app
+        .rpc(
+            "discovery.preview",
+            json!({"scan_id": scan_id, "all": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview["new"], 4);
+    let added = lab
+        .app
+        .rpc("discovery.add", json!({"scan_id": scan_id, "all": true}))
+        .await
+        .unwrap();
+    assert_eq!(added["created"].as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn monitoring_off_in_the_defaults_adds_the_devices_unmonitored() {
+    let (lab, scan_id, community) = scanned().await;
+    let unmonitored = json!({
+        "scan_id": scan_id,
+        "addresses": ["10.0.0.1", "10.0.0.2"],
+        "defaults": {"monitor": false},
+    });
+
+    let preview = lab
+        .app
+        .rpc("discovery.preview", unmonitored.clone())
+        .await
+        .unwrap();
+    for row in preview["rows"].as_array().unwrap() {
+        assert_eq!(
+            row["monitor"], false,
+            "the preview says monitoring will be off: {row}"
+        );
+    }
+    let added = lab.app.rpc("discovery.add", unmonitored).await.unwrap();
+    assert_eq!(added["created"].as_array().unwrap().len(), 2);
+
+    let devices: Vec<Device> = lab.app.store().list(DEVICES).unwrap();
+    for device in &devices {
+        assert!(
+            !device.monitor.enabled,
+            "`{}` joined monitored although the import said not to",
+            device.name
+        );
+    }
+    // What monitoring would use once someone switches it on is kept.
+    let core = devices
+        .iter()
+        .find(|device| device.address == "10.0.0.1")
+        .unwrap();
+    assert!(core.monitor.snmp && core.monitor.icmp);
+    assert_eq!(
+        core.monitor.snmp_credential_id.as_deref(),
+        Some(community.as_str())
+    );
+    assert!(
+        core.notes.contains("monitor (user)"),
+        "the device's notes say it was the import's choice:\n{}",
+        core.notes
+    );
+
+    // Asked for, or left out, monitoring is on.
+    for (address, defaults) in [
+        ("10.0.0.3", json!({"monitor": true})),
+        ("10.0.0.4", json!({})),
+    ] {
+        let preview = lab
+            .app
+            .rpc(
+                "discovery.preview",
+                json!({"scan_id": scan_id, "addresses": [address], "defaults": defaults}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(preview["rows"][0]["monitor"], true, "{address}");
+        lab.app
+            .rpc(
+                "discovery.add",
+                json!({"scan_id": scan_id, "addresses": [address], "defaults": defaults}),
+            )
+            .await
+            .unwrap();
+        let devices: Vec<Device> = lab.app.store().list(DEVICES).unwrap();
+        let device = devices
+            .iter()
+            .find(|device| device.address == address)
+            .unwrap();
+        assert!(device.monitor.enabled, "{address}");
+    }
+}
+
+#[tokio::test]
+async fn a_transport_nothing_can_be_made_of_is_refused_rather_than_turned_into_none() {
+    let (lab, scan_id, _community) = scanned().await;
+    for transport in ["serial", "sim", "carrier-pigeon"] {
+        let error = lab
+            .app
+            .rpc(
+                "discovery.preview",
+                json!({"scan_id": scan_id, "addresses": ["10.0.0.1"], "defaults": {"transport": transport}}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "invalid", "{transport}");
+        assert!(error.message.contains(transport), "{}", error.message);
+    }
+
+    // An empty override is no override, and no evidence line claims the
+    // person asked for what the find suggested.
+    let preview = lab
+        .app
+        .rpc(
+            "discovery.preview",
+            json!({"scan_id": scan_id, "addresses": ["10.0.0.2"], "defaults": {"transport": ""}}),
+        )
+        .await
+        .unwrap();
+    let row = &preview["rows"][0];
+    assert_eq!(row["transport"], "telnet");
+    assert!(
+        !row["evidence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line["source"] == "user"),
+        "{row}"
     );
 }

@@ -1,0 +1,80 @@
+/* Shared by this screen's dialogs and drawers: a column of fields and quiet notes. */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-12);
+}
+
+.quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+
+.error {
+  margin: 0;
+  padding: var(--sp-6) var(--sp-8);
+  border-left: 2px solid var(--crit);
+  background: var(--crit-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+.warning {
+  margin: 0;
+  padding: var(--sp-6) var(--sp-8);
+  border-left: 2px solid var(--warn);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+.tableTitle {
+  margin: var(--sp-4) 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.addresses,
+.outcomes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13);
+}
+
+.addresses {
+  max-height: 180px;
+  overflow: auto;
+}
+
+.link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.link:focus-visible {
+  border-radius: var(--radius-badge);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}

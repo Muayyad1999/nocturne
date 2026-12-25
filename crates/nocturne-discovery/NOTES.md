@@ -4,10 +4,11 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-49 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+63 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
-crate for CIDR containment and block sizes).
+crate for CIDR containment and block sizes; `nocturne-transport`, a workspace
+engine, is a dev-dependency for serving a fake device over SSH on loopback).
 
 ```
 src/
@@ -20,7 +21,8 @@ src/
                RealProbes over netprobe + snmp, Rate (token schedule), ProbeLayer
   snmp.rs      the scan's SNMP credentials, resolved once, secrets kept in Auth
   identify.rs  the per-address pipeline, the profile-registry match, the suggestion,
-               the evidence, and `Known` (inventory match by address or collected IP)
+               the evidence, and `Known` (inventory match by address or collected IP,
+               the real network and each lab kept apart)
   db.rs        scans and finds as documents, the live set of a running scan,
                the ignore list, retention, restart clean-up
   scan.rs      discovery.scan / .scans / .scan_get / .scan_delete, the sweep job
@@ -48,6 +50,8 @@ Written in full at the top of `lib.rs`; in short:
   crawl the user asked for.
 * `discovery.add` is the one mutation, it goes through `inventory::create`,
   and it still logs in nowhere.
+* A lab address is not a real address: a crawl sends nothing to what a lab
+  device's tables name, and matches it only to that lab's devices.
 
 ## Decisions worth remembering
 
@@ -108,7 +112,53 @@ Written in full at the top of `lib.rs`; in short:
   Scans left `running` by a killed process are marked `failed` at start-up,
   the way the core does with jobs.
 * Scans are documents, 20 kept (`keep_scans`), and deleting a scan deletes
-  its finds with it.
+  its finds with it. A delete that removed anything is audited with the ids
+  and what each scan covered (`discovery.scan_delete`).
+* **A crawl from a lab device probes nothing.** A lab device's tables name
+  addresses that exist only inside its lab; probing them would send real
+  packets to whoever owns that address on the real network — and on a
+  machine whose egress proxy answers TCP 80/443 for any address, the find
+  then claimed a simulated switch was "alive via tcp/80". Such a candidate
+  carries `lab_id`, is matched only to the same lab's devices (whose
+  interfaces are read through the simulator once per crawl when nothing has
+  read them), and otherwise is reported from the table alone: `alive:
+  false`, no `alive` evidence line (that line means "probed and silent"),
+  and an evidence line under `lab_id` instead. Finds stored before the rule
+  (told by a lab device, no `lab_id`) get `lab_id` when read
+  (`scan::refresh`), so `discovery.add` never turns one into a real device
+  that monitoring would then ping.
+* **`Known` keeps the real network and each lab apart.** Matching a sweep's
+  find against a lab device's interface marked a real host as a lab device
+  (and so never offered it), and matching a lab candidate against a real
+  device's address made the crawl log into that real device on the word of a
+  simulated table. `lab_of` (lab set, or transport `sim`) decides the world.
+* **One find per address and world in a crawl.** Before, a managed device
+  met again at a later level was reported twice. A crawl whose seeds span a
+  lab and the real network can still report one address twice — once per
+  world — which is why `discovery.add` prefers the real-network find when an
+  address is named.
+* **A crawl's candidates on the real network have the sweep's leash**: the
+  never-scan list, and public space only with `allow_public` on the request
+  and in the settings (added to `CrawlRequest` for that). Refused candidates
+  are reported with an `address`/`settings` evidence line and sent nothing.
+* **SNMP is asked of every swept address** when the request names
+  credentials, not only of those that answered an echo or a port: a host
+  that filters both and answers SNMP is common (printers, UPSes, switches
+  behind an ACL). `probe_address` therefore always returns the record, with
+  `alive` saying whether anything answered, and the neighbour-table pass
+  only asks the resolver: SNMP already went unanswered there.
+* **Evidence never cites a probe that was not sent.** A name nothing gave
+  rests on `address`; a transport rests on the ports that were tried
+  (`tcp/22`, `tcp/23`, `tcp`) or is the `default` when neither 22 nor 23 was
+  tried; a profile matched on a banner rests on `tcp/22` (its `method` stays
+  `banner`); the `device_id` line says whether the address is the one the
+  device is managed at or one of its collected interfaces.
+* **`discovery.add` acts on what is named.** An empty `addresses` used to
+  mean "every new find" — so a caller that filtered its list to nothing
+  added everything. Now it is refused, and everything new is `all: true`.
+  `defaults.monitor: false` is honoured (the device joins with monitoring
+  off but configured), the preview row says `monitor`, and a transport
+  other than `ssh`/`telnet`/`none` is refused instead of becoming `none`.
 
 ## Needed from the core (worked around for now)
 
@@ -120,14 +170,17 @@ Written in full at the top of `lib.rs`; in short:
   `credentials::resolve` (something like `credentials::snmp_auth(app, id)`).
 * **`nocturne_app::testing` has no device that can be reached at an arbitrary
   address.** `FakeDevice` is served through the simulator hook, which matches
-  on `LabRef.node`, so a device *discovery created* cannot then be read —
-  which is exactly what a crawl does at depth ≥ 2 with `add: true`. The
-  crawl's "go through what you added" path is therefore tested by pre-creating
-  the intermediate device in the inventory
-  (`tests::crawling::a_crawl_goes_through_the_devices_it_reaches…`); the
+  on `LabRef.node` — so every fake the core makes is a *lab* device, whose
+  neighbours a crawl must not probe. The real-network crawl tests therefore
+  serve a `FakeDevice` over SSH on loopback (`nocturne_transport::serve`) and
+  manage it at `127.0.0.1:<port>` (`tests::support::on_the_network`). A
+  device *discovery created* is managed at the address it was found at and
+  still cannot be read, so the crawl's "go through what you added" path is
+  tested by pre-creating the intermediate device (managed on loopback, its
+  found address on a collected interface:
+  `tests::crawling::a_crawl_goes_through_the_devices_it_reaches…`); the
   "added, then crawled" sequence is covered only one level deep. A fake that
-  the connect layer resolves by address (or a `FakeSim` that can be told "this
-  address is that node") would close the gap.
+  the connect layer resolves by address would close the gap.
 * **`FakeDevice.drop_on` only applies to configuration lines**, so there is no
   way to make a fake device fail a *read*. The "a seed that cannot be read is
   reported and the crawl carries on" test uses a device whose profile does not

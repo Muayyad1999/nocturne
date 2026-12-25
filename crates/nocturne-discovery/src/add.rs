@@ -28,9 +28,12 @@ pub struct Defaults {
     pub tags: Option<Vec<String>>,
     /// The CLI credential to attach. Discovery does not test it — that is a login.
     pub credential_id: Option<String>,
-    /// Override the transport the find suggests (`ssh`, `telnet`, `none`).
+    /// Override the transport the find suggests (`ssh`, `telnet`, `none`;
+    /// empty = as suggested). Anything else is refused, never read as `none`.
     pub transport: Option<String>,
-    /// Switch monitoring on for the added devices.
+    /// Whether the added devices are monitored. Absent = yes. Off, a device
+    /// joins with monitoring switched off but configured (ping, and SNMP with
+    /// the credential that answered), ready for someone to switch it on.
     pub monitor: Option<bool>,
 }
 
@@ -38,8 +41,12 @@ pub struct Defaults {
 #[serde(default)]
 pub struct AddParams {
     pub scan_id: String,
-    /// Addresses from that scan. Empty means every find that is new.
+    /// Addresses from that scan. An empty list asks for nothing and is
+    /// refused: a selection filtered down to nothing must not become
+    /// "everything".
     pub addresses: Vec<String>,
+    /// Every find of the scan that is new, instead of naming addresses.
+    pub all: bool,
     pub defaults: Defaults,
 }
 
@@ -53,6 +60,9 @@ pub struct PreviewRow {
     pub site: String,
     pub role: String,
     pub tags: Vec<String>,
+    /// Whether the device will be monitored once added.
+    pub monitor: bool,
+    /// Whether its monitoring will use SNMP (an agent answered the scan).
     pub monitor_snmp: bool,
     pub snmp_credential_id: Option<String>,
     pub credential_id: Option<String>,
@@ -85,6 +95,7 @@ pub struct Added {
 
 /// Work out what would be created, without creating anything.
 pub fn preview(app: &App, params: &AddParams) -> AppResult<Preview> {
+    transport_override(&params.defaults)?;
     let hosts = chosen(app, params)?;
     let existing: Vec<Device> = app.store().list(DEVICES)?;
     let mut taken: HashSet<String> = existing
@@ -130,7 +141,7 @@ pub fn add(app: &App, params: &AddParams) -> AppResult<Added> {
             tags: Some(row.tags.clone()),
             notes: Some(notes_for(&row)),
             monitor: Some(MonitorSpec {
-                enabled: true,
+                enabled: row.monitor,
                 icmp: true,
                 snmp: row.monitor_snmp,
                 snmp_credential_id: row.snmp_credential_id.clone(),
@@ -161,8 +172,22 @@ pub fn add(app: &App, params: &AddParams) -> AppResult<Added> {
     Ok(added)
 }
 
-/// The finds this call is about: the addresses asked for, or every new find.
+/// The finds this call is about: the addresses asked for, or every new find
+/// when that is what was asked — never because the list came out empty.
 fn chosen(app: &App, params: &AddParams) -> AppResult<Vec<Found>> {
+    match (params.all, params.addresses.is_empty()) {
+        (false, true) => {
+            return Err(AppError::invalid(
+                "no finds were named, so there is nothing to add: list their `addresses`, or ask for every new find of the scan with `all: true`",
+            ));
+        }
+        (true, false) => {
+            return Err(AppError::invalid(
+                "name the `addresses` to add or ask for `all: true`, not both: they are different requests",
+            ));
+        }
+        _ => {}
+    }
     let mut hosts = db::hosts(app, &params.scan_id)?;
     if hosts.is_empty() {
         // Distinguish "no such scan" from "that scan found nothing".
@@ -171,14 +196,20 @@ fn chosen(app: &App, params: &AddParams) -> AppResult<Vec<Found>> {
     // The inventory and the ignore list may have moved since the scan ran, and
     // what is skipped must follow them rather than the scan's own memory.
     crate::scan::refresh(app, &mut hosts)?;
-    if params.addresses.is_empty() {
-        hosts.retain(|host| host.device_id.is_none() && !host.ignored);
+    if params.all {
+        hosts.retain(Found::is_new);
         return Ok(hosts);
     }
     let mut chosen = Vec::new();
     for address in &params.addresses {
         let wanted = address.trim();
-        match hosts.iter().find(|host| host.address == wanted) {
+        // A crawl across a lab and the real network can report one address in
+        // both; only the one on the real network could ever be added.
+        let host = hosts
+            .iter()
+            .find(|host| host.address == wanted && host.lab_id.is_none())
+            .or_else(|| hosts.iter().find(|host| host.address == wanted));
+        match host {
             Some(host) => chosen.push(host.clone()),
             None => {
                 return Err(AppError::not_found(format!(
@@ -189,6 +220,18 @@ fn chosen(app: &App, params: &AddParams) -> AppResult<Vec<Found>> {
         }
     }
     Ok(chosen)
+}
+
+/// The transport the import asks for, if it asks for one. A value nothing can
+/// be made of is refused rather than quietly turned into `none`.
+fn transport_override(defaults: &Defaults) -> AppResult<Option<&str>> {
+    match defaults.transport.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(transport @ ("ssh" | "telnet" | "none")) => Ok(Some(transport)),
+        Some(other) => Err(AppError::invalid(format!(
+            "`{other}` is not a transport a found device can be given: use `ssh`, `telnet` or `none`"
+        ))),
+    }
 }
 
 fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> PreviewRow {
@@ -203,16 +246,28 @@ fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> Previ
         .clone()
         .filter(|role| !role.is_empty())
         .unwrap_or_else(|| found.suggested.role.clone());
-    let transport = defaults
-        .transport
-        .clone()
-        .filter(|transport| !transport.is_empty())
+    // Checked by `preview` before any row is made.
+    let asked = transport_override(defaults).ok().flatten();
+    let transport = asked
+        .map(str::to_string)
         .unwrap_or_else(|| found.suggested.transport.clone());
-    if defaults.transport.is_some() {
+    if let Some(asked) = asked {
         evidence.push(Evidence::new(
             "suggested.transport",
             "user",
-            format!("the import asked for `{transport}` for every device"),
+            format!("the import asked for `{asked}` for every device"),
+        ));
+    }
+    let monitor = defaults.monitor.unwrap_or(true);
+    if let Some(asked) = defaults.monitor {
+        evidence.push(Evidence::new(
+            "monitor",
+            "user",
+            if asked {
+                "the import asked for the devices to be monitored"
+            } else {
+                "the import asked for the devices to join with monitoring off"
+            },
         ));
     }
 
@@ -237,6 +292,14 @@ fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> Previ
             "skip",
             Some(format!("already in the inventory as `{device}`")),
         )
+    } else if found.lab_id.is_some() {
+        (
+            "skip",
+            Some(
+                "it exists only inside a lab, where none of the lab's devices holds it: there is no device on the real network to add"
+                    .to_string(),
+            ),
+        )
     } else if found.ignored {
         ("skip", Some("on the ignore list".to_string()))
     } else {
@@ -256,6 +319,7 @@ fn row(found: &Found, defaults: &Defaults, taken: &mut HashSet<String>) -> Previ
         site,
         role,
         tags: defaults.tags.clone().unwrap_or_default(),
+        monitor,
         monitor_snmp: snmp_credential_id.is_some(),
         snmp_credential_id,
         credential_id: defaults.credential_id.clone(),
@@ -269,7 +333,6 @@ fn transport_of(name: &str) -> Transport {
     match name {
         "ssh" => Transport::Ssh,
         "telnet" => Transport::Telnet,
-        "serial" => Transport::Serial,
         _ => Transport::None,
     }
 }

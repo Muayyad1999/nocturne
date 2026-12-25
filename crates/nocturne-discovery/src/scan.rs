@@ -91,9 +91,9 @@ pub async fn start(app: &App, request: ScanRequest) -> AppResult<Value> {
     .await?;
 
     let ports = parse_ports(&request, &settings)?;
-    if !request.icmp && ports.is_empty() {
+    if !request.icmp && ports.is_empty() && request.snmp_credential_ids.is_empty() {
         return Err(AppError::invalid(
-            "a scan with neither echo requests nor ports has no way to find anything",
+            "a scan with no echo requests, no ports and no SNMP credential has no way to find anything",
         ));
     }
     // Resolving now means a locked vault or a credential without a community
@@ -201,7 +201,7 @@ async fn run(
     }
     if !context.snmp.is_empty() {
         ctx.info(format!(
-            "SNMP will be tried with {} credential(s): {}",
+            "SNMP will be asked of every address, with {} credential(s): {}",
             context.snmp.len(),
             context
                 .snmp
@@ -269,12 +269,13 @@ async fn run(
             );
             async move {
                 ctx.check()?;
-                let found = identify::probe_address(&context, address).await;
+                let mut found = identify::probe_address(&context, address).await;
                 probed.fetch_add(1, Ordering::Relaxed);
-                let Some(mut found) = found else {
+                if !found.alive {
                     return Ok(false);
-                };
-                finish_find(&app, &mut found, known, ignored, "", "");
+                }
+                identify::resolve_name(&context, address, &mut found).await;
+                finish_find(&app, &mut found, known, ignored, "", "", &context.ports);
                 state.push_live(&scan_id, found.clone());
                 let already = streamed.fetch_add(1, Ordering::Relaxed);
                 if already < FOUND_EVENTS {
@@ -339,8 +340,10 @@ async fn run(
                 ),
             );
             identify::attach_mac(&mut found, &neighbours);
-            identify::identify(&context, parsed, &mut found).await;
-            finish_find(&app, &mut found, &known, &ignored, "", "");
+            // Every probe, SNMP included, was already sent to it in the sweep
+            // and went unanswered; only its name is left to ask, of the resolver.
+            identify::resolve_name(&context, parsed, &mut found).await;
+            finish_find(&app, &mut found, &known, &ignored, "", "", &context.ports);
             app.publish(
                 "discovery.found",
                 &json!({"scan_id": scan.id, "host": found}),
@@ -409,7 +412,8 @@ async fn run(
 }
 
 /// The last steps every find goes through, whether it came from a sweep, the
-/// neighbour table or a crawl.
+/// neighbour table or a crawl. `tried` is the TCP ports that were actually
+/// tried on it: none for a find nothing was sent to.
 pub fn finish_find(
     app: &App,
     found: &mut Found,
@@ -417,11 +421,12 @@ pub fn finish_find(
     ignored: &std::collections::HashSet<String>,
     site: &str,
     role: &str,
+    tried: &[u16],
 ) {
     identify::match_profile(app, found);
     known.mark(found);
     found.ignored = ignored.contains(&found.address);
-    identify::suggest(found, site, role);
+    identify::suggest(found, site, role, tried);
 }
 
 async fn neighbour_map(context: &Context) -> HashMap<String, nocturne_netprobe::local::Neighbour> {
@@ -434,13 +439,10 @@ async fn neighbour_map(context: &Context) -> HashMap<String, nocturne_netprobe::
         .collect()
 }
 
-fn summarise(scan: &mut Scan, hosts: &[Found]) {
+pub fn summarise(scan: &mut Scan, hosts: &[Found]) {
     scan.found = hosts.len() as u32;
     scan.identified = hosts.iter().filter(|host| host.identified()).count() as u32;
-    scan.new = hosts
-        .iter()
-        .filter(|host| host.device_id.is_none() && !host.ignored)
-        .count() as u32;
+    scan.new = hosts.iter().filter(|host| host.is_new()).count() as u32;
 }
 
 fn parse_ports(request: &ScanRequest, settings: &DiscoverySettings) -> AppResult<Vec<u16>> {
@@ -463,6 +465,7 @@ pub fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
     let known = Known::load(app)?;
     let ignored = db::ignored_set(app)?;
     for host in hosts {
+        inside_a_lab(&known, host);
         host.device_id = None;
         host.device_name = None;
         host.evidence
@@ -473,12 +476,38 @@ pub fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
     Ok(())
 }
 
+/// A find recorded before crawls kept lab addresses off the real network: a
+/// lab device told us about it, yet it carries no `lab_id`, and what it says
+/// answered came from the real network. The address is inside the lab all
+/// the same, and must never be added as a device on the real network.
+fn inside_a_lab(known: &Known, host: &mut Found) {
+    if host.lab_id.is_some() {
+        return;
+    }
+    let Some(told) = host.told_by.clone() else {
+        return;
+    };
+    let Some(lab) = known.lab_of_device(&told.device_id) else {
+        return;
+    };
+    host.lab_id = Some(lab.to_string());
+    let address = host.address.clone();
+    host.say(
+        "lab_id",
+        "lab",
+        format!(
+            "`{}` is a simulated device, so {address} exists only inside its lab. This find was recorded by an earlier version that probed it on the real network: whatever it says answered was not the lab",
+            told.device_name
+        ),
+    );
+}
+
 pub fn get(app: &App, params: &ScanGetParams) -> AppResult<ScanGet> {
     let scan = db::get_scan(app, &params.scan_id)?;
     let mut hosts = db::hosts(app, &params.scan_id)?;
     refresh(app, &mut hosts)?;
     if params.only_new {
-        hosts.retain(|host| host.device_id.is_none() && !host.ignored);
+        hosts.retain(Found::is_new);
     }
     if let Some(query) = params
         .query
@@ -537,6 +566,64 @@ fn haystack(host: &Found) -> String {
     )
 }
 
+/// Forget scans and their finds, stopping any that still run.
+pub fn delete(app: &App, params: &ScanDeleteParams) -> AppResult<Value> {
+    // Id and what the scan covered, for each scan that was there to delete.
+    let mut deleted: Vec<(String, String)> = Vec::new();
+    let mut stopped: Vec<String> = Vec::new();
+    for scan_id in &params.scan_ids {
+        let scan = db::get_scan(app, scan_id).ok();
+        // A scan that is still running is stopped first: deleting its record
+        // while its job writes to it would resurrect it.
+        if let Some(scan) = &scan
+            && scan.state == "running"
+            && !scan.job_id.is_empty()
+            && jobs::cancel(app, &scan.job_id).is_ok()
+        {
+            stopped.push(scan.id.clone());
+        }
+        if db::delete_scan(app, scan_id)? {
+            let targets = scan.map(|scan| scan.targets).unwrap_or_default();
+            deleted.push((scan_id.clone(), targets));
+        }
+    }
+    if !deleted.is_empty() {
+        // A person reading the trail recognises a scan by what it covered;
+        // the ids are there for whoever has to match it to a job.
+        const NAMED: usize = 5;
+        let mut named: Vec<String> = deleted
+            .iter()
+            .take(NAMED)
+            .map(|(id, targets)| match targets.as_str() {
+                "" => format!("`{id}`"),
+                targets => format!("`{targets}`"),
+            })
+            .collect();
+        if deleted.len() > NAMED {
+            named.push(format!("{} more", deleted.len() - NAMED));
+        }
+        app.audit(
+            "discovery.scan_delete",
+            None,
+            format!(
+                "Deleted {} discovery scan(s): {}",
+                deleted.len(),
+                named.join(", ")
+            ),
+            json!({
+                "scan_ids": deleted.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+                "targets": deleted.iter().map(|(_, targets)| targets.as_str()).collect::<Vec<_>>(),
+                "stopped": stopped,
+            }),
+        );
+    }
+    app.publish(
+        "discovery.scans_changed",
+        &json!({"deleted": deleted.len()}),
+    );
+    Ok(json!({"deleted": deleted.len()}))
+}
+
 pub fn register(router: &mut Router) {
     router.add(
         "discovery.scan",
@@ -554,23 +641,6 @@ pub fn register(router: &mut Router) {
     );
     router.add(
         "discovery.scan_delete",
-        |app: App, params: ScanDeleteParams| async move {
-            let mut deleted = 0;
-            for scan_id in &params.scan_ids {
-                // A scan that is still running is stopped first: deleting its
-                // record while its job writes to it would resurrect it.
-                if let Ok(scan) = db::get_scan(&app, scan_id)
-                    && scan.state == "running"
-                    && !scan.job_id.is_empty()
-                {
-                    let _ = jobs::cancel(&app, &scan.job_id);
-                }
-                if db::delete_scan(&app, scan_id)? {
-                    deleted += 1;
-                }
-            }
-            app.publish("discovery.scans_changed", &json!({"deleted": deleted}));
-            Ok(json!({"deleted": deleted}))
-        },
+        |app: App, params: ScanDeleteParams| async move { delete(&app, &params) },
     );
 }

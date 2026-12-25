@@ -15,10 +15,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use nocturne_app::testing::Lab;
+use nocturne_app::testing::{FakeDevice, Lab};
 use nocturne_app::{App, AppResult, Event};
 use nocturne_netprobe::local::{LocalInterface, LocalRoute, Neighbour};
 use nocturne_snmp::Auth;
+use nocturne_transport::serve::{ServerHandle, SessionHandler, SshServerConfig, serve_ssh};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::{self, error::TryRecvError};
@@ -266,6 +267,12 @@ detect:
   sysobjectid: ['1.3.6.1.4.1.99999.1.']
   banner: ['SSH-2.0-TestIOS']
 collect:
+  # The base reads names and states only; matching an address to a device
+  # needs the addresses too.
+  interfaces:
+    - command: show ip interface brief
+      parser: {regex: '(?m)^(?P<name>[A-Z][\w/.\-]+)\s+(?P<ip>\d+\.\d+\.\d+\.\d+)\s+YES\s+\S+\s+(?P<status>administratively down|up|down)\s+(?P<protocol>up|down)\s*$'}
+      map: {name: name, ipv4: "[ip ~ '/32']", admin_up: "status != 'administratively down'", oper_up: "protocol == 'up'"}
   arp:
     - command: show ip arp
       parser: {regex: '(?m)^Internet\s+(?P<ip>\S+)\s+\S+\s+(?P<mac>\S+)\s+ARPA\s+(?P<interface>\S+)\s*$'}
@@ -297,6 +304,69 @@ pub async fn lab(names: &[&str]) -> (Lab, Arc<FakeProbes>) {
     let probes = FakeProbes::new();
     db::state(&lab.app).probes.set(probes.clone());
     (lab, probes)
+}
+
+/// Bridges every SSH session to one fake device.
+struct Console(FakeDevice);
+
+#[async_trait]
+impl SessionHandler for Console {
+    async fn open(
+        &self,
+        _peer: SocketAddr,
+        _user: Option<&str>,
+        _cols: u16,
+        _rows: u16,
+    ) -> Option<nocturne_transport::Connection> {
+        Some(self.0.connection())
+    }
+}
+
+/// A device on the real network, as far as Nocturne can tell: `fake` served
+/// over a real SSH server on loopback, and an inventory device with no lab
+/// reference that reaches it there with the lab's credential. Every fake the
+/// core makes is a lab device (it is reached through the simulator), and a
+/// crawl treats a lab device's neighbours as addresses inside the lab — so a
+/// crawl over the real network is tested from one of these. Keep the handle:
+/// dropping it stops the server.
+pub async fn on_the_network(lab: &Lab, fake: &FakeDevice, site: &str) -> (String, ServerHandle) {
+    let server = serve_ssh(
+        SshServerConfig {
+            bind: "127.0.0.1:0".parse().expect("a loopback address"),
+            users: vec![("admin".into(), "pw".into())],
+            host_key: None,
+            banner: None,
+        },
+        Arc::new(Console(fake.clone())),
+    )
+    .await
+    .expect("an SSH server on loopback");
+    let device = lab
+        .app
+        .rpc(
+            "devices.create",
+            json!({
+                "name": fake.hostname(), "address": "127.0.0.1",
+                "port": server.local_addr().port(), "transport": "ssh",
+                "profile": "test_ios", "credential_id": lab.credential_id, "site": site,
+            }),
+        )
+        .await
+        .expect("the device is created");
+    let id = device["id"].as_str().expect("id").to_string();
+    (id, server)
+}
+
+/// Give a fake device's management interface another address.
+pub fn readdress(fake: &FakeDevice, address: &str) {
+    fake.with(|state| {
+        state
+            .apply(&[
+                "interface Vlan1",
+                &format!("ip address {address} 255.255.255.0"),
+            ])
+            .expect("the fake takes the address")
+    });
 }
 
 /// Start a scan and wait for its job to end. Returns `(scan_id, job)`.
@@ -406,6 +476,21 @@ pub fn ios_sysinfo(name: &str) -> SysInfo {
         sys_name: Some(name.into()),
         uptime_s: Some(864_000),
     }
+}
+
+/// The audit entries recorded as exactly `action`: message and body.
+pub fn audit_entries(app: &App, action: &str) -> Vec<(String, Value)> {
+    app.store()
+        .log_query(&nocturne_app::store::LogQuery {
+            stream: Some("audit".into()),
+            limit: Some(200),
+            ..Default::default()
+        })
+        .expect("the audit trail can be read")
+        .into_iter()
+        .filter(|entry| entry.source == action)
+        .map(|entry| (entry.message, entry.body.unwrap_or(Value::Null)))
+        .collect()
 }
 
 /// The audit entries whose action starts with `prefix`.

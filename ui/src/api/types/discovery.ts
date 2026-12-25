@@ -506,6 +506,8 @@ export interface DiscoveryFinishedEvent {
     probes_sent: number;
     /** Crawls only: devices whose tables were read. */
     seeds_read?: number;
+    /** A scan whose job failed (`state: 'failed'`): why, in the engine's words. */
+    error?: string;
   };
 }
 

@@ -22,13 +22,18 @@
 //! * **turn reverse DNS into a system name, or the other way round.**
 //!   `hostname` and `snmp.sys_name` are different claims by different
 //!   parties; a find can have either, both, or neither.
+//! * **cite a probe that was not sent.** Every evidence line names what the
+//!   value rests on; a fallback says it is one (`address`, `default`).
+//! * **take a lab address for a real one.** An address inside a lab is only
+//!   ever matched to that lab's own devices ([`Known`]), and an address on the
+//!   real network never to a lab device.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use nocturne_app::model::{Device, collections::DEVICES};
+use nocturne_app::model::{Device, Transport, collections::DEVICES};
 use nocturne_app::{App, AppResult, collect, profiles, util};
 use nocturne_drivers::detect;
 use nocturne_drivers::model::{Interface, Kind};
@@ -51,6 +56,23 @@ pub struct Context {
     pub snmp_port: u16,
 }
 
+impl Context {
+    /// What else this context sent to an address that answered only SNMP, as
+    /// the second half of the evidence line that says so.
+    fn unanswered(&self) -> String {
+        match (self.icmp, self.ports.len()) {
+            (true, 0) => "it did not answer an echo request, and no TCP port was tried".into(),
+            (true, tried) => format!(
+                "it answered neither an echo request nor a connection to any of the {tried} TCP port(s) tried"
+            ),
+            (false, 0) => "no echo request was sent and no TCP port was tried".into(),
+            (false, tried) => format!(
+                "no echo request was sent, and none of the {tried} TCP port(s) tried accepted a connection"
+            ),
+        }
+    }
+}
+
 /// The SSH port, where an identification string is read without logging in.
 pub const SSH_PORT: u16 = 22;
 /// The Telnet port, which decides the suggested transport when SSH is closed.
@@ -58,8 +80,14 @@ pub const TELNET_PORT: u16 = 23;
 /// How long a reverse lookup may take.
 const DNS_TIMEOUT: Duration = Duration::from_millis(1500);
 
-/// Probe one address. `None` when nothing answered at all.
-pub async fn probe_address(context: &Context, address: IpAddr) -> Option<Found> {
+/// Probe one address: an echo request, the ports, and SNMP with every
+/// credential the request named. `alive` is false when nothing answered.
+///
+/// SNMP is asked of every address, not only of those that answered an echo
+/// or a port: printers, UPSes and switches behind an ACL often filter both
+/// and answer SNMP, and a sweep given a community is expected to find them.
+/// Each GET takes a permit like any other probe, so the scan's rate bounds it.
+pub async fn probe_address(context: &Context, address: IpAddr) -> Found {
     let mut found = Found {
         address: address.to_string(),
         found_at: util::now_ms(),
@@ -133,18 +161,12 @@ pub async fn probe_address(context: &Context, address: IpAddr) -> Option<Found> 
         });
     }
 
-    if !found.alive {
-        return None;
-    }
-
-    identify(context, address, &mut found).await;
-    Some(found)
+    ask_snmp(context, address, &mut found).await;
+    found
 }
 
-/// The identification half: SNMP, names, MAC, device type. Used by the sweep
-/// and by the crawl, which gets here with a candidate that is already known
-/// to exist because another device said so.
-pub async fn identify(context: &Context, address: IpAddr, found: &mut Found) {
+/// SNMP with the credentials the request named, in order, until one answers.
+async fn ask_snmp(context: &Context, address: IpAddr, found: &mut Found) {
     for credential in context.snmp.iter() {
         context.rate.permit().await;
         let target = SocketAddr::new(address, context.snmp_port);
@@ -180,7 +202,7 @@ pub async fn identify(context: &Context, address: IpAddr, found: &mut Found) {
                     found.say(
                         "alive",
                         "snmp",
-                        "answered SNMP although it answered no echo request and no port",
+                        format!("answered SNMP; {}", context.unanswered()),
                     );
                 }
                 break;
@@ -191,12 +213,17 @@ pub async fn identify(context: &Context, address: IpAddr, found: &mut Found) {
             Err(error) => tracing::trace!(%address, %error, "no SNMP answer"),
         }
     }
+}
 
-    if context.resolve_names {
-        found.hostname = context.probes.reverse_dns(address, DNS_TIMEOUT).await;
-        if let Some(name) = &found.hostname {
-            found.say("hostname", "dns", format!("reverse DNS says `{name}`"));
-        }
+/// Reverse DNS for an address that is there: one that answered, or one a
+/// managed device has in a table. Asked of the resolver, not of the host.
+pub async fn resolve_name(context: &Context, address: IpAddr, found: &mut Found) {
+    if !context.resolve_names {
+        return;
+    }
+    found.hostname = context.probes.reverse_dns(address, DNS_TIMEOUT).await;
+    if let Some(name) = &found.hostname {
+        found.say("hostname", "dns", format!("reverse DNS says `{name}`"));
     }
 }
 
@@ -258,14 +285,16 @@ pub fn match_profile(app: &App, found: &mut Found) {
         .get(&detection.profile_id)
         .map(|platform| platform.profile.name.clone())
         .unwrap_or_else(|| detection.profile_id.clone());
-    let method = match detection.method {
-        detect::DetectMethod::Snmp => "snmp",
-        detect::DetectMethod::Banner => "banner",
-        detect::DetectMethod::Probe => "probe",
+    // The method is which rule fired; the source is the probe that brought
+    // back the text it fired on — the banner is what port 22 volunteered.
+    let (method, source) = match detection.method {
+        detect::DetectMethod::Snmp => ("snmp", "snmp"),
+        detect::DetectMethod::Banner => ("banner", "tcp/22"),
+        detect::DetectMethod::Probe => ("probe", "probe"),
     };
     found.say(
         "profile",
-        method,
+        source,
         format!(
             "the device type `{}` matched on {}",
             detection.profile_id, detection.evidence
@@ -283,8 +312,10 @@ pub fn match_profile(app: &App, found: &mut Found) {
 ///
 /// The name is the device's own (`sysName`), else the short form of its
 /// reverse-DNS name, else the address — in that order, because that is the
-/// order of how much the device itself had to do with the answer.
-pub fn suggest(found: &mut Found, site: &str, role: &str) {
+/// order of how much the device itself had to do with the answer. `tried`
+/// is the TCP ports that were actually tried on it, which is all a transport
+/// suggestion can rest on: a port nobody tried is not a closed port.
+pub fn suggest(found: &mut Found, site: &str, role: &str, tried: &[u16]) {
     let (name, source, detail) = match found
         .snmp
         .as_ref()
@@ -310,25 +341,15 @@ pub fn suggest(found: &mut Found, site: &str, role: &str) {
             ),
             None => (
                 found.address.clone(),
-                "icmp",
+                "address",
                 "nothing named it, so the address is the name".to_string(),
             ),
         },
     };
     found.say("suggested.name", source, detail);
 
-    let open = |port: u16| found.open_ports.iter().any(|entry| entry.port == port);
-    let (transport, reason) = if open(SSH_PORT) {
-        ("ssh", "port 22 is open")
-    } else if open(TELNET_PORT) {
-        ("telnet", "port 22 is closed and port 23 is open")
-    } else {
-        (
-            "none",
-            "neither port 22 nor port 23 is open, so Nocturne would only monitor it",
-        )
-    };
-    found.say("suggested.transport", "tcp", reason);
+    let (transport, source, reason) = suggested_transport(found, tried);
+    found.say("suggested.transport", source, reason);
 
     if !role.is_empty()
         && let Some(told) = found.told_by.clone()
@@ -357,6 +378,40 @@ pub fn suggest(found: &mut Found, site: &str, role: &str) {
     };
 }
 
+/// The transport a find suggests, the source it rests on, and why.
+fn suggested_transport(found: &Found, tried: &[u16]) -> (&'static str, &'static str, String) {
+    let open = |port: u16| found.open_ports.iter().any(|entry| entry.port == port);
+    let tried = |port: u16| tried.contains(&port);
+    if open(SSH_PORT) {
+        return ("ssh", "tcp/22", "port 22 is open".into());
+    }
+    if open(TELNET_PORT) {
+        let reason = if tried(SSH_PORT) {
+            "port 22 did not accept a connection and port 23 did"
+        } else {
+            "port 23 is open (port 22 was not tried)"
+        };
+        return ("telnet", "tcp/23", reason.into());
+    }
+    let (source, reason) = match (tried(SSH_PORT), tried(TELNET_PORT)) {
+        (true, true) => ("tcp", "neither port 22 nor port 23 accepted a connection"),
+        (true, false) => (
+            "tcp/22",
+            "port 22 did not accept a connection and port 23 was not tried",
+        ),
+        (false, true) => (
+            "tcp/23",
+            "port 23 did not accept a connection and port 22 was not tried",
+        ),
+        (false, false) => ("default", "neither port 22 nor port 23 was tried"),
+    };
+    (
+        "none",
+        source,
+        format!("{reason}, so Nocturne would only monitor it"),
+    )
+}
+
 /// The first label of a DNS name: `sw1.campus.example` → `sw1`.
 pub fn short_name(name: &str) -> String {
     name.trim_end_matches('.')
@@ -366,58 +421,131 @@ pub fn short_name(name: &str) -> String {
         .to_string()
 }
 
+/// The lab a device lives in, or `None` for a device on the real network.
+///
+/// A simulated device that names no lab (the inventory does not make one,
+/// but a record can say so) is still not on the real network: it gets a lab
+/// of its own, which no other device shares.
+pub fn lab_of(device: &Device) -> Option<String> {
+    match &device.lab {
+        Some(lab) => Some(lab.lab_id.clone()),
+        None if device.transport == Transport::Sim => Some(format!("sim:{}", device.id)),
+        None => None,
+    }
+}
+
+/// The device an address belongs to, and how Nocturne knows.
+#[derive(Clone, Debug)]
+pub struct Match {
+    pub device_id: String,
+    pub name: String,
+    /// The interface that holds the address, when the match is on a collected
+    /// interface rather than on the address the device is managed by.
+    pub interface: Option<String>,
+}
+
 /// Addresses already in the inventory: the device's own address, and every
 /// address on an interface Nocturne has collected from it.
+///
+/// The real network and each lab are kept apart. A lab's addresses are not
+/// real addresses: one that a lab device holds says nothing about the host
+/// that answers at the same address on the real network, and the other way
+/// round — mixing them would mark a real find as a lab device (and offer
+/// nothing to add), or send a crawl from a simulated table into a real device.
 pub struct Known {
-    by_address: HashMap<String, (String, String)>,
+    real: HashMap<String, Match>,
+    labs: HashMap<String, HashMap<String, Match>>,
+    /// Device id → lab, for the devices that are in one.
+    lab_devices: HashMap<String, String>,
 }
 
 impl Known {
     pub fn load(app: &App) -> AppResult<Known> {
-        let mut by_address = HashMap::new();
+        let mut known = Known {
+            real: HashMap::new(),
+            labs: HashMap::new(),
+            lab_devices: HashMap::new(),
+        };
         let devices: Vec<Device> = app.store().list(DEVICES)?;
         for device in &devices {
+            if let Some(lab) = lab_of(device) {
+                known.lab_devices.insert(device.id.clone(), lab);
+            }
             if let Some(address) = normalise(&device.address) {
-                by_address.insert(address, (device.id.clone(), device.name.clone()));
+                known.scope(lab_of(device)).insert(
+                    address,
+                    Match {
+                        device_id: device.id.clone(),
+                        name: device.name.clone(),
+                        interface: None,
+                    },
+                );
             }
         }
         // A device is often managed by one address and found by another: the
         // addresses of its interfaces are the same device, not a new find.
         for stored in collect::latest_all(app, Kind::Interfaces)? {
-            let Some(device) = devices
-                .iter()
-                .find(|device| device.id == stored.device_id)
-                .map(|device| (device.id.clone(), device.name.clone()))
-            else {
+            let Some(device) = devices.iter().find(|device| device.id == stored.device_id) else {
                 continue;
             };
+            let scope = known.scope(lab_of(device));
             for interface in stored.typed::<Interface>() {
                 for cidr in interface.ipv4.iter().chain(interface.ipv6.iter()) {
                     let address = cidr.split('/').next().unwrap_or_default();
                     if let Some(address) = normalise(address) {
-                        by_address.entry(address).or_insert_with(|| device.clone());
+                        scope.entry(address).or_insert_with(|| Match {
+                            device_id: device.id.clone(),
+                            name: device.name.clone(),
+                            interface: Some(interface.name.clone()),
+                        });
                     }
                 }
             }
         }
-        Ok(Known { by_address })
+        Ok(known)
     }
 
-    pub fn get(&self, address: &str) -> Option<&(String, String)> {
-        normalise(address).and_then(|address| self.by_address.get(&address))
-    }
-
-    /// Mark a find that Nocturne already manages.
-    pub fn mark(&self, found: &mut Found) {
-        if let Some((id, name)) = self.get(&found.address) {
-            found.device_id = Some(id.clone());
-            found.device_name = Some(name.clone());
-            found.say(
-                "device_id",
-                "inventory",
-                format!("`{name}` is already in the inventory with this address"),
-            );
+    fn scope(&mut self, lab: Option<String>) -> &mut HashMap<String, Match> {
+        match lab {
+            None => &mut self.real,
+            Some(lab) => self.labs.entry(lab).or_default(),
         }
+    }
+
+    /// The device that holds `address`: on the real network when `lab` is
+    /// `None`, else among that lab's own devices.
+    pub fn get(&self, lab: Option<&str>, address: &str) -> Option<&Match> {
+        let address = normalise(address)?;
+        match lab {
+            None => self.real.get(&address),
+            Some(lab) => self.labs.get(lab)?.get(&address),
+        }
+    }
+
+    /// The lab a device of the inventory is in, if it is in one.
+    pub fn lab_of_device(&self, device_id: &str) -> Option<&str> {
+        self.lab_devices.get(device_id).map(String::as_str)
+    }
+
+    /// Mark a find that Nocturne already manages, in the find's own world.
+    pub fn mark(&self, found: &mut Found) {
+        let Some(hit) = self.get(found.lab_id.as_deref(), &found.address).cloned() else {
+            return;
+        };
+        let whose = if found.lab_id.is_some() {
+            format!("`{}`, a device of the same lab,", hit.name)
+        } else {
+            format!("`{}`", hit.name)
+        };
+        let detail = match &hit.interface {
+            None => format!("{whose} is in the inventory at this address"),
+            Some(interface) => format!(
+                "{whose} is in the inventory, and its interface {interface} holds this address (as last collected)"
+            ),
+        };
+        found.device_id = Some(hit.device_id);
+        found.device_name = Some(hit.name);
+        found.say("device_id", "inventory", detail);
     }
 }
 

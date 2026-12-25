@@ -1,0 +1,27 @@
+/* Cells of the finds table: quiet where nothing was measured. */
+
+.missing,
+.quiet,
+.unit {
+  color: var(--text-3);
+}
+
+.unknown {
+  color: var(--text-2);
+  font-style: italic;
+}
+
+.device {
+  display: inline-flex;
+  border-radius: var(--radius-badge);
+  text-decoration: none;
+}
+
+.device:hover {
+  filter: brightness(1.15);
+}
+
+.device:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}

@@ -104,6 +104,64 @@ async fn deleting_a_running_scan_stops_it_first() {
 }
 
 #[tokio::test]
+async fn deleting_scans_leaves_an_audit_entry_that_names_them() {
+    let (lab, probes) = support::lab(&[]).await;
+    probes.host("10.0.0.1", FakeHost::alive());
+    let mut ids = Vec::new();
+    for targets in ["10.0.0.1", "10.0.0.1-10.0.0.2"] {
+        let (scan_id, _) = support::scan(&lab.app, json!({"targets": targets, "ports": ""}))
+            .await
+            .unwrap();
+        ids.push(scan_id);
+    }
+
+    let answer = lab
+        .app
+        .rpc(
+            "discovery.scan_delete",
+            json!({"scan_ids": [ids[0], ids[1], "no-such-scan"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(answer["deleted"], 2);
+
+    let entries = support::audit_entries(&lab.app, "discovery.scan_delete");
+    assert_eq!(entries.len(), 1, "one delete, one entry: {entries:?}");
+    let (message, body) = &entries[0];
+    assert!(message.contains("Deleted 2 discovery scan"), "{message}");
+    assert!(
+        message.contains("`10.0.0.1-10.0.0.2`"),
+        "a person reading the trail sees which scans: {message}"
+    );
+    let mut named: Vec<&str> = body["scan_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
+    named.sort_unstable();
+    let mut deleted: Vec<&str> = ids.iter().map(String::as_str).collect();
+    deleted.sort_unstable();
+    assert_eq!(
+        named, deleted,
+        "the scans that were deleted, and not the id that matched nothing"
+    );
+
+    // A delete that matched nothing changed nothing, so it records nothing.
+    lab.app
+        .rpc(
+            "discovery.scan_delete",
+            json!({"scan_ids": ["no-such-scan"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        support::audit_entries(&lab.app, "discovery.scan_delete").len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn a_scan_interrupted_by_a_restart_is_not_left_running() {
     let dir = tempfile::tempdir().unwrap();
     let interrupted = Scan {

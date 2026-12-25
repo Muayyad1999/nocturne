@@ -1,0 +1,140 @@
+/* The new-scan drawer: one column of fields, groups named like fields. */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+}
+
+.note,
+.quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.quiet {
+  color: var(--text-3);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-12);
+}
+
+.more {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-12);
+  margin-bottom: var(--sp-12);
+}
+
+.checks,
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+/* Matches the label of a Field, so a group reads as one. */
+.groupLabel {
+  margin: 0;
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.groupHint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.groupHint[data-invalid] {
+  color: var(--crit);
+}
+
+.suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding: var(--sp-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-1);
+}
+
+.suggestionsTitle {
+  margin: 0;
+  color: var(--text-1);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.suggestionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-12);
+}
+
+.problem {
+  display: block;
+  margin-top: var(--sp-2);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+}
+
+.seeds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.seedName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.switchRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.warning,
+.error {
+  margin: 0;
+  padding: var(--sp-6) var(--sp-8);
+  border-left: 2px solid var(--warn);
+  background: var(--warn-soft);
+  color: var(--text-1);
+  font-size: var(--fs-12);
+}
+
+.error {
+  border-left-color: var(--crit);
+  background: var(--crit-soft);
+}

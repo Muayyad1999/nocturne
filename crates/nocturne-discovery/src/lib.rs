@@ -37,14 +37,22 @@
 //! 5. **Discovery never tries credentials against a device it merely found.**
 //!    There is no login anywhere in this crate. SNMP is attempted only with
 //!    the credentials the request names, because a scan without an SNMP
-//!    community can identify almost nothing; the SSH banner is read from
-//!    what the server volunteers before any authentication; and the only
-//!    devices whose command line is used are the ones already in the
+//!    community can identify almost nothing (and then of every address, since
+//!    plenty of devices answer SNMP and nothing else); the SSH banner is read
+//!    from what the server volunteers before any authentication; and the
+//!    only devices whose command line is used are the ones already in the
 //!    inventory, through the core's read-only gate (`collect::run`), during
 //!    a crawl the user asked for.
-//! 6. **A find is a proposal.** `discovery.add` is a separate, explicit act,
-//!    it creates devices through `inventory::create` like any other import,
-//!    and it still logs in nowhere.
+//! 6. **A lab address is not a real address.** A crawl that reads a lab
+//!    device's tables sends nothing to the addresses they name — not an echo,
+//!    not a connection, not an SNMP GET, not a reverse lookup — and matches
+//!    them only to that lab's own devices. A sweep's finds are on the real
+//!    network and are never matched to a lab device. The leash of rule 3
+//!    holds for a crawl's candidates on the real network as for a sweep's.
+//! 7. **A find is a proposal.** `discovery.add` is a separate, explicit act
+//!    on the finds a person names (or on all the new ones, when that is
+//!    asked for in so many words), it creates devices through
+//!    `inventory::create` like any other import, and it still logs in nowhere.
 //!
 //! # What identification refuses to guess
 //!

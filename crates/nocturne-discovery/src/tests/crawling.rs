@@ -1,27 +1,48 @@
 //! Discovery from what is already known: neighbour tables, ARP caches and
 //! routing tables of devices already in the inventory.
 //!
-//! The lab is three fake switches whose CDP tables point at each other, and
-//! whose management addresses Nocturne does not know yet. Reading a table is
-//! a real CLI session against the fake device through the core's collector.
+//! Two worlds, kept apart. On the real network the fakes are three switches
+//! whose CDP tables point at each other and whose management addresses
+//! Nocturne does not know yet; the seeds are served over SSH on loopback, so
+//! reading a table is a real CLI session, and the candidates are probed
+//! through the test's probe layer. Inside a lab the same fakes are lab
+//! devices, reached through the simulator, and what their tables name exists
+//! only inside the lab: nothing is ever sent to it.
 
 use nocturne_app::jobs::JobState;
 use nocturne_app::model::{Device, collections::DEVICES};
-use nocturne_app::testing::{FakeNeighbor, Lab};
+use nocturne_app::testing::{FakeDevice, FakeNeighbor, Lab};
+use nocturne_transport::serve::ServerHandle;
 use serde_json::{Value, json};
 
 use super::support::{self, FakeHost, FakeProbes};
+use crate::db;
+use crate::model::{Found, Scan, ToldBy};
 use std::sync::Arc;
 
 /// SW1 knows SW2, SW2 knows SW1 and SW3, SW3 knows SW2 — a chain, with a
-/// loop back along it, which is what a real campus looks like.
-async fn chain() -> (Lab, Arc<FakeProbes>, String) {
-    let (lab, probes) = support::lab(&["SW1", "SW2", "SW3"]).await;
+/// loop back along it, which is what a real campus looks like. Only SW1 is
+/// managed, on the real network, and by an address none of the tables
+/// mention.
+struct Chain {
+    lab: Lab,
+    probes: Arc<FakeProbes>,
+    community: String,
+    sw1: String,
+    fakes: Vec<FakeDevice>,
+    servers: Vec<ServerHandle>,
+}
+
+async fn chain() -> Chain {
+    let (lab, probes) = support::lab(&[]).await;
     let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    let fakes: Vec<FakeDevice> = ["SW1", "SW2", "SW3"]
+        .into_iter()
+        .map(FakeDevice::new)
+        .collect();
 
     neighbours(
-        &lab,
-        "SW1",
+        &fakes[0],
         &[(
             "GigabitEthernet0/1",
             "SW2.campus.example",
@@ -30,8 +51,7 @@ async fn chain() -> (Lab, Arc<FakeProbes>, String) {
         )],
     );
     neighbours(
-        &lab,
-        "SW2",
+        &fakes[1],
         &[
             (
                 "GigabitEthernet0/1",
@@ -48,8 +68,7 @@ async fn chain() -> (Lab, Arc<FakeProbes>, String) {
         ],
     );
     neighbours(
-        &lab,
-        "SW3",
+        &fakes[2],
         &[(
             "GigabitEthernet0/1",
             "SW2.campus.example",
@@ -58,20 +77,7 @@ async fn chain() -> (Lab, Arc<FakeProbes>, String) {
         )],
     );
 
-    // Only SW1 is managed, and by an address none of the tables mention.
-    let sw1 = lab.id("SW1");
-    lab.app
-        .rpc(
-            "devices.update",
-            json!({"id": sw1, "address": "192.168.1.1", "site": "HQ"}),
-        )
-        .await
-        .unwrap();
-    // SW2 and SW3 are not in the inventory for this test: they are what the
-    // crawl is supposed to find.
-    let ids = [lab.id("SW2"), lab.id("SW3")].to_vec();
-    assert_eq!(nocturne_app::inventory::delete(&lab.app, &ids).unwrap(), 2);
-
+    let (sw1, server) = support::on_the_network(&lab, &fakes[0], "HQ").await;
     probes
         .host(
             "10.0.0.2",
@@ -85,11 +91,18 @@ async fn chain() -> (Lab, Arc<FakeProbes>, String) {
                 .port(22, Some("SSH-2.0-TestIOS"))
                 .snmp("public", support::ios_sysinfo("SW3")),
         );
-    (lab, probes, community)
+    Chain {
+        lab,
+        probes,
+        community,
+        sw1,
+        fakes,
+        servers: vec![server],
+    }
 }
 
-fn neighbours(lab: &Lab, name: &str, entries: &[(&str, &str, &str, &str)]) {
-    lab.fake(name).with(|state| {
+fn neighbours(fake: &FakeDevice, entries: &[(&str, &str, &str, &str)]) {
+    fake.with(|state| {
         state.neighbors.clear();
         for (local, device, address, _capabilities) in entries {
             state.neighbors.push(FakeNeighbor {
@@ -142,15 +155,15 @@ async fn crawl(lab: &Lab, params: Value) -> (String, nocturne_app::jobs::Job) {
 
 #[tokio::test]
 async fn a_crawl_finds_the_neighbours_of_a_seed_and_says_which_device_told_it() {
-    let (lab, _probes, community) = chain().await;
-    let sw1 = lab.id("SW1");
+    let chain = chain().await;
+    let lab = &chain.lab;
 
     let (scan_id, job) = crawl(
-        &lab,
+        lab,
         json!({
-            "seed_device_ids": [sw1],
+            "seed_device_ids": [chain.sw1],
             "depth": 1,
-            "credential_ids": [community],
+            "credential_ids": [chain.community],
             "use_arp": false,
         }),
     )
@@ -173,6 +186,15 @@ async fn a_crawl_finds_the_neighbours_of_a_seed_and_says_which_device_told_it() 
         ["10.0.0.2"],
         "one level out from SW1 is SW2 and nothing else"
     );
+    assert!(
+        chain
+            .probes
+            .sent()
+            .iter()
+            .all(|sent| sent.address == "10.0.0.2"),
+        "the seed is read, not probed: {:?}",
+        chain.probes.sent()
+    );
 
     let sw2 = support::host_at(&hosts, "10.0.0.2");
     assert_eq!(sw2["told_by"]["device_name"], "SW1");
@@ -180,6 +202,8 @@ async fn a_crawl_finds_the_neighbours_of_a_seed_and_says_which_device_told_it() 
     assert_eq!(sw2["told_by"]["local_interface"], "GigabitEthernet0/1");
     assert_eq!(sw2["told_by"]["reported_name"], "SW2.campus.example");
     assert_eq!(sw2["path"], json!(["SW1"]));
+    assert_eq!(sw2["alive"], true, "it answered the probes sent to it");
+    assert_eq!(sw2["lab_id"], json!(null), "a real device told us about it");
     assert_eq!(sw2["profile"]["id"], "test_ios");
     assert_eq!(sw2["suggested"]["name"], "SW2");
     assert_eq!(
@@ -203,22 +227,22 @@ async fn a_crawl_finds_the_neighbours_of_a_seed_and_says_which_device_told_it() 
 
 #[tokio::test]
 async fn what_a_crawl_adds_carries_the_seeds_credential_site_and_profile() {
-    let (lab, _probes, community) = chain().await;
-    let sw1 = lab.id("SW1");
+    let chain = chain().await;
+    let lab = &chain.lab;
     let seed_credential = lab
         .app
         .store()
-        .get::<Device>(DEVICES, &sw1)
+        .get::<Device>(DEVICES, &chain.sw1)
         .unwrap()
         .unwrap()
         .credential_id;
 
     let (_scan_id, job) = crawl(
-        &lab,
+        lab,
         json!({
-            "seed_device_ids": [sw1],
+            "seed_device_ids": [chain.sw1],
             "depth": 1,
-            "credential_ids": [community],
+            "credential_ids": [chain.community],
             "add": true,
             "use_arp": false,
         }),
@@ -246,6 +270,7 @@ async fn what_a_crawl_adds_carries_the_seeds_credential_site_and_profile() {
         "and the seed's credential, which is the only login anyone said it may use"
     );
     assert!(added.monitor.snmp && added.monitor.enabled);
+    assert!(added.lab.is_none(), "a device on the real network");
     assert!(added.notes.contains("neighbour crawl"), "{}", added.notes);
     assert!(
         job.log
@@ -260,28 +285,25 @@ async fn what_a_crawl_adds_carries_the_seeds_credential_site_and_profile() {
 
 #[tokio::test]
 async fn a_crawl_goes_through_the_devices_it_reaches_and_never_round_a_loop() {
-    let (lab, _probes, community) = chain().await;
-    let sw1 = lab.id("SW1");
-    // SW2 is managed (by the address its neighbours report), so the crawl can
-    // read it in turn — which is the only way to reach SW3.
-    let sw2 = lab
-        .app
-        .rpc(
-            "devices.create",
-            json!({
-                "name": "SW2", "address": "10.0.0.2", "profile": "test_ios",
-                "credential_id": lab.credential_id, "site": "HQ",
-                "lab": {"lab_id": "testlab", "node": "SW2"},
-            }),
-        )
-        .await
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let mut chain = chain().await;
+    let lab = &chain.lab;
+    let (sw1, community) = (chain.sw1.clone(), chain.community.clone());
+    // SW2 is managed too, by another address than the one its neighbours
+    // report — which Nocturne knows because it collected the interface. The
+    // crawl can read it in turn, and that is the only way to reach SW3.
+    let (sw2, server) = support::on_the_network(lab, &chain.fakes[1], "HQ").await;
+    chain.servers.push(server);
+    nocturne_app::collect::store(
+        &lab.app,
+        &sw2,
+        nocturne_drivers::model::Kind::Interfaces,
+        vec![json!({"name": "Vlan1", "ipv4": ["10.0.0.2/24"]})],
+        "cli",
+    )
+    .unwrap();
 
     let (scan_id, job) = crawl(
-        &lab,
+        lab,
         json!({
             "seed_device_ids": [sw1],
             "depth": 3,
@@ -306,7 +328,7 @@ async fn a_crawl_goes_through_the_devices_it_reaches_and_never_round_a_loop() {
     assert_eq!(
         addresses,
         ["10.0.0.1", "10.0.0.2", "10.0.0.3"],
-        "SW2 (already managed), SW3 beyond it, and — honestly — SW1 itself, which Nocturne manages at 192.168.1.1 and has never been asked what its other addresses are"
+        "SW2 (already managed), SW3 beyond it, and — honestly — SW1 itself, which Nocturne manages at another address and has never been asked what its other addresses are"
     );
     assert_eq!(support::host_at(&hosts, "10.0.0.2")["device_id"], sw2);
     assert_eq!(
@@ -340,7 +362,6 @@ async fn a_crawl_goes_through_the_devices_it_reaches_and_never_round_a_loop() {
         2,
         "nothing was added: `add` was not asked for"
     );
-    assert!(!sw2.is_empty(), "SW2 has an id");
 
     // Once SW1's interfaces have been collected, the address its neighbour
     // reports is recognised as SW1 and stops being offered as a find.
@@ -353,7 +374,7 @@ async fn a_crawl_goes_through_the_devices_it_reaches_and_never_round_a_loop() {
     )
     .unwrap();
     let (scan_id, _) = crawl(
-        &lab,
+        lab,
         json!({
             "seed_device_ids": [sw1], "depth": 3,
             "credential_ids": [community], "use_arp": false,
@@ -385,14 +406,14 @@ async fn a_crawl_goes_through_the_devices_it_reaches_and_never_round_a_loop() {
 
 #[tokio::test]
 async fn depth_bounds_how_far_a_crawl_goes() {
-    let (lab, _probes, community) = chain().await;
-    let sw1 = lab.id("SW1");
+    let chain = chain().await;
+    let lab = &chain.lab;
 
     // Depth 1 with adding reaches SW2 and stops: SW3 is one hop further.
     let (scan_id, _) = crawl(
-        &lab,
+        lab,
         json!({
-            "seed_device_ids": [sw1], "depth": 1, "credential_ids": [community],
+            "seed_device_ids": [chain.sw1], "depth": 1, "credential_ids": [chain.community],
             "add": true, "use_arp": false,
         }),
     )
@@ -410,9 +431,9 @@ async fn depth_bounds_how_far_a_crawl_goes() {
         .await
         .unwrap();
     let (scan_id, _) = crawl(
-        &lab,
+        lab,
         json!({
-            "seed_device_ids": [sw1], "depth": 9, "credential_ids": [community],
+            "seed_device_ids": [chain.sw1], "depth": 9, "credential_ids": [chain.community],
             "add": true, "use_arp": false,
         }),
     )
@@ -434,13 +455,14 @@ async fn depth_bounds_how_far_a_crawl_goes() {
 
 #[tokio::test]
 async fn a_candidate_no_profile_recognises_is_neither_added_nor_crawled_into() {
-    let (lab, probes) = support::lab(&["SW1"]).await;
+    let (lab, probes) = support::lab(&[]).await;
     let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    let fake = FakeDevice::new("SW1");
     neighbours(
-        &lab,
-        "SW1",
+        &fake,
         &[("GigabitEthernet0/1", "mystery-box", "10.0.0.50", "Host")],
     );
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
     // It answers, but nothing about it matches a device type.
     probes.host(
         "10.0.0.50",
@@ -450,7 +472,7 @@ async fn a_candidate_no_profile_recognises_is_neither_added_nor_crawled_into() {
     let (scan_id, job) = crawl(
         &lab,
         json!({
-            "seed_device_ids": [lab.id("SW1")], "depth": 2,
+            "seed_device_ids": [sw1], "depth": 2,
             "credential_ids": [community], "add": true, "use_arp": false,
         }),
     )
@@ -478,10 +500,10 @@ async fn a_candidate_no_profile_recognises_is_neither_added_nor_crawled_into() {
 
 #[tokio::test]
 async fn a_candidate_that_answers_nothing_is_still_reported_with_who_knows_it() {
-    let (lab, _probes) = support::lab(&["SW1"]).await;
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
     neighbours(
-        &lab,
-        "SW1",
+        &fake,
         &[(
             "GigabitEthernet0/1",
             "SW2.campus.example",
@@ -489,10 +511,11 @@ async fn a_candidate_that_answers_nothing_is_still_reported_with_who_knows_it() 
             "Switch",
         )],
     );
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
 
     let (scan_id, job) = crawl(
         &lab,
-        json!({"seed_device_ids": [lab.id("SW1")], "depth": 1, "use_arp": false}),
+        json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": false, "add": true}),
     )
     .await;
     assert_eq!(job.state, JobState::Succeeded);
@@ -511,12 +534,31 @@ async fn a_candidate_that_answers_nothing_is_still_reported_with_who_knows_it() 
         support::evidence_for(silent, "alive")
     );
     assert_eq!(silent["told_by"]["device_name"], "SW1");
+    assert!(
+        !probes.sent_of("echo").is_empty(),
+        "it was asked, and said nothing"
+    );
+    assert!(
+        job.log.iter().any(
+            |line| line.message.contains("10.0.0.2") && line.message.contains("did not answer")
+        ),
+        "the job log does not say it answered when it did not: {:?}",
+        job.log
+    );
+    assert!(
+        !job.log
+            .iter()
+            .any(|line| line.message.contains("10.0.0.2") && line.message.contains("answered but")),
+        "{:?}",
+        job.log
+    );
 }
 
 #[tokio::test]
 async fn an_arp_cache_contributes_hosts_with_the_mac_the_device_knows() {
-    let (lab, probes) = support::lab(&["SW1"]).await;
-    lab.fake("SW1").with(|state| {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    fake.with(|state| {
         state.neighbors.clear();
         state.outputs.insert(
             "show cdp neighbors detail".to_string(),
@@ -530,11 +572,12 @@ async fn an_arp_cache_contributes_hosts_with_the_mac_the_device_knows() {
                 .to_string(),
         );
     });
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
     probes.host("10.0.0.60", FakeHost::alive());
 
     let (scan_id, job) = crawl(
         &lab,
-        json!({"seed_device_ids": [lab.id("SW1")], "depth": 1, "use_arp": true}),
+        json!({"seed_device_ids": [sw1], "depth": 1, "use_arp": true}),
     )
     .await;
     assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
@@ -560,12 +603,13 @@ async fn an_arp_cache_contributes_hosts_with_the_mac_the_device_knows() {
 
 #[tokio::test]
 async fn a_seed_that_cannot_be_read_is_reported_and_the_crawl_carries_on() {
-    let (lab, probes) = support::lab(&["SW1"]).await;
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
     neighbours(
-        &lab,
-        "SW1",
+        &fake,
         &[("GigabitEthernet0/1", "SW9", "10.0.0.9", "Switch")],
     );
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
     // A device whose device type is not loaded cannot be read at all.
     let ghost = lab
         .app
@@ -582,7 +626,7 @@ async fn a_seed_that_cannot_be_read_is_reported_and_the_crawl_carries_on() {
 
     let (scan_id, job) = crawl(
         &lab,
-        json!({"seed_device_ids": [ghost, lab.id("SW1")], "depth": 1, "use_arp": false}),
+        json!({"seed_device_ids": [ghost, sw1], "depth": 1, "use_arp": false}),
     )
     .await;
     assert_eq!(
@@ -620,4 +664,462 @@ async fn crawling_with_no_seeds_at_all_is_refused() {
         .await
         .unwrap_err();
     assert_eq!(error.code, "not_found");
+}
+
+// ------------------------------------------------------------------- labs
+
+/// The same chain inside a lab: SW1, SW2 and SW3 are lab devices, reached
+/// through the simulator, and SW1 also knows PRN1 — a node of the lab that has
+/// no command line, so it is no device of the inventory. The probe layer
+/// would answer for every one of their addresses, as this machine's egress
+/// proxy answers TCP 80 and 443 for any address: whatever is sent, a reply
+/// comes back, so the only honest outcome is that nothing is sent.
+async fn lab_chain() -> (Lab, Arc<FakeProbes>, String) {
+    let (lab, probes) = support::lab(&["SW1", "SW2", "SW3"]).await;
+    let community = support::snmp_credential(&lab.app, "campus-ro", "public").await;
+    for (name, address) in [
+        ("SW1", "10.0.0.1"),
+        ("SW2", "10.0.0.2"),
+        ("SW3", "10.0.0.3"),
+    ] {
+        support::readdress(lab.fake(name), address);
+    }
+    neighbours(
+        lab.fake("SW1"),
+        &[
+            (
+                "GigabitEthernet0/1",
+                "SW2.campus.example",
+                "10.0.0.2",
+                "Switch IGMP",
+            ),
+            ("GigabitEthernet0/24", "PRN1", "10.0.0.50", "Host"),
+        ],
+    );
+    neighbours(
+        lab.fake("SW2"),
+        &[
+            (
+                "GigabitEthernet0/1",
+                "SW1.campus.example",
+                "10.0.0.1",
+                "Switch IGMP",
+            ),
+            (
+                "GigabitEthernet0/2",
+                "SW3.campus.example",
+                "10.0.0.3",
+                "Switch IGMP",
+            ),
+        ],
+    );
+    neighbours(
+        lab.fake("SW3"),
+        &[(
+            "GigabitEthernet0/1",
+            "SW2.campus.example",
+            "10.0.0.2",
+            "Switch IGMP",
+        )],
+    );
+    for address in ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.50"] {
+        probes.host(
+            address,
+            FakeHost::alive()
+                .port(22, Some("SSH-2.0-TestIOS"))
+                .port(80, Some("HTTP/1.1 426 Upgrade Required"))
+                .snmp("public", support::ios_sysinfo("REAL"))
+                .ptr("somebody-else.example"),
+        );
+    }
+    (lab, probes, community)
+}
+
+#[tokio::test]
+async fn a_crawl_from_a_lab_device_sends_nothing_and_names_the_lab_devices_it_meets() {
+    let (lab, probes, community) = lab_chain().await;
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({
+            "seed_device_ids": [lab.id("SW1")],
+            "depth": 3,
+            "credential_ids": [community],
+            "use_arp": false,
+        }),
+    )
+    .await;
+    assert_eq!(
+        job.state,
+        JobState::Succeeded,
+        "{:?} {:?}",
+        job.error,
+        job.log
+    );
+    assert_eq!(
+        probes.sent(),
+        [],
+        "not an echo, a connection, an SNMP GET or a reverse lookup: the addresses exist only inside the lab"
+    );
+
+    let read = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+        .await
+        .unwrap();
+    assert_eq!(read["scan"]["probes_sent"], 0);
+    assert_eq!(read["scan"]["probed"], 0);
+    let hosts = read["hosts"].as_array().unwrap().clone();
+    let addresses: Vec<&str> = hosts
+        .iter()
+        .map(|host| host["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(addresses, ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.50"]);
+
+    // Each address a lab device reported is matched to the lab device that
+    // holds it, read through the simulator.
+    for (address, name) in [
+        ("10.0.0.1", "SW1"),
+        ("10.0.0.2", "SW2"),
+        ("10.0.0.3", "SW3"),
+    ] {
+        let host = support::host_at(&hosts, address);
+        assert_eq!(host["device_id"], lab.id(name), "{host:#}");
+        assert_eq!(host["device_name"], name);
+        assert_eq!(host["lab_id"], "testlab");
+        assert_eq!(host["via"], "neighbor");
+        assert_eq!(
+            host["alive"], false,
+            "nothing it sent proved it alive, so nothing says it is"
+        );
+        assert!(support::evidence_for(host, "alive").is_empty(), "{host:#}");
+        assert_eq!(host["open_ports"], json!([]));
+        assert_eq!(host["snmp"], json!(null));
+        assert_eq!(
+            host["hostname"],
+            json!(null),
+            "no resolver was asked about a lab address"
+        );
+    }
+    let sw3 = support::host_at(&hosts, "10.0.0.3");
+    assert_eq!(
+        sw3["path"],
+        json!(["SW1", "SW2"]),
+        "the crawl went through SW2"
+    );
+
+    // PRN1 is in the lab but is none of its devices: it is named by the
+    // table that told us, and said to exist only inside the lab.
+    let printer = support::host_at(&hosts, "10.0.0.50");
+    assert_eq!(printer["device_id"], json!(null));
+    assert_eq!(printer["lab_id"], "testlab");
+    assert_eq!(printer["alive"], false);
+    assert_eq!(printer["via"], "neighbor");
+    assert_eq!(printer["told_by"]["reported_name"], "PRN1");
+    assert!(support::evidence_for(printer, "alive").is_empty());
+    let lab_line = support::evidence_for(printer, "lab_id");
+    assert!(
+        lab_line.len() == 1
+            && lab_line[0].starts_with("lab: ")
+            && lab_line[0].contains("only inside")
+            && lab_line[0].contains("nothing was sent to it on the real network"),
+        "{lab_line:?}"
+    );
+    assert_eq!(
+        read["scan"]["new"], 0,
+        "an address inside a lab is nothing discovery could add"
+    );
+    let new = lab
+        .app
+        .rpc(
+            "discovery.scan_get",
+            json!({"scan_id": scan_id, "only_new": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(new["hosts"], json!([]));
+}
+
+#[tokio::test]
+async fn a_lab_crawl_that_may_add_adds_nothing_and_says_why() {
+    let (lab, probes, community) = lab_chain().await;
+    let before = lab.app.store().list::<Device>(DEVICES).unwrap().len();
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({
+            "seed_device_ids": [lab.id("SW1")],
+            "depth": 1,
+            "credential_ids": [community],
+            "add": true,
+            "use_arp": false,
+        }),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(probes.sent(), []);
+    assert_eq!(
+        lab.app.store().list::<Device>(DEVICES).unwrap().len(),
+        before,
+        "nothing inside a lab is added as a device on the real network"
+    );
+    assert!(
+        job.log
+            .iter()
+            .any(|line| line.message.contains("10.0.0.50") && line.message.contains("inside")),
+        "the job log says why PRN1 was not added: {:?}",
+        job.log
+    );
+
+    // And asking for it by hand is refused with the same reason.
+    let added = lab
+        .app
+        .rpc(
+            "discovery.add",
+            json!({"scan_id": scan_id, "addresses": ["10.0.0.50"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(added["created"], json!([]));
+    assert!(
+        added["skipped"][0]["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("inside a lab")),
+        "{added}"
+    );
+}
+
+#[tokio::test]
+async fn a_lab_address_is_never_taken_for_a_device_on_the_real_network() {
+    let (lab, probes, community) = lab_chain().await;
+    // A device on the real network that happens to use an address the lab
+    // uses too. It is monitor-only, so nothing could log into it anyway.
+    let real = lab
+        .app
+        .rpc(
+            "devices.create",
+            json!({"name": "REAL-10-0-0-2", "address": "10.0.0.2", "transport": "none"}),
+        )
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A crawl inside the lab: 10.0.0.2 is SW2 there, not the real device —
+    // which is never read on the strength of a simulated table.
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({
+            "seed_device_ids": [lab.id("SW1")], "depth": 2,
+            "credential_ids": [community], "use_arp": false,
+        }),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(probes.sent(), []);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(
+        support::host_at(&hosts, "10.0.0.2")["device_id"],
+        lab.id("SW2")
+    );
+    assert!(
+        !job.log
+            .iter()
+            .any(|line| line.message.contains("REAL-10-0-0-2")),
+        "the real device was never read: {:?}",
+        job.log
+    );
+
+    // A sweep of the real network: whatever answers at 10.0.0.2 is the real
+    // device, and whatever answers at 10.0.0.3 is new, although SW3's
+    // interfaces hold that address inside the lab.
+    nocturne_app::collect::store(
+        &lab.app,
+        &lab.id("SW3"),
+        nocturne_drivers::model::Kind::Interfaces,
+        vec![json!({"name": "Vlan1", "ipv4": ["10.0.0.3/24"]})],
+        "lab",
+    )
+    .unwrap();
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.2, 10.0.0.3", "ports": ""}),
+    )
+    .await
+    .unwrap();
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(support::host_at(&hosts, "10.0.0.2")["device_id"], real);
+    assert_eq!(
+        support::host_at(&hosts, "10.0.0.3")["device_id"],
+        json!(null),
+        "SW3 holds 10.0.0.3 only inside the lab"
+    );
+    assert_eq!(support::host_at(&hosts, "10.0.0.3")["lab_id"], json!(null));
+}
+
+#[tokio::test]
+async fn a_lab_find_recorded_before_the_lab_rule_is_never_added_to_the_real_network() {
+    let (lab, _probes) = support::lab(&["SW1"]).await;
+    // What a crawl from a lab device stored before it kept lab addresses off
+    // the real network: SW1's neighbour, probed for real, and "answering" on
+    // port 80 because this machine's egress proxy answers any address there.
+    let scan = Scan {
+        id: "legacy".into(),
+        kind: "crawl".into(),
+        targets: "SW1".into(),
+        state: "finished".into(),
+        started_at: 1,
+        finished_at: Some(2),
+        found: 1,
+        new: 1,
+        ..Scan::default()
+    };
+    lab.app.store().put(db::SCANS, &scan.id, &scan).unwrap();
+    let mut probed = Found {
+        address: "10.0.0.50".into(),
+        alive: true,
+        via: "tcp/80".into(),
+        told_by: Some(ToldBy {
+            device_id: lab.id("SW1"),
+            device_name: "SW1".into(),
+            protocol: "cdp".into(),
+            ..ToldBy::default()
+        }),
+        path: vec!["SW1".into()],
+        ..Found::default()
+    };
+    probed.say("alive", "tcp/80", "accepted a TCP connection on port 80");
+    db::put_hosts(&lab.app, &scan.id, &[probed]).unwrap();
+
+    let hosts = support::hosts(&lab.app, "legacy").await;
+    let host = support::host_at(&hosts, "10.0.0.50");
+    assert_eq!(host["lab_id"], "testlab");
+    let said = support::evidence_for(host, "lab_id");
+    assert!(
+        said.len() == 1 && said[0].contains("earlier version"),
+        "the record says its answers were not the lab's: {said:?}"
+    );
+    let new = lab
+        .app
+        .rpc(
+            "discovery.scan_get",
+            json!({"scan_id": "legacy", "only_new": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(new["hosts"], json!([]));
+
+    let added = lab
+        .app
+        .rpc(
+            "discovery.add",
+            json!({"scan_id": "legacy", "addresses": ["10.0.0.50"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(added["created"], json!([]));
+    assert!(
+        added["skipped"][0]["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("inside a lab")),
+        "{added}"
+    );
+    assert_eq!(lab.app.store().list::<Device>(DEVICES).unwrap().len(), 1);
+}
+
+// ---------------------------------------------------------------- the leash
+
+#[tokio::test]
+async fn a_crawl_never_probes_what_a_sweep_may_not_touch() {
+    let (lab, probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("EDGE1");
+    neighbours(
+        &fake,
+        &[
+            ("GigabitEthernet0/1", "PLC-1", "10.9.0.5", "Host"),
+            ("GigabitEthernet0/2", "isp-gw", "203.0.113.1", "Router"),
+            (
+                "GigabitEthernet0/3",
+                "SW2.campus.example",
+                "10.0.0.2",
+                "Switch",
+            ),
+        ],
+    );
+    let (edge, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+    for address in ["10.9.0.5", "203.0.113.1", "10.0.0.2"] {
+        probes.host(address, FakeHost::alive());
+    }
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"never_scan": ["10.9.0.0/16"]}}),
+        )
+        .await
+        .unwrap();
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [edge], "depth": 1, "use_arp": false}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let probed: Vec<String> = probes.sent().into_iter().map(|sent| sent.address).collect();
+    assert!(
+        probed.iter().all(|address| address == "10.0.0.2"),
+        "only the private address outside the never-scan list was probed: {probed:?}"
+    );
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(support::host_at(&hosts, "10.0.0.2")["alive"], true);
+    for (address, why) in [("10.9.0.5", "never-scan"), ("203.0.113.1", "public")] {
+        let host = support::host_at(&hosts, address);
+        assert_eq!(host["alive"], false, "{host:#}");
+        assert_eq!(host["via"], "neighbor");
+        assert!(support::evidence_for(host, "alive").is_empty(), "{host:#}");
+        let reason = support::evidence_for(host, "address");
+        assert!(
+            reason.len() == 1
+                && reason[0].starts_with("settings: ")
+                && reason[0].contains(why)
+                && reason[0].contains("nothing was sent to it"),
+            "{reason:?}"
+        );
+    }
+
+    // Public space is probed only when the crawl asks and the settings allow.
+    let refused = lab
+        .app
+        .rpc(
+            "discovery.crawl",
+            json!({"seed_device_ids": [edge], "depth": 1, "use_arp": false, "allow_public": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "forbidden");
+    lab.app
+        .rpc(
+            "settings.set",
+            json!({"section": "discovery", "value": {"never_scan": ["10.9.0.0/16"], "allow_public": true}}),
+        )
+        .await
+        .unwrap();
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({"seed_device_ids": [edge], "depth": 1, "use_arp": false, "allow_public": true}),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(support::host_at(&hosts, "203.0.113.1")["alive"], true);
+    assert_eq!(
+        support::host_at(&hosts, "10.9.0.5")["alive"],
+        false,
+        "the never-scan list holds whatever a request says"
+    );
+    assert!(
+        !probes.sent().iter().any(|sent| sent.address == "10.9.0.5"),
+        "{:?}",
+        probes.sent()
+    );
 }

@@ -58,6 +58,7 @@ import { DeviceFacets, type StatusCounts } from './Facets';
 import { ExportDialog } from './ExportDialog';
 import { ImportDialog } from './ImportDialog';
 import { useHasMethod } from '@/api/hooks';
+import { DiscoverButton } from '@/pages/discovery/DiscoverButton';
 import { useBackup, useCollect } from './useCollect';
 import styles from './DeviceList.module.css';
 
@@ -419,6 +420,7 @@ export default function DeviceList() {
               ? `${formatCount(all.length)} device${all.length === 1 ? '' : 's'}`
               : `${formatCount(rows.length)} of ${formatCount(all.length)}`}
         </span>
+        <DiscoverButton />
         <Button icon={Upload} onClick={() => setImporting(true)}>
           Import
         </Button>
