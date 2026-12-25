@@ -2594,17 +2594,19 @@ And on no list at all, whoever asks:
 ## Build plan
 
 `k/` is `crates/nocturne-cameras/src/`, `u/` is `ui/src/pages/cameras/`; the
-name of a crate stands for its `src/`. **S8a creates the crate with a folder and
-an empty `init` for every module below**, and the page finds its tabs, cards,
-rows of a camera and settings by `import.meta.glob`. So a delivery fills folders
-nobody else touches; its types are `ui/src/api/types/cameras/<module>.ts`, its
-browser test `ui/tests/cameras-<delivery>.spec.ts`. A table is one string at the
-end of `SCHEMA`. What it needs in the workspace's manifest, the lock file and
-the suite it writes on its own branch, because nothing compiles without; lines
-beside each other are the merge's business. Rows for the assistant's lists and
-the access table are quoted in its report. `docs/STATUS.md`, `README.md` and
-`.github/` are not touched: the report says what they need. This file is the
-feature's specification: whoever changes a method corrects its line here.
+name of a crate stands for its `src/` (the desktop's is
+`apps/desktop/src-tauri/src/`), beside which `profiles/` and `tests/` lie. **S8a
+creates the crate with a folder and an empty `init` for every module below**,
+and the page finds its tabs, cards, rows of a camera and settings by
+`import.meta.glob`. So a delivery fills folders nobody else touches; its types
+are `ui/src/api/types/cameras/<module>.ts`, its browser test
+`ui/tests/cameras-<delivery>.spec.ts`. A table is one string at the end of
+`SCHEMA`. What it needs in the workspace's manifest, the lock file and the suite
+it writes on its own branch, because nothing compiles without; lines beside each
+other are the merge's business. Rows for the assistant's lists and the access
+table are quoted in its report. `docs/STATUS.md`, `README.md` and `.github/` are
+not touched: the report says what they need. This file is the feature's
+specification: whoever changes a method corrects its line here.
 
 Deliveries of `spec-completion.md` and of the tracks under way stand here as
 `name`, those of `spec-physical.md` as Places D and a number, of
@@ -2628,9 +2630,9 @@ stands in for it.
 | **S8b** Signed in and read | one login on forty cameras, who took it; four lamps; settings, clock, card, accounts as they are | S3, S5, S6b, S8a | `k/{signin,read,still,holding,words}`; `u/signin`, `u/one/lamps` | – | M |
 | **S9a** Where they are | what is not known, counted, each number a click from mended; who moved; names by a pattern | S8a; better with Places D1, D2, D3 | `k/{coverage,open,moves,names,history}`; `u/{open,names}`, `u/one/{where,history}` | Places takes over what was written here, once (D3) | M |
 | **S9b** Recorders | which recorder and channel, whose socket, whose name, recorded by nobody | S8b | `k/{recorders,attach}`; `u/recorders` | – | M |
-| **S10** Live picture | the picture beside the port, and it never lies about being live | S4, S5, S6a, S8a; stills with S8b | core `media/`; server `media.rs`; desktop `media.rs`; `ui/src/media/`; `k/{watch,watched}`; `u/live` | server: a route, a word of the policy and its two tests; desktop: scheme, policy, `window.seen` (`vault`, `alerts-5`); Settings: *Video on this computer*; `ARCHITECTURE.md`, `spec-server.md`, `spec-desktop.md`: what the channel is, and is not | L |
+| **S10** Live picture | the picture beside the port, and it never lies about being live | S4, S5, S6a, S8a; stills with S8b; with S3 and S6b also the makes whose file does not hold the stream's address | core `media/`; server `media.rs`; desktop `media.rs`; `ui/src/media/`; `k/{watch,watched}`; `u/live` | server: a route, a word of the policy and its two tests; desktop: scheme, policy, `window.seen` (`vault`, `alerts-5`); Settings: *Video on this computer*; `ARCHITECTURE.md`, `spec-server.md`, `spec-desktop.md`: what the channel is, and is not | L |
 | **S11** Cameras in the lab | two buildings and twenty cameras to try it all on, without one camera | S3, S4, S5, S6a | netsim `device/camera.rs`, `device/recorder.rs`; lab `cameras.rs`; the ready lab | netsim: two kinds, the unmanaged switch (Places D2 or S11, who comes first); lab `devices.rs`; core `testing.rs` (radio C, H, `lab-*`, `twins`) | L |
-| **S12** Everything else named | "what are these fourteen", asked once; since Monday; the delivery note | S7 | discovery `wants/`, `teach/`, `match/`, `changes/`; `ui/src/pages/discovery/{wants,since,asks}/` | – | L |
+| **S12** Everything else named | "what are these fourteen", asked once; since Monday; the delivery note | S7 | discovery `wants/`, `teach/`, `delivered/`, `changes/`; `ui/src/pages/discovery/{wants,since,asks}/` | – | L |
 | **S13** Why it is dark | one sentence with the cause, one alarm for eight cameras, what to try, a sheet for whoever goes | S8b, S9a; better with S9b, S29 | `k/{why,witness,lamps,usual,clocks,visit_sheet}`; `u/look`, `u/one/now` | monitor: a knock at a port, without a process each (`parents`); assistant: `why_is_it_down` | L |
 | **S14** Settings through the pipeline | nothing yet but the door: approved, copied, sent, proven, put back | S5, S6b, `eng-defects` | changes `things/`; `ui/src/pages/changes/Properties/` | changes: one arm each in `model, plan, risk, protect, verify, rollback, apply` (`changes`, S29; shares its typed part with radio F1a, who comes first builds it); config: kind `settings` in `versions.rs` (`cfg-all`, `twins`) | L |
 | **S15** Set up one | every group of settings, a picture before and after, address, password, restart | S8b, S14 | `k/{settings,copies,remedies,cost}`; `u/one/settings` | assistant: `draft_camera_change` | L |
