@@ -1,0 +1,51 @@
+[
+ {
+  "name": "of several radars the last one drives a root off",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                _ => None,\n            })\n            .min()",
+  "new": "                _ => None,\n            })\n            .max()",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan never ends for a fault of another radio",
+  "file": "crates/nocturne-netsim/src/sim/scan.rs",
+  "old": "Fault::ScanNeverEnds { node: at } if *at == node)",
+  "new": "Fault::ScanNeverEnds { .. })",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a link that drops takes the root's other stations with it",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                self.drop_association(*radio);\n                self.log_lost(*radio, assoc.root);",
+  "new": "                for (other, _) in self.stations_of(assoc.root) {\n                    self.drop_association(other);\n                }\n                self.log_lost(*radio, assoc.root);",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a new scan list moves a root off its channel",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": "                if run.assoc.is_none() && matches!(run.sig, Some(Signature::NonRoot { .. })) {\n                    run.started = now;\n                    run.next_find = None;\n                }\n",
+  "new": "                if run.assoc.is_none() {\n                    run.started = now;\n                    run.next_find = None;\n                }\n",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a root's frame shares the fate of its first station's",
+  "file": "crates/nocturne-netsim/src/sim/radio.rs",
+  "old": ".and_then(|run| run.peers.iter().find(|peer| peer.link == link))",
+  "new": ".and_then(|run| run.peers.first().filter(|_| link > 0))",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a scan shows a root at the power it is set to and not at what its country allows",
+  "file": "crates/nocturne-netsim/src/sim/scan.rs",
+  "old": "signal_cdb: settings.power_cdb(channel) - loss_cdb(loss),",
+  "new": "signal_cdb: i64::from(settings.tx_power) * 100 - loss_cdb(loss),",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ },
+ {
+  "name": "a silent source is not in a scan",
+  "file": "crates/nocturne-netsim/src/sim/scan.rs",
+  "old": ".filter(|source| source.decodable && source.control_mhz == channel)",
+  "new": ".filter(|source| source.decodable && source.control_mhz == channel && air.noise_under(Mac::ZERO) >= source.level_cdb)",
+  "test": "cargo test -p nocturne-netsim --lib --test radio --test radio_air"
+ }
+]
