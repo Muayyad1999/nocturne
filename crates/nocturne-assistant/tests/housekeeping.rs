@@ -348,6 +348,30 @@ async fn a_history_that_cannot_be_read_does_not_keep_the_other_chats_from_being_
     assert_eq!(kept, unreadable);
 }
 
+/// The count of a chat's events is in memory, and a turn stores what it ended
+/// with. A process that has just started goes on from there, in what it says
+/// and in what it answers: to a screen that was told nought, the first word
+/// of the next answer would come after forty that never arrived.
+#[tokio::test]
+async fn a_chat_is_read_at_the_number_its_last_turn_ended_with_after_a_restart() {
+    let harness = Harness::new().await;
+    harness.script(vec![Step::text("hello")]);
+    // As a process that has just started finds it: this one has said nothing
+    // in the chat yet.
+    let mut chat = nocturne_assistant::chats::get(harness.app(), &harness.chat_id).unwrap();
+    chat.seq = 40;
+    nocturne_assistant::chats::save(harness.app(), &chat).unwrap();
+    let read = async || {
+        let id = json!({"id": harness.chat_id});
+        let view = harness.app().rpc("ai.chats.get", id).await.unwrap();
+        view["seq"].as_u64().unwrap()
+    };
+    assert_eq!(read().await, 40);
+    let said = harness.send("hello").await.seqs();
+    assert_eq!(said.first(), Some(&41));
+    assert_eq!(Some(&read().await), said.last());
+}
+
 /// The number stored with a chat is where the running turn began. A screen
 /// whose first event of it is further on tells the reader that the answer was
 /// already being written when the screen opened, so a turn that failed before
