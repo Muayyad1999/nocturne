@@ -717,6 +717,8 @@ const LOADED_AT = performance.now();
 const AUTOMATIC = '';
 
 const isEnglish = (lang: string) => /^en(?:[-_]|$)/i.test(lang);
+/** Android writes `en_GB`. */
+const languageOf = ({ lang }: SpeechSynthesisVoice) => lang.replace('_', '-');
 
 /**
  * The voice that speaks while none is chosen: the first local English one,
@@ -829,11 +831,11 @@ function VoiceOptions({ voices, gone }: { voices: readonly SpeechSynthesisVoice[
         .map((group) => (
           <optgroup key={group.label} label={group.label}>
             {[...group.voices]
-              .sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name))
+              .sort((a, b) => languageOf(a).localeCompare(languageOf(b)) || a.name.localeCompare(b.name))
               .map((voice, index) => (
                 // Two voices of one computer can share a `voiceURI`.
                 <option key={`${index} ${voice.voiceURI}`} value={voice.voiceURI}>
-                  {voice.name} ({voice.lang.replace('_', '-')})
+                  {voice.name} ({languageOf(voice)})
                 </option>
               ))}
           </optgroup>
