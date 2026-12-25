@@ -106,7 +106,8 @@ the count is not known, and nothing is paired from it.
 **Reads running.** The core keeps two generations of a kind. A read this
 feature did not see (it was closed, or far behind) cannot be counted any
 more, so the count starts again from the two that are kept. A restart can
-therefore make a pair later, and never sooner.
+therefore make a pair later, and never sooner, and what had been overtaken
+by three reads can count again for a read or two.
 
 **Confidence.** `one_sided` until a read of the slave names the master, by
 the `bssid` of its radio or by a row of its peers; `confirmed` from then on.
