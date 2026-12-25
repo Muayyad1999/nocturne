@@ -55,10 +55,6 @@ impl Setup {
             })
             .collect()
     }
-
-    async fn missing(&self, kind: &str) -> Json {
-        self.stored(kind).await["missing"].clone()
-    }
 }
 
 /// The port a neighbour was heard on, what it is called and what it calls its

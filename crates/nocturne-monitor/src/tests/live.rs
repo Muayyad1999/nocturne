@@ -183,17 +183,12 @@ async fn polling_a_real_snmp_agent_over_udp() {
     let view_now = nocturne_app::inventory::state_of(&app, &id).unwrap();
     assert_eq!(view_now.reachable, Some(true));
 
-    // And the interface table and the collected store both have it.
+    // And the interface table has it.
     let rows = app
         .rpc("monitor.interfaces", json!({"device_id": id}))
         .await
         .unwrap();
     assert_eq!(rows.as_array().unwrap().len(), 2);
-    let stored =
-        nocturne_app::collect::latest(&app, &id, nocturne_drivers::model::Kind::Interfaces)
-            .unwrap()
-            .unwrap();
-    assert_eq!(stored.source, "snmp");
 
     server.abort();
 }

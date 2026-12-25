@@ -153,6 +153,17 @@ impl Both {
         latest(&self.app, &self.id, kind).unwrap()
     }
 
+    /// Make what is stored of a kind so many minutes older than it is.
+    fn age(&self, kind: Kind, minutes: i64) -> Stored {
+        let mut stored = self.stored(kind).unwrap();
+        stored.collected_at -= minutes * 60_000;
+        self.app
+            .store()
+            .put(&collection(kind), &self.id, &stored)
+            .unwrap();
+        stored
+    }
+
     fn source(&self, kind: Kind) -> Option<String> {
         self.stored(kind).map(|stored| stored.source)
     }
@@ -229,6 +240,60 @@ async fn the_agent_stands_in_until_the_command_line_has_brought_a_kind_once() {
 }
 
 #[tokio::test]
+async fn an_old_picture_is_not_kept_for_the_sake_of_who_drew_it() {
+    let both = Both::new().await;
+    both.collect(json!(["mac_table", "facts"])).await;
+    let facts = both.age(Kind::Facts, 60);
+    both.admits(false);
+    let kept = both.age(Kind::MacTable, 14);
+    both.collect(json!(["mac_table"])).await;
+    assert_eq!(both.stored(Kind::MacTable), Some(kept));
+    // A quarter of an hour, and where a camera is matters more than who says
+    // so.
+    both.age(Kind::MacTable, 1);
+    let outcome = both.collect(json!(["mac_table", "facts"])).await;
+    assert_eq!(outcome["collected"], json!(["mac_table"]), "{outcome}");
+    let of_the_agent = both.stored(Kind::MacTable).unwrap();
+    assert_eq!(of_the_agent.source, "snmp");
+    assert_eq!(of_the_agent.rows[0]["interface"], "GigabitEthernet0/1");
+    assert_eq!(
+        failures(&both.app, None, Some(Kind::MacTable)).unwrap(),
+        [],
+        "it has been read"
+    );
+    // What a device is does not change by the minute.
+    assert_eq!(both.stored(Kind::Facts), Some(facts));
+
+    // It is the command line's again as soon as that can say it.
+    both.admits(true);
+    both.collect(json!(["mac_table"])).await;
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+
+    // The machine's clock was a year ahead when this was read.
+    both.admits(false);
+    both.age(Kind::MacTable, -365 * 24 * 60);
+    both.collect(json!(["mac_table"])).await;
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("snmp"));
+}
+
+#[tokio::test]
+async fn where_the_command_line_is_not_wanted_the_agent_brings_all_it_can() {
+    let both = Both::new().await;
+    both.collect(json!(["mac_table"])).await;
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+    let sessions = both.fake.with(|state| state.sessions);
+    let never = Reach {
+        line: Line::Never,
+        unattended: true,
+    };
+    run_within(&both.app, &both.id, &[Kind::MacTable], never)
+        .await
+        .unwrap();
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("snmp"));
+    assert_eq!(both.fake.with(|state| state.sessions), sessions);
+}
+
+#[tokio::test]
 async fn what_a_port_draws_is_the_agents_to_say_although_a_command_has_a_picture_of_its_own() {
     let mut both = Both::powered().await;
     both.agent_measures();
@@ -271,6 +336,17 @@ async fn what_a_port_draws_is_the_agents_to_say_although_a_command_has_a_picture
         both.stored(Kind::MacTable).unwrap().collected_at >= measured.collected_at,
         "what is the command line's is kept"
     );
+
+    // An agent that has said nothing for a quarter of an hour may have been
+    // switched off, and whether the port gives power is still a question.
+    both.age(Kind::Poe, 15);
+    both.collect(json!(["poe"])).await;
+    let printed = both.stored(Kind::Poe).unwrap();
+    assert_eq!(printed.source, "cli");
+    assert_eq!(printed.rows[0]["allotted_w"], 15.4);
+    both.silence_agent(false);
+    both.collect(json!(["poe"])).await;
+    assert_eq!(both.source(Kind::Poe).as_deref(), Some("snmp"));
 }
 
 #[tokio::test]
@@ -297,7 +373,7 @@ async fn the_command_line_says_which_port_gives_power_until_the_agent_has_once()
     // where nobody may log in.
     both.agent_measures();
     let agent_only = Reach {
-        cli: None,
+        line: Line::NotNow,
         ..Reach::default()
     };
     run_within(&both.app, &both.id, &[Kind::Poe], agent_only)
@@ -342,7 +418,7 @@ async fn an_agent_that_does_not_answer_is_waited_for_once_in_a_read() {
 async fn a_read_that_may_not_log_in_leaves_what_the_command_line_has_read() {
     let both = Both::new().await;
     let agent_only = Reach {
-        cli: None,
+        line: Line::NotNow,
         ..Reach::default()
     };
     let kinds = [Kind::MacTable, Kind::Arp];

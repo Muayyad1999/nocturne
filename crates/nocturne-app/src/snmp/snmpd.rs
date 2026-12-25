@@ -265,6 +265,141 @@ async fn an_address_table_served_by_net_snmp_lands_on_the_machines_interfaces() 
     assert_eq!(read, expected);
 }
 
+#[tokio::test]
+async fn the_interfaces_of_this_machine_read_as_the_kernel_has_them() {
+    let of = |name: &str, file: &str| {
+        std::fs::read_to_string(format!("/sys/class/net/{name}/{file}"))
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let received = |name: &str| of(name, "statistics/rx_bytes").parse::<u64>().ok();
+    let before: Vec<(String, Option<u64>)> = interfaces()
+        .into_iter()
+        .map(|(_, name)| (name.clone(), received(&name)))
+        .collect();
+    let Some(agent) = start("") else { return };
+    let (app, id) = app_for(&agent).await;
+    let Some(device) = collect_when_ready(&app, &id, json!(["interfaces"])).await else {
+        return;
+    };
+    assert_eq!(device["collected"], json!(["interfaces"]), "{device}");
+    let read = rows(&app, &id, "interfaces").await;
+    let mut compared = 0;
+    for (name, received_before) in before {
+        let Some(received_after) = received(&name) else {
+            continue; // It is gone: somebody else's, on a machine others use.
+        };
+        let row = read
+            .iter()
+            .find(|row| row["name"] == *name)
+            .unwrap_or_else(|| panic!("{name} is not in {read:?}"));
+        assert_eq!(row["mtu"].to_string(), of(&name, "mtu"), "{name}");
+        let mac = of(&name, "address");
+        // A card of nobody's making, which the loopback has, is no address.
+        let nobodys = mac.is_empty() || mac == "00:00:00:00:00:00";
+        assert_eq!(text(row, "mac"), if nobodys { "" } else { &mac }, "{name}");
+        let flags = u32::from_str_radix(of(&name, "flags").trim_start_matches("0x"), 16).unwrap();
+        assert_eq!(row["admin_up"], json!(flags & 1 == 1), "{name}: {flags:x}");
+        match of(&name, "operstate").as_str() {
+            "up" => assert_eq!(row["oper_up"], json!(true), "{name}"),
+            "down" => assert_eq!(row["oper_up"], json!(false), "{name}"),
+            _ => {}
+        }
+        let octets = row["counters"]["in_octets"].as_u64().unwrap();
+        assert!(
+            (received_before.unwrap()..=received_after).contains(&octets),
+            "{name} had received {received_before:?} octets before, {received_after} after, and {octets} in between"
+        );
+        compared += 1;
+    }
+    assert!(compared > 0, "a machine has an interface");
+
+    // What it says are the machine's own addresses are: one can listen on
+    // each of them, which one cannot on somebody else's.
+    let own: Vec<std::net::IpAddr> = read
+        .iter()
+        .flat_map(|row| [&row["ipv4"], &row["ipv6"]])
+        .flat_map(|addresses| addresses.as_array().unwrap())
+        .map(|address| {
+            let (address, length) = address.as_str().unwrap().split_once('/').unwrap();
+            assert!(length.parse::<u8>().unwrap() > 0);
+            address.parse().unwrap()
+        })
+        .collect();
+    for address in &own {
+        std::net::UdpSocket::bind((*address, 0)).unwrap_or_else(|err| panic!("{address}: {err}"));
+    }
+    // And the one it would send from is among them. Nothing is sent for that.
+    let out = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|socket| socket.connect("192.0.2.1:9").map(|()| socket))
+        .and_then(|socket| socket.local_addr());
+    if let Ok(out) = out {
+        assert!(own.contains(&out.ip()), "{out} is not among {own:?}");
+    }
+}
+
+/// The objects are those of BRIDGE-MIB and Q-BRIDGE-MIB; the VLANs are made
+/// up.
+#[tokio::test]
+async fn the_vlans_served_by_net_snmp_are_on_the_machines_interfaces() {
+    let mut listed = interfaces().into_iter().rev();
+    let (Some((second, trunk)), Some((first, access))) = (listed.next(), listed.next()) else {
+        eprintln!("this machine has no two interfaces: skipping this test");
+        return;
+    };
+    let mut tables = String::new();
+    let mut serve = |oid: &str, kind: &str, value: &str| {
+        let _ = writeln!(tables, "override 1.3.6.1.2.1.17.{oid} {kind} {value}");
+    };
+    // Bridge ports 7 and 17: the seventh bit, and the seventeenth.
+    serve("1.4.1.2.7", "integer", &first.to_string());
+    serve("1.4.1.2.17", "integer", &second.to_string());
+    for (vlan, name, egress, untagged) in [
+        (1, "default", "0x000080", "0x000080"),
+        (30, "cameras", "0x020080", "0x02"),
+        (40, "gates", "0x000080", "0x00"),
+    ] {
+        serve(
+            &format!("7.1.4.3.1.1.{vlan}"),
+            "octet_str",
+            &format!("\"{name}\""),
+        );
+        serve(&format!("7.1.4.3.1.2.{vlan}"), "octet_str", egress);
+        serve(&format!("7.1.4.3.1.4.{vlan}"), "octet_str", untagged);
+        serve(&format!("7.1.4.3.1.5.{vlan}"), "integer", "1");
+    }
+    serve("7.1.4.5.1.1.7", "uinteger", "30");
+    serve("7.1.4.5.1.1.17", "uinteger", "1");
+
+    let Some(agent) = start(&tables) else { return };
+    let (app, id) = app_for(&agent).await;
+    let kinds = json!(["interfaces", "vlans"]);
+    let Some(device) = collect_when_ready(&app, &id, kinds.clone()).await else {
+        return;
+    };
+    if device["problems"][0]["code"] == "unsupported" {
+        eprintln!("this snmpd is built without `override`: skipping the assertions of this test");
+        return;
+    }
+    assert_eq!(device["collected"], kinds, "{device}");
+    assert_eq!(
+        rows(&app, &id, "vlans").await,
+        [
+            json!({"id": 1, "name": "default", "status": "active", "interfaces": [trunk]}),
+            json!({"id": 30, "name": "cameras", "status": "active", "interfaces": [access, trunk]}),
+            json!({"id": 40, "name": "gates", "status": "active", "interfaces": [trunk]}),
+        ]
+    );
+    let ports = rows(&app, &id, "interfaces").await;
+    let of = |name: &str| {
+        let row = ports.iter().find(|row| row["name"] == *name).unwrap();
+        (text(row, "mode"), row["vlan"].as_u64())
+    };
+    assert_eq!(of(&access), ("access".to_string(), Some(30)));
+    assert_eq!(of(&trunk), ("trunk".to_string(), Some(1)));
+}
+
 /// The objects are those of LLDP-MIB; who is there is made up.
 #[tokio::test]
 async fn a_neighbour_served_by_net_snmp_is_on_the_port_the_agent_calls_by_that_name() {

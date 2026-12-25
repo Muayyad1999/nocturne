@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use nocturne_app::model::Device;
-use nocturne_app::snmp::interfaces::{Listed, called, spelled_out};
+use nocturne_app::snmp::interfaces::{Listed, called, link_speed, spelled_out};
 use nocturne_app::{App, AppResult, collect, connect};
 use nocturne_drivers::model::{Health, Interface, Kind, QosClass};
 use nocturne_drivers::profile::{Combine, Platform, SnmpEntry, SnmpSpec, SnmpTest};
@@ -205,13 +205,6 @@ fn interfaces_of(rows: &[TableRow], columns: &IfColumns, long: bool) -> Vec<RawI
 }
 
 fn interface_of(row: &TableRow, columns: &IfColumns, name: String) -> RawIf {
-    // ifHighSpeed is in megabits; ifSpeed saturates at 4.29 Gbit/s, which is
-    // why anything modern reports the former.
-    let speed_bps = row
-        .u64(&columns.high_speed)
-        .filter(|speed| *speed > 0)
-        .map(|megabits| megabits.saturating_mul(1_000_000))
-        .or_else(|| row.u64(&columns.speed).filter(|speed| *speed > 0));
     // 64-bit columns where the agent has them, the 32-bit ones otherwise.
     let octets = |hc: &Oid, plain: &Oid| {
         row.u64(hc)
@@ -226,7 +219,7 @@ fn interface_of(row: &TableRow, columns: &IfColumns, name: String) -> RawIf {
             .unwrap_or_default(),
         admin_up: row.u64(&columns.admin).map(|status| status == 1),
         oper_up: row.u64(&columns.oper).map(|status| status == 1),
-        speed_bps,
+        speed_bps: link_speed(row.u64(&columns.high_speed), row.u64(&columns.speed)),
         counters: IfCounters {
             in_octets: octets(&columns.hc_in, &columns.in_octets),
             out_octets: octets(&columns.hc_out, &columns.out_octets),
@@ -939,33 +932,6 @@ fn from_model(interface: Interface) -> RawIf {
             out_discards: counters.out_discards.map(Counter::text),
         },
     }
-}
-
-/// The interfaces of a reading as the collected-data store keeps them, so
-/// topology and IPAM see the ports of devices that have no CLI.
-pub fn as_collected(interfaces: &[RawIf]) -> Vec<serde_json::Value> {
-    interfaces
-        .iter()
-        .map(|raw| {
-            let mut interface = Interface {
-                name: raw.name.clone(),
-                description: raw.description.clone(),
-                admin_up: raw.admin_up,
-                oper_up: raw.oper_up,
-                speed_bps: raw.speed_bps,
-                ..Interface::default()
-            };
-            interface.counters.in_octets = raw.counters.in_octets.map(|counter| counter.value);
-            interface.counters.out_octets = raw.counters.out_octets.map(|counter| counter.value);
-            interface.counters.in_errors = raw.counters.in_errors.map(|counter| counter.value);
-            interface.counters.out_errors = raw.counters.out_errors.map(|counter| counter.value);
-            interface.counters.in_discards = raw.counters.in_discards.map(|counter| counter.value);
-            interface.counters.out_discards =
-                raw.counters.out_discards.map(|counter| counter.value);
-            serde_json::to_value(interface).unwrap_or(serde_json::Value::Null)
-        })
-        .filter(|row| !row.is_null())
-        .collect()
 }
 
 #[cfg(test)]

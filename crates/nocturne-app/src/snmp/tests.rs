@@ -14,6 +14,7 @@ use super::*;
 use crate::testing::builder;
 use crate::testing::snmp::{COMMUNITY, Host, Mib, Network, collect as collect_from, device};
 
+mod interfaces;
 mod neighbors;
 mod poe;
 
@@ -90,6 +91,11 @@ impl Setup {
             .rpc("collect.get", json!({"id": self.id, "kind": kind}))
             .await
             .unwrap()
+    }
+
+    /// What is known to be missing from a stored kind.
+    async fn missing(&self, kind: &str) -> Json {
+        self.stored(kind).await["missing"].clone()
     }
 
     async fn failures(&self) -> Json {

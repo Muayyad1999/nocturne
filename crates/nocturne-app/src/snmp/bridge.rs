@@ -575,8 +575,21 @@ impl Reader {
             .collect())
     }
 
-    /// What the agent says of its bridge ports, in one of its views.
+    /// What the agent says of its bridge ports, in one of its views. Four
+    /// kinds go by it, and the plain view is asked for it once.
     pub async fn ports(&mut self, scope: Option<&Scope>) -> Asked<Ports> {
+        if scope.is_some() {
+            return self.read_ports(scope).await;
+        }
+        if let Some(read) = &self.ports {
+            return read.clone();
+        }
+        let read = self.read_ports(None).await;
+        self.ports = Some(read.clone());
+        read
+    }
+
+    async fn read_ports(&mut self, scope: Option<&Scope>) -> Asked<Ports> {
         let base = self
             .agent
             .table_in(scope, [oids::DOT1D_BASE_PORT_IF_INDEX], MOST_PORTS)

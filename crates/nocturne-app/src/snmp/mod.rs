@@ -48,6 +48,7 @@ use nocturne_snmp::{Value, oids};
 use tokio::time::Instant;
 
 use ask::{Agent, Asked, Trouble};
+use bridge::Ports;
 use interfaces::Interfaces;
 use vlans::Vlans;
 
@@ -80,7 +81,9 @@ struct Reader {
     interfaces: Interfaces,
     /// The interface each LLDP port number is announced for, once asked for.
     announced: Option<BTreeMap<u32, u32>>,
-    /// What the agent says of its VLANs, once asked for: two kinds want it.
+    /// What the agent says of its bridge ports, and of its VLANs, once asked
+    /// for.
+    ports: Option<Asked<Ports>>,
     vlans: Option<Answer<Arc<Vlans>>>,
     /// What is known to be missing from the rows of the kind being read.
     missing: Vec<String>,
@@ -186,6 +189,7 @@ async fn read_from(
         spec,
         interfaces: Interfaces::default(),
         announced: None,
+        ports: None,
         vlans: None,
         missing: Vec::new(),
     };

@@ -18,12 +18,13 @@
 //! * What keeps failing is asked for at the slower pace, and a device that
 //!   turned a login away is not logged in to at every round: a password that
 //!   was changed on two hundred switches must not have its account locked by
-//!   the program that was not told.
+//!   the program that was not told. Until it is tried again, the agent brings
+//!   what is the command line's ([`Line::Never`]).
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use nocturne_app::collect::{self, Reach};
+use nocturne_app::collect::{self, Line, Reach};
 use nocturne_app::model::Device;
 use nocturne_app::{App, AppError, inventory};
 use nocturne_drivers::model::Kind;
@@ -36,11 +37,17 @@ use crate::state::MonitorState;
 /// Read once every `tables_interval_s`: what changes when somebody plugs
 /// something in or walks off with it. Whether a port still gives power is
 /// the next question after which port a dark camera is on, and is a page or
-/// two to read.
-const OFTEN: [Kind; 4] = [Kind::MacTable, Kind::Arp, Kind::Poe, Kind::PoeBudget];
+/// two to read; whether its link is up is what every map draws.
+const OFTEN: [Kind; 5] = [
+    Kind::MacTable,
+    Kind::Arp,
+    Kind::Interfaces,
+    Kind::Poe,
+    Kind::PoeBudget,
+];
 /// Read once every `tables_slow_interval_s`: what changes when somebody
 /// configures the device or puts a cable elsewhere.
-const SELDOM: [Kind; 1] = [Kind::Neighbors];
+const SELDOM: [Kind; 2] = [Kind::Neighbors, Kind::Vlans];
 
 /// The most devices whose tables are read at the same time. A read is mostly
 /// waiting for the device, some seconds of it; eight at a time get through
@@ -52,7 +59,7 @@ const TURNS: i64 = 3;
 /// the device to finish. There is another round.
 const SESSION_WAIT: Duration = Duration::from_secs(5);
 /// A kind that has failed this often in a row is asked for at the slower
-/// pace until it works again.
+/// pace until it works again, and so is a command line.
 const FAILING: u32 = 3;
 /// A credential that has been turned away this often in a row, by whichever
 /// devices, is left alone for the slower interval. Where one account opens
@@ -66,10 +73,12 @@ pub struct TablesRuntime {
     /// When the last read began, and the last that had [`SELDOM`] in it.
     last: Option<i64>,
     last_slow: Option<i64>,
-    /// When its command line was last asked for tables, and when it last
-    /// let nobody in.
+    /// When its command line was last asked for tables, how often it has
+    /// failed since it last worked, and when it was last given up for a
+    /// while: at a login that was turned away, or after [`FAILING`] tries.
     last_line: Option<i64>,
-    refused: Option<i64>,
+    failed: u32,
+    given_up: Option<i64>,
 }
 
 /// How a credential has fared since it last let somebody in.
@@ -84,8 +93,8 @@ pub struct Refusals {
 struct Turn {
     /// The kinds of [`SELDOM`] as well.
     slow: bool,
-    /// Whether the command line may be used for the kinds that are its.
-    line: bool,
+    /// What becomes of the kinds that are the command line's.
+    line: Line,
 }
 
 /// When a device's turn is in the round that `now` falls in. Rounds are the
@@ -112,11 +121,16 @@ impl TablesRuntime {
             last.is_none_or(|last| now - last >= every - interval / 2)
         };
         let slow = ms(settings.tables_slow_interval_s);
+        let line = if !settings.tables_over_cli || self.given_up.is_some_and(|at| now - at < slow) {
+            Line::Never
+        } else if due(self.last_line, ms(settings.cli_interval_s)) {
+            Line::Within(SESSION_WAIT)
+        } else {
+            Line::NotNow
+        };
         Some(Turn {
             slow: due(self.last_slow, slow),
-            line: settings.tables_over_cli
-                && due(self.last_line, ms(settings.cli_interval_s))
-                && self.refused.is_none_or(|at| now - at >= slow),
+            line,
         })
     }
 
@@ -125,10 +139,32 @@ impl TablesRuntime {
         if turn.slow {
             self.last_slow = Some(now);
         }
-        if turn.line {
+        if turn.line.is_tried() {
             self.last_line = Some(now);
         }
     }
+
+    /// The command line was asked at `now`, and this is what came of it:
+    /// `None` when it worked.
+    fn asked(&mut self, now: i64, refusal: Option<&AppError>) {
+        let Some(err) = refusal else {
+            self.failed = 0;
+            self.given_up = None;
+            return;
+        };
+        self.failed = self.failed.saturating_add(1);
+        // A login that is turned away counts towards locking the account,
+        // and is not tried three times. A device that did not answer in time
+        // may well do so in the next round.
+        if is_turned_down(err) || self.failed >= FAILING {
+            self.given_up = Some(now);
+        }
+    }
+}
+
+/// Whether the device took the login and said no.
+fn is_turned_down(err: &AppError) -> bool {
+    matches!(err.code, "auth" | "unauthorized")
 }
 
 /// Start a read of every device whose turn it is.
@@ -171,7 +207,9 @@ pub fn start_due(
             let _permit = gate.acquire_owned().await;
             // Asked here and not when the turn came: the devices before this
             // one may have shown what the credential is worth.
-            turn.line = turn.line && !is_turned_away(&app, &state, &device_id, slow);
+            if turn.line.is_tried() && is_turned_away(&app, &state, &device_id, slow) {
+                turn.line = Line::Never;
+            }
             read(&app, &state, &device_id, turn).await;
             state.runtime.lock().tables_in_flight.remove(&device_id);
         });
@@ -194,7 +232,7 @@ async fn read(app: &App, state: &MonitorState, device_id: &str, turn: Turn) {
         return;
     }
     let reach = Reach {
-        cli: turn.line.then_some(SESSION_WAIT),
+        line: turn.line,
         unattended: true,
     };
     match collect::run_within(app, device_id, &kinds, reach).await {
@@ -218,7 +256,7 @@ fn note_login(app: &App, state: &MonitorState, device_id: &str, refusal: Option<
     }
     let now = state.monotonic();
     state.device(device_id, |runtime| {
-        runtime.tables.refused = refusal.is_some().then_some(now);
+        runtime.tables.asked(now, refusal.as_ref());
     });
     let Some(credential) = credential_of(app, device_id) else {
         return;
@@ -228,7 +266,7 @@ fn note_login(app: &App, state: &MonitorState, device_id: &str, refusal: Option<
         None => {
             runtime.logins.remove(&credential);
         }
-        Some(err) if matches!(err.code, "auth" | "unauthorized") => {
+        Some(err) if is_turned_down(&err) => {
             let refusals = runtime.logins.entry(credential).or_default();
             refusals.in_a_row += 1;
             refusals.at = now;
@@ -264,7 +302,7 @@ pub fn forget_refusals(state: &MonitorState) {
     let mut runtime = state.runtime.lock();
     runtime.logins.clear();
     for device in runtime.devices.values_mut() {
-        device.tables.refused = None;
+        device.tables.asked(0, None);
     }
 }
 
@@ -319,7 +357,7 @@ mod tests {
     fn a_device_that_is_new_in_the_middle_of_a_round_need_not_wait_for_the_next() {
         let runtime = TablesRuntime::default();
         let turn = runtime.turn("a device", &settings(), 7_200_000 + 250_000);
-        assert!(turn.is_some_and(|turn| turn.slow && turn.line));
+        assert!(turn.is_some_and(|turn| turn.slow && turn.line.is_tried()));
     }
 
     #[test]
@@ -341,38 +379,60 @@ mod tests {
             cli_interval_s: 900,
             ..settings()
         };
-        let line: Vec<bool> = turns(&seldom, 2_700)
+        let line: Vec<Line> = turns(&seldom, 1_800)
             .iter()
             .map(|(_, turn)| turn.line)
             .collect();
-        assert_eq!(
-            line,
-            [true, false, false, true, false, false, true, false, false]
-        );
+        let (due, not_yet) = (Line::Within(SESSION_WAIT), Line::NotNow);
+        assert_eq!(line, [due, not_yet, not_yet, due, not_yet, not_yet]);
         let never = MonitorSettings {
             tables_over_cli: false,
             ..settings()
         };
-        assert!(turns(&never, 3_600).iter().all(|(_, turn)| !turn.line));
+        let ways = turns(&never, 3_600);
+        assert!(ways.iter().all(|(_, turn)| turn.line == Line::Never));
+    }
+
+    /// The rounds in which a device is logged in to and those in which its
+    /// command line is given up, when it fails in the way of `code` from the
+    /// first time on.
+    fn rounds_of(code: &'static str, hours: i64) -> (Vec<usize>, Vec<usize>) {
+        let mut runtime = TablesRuntime::default();
+        let (mut tried, mut given_up, mut round) = (Vec::new(), Vec::new(), 0);
+        for now in (0..hours * 3_600).map(|second| second * 1_000) {
+            let Some(turn) = runtime.turn("a device", &settings(), now) else {
+                continue;
+            };
+            runtime.begin(turn, now);
+            match turn.line {
+                Line::Within(_) => {
+                    tried.push(round);
+                    runtime.asked(now, Some(&AppError::new(code, "not today")));
+                }
+                Line::Never => given_up.push(round),
+                Line::NotNow => panic!("a line that is due is tried or given up"),
+            }
+            round += 1;
+        }
+        (tried, given_up)
     }
 
     #[test]
     fn a_device_that_let_nobody_in_is_not_logged_in_to_at_every_round() {
-        let mut runtime = TablesRuntime {
-            refused: Some(0),
-            ..TablesRuntime::default()
-        };
-        let mut tries = Vec::new();
-        for now in (0..7_200).map(|second| second * 1_000) {
-            if let Some(turn) = runtime.turn("a device", &settings(), now) {
-                runtime.begin(turn, now);
-                if turn.line {
-                    tries.push(now);
-                    runtime.refused = Some(now);
-                }
-            }
+        let (tried, given_up) = rounds_of("auth", 2);
+        assert_eq!(tried, [0, 12], "once in the slower interval");
+        assert_eq!(given_up.len(), 22, "the agent brings its kinds meanwhile");
+        // One that only did not answer in time may do so in the next round,
+        // and one that never does is not kept waiting for either.
+        let (tried, _) = rounds_of("connect_timeout", 2);
+        assert_eq!(tried, [0, 1, 2, 14]);
+        // Having been let in counts from the beginning again.
+        let mut runtime = TablesRuntime::default();
+        let slow = AppError::new("connect_timeout", "not today");
+        for outcome in [Some(&slow), Some(&slow), None, Some(&slow), Some(&slow)] {
+            runtime.asked(1, outcome);
         }
-        assert_eq!(tries.len(), 1, "once in the slower interval: {tries:?}");
+        assert_eq!((runtime.failed, runtime.given_up), (2, None));
     }
 
     #[tokio::test]
@@ -408,7 +468,7 @@ mod tests {
         let busy = AppError::unavailable("busy").with_details(json!({"busy": true}));
         note_login(app, &state, &ids[2], Some(busy));
         assert!(
-            state.device(&ids[2], |runtime| runtime.tables.refused.is_none()),
+            state.device(&ids[2], |runtime| runtime.tables.failed == 0),
             "and the busy one is asked again in the next round"
         );
         // Two that turn it away may be two that are set up wrongly.
@@ -426,6 +486,6 @@ mod tests {
 
         forget_refusals(&state);
         assert!(!left_alone(&ids[3]), "somebody has changed the password");
-        assert!(state.device(&ids[0], |runtime| runtime.tables.refused.is_none()));
+        assert!(state.device(&ids[0], |runtime| runtime.tables.given_up.is_none()));
     }
 }

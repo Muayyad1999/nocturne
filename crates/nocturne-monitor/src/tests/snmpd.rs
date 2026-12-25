@@ -272,18 +272,27 @@ async fn polling_a_private_netsnmp_agent() {
         "the error counters came through too"
     );
 
-    // And the interface table and the collected store both have it.
+    // And the interface table has the ports under the names a collection
+    // stores them by, so that a map finds the chart of a link.
+    let names = |rows: &[serde_json::Value]| -> std::collections::BTreeSet<String> {
+        rows.iter()
+            .map(|row| row["name"].as_str().unwrap().to_string())
+            .collect()
+    };
     let rows = app
         .rpc("monitor.interfaces", json!({"device_id": id}))
         .await
         .unwrap();
-    assert!(!rows.as_array().unwrap().is_empty());
-    let stored =
-        nocturne_app::collect::latest(&app, &id, nocturne_drivers::model::Kind::Interfaces)
-            .unwrap()
-            .expect("the ports of an SNMP-only host are collected");
+    let kind = nocturne_drivers::model::Kind::Interfaces;
+    nocturne_app::collect::run(&app, &id, &[kind])
+        .await
+        .unwrap();
+    let stored = nocturne_app::collect::latest(&app, &id, kind)
+        .unwrap()
+        .expect("the ports of an SNMP-only host are collected");
     assert_eq!(stored.source, "snmp");
-    assert!(!stored.rows.is_empty());
+    assert!(names(&stored.rows).contains(&loopback.name));
+    assert_eq!(names(&stored.rows), names(rows.as_array().unwrap()));
 }
 
 #[tokio::test]

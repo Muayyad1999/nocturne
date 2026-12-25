@@ -522,7 +522,6 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
     if qos_changed {
         qos::announce(app, &device.id);
     }
-    store_collected(app, &state, &device, &reading, &settings, tick)?;
 
     inventory::update_state(app, &device.id, |device_state| {
         device_state.reachable = Some(!record.down);
@@ -749,47 +748,6 @@ pub fn write_samples(app: &App, device_id: &str, at: i64, measures: &[Measure]) 
         samples.push((series, at, measure.value));
     }
     store.samples_insert(&samples)
-}
-
-/// Hand SNMP interfaces to the collected-data store, so topology and IPAM see
-/// the ports of devices that have no command line.
-///
-/// Only at the CLI cadence: the store keeps one previous generation for
-/// "what changed since last time", and overwriting it every minute would
-/// make that useless.
-fn store_collected(
-    app: &App,
-    state: &MonitorState,
-    device: &Device,
-    reading: &Option<(Reading, CounterSource)>,
-    settings: &MonitorSettings,
-    tick: i64,
-) -> AppResult<()> {
-    // Only what SNMP itself read. A CLI read has been stored by the
-    // collector already, in full and under its own name — including the one
-    // that stands in while SNMP is switched on and not answering.
-    let Some((reading, CounterSource::Snmp)) = reading else {
-        return Ok(());
-    };
-    if !reading.interfaces_read {
-        return Ok(());
-    }
-    let due = state.device(&device.id, |runtime| {
-        runtime
-            .last_collect_mono
-            .is_none_or(|last| tick - last >= i64::from(settings.cli_interval_s) * 1_000)
-    });
-    if !due {
-        return Ok(());
-    }
-    state.device(&device.id, |runtime| runtime.last_collect_mono = Some(tick));
-    collect::store(
-        app,
-        &device.id,
-        Kind::Interfaces,
-        read::as_collected(&reading.interfaces),
-        "snmp",
-    )
 }
 
 fn record_transition(app: &App, device: &Device, poll: &Poll, up: bool) {

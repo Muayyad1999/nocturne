@@ -54,8 +54,6 @@ pub struct DeviceRuntime {
     /// not depend on what the machine currently believes the date to be.
     pub last_poll_mono: Option<i64>,
     pub last_cli_mono: Option<i64>,
-    /// When SNMP interfaces were last handed to the collected-data store.
-    pub last_collect_mono: Option<i64>,
     /// Whether the last poll left the device declared down.
     pub down: bool,
     /// When its tables were last read ([`crate::tables`]).

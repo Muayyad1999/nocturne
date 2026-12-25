@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
-use nocturne_app::collect;
-use nocturne_drivers::model::Kind;
+use nocturne_app::collect::{self, Stored};
+use nocturne_drivers::model::{Interface, Kind};
 use nocturne_snmp::{Value, oids};
 use serde_json::json;
 
@@ -144,6 +144,48 @@ async fn a_port_that_stops_giving_power_is_known_by_the_next_round() {
     harness.app.shutdown();
 }
 
+/// Every map draws a link by the state of its ports, and takes it from here.
+#[tokio::test(start_paused = true)]
+async fn the_ports_of_a_device_without_a_command_line_come_round_with_its_tables() {
+    let harness = harness().await;
+    let id = harness
+        .snmp_device("SW1", "10.0.0.1", switch(&[CAMERA]))
+        .await;
+    let ports = || collect::latest(&harness.app, &id, Kind::Interfaces).unwrap();
+    let states = |stored: &Stored| -> Vec<(String, Option<bool>)> {
+        stored
+            .typed::<Interface>()
+            .into_iter()
+            .map(|port| (port.name, port.oper_up))
+            .collect()
+    };
+    let expected = |first: bool| {
+        [
+            ("Gi0/1".to_string(), Some(first)),
+            ("Gi0/2".to_string(), Some(true)),
+        ]
+    };
+    crate::scheduler::spawn(&harness.app);
+    run_for(110).await;
+    let read = ports().expect("nobody has to ask for them");
+    assert_eq!(read.source, "snmp");
+    assert_eq!(states(&read), expected(true));
+
+    // A poll reads the ports every minute, for the charts. These are written
+    // once a round, or the generation before would say nothing about what
+    // has changed.
+    harness.snmp.edit("10.0.0.1:161", |agent| {
+        agent.interfaces[0].oper_up = false;
+    });
+    run_for(120).await;
+    assert_eq!(ports().unwrap().collected_at, read.collected_at);
+    run_for(180).await;
+    assert_eq!(states(&ports().unwrap()), expected(false));
+    let before = collect::previous(&harness.app, &id, Kind::Interfaces).unwrap();
+    assert_eq!(states(&before.unwrap()), expected(true));
+    harness.app.shutdown();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_device_that_is_down_is_left_alone_and_read_as_soon_as_it_is_back() {
     let harness = harness().await;
@@ -180,8 +222,8 @@ async fn only_so_many_tables_are_read_at_once_and_everybody_gets_a_turn() {
     let mut ids = Vec::new();
     for index in 0..20 {
         let mut agent = switch(&[CAMERA]);
-        // Every request takes this agent two seconds.
-        agent.delay = Duration::from_secs(2);
+        // Every request takes this agent a second.
+        agent.delay = Duration::from_secs(1);
         let id = harness
             .snmp_device(&format!("SW{index}"), &format!("10.0.0.{index}"), agent)
             .await;

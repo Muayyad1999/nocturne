@@ -64,6 +64,18 @@ fn octets(mac: &str) -> Vec<u8> {
         .collect()
 }
 
+/// A `PortList` as long as the highest port needs: the first bit of the
+/// first octet is port 1.
+pub fn port_list(ports: &[u32]) -> Value {
+    let highest = ports.iter().max().copied().unwrap_or(0);
+    let mut octets = vec![0u8; highest.div_ceil(8) as usize];
+    for port in ports {
+        let bit = port - 1;
+        octets[(bit / 8) as usize] |= 0x80 >> (bit % 8);
+    }
+    Value::OctetString(octets)
+}
+
 fn arcs(octets: &[u8]) -> Vec<u32> {
     octets.iter().map(|octet| u32::from(*octet)).collect()
 }
@@ -134,6 +146,40 @@ impl Mib {
                 .cell(oids::DOT1D_BASE_PORT_IF_INDEX, &[*port], number(*index));
         }
         self
+    }
+
+    /// A row of `dot1qVlanStaticTable`: a VLAN, the bridge ports that are in
+    /// it, and those of them that send it without a tag.
+    pub fn vlan(&mut self, vlan: u32, name: &str, ports: &[u32], untagged: &[u32]) -> &mut Mib {
+        let at = &[vlan];
+        self.cell(oids::DOT1Q_VLAN_STATIC_NAME, at, name)
+            .cell(oids::DOT1Q_VLAN_STATIC_EGRESS_PORTS, at, port_list(ports))
+            .cell(
+                oids::DOT1Q_VLAN_STATIC_UNTAGGED_PORTS,
+                at,
+                port_list(untagged),
+            )
+            .cell(oids::DOT1Q_VLAN_STATIC_ROW_STATUS, at, 1)
+    }
+
+    /// `dot1qPvid`: the VLAN of what comes in at a bridge port without a tag.
+    pub fn pvid(&mut self, port: u32, vlan: u32) -> &mut Mib {
+        self.cell(oids::DOT1Q_PVID, &[port], Value::Gauge32(vlan))
+    }
+
+    /// An address of the device's own (`ipAddrTable`), as `10.0.0.1/24`.
+    pub fn address(&mut self, index: u32, address: &str) -> &mut Mib {
+        let (address, length) = address.split_once('/').expect("address/length");
+        let address: std::net::Ipv4Addr = address.parse().expect("an IPv4 address");
+        let length: u32 = length.parse().expect("a length");
+        let mask = u32::MAX.checked_shl(32 - length).unwrap_or(0);
+        let at = arcs(&address.octets());
+        self.cell(oids::IP_AD_ENT_IF_INDEX, &at, number(index))
+            .cell(
+                oids::IP_AD_ENT_NET_MASK,
+                &at,
+                Value::IpAddress(mask.to_be_bytes()),
+            )
     }
 
     /// `dot1qVlanCurrentTable`: the filtering database each VLAN learns into.

@@ -93,7 +93,14 @@ impl Reader {
         let addresses = self.addresses().await;
         let addresses = self.beside(addresses, "their IP addresses")?;
         let vlans = self.vlans_on_interfaces().await;
+        let unread = vlans.is_err();
         let vlans = self.beside(vlans, "their VLANs")?;
+        if vlans.is_none() && !unread && self.is_a_switch().await? {
+            self.missing(
+                "the agent does not say which VLANs its ports are in: it does not serve Q-BRIDGE-MIB"
+                    .into(),
+            );
+        }
         let members = self.members().await;
         let members = self.beside(members, "the members of aggregates")?;
 
@@ -163,6 +170,15 @@ impl Reader {
                 Ok(T::default())
             }
             read => read,
+        }
+    }
+
+    /// Whether the agent has ports it calls those of a bridge.
+    async fn is_a_switch(&mut self) -> Asked<bool> {
+        match self.ports(None).await {
+            Ok(ports) => Ok(!ports.base.is_empty()),
+            Err(Trouble::Bad(_)) => Ok(false),
+            Err(silent) => Err(silent),
         }
     }
 

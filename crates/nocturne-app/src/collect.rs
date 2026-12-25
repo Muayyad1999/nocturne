@@ -12,7 +12,10 @@
 //! how old an entry is, the other does not. Each kind has one owner, so that
 //! what is stored does not change its shape from one read to the next
 //! ([`run`]): the command line where the device's profile reads the kind and
-//! there is a login for it, the agent for everything else.
+//! there is a login for it, the agent for everything else. The other of the
+//! two stands in only for an owner that has never brought the kind, or not
+//! for so long that what it has brought is worth less than another picture
+//! of today ([`good_for`]).
 //!
 //! **A read that failed** leaves what was stored before, with its age, and is
 //! recorded beside it until one works ([`failures`]).
@@ -393,12 +396,36 @@ fn kinds_of_the_agent(app: &App, device: &Device) -> AppResult<Vec<Kind>> {
     let mut its_own = Vec::new();
     if has_agent(device) {
         for kind in AGENT_FIRST {
-            if latest(app, &device.id, kind)?.is_some_and(|stored| !from_a_command_line(&stored)) {
+            if latest(app, &device.id, kind)?
+                .is_some_and(|stored| !from_a_command_line(&stored) && !is_old(&stored))
+            {
                 its_own.push(kind);
             }
         }
     }
     Ok(its_own)
+}
+
+/// How long what the owner of a kind has brought is not replaced by the
+/// other way's picture of it, when the owner can bring no newer one.
+///
+/// Three rounds of the monitor's: one login that failed changes nothing, and
+/// a password that was changed does not leave the addresses of a building
+/// where they were last week.
+fn good_for(kind: Kind) -> Duration {
+    const MINUTE: Duration = Duration::from_secs(60);
+    match kind {
+        // What changes when somebody configures the device or moves a cable.
+        Kind::Facts | Kind::Neighbors | Kind::Vlans | Kind::Inventory => 180 * MINUTE,
+        _ => 15 * MINUTE,
+    }
+}
+
+/// Whether a stored document is older than it is [`good_for`]. One from the
+/// future is too: the machine's clock was wrong when it was made.
+fn is_old(stored: &Stored) -> bool {
+    let age = now_ms().abs_diff(stored.collected_at);
+    u128::from(age) >= good_for(stored.kind).as_millis()
 }
 
 /// What a document read over the device's command line says it came from.
@@ -411,13 +438,30 @@ fn from_a_command_line(stored: &Stored) -> bool {
     matches!(stored.source.as_str(), "cli" | "lab")
 }
 
+/// Whether a read may open a command-line session on a device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// It may, and waits this long for another one there to finish.
+    Within(Duration),
+    /// Not this time. The command line brings what is its another time, and
+    /// what it has brought is left alone.
+    NotNow,
+    /// The command line is of no use, or not wanted: the agent brings
+    /// whatever it can, also what the command line has brought before.
+    Never,
+}
+
+impl Line {
+    /// Whether the command line is asked in this read.
+    pub fn is_tried(self) -> bool {
+        matches!(self, Line::Within(_))
+    }
+}
+
 /// How far a read may go for what it wants.
 #[derive(Clone, Copy, Debug)]
 pub struct Reach {
-    /// Whether to open a command-line session, and how long to wait for
-    /// another one on the device to finish. Without it, only the agent is
-    /// asked, and what the command line has read is left alone.
-    pub cli: Option<Duration>,
+    pub line: Line,
     /// Nobody asked for this read, and it comes round again: the command
     /// line is not probed for what the device is, and not asked for the
     /// routing table, which on a border router is a million lines of paging.
@@ -427,8 +471,26 @@ pub struct Reach {
 impl Default for Reach {
     fn default() -> Reach {
         Reach {
-            cli: Some(CliOptions::default().wait),
+            line: Line::Within(CliOptions::default().wait),
             unattended: false,
+        }
+    }
+}
+
+impl Reach {
+    /// Whether the command line brings `kind` in reads like this one at all.
+    fn has_on_the_line(&self, kind: Kind) -> bool {
+        !(self.unattended && kind == Kind::Routes)
+    }
+
+    /// Whether the agent leaves alone what the command line has `stored`,
+    /// which is the command line's to bring and which it has not brought in
+    /// this read.
+    fn keeps(&self, stored: &Stored) -> bool {
+        match self.line {
+            Line::Never => false,
+            Line::NotNow if self.has_on_the_line(stored.kind) => true,
+            Line::NotNow | Line::Within(_) => !is_old(stored),
         }
     }
 }
@@ -469,13 +531,14 @@ const AGENT_FIRST: [Kind; 2] = [Kind::Poe, Kind::PoeBudget];
 ///
 /// The command line is asked for what the device's profile reads, where there
 /// is a login for it, and the device's SNMP agent for the rest, where SNMP is
-/// switched on. The agent stands in for a kind of the command line's only as
-/// long as the command line has never brought it: from the first time it has,
-/// a failed login leaves the last good document and its age rather than
-/// replacing it with another picture of the same thing.
+/// switched on. The agent stands in for a kind of the command line's as long
+/// as the command line has never brought it. From the first time it has, a
+/// failed login leaves the last good document and its age rather than
+/// replacing it with another picture of the same thing, until that document
+/// is older than it is [`good_for`].
 ///
 /// For the kinds of [`AGENT_FIRST`] it is the other way round: the command
-/// line stands in until the agent has brought them once.
+/// line stands in for an agent that has not brought them.
 ///
 /// An error means that nothing could be asked at all; what one of the two
 /// could not bring is in the snapshot's problems.
@@ -511,7 +574,7 @@ pub async fn run_within(
     let mut its_own = kinds_of_the_agent(app, &device)?;
     if agent
         && login
-        && reach.cli.is_some()
+        && reach.line.is_tried()
         && let Some(platform) = &platform
     {
         let line = supported_kinds(platform);
@@ -552,13 +615,13 @@ pub async fn run_within(
         supported_kinds(platform)
             .into_iter()
             .filter(|kind| wants(kind) && !its_own.contains(kind))
-            .filter(|kind| !reach.unattended || *kind != Kind::Routes)
+            .filter(|kind| reach.has_on_the_line(*kind))
             .collect()
     };
     let probing = platform.is_none();
     if login
         && !(probing && reach.unattended)
-        && let Some(wait) = reach.cli
+        && let Line::Within(wait) = reach.line
     {
         // A device with a command line and nothing else is asked for
         // everything on it, and answers for what it does not have.
@@ -606,7 +669,8 @@ pub async fn run_within(
         let owned =
             !AGENT_FIRST.contains(&kind) && (line.contains(&kind) || (login && platform.is_none()));
         if !owned
-            || latest(app, &device.id, kind)?.is_none_or(|stored| !from_a_command_line(&stored))
+            || latest(app, &device.id, kind)?
+                .is_none_or(|stored| !from_a_command_line(&stored) || !reach.keeps(&stored))
         {
             wanted.push(kind);
         }
