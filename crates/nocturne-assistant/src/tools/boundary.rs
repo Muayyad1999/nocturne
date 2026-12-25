@@ -333,8 +333,8 @@ pub const NEVER: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "Writes a person's record of what happened, or the evidence for it: incidents, handovers, \
-         notes, evidence, log lines and service checks.",
+        "Writes a person's record of what happened, or the evidence for it: incidents, handovers \
+         and who took one over, the shift log, notes, evidence, log lines and service checks.",
         &[
             "incidents.create",
             "incidents.update",
@@ -348,6 +348,10 @@ pub const NEVER: &[(&str, &[&str])] = &[
             "incidents.reopen",
             "handover.save",
             "handover.delete",
+            "handover.take_over",
+            "handover.give_back",
+            "ops.log.add",
+            "ops.log.delete",
             "notes.save",
             "notes.delete",
             "evidence.capture_terminal",
@@ -550,13 +554,14 @@ pub const NEVER: &[(&str, &[&str])] = &[
         &["monitor.ifindex", "app.methods"],
     ),
     (
-        "A note, a stored handover or a recorded terminal session whole: the team's own text and \
-         what a device printed to one person. The tools show notes as titles and matching \
-         passages; a person opens the rest.",
+        "A note, a stored handover, the shift log or a recorded terminal session whole: the \
+         team's own text and what a device printed to one person. The tools show notes as titles \
+         and matching passages; a person opens the rest.",
         &[
             "notes.get",
             "handover.get",
             "handover.list",
+            "ops.log.list",
             "terminal.logs.list",
             "terminal.logs.read",
         ],

@@ -623,8 +623,34 @@ async fn handover_summary(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
         "config_changes",
         &|changes| {
             sublist("changed", changes, each * 2, |change| {
+                // A first backup shows what a device had, not what somebody did.
+                if change["first"].as_bool() == Some(true) {
+                    return format!(
+                        "  {} at {}: backed up for the first time, nothing changed (version {})",
+                        shape::text_of(change, "device"),
+                        time(change, "at"),
+                        shape::text_of(change, "version_id"),
+                    );
+                }
+                let made_by = &change["made_by"];
+                let whose = if made_by.is_object() {
+                    format!(
+                        "made by the change \"{}\"{} (change {})",
+                        shape::one_line(&shape::text_of(made_by, "title"), 160),
+                        if made_by["undone"].as_bool() == Some(true) {
+                            ", taken back since"
+                        } else {
+                            ""
+                        },
+                        shape::text_of(made_by, "id"),
+                    )
+                } else if change["unplanned"].as_bool() == Some(true) {
+                    "UNPLANNED: no change of ours made it".to_string()
+                } else {
+                    "not checked against the changes".to_string()
+                };
                 format!(
-                    "  {} at {}: +{} −{} line(s) — {} (version {})",
+                    "  {} at {}: +{} −{} line(s) — {whose} (version {})",
                     shape::text_of(change, "device"),
                     time(change, "at"),
                     // Absent when the difference was not computed: unknown, not 0.
@@ -636,11 +662,6 @@ async fn handover_summary(ctx: &ToolCtx, input: Value) -> AppResult<ToolOk> {
                         .as_u64()
                         .map(|n| n.to_string())
                         .unwrap_or_else(|| "?".into()),
-                    match (change["checked"].as_bool(), change["unplanned"].as_bool()) {
-                        (Some(false), _) => "not checked against the changes",
-                        (_, Some(true)) => "UNPLANNED: no applied change covers it",
-                        _ => "covered by an applied change",
-                    },
                     shape::text_of(change, "version_id"),
                 )
             })

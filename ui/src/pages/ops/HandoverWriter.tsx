@@ -174,6 +174,10 @@ export function HandoverWriter() {
           <span title={shift.until === null ? undefined : formatTimestamp(shift.until)}>
             to <b>{shift.until === null ? 'now' : dayAndClock(shift.until)}</b>
             {shift.until === null && ', and it goes on until it is saved'}
+            {/* The engine does not tell what has not happened yet. */}
+            {shift.until !== null &&
+              shift.until > Date.now() &&
+              ', which is still to come: saved before that, it ends when it is saved'}
           </span>
           {handover.data && (
             <span className={opsStyles.muted}>

@@ -1021,6 +1021,15 @@ async fn a_part_that_could_not_be_read_is_said_to_be_unknown_and_an_empty_one_to
         handover.contains("not checked against the changes"),
         "an unchecked configuration change is not called planned: {handover}"
     );
+    // A device's first backup is no change of it, and a change that wrote a
+    // version is named, also when it was taken back.
+    assert!(
+        handover.contains("backed up for the first time, nothing changed (version 9)")
+            && handover.contains(
+                "made by the change \"Add VLAN 20 to SW3\", taken back since (change chg-7)"
+            ),
+        "{handover}"
+    );
     assert_eq!(
         turn.tool_results()[0].2,
         "8 h handover, 1 section(s) unknown"
