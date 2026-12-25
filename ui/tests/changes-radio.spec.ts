@@ -993,8 +993,8 @@ test.describe('the page around it', () => {
       state: 'applied',
       result: radio.resultOf({ state: 'applied', steps: radio.steps('arm', 'armed', 'drill', 'arm', 'armed', 'drill') }),
     });
-    // Before a plan, each kind of plan, and what each kind leaves behind. One
-    // world holds them all, so each has an id and a title of its own.
+    // Before a plan, each kind of plan, one that is running, and what each kind
+    // leaves behind. One world holds them all, so each has an id and a title.
     const changes = [
       radio.retune({ plan: undefined }),
       radio.retune(),
@@ -1005,6 +1005,10 @@ test.describe('the page around it', () => {
       radio.survey(),
       radio.drill(1),
       radio.guardRemove(),
+      radio.prepareNothing({
+        state: 'applying',
+        result: radio.resultOf({ state: 'applying', steps: radio.steps('connect') }),
+      }),
       applied(),
       lost(),
       heard({ outage_s: undefined, networks: [{ address: '02:00:5E:20:00:01', control_mhz: 5765, own: false }] }),
