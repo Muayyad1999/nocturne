@@ -90,8 +90,9 @@ fn the_same_seed_replays_the_same_scan() {
     let printed = output(&mut lab, console).replace("\r\n", "\n");
     assert!(printed.starts_with(&once), "{printed}");
 
-    // Another seed is another air.
-    assert!((8..12).any(|seed| scan(seed) != once));
+    // Another seed is another air. (And other addresses, which `rows` leaves
+    // out: a scan that differs in nothing else has not shown it.)
+    assert!((8..12).any(|seed| rows(&scan(seed)) != rows(&once)));
 }
 
 #[test]
@@ -201,6 +202,24 @@ fn a_scan_of_two_rounds_prints_each_transmitter_once_as_it_was_last_heard() {
     // And then it searches by the one it has now.
     lab.advance(MINUTE);
     assert_eq!(state(&mut lab, station), "searching");
+}
+
+#[test]
+fn a_scan_says_what_the_second_it_listened_in_was_like() {
+    let (mut lab, _, station, _) = pair("5745");
+    // Loud until one o'clock, and not a second longer.
+    let hours = (0..168).map(|hour| f64::from(u8::from(hour == 0)));
+    lab.set_rf_sources(vec![RfSource {
+        busy: RfBusy::Weekly(hours.collect()),
+        ..source("TOWER-B", 5765, 20, -50.0, 1.0)
+    }])
+    .unwrap();
+    advance_to(&mut lab, HOUR - SECOND);
+    for noise in [-70, -95] {
+        let printed = exec(&mut lab, station, "radio Dot11Radio0 scan rounds 1");
+        assert_eq!(rows(&printed)[0].2, noise, "{printed}");
+    }
+    assert_eq!(lab.now(), HOUR + SECOND);
 }
 
 #[test]
@@ -823,6 +842,13 @@ fn settling_waits_for_a_root_that_listens_and_not_for_a_link_that_cannot_be() {
     let before = lab.now();
     lab.settle(HOUR);
     assert!(lab.now() - before < MINUTE, "{}", lab.now() - before);
+    // A root with nobody to find it is waited for as well.
+    let mut lab = Lab::new("alone");
+    let root = radio(&mut lab, "TOWER-A");
+    set(&mut lab, root, &["role root", "channel 5500"]);
+    lab.settle(10 * MINUTE);
+    assert_eq!(state(&mut lab, root), "up");
+    assert!((MINUTE..2 * MINUTE).contains(&lab.now()), "{}", lab.now());
 }
 
 // ------------------------------------------------------------------- the air
@@ -986,6 +1012,30 @@ fn both_ends_of_a_radio_link_show_the_same_speed() {
     assert_eq!(speeds(&lab), [174_000_000; 2]);
     set(&mut lab, root, &["role off"]);
     assert_eq!(speeds(&lab), [54_000_000; 2]);
+}
+
+#[test]
+fn the_noise_is_the_loudest_neighbour_and_never_their_sum() {
+    let (mut lab, _, station, _) = linked_pair();
+    let mut among = |levels: &[f64]| {
+        let sources = levels
+            .iter()
+            .map(|level| source("TOWER-B", 5745, 20, *level, 1.0));
+        lab.set_rf_sources(sources.collect()).unwrap();
+        let seen = peer(&mut lab, station).unwrap();
+        (seen.noise, seen.snr, seen.rx)
+    };
+    let alone = among(&[-75.0]);
+    assert_eq!(alone, (-75, 17, 78.0));
+    // Four as loud as one another would come to 6 dB more, and in whatever
+    // order the lab lists them the loudest is the loudest.
+    for crowd in [
+        [-75.0, -75.0, -75.0, -75.0],
+        [-75.0, -80.0, -94.0, -79.0],
+        [-90.0, -80.0, -75.0, -76.0],
+    ] {
+        assert_eq!(among(&crowd), alone, "{crowd:?}");
+    }
 }
 
 #[test]
