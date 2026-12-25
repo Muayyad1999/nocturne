@@ -73,10 +73,11 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
   neither can stand in for the other. `stream.ts` used to ignore an event
   whose number the last read already covered: a read that overtook the socket
   swallowed the question the turn was waiting on, and so did every number a
-  restarted engine used again (it stores its count only when a turn ends). Now everything heard of the running turn is kept, by number, and
-  thrown away when the history holds that turn's message, so the full answer
-  lands exactly once. What is kept is as long as what is on the screen,
-  however long nothing is read.
+  restarted engine used again (it stores its count only when a turn ends).
+  Now everything heard of the running turn is kept, by number, and thrown away
+  when the history holds that turn's message, so the full answer lands exactly
+  once. What is kept is as long as what is on the screen, however long nothing
+  is read.
 * **What is missing is drawn as missing.** A jump in `seq` asks for a read,
   and the hole stays marked until the turn ends: "The port is" and "down" are
   not joined over a lost "not". A turn that was already running when this
@@ -86,11 +87,16 @@ interface, the way `NOCTURNE_SERVER_BIN` skips cargo.
   number a read was answered at, that list decides which are open; after it,
   the events do. So a reload, a look at another screen, a dock opened again,
   a dropped socket and `events.lagged` all bring the card back, and a
-  question answered in another window goes. `chat.test.ts` plays the engine
-  and draws the order of events, reads, losses and restarts at random from
-  fixed seeds (`VITE_SEEDS=20` looks twenty times as far). It holds that
-  nothing is shown twice, that what arrived is shown, that the questions on
-  the screen are the engine's, and that none leaves the screen while it waits.
+  question answered in another window goes.
+* **Any order, not the likely one.** `chat.test.ts` plays the engine, which
+  writes and publishes in the order the real one does, and draws the order of
+  events, reads, losses and restarts at random from fixed seeds
+  (`VITE_SEEDS=20` looks twenty times as far). It holds at every moment that
+  nothing is shown twice, that the running turn is on the screen exactly as
+  far as it has arrived, with a mark where some of it is missing, and that a
+  question stays for as long as it waits and goes when its end arrives; and at
+  the end, that the screen says what the engine does. A change to when the
+  engine stores what belongs in there too.
 * **The composer is never remounted when the chat changes.** It used to be
   keyed on the chat id; the list refreshing underneath a half-typed message
   threw the message away (and made the end-to-end suite flaky in a way that
