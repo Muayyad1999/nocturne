@@ -56,7 +56,7 @@ import {
   linkEffect,
   noUndo,
   operationWords,
-  SETTING_OPENED,
+  settingOpened,
   targetStateLabel,
   whatItDoes,
   type RadioFacts,
@@ -115,7 +115,7 @@ export function RadioCard({
           }}
         >
           <ChevronRight className={card.chevron} size={14} aria-hidden />
-          <span className={card.name}>{device}</span>
+          <span className={cx(card.name, styles.name)}>{device}</span>
           {facts.lab && <LabPill />}
           {protectedDevice && (
             <Tooltip content="A protected device: Nocturne never changes it unattended.">
@@ -156,13 +156,18 @@ export function RadioCard({
   );
 }
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+function Block({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <div className={card.block}>
       <h4 className={card.blockTitle}>{title}</h4>
       {children}
     </div>
   );
+}
+
+/** A device's name in a heading. Headings are set in capitals, and a name is what somebody chose, letter by letter. */
+function Name({ children }: { children: string }) {
+  return <span className={styles.asWritten}>{children}</span>;
 }
 
 // ------------------------------------------------------------- without a plan
@@ -192,7 +197,13 @@ function StoredReach({ facts }: { facts: RadioFacts }) {
   );
   if (known !== true || facts.interface === undefined) return null;
   return (
-    <Block title={`How ${facts.device} is reached`}>
+    <Block
+      title={
+        <>
+          How <Name>{facts.device}</Name> is reached
+        </>
+      }
+    >
       {reach.data ? (
         <ReachView
           reach={{
@@ -275,7 +286,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
               </ul>
             </>
           )}
-          {radio.setting_opened && <span>{SETTING_OPENED}</span>}
+          {radio.setting_opened && <span>{settingOpened(change.state)}</span>}
         </Notice>
       )}
 
@@ -284,7 +295,7 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
         {effect && <p className={styles.text}>{effect}</p>}
         {radio.coverage && (
           <p className={styles.text} data-testid="survey-coverage">
-            {coverageText(radio.coverage, 'before')}
+            {coverageText(radio.coverage, 'planned')}
           </p>
         )}
         <KeyFigures facts={facts} />
@@ -313,7 +324,13 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
         </div>
 
         <div className={styles.column}>
-          <Block title={`How ${device} is reached`}>
+          <Block
+            title={
+              <>
+                How <Name>{device}</Name> is reached
+              </>
+            }
+          >
             <ReachView reach={radio.reach} device={device} />
           </Block>
           {timing && (
@@ -366,11 +383,13 @@ function Planned({ change, target, facts, plan, radio, result, ledger, lapse }: 
       {plan.protected_hits.length > 0 && (
         <Block
           title={
-            change.approval
-              ? `Found in this plan — ${device} was named to approve it`
-              : waiting
-                ? `Found in this plan — ${device} must be named to approve it`
-                : 'Found in this plan'
+            change.approval || waiting ? (
+              <>
+                Found in this plan — <Name>{device}</Name> {change.approval ? 'was' : 'must be'} named to approve it
+              </>
+            ) : (
+              'Found in this plan'
+            )
           }
         >
           <ul className={card.hits}>

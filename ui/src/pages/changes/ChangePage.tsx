@@ -93,12 +93,10 @@ import {
 import { DeviceCard } from './DeviceCard';
 import { radioStepper, stoppedAt } from './radio/order';
 import { RadioCard } from './radio/RadioCard';
-import { statementOf, type ArmedThere } from './radio/statement';
-import { lapseOf, lapseSentence } from './radio/timing';
+import { applyLead, approveLead, statementOf, type ArmedThere } from './radio/statement';
+import { lapseOf } from './radio/timing';
 import { useLedger } from './radio/useLedger';
 import {
-  applySentence,
-  approveSentence,
   canUndo,
   hitsText,
   nowSentence,
@@ -484,7 +482,9 @@ export default function ChangePage({ id }: ChangePageProps) {
             {data.ticket && <span className={styles.ticket}>{data.ticket}</span>}
           </div>
           <p className={styles.sentence} data-testid="state-sentence">
-            {radio ? stateSentence(data.state, radio, only?.result ?? undefined) : STATE_SENTENCE[data.state]}
+            {radio
+              ? stateSentence(data.state, radio, only?.result ?? undefined, lapse?.lapsed)
+              : STATE_SENTENCE[data.state]}
           </p>
           {data.description !== '' && <p className={styles.description}>{data.description}</p>}
           <p className={styles.meta}>
@@ -747,11 +747,9 @@ export default function ChangePage({ id }: ChangePageProps) {
             onApprove={doApprove}
             pending={approve.isPending || applying.starting}
             error={approveError}
-            lead={
-              radio &&
-              `${approveSentence(radio, risk)} The approval is bound to the plan above: if it is worked out again, it stops being valid.${lapse && !lapse.lapsed ? ` ${lapseSentence(lapse)}` : ''}`
-            }
+            lead={radio && approveLead(radio, risk, lapse)}
             statement={radio && radioPlan && statementOf(radio, radioPlan, armed)}
+            unread={radio && 'Read the plan above again, then tick “I have reviewed the plans”.'}
           />
         )}
 
@@ -763,7 +761,7 @@ export default function ChangePage({ id }: ChangePageProps) {
                 {!bound.bound
                   ? bound.reason
                   : radio
-                    ? `Bound to this plan. ${applySentence(radio)}${lapse && !lapse.lapsed ? ` ${lapseSentence(lapse)}` : ''}`
+                    ? applyLead(radio, lapse)
                     : `Bound to ${plural(data.approval?.plan_hashes.length ?? 0, 'plan')}. Applying connects to each device, backs it up, checks it has not drifted, sends the commands and verifies — and rolls back if it does not verify.`}
               </span>
             </div>

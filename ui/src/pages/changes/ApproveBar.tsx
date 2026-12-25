@@ -53,6 +53,8 @@ export interface ApproveBarProps {
    * over it: a statement that long is read, and would hide what it is about.
    */
   statement?: { lead: string; points: readonly string[] };
+  /** Instead of "Open the plan": what makes a plan count as read that is on screen already. */
+  unread?: string;
 }
 
 export function ApproveBar({
@@ -69,6 +71,7 @@ export function ApproveBar({
   error,
   lead,
   statement,
+  unread,
 }: ApproveBarProps) {
   const gate = readiness(targets, typed, review);
   const confirmations = needsConfirmation(targets);
@@ -149,7 +152,7 @@ export function ApproveBar({
         {shown.length > 0 && (
           <ul className={styles.blockers} data-testid="approve-blockers">
             {shown.map((blocker) => (
-              <li key={blocker.kind}>{blocker.text}</li>
+              <li key={blocker.kind}>{(blocker.kind === 'review' && unread) || blocker.text}</li>
             ))}
           </ul>
         )}

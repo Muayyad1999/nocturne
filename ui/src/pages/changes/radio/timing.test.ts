@@ -42,6 +42,13 @@ describe('the figures a radio change is approved by', () => {
     expect(keyFigures(facts(drill(2))).map((figure) => figure.id)).toEqual(['outage', 'guard']);
   });
 
+  it('counts a test’s delay from the arming, however many stages it has', () => {
+    for (const stages of [1, 2] as const) {
+      const guard = keyFigures(facts(drill(stages))).find((figure) => figure.id === 'guard');
+      expect(guard?.note).toBe('from the moment it is armed');
+    }
+  });
+
   it('has none for the removal of a revert, which takes no time and no link', () => {
     expect(keyFigures(facts(guardRemove()))).toEqual([]);
   });
@@ -114,6 +121,13 @@ describe('the deadlines of a longer list', () => {
     expect(timingOf(facts(near))).toBeUndefined();
   });
 
+  it('do not end before the device has had its time to answer again', () => {
+    const worst = timingOf(facts(prepare()))?.moments.find((moment) => moment.id === 'worst');
+    expect(worst?.detail).toBe(
+      'By then TOWER-B has found TOWER-A again with its old list. If it does not answer within 120\u00a0s (2m) more, the change fails and says what may still be armed there.',
+    );
+  });
+
   it('are not made up for the kinds that have none', () => {
     for (const change of [survey(), drill(2), guardRemove()]) expect(timingOf(facts(change))).toBeUndefined();
   });
@@ -132,5 +146,11 @@ describe('a plan that lapses', () => {
   it('says how long after it was worked out', () => {
     expect(lapseSentence(lapseOf(NOW, 12, NOW)!)).toMatch(/^The plan lapses at 2026-11-15 \d\d:\d\d.*, 12 hours after it was worked out\.$/);
     expect(lapseSentence(lapseOf(NOW, 1, NOW)!)).toMatch(/, 1 hour after it was worked out\.$/);
+  });
+
+  it('is said to have lapsed by this computer’s clock, which is not the one that decides', () => {
+    expect(lapseSentence(lapseOf(NOW - 3 * HOUR, 2, NOW)!)).toMatch(
+      /^By this computer’s clock the plan lapsed at 2026-11-14 \d\d:\d\d.*, and Nocturne refuses a lapsed plan\.$/,
+    );
   });
 });

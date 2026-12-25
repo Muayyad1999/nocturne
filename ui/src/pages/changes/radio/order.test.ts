@@ -70,6 +70,12 @@ describe('the order of a radio change', () => {
     }
   });
 
+  it('confirms only with no revert left on a far end it reads, and claims no such read of one it does not', () => {
+    const confirm = (change: ChangeView) => order(change).find((step) => step.id === 'confirm')?.text;
+    expect(confirm(retune())).toMatch(/its clock was not moved, and no revert is armed on TOWER-B\./);
+    for (const change of [masterOnly(), moveHome()]) expect(confirm(change)).not.toMatch(/no revert is armed on/);
+  });
+
   it('has a time on every wait, and it is the plan’s', () => {
     const steps = order(retune());
     expect(steps.find((step) => step.id === 'follow')?.within_s).toBe(180);
@@ -252,6 +258,10 @@ describe('the live steps', () => {
     // The second stage of a test may restart the radio, and has the wait for that on top.
     expect(running(drill(2), 'arm', 'armed')).toBe('in progress, up to 60\u00a0s');
     expect(running(drill(2), 'arm', 'armed', 'drill', 'arm', 'armed')).toBe('in progress, up to 420\u00a0s (7m)');
+    // Where the device stands behind that link, it answers some time after the link is back.
+    const far = drill(2);
+    far.targets[0]!.plan!.radio!.reach.value = 'through_link';
+    expect(running(far, 'arm', 'armed', 'drill', 'arm', 'armed')).toBe('in progress, up to 540\u00a0s (9m)');
   });
 
   it('gives no limit to a step the plan sets none for', () => {

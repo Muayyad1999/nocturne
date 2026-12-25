@@ -107,7 +107,7 @@ export function SurveyResult({ survey, realDevice }: { survey: Survey; realDevic
     <div className={styles.entries} data-testid="survey-result">
       <p className={styles.lead}>{surveyFinding(survey)}</p>
       <p className={styles.text}>
-        {coverageText(survey.covered, 'after')}{' '}
+        {coverageText(survey.covered, 'done')}{' '}
         {survey.outage_s == null
           ? 'How long the link was down could not be measured.'
           : `The link was down for ${inSeconds(survey.outage_s)}.`}

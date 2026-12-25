@@ -13,7 +13,7 @@ import { StatusPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { formatDateTime } from '@/lib/time';
 import { Notice } from './Notice';
-import { REACH_LABEL, REACH_TONE, reachSentence } from './words';
+import { asSentence, REACH_LABEL, REACH_TONE, reachSentence } from './words';
 import styles from './radio.module.css';
 
 export interface ReachViewProps {
@@ -47,7 +47,7 @@ export function ReachView({ reach, device, asOf }: ReachViewProps) {
             show {device} answering while its link was down
           </strong>
           <span>
-            {test.seen} If {device} is reached through its link, this retune will be put back the same way.
+            {asSentence(test.seen)} If {device} is reached through its link, this retune will be put back the same way.
           </span>
         </Notice>
       )}

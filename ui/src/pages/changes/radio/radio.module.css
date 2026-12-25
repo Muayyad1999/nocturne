@@ -6,6 +6,18 @@
   flex-wrap: wrap;
 }
 
+/* The name has to be typed to approve the plan, so a long one takes a second
+   line and is never cut. It leaves room for the chevron beside it. */
+.summary .name {
+  max-width: calc(100% - 14px - var(--sp-8));
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.asWritten {
+  text-transform: none;
+}
+
 /* What the card has room for depends on the card and not on the window: the
    navigation and the assistant's dock take their share of it. */
 .body {
@@ -114,6 +126,12 @@
 .body .hitHead {
   flex-wrap: wrap;
   align-items: baseline;
+}
+
+/* An icon has no baseline of its own: it would stand on the line. */
+.body .hitHead > svg {
+  position: relative;
+  top: 2px;
 }
 
 /* The figures a person approves by. */

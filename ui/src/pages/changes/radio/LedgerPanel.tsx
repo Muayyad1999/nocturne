@@ -40,7 +40,7 @@ import {
   type Standing,
 } from './ledger';
 import type { LedgerRead } from './useLedger';
-import { startPeer, type RadioFacts } from './words';
+import { asSentence, startPeer, type RadioFacts } from './words';
 import styles from './radio.module.css';
 
 const STANDING: Record<Standing, { tone: StatusTone; label: string }> = {
@@ -228,7 +228,7 @@ function Entry({
         started.
       </p>
       {linked.status === 'unreadable' && (
-        <p className={styles.text}>The change that armed it could not be read: {linked.message}</p>
+        <p className={styles.text}>The change that armed it could not be read: {asSentence(linked.message)}</p>
       )}
       {standing === 'left behind' && removeOn !== undefined && (
         <div className={styles.actions}>
@@ -263,7 +263,7 @@ function ReadAgain({ deviceId, name, refreshing }: { deviceId: string; name: str
         {reading
           ? `Reading ${name}…`
           : failure != null || state === 'failed'
-            ? `${name} could not be read${failure ? `: ${failure}` : ''}. Whether the revert is still there is not known.`
+            ? `${name} could not be read${failure ? `: ${asSentence(failure)}` : '.'} Whether the revert is still there is not known.`
             : state === 'cancelled'
               ? 'The read was cancelled.'
               : ended && !refreshing

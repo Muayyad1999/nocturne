@@ -53,7 +53,7 @@ export function keyFigures(facts: RadioFacts): KeyFigure[] {
       id: 'guard',
       label: step === 'drill' ? 'The revert runs after' : 'Dead-man runs after',
       seconds: guard.delay_s,
-      note: step === 'drill' ? 'each time it is armed' : `on ${device}, unless it is removed first`,
+      note: step === 'drill' ? 'from the moment it is armed' : `on ${device}, unless it is removed first`,
     });
   }
   if (step === 'survey' && plan.return_deadline_s > 0) {
@@ -159,7 +159,7 @@ export function timingOf(facts: RadioFacts): Timing | undefined {
         id: 'worst',
         at_s: plan.outage_worst_s,
         title: 'The worst case',
-        detail: `By then ${device} is back with its old list, or the change fails and says what may still be armed there.`,
+        detail: `By then ${device} has found ${peer.name} again with its old list. If it does not answer within ${inSeconds(plan.management_return_s)} more, the change fails and says what may still be armed there.`,
       });
     }
   }
@@ -194,7 +194,9 @@ export function lapseOf(
   return { at, hours: validHours, lapsed: now >= at };
 }
 
-/** For whoever approves now what somebody applies later. */
-export function lapseSentence({ at, hours }: Lapse): string {
-  return `The plan lapses at ${formatDateTime(at)}, ${plural(hours, 'hour')} after it was worked out.`;
+/** For whoever approves now what somebody applies later, and for whoever comes too late. */
+export function lapseSentence({ at, hours, lapsed }: Lapse): string {
+  return lapsed
+    ? `By this computer’s clock the plan lapsed at ${formatDateTime(at)}, and Nocturne refuses a lapsed plan.`
+    : `The plan lapses at ${formatDateTime(at)}, ${plural(hours, 'hour')} after it was worked out.`;
 }

@@ -45,8 +45,8 @@ const own = radio.guardEntry({
   name: radio.guardName(radio.RETUNE),
   change_id: radio.RETUNE,
   restores: [{ property: 'frequency', value: '5745' }],
-  armed_at: radio.NOW - 20 * MINUTE + 23_000,
-  due_at: radio.NOW - 20 * MINUTE + 533_000,
+  armed_at: radio.APPLIED_AT + 23_000,
+  due_at: radio.APPLIED_AT + 533_000,
 });
 
 /** What every radio change goes through before anything is sent. */
@@ -111,7 +111,7 @@ const lost = radio.retune({
       ['revert', 'frequency'],
       ['home', 'TOWER-B did not register within 360 s', false, 360],
     ),
-    sent: radio.SENT_RETUNE.slice(0, 2),
+    sent: radio.SENT_BACK,
     verification: [
       { name: 'peer', ok: false, detail: 'TOWER-B is not registered' },
       { name: 'signal', ok: true, not_run: true, detail: 'there is no peer to read a signal from' },
@@ -119,11 +119,32 @@ const lost = radio.retune({
   }),
 });
 
+/** Put back, and home again: the ending a move is built to have when the slave does not follow. */
+const putBack = radio.retune({
+  state: 'rolled_back',
+  result: radio.resultOf({
+    state: 'rolled_back',
+    error: 'TOWER-B did not register on 5805/40 within 180 s, so 5755/40 was set again.',
+    steps: radio.steps(
+      ...BEFORE,
+      ['follow', 'TOWER-B did not register within 180 s', false, 180],
+      ['revert', 'frequency'],
+      ['home', 'TOWER-B registered after 52 s', true, 52],
+      ['disarmed', 'read back as gone'],
+      ['witness', 'TOWER-B has been up for 41 days', true, 9],
+      ['final backup', 'version 43', true, 4],
+    ),
+    sent: [...radio.SENT_BACK, ...radio.SENT_RETUNE.slice(2)],
+    verification: [{ name: 'peer', ok: false, detail: 'TOWER-B is not registered' }],
+    after_version_id: 43,
+  }),
+});
+
 const heard = radio.survey({
   state: 'applied',
   result: radio.resultOf({
     state: 'applied',
-    steps: radio.steps(['connect', 'ssh'], ['backup', 'version 42'], ['survey', '6 s'], ['verify', 'TOWER-B is registered again']),
+    steps: radio.steps(['connect', 'ssh'], ['backup', 'version 42'], ['survey', '6 s', true, 6], ['verify', 'TOWER-B is registered again', true, 41]),
     sent: [{ command: '/interface wireless scan wlan1 rounds=1', output: '', elapsed_ms: 6200 }],
     survey: radio.surveyResult(),
   }),
@@ -133,7 +154,7 @@ const crowded = radio.survey({
   state: 'applied',
   result: radio.resultOf({
     state: 'applied',
-    steps: radio.steps(['connect', 'ssh'], ['backup', 'version 42'], ['survey', '6 s', true, 6], ['verify', 'TOWER-B is registered again', true, 40]),
+    steps: radio.steps(['connect', 'ssh'], ['backup', 'version 42'], ['survey', '6 s', true, 6], ['verify', 'TOWER-B is registered again', true, 41]),
     sent: [{ command: '/interface wireless scan wlan1 rounds=1', output: '', elapsed_ms: 6200 }],
     survey: radio.surveyResult({
       networks: Array.from({ length: 1000 }, (_, index) => ({
@@ -147,6 +168,8 @@ const crowded = radio.survey({
     }),
   }),
 });
+
+const lab = radio.labMove();
 
 const LONG_A = 'TOWER-A.north-ridge.backhaul.example.net-rack-04-mast-2-sector-west';
 const LONG_B = 'TOWER-B.south-valley.backhaul.example.net-rack-01-mast-1-sector-east';
@@ -191,22 +214,28 @@ const SHOTS_OF: Record<string, Shot> = {
     route: change(radio.RETUNE),
     width: 1280,
   },
+  planning: {
+    world: { changes: [refused], jobs: [{ ...radio.refusedJob(''), state: 'running', done: 0, error: undefined, finished_at: undefined }] },
+    route: change(radio.RETUNE),
+    width: 1280,
+  },
+  approved: { world: { changes: [radio.retune({ state: 'approved' })] }, route: change(radio.RETUNE), width: 1280 },
   applying: { world: { changes: [applying], guards: [own] }, route: change(radio.RETUNE), width: 1280 },
   applied: { world: { changes: [applied], guards: [{ ...own, open: false }] }, route: change(radio.RETUNE), width: 1280 },
+  'put-back': { world: { changes: [putBack], guards: [{ ...own, open: false }] }, route: change(radio.RETUNE), width: 1280 },
   lost: { world: { changes: [lost], guards: [own] }, route: change(radio.RETUNE), width: 1280 },
   lab: {
     world: {
-      changes: [
-        radio.retune({}, {
-          follow_deadline_s: 20,
-          management_return_s: 10,
-          return_deadline_s: 40,
-          outage_worst_s: 95,
-          follow_set_by: 'this lab link has a longer list than the others',
-          guard: { ...radio.retunePlan().guard!, delay_s: 55 },
+      changes: [lab.change],
+      devices: lab.devices,
+      profiles: [lab.profile],
+      proofs: [
+        radio.guardProof({
+          interface: 'Dot11Radio0',
+          software: '1.4(2)R',
+          measured: { fired_after_s: 20, blinked: false },
         }),
       ],
-      devices: radio.DEVICES.map((device) => ({ ...device, transport: 'sim', profile: 'lab_radio' })),
     },
     route: change(radio.RETUNE),
     width: 1280,

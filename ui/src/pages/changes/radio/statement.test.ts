@@ -5,11 +5,13 @@ import {
   masterOnly,
   moveHome,
   NAMES,
+  NOW,
   retune,
   TOWER_B,
 } from '../../../../tests/support/radioChanges';
 import type { ArmedThere } from './statement';
-import { statementOf } from './statement';
+import { applyLead, approveLead, statementOf } from './statement';
+import { lapseOf } from './timing';
 import { radioFacts } from './words';
 
 function statement(change: ChangeView, armed: ArmedThere) {
@@ -23,6 +25,34 @@ const read = (...entries: GuardEntry[]): ArmedThere => ({
     open: entries.map((entry) => ({ entry, end: entry.device_id === TOWER_B ? 'peer' : 'device' })),
     closed: 0,
   },
+});
+
+describe('what approving and applying stand for', () => {
+  const HOUR = 3_600_000;
+  const facts = radioFacts(retune(), retune().targets[0]!, NAMES, false)!;
+  const fresh = lapseOf(NOW, 12, NOW);
+  const old = lapseOf(NOW - 13 * HOUR, 12, NOW);
+
+  it('is the plan above, what it can cost and until when it counts', () => {
+    const lead = approveLead(facts, 'critical', fresh);
+    expect(lead).toMatch(/^Approving lets Nocturne move TOWER-A to 5805\/40 at critical risk\./);
+    expect(lead).toContain('The approval is bound to the plan above');
+    expect(lead).toMatch(/The plan lapses at 2026-11-15 \d\d:\d\d.*, 12 hours after it was worked out\.$/);
+    expect(applyLead(facts, fresh)).toMatch(/^Bound to this plan\. Applying reads the radios again .* The plan lapses at /);
+  });
+
+  it('promises nothing for a plan too old to be used, and sends the person to a new one', () => {
+    for (const lead of [approveLead(facts, 'critical', old), applyLead(facts, old)]) {
+      expect(lead).toMatch(
+        /^By this computer’s clock the plan lapsed at .*, and Nocturne refuses a lapsed plan\. Plan it again, and approve the new plan\.$/,
+      );
+    }
+  });
+
+  it('names no time while the engine’s setting is not known', () => {
+    expect(approveLead(facts, 'critical', undefined)).not.toMatch(/lapse/);
+    expect(applyLead(facts, undefined)).not.toMatch(/lapse/);
+  });
 });
 
 describe('what typing the name confirms, on a move home', () => {

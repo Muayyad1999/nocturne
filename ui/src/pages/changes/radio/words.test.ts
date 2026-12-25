@@ -19,6 +19,7 @@ import {
   anythingSent,
   applySentence,
   approveSentence,
+  asSentence,
   canUndo,
   channelInFull,
   hitsText,
@@ -33,6 +34,7 @@ import {
   radioStep,
   reachSentence,
   sameMac,
+  settingOpened,
   stateSentence,
   stopSentence,
   targetStateLabel,
@@ -164,6 +166,18 @@ describe('approving', () => {
   it('says that the removal of a revert cannot be undone', () => {
     expect(approveSentence(facts(guardRemove()), 'high')).toMatch(/cannot be undone/);
   });
+
+  it('gives the risk to the change and not to the clause before it', () => {
+    expect(approveSentence(facts(prepare()), 'critical')).toBe(
+      'Approving lets Nocturne add to the list of frequencies TOWER-B looks on, at critical risk. Nocturne never takes an entry out again.',
+    );
+    expect(approveSentence(facts(drill(2)), 'medium')).toBe(
+      'Approving lets Nocturne arm a revert on TOWER-A and wait until it has run, at medium risk.',
+    );
+    expect(approveSentence(facts(drill(2)), undefined)).toBe(
+      'Approving lets Nocturne arm a revert on TOWER-A and wait until it has run.',
+    );
+  });
 });
 
 describe('the state of a radio change', () => {
@@ -187,6 +201,14 @@ describe('the state of a radio change', () => {
 
   it('counts an arming that failed as something that was sent', () => {
     expect(anythingSent(resultOf({ steps: steps('lock', ['arm', 'the line was refused', false]) }))).toBe(true);
+  });
+
+  it('does not ask for the approval of a plan that has lapsed, nor call one approved for good', () => {
+    expect(stateSentence('planned', facts(retune()), undefined)).toMatch(/Read the plan below, then approve it/);
+    const planned = stateSentence('planned', facts(retune()), undefined, true);
+    expect(planned).toBe('Nothing has been sent, and the plan has lapsed: plan it again before it is approved.');
+    const approved = stateSentence('approved', facts(retune()), undefined, true);
+    expect(approved).toMatch(/the plan has lapsed since.*approve the new plan/);
   });
 
   it('names the channel a move was put back to', () => {
@@ -346,7 +368,24 @@ describe('the way to the device', () => {
   });
 });
 
+describe('the setting that opens every unverified write', () => {
+  it('is what lets a plan ahead be applied, and what let one be that has been', () => {
+    for (const state of ['draft', 'planned', 'approved'] as const) {
+      expect(settingOpened(state)).toMatch(/^This plan can be applied only because .* is on; that setting also opens/);
+    }
+    for (const state of ['applying', 'applied', 'failed', 'rolled_back'] as const) {
+      expect(settingOpened(state)).toMatch(/^This plan could be applied only because .* was on; that setting also opens/);
+    }
+  });
+});
+
 describe('text that is not ours', () => {
+  it('ends a sentence once, whether the engine closed its own or not', () => {
+    expect(asSentence('no answer within 10 s')).toBe('no answer within 10 s.');
+    expect(asSentence('It did not answer.')).toBe('It did not answer.');
+    expect(asSentence('')).toBe('');
+  });
+
   it('keeps an operation’s own name when there is no word for it', () => {
     expect(operationWords('set_channel')).toBe('the line that sets the channel');
     expect(operationWords('something_new')).toBe('something_new');

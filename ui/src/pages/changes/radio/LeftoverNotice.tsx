@@ -14,6 +14,7 @@ import type { ChangesListParams, ChangeSummary, GuardEntry } from '@/api/types/c
 import type { DeviceRow } from '@/api/types/core';
 import { ledgerTime, restoresText } from './ledger';
 import { useGuards } from './useLedger';
+import { asSentence } from './words';
 import styles from './radio.module.css';
 
 /** More than this and the list of changes itself would be pushed off the page. */
@@ -38,7 +39,7 @@ export function LeftoverNotice() {
   if (guards.error && !guards.data) {
     return (
       <Notice title="Whether a revert was left armed on a radio is not known">
-        <p className={styles.text}>The list of armed reverts could not be read: {guards.error.message}</p>
+        <p className={styles.text}>The list of armed reverts could not be read: {asSentence(guards.error.message)}</p>
       </Notice>
     );
   }

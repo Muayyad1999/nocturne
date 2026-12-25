@@ -316,20 +316,25 @@ export function anythingSent(result: Pick<TargetResult, 'sent' | 'steps'> | unde
   return result.sent.length > 0 || result.steps.some((step) => SENDING.has(step.name));
 }
 
-/** What the state of a radio change means for the person reading it. */
+/** What the state of a radio change means for the person reading it. `lapsed`: its plan is too old to be used. */
 export function stateSentence(
   state: ChangeState,
   facts: RadioFacts,
   result: TargetResult | undefined,
+  lapsed = false,
 ): string {
   const { step, device, plan } = facts;
   switch (state) {
     case 'draft':
       return 'Nothing has been worked out yet. Planning reads the radios, works out the exact lines and the way back, and sends nothing.';
     case 'planned':
-      return 'Nothing has been sent. Read the plan below, then approve it.';
+      return lapsed
+        ? 'Nothing has been sent, and the plan has lapsed: plan it again before it is approved.'
+        : 'Nothing has been sent. Read the plan below, then approve it.';
     case 'approved':
-      return 'Approved and bound to this exact plan. Nothing has been sent yet.';
+      return lapsed
+        ? 'It was approved, but the plan has lapsed since. Nothing has been sent: plan it again, and approve the new plan.'
+        : 'Approved and bound to this exact plan. Nothing has been sent yet.';
     case 'applying':
       return 'Being applied now. The steps below fill in as they happen.';
     case 'applied':
@@ -395,6 +400,8 @@ export function planningSentence(facts: RadioFacts): string {
 export function approveSentence(facts: RadioFacts, risk: RiskLevel | undefined): string {
   const { step, device, peer, plan } = facts;
   const at = risk ? ` at ${RISK_LABEL[risk].toLowerCase()}` : '';
+  // After a clause of its own the risk would read as part of that clause.
+  const andAt = at && `,${at}`;
   switch (step) {
     case 'retune': {
       const to = goalOf(facts);
@@ -408,13 +415,13 @@ export function approveSentence(facts: RadioFacts, risk: RiskLevel | undefined):
       return `Approving lets Nocturne move ${device} ${plan?.home ? 'back ' : ''}to ${where}${at}.${down}${looks}`;
     }
     case 'prepare':
-      return `Approving lets Nocturne add to the list of frequencies ${device} looks on${at}. Nocturne never takes an entry out again.`;
+      return `Approving lets Nocturne add to the list of frequencies ${device} looks on${andAt}. Nocturne never takes an entry out again.`;
     case 'survey':
       return `Approving lets Nocturne run a survey on ${device}${at}${
         plan && plan.link_effect !== 'none' ? ', with the link down while it runs' : ''
       }.`;
     case 'drill':
-      return `Approving lets Nocturne arm a revert on ${device} and wait until it has run${at}.`;
+      return `Approving lets Nocturne arm a revert on ${device} and wait until it has run${andAt}.`;
     case 'guard_remove':
       return `Approving lets Nocturne remove the revert from ${device}${at}. That cannot be undone.`;
   }
@@ -590,8 +597,16 @@ export function operationWords(name: string): string {
 }
 
 /** The setting that opens one unverified write opens them all, and the plan has to say so. */
-export const SETTING_OPENED =
-  'This plan can be applied only because the installation-wide setting “allow unverified writes” is on; that setting also opens the unverified writes of every other device type.';
+export function settingOpened(state: ChangeState): string {
+  const ahead = state === 'draft' || state === 'planned' || state === 'approved';
+  return `This plan ${ahead ? 'can' : 'could'} be applied only because the installation-wide setting “allow unverified writes” ${ahead ? 'is' : 'was'} on; that setting also opens the unverified writes of every other device type.`;
+}
+
+/** A text of the engine's that ends a sentence here. It may have closed it itself, or not. */
+export function asSentence(text: string): string {
+  const said = text.trimEnd();
+  return said === '' || /[.!?]$/.test(said) ? said : `${said}.`;
+}
 
 /**
  * Text that came over the air or from a device's own configuration, made safe

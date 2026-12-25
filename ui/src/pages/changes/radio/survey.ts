@@ -26,17 +26,16 @@ export function stretches(mhz: readonly number[]): string {
   return runs.map(([from, to]) => (from === to ? String(from) : `${from}–${to}`)).join(', ');
 }
 
-/** What a survey covers, or will cover. */
-export function coverageText(covered: Coverage, when: 'before' | 'after'): string {
+/** What a survey covers by its plan, which stays on the page after it ran, or covered once it has. */
+export function coverageText(covered: Coverage, when: 'planned' | 'done'): string {
+  const done = when === 'done';
   if (!covered.known) {
-    return when === 'before'
-      ? 'Which frequencies it will walk cannot be told, so whatever it hears rules none of them out.'
-      : 'Which frequencies it walked cannot be told, so what it did not hear rules none of them out.';
+    return `Which frequencies it ${done ? 'walked' : 'walks'} cannot be told, so what it ${done ? 'did' : 'does'} not hear rules none of them out.`;
   }
-  if (covered.control_mhz.length === 0) {
-    return when === 'before' ? 'It will cover no frequency.' : 'It covered no frequency.';
-  }
-  return `${when === 'before' ? 'It will cover' : 'It covered'} ${plural(covered.control_mhz.length, 'frequency', 'frequencies')}: ${stretches(covered.control_mhz)}\u00a0MHz.`;
+  const covers = done ? 'It covered' : 'It covers';
+  return covered.control_mhz.length === 0
+    ? `${covers} no frequency.`
+    : `${covers} ${plural(covered.control_mhz.length, 'frequency', 'frequencies')}: ${stretches(covered.control_mhz)}\u00a0MHz.`;
 }
 
 /** What the survey found, never more than it can claim. */

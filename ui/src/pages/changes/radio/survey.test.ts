@@ -32,19 +32,19 @@ describe('what a survey may claim', () => {
 describe('what a survey covers', () => {
   it('rules nothing out where its coverage cannot be told', () => {
     const unknown = { known: false, control_mhz: [] };
-    expect(coverageText(unknown, 'before')).toMatch(/whatever it hears rules none of them out/);
-    expect(coverageText(unknown, 'after')).toMatch(/what it did not hear rules none of them out/);
+    expect(coverageText(unknown, 'planned')).toMatch(/what it does not hear rules none of them out/);
+    expect(coverageText(unknown, 'done')).toMatch(/what it did not hear rules none of them out/);
   });
 
   it('names the frequencies, and a long list by its stretches', () => {
-    expect(coverageText({ known: true, control_mhz: [5745, 5765] }, 'before')).toBe(
-      'It will cover 2 frequencies: 5745, 5765\u00a0MHz.',
+    expect(coverageText({ known: true, control_mhz: [5745, 5765] }, 'planned')).toBe(
+      'It covers 2 frequencies: 5745, 5765\u00a0MHz.',
     );
     const band = Array.from({ length: 25 }, (_value, index) => 5180 + index * 20);
     expect(stretches([...band, 5825])).toBe('5180–5660, 5825');
   });
 
   it('does not read an empty list as coverage', () => {
-    expect(coverageText({ known: true, control_mhz: [] }, 'after')).toBe('It covered no frequency.');
+    expect(coverageText({ known: true, control_mhz: [] }, 'done')).toBe('It covered no frequency.');
   });
 });

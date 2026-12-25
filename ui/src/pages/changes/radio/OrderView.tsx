@@ -34,9 +34,11 @@ export interface OrderViewProps {
 }
 
 export function OrderView({ steps, label, proof }: OrderViewProps) {
+  // A step that is left out takes no number: the ones around it count on.
+  const run = steps.filter((step) => !step.leftOut);
   return (
     <ol className={styles.order} aria-label={label}>
-      {steps.map((step, index) => (
+      {steps.map((step) => (
         <li
           key={step.id}
           className={styles.step}
@@ -45,7 +47,7 @@ export function OrderView({ steps, label, proof }: OrderViewProps) {
           data-testid="radio-step"
         >
           <span className={styles.stepNumber} aria-hidden>
-            <span>{step.leftOut ? '–' : index + 1}</span>
+            <span>{step.leftOut ? '–' : run.indexOf(step) + 1}</span>
           </span>
           <div className={styles.stepBody}>
             <p className={styles.stepHead}>

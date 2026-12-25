@@ -32,6 +32,8 @@ import type { DeviceRow, Job, ProfileRow } from '../../src/api/types/core';
 /** The evening everything below happens on. Specs freeze the browser's clock here. */
 export const NOW = Date.UTC(2026, 10, 14, 21, 30, 0);
 const MINUTE = 60_000;
+/** A change that was applied, or tried, started at 21:10: planned at 21:00 and approved a minute before. */
+export const APPLIED_AT = NOW - 20 * MINUTE;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
@@ -211,7 +213,7 @@ export function planOf(radio: RadioPlan, over: Partial<Plan> = {}): Plan {
     base_sha256: 'b'.repeat(64),
     predicted_sha256: '',
     plan_hash: `${radio.step}${'0'.repeat(58)}`,
-    planned_at: NOW - 20 * MINUTE,
+    planned_at: NOW - 30 * MINUTE,
     profile: 'mikrotik_routeros',
     maturity: 'unverified',
     radio,
@@ -274,13 +276,13 @@ export function changeOf(parts: ChangeParts): ChangeView {
       signed && parts.plan
         ? {
             by: 'user',
-            at: NOW - 10 * MINUTE,
+            at: NOW - 21 * MINUTE,
             plan_hashes: [parts.plan.plan_hash],
             confirmed_devices: parts.plan.protected_hits.length > 0 ? [NAMES.get(deviceId) ?? deviceId] : [],
             note: '',
           }
         : undefined,
-    created_at: NOW - 25 * MINUTE,
+    created_at: NOW - 40 * MINUTE,
     updated_at: NOW - 5 * MINUTE,
     created_by: 'user',
     radio: parts.radio,
@@ -512,13 +514,88 @@ export function guardRemove(over: Partial<ChangeParts> = {}): ChangeView {
   });
 }
 
+/**
+ * A move between two radios of a lab. Its waits are the lab profile's, its
+ * lines the lab radio's own, and nothing about it is unverified or needs a
+ * setting opened.
+ */
+export function labMove() {
+  const node = (id: string, name: string) =>
+    device(id, name, {
+      profile: 'nocturne_sim_radio',
+      transport: 'sim',
+      lab: { lab_id: 'lab2lab2lab2lab2', node: name },
+    });
+  const name = guardName(RETUNE);
+  const from: Channel = { control_mhz: 5745, width_mhz: 20, offset_mhz: 0 };
+  const to: Channel = { control_mhz: 5785, width_mhz: 20, offset_mhz: 0 };
+  const set = (mhz: number) => `radio Dot11Radio0 set channel ${mhz}`;
+  const radio = retunePlan({
+    interface: 'Dot11Radio0',
+    stack: 'radio',
+    witness: { device_id: TOWER_B, interface: 'Dot11Radio0', mac: MAC_B, manageable: true },
+    reach: {
+      value: 'direct',
+      evidence: [
+        'RB1 sees Nocturne at 10.0.0.250: taken from Nocturne’s socket, not from the device.',
+        'RB1 sends to 10.0.0.250 by GigabitEthernet0: a cable, by its kind.',
+      ],
+      not_seen: [],
+    },
+    changes: [{ property: 'channel', from: '5745', to: '5785' }],
+    from,
+    to,
+    notes: [],
+    setting_opened: false,
+    unverified: [],
+    engine: undefined,
+    follow_deadline_s: 30,
+    management_return_s: 20,
+    return_deadline_s: 60,
+    outage_worst_s: 160,
+    guard: {
+      name,
+      delay_s: 100,
+      arm: [
+        `schedule add ${name} startup interval 100 run "schedule remove ${name}; ${set(5745)}; log mark \\"${name} ran\\""`,
+      ],
+      check: `show schedule ${name}`,
+      disarm: [`schedule remove ${name}`],
+    },
+  });
+  const change = changeOf({
+    id: RETUNE,
+    title: 'Move the tower link to 5785/20',
+    intent: { type: 'radio_retune', interface: 'Dot11Radio0', peer_mac: MAC_B, to },
+    plan: planOf(radio, {
+      commands: [set(5785)],
+      rollback: [set(5745)],
+      profile: 'nocturne_sim_radio',
+      maturity: 'verified',
+      risk: { level: 'high', reasons: ['Devices behind this link are cut off for as long as it is down.'] },
+      protected_hits: [
+        hit('radio_only_path', 'RB2', 'It is reached across this link and is cut off for as long as it is down.'),
+      ],
+    }),
+    verify: verifyOf({ on: to, stable_s: 10 }),
+    radio: ENDS,
+  });
+  const profile = {
+    id: 'nocturne_sim_radio',
+    name: 'Lab radio',
+    vendor: 'Nocturne',
+    os: 'lab radio',
+  } as ProfileRow;
+  return { change, devices: [node(TOWER_A, 'RB1'), node(TOWER_B, 'RB2')], profile };
+}
+
 // ------------------------------------------------------------------- results
 
 /** A step by its name, with what it said, whether it went well, and the seconds it took. */
 export type StepEntry = string | [name: string, detail: string, ok?: boolean, took_s?: number];
 
 export function steps(...entries: StepEntry[]): Step[] {
-  let at = NOW - 20 * MINUTE;
+  let at = APPLIED_AT;
   return entries.map((entry) => {
     const [name, detail = '', ok = true, took_s = 2] = typeof entry === 'string' ? [entry] : entry;
     at += took_s * 1000;
@@ -538,11 +615,15 @@ export function resultOf(over: Partial<TargetResult> = {}): TargetResult {
   } as TargetResult;
 }
 
-export const SENT_RETUNE = [
+const sent = (...lines: string[]) => lines.map((command) => ({ command, output: '', elapsed_ms: 120 }));
+
+/** What a move sends when it is confirmed, and when it is put back. */
+export const SENT_RETUNE = sent(
   armLine(guardName(RETUNE), 510, setFrequency(5745)),
   setFrequency(5795),
   disarmLine(guardName(RETUNE)),
-].map((command) => ({ command, output: '', elapsed_ms: 120 }));
+);
+export const SENT_BACK = [...SENT_RETUNE.slice(0, 2), ...sent(setFrequency(5745))];
 
 export function surveyResult(over: Partial<Survey> = {}): Survey {
   return {
@@ -553,8 +634,8 @@ export function surveyResult(over: Partial<Survey> = {}): Survey {
     change_id: 'survey2survey2su',
     survey: 'scan',
     measures: 'networks',
-    started_at: NOW - 6 * MINUTE,
-    finished_at: NOW - 5 * MINUTE,
+    started_at: APPLIED_AT + 4_000,
+    finished_at: APPLIED_AT + 10_000,
     outage_s: 47,
     covered: { known: true, control_mhz: [5745, 5765, 5785, 5805] },
     rows: [],

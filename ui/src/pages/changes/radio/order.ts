@@ -78,7 +78,14 @@ function limitOf(name: string, { step, plan }: RadioFacts, again = false): numbe
     case 'home':
       return plan.return_deadline_s;
     case 'drill':
-      return plan.guard ? plan.guard.delay_s + (again ? plan.return_deadline_s : 0) : undefined;
+      if (!plan.guard) return undefined;
+      // The radio may restart, and a device behind its own link answers only
+      // some time after that link is back.
+      return again
+        ? plan.guard.delay_s +
+            plan.return_deadline_s +
+            (plan.reach.value === 'direct' ? 0 : plan.management_return_s)
+        : plan.guard.delay_s;
     default:
       return undefined;
   }
@@ -154,8 +161,8 @@ function body(facts: RadioFacts, plan: Plan, radio: RadioPlan): OrderStep[] {
           on: device,
           title: 'Set the frequency',
           text: radio.home
-            ? 'If the link is up, it goes down here. Every deadline below starts.'
-            : 'The link goes down here, and every deadline below starts.',
+            ? `If the link is up, it goes down here. The wait for ${peer.name} begins.`
+            : `The link goes down here, and the wait for ${peer.name} begins.`,
           lines: [...own, ...run],
         },
         {
@@ -193,7 +200,9 @@ function body(facts: RadioFacts, plan: Plan, radio: RadioPlan): OrderStep[] {
           on: device,
           title: guard ? 'Confirm, and remove the dead-man' : 'Confirm',
           text: guard
-            ? `Only while the dead-man has not run and has time left by the clock of ${device}, and only if ${device} has not restarted and its clock was not moved. A read has to show the dead-man gone, and the frequency is read once more.`
+            ? `Only while the dead-man has not run and has time left by the clock of ${device}, and only if ${device} has not restarted and its clock was not moved${
+                peer.read ? `, and no revert is armed on ${peer.name}` : ''
+              }. A read has to show the dead-man gone, and the frequency is read once more.`
             : 'The frequency is read once more.',
           lines: guard?.disarm,
         },

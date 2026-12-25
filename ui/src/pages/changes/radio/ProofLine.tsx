@@ -11,7 +11,7 @@ import { Link } from 'react-router';
 import { useHasMethod, useRpc } from '@/api/hooks';
 import type { ChangesProofsParams, Proof } from '@/api/types/changes';
 import { formatDateTime } from '@/lib/time';
-import { inSeconds, type RadioFacts } from './words';
+import { asSentence, inSeconds, type RadioFacts } from './words';
 import styles from './radio.module.css';
 
 function useProofs(facts: RadioFacts) {
@@ -47,7 +47,7 @@ export function ProofLine({ facts }: { facts: RadioFacts }) {
   if (proofs.error) {
     return (
       <p className={styles.text} data-testid="guard-proof">
-        Whether the dead-man was ever tested here could not be read: {proofs.error.message}
+        Whether the dead-man was ever tested here could not be read: {asSentence(proofs.error.message)}
       </p>
     );
   }
@@ -74,7 +74,7 @@ export function ProofLine({ facts }: { facts: RadioFacts }) {
       ) : (
         <>
           The last test here, at {when}, no longer counts
-          {proof.invalid_because ? `: ${proof.invalid_because}` : '.'}
+          {proof.invalid_because ? `: ${asSentence(proof.invalid_because)}` : '.'}
         </>
       )}
     </p>
@@ -87,7 +87,7 @@ export function DrillResult({ facts, changeId }: { facts: RadioFacts; changeId: 
   if (proofs.error) {
     return (
       <p className={styles.text} data-testid="drill-result">
-        What this test found could not be read: {proofs.error.message}
+        What this test found could not be read: {asSentence(proofs.error.message)}
       </p>
     );
   }
@@ -103,7 +103,7 @@ export function DrillResult({ facts, changeId }: { facts: RadioFacts; changeId: 
             : `The revert ran ${inSeconds(proof.measured.fired_after_s)} after it was armed${asked === undefined ? '' : `, for a delay of ${inSeconds(asked)}`}.`}{' '}
           {blinkSentence(proof)}
           {borrowed(proof)}
-          {!proof.valid && ` It no longer counts${proof.invalid_because ? `: ${proof.invalid_because}` : '.'}`}
+          {!proof.valid && ` It no longer counts${proof.invalid_because ? `: ${asSentence(proof.invalid_because)}` : '.'}`}
         </>
       ) : (
         'No proof of this test is on record, so no plan will rest on it.'
