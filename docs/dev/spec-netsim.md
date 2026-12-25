@@ -980,10 +980,14 @@ other than what predicted it.
   node and the `address` of a source that is there takes its place: with
   `busy` 0 that source falls silent (a scan still finds it, idle), and with
   `decodable` false as well it is gone.
-* A source is refused, with the reason, when its node has no radio or one of
-  its figures is out of the ranges above; `Lab::from_spec` and
+* A source is refused, with the reason, when its node has no radio, when one
+  of its figures is out of the ranges above, or when it gives an `address`
+  that another source at the same node has; `Lab::from_spec` and
   `Lab::set_rf_sources` then take none of them. A source goes with its node
-  when that is renamed or removed.
+  when that is renamed or removed. The sources further down the list keep the
+  address and the name their place gave them, from then on written out in
+  `rf`; a source that gives no address, in a place whose address its node
+  hears already, gets one that no source of the list has.
 
 The tables (`QUIET_CDBM`, `SNR_REQ_DB`, `BITS_SIXTHS`, `DATA_SUBCARRIERS`,
 `STREAMS`, `SYMBOL_US`, `SHARE_CDB`, `LEAK_CDB`, with `modulation` and

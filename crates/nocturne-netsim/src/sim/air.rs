@@ -8,7 +8,7 @@
 //! that will drop or a search that will find, is read ahead and put in the
 //! world's queue at its own instant.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::air_tables::{LEAK_CDB, SHARE_CDB, modulation, quiet_cdbm, rate_tenths};
@@ -248,6 +248,33 @@ fn compile(source: &RfSource, own: Identity) -> Result<Source, String> {
     })
 }
 
+/// Give an address and a name to every source that has neither and whose radio
+/// hears the address of its place from another one: a source keeps what it was
+/// called when one before it goes ([`World::forget_listener`]), and nobody who
+/// adds a neighbour after that should have to know. The address is one no
+/// source of the list has, and written down, so that it stays.
+fn name_the_crowded(sources: &mut [RfSource]) {
+    let address = |source: &RfSource| Mac::parse(source.address.as_deref()?);
+    let given: BTreeSet<Mac> = sources.iter().filter_map(address).collect();
+    let heard: BTreeSet<(String, Mac)> = sources
+        .iter()
+        .filter_map(|source| Some((source.node.clone(), address(source)?)))
+        .collect();
+    let mut spare = (sources.len() + 1..)
+        .map(Identity::listed)
+        .filter(|own| !given.contains(&own.address));
+    for (index, source) in sources.iter_mut().enumerate() {
+        let taken = (source.node.clone(), Identity::listed(index + 1).address);
+        if source.address.is_none()
+            && heard.contains(&taken)
+            && let Some(own) = spare.next()
+        {
+            source.address = Some(own.address.colon());
+            source.name.get_or_insert(own.name);
+        }
+    }
+}
+
 /// The sources of a lab: as they were given, and as each radio hears them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Air {
@@ -288,13 +315,14 @@ impl World {
     }
 
     /// Replace the sources of the lab's air, all of them or none.
-    pub(crate) fn set_rf_sources(&mut self, sources: Vec<RfSource>) -> Result<(), LabError> {
+    pub(crate) fn set_rf_sources(&mut self, mut sources: Vec<RfSource>) -> Result<(), LabError> {
         if sources.len() > MAX_SOURCES {
             return Err(LabError::InvalidSpec(format!(
                 "a lab's air holds up to {MAX_SOURCES} sources, not {}",
                 sources.len()
             )));
         }
+        name_the_crowded(&mut sources);
         let mut listed: Vec<(NodeId, RfSource)> = Vec::new();
         let mut places: BTreeMap<(NodeId, Mac), usize> = BTreeMap::new();
         for (index, source) in sources.into_iter().enumerate() {
@@ -326,7 +354,7 @@ impl World {
     /// transmits follows from its address, and removing a mast must not change
     /// what the others hear.
     pub(crate) fn forget_listener(&mut self, gone: NodeId) {
-        if !self.air.listed.iter().any(|(node, _)| *node == gone) {
+        if !self.air.heard.contains_key(&gone) {
             return;
         }
         let mut air = Air::clone(&self.air);

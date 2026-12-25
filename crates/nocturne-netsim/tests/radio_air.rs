@@ -1488,6 +1488,46 @@ fn a_source_follows_its_radio_to_a_new_name_and_leaves_with_it() {
 }
 
 #[test]
+fn a_neighbour_added_after_a_mast_went_has_an_address_of_its_own() {
+    let (mut lab, root, station, _) = linked_pair();
+    let neighbour = |node: &str| source(node, 5745, 20, -70.0, 0.5);
+    let sources = [["TOWER-A"; 3], ["TOWER-B"; 3]].concat();
+    lab.set_rf_sources(sources.into_iter().map(neighbour).collect())
+        .unwrap();
+    lab.remove_node(root).unwrap();
+    // The three that are left are called what they were, the fourth to the
+    // sixth. The next two to come are the fourth and the fifth of the list.
+    let mut sources = lab.rf_sources();
+    sources.push(neighbour("TOWER-B"));
+    sources.push(RfSource {
+        name: Some("shop".into()),
+        ..neighbour("TOWER-B")
+    });
+    lab.set_rf_sources(sources).unwrap();
+    let printed = exec(&mut lab, station, "radio Dot11Radio0 scan rounds 1");
+    let found: Vec<(&str, &str)> = printed
+        .lines()
+        .skip(1)
+        .map(|row| (&row[..17], row.rsplit(' ').next().unwrap()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("02:00:5e:20:00:04", "nb-4"),
+            ("02:00:5e:20:00:05", "nb-5"),
+            ("02:00:5e:20:00:06", "nb-6"),
+            ("02:00:5e:20:00:07", "nb-7"),
+            ("02:00:5e:20:00:08", "shop"),
+        ],
+        "{printed}"
+    );
+    // And the lab's file says so, so that nothing changes with the next one.
+    let told = lab.rf_sources();
+    lab.set_rf_sources(told.clone()).unwrap();
+    assert_eq!(lab.rf_sources(), told);
+}
+
+#[test]
 fn a_radio_fault_is_refused_where_there_is_no_radio_to_have_it() {
     let (mut lab, root, _, _) = linked_pair();
     let switch = lab.add_node("switch", Some("SW1"), 0.0, 0.0).unwrap();
