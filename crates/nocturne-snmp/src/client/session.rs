@@ -153,7 +153,10 @@ struct Reply {
 
 pub(crate) struct UsmSession {
     user: Vec<u8>,
+    /// As configured.
     context_name: Vec<u8>,
+    /// Asked for instead of the configured one, while a scope is in force.
+    scoped_context: Option<Vec<u8>>,
     auth: Option<(AuthProtocol, String)>,
     privacy: Option<(PrivProtocol, String)>,
     master_keys: Option<MasterKeys>,
@@ -193,6 +196,7 @@ impl UsmSession {
         Ok(UsmSession {
             user: user.as_bytes().to_vec(),
             context_name: context_name.as_bytes().to_vec(),
+            scoped_context: None,
             auth,
             privacy,
             master_keys: None,
@@ -202,6 +206,11 @@ impl UsmSession {
             salt: random_u64(),
             privacy_proven: false,
         })
+    }
+
+    /// Use `name` as the context of the requests that follow, or the configured one again.
+    pub fn set_context(&mut self, name: Option<&str>) {
+        self.scoped_context = name.map(|name| name.as_bytes().to_vec());
     }
 
     fn level(&self) -> Level {
@@ -502,7 +511,11 @@ impl UsmSession {
             .ok_or_else(|| SnmpError::Auth("internal error: engine not discovered".to_owned()))?;
         let scoped = ScopedPdu {
             context_engine_id: engine.id.clone(),
-            context_name: self.context_name.clone(),
+            context_name: self
+                .scoped_context
+                .as_ref()
+                .unwrap_or(&self.context_name)
+                .clone(),
             pdu: pdu.clone(),
         };
         OutgoingMessage {

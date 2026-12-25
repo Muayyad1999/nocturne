@@ -20,6 +20,7 @@ use crate::v3::usm::{AuthProtocol, PrivProtocol};
 use crate::{Oid, SnmpError, Value, VarBind};
 use session::UsmSession;
 use transport::Transport;
+pub use walk::{TableWalk, WalkEnd, WalkedRow};
 
 /// How many variable bindings `get`/`get_next` put in one PDU before starting another.
 ///
@@ -119,11 +120,28 @@ impl ClientConfig {
     }
 }
 
+/// Which of an agent's instances of a MIB a client asks about.
+///
+/// An agent may keep several — a bridge table for each VLAN, say — and tells them apart by
+/// what it is asked with: the community on SNMPv1 and v2c, the context name on SNMPv3. Both
+/// spellings are given here and the one that belongs to the client's version is sent. What
+/// they are is a fact about the device, not about SNMP, so it is the caller's to know.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scope {
+    /// Put behind the configured community as it stands: `@10`.
+    pub community_suffix: String,
+    /// The context name to use instead of the configured one: `vlan-10`.
+    pub context_name: String,
+}
+
 /// How requests are secured.
 enum Security {
     Community {
         version: CommunityVersion,
+        /// As configured.
         community: Vec<u8>,
+        /// As sent: with the suffix of the [`Scope`] in force, if there is one.
+        asked_with: Vec<u8>,
     },
     Usm(Box<UsmSession>),
 }
@@ -170,10 +188,12 @@ impl Client {
             Auth::V1 { community } => Security::Community {
                 version: CommunityVersion::V1,
                 community: community.as_bytes().to_vec(),
+                asked_with: community.as_bytes().to_vec(),
             },
             Auth::V2c { community } => Security::Community {
                 version: CommunityVersion::V2c,
                 community: community.as_bytes().to_vec(),
+                asked_with: community.as_bytes().to_vec(),
             },
             Auth::V3 {
                 user,
@@ -199,6 +219,29 @@ impl Client {
     /// The agent this client talks to.
     pub fn target(&self) -> SocketAddr {
         self.transport.target()
+    }
+
+    /// Ask about another of the agent's instances from here on, or, with `None`, about the one
+    /// the configured community or context name selects.
+    ///
+    /// Nothing is sent. The socket, the engine and its keys stay as they are, so going through
+    /// a few hundred VLANs costs no more than the questions themselves.
+    pub fn set_scope(&mut self, scope: Option<&Scope>) {
+        match &mut self.security {
+            Security::Community {
+                community,
+                asked_with,
+                ..
+            } => {
+                asked_with.clone_from(community);
+                if let Some(scope) = scope {
+                    asked_with.extend_from_slice(scope.community_suffix.as_bytes());
+                }
+            }
+            Security::Usm(session) => {
+                session.set_context(scope.map(|scope| scope.context_name.as_str()));
+            }
+        }
     }
 
     /// GET. Returns one variable binding per OID, in order.
@@ -236,8 +279,9 @@ impl Client {
         self.bulk(oids, non_repeaters, &mut repetitions).await
     }
 
-    /// Walk a subtree (GETBULK on v2c/v3, GETNEXT on v1). Stops at the subtree end, on a
-    /// non-increasing OID (loop guard), or after `limit` varbinds.
+    /// Walk a subtree (GETBULK on v2c/v3, GETNEXT on v1). Stops at the subtree end, when the
+    /// agent gives an OID a second time (loop guard), or after `limit` varbinds — and does not
+    /// say which: use a [`TableWalk`] where a list cut short must not pass for a whole one.
     ///
     /// Like net-snmp's `snmpwalk`, a walk that finds nothing below `root` tries a GET of
     /// `root` itself, so walking a scalar instance (`sysName.0`) yields that instance.
@@ -422,8 +466,12 @@ impl Client {
             varbinds,
         };
         let response = match &mut self.security {
-            Security::Community { version, community } => {
-                let datagram = encode_community_message(*version, community, &request);
+            Security::Community {
+                version,
+                asked_with,
+                ..
+            } => {
+                let datagram = encode_community_message(*version, asked_with, &request);
                 let attempts = self.transport.attempts();
                 self.transport
                     .exchange(&datagram, attempts, |received| {

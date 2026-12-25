@@ -18,16 +18,20 @@
 //! ```
 //!
 //! Covered: the system group, IF-MIB (`ifTable`, `ifXTable`, `ifStackTable`), the IP-MIB
-//! address and ARP/neighbour tables, HOST-RESOURCES-MIB, ENTITY-MIB and ENTITY-SENSOR-MIB,
-//! BRIDGE-MIB and Q-BRIDGE-MIB, LLDP-MIB and CISCO-CDP-MIB, and the CPU / memory /
-//! temperature objects of net-snmp (UCD-SNMP-MIB, LM-SENSORS-MIB), Cisco, MikroTik, Juniper,
-//! Arista, Huawei, HPE/Aruba (ProCurve, Comware, ArubaOS-CX, ArubaOS), Fortinet, Palo Alto and
-//! Ubiquiti. Arista, Palo Alto and MikroTik report CPU load and memory through
-//! HOST-RESOURCES-MIB ([`HR_PROCESSOR_LOAD`], [`HR_STORAGE_USED`]) and temperatures through
-//! ENTITY-SENSOR-MIB ([`ENT_PHY_SENSOR_VALUE`]) or their own tables below.
+//! address and ARP/neighbour tables, the IP-FORWARD-MIB routing tables, HOST-RESOURCES-MIB,
+//! ENTITY-MIB and ENTITY-SENSOR-MIB, BRIDGE-MIB and Q-BRIDGE-MIB, LLDP-MIB with what
+//! LLDP-EXT-MED-MIB says of a neighbour, CISCO-CDP-MIB and the VLAN list of CISCO-VTP-MIB,
+//! POWER-ETHERNET-MIB, and the CPU / memory / temperature objects of net-snmp (UCD-SNMP-MIB,
+//! LM-SENSORS-MIB), Cisco, MikroTik, Juniper, Arista, Huawei, HPE/Aruba (ProCurve, Comware,
+//! ArubaOS-CX, ArubaOS), Fortinet, Palo Alto and Ubiquiti. Arista, Palo Alto and MikroTik
+//! report CPU load and memory through HOST-RESOURCES-MIB ([`HR_PROCESSOR_LOAD`],
+//! [`HR_STORAGE_USED`]) and temperatures through ENTITY-SENSOR-MIB
+//! ([`ENT_PHY_SENSOR_VALUE`]) or their own tables below.
 //!
 //! Every entry was taken from the defining MIB module and cross-checked with net-snmp's MIB
-//! parser. Objects whose MIB names are too generic to stand alone carry a vendor prefix:
+//! parser. (LLDP-EXT-MED-MIB is rooted at the TIA's OUI, 4795, below `lldpExtensions`, as its
+//! own text says and agents have it; copies of the module that end in `lldpExtensions 1` are in
+//! circulation.) Objects whose MIB names are too generic to stand alone carry a vendor prefix:
 //! `FROGFOOT_…` (Ubiquiti airOS: [`FROGFOOT_MEM_TOTAL`], [`FROGFOOT_LOAD_VALUE`]),
 //! `CISCO_…` for the old CPU scalars ([`CISCO_AVG_BUSY5`]), `EDGESWITCH_…`, `WLSX_…`, and
 //! [`PAN_IF_INDEX`] / [`PAN_IF_DESCR`] (Palo Alto's own `ifIndex` and `ifDescr`).
@@ -149,6 +153,23 @@ objects! {
         IP_NET_TO_PHYSICAL_TYPE = "ipNetToPhysicalType" "1.3.6.1.2.1.4.35.1.6";
         IP_NET_TO_PHYSICAL_STATE = "ipNetToPhysicalState" "1.3.6.1.2.1.4.35.1.7";
         IP_NET_TO_PHYSICAL_ROW_STATUS = "ipNetToPhysicalRowStatus" "1.3.6.1.2.1.4.35.1.8";
+    }
+    "IP-FORWARD-MIB" {
+        IP_CIDR_ROUTE_NUMBER = "ipCidrRouteNumber" "1.3.6.1.2.1.4.24.3" scalar;
+        IP_CIDR_ROUTE_TABLE = "ipCidrRouteTable" "1.3.6.1.2.1.4.24.4";
+        IP_CIDR_ROUTE_IF_INDEX = "ipCidrRouteIfIndex" "1.3.6.1.2.1.4.24.4.1.5";
+        IP_CIDR_ROUTE_TYPE = "ipCidrRouteType" "1.3.6.1.2.1.4.24.4.1.6";
+        IP_CIDR_ROUTE_PROTO = "ipCidrRouteProto" "1.3.6.1.2.1.4.24.4.1.7";
+        IP_CIDR_ROUTE_METRIC1 = "ipCidrRouteMetric1" "1.3.6.1.2.1.4.24.4.1.11";
+        INET_CIDR_ROUTE_NUMBER = "inetCidrRouteNumber" "1.3.6.1.2.1.4.24.6" scalar;
+        INET_CIDR_ROUTE_TABLE = "inetCidrRouteTable" "1.3.6.1.2.1.4.24.7";
+        INET_CIDR_ROUTE_IF_INDEX = "inetCidrRouteIfIndex" "1.3.6.1.2.1.4.24.7.1.7";
+        INET_CIDR_ROUTE_TYPE = "inetCidrRouteType" "1.3.6.1.2.1.4.24.7.1.8";
+        INET_CIDR_ROUTE_PROTO = "inetCidrRouteProto" "1.3.6.1.2.1.4.24.7.1.9";
+        INET_CIDR_ROUTE_METRIC1 = "inetCidrRouteMetric1" "1.3.6.1.2.1.4.24.7.1.12";
+    }
+    "EtherLike-MIB" {
+        DOT3_STATS_DUPLEX_STATUS = "dot3StatsDuplexStatus" "1.3.6.1.2.1.10.7.2.1.19";
     }
     "HOST-RESOURCES-MIB" {
         HR_SYSTEM_UPTIME = "hrSystemUptime" "1.3.6.1.2.1.25.1.1" scalar;
@@ -410,6 +431,33 @@ objects! {
         LLDP_REM_ORG_DEF_INFO_TABLE = "lldpRemOrgDefInfoTable" "1.0.8802.1.1.2.1.4.4";
         LLDP_REM_ORG_DEF_INFO = "lldpRemOrgDefInfo" "1.0.8802.1.1.2.1.4.4.1.4";
     }
+    "LLDP-EXT-MED-MIB" {
+        LLDP_XMED_REM_CAPABILITIES_TABLE = "lldpXMedRemCapabilitiesTable" "1.0.8802.1.1.2.1.5.4795.1.3.1";
+        LLDP_XMED_REM_CAP_SUPPORTED = "lldpXMedRemCapSupported" "1.0.8802.1.1.2.1.5.4795.1.3.1.1.1";
+        LLDP_XMED_REM_CAP_CURRENT = "lldpXMedRemCapCurrent" "1.0.8802.1.1.2.1.5.4795.1.3.1.1.2";
+        LLDP_XMED_REM_DEVICE_CLASS = "lldpXMedRemDeviceClass" "1.0.8802.1.1.2.1.5.4795.1.3.1.1.3";
+        LLDP_XMED_REM_INVENTORY_TABLE = "lldpXMedRemInventoryTable" "1.0.8802.1.1.2.1.5.4795.1.3.3";
+        LLDP_XMED_REM_HARDWARE_REV = "lldpXMedRemHardwareRev" "1.0.8802.1.1.2.1.5.4795.1.3.3.1.1";
+        LLDP_XMED_REM_FIRMWARE_REV = "lldpXMedRemFirmwareRev" "1.0.8802.1.1.2.1.5.4795.1.3.3.1.2";
+        LLDP_XMED_REM_SOFTWARE_REV = "lldpXMedRemSoftwareRev" "1.0.8802.1.1.2.1.5.4795.1.3.3.1.3";
+        LLDP_XMED_REM_SERIAL_NUM = "lldpXMedRemSerialNum" "1.0.8802.1.1.2.1.5.4795.1.3.3.1.4";
+        LLDP_XMED_REM_MFG_NAME = "lldpXMedRemMfgName" "1.0.8802.1.1.2.1.5.4795.1.3.3.1.5";
+        LLDP_XMED_REM_MODEL_NAME = "lldpXMedRemModelName" "1.0.8802.1.1.2.1.5.4795.1.3.3.1.6";
+        LLDP_XMED_REM_ASSET_ID = "lldpXMedRemAssetID" "1.0.8802.1.1.2.1.5.4795.1.3.3.1.7";
+    }
+    "POWER-ETHERNET-MIB" {
+        PETH_PSE_PORT_TABLE = "pethPsePortTable" "1.3.6.1.2.1.105.1.1";
+        PETH_PSE_PORT_ADMIN_ENABLE = "pethPsePortAdminEnable" "1.3.6.1.2.1.105.1.1.1.3";
+        PETH_PSE_PORT_DETECTION_STATUS = "pethPsePortDetectionStatus" "1.3.6.1.2.1.105.1.1.1.6";
+        PETH_PSE_PORT_POWER_PRIORITY = "pethPsePortPowerPriority" "1.3.6.1.2.1.105.1.1.1.7";
+        PETH_PSE_PORT_TYPE = "pethPsePortType" "1.3.6.1.2.1.105.1.1.1.9";
+        PETH_PSE_PORT_POWER_CLASSIFICATIONS = "pethPsePortPowerClassifications" "1.3.6.1.2.1.105.1.1.1.10";
+        PETH_MAIN_PSE_TABLE = "pethMainPseTable" "1.3.6.1.2.1.105.1.3.1";
+        PETH_MAIN_PSE_POWER = "pethMainPsePower" "1.3.6.1.2.1.105.1.3.1.1.2";
+        PETH_MAIN_PSE_OPER_STATUS = "pethMainPseOperStatus" "1.3.6.1.2.1.105.1.3.1.1.3";
+        PETH_MAIN_PSE_CONSUMPTION_POWER = "pethMainPseConsumptionPower" "1.3.6.1.2.1.105.1.3.1.1.4";
+        PETH_MAIN_PSE_USAGE_THRESHOLD = "pethMainPseUsageThreshold" "1.3.6.1.2.1.105.1.3.1.1.5";
+    }
     "UCD-SNMP-MIB" {
         MEM_INDEX = "memIndex" "1.3.6.1.4.1.2021.4.1" scalar;
         MEM_ERROR_NAME = "memErrorName" "1.3.6.1.4.1.2021.4.2" scalar;
@@ -661,6 +709,12 @@ objects! {
         CDP_GLOBAL_LAST_CHANGE = "cdpGlobalLastChange" "1.3.6.1.4.1.9.9.23.1.3.5" scalar;
         CDP_GLOBAL_DEVICE_ID_FORMAT_CPB = "cdpGlobalDeviceIdFormatCpb" "1.3.6.1.4.1.9.9.23.1.3.6" scalar;
         CDP_GLOBAL_DEVICE_ID_FORMAT = "cdpGlobalDeviceIdFormat" "1.3.6.1.4.1.9.9.23.1.3.7" scalar;
+    }
+    "CISCO-VTP-MIB" {
+        VTP_VLAN_TABLE = "vtpVlanTable" "1.3.6.1.4.1.9.9.46.1.3.1";
+        VTP_VLAN_STATE = "vtpVlanState" "1.3.6.1.4.1.9.9.46.1.3.1.1.2";
+        VTP_VLAN_TYPE = "vtpVlanType" "1.3.6.1.4.1.9.9.46.1.3.1.1.3";
+        VTP_VLAN_NAME = "vtpVlanName" "1.3.6.1.4.1.9.9.46.1.3.1.1.4";
     }
     "MIKROTIK-MIB" {
         MTXR_HL_CORE_VOLTAGE = "mtxrHlCoreVoltage" "1.3.6.1.4.1.14988.1.1.3.1" scalar;

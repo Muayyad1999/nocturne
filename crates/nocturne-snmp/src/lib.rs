@@ -3,6 +3,8 @@
 //! * [`Client`] — GET, GETNEXT, GETBULK, SET, subtree [walks](Client::walk) and pivoted
 //!   [tables](Client::table) over SNMPv1, SNMPv2c and SNMPv3 (USM with MD5/SHA-1/SHA-2
 //!   authentication and DES/AES-128/192/256 privacy), on a tokio UDP socket.
+//! * [`TableWalk`] — a table walk one request at a time, which says whether it read the table
+//!   to its end or was cut short, and [`Scope`] for agents that keep a MIB once per VLAN.
 //! * [`decode_trap`] / [`inform_response`] — SNMPv1 traps, SNMPv2c traps and informs.
 //! * [`names`] and [`oids`] — a built-in dictionary of the objects network engineers meet
 //!   daily, so that results can be shown and requested by name without a MIB compiler.
@@ -55,7 +57,9 @@ mod v3;
 mod value;
 
 pub use agent::Agent;
-pub use client::{Auth, AuthParts, AuthProblem, Client, ClientConfig};
+pub use client::{
+    Auth, AuthParts, AuthProblem, Client, ClientConfig, Scope, TableWalk, WalkEnd, WalkedRow,
+};
 pub use error::{SnmpError, error_status_name};
 pub use oid::Oid;
 pub use trap::{Trap, decode_trap, inform_response};

@@ -824,6 +824,376 @@ async fn table_follows_each_column_through_ragged_responses() {
     assert!(limited.values().all(|row| row.len() == 3));
 }
 
+/// What a walk brought: how each column ended, and the rows.
+struct Walked {
+    ends: Vec<WalkEnd>,
+    whole: bool,
+    rows: Vec<WalkedRow>,
+}
+
+impl Walked {
+    fn of(walk: TableWalk) -> Walked {
+        Walked {
+            ends: walk
+                .ends()
+                .iter()
+                .map(|end| end.clone().expect("every column has ended"))
+                .collect(),
+            whole: walk.cut_short().is_none(),
+            rows: walk.into_rows(),
+        }
+    }
+
+    /// The first arc of each row's index, in the order the rows are in.
+    fn indexes(&self) -> Vec<u32> {
+        self.rows.iter().map(|row| row.index[0]).collect()
+    }
+
+    /// Whether every row has a cell in every column.
+    fn has_every_cell(&self) -> bool {
+        self.rows
+            .iter()
+            .all(|row| row.cells.iter().all(Option::is_some))
+    }
+}
+
+/// Walks `columns` a request at a time to the end, but for no longer than five seconds: a walk
+/// that never ends is a failure, not a test that hangs.
+async fn step_through(client: &mut Client, columns: &[Oid], limit: usize) -> Walked {
+    let mut walk = TableWalk::new(columns, limit).unwrap();
+    let all = async {
+        while walk.step(client).await.unwrap() {}
+        assert!(walk.is_done());
+        Walked::of(walk)
+    };
+    tokio::time::timeout(Duration::from_secs(5), all)
+        .await
+        .expect("the walk must terminate")
+}
+
+const PORT_COLUMN: &str = "1.3.6.1.2.1.17.4.3.1.2";
+const STATUS_COLUMN: &str = "1.3.6.1.2.1.17.4.3.1.3";
+
+/// Two columns of `rows` rows, the second behind the first, and an object behind both.
+fn two_columns(rows: u32) -> Vec<VarBind> {
+    let mut list: Vec<VarBind> = [PORT_COLUMN, STATUS_COLUMN]
+        .iter()
+        .flat_map(|column| (1..=rows).map(move |row| int(&format!("{column}.{row}"), row.into())))
+        .collect();
+    list.push(int("1.3.6.1.2.1.17.4.4.1.1.1", 9));
+    list
+}
+
+#[tokio::test]
+async fn a_walk_says_that_it_read_the_table_to_its_end() {
+    let agent = Responder::start(sequence_agent(two_columns(60))).await;
+    let mut client = v2c_client(&agent).await;
+    let columns = oids(&[PORT_COLUMN, STATUS_COLUMN]);
+
+    let table = step_through(&mut client, &columns, 1_000).await;
+    assert_eq!(table.ends, [WalkEnd::Complete, WalkEnd::Complete]);
+    assert!(table.whole);
+    assert_eq!(table.indexes(), (1..=60).collect::<Vec<_>>());
+    assert!(table.has_every_cell());
+
+    // The end of the MIB is an end as well.
+    let last = oids(&["1.3.6.1.2.1.17.4.4.1.1"]);
+    assert!(step_through(&mut client, &last, 1_000).await.whole);
+    // And a column the agent does not have is a table read to its end with nothing in it.
+    let absent = oids(&["1.3.6.1.2.1.17.4.3.1.1"]);
+    let table = step_through(&mut client, &absent, 1_000).await;
+    assert!(table.whole && table.rows.is_empty());
+}
+
+#[tokio::test]
+async fn a_table_longer_than_the_limit_is_not_taken_for_a_whole_one() {
+    let agent = Responder::start(sequence_agent(two_columns(60))).await;
+    let mut client = v2c_client(&agent).await;
+    let columns = oids(&[PORT_COLUMN, STATUS_COLUMN]);
+
+    let table = step_through(&mut client, &columns, 59).await;
+    assert_eq!(table.ends, [WalkEnd::Limit, WalkEnd::Limit]);
+    assert_eq!(table.indexes().len(), 59);
+    // Exactly as many rows as the limit may be all of them or not: not known, so not claimed.
+    let table = step_through(&mut client, &columns, 60).await;
+    assert!(!table.whole);
+    assert!(step_through(&mut client, &columns, 61).await.whole);
+
+    let mut nothing = TableWalk::new(&columns, 0).unwrap();
+    let asked = agent.received().len();
+    assert!(!nothing.step(&mut client).await.unwrap());
+    assert_eq!(
+        agent.received().len(),
+        asked,
+        "nothing wanted, nothing sent"
+    );
+    assert_eq!(nothing.cut_short(), Some(WalkEnd::Limit));
+}
+
+#[tokio::test]
+async fn an_agent_that_goes_round_in_circles_is_found_out_by_what_it_repeats() {
+    // Rows 1 to 40, and from 40 back to 20: every response is well-formed and every request
+    // answered, for ever.
+    let row = |row: u32| int(&format!("{PORT_COLUMN}.{row}"), row.into());
+    let looping: Vec<VarBind> = (1..=40).chain(20..=20).map(row).collect();
+    let agent = Responder::start(sequence_agent(looping)).await;
+    let table = step_through(
+        &mut v2c_client(&agent).await,
+        &oids(&[PORT_COLUMN]),
+        usize::MAX,
+    )
+    .await;
+    assert_eq!(
+        table.ends,
+        [WalkEnd::Repeated(oid(PORT_COLUMN).child(20))],
+        "and it says which"
+    );
+    assert_eq!(table.rows.len(), 40);
+
+    // One that answers with the OID it was asked to go on from.
+    let stuck = Responder::start(|datagram| {
+        let pdu = request(datagram);
+        vec![reply(&pdu, 0, 0, vec![int(&format!("{PORT_COLUMN}.1"), 1)])]
+    })
+    .await;
+    let table = step_through(
+        &mut v2c_client(&stuck).await,
+        &oids(&[PORT_COLUMN]),
+        usize::MAX,
+    )
+    .await;
+    assert_eq!(table.ends, [WalkEnd::Repeated(oid(PORT_COLUMN).child(1))]);
+    assert_eq!(table.rows.len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_that_serves_its_rows_out_of_order_is_read_whole() {
+    // GETNEXT is defined by the order of the OIDs, and agents that serve a table in the order
+    // they happen to keep it exist all the same. Nothing comes back a second time, so this is
+    // not a loop, and stopping at the first step down would lose most of the table.
+    let order = [7u32, 3, 9, 1, 30, 2, 8, 4, 6, 5];
+    let mut list: Vec<VarBind> = order
+        .iter()
+        .map(|row| int(&format!("{PORT_COLUMN}.{row}"), (*row).into()))
+        .collect();
+    list.push(int("1.3.6.1.2.1.17.4.4.1.1.1", 9));
+    let served = list.clone();
+    // The first row of the table, whichever it is, follows the column itself.
+    let agent = Responder::start(move |datagram| {
+        let pdu = request(datagram);
+        let column = oid(PORT_COLUMN);
+        let mut varbinds = Vec::new();
+        let mut cursor = pdu.varbinds[0].oid.clone();
+        for _ in 0..pdu.error_index {
+            let next = if cursor == column {
+                served.first()
+            } else {
+                let at = served.iter().position(|bind| bind.oid == cursor).unwrap();
+                served.get(at + 1)
+            };
+            let Some(next) = next else { break };
+            cursor.clone_from(&next.oid);
+            varbinds.push(next.clone());
+        }
+        vec![reply(&pdu, 0, 0, varbinds)]
+    })
+    .await;
+    let mut client = v2c_client(&agent).await;
+    let table = step_through(&mut client, &oids(&[PORT_COLUMN]), 1_000).await;
+    assert_eq!(table.ends, [WalkEnd::Complete]);
+    assert_eq!(table.indexes(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 30]);
+
+    // So is a plain walk, which the interface table is read with.
+    let walked = client.walk(&oid(PORT_COLUMN), 1_000).await.unwrap();
+    assert_eq!(walked.len(), 10);
+}
+
+#[tokio::test]
+async fn an_answer_without_a_single_binding_is_not_the_end_of_a_table() {
+    // Twenty-five rows, and then a well-formed response with nothing in it.
+    let mut full = sequence_agent(two_columns(60));
+    let mut asked = 0;
+    let agent = Responder::start(move |datagram| {
+        asked += 1;
+        if asked == 1 {
+            full(datagram)
+        } else {
+            vec![reply(&request(datagram), 0, 0, Vec::new())]
+        }
+    })
+    .await;
+    let table = step_through(
+        &mut v2c_client(&agent).await,
+        &oids(&[PORT_COLUMN, STATUS_COLUMN]),
+        1_000,
+    )
+    .await;
+    assert_eq!(table.ends, [WalkEnd::Silent, WalkEnd::Silent]);
+    assert_eq!(table.rows.len(), 25);
+}
+
+#[tokio::test]
+async fn a_binding_the_agent_dropped_does_not_end_the_column_it_belonged_to() {
+    // An agent that leaves one cell out of every response it gives for two columns: from there
+    // on each cell is in the other column's place. Read by position alone, a column would seem
+    // to have ended there. Left out: a cell of the second column, one of the first, and the
+    // first column's last, so that a single cell is out of place and it is the last one.
+    for left_out in [7, 6, 48] {
+        let mut full = sequence_agent(two_columns(40));
+        let agent = Responder::start(move |datagram| {
+            let pdu = request(datagram);
+            let mut replies = full(datagram);
+            if pdu.varbinds.len() == 2 {
+                let AnyPdu::Standard(mut answer) =
+                    CommunityMessage::decode(&replies[0]).unwrap().pdu
+                else {
+                    unreachable!()
+                };
+                if left_out < answer.varbinds.len() {
+                    answer.varbinds.remove(left_out);
+                }
+                replies[0] = encode_community_message(V2c, b"public", &answer);
+            }
+            replies
+        })
+        .await;
+        let table = step_through(
+            &mut v2c_client(&agent).await,
+            &oids(&[PORT_COLUMN, STATUS_COLUMN]),
+            1_000,
+        )
+        .await;
+        assert!(table.whole, "{left_out}: {:?}", table.ends);
+        assert_eq!(table.indexes(), (1..=40).collect::<Vec<_>>(), "{left_out}");
+        assert!(table.has_every_cell(), "{left_out}");
+    }
+}
+
+#[tokio::test]
+async fn a_walk_goes_on_from_where_a_lost_answer_left_it() {
+    // The agent answers no request for more than six rows: it takes too long over them.
+    let mut full = sequence_agent(two_columns(60));
+    let agent = Responder::start(move |datagram| {
+        if request(datagram).error_index > 6 {
+            Vec::new()
+        } else {
+            full(datagram)
+        }
+    })
+    .await;
+    let mut client = client_for(agent.addr, public(), 250, 0).await;
+    let mut walk = TableWalk::new(&oids(&[PORT_COLUMN]), 1_000).unwrap();
+    assert!(!walk.ask_for_less(), "nothing has been asked yet");
+    loop {
+        match walk.step(&mut client).await {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(SnmpError::Timeout) => {
+                walk.ask_for_less();
+            }
+            Err(other) => panic!("{other}"),
+        }
+    }
+    let asked: Vec<u32> = agent.requests().iter().map(|pdu| pdu.error_index).collect();
+    assert_eq!(asked[..3], [25, 12, 6], "half as many after each silence");
+    assert!(
+        asked[3..].iter().all(|rows| *rows <= 6),
+        "and no more than that once it answers: {asked:?}"
+    );
+    assert_eq!(walk.cut_short(), None);
+    assert_eq!(walk.into_rows().len(), 60);
+
+    // It does not halve for ever.
+    let dead = Responder::start(|_| Vec::new()).await;
+    let mut client = client_for(dead.addr, public(), 10, 0).await;
+    let mut walk = TableWalk::new(&oids(&[PORT_COLUMN]), 1_000).unwrap();
+    while let Err(SnmpError::Timeout) = walk.step(&mut client).await {
+        if !walk.ask_for_less() {
+            break;
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while dead.received().len() < 5 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("every request reaches the other end");
+    let asked: Vec<u32> = dead.requests().iter().map(|pdu| pdu.error_index).collect();
+    assert_eq!(asked, [25, 12, 6, 3, 2]);
+    // What was read before an agent stopped answering is not a table.
+    assert_eq!(walk.cut_short(), Some(WalkEnd::Silent));
+}
+
+#[tokio::test]
+async fn an_snmpv1_agent_that_does_not_say_which_column_ended_is_asked_about_each() {
+    let list = two_columns(3);
+    let agent = Responder::start(move |datagram| {
+        let pdu = request(datagram);
+        let next: Option<Vec<VarBind>> = pdu
+            .varbinds
+            .iter()
+            .map(|bind| {
+                let column = oid(PORT_COLUMN);
+                // The first column has one row less than the second.
+                let gone = bind.oid == column.child(2);
+                (!gone)
+                    .then(|| list.iter().find(|row| row.oid > bind.oid).cloned())
+                    .flatten()
+            })
+            .collect();
+        let (status, varbinds) = match next {
+            Some(binds) => (0, binds),
+            // noSuchName with error-index 0, which RFC 1157 does not allow.
+            None => (2, pdu.varbinds.clone()),
+        };
+        let response = Pdu {
+            kind: PduKind::Response,
+            request_id: pdu.request_id,
+            error_status: status,
+            error_index: 0,
+            varbinds,
+        };
+        vec![encode_community_message(V1, b"public", &response)]
+    })
+    .await;
+    let auth = Auth::V1 {
+        community: "public".into(),
+    };
+    let mut client = client_for(agent.addr, auth, 500, 0).await;
+    let table = step_through(&mut client, &oids(&[PORT_COLUMN, STATUS_COLUMN]), 100).await;
+    assert!(table.whole);
+    assert_eq!(table.indexes(), [1, 2, 3]);
+    assert_eq!(table.rows[2].cells, [None, Some(Value::Integer(3))]);
+}
+
+#[tokio::test]
+async fn a_scope_is_said_in_the_community_and_taken_back() {
+    let agent = Responder::start(|datagram| vec![echo(&request(datagram))]).await;
+    let mut client = v2c_client(&agent).await;
+    let scope = Scope {
+        community_suffix: "@97".into(),
+        context_name: "vlan-97".into(),
+    };
+    client.get(&oids(&[SYS_NAME])).await.unwrap();
+    client.set_scope(Some(&scope));
+    client.get(&oids(&[SYS_NAME])).await.unwrap();
+    // A scope replaces the one before it; it does not go behind it.
+    client.set_scope(Some(&scope));
+    client.get(&oids(&[SYS_NAME])).await.unwrap();
+    client.set_scope(None);
+    client.get(&oids(&[SYS_NAME])).await.unwrap();
+    let communities: Vec<Vec<u8>> = agent
+        .received()
+        .iter()
+        .map(|datagram| CommunityMessage::decode(datagram).unwrap().community)
+        .collect();
+    assert_eq!(
+        communities,
+        [&b"public"[..], b"public@97", b"public@97", b"public"]
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // SNMPv3: a scripted authoritative engine
 // ---------------------------------------------------------------------------------------------
@@ -877,6 +1247,8 @@ struct FakeEngine {
     discloses_clock: bool,
     quirk: Quirk,
     seen: Vec<Seen>,
+    /// The context name of every request that could be read.
+    contexts: Vec<String>,
     /// The keys last derived, and the engine ID and privacy protocol they are for.
     derived: Mutex<Option<(Vec<u8>, Option<PrivProtocol>, LocalizedKeys)>>,
 }
@@ -892,6 +1264,7 @@ impl FakeEngine {
             discloses_clock: true,
             quirk: Quirk::None,
             seen: Vec::new(),
+            contexts: Vec::new(),
             derived: Mutex::new(None),
         }
     }
@@ -1012,6 +1385,8 @@ impl FakeEngine {
             }
             return vec![self.report(message.msg_id, 0, DECRYPTION_ERRORS)];
         };
+        self.contexts
+            .push(String::from_utf8(scoped.context_name.clone()).unwrap());
         if self.quirk == Quirk::IgnoreRealRequests && !scoped.pdu.varbinds.is_empty() {
             return Vec::new();
         }
@@ -1134,6 +1509,46 @@ async fn v3_discovers_once_and_then_just_asks() {
         }
         assert_eq!(client.cached_key_sets(), usize::from(auth.is_some()));
     }
+}
+
+#[tokio::test]
+async fn v3_a_scope_changes_the_context_name_and_costs_no_new_session() {
+    let (responder, engine) = fake_engine(FakeEngine::new(SHA256, Some(AES))).await;
+    let auth = match v3_auth(Some(SHA256), Some(AES)) {
+        Auth::V3 {
+            user,
+            auth,
+            privacy,
+            ..
+        } => Auth::V3 {
+            user,
+            auth,
+            privacy,
+            context_name: "campus".into(),
+        },
+        other => other,
+    };
+    let mut client = client_for(responder.addr, auth, V3_TIMEOUT_MS, 0).await;
+    client.get(&oids(&[SYS_NAME])).await.unwrap();
+    for vlan in [10, 20] {
+        client.set_scope(Some(&Scope {
+            community_suffix: format!("@{vlan}"),
+            context_name: format!("vlan-{vlan}"),
+        }));
+        client.get(&oids(&[SYS_NAME])).await.unwrap();
+    }
+    client.set_scope(None);
+    client.get(&oids(&[SYS_NAME])).await.unwrap();
+    assert_eq!(
+        engine.lock().unwrap().contexts,
+        ["campus", "vlan-10", "vlan-20", "campus"]
+    );
+    let discoveries = seen(&engine)
+        .iter()
+        .filter(|seen| **seen == Seen::Discovery)
+        .count();
+    assert_eq!(discoveries, 1);
+    assert_eq!(client.cached_key_sets(), 1);
 }
 
 #[tokio::test]

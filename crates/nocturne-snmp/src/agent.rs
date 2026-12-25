@@ -53,8 +53,10 @@ pub struct Agent {
 struct Inner {
     socket: UdpSocket,
     local_addr: SocketAddr,
+    /// The community the agent was made with.
     community: Vec<u8>,
-    view: RwLock<Arc<View>>,
+    /// What each community is shown. One that is not here is not answered.
+    views: RwLock<BTreeMap<Vec<u8>, Arc<View>>>,
     max_message_size: AtomicUsize,
 }
 
@@ -77,7 +79,10 @@ impl Agent {
                 socket,
                 local_addr,
                 community: community.as_bytes().to_vec(),
-                view: RwLock::new(Arc::new(View::new())),
+                views: RwLock::new(BTreeMap::from([(
+                    community.as_bytes().to_vec(),
+                    Arc::new(View::new()),
+                )])),
                 max_message_size: AtomicUsize::new(MAX_UDP_PAYLOAD),
             }),
         })
@@ -92,7 +97,18 @@ impl Agent {
     /// Every request is answered from one consistent snapshot. Entries that cannot be served
     /// — OIDs BER cannot encode or with fewer than two arcs, exception markers as values —
     /// are left out.
-    pub fn set_view(&self, mut view: BTreeMap<Oid, Value>) {
+    pub fn set_view(&self, view: BTreeMap<Oid, Value>) {
+        self.show(self.inner.community.clone(), view);
+    }
+
+    /// Serve another view to another community, as a switch does that keeps a bridge table
+    /// for each VLAN and gives it to `community@vlan`. A community that was never given a view
+    /// is not answered.
+    pub fn set_view_of(&self, community: &str, view: BTreeMap<Oid, Value>) {
+        self.show(community.as_bytes().to_vec(), view);
+    }
+
+    fn show(&self, community: Vec<u8>, mut view: BTreeMap<Oid, Value>) {
         view.retain(|oid, value| {
             let servable = oid.len() >= 2
                 && ber::check_oid(oid).is_ok()
@@ -105,12 +121,11 @@ impl Agent {
             }
             servable
         });
-        let view = Arc::new(view);
-        *self
-            .inner
-            .view
+        self.inner
+            .views
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = view;
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(community, Arc::new(view));
     }
 
     /// Limits the size of response messages, like the packet-size setting of real agents
@@ -154,17 +169,19 @@ impl Inner {
     /// The response datagram for a request datagram, if it deserves one.
     fn respond(&self, datagram: &[u8]) -> Option<Vec<u8>> {
         let message = CommunityMessage::decode(datagram).ok()?;
-        if message.community != self.community {
-            return None;
-        }
+        let view = Arc::clone(
+            self.views
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&message.community)?,
+        );
         let AnyPdu::Standard(request) = message.pdu else {
             return None;
         };
-        let view = Arc::clone(&self.view.read().unwrap_or_else(PoisonError::into_inner));
         let responder = Responder {
             view: &view,
             version: message.version,
-            community: &self.community,
+            community: &message.community,
             max_size: self.max_message_size.load(Ordering::Relaxed),
         };
         match (request.kind, message.version) {
@@ -843,7 +860,7 @@ mod tests {
         view.insert(oid("1.3.6.1.9.2"), Value::Oid(oid("9.9.9")));
         let agent = agent_with(view).await;
         assert_eq!(
-            agent.inner.view.read().unwrap().len(),
+            agent.inner.views.read().unwrap()[&agent.inner.community].len(),
             servable,
             "only the encodable entries remain"
         );

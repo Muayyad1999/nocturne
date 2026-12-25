@@ -998,3 +998,39 @@ async fn host_sends_datagram(bytes: usize) -> bool {
     };
     socket.send_to(&vec![0u8; bytes], itself).await.is_ok()
 }
+
+#[tokio::test]
+async fn an_agent_shows_each_community_its_own_view() {
+    let running = Running::start(switch_view(2)).await;
+    let port = oid(oids::DOT1D_TP_FDB_PORT);
+    let host = [0x00, 0x1b, 0x21, 0x00, 0x00, 0x09];
+    running
+        .agent
+        .set_view_of("public@10", [(port.join(&host), Value::Integer(7))].into());
+    let mut client = running.client(v2c()).await;
+    assert!(client.walk(&port, 10).await.unwrap().is_empty());
+    client.set_scope(Some(&nocturne_snmp::Scope {
+        community_suffix: "@10".into(),
+        ..Default::default()
+    }));
+    let walked = client.walk(&port, 10).await.unwrap();
+    assert_eq!(walked.len(), 1);
+    assert_eq!(walked[0].value, Value::Integer(7));
+    assert!(
+        client
+            .walk(&oid(oids::IF_DESCR), 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "the other view is not mixed in"
+    );
+    // A community nobody was given is not answered, as before.
+    client.set_scope(Some(&nocturne_snmp::Scope {
+        community_suffix: "@11".into(),
+        ..Default::default()
+    }));
+    assert!(matches!(
+        client.get(&[oid(oids::SYS_NAME)]).await,
+        Err(SnmpError::Timeout)
+    ));
+}
