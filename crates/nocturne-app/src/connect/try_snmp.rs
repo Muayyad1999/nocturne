@@ -331,7 +331,7 @@ fn no_answer(device: &Device, target: &Target, err: SnmpError) -> AppError {
                 None => "",
             };
             AppError::timeout(format!(
-                "`{name}` does not answer SNMP at {at}: it may be switched off there, {community}or something on the way may drop the question. A device never says which{way}"
+                "`{name}` does not answer SNMP at {at}: it may be switched off there, {community}or something on the way may drop the question; a device never says which{way}"
             ))
         }
         SnmpError::Auth(why) => login(AppError::unauthorized(format!(

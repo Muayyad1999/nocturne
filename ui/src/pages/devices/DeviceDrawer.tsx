@@ -369,6 +369,7 @@ function OpenDrawer({
       open
       onClose={onClose}
       size="lg"
+      className={styles.drawer}
       title={stored ? `Edit ${stored.name}` : 'Add device'}
       description={editing ? 'Changes take effect on the next connection.' : whatFollows(form)}
       footer={

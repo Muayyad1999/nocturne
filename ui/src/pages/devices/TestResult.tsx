@@ -20,6 +20,7 @@ import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { Skeleton } from '@/design/Skeleton';
 import { formatDuration } from '@/lib/format';
 import type { ConnectionTest, SnmpAnswer, TestStage } from '@/api/types/core';
+import { NamedButton } from './NamedButton';
 import styles from './TestResult.module.css';
 
 /** The stages a test goes through, in order. */
@@ -254,8 +255,12 @@ function SnmpResult({
           className={styles.verdictIcon}
         />
         <h4 className={styles.headline}>{snmpHeadline(snmp)}</h4>
-        {snmp.elapsed_ms > 0 && (
-          <span className={styles.elapsed}>{formatDuration(snmp.elapsed_ms)}</span>
+        {/* No time where nothing was asked. A switch next door answers in less
+            than a whole one. */}
+        {(snmp.ok || snmp.elapsed_ms > 0) && (
+          <span className={styles.elapsed}>
+            {snmp.elapsed_ms > 0 ? formatDuration(snmp.elapsed_ms) : 'under 1\u00a0ms'}
+          </span>
         )}
       </div>
 
@@ -279,17 +284,10 @@ function SnmpResult({
       )}
 
       {snmp.sys_descr && (
-        <KeyValue
-          className={styles.facts}
-          // A sentence, not a value: beside its label it has no room on a phone.
-          layout="stacked"
-          items={[
-            {
-              label: 'Describes itself as',
-              value: <span className={styles.description}>{snmp.sys_descr.trim()}</span>,
-            },
-          ]}
-        />
+        <div>
+          <p className={styles.hint}>Describes itself as</p>
+          <p className={styles.description}>{snmp.sys_descr.trim()}</p>
+        </div>
       )}
 
       {typeName && (
@@ -310,9 +308,9 @@ function SnmpResult({
       {snmp.sys_name && onUseName && (
         <div className={styles.offer}>
           <p className={styles.hint}>It is listed under its address here.</p>
-          <Button size="sm" onClick={() => onUseName(snmp.sys_name ?? '')}>
+          <NamedButton size="sm" onClick={() => onUseName(snmp.sys_name ?? '')}>
             Call it “{snmp.sys_name}”
-          </Button>
+          </NamedButton>
         </div>
       )}
 

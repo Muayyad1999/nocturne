@@ -24,6 +24,7 @@ import {
   SNMP_PORT,
   wayProblem,
 } from './monitoring';
+import { NamedButton } from './NamedButton';
 import { CHOICE, SnmpLoginBox, useFocusFollows, type SnmpDraftState } from './SnmpLogin';
 import styles from './DeviceDrawer.module.css';
 
@@ -171,7 +172,7 @@ export function MonitoringFields({
                 New SNMP login…
               </Button>
               {current && (
-                <Button
+                <NamedButton
                   size="sm"
                   variant="ghost"
                   icon={Pencil}
@@ -179,7 +180,7 @@ export function MonitoringFields({
                   onClick={() => draft.openChange(current)}
                 >
                   Change “{current.name}”…
-                </Button>
+                </NamedButton>
               )}
             </div>
           )}

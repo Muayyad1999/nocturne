@@ -198,6 +198,9 @@ One form for adding and editing, for every kind of device. Under the switch
   use cannot be deleted. If SNMP was asked with that login, it is kept as the SNMP
   login.
 * **A simulated device** can have SNMP switched off and not on.
+* **A name of any length stays inside.** The names of devices and logins, and
+  what a device calls itself, need not have a place to break at. They wrap where
+  they are read, and are cut on a button, which is still called by the whole name.
 
 **Check it works** asks what is switched on, and its button says what that is:
 

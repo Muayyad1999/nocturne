@@ -53,12 +53,14 @@
 }
 
 /* Two beside each other where there is room for them, which the assistant's
-   dock takes away as much as a small window does. */
+   dock takes away as much as a small window does. Never so narrow that a value
+   is written letter under letter: on a phone with the menu open the page is
+   moved sideways instead. */
 .panels {
   display: grid;
   grid-template-columns: repeat(
     auto-fit,
-    minmax(min(100%, max(300px, calc(50% - var(--sp-12)))), 1fr)
+    minmax(max(240px, min(100%, max(300px, calc(50% - var(--sp-12))))), 1fr)
   );
   gap: var(--sp-12);
   align-items: start;

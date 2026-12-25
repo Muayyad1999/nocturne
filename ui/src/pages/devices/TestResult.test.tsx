@@ -204,6 +204,24 @@ describe('what SNMP answers', () => {
     expect(locked).not.toContain('refuses');
   });
 
+  it('is given its time, and there is none where nothing was asked', () => {
+    const after = (elapsed_ms: number) =>
+      render({ ...ANSWERED, snmp: { ...ANSWERED.snmp!, elapsed_ms } }, { login: false });
+    expect(after(14)).toContain('14\u00a0ms');
+    act(() => root?.unmount());
+    // A switch on the same table, not one that was never asked.
+    expect(after(0)).toContain('under 1\u00a0ms');
+    act(() => root?.unmount());
+
+    const locked = { code: 'unauthorized' as const, message: 'the credential vault is locked' };
+    expect(
+      render(
+        { ...ANSWERED, ok: false, snmp: { ok: false, warnings: [], elapsed_ms: 0, error: locked } },
+        { login: false },
+      ),
+    ).not.toContain('\u00a0ms');
+  });
+
   it('is not called fine when the login may read nothing but the name', () => {
     render(
       { ...ANSWERED, snmp: { ...ANSWERED.snmp!, warnings: ['shows this login none of its ports'] } },

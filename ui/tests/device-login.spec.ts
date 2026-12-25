@@ -311,6 +311,43 @@ test('a building full of switches is given its community in one go', async ({ pa
   expect(console.messages, backend.log()).toEqual([]);
 });
 
+test('names as long as somebody made them stay inside the form, on a phone as well', async ({
+  page,
+  request,
+}) => {
+  const rpc = rpcFor(request, backend);
+  // Without a place to break at, as many people write them.
+  const name = 'SNMP_read_only_of_the_engineering_faculty_block_C_third_floor_cabinets_01_to_12';
+  const login = await rpc<{ id: string }>('credentials.create', {
+    name,
+    snmp_version: 'v2c',
+    snmp_community: COMMUNITY,
+  });
+  const device = await rpc<Device>('devices.create', {
+    name: 'PoE_SW_engineering_faculty_block_C_third_floor_cabinet_07_switch_02',
+    address: poe.address,
+    transport: 'none',
+    monitor: { snmp: true, snmp_credential_id: login.id, snmp_port: poe.port },
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page, `/devices/${device.id}?edit=monitoring`, { backend });
+  const drawer = page.getByRole('dialog');
+  const change = drawer.getByRole('button', { name: `Change “${name}”…` });
+  await expect(change).toBeVisible();
+  const [frame, button] = [await drawer.boundingBox(), await change.boundingBox()];
+  const right = (box: typeof frame) => (box?.x ?? 0) + (box?.width ?? 0);
+  expect(right(button)).toBeLessThan(right(frame));
+
+  await change.click();
+  for (const heading of [`Edit ${device.name}`, `Change “${name}”`]) {
+    const cut = await drawer
+      .getByRole('heading', { name: heading })
+      .evaluate((title) => title.scrollWidth - title.clientWidth);
+    expect(cut, heading).toBeLessThanOrEqual(0);
+  }
+});
+
 test('a community that was changed on the switch is met with silence, and the page says what that means', async ({
   page,
   request,

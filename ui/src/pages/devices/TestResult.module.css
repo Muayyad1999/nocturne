@@ -18,6 +18,8 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--bg-2);
+  /* The names of devices and logins need not have a place to break at. */
+  overflow-wrap: anywhere;
 }
 
 .result[data-tone='ok'] {
@@ -58,10 +60,10 @@
   gap: var(--sp-8);
 }
 
+/* A long name wraps between the sign and the time and does not part them. */
 .headline {
-  /* A name a device gives itself has no spaces to break at. */
+  flex: 1 1 0;
   min-width: 0;
-  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--fs-14);
   font-weight: var(--fw-semibold);
@@ -88,7 +90,8 @@
 
 /* As the device wrote it: many use more than one line. */
 .description {
-  overflow-wrap: anywhere;
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-13);
   white-space: pre-line;
 }
 
