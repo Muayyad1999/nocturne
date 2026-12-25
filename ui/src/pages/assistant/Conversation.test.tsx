@@ -202,6 +202,27 @@ describe('the conversation', () => {
     });
   });
 
+  it('says where a piece of an answer is missing, and has the whole of it when the turn has ended', async () => {
+    const asks = said('a', 't1', 'is Gi0/3 up?');
+    engine.chats.set('a', async () => chat('a', [asks], 0, 't1'));
+    await show('a');
+    await tell('ai.event', { chat_id: 'a', turn_id: 't1', seq: 1, event: { type: 'text', delta: 'Gi0/3 is' } });
+    expect(transcript()).not.toContain('did not reach this window');
+    await tell('ai.event', { chat_id: 'a', turn_id: 't1', seq: 3, event: { type: 'text', delta: ' up.' } });
+    // Between the two, and not after them: they do not make a sentence.
+    expect(transcript()).toMatch(/Gi0\/3 is.*did not reach this window.*up\./);
+
+    const answer: UiMessage = {
+      ...said('a', 't1', 'Gi0/3 is not up.'),
+      id: 'a-t1-answer',
+      role: 'assistant',
+    };
+    engine.chats.set('a', async () => chat('a', [asks, answer], 4));
+    await tell('ai.event', { chat_id: 'a', turn_id: 't1', seq: 4, event: { type: 'done', stop: 'end' } });
+    expect(transcript()).toContain('Gi0/3 is not up.');
+    expect(transcript()).not.toContain('did not reach this window');
+  });
+
   it('says that a chat could not be read when there is nothing of it to show', async () => {
     engine.chats.set('a', async () => {
       throw new RpcError('not_found', 'there is no such chat');

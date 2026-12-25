@@ -70,7 +70,13 @@ export function followChat(chatId: string, show: (state: ChatState) => void): Fo
 
   let reading = false;
   let readAgain = false;
+  /** Events were left out since the read in flight was asked. */
+  let behind = false;
+  /** How many reads were asked, and which was the last to be answered. */
   let asked = 0;
+  let answered = 0;
+  /** The first read that knows of the message this window sent last. */
+  let due = 0;
 
   /** Asks now. Only the answer to the newest question counts. */
   const ask = () => {
@@ -79,12 +85,18 @@ export function followChat(chatId: string, show: (state: ChatState) => void): Fo
     const current = () => live && mine === asked;
     reading = true;
     readAgain = false;
+    behind = false;
     lastHeard = Date.now();
     void rpc<AiChatView>('ai.chats.get', { id: chatId })
       .then(
         (view) => {
           if (!current()) return;
+          answered = mine;
           stream.attach(view);
+          // Worth showing, but asked before the hole. What a turn did in
+          // there is for the next read to find out, as after any other time
+          // of not listening.
+          if (behind) stream.detach();
           update({ view, error: null, loading: false });
         },
         (error: RpcError) => {
@@ -107,12 +119,24 @@ export function followChat(chatId: string, show: (state: ChatState) => void): Fo
   };
 
   /**
-   * Events went by that nobody here was told of. The read in flight, if there
-   * is one, is given up rather than waited for: it was asked before the hole,
-   * and one that was asked over a connection that has since died may not be
-   * answered for minutes.
+   * The server left events out for this window, over a connection that
+   * works. The read in flight, if there is one, is waited for, and another
+   * follows it: to a window that cannot keep up the server says this again at
+   * nearly every event, and one that began anew each time would be shown
+   * nothing, and be one more thing the engine has to keep up with.
    */
-  const missed = () => {
+  const leftOut = () => {
+    stream.detach();
+    behind = true;
+    read();
+  };
+
+  /**
+   * The event stream was gone, and is back. The read in flight, if there is
+   * one, is given up rather than waited for: it was asked over a connection
+   * that has died since, and may not be answered for minutes.
+   */
+  const reconnected = () => {
     stream.detach();
     ask();
   };
@@ -137,13 +161,13 @@ export function followChat(chatId: string, show: (state: ChatState) => void): Fo
     // and says so on the same socket, which stays open: nothing reconnects.
     // The numbers show the hole once another event of this chat arrives. When
     // the end of a turn was the last there was to hear, none ever does.
-    subscribe('events.lagged', missed),
+    subscribe('events.lagged', leftOut),
     // The stream can drop and come back without a single event arriving (a
     // turn that ended while the socket was down). Taken from the store, not
     // from a render: what comes down the new socket must find the window
     // already knowing that it was not listening.
     useConnection.subscribe((connection, previous) => {
-      if (connection.state === 'online' && previous.state !== 'online') missed();
+      if (connection.state === 'online' && previous.state !== 'online') reconnected();
     }),
   ];
 
@@ -153,10 +177,16 @@ export function followChat(chatId: string, show: (state: ChatState) => void): Fo
    * missing, and nothing is arriving, read the chat again. Nothing else
    * repeats a read that failed, and the question a turn is waiting on is not
    * on the screen before the chat has been read.
+   *
+   * The same goes for a message the backend has taken until a read asked
+   * after that is answered. `ai.send` has a connection of its own, and its
+   * answer can be the only sign of the turn there is: a socket that died
+   * without a word (a laptop that changed networks) passes for a quiet one
+   * for a minute or two.
    */
   const watchdog = setInterval(() => {
     if (reading || Date.now() - lastHeard < QUIET_MS) return;
-    if (state.view?.chat.pending_turn || stream.answering || state.snapshot.gap) read();
+    if (state.view?.chat.pending_turn || stream.answering || state.snapshot.gap || answered < due) read();
   }, 1_000);
 
   ask();
@@ -164,6 +194,8 @@ export function followChat(chatId: string, show: (state: ChatState) => void): Fo
   return {
     reload: read,
     sent(turnId, text) {
+      lastHeard = Date.now();
+      due = asked + 1;
       stream.sent(turnId, text);
       update({});
     },

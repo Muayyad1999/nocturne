@@ -247,12 +247,21 @@ function script(turn: string, random: () => number, last: boolean): Script {
   let words = 0;
   const word = () => `${turn}.${(words += 1)} `;
   for (let part = 0; part < 1 + pick(5); part += 1) {
-    const kind = pick(6);
+    const kind = pick(8);
     if (kind === 0) for (let n = 0; n <= pick(4); n += 1) events.push({ type: 'thinking', delta: word() });
     else if (kind === 1) events.push({ type: 'usage', input_tokens: 100, output_tokens: 1 + pick(9) });
     else if (kind === 2) events.push({ type: 'notice', text: word() });
     else if (kind === 3) for (let n = 0; n <= pick(5); n += 1) events.push({ type: 'text', delta: word() });
-    else {
+    else if (kind === 6) {
+      // Refused for its arguments before it began: an end that no start came before.
+      events.push({ type: 'tool_end', call_id: `${turn}-r${part}`, status: 'error', result_summary: word() });
+    } else if (kind === 7) {
+      // Two that only read what is here run side by side, and the second can be the first to end.
+      const calls = ['a', 'b'].map((one) => ({ call_id: `${turn}-c${part}${one}`, name: 'list_devices', title: 'List devices' }));
+      for (const call of calls) events.push({ type: 'tool_start', ...call, input_summary: word() });
+      if (pick(2) === 0) calls.reverse();
+      for (const { call_id } of calls) events.push({ type: 'tool_end', call_id, status: 'ok', result_summary: word() });
+    } else {
       const call = { call_id: `${turn}-c${part}`, name: 'run_commands', title: 'Run commands' };
       events.push({ type: 'tool_start', ...call, input_summary: word() });
       if (kind === 5) events.push({ type: 'approval_needed', ...call, detail: word() });
@@ -282,6 +291,10 @@ class World {
   private reads: Read[] = [];
   private sends: string[] = [];
   private online = true;
+  /** The socket has died, and neither end of it has noticed. */
+  private deaf = false;
+  /** Questions that were found though nothing came down the socket. */
+  found = 0;
   /** The events that reached this window, oldest first. */
   readonly arrived: AiEventEnvelope[] = [];
   state: ChatState | null = null;
@@ -302,7 +315,7 @@ class World {
     this.engine = new Engine(
       this.scripts,
       (topic, payload) => {
-        if (this.online) this.frames.push({ topic, payload });
+        if (this.online && !this.deaf) this.frames.push({ topic, payload });
       },
       (turn) => this.sends.push(turn),
     );
@@ -336,6 +349,7 @@ class World {
       if (this.online) {
         if (frames.length > 0) often(1, 'lagged', () => this.lag());
         often(1, 'socket drops', () => this.drop());
+        if (!this.deaf) often(1, 'socket dies unnoticed', () => this.deafen());
       } else often(4, 'socket returns', () => this.restore());
     }
     if (weather.restarts && this.online && !engine.idle) {
@@ -422,8 +436,14 @@ class World {
 
   private drop(): void {
     this.online = false;
+    this.deaf = false;
     this.frames = [];
     useConnection.setState({ state: 'offline' });
+  }
+
+  private deafen(): void {
+    this.deaf = true;
+    this.frames = [];
   }
 
   private restore(): void {
@@ -515,6 +535,18 @@ class World {
   async calm(): Promise<void> {
     if (!this.online) await this.happen(['socket returns', () => this.restore()]);
     await this.drain();
+    if (this.deaf) {
+      // Nothing comes down the socket, and nobody says so. What this window
+      // knows to be running it has asked about all the same.
+      const { pending, waiting } = this.engine;
+      if (pending !== null && this.knows(pending)) {
+        expect(this.state?.snapshot.live?.approvals ?? [], 'a question was not found behind a dead socket').toEqual(waiting);
+        this.found += waiting.length;
+      }
+      await this.happen(['socket drops', () => this.drop()]);
+      await this.happen(['socket returns', () => this.restore()]);
+      await this.drain();
+    }
     if (this.state?.error) {
       // The chat could not be read, and says so with a Retry button. It does
       // not come to that when a turn was heard: its question would be behind it.
@@ -527,6 +559,12 @@ class World {
   /** Something of the turn that is running reached this window. */
   private heard(): boolean {
     return this.arrived.some((envelope) => envelope.turn_id === this.engine.pending);
+  }
+
+  /** This window was told that the turn runs: by its events, by a read, or by the answer to its own message. */
+  private knows(turn: string): boolean {
+    const ours = this.scripts.some((script) => script.turn === turn && script.ours);
+    return ours || this.heard() || this.state?.view?.chat.pending_turn === turn;
   }
 
   private async drain(): Promise<void> {
@@ -642,9 +680,11 @@ describe('following a chat', () => {
     let holes = 0;
     let begun = 0;
     let asking = 0;
-    await forEverySeed(1_200, { losses: true, restarts: true }, (world) => {
+    let found = 0;
+    await forEverySeed(1_500, { losses: true, restarts: true }, (world) => {
       const { engine, state } = world;
       const snapshot = state!.snapshot;
+      found += world.found;
       expect(state?.error).toBeNull();
       expect(snapshot.messages).toEqual(engine.messages);
       expect(snapshot.pendingUser).toBeNull();
@@ -684,13 +724,20 @@ describe('following a chat', () => {
     expect(holes).toBeGreaterThan(20);
     expect(begun).toBeGreaterThan(20);
     expect(asking).toBeGreaterThan(100);
+    expect(found).toBeGreaterThan(20);
   });
 });
 
 // ------------------------------------------------------------------ at once
 
-/** The chat as a read has it. */
-function asRead(what: { answers?: string[]; seq?: number; running?: string; asking?: PendingApproval[] }): AiChatView {
+/** The chat as a read has it. `storedAt` is the number its last turn ended with, when that is not the last one there is. */
+function asRead(what: {
+  answers?: string[];
+  seq?: number;
+  storedAt?: number;
+  running?: string;
+  asking?: PendingApproval[];
+}): AiChatView {
   const messages = (what.answers ?? []).map((text, index): UiMessage => ({
     id: `${index}`,
     chat_id: CHAT,
@@ -709,7 +756,7 @@ function asRead(what: { answers?: string[]; seq?: number; running?: string; aski
       provider_kind: 'openai',
       model: 'm',
       messages: messages.length,
-      seq: what.seq ?? 0,
+      seq: what.storedAt ?? what.seq ?? 0,
       generation: 1,
       pending_turn: what.running ?? null,
       prefix: '',
@@ -766,6 +813,37 @@ describe('a window that has missed something', () => {
     expect(window.seen.state?.snapshot.messages).toHaveLength(1);
   });
 
+  it('shows what it reads while the server goes on leaving events out, and asks one thing at a time', async () => {
+    // A window that cannot keep up is told so at nearly every event. To begin
+    // anew each time would show it nothing, and keep the engine busy with it.
+    const notices = () => {
+      for (let notice = 0; notice < 50; notice += 1) deliver('events.lagged', { missed: 1 });
+    };
+    notices();
+    expect(window.reads).toHaveLength(1);
+    await window.reads[0]?.answer(asRead({ running: 't1', seq: 7, asking: [question] }));
+    expect(window.seen.state?.loading).toBe(false);
+    expect(window.seen.state?.snapshot.live?.approvals).toEqual([question]);
+
+    // That was asked before the last of them, so it is asked again. Once.
+    expect(window.reads).toHaveLength(2);
+    notices();
+    expect(window.reads).toHaveLength(2);
+    await window.reads[1]?.answer(asRead({ answers: ['Gi0/3 is down.'], seq: 60 }));
+    expect(window.seen.state?.snapshot).toMatchObject({ live: null, messages: [{ turn_id: 't1' }] });
+    expect(window.reads).toHaveLength(3);
+    await window.reads[2]?.answer(asRead({ answers: ['Gi0/3 is down.'], seq: 60 }));
+    expect(window.reads).toHaveLength(3);
+  });
+
+  it('knows that it came late to a turn that began among what was left out, though an older read is answered first', async () => {
+    deliver('events.lagged', { missed: 40 });
+    await window.reads[0]?.answer(asRead({ seq: 3 }));
+    await window.reads[1]?.answer(asRead({ running: 't2', storedAt: 30, seq: 44 }));
+    window.hear('t2', 45, { type: 'text', delta: 'is down.' });
+    expect(window.seen.state?.snapshot.live).toMatchObject({ partial: true, blocks: [{ type: 'text', text: 'is down.' }] });
+  });
+
   it('does not wait for a read that the connection took with it, nor believe its answer afterwards', async () => {
     useConnection.setState({ state: 'offline' });
     useConnection.setState({ state: 'online' });
@@ -806,6 +884,40 @@ describe('a window that has missed something', () => {
     vi.advanceTimersByTime(QUIET_MS + 1_000);
     expect(window.reads).toHaveLength(3);
     await window.reads[2]?.answer(asRead({ answers: ['Then I leave it at that.'], seq: 9 }));
+    vi.advanceTimersByTime(600_000);
+    expect(window.reads).toHaveLength(3);
+  });
+
+  it('asks what became of its own message when nothing is heard of it, and not before that is strange', async () => {
+    await window.reads[0]?.answer(asRead({}));
+    // The socket has died without a word, as one does when a laptop changes
+    // networks. The message went over a connection of its own.
+    vi.advanceTimersByTime(600_000);
+    window.following.sent('t1', 'read the version');
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    expect(window.reads).toHaveLength(1);
+    vi.advanceTimersByTime(1_001);
+    expect(window.reads).toHaveLength(2);
+    await window.reads[1]?.answer(asRead({ running: 't1', seq: 5, asking: [question] }));
+    expect(window.seen.state?.snapshot.live?.approvals).toEqual([question]);
+  });
+
+  it('asks once more about its own message though it has read it back, and lets a turn that never began be', async () => {
+    // The engine stores the message before the chat that names its turn, and
+    // reads them the other way round: what a read brings can be the one
+    // without the other.
+    const unanswered = asRead({});
+    const blocks: UiBlock[] = [{ type: 'text', text: 'read the version' }];
+    unanswered.messages = [{ id: '0', chat_id: CHAT, turn_id: 't1', role: 'user', at: 0, blocks }];
+    await window.reads[0]?.answer(unanswered);
+    window.following.sent('t1', 'read the version');
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(window.reads).toHaveLength(2);
+    await window.reads[1]?.fail();
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(window.reads).toHaveLength(3);
+    // Stopped while it waited for its place: there is nothing to wait for.
+    await window.reads[2]?.answer(unanswered);
     vi.advanceTimersByTime(600_000);
     expect(window.reads).toHaveLength(3);
   });
