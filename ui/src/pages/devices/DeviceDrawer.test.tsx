@@ -244,6 +244,15 @@ describe('a device that is only monitored', () => {
     expect(sent('devices.create')).toHaveLength(2);
   });
 
+  it('is told from the start what Nocturne will do with it', async () => {
+    await show();
+    expect(document.body.textContent).toContain('connects to it as soon as it is saved');
+    await type('Connection', 'none');
+    expect(document.body.textContent).toContain('never logs in to it');
+    await flip('Monitor this device');
+    expect(document.body.textContent).toContain('reads it only when you ask');
+  });
+
   it('has no second port and no login above, which nothing would use', async () => {
     await show();
     expect(field('Port')).toBeDefined();

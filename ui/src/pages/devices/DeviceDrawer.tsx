@@ -366,13 +366,7 @@ function OpenDrawer({
       onClose={onClose}
       size="lg"
       title={stored ? `Edit ${stored.name}` : 'Add device'}
-      description={
-        editing
-          ? 'Changes take effect on the next connection.'
-          : monitorOnly
-            ? 'Nocturne starts watching it as soon as it is saved, and never logs in to it.'
-            : 'Nocturne connects to it as soon as it is saved — nothing is changed on the device.'
-      }
+      description={editing ? 'Changes take effect on the next connection.' : whatFollows(form)}
       footer={
         <>
           <Button onClick={onClose} disabled={saving}>
@@ -685,6 +679,16 @@ function OpenDrawer({
       </div>
     </Drawer>
   );
+}
+
+/** What happens to a device once it is added, for somebody who is about to do it. */
+function whatFollows({ transport, monitor_enabled }: DeviceForm): string {
+  if (!monitor_enabled) {
+    return 'It is not monitored: Nocturne reads it only when you ask, or a schedule of yours does.';
+  }
+  return transport === 'none'
+    ? 'Nocturne starts watching it as soon as it is saved, and never logs in to it.'
+    : 'Nocturne connects to it as soon as it is saved, and nothing is changed on it.';
 }
 
 /** What the button of a test does, and whether it saves first. */

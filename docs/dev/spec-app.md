@@ -167,6 +167,11 @@ One form for adding and editing, for every kind of device. Under the switch
 | *SNMP port* | 161 | not called "Port": the form of a device with a command line has one of those already |
 | *Ask every* | 60 s | shown with the ping as well: it is one interval for both |
 
+* **What follows is said at the top**, before anything is saved: "Nocturne
+  connects to it as soon as it is saved, and nothing is changed on it", or for a
+  device that is only monitored that it is watched from then on and never logged
+  in to, or with monitoring off that it is read only when somebody asks. Other
+  pages that lead to the form say the same.
 * **A login is made where it is needed.** *New SNMP login…* opens a box in place:
   version, name, and the community, or the user with two passphrases and their
   methods. It is kept in the vault like any other login. When there is none that
