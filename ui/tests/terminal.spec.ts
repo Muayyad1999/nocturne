@@ -341,6 +341,11 @@ test.describe('Terminal', () => {
       /reload\s*dangerous$/,
     ]);
     await expect(sheet.getByText('disruptive', { exact: true })).toHaveAttribute('title', survey);
+    // Either of the last two takes something down, and looks it; a change does not.
+    const colour = (word: string) =>
+      sheet.getByText(word, { exact: true }).evaluate((tag) => getComputedStyle(tag).color);
+    expect(await colour('disruptive')).toBe(await colour('dangerous'));
+    expect(await colour('disruptive')).not.toBe(await colour('changes'));
     await expect(sheet).toContainText(
       '4 lines, of which 1 is dangerous, 1 is disruptive and 1 changes the configuration. ' +
         '`reload` can take the device, its configuration or its software away.',
