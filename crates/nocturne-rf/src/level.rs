@@ -140,14 +140,11 @@ pub fn db(y: f64) -> f64 {
         m *= POW10[e];
         k -= e as i32;
     }
-    // The scaling was rounded, so m may sit just outside [1, 10).
+    // The scaling was rounded, so m may have come out as 10 (1e-291 does). It
+    // is never under 1: each branch above stops at 1 or more.
     if m >= 10.0 {
         m /= 10.0;
         k += 1;
-    }
-    if m < 1.0 {
-        m *= 10.0;
-        k -= 1;
     }
     // Then whole decibels: m = 10^(j/10) * w with w in [1, 10^0.1).
     let mut j = 9;

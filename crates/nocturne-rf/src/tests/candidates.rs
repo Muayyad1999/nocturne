@@ -169,7 +169,32 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
         &input,
         "the rate table holds 10 signal-to-noise requirements and 9 bit counts",
     );
-    for no_time in [0.0, -4.0, f64::NAN] {
+    let mut input = clean();
+    input.link.rates.snr_req_db.clear();
+    input.link.rates.bits.clear();
+    unscored(
+        &input,
+        "the rate table holds 0 signal-to-noise requirements and 0 bit counts",
+    );
+    // One figure in it that is not one would show on the channels whose
+    // signal happens to meet it, and nowhere else.
+    for not_a_figure in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut input = clean();
+        input.link.rates.snr_req_db[4] = not_a_figure;
+        unscored(
+            &input,
+            "a signal-to-noise requirement of the rate table is not a finite figure",
+        );
+    }
+    for not_a_count in [f64::NAN, f64::INFINITY, -0.5] {
+        let mut input = clean();
+        input.link.rates.bits[4] = not_a_count;
+        unscored(
+            &input,
+            "a bit count of the rate table is not a finite figure of zero or more",
+        );
+    }
+    for no_time in [0.0, -4.0, f64::NAN, f64::INFINITY] {
         let mut input = clean();
         input.link.rates.tsym_us = no_time;
         unscored(
@@ -177,14 +202,24 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
             "the symbol time of the rate table is not a positive figure",
         );
     }
+    // A symbol of half a microsecond is a short one, and no fault.
+    let mut input = clean();
+    input.link.rates.tsym_us = 0.5;
+    assert_eq!(evaluate(&input).current.unwrap().q, 1.0);
+    // A width with one subcarrier is a width of the table; one with none is
+    // not.
+    let mut input = clean();
+    input.link.rates.nsd.insert(40, 1);
+    assert_eq!(evaluate(&input).current.unwrap().q, 1.0);
+    input.link.rates.nsd.insert(40, 0);
+    let no_rate = "the link's need is not known, and the radio's band gives no rate at its present \
+                   width (40 MHz)";
+    unscored(&input, no_rate);
     // A table whose modulations carry nothing gives a need of nothing to a
     // link whose need is not known: every share would be divided by zero.
     let mut input = clean();
     input.link.rates.bits = vec![0.0; 10];
-    unscored(
-        &input,
-        "the link's need is not known, and the radio's band gives no rate at its present width (40 MHz)",
-    );
+    unscored(&input, no_rate);
 
     // A level so low that its power is nothing: the noise of the channel it
     // fills is the dB of zero, minus infinity, and is never scored as a
@@ -1999,6 +2034,10 @@ fn a_width_the_band_cannot_carry_is_said_before_what_nobody_knows_of_it() {
     );
     assert_eq!(scored(&no_baseline, ch(5795, 40)).gain, None);
     assert_eq!(no_baseline.decision, Decision::Stay);
+    assert!(
+        !no_baseline.trial,
+        "nothing is proposed, so nothing on trial"
+    );
 }
 
 #[test]

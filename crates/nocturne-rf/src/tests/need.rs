@@ -39,6 +39,23 @@ fn the_airtime_is_split_by_the_traffic() {
     assert_eq!(n5.source, NeedSource::Traffic);
     figure(n5.down_bps.unwrap() / 1e6, 238.095_238_095_238_1, 238.1, 1);
     figure(n5.up_bps.unwrap() / 1e6, 214.285_714_285_714_29, 214.3, 1);
+    // The other way round for a link that carries mostly uplink.
+    input.link.need = traffic(10.0, 100.0);
+    let uplink = evaluate(&input).need.unwrap();
+    assert_eq!(uplink.airtime.from, AirtimeFrom::Traffic);
+    assert_eq!((uplink.airtime.down, uplink.airtime.up), (0.1, 0.9));
+    figure(
+        uplink.down_bps.unwrap() / 1e6,
+        214.285_714_285_714_29,
+        214.3,
+        1,
+    );
+    figure(
+        uplink.up_bps.unwrap() / 1e6,
+        238.095_238_095_238_1,
+        238.1,
+        1,
+    );
 
     // Under a flat half it would need 428.6 down, and be recorded as short
     // while carrying everything asked of it.
@@ -98,12 +115,37 @@ fn the_airtime_is_split_by_the_traffic() {
     let committed = evaluate(&input);
     let need_down = committed.need.as_ref().unwrap();
     assert_eq!(need_down.airtime.from, AirtimeFrom::Assumed);
+    assert_eq!((need_down.airtime.down, need_down.airtime.up), (0.5, 0.5));
+    figure(
+        need_down.down_bps.unwrap() / 1e6,
+        142.857_142_857_142_86,
+        142.9,
+        1,
+    );
     assert_eq!(need_down.source, NeedSource::Committed);
     assert!(committed.assumed.contains(&"the airtime split".to_string()));
     // The uplink, with nothing committed and no traffic, is not known: the
     // top rate at the present width stands in for it.
     assert_eq!(need_down.up_bps, None);
     assert_eq!(need_down.used().unwrap().1, 360e6);
+    // A history of one direction alone is a need from traffic, and no split
+    // can be read from it.
+    for (one, other) in [(true, false), (false, true)] {
+        input.link.need = NeedInput {
+            p95_down_bps: one.then_some(40e6),
+            p95_up_bps: other.then_some(40e6),
+            ..NeedInput::default()
+        };
+        let half = evaluate(&input);
+        let formed = half.need.as_ref().unwrap();
+        assert_eq!(formed.source, NeedSource::Traffic);
+        assert_eq!(formed.airtime.from, AirtimeFrom::Assumed);
+        assert_eq!(
+            (formed.down_bps.is_some(), formed.up_bps.is_some()),
+            (one, other)
+        );
+        assert!(half.assumed.contains(&"the airtime split".to_string()));
+    }
 
     // Nothing committed and no traffic at all: the need is not known, the
     // score prefers capacity, and no split was assumed for it.
@@ -154,6 +196,8 @@ fn what_a_link_achieves_is_a_mean_within_the_hour() {
     share(evaluate(&input).achieved.unwrap(), 0.72, 0.720);
     input.achieved = vec![hour(0), hour(10)];
     share(evaluate(&input).achieved.unwrap(), 0.65, 0.650);
+    input.achieved = vec![hour(9), hour(0), hour(10), hour(2), hour(6)];
+    share(evaluate(&input).achieved.unwrap(), 0.72, 0.720);
 
     // A sample that lacks a direction, or holds no finite rate, says nothing
     // of which direction was worse; an hour of such samples is no hour, and
@@ -171,10 +215,74 @@ fn what_a_link_achieves_is_a_mean_within_the_hour() {
         down_bps: Some(f64::NAN),
         up_bps: Some(0.0),
     });
+    for (down, up) in [
+        (f64::INFINITY, 0.0),
+        (-1.0, 0.0),
+        (0.0, f64::INFINITY),
+        (0.0, -1.0),
+    ] {
+        gaps.push(Sample {
+            down_bps: Some(down),
+            up_bps: Some(up),
+        });
+    }
     input.achieved = vec![gaps];
     share(evaluate(&input).achieved.unwrap(), 0.58, 0.580);
     input.achieved = vec![vec![Sample::default(); 4]];
     assert_eq!(evaluate(&input).achieved, None);
+
+    // A rate of nothing is a rate: a minute in which either direction had
+    // none counts as one in which the link achieved nothing.
+    for (down, up) in [(0.0, 360e6), (360e6, 0.0)] {
+        let mut stalls = hour(10);
+        stalls.extend(vec![
+            Sample {
+                down_bps: Some(down),
+                up_bps: Some(up),
+            };
+            10
+        ]);
+        input.achieved = vec![stalls];
+        share(evaluate(&input).achieved.unwrap(), 0.5, 0.500);
+    }
+    // And there is no share of a need that is no need.
+    for no_need in [f64::NAN, f64::INFINITY, -1.0] {
+        assert_eq!(achieved(&[hour(10)], no_need, 1e6), None, "{no_need}");
+        assert_eq!(achieved(&[hour(10)], 1e6, no_need), None, "{no_need}");
+    }
+}
+
+#[test]
+fn only_nothing_is_nothing_however_little_a_figure_is() {
+    // Figures of under a bit a second, which no link has: they hold the edge
+    // between a direction that needs nothing and one that needs something.
+    let form = |input: &NeedInput, top: f64| need(input, 1.5, 0.7, Some(top)).unwrap();
+    let quarter = NeedInput {
+        committed_down_bps: Some(0.25),
+        committed_up_bps: Some(0.25),
+        ..NeedInput::default()
+    };
+    let committed = form(&quarter, 0.5);
+    assert_eq!(committed.source, NeedSource::Committed);
+    let (down, up) = committed.used().unwrap();
+    figure(down, 0.714_285_714_285_714_3, 0.7, 1);
+    figure(up, 0.714_285_714_285_714_3, 0.7, 1);
+    assert!(committed.split_assumed());
+    let half_of_it = Sample {
+        down_bps: Some(down / 2.0),
+        up_bps: Some(up),
+    };
+    assert_eq!(achieved(&[vec![half_of_it]], down, up), Some(0.5));
+
+    assert_eq!(
+        form(&traffic(0.000_000_3, 0.000_000_1), 0.5).airtime.from,
+        AirtimeFrom::Traffic
+    );
+    // A top rate stands in for an unknown need whatever it is, unless it is
+    // none.
+    let unknown = NeedInput::default();
+    assert_eq!(form(&unknown, 0.5).used(), Some((0.5, 0.5)));
+    assert_eq!(form(&unknown, 0.0).used(), None);
 }
 
 #[test]
