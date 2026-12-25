@@ -66,9 +66,11 @@
   overflow-y: auto;
 }
 
+/* Answers that do not fit beside each other go below each other: a button never shrinks. */
 .footer {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--sp-8);
   padding: var(--sp-20);

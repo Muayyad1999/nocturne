@@ -87,13 +87,22 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--bg-1);
+  /* What is inside goes by the room the card has, which is the window's less two lists beside it. */
+  container-type: inline-size;
 }
 
 .groupHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--sp-12);
+}
+
+/* The buttons go below the words before the words become a column of single ones. */
+.groupHead > div:first-child {
+  flex: 1 1 280px;
+  min-width: 0;
 }
 
 .groupTitle {
@@ -110,7 +119,7 @@
 
 .groupActions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   gap: var(--sp-8);
 }
@@ -140,7 +149,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 160px);
 }
 
-@media (max-width: 640px) {
+@container (max-width: 480px) {
   .setting,
   .setting[data-narrow] {
     grid-template-columns: 1fr;

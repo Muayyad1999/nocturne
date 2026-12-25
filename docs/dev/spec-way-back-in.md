@@ -273,7 +273,8 @@ Enter changes nothing.
 * On **`connect.host_key_unknown`** (strict): every new device does this, so it is a
   toast, "SW-7 showed a key nobody has confirmed" [Look at it…], and one for all that
   come within a second and a half: "50 hosts showed keys nobody has confirmed" [Look
-  at them…]. The dialog is the same, with one fingerprint and the command.
+  at them…]. The dialog is the same, with one fingerprint and the command; the toast
+  goes when it opens, whatever opened it.
 * **Settings → Security → Refused host keys** lists what waits, each with [Look at
   it…]. *Test connection* offers [Look at the key…] where the refusal is shown.
 

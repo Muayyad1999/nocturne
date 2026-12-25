@@ -306,6 +306,27 @@ describe('a key nobody has confirmed', () => {
     expect(trusted()).toMatchObject([{ host: 'sw-7.example.net', fingerprint: sha('77') }]);
   });
 
+  it('is no toast any more once the question is on the screen, whatever led to it', async () => {
+    await open();
+    await meet(key('SW-7', '77', { known: undefined }));
+    await settle(GATHER_MS);
+    expect(toasts()).toHaveLength(1);
+    // From the list of refused keys, and not from the toast.
+    act(() => lookAtHostKey({ host: 'sw-7.example.net', port: 22 }));
+    await settle();
+    expect(title()).toBe('SW-7 shows a key nobody has confirmed');
+    expect(toasts()).toEqual([]);
+  });
+
+  it('is not said to somebody who is looking at it', async () => {
+    await open();
+    await meet(key('SW-7', '77', { known: undefined }));
+    act(() => lookAtHostKey({ host: 'sw-7.example.net', port: 22 }));
+    await settle(GATHER_MS);
+    expect(title()).toBe('SW-7 shows a key nobody has confirmed');
+    expect(toasts()).toEqual([]);
+  });
+
   it('is mentioned once, and fifty at once are one toast', async () => {
     await open();
     for (const [name, end] of [['SW-1', '1a'], ['SW-2', '2a'], ['SW-3', '3a'], ['SW-1', '1a']] as const) {

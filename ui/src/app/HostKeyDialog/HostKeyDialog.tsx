@@ -58,7 +58,12 @@ function HostKeyQuestions() {
   const asked = useHostKeyQuestions((state) => state.asked);
   // One question at a time, and the one about the vault first: it holds up more.
   const vaultAsks = useGate()?.state === 'asking';
-  const [announced] = useState(() => ({ keys: new Set<string>(), gathering: [] as HostKeyEvent[] }));
+  const [announced] = useState(() => ({
+    keys: new Set<string>(),
+    gathering: [] as HostKeyEvent[],
+    /** The toast about one host, by its id. */
+    toasts: new Map<string, number>(),
+  }));
 
   useEvent<HostKeyEvent>('connect.host_key_changed', (event) => {
     if (event.accepted) {
@@ -80,7 +85,9 @@ function HostKeyQuestions() {
     announced.gathering.push(event);
     if (announced.gathering.length > 1) return;
     setTimeout(() => {
-      const events = announced.gathering.splice(0);
+      // Somebody who has the question on the screen does not have to be told of it.
+      const { asked } = useHostKeyQuestions.getState();
+      const events = announced.gathering.splice(0).filter((entry) => !asked.includes(hostKeyId(entry)));
       void queryClient
         .fetchQuery({ queryKey: rpcQueryKey(REFUSED), queryFn: () => rpc<RefusedHostKey[]>(REFUSED) })
         // Without the list the address has to do for a name.
@@ -101,14 +108,22 @@ function HostKeyQuestions() {
       return;
     }
     const row = rows.find((entry) => hostKeyId(entry) === hostKeyId(first));
-    toast.warning(`${row ? whose(row) : addressOf(first)} showed a key nobody has confirmed`, {
+    const id = toast.warning(`${row ? whose(row) : addressOf(first)} showed a key nobody has confirmed`, {
       description: 'Nocturne does not connect to it until somebody has.',
       action: { label: 'Look at it…', onSelect: () => lookAtHostKey(first) },
       duration: 12_000,
     });
+    announced.toasts.set(hostKeyId(first), id);
   };
 
   const current = asked[0];
+  // The toast has said its say once the question is on the screen, whatever
+  // brought it there. In a narrow window it would lie on the answers.
+  useEffect(() => {
+    const said = current === undefined ? undefined : announced.toasts.get(current);
+    if (said !== undefined) toast.dismiss(said);
+  }, [current, announced]);
+
   const row = refused.data?.find((entry) => hostKeyId(entry) === current);
   const { refetch } = refused;
   useEffect(() => {
