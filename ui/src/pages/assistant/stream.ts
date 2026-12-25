@@ -306,6 +306,8 @@ export class ChatStream {
       messages: this.messages,
       pendingUser: this.pendingUser,
       live: this.read ? this.live : null,
+      // A read vouches for everything up to its own number: it holds what
+      // ended by then, and what is still running it could not hold anyway.
       gap: this.missing > this.covered,
     };
   }
@@ -327,7 +329,6 @@ export class ChatStream {
    * order they were asked for.
    */
   attach(view: AiChatView): void {
-    const running = view.chat.pending_turn ?? null;
     this.messages = view.messages;
     this.stored = new Set(
       view.messages.filter((message) => message.role === 'assistant').map((message) => message.turn_id),
@@ -338,6 +339,11 @@ export class ChatStream {
       if (readBack) this.pendingUser = null;
     }
     if (this.turn && this.isOver(this.turn.id)) this.turn = null;
+
+    // The chat is read before its messages: a turn that it says is running can
+    // have its answer among them.
+    const pending = view.chat.pending_turn;
+    const running = pending && !this.isOver(pending) ? pending : null;
 
     // Where the running turn began: after the number the chat was stored
     // with, which is the last one of a turn that ended. With no turn running,
@@ -350,9 +356,7 @@ export class ChatStream {
 
     // A question is shown though nothing else of its turn was heard here.
     this.waiting = running ? { turn_id: running, seq: view.seq, questions: view.approvals } : null;
-    if (running && !this.turn && !this.isOver(running)) {
-      this.turn = { id: running, heard: [], after: this.after };
-    }
+    if (running && !this.turn) this.turn = { id: running, heard: [], after: this.after };
 
     this.covered = view.seq;
     this.attached = true;
@@ -369,17 +373,15 @@ export class ChatStream {
   detach(): void {
     this.attached = false;
     this.last = null;
-    this.covered = 0;
     this.missing = 0;
     this.after = null;
   }
 
   /** One `ai.event` for this chat. */
   receive({ turn_id, seq, event }: AiEventEnvelope): void {
-    // A read vouches for everything up to its own number: it holds what ended
-    // by then, and what is still running it could not hold anyway. Only a
-    // jump past that number is a reason to read again.
-    if (this.attached && seq > Math.max(this.last ?? 0, this.covered) + 1) this.missing = seq - 1;
+    // Until this window is attached a read is on its way that was asked after
+    // it began to listen, and what came before that is in there.
+    if (this.attached && seq > (this.last ?? 0) + 1) this.missing = seq - 1;
     const before = this.last;
     this.last = later(this.last, seq);
 

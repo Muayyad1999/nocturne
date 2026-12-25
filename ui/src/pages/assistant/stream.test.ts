@@ -68,6 +68,11 @@ describe('ChatStream', () => {
 
     expect(liveText(stream)).toBe('hello world');
     expect(stream.snapshot().gap).toBe(false);
+
+    // And what comes next follows on from the highest number, not the latest.
+    stream.receive(event(3, { type: 'text', delta: '!' }));
+    expect(liveText(stream)).toBe('hello world!');
+    expect(stream.snapshot().gap).toBe(false);
   });
 
   it('drops the events the snapshot already covers, so a reload cannot say it twice', () => {
@@ -196,6 +201,13 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'And the other one ' }]);
     expect(stream.snapshot().live?.partial).toBe(false);
     expect(stream.snapshot().gap).toBe(false);
+
+    // Nor did it find one running when the messages, read after the chat,
+    // have the answer of the turn that the chat still named.
+    const between = new ChatStream();
+    between.attach(view([stored('turn0', 'assistant', 'Yes.')], 6, 'turn0', { storedAt: 0 }));
+    between.receive(event(7, { type: 'text', delta: 'And the other one ' }));
+    expect(between.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'And the other one ' }]);
   });
 
   it('shows the message it sent until the backend reads it back', () => {
@@ -525,6 +537,43 @@ describe('ChatStream', () => {
     expect(stream.snapshot().live?.blocks).toEqual([{ type: 'missed' }, { type: 'text', text: 'down.' }]);
     // It did not attach late: it was told less than there was.
     expect(stream.snapshot().live?.partial).toBe(false);
+  });
+
+  it('says so as soon as the first event shows it, not when the next read has been answered', () => {
+    const stream = new ChatStream();
+    stream.attach(view([], 5));
+    stream.receive(event(8, { type: 'text', delta: 'down.' }));
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'missed' }, { type: 'text', text: 'down.' }]);
+
+    // The next turn begins after the end of this one, though nothing was read
+    // in between.
+    stream.receive(event(9, { type: 'done', stop: 'end' }));
+    stream.receive(event(10, { type: 'text', delta: 'Yes.' }, 'turn2'));
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'Yes.' }]);
+    stream.receive(event(11, { type: 'done', stop: 'end' }, 'turn2'));
+    stream.receive(event(14, { type: 'text', delta: 'at all.' }, 'turn3'));
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'missed' }, { type: 'text', text: 'at all.' }]);
+  });
+
+  it('believes no number from before it stopped listening, for the engine may have been started again', () => {
+    const stream = new ChatStream();
+    stream.attach(view([], 20));
+    stream.receive(event(21, { type: 'text', delta: 'one' }));
+    stream.receive(event(30, { type: 'text', delta: 'ten' }));
+    expect(stream.snapshot().gap).toBe(true);
+
+    // Stopped in the middle of that turn, it counts on from before it, and
+    // another turn has begun by the time this window is back.
+    stream.detach();
+    expect(stream.snapshot().gap).toBe(false);
+    const interrupted = [stored(TURN, 'user', 'up?'), stored(TURN, 'assistant', 'Nocturne was closed.')];
+    stream.attach(view([...interrupted, stored('turn2', 'user', 'and now?')], 22, 'turn2', { storedAt: 20 }));
+    expect(stream.snapshot().gap).toBe(false);
+
+    // Its beginning is not here, and this window did come late to it.
+    stream.receive(event(23, { type: 'text', delta: 'down.' }, 'turn2'));
+    expect(stream.snapshot().live?.blocks).toEqual([{ type: 'text', text: 'down.' }]);
+    expect(stream.snapshot().live?.partial).toBe(true);
   });
 
   it('ends a step whose start was lost without inventing one, and an answered question goes with it', () => {

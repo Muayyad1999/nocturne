@@ -23,7 +23,7 @@ import type {
   UiMessage,
 } from '@/api/types/ai';
 import { seeded } from '@/dev/showcase/sample';
-import { ChatStream, isAnswering, type LiveBlock, type PendingApproval } from './stream';
+import { ChatStream, isAnswering, type LiveBlock, type LiveTurn, type PendingApproval } from './stream';
 
 const client = vi.hoisted(() => ({
   rpc: (_method: string, _params: unknown): Promise<unknown> => Promise.reject(new Error('no engine')),
@@ -486,16 +486,16 @@ class World {
     }
     if (!live) return;
 
-    // No sentence is made out of two pieces that do not belong together. (A
-    // count of tokens is not on screen, and a sentence goes on after it.)
-    const told = (engine.said.get(live.turn_id) ?? []).flatMap(({ event }) => (event.type === 'usage' ? [] : [event]));
-    for (const type of ['text', 'thinking'] as const) {
-      const whole = told.map((event) => (event.type === type ? event.delta : '|')).join('');
-      for (const block of live.blocks) {
-        if (block.type === 'text' && type === 'text') expect(whole).toContain(block.text);
-        if (block.type === 'thinking' && type === 'thinking') expect(whole).toContain(block.summary);
-      }
-    }
+    // The running turn is on the screen exactly as far as it has arrived, with
+    // a mark wherever some of it is missing: no sentence is made out of two
+    // pieces that do not belong together. Only that its beginning is missing
+    // can take the next read to find out.
+    if (this.arrived.some(({ turn_id }) => turn_id === live.turn_id)) {
+      const drawn = drawnOf(live);
+      const expected = withHoles(engine.said.get(live.turn_id) ?? [], new Set(this.arrived));
+      const unknown = expected[0]?.type === 'missed' && drawn[0]?.type !== 'missed';
+      expect(drawn).toEqual(unknown ? expected.slice(1) : expected);
+    } else expect(live.blocks, 'more is shown than a read can bring').toEqual([]);
 
     // A question that has arrived is on the screen for as long as it waits,
     // whatever else is going on.
@@ -590,6 +590,11 @@ function withHoles(all: readonly AiEventEnvelope[], arrived: ReadonlySet<AiEvent
     else blocks.push(...blocksOf([event]));
   }
   return blocks;
+}
+
+/** The live blocks, with the notice that this window came late as the mark it is of a missing beginning. */
+function drawnOf(live: LiveTurn): LiveBlock[] {
+  return live.partial ? [{ type: 'missed' }, ...live.blocks] : live.blocks;
 }
 
 /** What a turn cost, from all of its events. */
@@ -689,18 +694,15 @@ describe('following a chat', () => {
       expect(live.turn_id).toBe(engine.pending);
       expect(live.running).toBe(true);
 
-      // The turn exactly, with a mark wherever some of it is missing. The
-      // notice that this window came late is the mark of a missing beginning.
+      // The turn exactly, with a mark wherever some of it is missing.
       const expected = withHoles(all, arrived);
-      const drawn: LiveBlock[] = live.partial ? [{ type: 'missed' }, ...live.blocks] : live.blocks;
-      const lateStart = all[0] !== undefined && !arrived.has(all[0]);
-      expect(drawn).toEqual(expected);
+      expect(drawnOf(live)).toEqual(expected);
 
       const missing = all.some((envelope) => !arrived.has(envelope));
       if (missing && expected.some((block) => block.type === 'missed')) expect(live.usage).toBeNull();
       if (!missing) expect(live.usage).toEqual(used(all));
       if (expected.slice(1).some((block) => block.type === 'missed')) holes += 1;
-      if (lateStart) begun += 1;
+      if (all[0] && !arrived.has(all[0])) begun += 1;
     });
     expect(holes).toBeGreaterThan(20);
     expect(begun).toBeGreaterThan(20);
