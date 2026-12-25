@@ -322,6 +322,12 @@ async fn what_could_only_be_a_slip_is_refused_with_what_to_do() {
         (json!({}), "a new link needs its two ends, the master first"),
         (json!({"ends": [one]}), ""),
         (json!({"ends": [one, far], "colour": "red"}), "colour"),
+        // Taken for a radio that was not named, it would be the one there is.
+        (
+            json!({"ends": [one, {"device_id": house, "interfce": "wlan2"}]}),
+            "interfce",
+        ),
+        (json!({"ends": [one, {"mac": D, "name": "far"}]}), "seen_as"),
         (
             json!({"ends": [one, far], "name": "a\nb"}),
             "the name has to be one line of text",
@@ -389,6 +395,55 @@ async fn a_radio_whose_row_was_not_understood_can_be_named_all_the_same() {
     let saved = net.call("radio.link.save", json!({"ends": ends})).await;
     assert_eq!(saved["ends"][0]["interface"], "wlan2");
     assert_eq!(saved["held_by"], json!([]), "it is not said to be gone");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_radio_that_was_named_before_it_was_read_is_found_however_it_was_written() {
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    let ends = json!([at(&tower, "WLAN 1"), {"mac": B, "seen_as": "house"}]);
+    let saved = net.call("radio.link.save", json!({"ends": ends})).await;
+    assert_eq!(
+        saved["ends"][0]["interface"], "WLAN 1",
+        "there is nothing to look it up in"
+    );
+    let station = [peer("wlan1", B, "house")];
+    net.read(&tower, &[master("wlan1", A)], &station).await;
+    let link = net.link().await;
+    assert_eq!(
+        (&link["ends"][0]["interface"], &link["ends"][0]["mac"]),
+        (&json!("wlan1"), &json!(A.to_lowercase()))
+    );
+    assert_eq!(
+        (&link["state"], &link["pairing"]["source"]),
+        (&json!("observing"), &json!("manual"))
+    );
+    assert_eq!(net.list().await["unpaired"], json!([]));
+
+    // Named by several links, it is a radio of the one that has it as the
+    // device writes it, and of no other.
+    let net = Net::start().await;
+    let tower = net.device("TOWER-A").await;
+    for (interface, far) in [("WLAN1", C), ("wlan1", B), ("Wlan1", D)] {
+        let ends = json!([at(&tower, interface), {"mac": far}]);
+        net.call("radio.link.save", json!({"ends": ends})).await;
+    }
+    net.read(&tower, &[master("wlan1", A)], &station).await;
+    let mut said: Vec<String> = net
+        .links()
+        .await
+        .iter()
+        .map(|row| format!("{} {}", row["master"]["interface"], row["held_by"]))
+        .collect();
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            r#""WLAN1" ["WLAN1 is not among the radios TOWER-A reports"]"#,
+            r#""Wlan1" ["Wlan1 is not among the radios TOWER-A reports"]"#,
+            r#""wlan1" []"#,
+        ]
+    );
 }
 
 #[tokio::test(start_paused = true)]

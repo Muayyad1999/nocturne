@@ -263,14 +263,15 @@ mod tests {
     #[test]
     fn a_link_whose_master_is_somebody_elses_can_be_surveyed_and_not_moved() {
         let theirs = Known {
-            master: Err("ISP-CORE is not in the inventory".into()),
+            master: Err("ISP-CORE is known by its address alone".into()),
             read: false,
             ..known(
                 json!([]),
                 json!([{"kind": "survey", "at": 1, "valid": true}]),
             )
         };
-        let never = says("ISP-CORE is not in the inventory, and only the master can move a link");
+        let never =
+            says("ISP-CORE is known by its address alone, and only the master can move a link");
         let unread = says("neither of its two radios has been read");
         assert_eq!(
             missing(&theirs),

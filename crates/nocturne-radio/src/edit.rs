@@ -51,7 +51,7 @@ pub struct SaveParams {
 /// One end, as a person names it: a device of the inventory and its radio
 /// interface, or the address of a radio and what to call it.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct EndInput {
     device_id: Option<String>,
     interface: Option<String>,

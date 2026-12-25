@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use nocturne_drivers::model::{Radio, RadioRole};
 
-use crate::air::{Air, Found, Index, Reads, Says, Spot, World, physical};
+use crate::air::{Air, Found, Index, Master, Reads, Says, Spot, World, physical};
 use crate::links::{EndRecord, LinkRecord, MASTER, Removed, SLAVE};
 use crate::mac::Mac;
 
@@ -234,10 +234,7 @@ impl<'a> Judge<'a> {
         for end in &self.link.ends {
             let place = end.place(self.air);
             match end.device(self.air) {
-                None if end.device_id.is_some() => self
-                    .out
-                    .against
-                    .push(format!("{place} is no longer in the inventory")),
+                None if end.device_id.is_some() => self.out.against.push(end.nowhere(self.air)),
                 Some(device) if device.world != self.world => {
                     let moved = match (&self.world, &device.world) {
                         (World::Real, _) => "is in a lab now, and this link is not",
@@ -300,15 +297,16 @@ impl<'a> Judge<'a> {
         let (air, master) = (self.air, self.title(MASTER));
         let spot = self.link.ends[MASTER].spot()?;
         let on = air.master(&spot)?;
-        let at = on.stations.at?;
+        let counted_at = on.stations.counted_at?;
         match on.stations.count? {
             0 => Some(Word {
-                at,
+                at: counted_at,
                 says: Verdict::Down(format!("no station is registered on {master}")),
                 running: &[],
             }),
             1 => {
                 let (peer, mac) = on.stations.sole()?;
+                let at = on.stations.at?;
                 let slave = self.addresses(SLAVE);
                 if slave.is_empty() {
                     return None;
@@ -334,7 +332,7 @@ impl<'a> Judge<'a> {
             }
             many => {
                 // Told whatever the slave says: it is about the others.
-                self.out.many = Some((many, at));
+                self.out.many = Some((many, counted_at));
                 self.out.against.push(format!(
                     "{master} serves {many} stations, and a channel change would move them all"
                 ));
@@ -424,7 +422,7 @@ impl<'a> Judge<'a> {
         let place = silent.place(self.air);
         let read = silent.spot().and_then(|spot| self.air.radio(&spot));
         let why = match silent.device(self.air) {
-            None => format!("{place} is not in the inventory"),
+            None => silent.nowhere(self.air),
             Some(device) if read.is_none() => {
                 format!("{place}: {}", unread(self.air, &device.id))
             }
@@ -637,7 +635,7 @@ pub fn standings(air: &Air, index: &Index, rules: &Rules) -> Vec<Stand> {
             let why = if radio.enabled == Some(false) {
                 "it is switched off".to_string()
             } else if radio.role == RadioRole::Slave {
-                waiting(air, index, &device.world, &spot)
+                waiting(air, index, rules.taken, &device.world, &spot)
             } else {
                 format!("it {}", in_mode(radio))
             };
@@ -653,7 +651,7 @@ pub fn standings(air: &Air, index: &Index, rules: &Rules) -> Vec<Stand> {
 
 /// Why a slave is in no link. A link is only ever made from what a master
 /// has registered, so the reason is with its master.
-fn waiting(air: &Air, index: &Index, world: &World, spot: &Spot) -> String {
+fn waiting(air: &Air, index: &Index, taken: &Taken, world: &World, spot: &Spot) -> String {
     let said = air
         .reads(&spot.device_id)
         .map_or(Says::Unread, |reads| reads.says(&spot.interface));
@@ -667,30 +665,42 @@ fn waiting(air: &Air, index: &Index, world: &World, spot: &Spot) -> String {
     let master = masters[0];
     let title = who(air, index, world, master, None);
     let reason = match index.find(world, master) {
-        Found::Nowhere => {
-            "which is not in the inventory: name both ends by hand to follow this link"
-        }
-        Found::Several(_) => "an address several devices of the inventory have",
+        // One that was never read may have it all the same.
+        Found::Nowhere => format!(
+            "which no device of {} is known to have: name both ends by hand to follow this link",
+            world.called()
+        ),
+        Found::Several(_) => format!("an address several devices of {} have", world.called()),
         Found::At {
             device_id,
             interface,
         } => {
-            let on = interface
-                .as_deref()
-                .and_then(|interface| air.master(&Spot::new(&device_id, interface)));
-            match on {
-                Some(on) if on.stations.count.is_some_and(|count| count > 1) => {
-                    "which serves several stations"
-                }
-                Some(_) => "which has not been paired with it",
+            let on = interface.map(|interface| Spot::new(&device_id, &interface));
+            let radio = on.and_then(|on| Some((air.radio(&on)?, air.master(&on))));
+            match radio {
                 None => {
                     let why = unread(air, &device_id);
                     return format!("it is connected to {title}: {why}");
                 }
+                Some((radio, None)) => format!("which {}", in_mode(radio)),
+                Some((_, Some(master))) => apart(&master, &device_id, taken),
             }
         }
     };
     format!("it is connected to {title}, {reason}")
+}
+
+/// Why a master is in no link with a slave that is connected to it.
+fn apart(master: &Master, device_id: &str, taken: &Taken) -> String {
+    if master.stations.count.is_some_and(|count| count > 1) {
+        return "which serves several stations".to_string();
+    }
+    let interfaces = master.interfaces.iter();
+    let mut links = interfaces.filter_map(|on| taken.spot(&Spot::new(device_id, on)));
+    match links.next() {
+        Some(link) => format!("which is an end of {}", link.title),
+        None => "which has not been paired with it".to_string(),
+    }
 }
 
 /// The search for the other end of one master.
@@ -997,6 +1007,50 @@ mod tests {
         let nowhere = ["HOUSE wlan1 is connected to no master"];
         assert_eq!(problems((5, &[B]), (9, NOBODY)), nowhere);
         assert_eq!(problems((9, &[B]), (5, NOBODY)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_count_is_as_late_as_the_read_it_comes_from() {
+        // How many there are was read with the radios, at 10; who they are
+        // was read at 5, or never.
+        let counted = |radios: Vec<serde_json::Value>, stations: Option<serde_json::Value>| {
+            let mut air = unread();
+            let held = Generations {
+                radios: Some(table(10, radios)),
+                peers: stations.map(|station| table(5, vec![station])),
+                ..Generations::default()
+            };
+            air.absorb("TOWER", held);
+            air
+        };
+        let master = |figure: u32| {
+            let mut master = radio("wlan1", "master", A);
+            master["peers"] = json!(figure);
+            master
+        };
+        for stations in [Some(peer("wlan1", B)), None] {
+            let mut air = counted(vec![master(0)], stations.clone());
+            house(&mut air, &[7], A);
+            let nobody = ["no station is registered on TOWER wlan1"];
+            assert_eq!(judged(&air).problems, nobody, "read later than the slave");
+            house(&mut air, &[11], A);
+            assert_eq!(judged(&air).problems, Vec::<String>::new());
+
+            let several = counted(vec![master(2)], stations);
+            assert_eq!(judged(&several).many, Some((2, 10)));
+        }
+        // Who the one station is was read at 5 all the same, and three reads
+        // of the slave have settled that.
+        let mut air = counted(vec![master(1)], Some(peer("wlan1", C)));
+        house(&mut air, &[7, 8, 9], A);
+        assert_eq!(judged(&air).against, Vec::<String>::new());
+
+        // One on the radio by its own count, and one by its row on an access
+        // point that gives none.
+        let mut guests = radio("guests", "master", "4c:5e:0c:00:00:0d");
+        guests["virtual_of"] = json!("wlan1");
+        let both = counted(vec![master(1), guests], Some(peer("guests", C)));
+        assert_eq!(judged(&both).many, Some((2, 10)));
     }
 
     #[test]

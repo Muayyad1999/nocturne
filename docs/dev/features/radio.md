@@ -102,9 +102,10 @@ something else and is not read any more does not stand in the way for ever.
 of a radio (`virtual_of`) moves with it, so its stations count as the
 radio's. Of the two figures for how many there are (the rows of
 `radio_peers`, and the radio's own `peers`) the later read is believed, and
-the larger of two that were read together: a station whose row was not
-understood is still a station. When rows of the peers do not fit the model
-the count is not known, and nothing is paired from it.
+the number is as old as that read. Of two that were read together the larger
+is: a station whose row was not understood is still a station. When rows of
+the peers do not fit the model the count is not known, and nothing is paired
+from it.
 
 **Reads running.** The core keeps two generations of a kind. A read this
 feature did not see (it was closed, or far behind) cannot be counted any
@@ -129,8 +130,9 @@ whose type reads no radios is an end that is `read_only`.
 
 A link that was made by itself follows its radios by itself: an interface
 that was renamed, a device that was deleted and added again. A link a person
-made is completed (an address that was not known when it was named) and never
-otherwise rewritten.
+made is completed (an address that was not known when it was named, an
+interface that was written in another spelling before the radios were read)
+and never otherwise rewritten.
 
 ## What holds a link
 
@@ -244,9 +246,13 @@ guess what the absence of a radio means. A read this feature has seen and
 the monitor's own word about the device (`monitor.radio`) are put together,
 and the later of the two counts; `held` is the monitor's.
 
-`unpaired` has every radio that is no end of a link, with the reason: how
-many of the reads that make a pair there have been, a station that is on two
-devices, a pair a person took apart, a radio that is switched off.
+`not_point_to_point` has every master with several stations, also one that
+is an end of a link. `unpaired` has every other radio that is no end of one,
+with the reason: how many of the reads that make a pair there have been, a
+station that is on two devices, a pair a person took apart, a radio that is
+switched off, what keeps the master a slave is connected to from being its
+other end. An access point on top of a radio is left out while nobody is on
+it.
 
 The reach in the list is as old as a minute; on the page of a link it is
 asked for each time.
@@ -255,13 +261,18 @@ asked for each time.
 
 Without `id` it makes a link and needs `ends`, the master first. With `id`
 what is not given stays as it is; `null` (or an empty name) takes away. Keys
-it does not know are refused, so that a misspelt one is not silently
-nothing.
+it does not know are refused, those of an end and of `policy` as well, so
+that a misspelt one is not silently nothing.
 
 An end is `{device_id, interface?, mac?}`: a device by id, name or address,
-and its radio interface, which may be left out when the device has one. Or it
-is `{mac, seen_as?}`: when a device of the link's world has that address the
-end is that device's radio.
+and its radio interface. The interface is looked up among the radios that
+were read, so its short or long form or other capitals will do; it may be
+left out when it can only be one, which takes that each radio of the device
+was understood and that all but one are access points on top of it. While
+the radios have not been read it has to be named, and is looked up once they
+are. Or an end is `{mac, seen_as?}`: when a device of the link's world has
+that address the end is that device's radio. Beside a device `seen_as` is
+not used: a device goes by its own name.
 
 Refused with `invalid`: ends in two worlds, on one device or with one
 address, neither of them named by its device (an address alone can be in the

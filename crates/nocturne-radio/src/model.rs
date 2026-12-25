@@ -40,7 +40,7 @@ pub struct LinkEnd {
     /// `master` or `slave`: its place in the link, whatever its radio reads
     /// as now (a radio that reads otherwise holds the link).
     pub role: RadioRole,
-    /// `None`: this end is not in the inventory.
+    /// `None`: no device is known to have this radio.
     pub device_id: Option<String>,
     pub interface: Option<String>,
     pub mac: Option<String>,
