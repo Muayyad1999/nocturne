@@ -5,6 +5,7 @@
 //! one event channel. No product logic lives here — the same backend answers
 //! the same way when Nocturne runs as a server.
 
+pub mod attention;
 #[cfg(test)]
 mod capabilities;
 pub mod data_dir;
@@ -17,15 +18,16 @@ pub mod notify;
 pub mod rpc;
 pub mod startup;
 pub mod stopping;
+#[cfg(test)]
+mod testing;
 pub mod tray;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use nocturne_suite::{App, AppError};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, UserAttentionType, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 
@@ -37,10 +39,12 @@ const BACKGROUND: &str = "#090d18";
 /// Everything the commands need.
 struct State {
     app: App,
-    /// Whether the window is in front, as its own focus events last said.
-    focused: AtomicBool,
+    /// Whether the window is in front, and what was asked while it was not.
+    attention: attention::Attention,
     /// What closing the window does.
     keep_running: Arc<tray::KeepRunning>,
+    /// What the tray icon and the taskbar say about alerts.
+    signs: Arc<tray::Signs>,
 }
 
 #[tauri::command]
@@ -60,6 +64,42 @@ impl events::Windows for Windows {
         if let Err(err) = self.0.emit(events::CHANNEL, payload) {
             tracing::warn!(%err, topic = %payload.topic, "an event could not be delivered to the interface");
         }
+    }
+}
+
+/// The main window, as the alerts' notifications need it.
+struct MainWindow {
+    handle: AppHandle,
+    state: Arc<State>,
+}
+
+impl notify::Window for MainWindow {
+    fn focused(&self) -> bool {
+        self.state.attention.focused()
+    }
+
+    fn show(&self, notification: notify::Notification) {
+        let shown = self
+            .handle
+            .notification()
+            .builder()
+            .title(notification.title)
+            .body(notification.body)
+            .show();
+        if let Err(err) = shown {
+            tracing::warn!(%err, "a notification could not be shown");
+        }
+    }
+
+    fn ask_for_attention(&self, wanted: UserAttentionType) {
+        // Decided on the main thread, where the window's focus is heard of
+        // (see `attention::Attention`).
+        let (handle, state) = (self.handle.clone(), self.state.clone());
+        let _ = self.handle.run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
+                state.attention.ask(&window, wanted);
+            }
+        });
     }
 }
 
@@ -197,8 +237,9 @@ fn start(
     };
     let state = Arc::new(State {
         app,
-        focused: AtomicBool::new(false),
+        attention: attention::Attention::default(),
         keep_running: Arc::new(tray::KeepRunning::default()),
+        signs: Arc::new(tray::Signs::default()),
     });
     // Before the window exists, so the first call cannot find it missing.
     handle.manage(state.clone());
@@ -212,26 +253,24 @@ fn start(
             bring_forward(&forward);
         }
     });
-    let looking = state.clone();
-    let notifier = handle.clone();
     tauri::async_runtime::spawn(notify::watch(
         &state.app,
-        move || looking.focused.load(Ordering::SeqCst),
-        move |notification| {
-            let _ = notifier
-                .notification()
-                .builder()
-                .title(notification.title)
-                .body(notification.body)
-                .show();
+        product(handle),
+        MainWindow {
+            handle: handle.clone(),
+            state: state.clone(),
         },
     ));
-    let tray_handle = handle.clone();
+    let (tray_handle, signs) = (handle.clone(), state.signs.clone());
     tauri::async_runtime::spawn(tray::follow(
         state.app.clone(),
         state.keep_running.clone(),
-        move |on| tray::keep_in_tray(&tray_handle, on),
+        move |on| tray::keep_in_tray(&tray_handle, &signs, on),
     ));
+    let (count_handle, signs) = (handle.clone(), state.signs.clone());
+    tauri::async_runtime::spawn(tray::count_alerts(&state.app, move |firing| {
+        tray::show_count(&count_handle, &signs, firing);
+    }));
     if let Err(err) = open_main_window(handle, &state) {
         tracing::error!(%err, "the window could not be created");
         cannot_start(handle, &format!("the window could not be created: {err}"));
@@ -355,8 +394,12 @@ fn open_main_window(handle: &tauri::AppHandle, state: &Arc<State>) -> tauri::Res
     tracing::info!(window = MAIN_WINDOW, "the interface window is open");
     let handle = handle.clone();
     let state = state.clone();
+    let main = window.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Focused(focused) => state.focused.store(*focused, Ordering::SeqCst),
+        WindowEvent::Focused(focused) => {
+            state.attention.focus_changed(&main, *focused);
+            state.signs.window_changed(&handle);
+        }
         // Closing quits: without an interface the backend has no reason to
         // keep running, and a half-stopped Nocturne would still be polling
         // devices — unless the person asked for exactly that, in Settings.
@@ -364,10 +407,8 @@ fn open_main_window(handle: &tauri::AppHandle, state: &Arc<State>) -> tauri::Res
         WindowEvent::CloseRequested { api, .. } => match state.keep_running.closing() {
             tray::Closing::HideToTray => {
                 api.prevent_close();
-                state.focused.store(false, Ordering::SeqCst);
-                if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
-                    let _ = window.hide();
-                }
+                state.attention.focus_changed(&main, false);
+                let _ = main.hide();
                 tracing::info!("the window is hidden; Nocturne keeps running in the tray");
             }
             tray::Closing::Quit => handle.exit(0),

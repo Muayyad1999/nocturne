@@ -51,6 +51,12 @@ tauri-plugin-dialog = "2"
 parking_lot.workspace = true
 dirs.workspace = true
 anyhow.workspace = true
+# The words of a system notification, cleaned exactly as the page cleans them
+# (src/notify.rs; ui/src/app/LocalAlerts/speech.ts): letters by their Unicode
+# class, and one spelling for a letter with its accent. Both are in the
+# program already, under the engine, and under every address it parses.
+regex.workspace = true
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 
 # `--help`, `--version` and a refused argument, said in a message box when a
 # Windows release build was started without anywhere to print them. The same

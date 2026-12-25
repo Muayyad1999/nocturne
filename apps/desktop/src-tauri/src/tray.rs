@@ -1,26 +1,42 @@
-//! Keeping Nocturne running with its window closed.
+//! The tray icon: keeping Nocturne running with its window closed, and the
+//! sign that alerts need attention.
 //!
 //! `general.keep_running_in_tray` is the engine's setting — the core
 //! declares it and the Settings screen offers it — and what it changes is
 //! the shell's: whether closing the window quits, or only hides it while the
 //! engine goes on monitoring, receiving logs and running schedules. Hidden,
-//! the window is still where serious alerts come from as notifications (a
-//! click on one brings it back), and a tray icon with Show and Quit is what
-//! is left of Nocturne on the screen. Starting it again brings the window
-//! back too: that is the way back on a desktop that shows no tray icons.
+//! the window is still where alerts come from as notifications (a click on
+//! one brings it back), and a tray icon with Show and Quit is what is left
+//! of Nocturne on the screen. Starting it again brings the window back too:
+//! that is the way back on a desktop that shows no tray icons.
 //!
 //! The shell learns the setting the way any client does, through the one
 //! door: `settings.get` once, then every `settings.changed`.
+//!
+//! While alerts are firing on a screen channel that is switched on, the tray
+//! icon carries a mark and says how many, and so does the taskbar button or
+//! the Dock icon where the system has a place for it
+//! (`docs/dev/spec-local-alerts.md`, "Tray and badge"). The number is the
+//! engine's own, from `alerts.summary`: counting events here would drift from
+//! what Monitoring lists the first time one was missed.
 
+use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
-use nocturne_suite::App;
+use nocturne_suite::{App, AppError, Event};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WebviewWindow, Wry};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::time::Instant;
+
+use crate::notify::need_attention;
 
 /// The settings section and key, as the core declares them.
 pub const SECTION: &str = "general";
@@ -113,8 +129,317 @@ pub async fn follow(
     }
 }
 
-/// The tray icon's id, and its menu's.
-const TRAY: &str = "nocturne";
+// ------------------------------------------------------------ how many alerts
+
+/// The number is read at most this often, however fast alerts change.
+const READ_EVERY: Duration = Duration::from_secs(1);
+/// How soon it is asked for again after it could not be read.
+const ASK_AGAIN: Duration = Duration::from_secs(10);
+
+/// Follow how many alerts need attention until the engine stops: `apply` is
+/// given the number at the start, and again after everything that can change
+/// it.
+///
+/// A number that cannot be read is not zero. `apply` is then not called, what
+/// is shown stays, and the engine is asked again a little later.
+pub fn count_alerts(
+    app: &App,
+    apply: impl Fn(u64) + Send + 'static,
+) -> impl Future<Output = ()> + Send + 'static {
+    let mut events = app.subscribe();
+    let shutdown = app.shutdown_token();
+    let app = app.clone();
+    async move {
+        // When it is read next: at once, for the alerts that were firing
+        // when Nocturne was closed.
+        let mut due = Some(Instant::now());
+        let mut read_at = Instant::now();
+        let mut failing = false;
+        loop {
+            let received = tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => return,
+                // Before the events: while they come faster than they are
+                // handled, the number still has to move.
+                _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                    due = None;
+                    match firing_on_screens(&app).await {
+                        Ok(firing) => {
+                            failing = false;
+                            apply(firing);
+                        }
+                        // A build without monitoring has no alerts.
+                        Err(err) if err.code == "unknown_method" => return,
+                        Err(err) => {
+                            if !failing {
+                                tracing::warn!(
+                                    code = err.code,
+                                    message = %err.message,
+                                    "how many alerts need attention could not be read; the tray stays as it was"
+                                );
+                            }
+                            failing = true;
+                            due = Some(Instant::now() + ASK_AGAIN);
+                        }
+                    }
+                    read_at = Instant::now();
+                    continue;
+                }
+                received = events.recv() => received,
+            };
+            let changed = match received {
+                Ok(event) => can_change_the_count(&event),
+                // Whatever was missed, the number is what it is now.
+                Err(RecvError::Lagged(_)) => true,
+                Err(RecvError::Closed) => return,
+            };
+            if changed {
+                let next = Instant::now().max(read_at + READ_EVERY);
+                due = Some(due.map_or(next, |due| due.min(next)));
+            }
+        }
+    }
+}
+
+fn can_change_the_count(event: &Event) -> bool {
+    match event.topic.as_str() {
+        "alerts.changed" => true,
+        // Switching a channel off takes its alerts out of the number.
+        "monitor.status_changed" => event.payload["what"] == "channel",
+        _ => false,
+    }
+}
+
+/// How many alerts are firing — not acknowledged, not resolved — on a screen
+/// channel that is switched on.
+async fn firing_on_screens(app: &App) -> Result<u64, AppError> {
+    let summary = app.rpc("alerts.summary", json!({})).await?;
+    summary["on_screens"]["firing"].as_u64().ok_or_else(|| {
+        AppError::new(
+            "internal",
+            "alerts.summary does not say how many alerts the screens have",
+        )
+    })
+}
+
+// -------------------------------------------------------------------- the mark
+
+/// The alert colour, and the dark ring that keeps it off the icon's own: the
+/// interface's, as in the browser tab's `ui/public/favicon-alert.svg`.
+const ALERT: [u8; 3] = [0xff, 0x6b, 0x6b];
+const RING: [u8; 3] = [0x09, 0x0d, 0x18];
+
+/// An icon with the mark that says alerts need attention: a dot in the
+/// top-right quarter, where the browser tab's icon has it. Drawn here, from
+/// the icon the program already carries, whatever its size: Windows picks
+/// the size of the screen's scaling.
+pub fn marked(icon: &Image<'_>) -> Image<'static> {
+    let (width, height) = (icon.width(), icon.height());
+    let mut rgba = icon.rgba().to_vec();
+    // The tab's icon is drawn on a grid of 32.
+    let unit = f64::from(width.min(height)) / 32.0;
+    let centre = (f64::from(width) - 8.0 * unit, 8.0 * unit);
+    disc(&mut rgba, width, centre, 7.5 * unit, RING);
+    disc(&mut rgba, width, centre, 5.5 * unit, ALERT);
+    Image::new_owned(rgba, width, height)
+}
+
+/// The dot alone, for the corner of the taskbar button on Windows, which
+/// draws overlays at 16 × 16 and has no place for a number.
+pub fn overlay() -> Image<'static> {
+    const SIZE: u32 = 16;
+    let mut rgba = vec![0; (SIZE * SIZE * 4) as usize];
+    disc(&mut rgba, SIZE, (8.0, 8.0), 7.5, RING);
+    disc(&mut rgba, SIZE, (8.0, 8.0), 5.5, ALERT);
+    Image::new_owned(rgba, SIZE, SIZE)
+}
+
+/// Lay a filled circle over RGBA pixels, its edge one pixel soft.
+fn disc(rgba: &mut [u8], width: u32, (x, y): (f64, f64), radius: f64, colour: [u8; 3]) {
+    let width = width as usize;
+    for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let from_x = (index % width) as f64 + 0.5 - x;
+        let from_y = (index / width) as f64 + 0.5 - y;
+        let cover = (radius + 0.5 - from_x.hypot(from_y)).clamp(0.0, 1.0);
+        if cover == 0.0 {
+            continue;
+        }
+        // The colours of an icon are not multiplied by their alpha, so what
+        // was there counts for as much as it could be seen.
+        let under = f64::from(pixel[3]) / 255.0 * (1.0 - cover);
+        let alpha = cover + under;
+        for (value, over) in pixel.iter_mut().zip(colour) {
+            let mixed = f64::from(over) * cover + f64::from(*value) * under;
+            *value = (mixed / alpha).round() as u8;
+        }
+        pixel[3] = (alpha * 255.0).round() as u8;
+    }
+}
+
+// ------------------------------------------------------------------- the signs
+
+/// What the tray icon, and the taskbar button or the Dock icon, say about
+/// alerts. Used on the main thread only, where the toolkit is; no lock is
+/// held while the toolkit is called.
+#[derive(Default)]
+pub struct Signs {
+    /// How many alerts need attention, as last read from the engine.
+    firing: AtomicU64,
+    /// The number the tray icon says; `None` while there is no icon, and
+    /// after a change of it was refused.
+    on_icon: Mutex<Option<u64>>,
+    /// The menu's first item, whose words say the number too.
+    show: Mutex<Option<MenuItem<Wry>>>,
+    /// The number on the taskbar button or the Dock icon.
+    on_badge: AtomicU64,
+    /// This system cannot be given a badge.
+    no_badge: AtomicBool,
+}
+
+impl Signs {
+    fn firing(&self) -> u64 {
+        self.firing.load(Ordering::SeqCst)
+    }
+
+    /// Bring the tray icon up to the number, if there is an icon and it does
+    /// not say it already.
+    fn paint(&self, handle: &AppHandle) {
+        let Some(icon) = handle.tray_by_id(TRAY) else {
+            return;
+        };
+        let (before, now) = (*self.on_icon.lock(), self.firing());
+        if before == Some(now) {
+            return;
+        }
+        let show = self.show.lock().clone();
+        let painted = || -> tauri::Result<()> {
+            // Only when the mark comes or goes, not for every number: on
+            // Linux an icon is a file, written anew each time.
+            if before.map(|count| count > 0) != Some(now > 0)
+                && let Some(picture) = picture(handle, now)
+            {
+                icon.set_icon(Some(picture))?;
+            }
+            icon.set_tooltip(Some(caption(&crate::product(handle), now)))?;
+            if let Some(show) = show {
+                show.set_text(show_text(&crate::product(handle), now))?;
+            }
+            Ok(())
+        };
+        let said = match painted() {
+            Ok(()) => Some(now),
+            // Refused while Windows' taskbar is restarting, for one: not
+            // taken as done, so that the next look tries again.
+            Err(err) => {
+                tracing::warn!(%err, "the tray icon could not be changed");
+                None
+            }
+        };
+        *self.on_icon.lock() = said;
+    }
+
+    /// Put the number on the taskbar button or the Dock icon.
+    fn badge(&self, handle: &AppHandle) {
+        let Some(window) = handle.get_webview_window(crate::MAIN_WINDOW) else {
+            return;
+        };
+        if self.no_badge.load(Ordering::SeqCst) {
+            return;
+        }
+        let now = self.firing();
+        self.on_badge.store(now, Ordering::SeqCst);
+        // tao unwraps what Windows answers when it is asked for its taskbar,
+        // and a Windows that runs without one must cost the badge, not the
+        // program.
+        match catch_unwind(AssertUnwindSafe(|| put_badge(&window, now))) {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => tracing::warn!(%err, "the taskbar's count could not be changed"),
+            Err(_) => {
+                self.no_badge.store(true, Ordering::SeqCst);
+                tracing::warn!("this system has no taskbar to put a count on");
+            }
+        }
+    }
+
+    /// The window came to the front, or left it: put back what it may have
+    /// lost.
+    ///
+    /// On Windows the mark belongs to the taskbar button, and the button to a
+    /// window that is shown: a window that was hidden in the tray comes back
+    /// with a new button and no mark. The button is made by the taskbar, a
+    /// moment after the window hears of its focus, so what is put on it then
+    /// can be lost as well; once the person turns to another window, which is
+    /// when the mark is needed, it is there.
+    pub fn window_changed(&self, handle: &AppHandle) {
+        self.paint(handle);
+        if cfg!(windows) {
+            self.badge(handle);
+        }
+    }
+}
+
+/// The number, from the engine to the main thread, where it is shown.
+pub fn show_count(handle: &AppHandle, signs: &Arc<Signs>, firing: u64) {
+    let (main, signs) = (handle.clone(), signs.clone());
+    let _ = handle.run_on_main_thread(move || {
+        signs.firing.store(firing, Ordering::SeqCst);
+        signs.paint(&main);
+        if signs.on_badge.load(Ordering::SeqCst) != firing {
+            signs.badge(&main);
+        }
+    });
+}
+
+/// The tray icon's picture for a number of alerts.
+fn picture(handle: &AppHandle, firing: u64) -> Option<Image<'static>> {
+    let plain = handle.default_window_icon()?;
+    Some(if firing > 0 {
+        marked(plain)
+    } else {
+        plain.clone().to_owned()
+    })
+}
+
+/// What pointing at the tray icon says.
+fn caption(product: &str, firing: u64) -> String {
+    if firing == 0 {
+        product.to_string()
+    } else {
+        format!("{product} — {}", need_attention(firing, false))
+    }
+}
+
+/// The menu's first item. It says the number too, because on Linux a tray
+/// icon has no words of its own to point at: the indicator library offers
+/// none.
+fn show_text(product: &str, firing: u64) -> String {
+    format!("Show {}", caption(product, firing))
+}
+
+/// Windows' taskbar has no number, only a small picture on the button.
+#[cfg(windows)]
+fn put_badge(window: &WebviewWindow, firing: u64) -> tauri::Result<()> {
+    window.set_overlay_icon((firing > 0).then(overlay))
+}
+
+/// The number on the Dock icon — on Linux through `libunity`, where it is
+/// installed and the dock reads it.
+#[cfg(not(windows))]
+fn put_badge(window: &WebviewWindow, firing: u64) -> tauri::Result<()> {
+    window.set_badge_count((firing > 0).then(|| i64::try_from(firing).unwrap_or(i64::MAX)))
+}
+
+// --------------------------------------------------------------------- the icon
+
+/// The tray icon's id. Each edition has its own: on Linux the icon is a file
+/// named after it, and with one name the editions, which may run side by
+/// side, would take each other's picture away.
+const TRAY: &str = if cfg!(feature = "isp") {
+    "nocturne-isp"
+} else {
+    "nocturne"
+};
+/// The ids of its menu's items.
 const SHOW: &str = "tray.show";
 const QUIT: &str = "tray.quit";
 
@@ -132,20 +457,20 @@ pub fn on_menu(handle: &AppHandle, event: &MenuEvent) {
 }
 
 /// Put the tray icon up, or take it down.
-pub fn keep_in_tray(handle: &AppHandle, on: bool) {
-    let main = handle.clone();
+pub fn keep_in_tray(handle: &AppHandle, signs: &Arc<Signs>, on: bool) {
+    let (main, signs) = (handle.clone(), signs.clone());
     // On the main thread itself, so that a failure inside the toolkit is
     // caught here (see `put_up`) and does not unwind through the event loop.
     let _ = handle.run_on_main_thread(move || {
         if on {
-            put_up(&main);
+            put_up(&main, &signs);
         } else {
             take_down(&main);
         }
     });
 }
 
-fn put_up(handle: &AppHandle) {
+fn put_up(handle: &AppHandle, signs: &Signs) {
     // Made once and then only shown and hidden. An icon made a second time
     // under the same name was never seen on Linux: libayatana-appindicator
     // does not take the first one's objects off the session bus when it is
@@ -154,19 +479,27 @@ fn put_up(handle: &AppHandle) {
     // answer.
     if let Some(icon) = handle.tray_by_id(TRAY) {
         match icon.set_visible(true) {
-            Ok(()) => tracing::info!("the tray icon is up: closing the window hides it"),
+            Ok(()) => {
+                tracing::info!("the tray icon is up: closing the window hides it");
+                signs.paint(handle);
+            }
             Err(err) => tracing::warn!(%err, "the tray icon could not be shown again"),
         }
         return;
     }
+    let firing = signs.firing();
     // On Linux the icon is drawn by libayatana-appindicator, which is opened
     // when the first icon is made — and a library that is not there is a
     // panic in there, not an error. The packages depend on it; a build run
     // elsewhere may not have it, and that must cost the icon, not the
     // program.
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(handle)));
+    let made = catch_unwind(AssertUnwindSafe(|| make(handle, firing)));
     match made {
-        Ok(Ok(_)) => tracing::info!("the tray icon is up: closing the window hides it"),
+        Ok(Ok(show)) => {
+            tracing::info!("the tray icon is up: closing the window hides it");
+            *signs.on_icon.lock() = Some(firing);
+            *signs.show.lock() = Some(show);
+        }
         Ok(Err(err)) => tracing::warn!(
             %err,
             "no tray icon; closing the window still hides it, and starting Nocturne again brings it back"
@@ -178,14 +511,22 @@ fn put_up(handle: &AppHandle) {
     }
 }
 
-fn make(handle: &AppHandle) -> tauri::Result<tauri::tray::TrayIcon> {
+/// Make the tray icon as it is for this many alerts. Answers the menu's item
+/// whose words follow the number.
+fn make(handle: &AppHandle, firing: u64) -> tauri::Result<MenuItem<Wry>> {
     let product = crate::product(handle);
-    let show = MenuItem::with_id(handle, SHOW, format!("Show {product}"), true, None::<&str>)?;
+    let show = MenuItem::with_id(
+        handle,
+        SHOW,
+        show_text(&product, firing),
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(handle, QUIT, format!("Quit {product}"), true, None::<&str>)?;
     let menu = Menu::with_items(handle, &[&show, &quit])?;
     let mut icon = TrayIconBuilder::with_id(TRAY)
         .menu(&menu)
-        .tooltip(&product)
+        .tooltip(caption(&product, firing))
         // A click on a menu-bar icon opens its menu on macOS. On Windows a
         // click on the icon brings the window back and the right button
         // opens the menu; on Linux the indicator only ever opens the menu.
@@ -200,10 +541,11 @@ fn make(handle: &AppHandle) -> tauri::Result<tauri::tray::TrayIcon> {
                 crate::bring_forward(icon.app_handle());
             }
         });
-    if let Some(image) = handle.default_window_icon() {
-        icon = icon.icon(image.clone());
+    if let Some(picture) = picture(handle, firing) {
+        icon = icon.icon(picture);
     }
-    icon.build(handle)
+    icon.build(handle)?;
+    Ok(show)
 }
 
 fn take_down(handle: &AppHandle) {
@@ -226,9 +568,8 @@ fn take_down(handle: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{raise, rpc, save_builtin};
     use nocturne_suite::AppConfig;
-    use serde_json::json;
-    use std::time::Duration;
     use tokio::sync::mpsc;
 
     async fn next(changes: &mut mpsc::UnboundedReceiver<bool>) -> bool {
@@ -296,6 +637,189 @@ mod tests {
         );
         assert_eq!(keep.closing(), Closing::HideToTray);
         app.shutdown();
+    }
+
+    // ------------------------------------------------------ how many alerts
+
+    /// Everything `count_alerts` was told, in order.
+    fn counted(app: &App) -> Arc<Mutex<Vec<u64>>> {
+        let counts = Arc::new(Mutex::new(Vec::new()));
+        let heard = counts.clone();
+        tokio::spawn(count_alerts(app, move |firing| heard.lock().push(firing)));
+        counts
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_tray_and_badge_count_firing_alerts_on_enabled_screen_channels() {
+        let app = nocturne_suite::start(AppConfig::in_memory()).unwrap();
+        // One has been firing since before the shell was started.
+        let old = raise(&app, "critical", json!({})).await;
+        let counts = counted(&app);
+        // The number after everything so far: the last one said, a second on.
+        let now = async || {
+            tokio::time::sleep(READ_EVERY * 2).await;
+            *counts.lock().last().expect("a number")
+        };
+        assert_eq!(now().await, 1);
+
+        let second = raise(&app, "high", json!({})).await;
+        assert_eq!(now().await, 2);
+        // Under the channel's floor: no screen has it, and no sign counts it.
+        raise(&app, "low", json!({})).await;
+        assert_eq!(now().await, 2);
+
+        // The person switches the channel off, and on again.
+        save_builtin(&app, json!({"enabled": false})).await;
+        assert_eq!(now().await, 0, "a channel that is off has no sign");
+        save_builtin(&app, json!({"enabled": true})).await;
+        assert_eq!(now().await, 2);
+
+        // Somebody has one; the other is over.
+        rpc(
+            &app,
+            "alerts.ack",
+            json!({"id": old["id"], "note": "on it"}),
+        )
+        .await;
+        assert_eq!(now().await, 1);
+        rpc(&app, "alerts.resolve", json!({"id": second["id"]})).await;
+        assert_eq!(now().await, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_number_is_read_at_most_once_a_second_and_never_left_behind() {
+        let app = nocturne_suite::start(AppConfig::in_memory()).unwrap();
+        let counts = counted(&app);
+        tokio::time::sleep(READ_EVERY * 2).await;
+        assert_eq!(*counts.lock(), [0]);
+
+        // A building loses power: two hundred alerts in four seconds.
+        let started = Instant::now();
+        for _ in 0..200 {
+            raise(&app, "critical", json!({})).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let seconds = started.elapsed().as_secs() as usize;
+        tokio::time::sleep(READ_EVERY * 2).await;
+        let counts = std::mem::take(&mut *counts.lock());
+        assert!(
+            (4..=seconds + 3).contains(&counts.len()),
+            "read {} times in {seconds} seconds: {counts:?}",
+            counts.len()
+        );
+        assert_eq!(counts.last(), Some(&200), "the last word is the right one");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_number_that_cannot_be_read_is_not_shown_as_zero() {
+        let app = nocturne_suite::start(AppConfig::in_memory()).unwrap();
+        raise(&app, "critical", json!({})).await;
+        let counts = counted(&app);
+        tokio::time::sleep(READ_EVERY * 2).await;
+        assert_eq!(*counts.lock(), [1]);
+
+        // The store holds a channel that cannot be read, and the summary,
+        // which counts by channels, is an error as long as it does.
+        app.store()
+            .put(
+                "monitor_screens",
+                "broken",
+                &json!({"kind": "carrier pigeon"}),
+            )
+            .unwrap();
+        let refused = app.rpc("alerts.summary", json!({})).await;
+        refused.expect_err("the summary cannot be read");
+        app.publish("alerts.changed", &json!({}));
+        tokio::time::sleep(READ_EVERY * 5).await;
+        assert_eq!(*counts.lock(), [1], "not read is not zero");
+
+        // Asked again without waiting for the next alert.
+        app.store().delete("monitor_screens", "broken").unwrap();
+        tokio::time::sleep(ASK_AGAIN).await;
+        assert_eq!(*counts.lock(), [1, 1]);
+    }
+
+    #[test]
+    fn the_tray_says_how_many_alerts_need_attention_and_nothing_when_none_does() {
+        for (firing, caption_is) in [
+            (0, "Nocturne"),
+            (1, "Nocturne — 1 alert needs attention"),
+            (2, "Nocturne — 2 alerts need attention"),
+        ] {
+            assert_eq!(caption("Nocturne", firing), caption_is);
+            // Linux has no words at the icon itself: the menu says it too.
+            assert_eq!(show_text("Nocturne", firing), format!("Show {caption_is}"));
+        }
+        assert_eq!(
+            caption("Nocturne ISP", 3),
+            "Nocturne ISP — 3 alerts need attention",
+            "by the name the edition has in its other words"
+        );
+    }
+
+    // -------------------------------------------------------------- the mark
+
+    fn pixel(image: &Image<'_>, x: u32, y: u32) -> [u8; 4] {
+        let at = ((y * image.width() + x) * 4) as usize;
+        image.rgba()[at..at + 4].try_into().expect("four bytes")
+    }
+
+    #[test]
+    fn the_marked_icons_differ_from_the_plain_ones_only_in_their_mark() {
+        // The program's own icon at every size a system may hand it out in,
+        // and one that is not square.
+        let icons: [(&str, Image<'_>); 6] = [
+            ("32", png(include_bytes!("../icons/32x32.png"))),
+            ("64", png(include_bytes!("../icons/64x64.png"))),
+            ("30", png(include_bytes!("../icons/Square30x30Logo.png"))),
+            ("71", png(include_bytes!("../icons/Square71x71Logo.png"))),
+            ("256", png(include_bytes!("../icons/128x128@2x.png"))),
+            ("wide", Image::new_owned(vec![0x40; 40 * 24 * 4], 40, 24)),
+        ];
+        for (name, plain) in icons {
+            let marked = marked(&plain);
+            let (width, height) = (plain.width(), plain.height());
+            assert_eq!((marked.width(), marked.height()), (width, height), "{name}");
+
+            let mut changed = 0;
+            for y in 0..height {
+                for x in 0..width {
+                    if pixel(&plain, x, y) == pixel(&marked, x, y) {
+                        continue;
+                    }
+                    changed += 1;
+                    // The quarter, and not one pixel beside it.
+                    assert!(
+                        x >= width / 2 && y < height.div_ceil(2),
+                        "{name}: the mark reaches ({x}, {y}) of {width} × {height}"
+                    );
+                }
+            }
+            assert!(changed > 0, "{name}: there is no mark");
+
+            // A dot in the alert colour, and a dark ring round it.
+            let unit = f64::from(width.min(height)) / 32.0;
+            let (x, y) = (f64::from(width) - 8.0 * unit, 8.0 * unit);
+            let at = |x: f64, y: f64| pixel(&marked, x as u32, y as u32);
+            assert_eq!(at(x, y), [0xff, 0x6b, 0x6b, 0xff], "{name}: the dot");
+            let [red, _, _, alpha] = at(x, y + 6.5 * unit);
+            assert!(red < 0x60 && alpha == 0xff, "{name}: the ring is {red:#x}");
+        }
+    }
+
+    #[test]
+    fn the_overlay_is_the_mark_alone() {
+        let overlay = overlay();
+        assert_eq!((overlay.width(), overlay.height()), (16, 16));
+        assert_eq!(pixel(&overlay, 8, 8), [0xff, 0x6b, 0x6b, 0xff]);
+        // Round: what is behind it on the taskbar button shows at its corners.
+        for (x, y) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
+            assert_eq!(pixel(&overlay, x, y), [0, 0, 0, 0]);
+        }
+    }
+
+    fn png(bytes: &[u8]) -> Image<'static> {
+        Image::from_bytes(bytes).expect("an icon that can be read")
     }
 
     /// What `closing` decides is carried out in the window's close handler,
