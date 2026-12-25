@@ -855,7 +855,7 @@ list, everything else is on its "never" list. **D**: delivery. A `tone`, and
 | `codes.resolve`, `.give` | `{code}` → `{ref, title}` or `{was, until}`; `{refs? \| count?}` | s, d | 9 |
 | `labels.media`, `.templates`, `.template_save`, `.render`, `.send`, `.queue`, `.stale` | `render {what: [{ref, end?}], template, medium, start_at?, shift?, as: 'boxes'\|'zpl'\|'csv'}` → `{pages, problems}` | s; what writes or sends d | 9 |
 | `schemes.preview` | `{scheme, in?}` → samples, clashes, labels to print again | s | 9 |
-| `places.export`, `.document`, `.report` | `{in, what, leave_out}` → `{file_id}`; `{kind, ref}` → `{html}`; `{kind, in?, as?}` → `{head, rows, coverage}` | s, personal data a; report s* | 10 |
+| `places.export`, `.document`, `.report` | `{in, what, leave_out}` → `{file_id}`, a large one `{job_id}`; `{kind, ref}` → `{html}`; `{kind, in?, as?}` → `{head, rows, coverage}` | s, personal data a; report s* | 10 |
 | `patterns.list`, `.save`, `.make`, `.differ` | `{from, name}`; `{pattern, rows}` → ops; `{pattern}` → `[{place, lines}]` | s, a, d, s | 10 |
 | `tickets.list`, `.get`, `.save`, `.remove` | `{state?, in?, who?, from?, to?, q?}`; `{id}`; `{ticket, rev?}` | s*, s*, d (one's own f), d | 11 |
 | `tickets.propose` | `{make: 'swap'\|'person'\|'dead_cable'\|'empty'\|'moves', of, to?, map?}` → steps | s | 11 |
@@ -961,7 +961,7 @@ device is a plate. Cords are drawn for one device or path, not all at once.
 **3D** is the same scene in depth and adds three things: seeing through to a
 path from the provider to the thing, looking behind the front, showing somebody
 the room. One looks in it and works beside it, in list and card; without WebGL
-the button says so. No page needs it.
+the button says so.
 
 **On a phone** (from 360 px) lists become two-line rows; a rack is walked as a
 list, a face is a grid of big cells in the blocks of the real front. `/go`:
@@ -993,7 +993,7 @@ computer" and may do all.
   name. Counts say what they cover.
 * What no tick can turn on, for a door sign: addresses, MACs, serials, logins,
   codes, customers, private numbers and photos, owners, history; for a visit:
-  other tickets, other places, search. The door code is a tick of its own.
+  other tickets, other places, search (there a door code is a tick of its own).
 * **Assistant**: `where_is` (takes over `locate_host`), `look_up_places` (one
   tool over the starred methods), `propose_records` (`review.suggest`, asks
   first). It writes no record and sees no door code, contact or private photo;
@@ -1044,7 +1044,7 @@ go into `THIRD-PARTY-NOTICES.md`:
 | `three` 0.187.0, loaded with 3D only | `mrdoob/three.js` | MIT | D14 |
 
 `calamine` moves the workspace's compression to `zlib-rs`: the full suite runs
-for it. No WebAssembly, no `eval`, no foreign host: the content policy stays.
+for it. The content policy stays: no WebAssembly, no `eval`, no foreign host.
 
 ## Tests
 
@@ -1314,15 +1314,15 @@ are quoted in a delivery's report, not edited.
 
 Waves: **D1, D2** · **D3**, beside it D6, D7, D9 · **D4, D5** · D8, D10, D14,
 D15, D16, D17 · D11, then D12, then D13; D18. D1 answers `places.where` from
-today's `locate.host`: the port and building where an address is alone on an
-edge port, else *behind* the port, building not known. After the second wave
-"which switch, which building" is right for everything on the network, after
-the third "which port". D1 can be shared: `read` with the paste page is a piece
-alone. It builds every operation but `gear.save` with `inventory` (D3),
-`cable.insert`, `gear.replace`, `gear.merge` (D5), units (D6), `photo`, `plan`,
-`pin` (D7), `stamp` (D8), `stock.set` (D11). Where another track works in the
-same file (topology, monitor, change engine), the second starts from the first
-one's merge.
+today's `locate.host` (one at a time, for the rows on the screen): port and
+building where an address is alone on an edge port, else *behind* the port,
+building not known. After the second wave "which switch, which building" is
+right for everything on the network, after the third "which port". D1 can be
+shared: `read` with the paste page is a piece alone. It builds every operation
+but `gear.save` with `inventory` (D3), `cable.insert`, `gear.replace`,
+`gear.merge` (D5), units (D6), `photo`, `plan`, `pin` (D7), `stamp` (D8),
+`stock.set` (D11). Where another track works in the same file (topology,
+monitor, change engine), the second starts from the first one's merge.
 
 Cables own "what hangs on what", topology owns "where was it": one register
 each, for cameras and maps too. **Asked of others, by name**: `labs.links`,
