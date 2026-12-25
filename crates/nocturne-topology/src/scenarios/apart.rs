@@ -1602,42 +1602,49 @@ async fn placing_something_in_a_lab_moves_nothing_in_the_real_network() {
 
 #[tokio::test]
 async fn nothing_is_arranged_on_top_of_what_somebody_pinned_in_another_network() {
-    let app = with_labs(CAMPUS).build();
-    let real = small_campus(&app, REAL);
-    let twin = small_campus(&app, TWIN);
-    let arranged = call(&app, "topology.autolayout", json!({})).await;
-    // The core of the lab, right where the real one is drawn, and a real
-    // switch where the lab has one.
-    let place = |id: &str| -> Position {
-        let at = arranged["positions"][id].clone();
-        Position {
-            pinned: true,
-            ..serde_json::from_value(at).expect("a position")
-        }
-    };
-    let pinned = BTreeMap::from([
-        (twin.core1.clone(), place(&real.core1)),
-        (real.sw2.clone(), place(&twin.sw1)),
-    ]);
-    call(
-        &app,
-        "topology.layout.save",
-        json!({"positions": pinned.clone()}),
-    )
-    .await;
     for algorithm in ["layered", "force", "radial"] {
-        let params = json!({"algorithm": algorithm, "save": false});
-        let answer = call(&app, "topology.autolayout", params).await;
-        let positions: BTreeMap<String, Position> =
-            serde_json::from_value(answer["positions"].clone()).expect("positions");
-        for (id, at) in &pinned {
+        let app = with_labs(TWO_LABS).build();
+        let real = small_campus(&app, REAL);
+        let branch = small_campus(&app, BRANCH);
+        let campus = small_campus(&app, TWIN);
+        let arranged = async || -> BTreeMap<String, Position> {
+            let params = json!({"algorithm": algorithm, "save": false});
+            let answer = call(&app, "topology.autolayout", params).await;
+            serde_json::from_value(answer["positions"].clone()).expect("positions")
+        };
+        // Right where something of another network is drawn at that moment:
+        // two switches of the lab that is drawn last, on the core of the real
+        // network and on that of the other lab, and a real one in that lab.
+        let mut pinned: BTreeMap<String, Position> = BTreeMap::new();
+        for (switch, on) in [
+            (&campus.core1, &real.core1),
+            (&campus.sw1, &branch.core1),
+            (&real.sw2, &branch.sw1),
+        ] {
+            let place = arranged().await[on];
+            pinned.insert(
+                switch.clone(),
+                Position {
+                    pinned: true,
+                    ..place
+                },
+            );
+            let params = json!({"positions": pinned});
+            call(&app, "topology.layout.save", params).await;
+            let after = arranged().await;
+            for (id, at) in &pinned {
+                assert_eq!(
+                    (after[id].x, after[id].y),
+                    (at.x, at.y),
+                    "{algorithm} moved a pin"
+                );
+            }
             assert_eq!(
-                (positions[id].x, positions[id].y),
-                (at.x, at.y),
-                "{algorithm} moved a pin"
+                layout::overlapping(&after),
+                None,
+                "{algorithm}: {on} is where {switch} was pinned"
             );
         }
-        assert_eq!(layout::overlapping(&positions), None, "{algorithm}");
     }
 }
 
