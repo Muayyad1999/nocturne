@@ -60,11 +60,13 @@
 //! * A step that adds to rows adds to those of its own stack, and is not run
 //!   where that stack gave none: the device may not know the menu.
 //! * A `per: row` step runs its command once for each radio of its stack, with
-//!   the radio's name in it. A name that may not be put into the command is not
-//!   sent; the radio stays in the table, and a [`ProblemCode::Partial`] problem
-//!   names it.
-//! * Every stack is listed before anything else is asked, because a radio that
-//!   does not answer ends the session.
+//!   the radio's name in it, and for a thousand of them at most. A name that
+//!   may not be put into the command is not sent; the radio stays in the table.
+//!   A [`ProblemCode::Partial`] problem says which radios were not asked, and
+//!   which gave nothing that the step reads (unless it is `optional`).
+//! * Every stack is listed before anything else is asked, and a kind with such a
+//!   step is collected after the others, because a radio that does not answer
+//!   ends the session.
 //!
 //! # When things go wrong
 //!
@@ -99,6 +101,7 @@
 //! [`ifname::same`].
 
 use std::collections::{HashMap, VecDeque};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -196,21 +199,37 @@ impl Runner for Recorded {
     }
 }
 
+/// The most characters of [`command_slug`]. A listing that names each property
+/// it wants makes a name of three hundred, where no file may have more than
+/// 255 and a whole path on Windows, unless it is told otherwise, 260.
+const SLUG_LIMIT: usize = 80;
+
 /// A command as a file name, the way recorded output is stored for
 /// [`Recorded`] sessions and the profile tests: `show mac address-table` →
 /// `show_mac_address-table`, `/ip route print terse without-paging` →
 /// `ip_route_print_terse_without-paging`, `cat /proc/meminfo` →
-/// `cat_proc_meminfo`.
+/// `cat_proc_meminfo`. A long one is cut, and ends in `~` and a checksum of
+/// the whole command: two listings may only differ in their last property.
 pub fn command_slug(command: &str) -> String {
+    let command = command.trim();
     let mut slug = String::with_capacity(command.len());
-    for ch in command.trim().chars() {
+    for ch in command.chars() {
         if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '+' | '-') {
             slug.push(ch);
         } else if !slug.ends_with('_') {
             slug.push('_');
         }
     }
-    slug.trim_matches('_').to_string()
+    let slug = slug.trim_matches('_');
+    if slug.len() <= SLUG_LIMIT {
+        return slug.to_string();
+    }
+    // FNV-1a, by hand: files are called by it, so it must not change with the
+    // release of a library.
+    let sum = command.bytes().fold(0x811c_9dc5_u32, |sum, byte| {
+        (sum ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    format!("{}~{sum:08x}", &slug[..SLUG_LIMIT - 9])
 }
 
 /// The name the output of a `per: row` step is recorded under for one
@@ -400,7 +419,14 @@ struct Mapped {
     /// How many field expressions failed, and the first failure.
     field_errors: usize,
     first_field_error: Option<String>,
+    /// `when` was not true of a row.
+    left_out: bool,
 }
+
+/// The most radios a `per: row` step is run for in one collection. Each is a
+/// command for the device, and how many there are is what the device says: a
+/// controller lists hundreds, and one that lists a hundred thousand is wrong.
+const RADIO_LIMIT: usize = 1_000;
 
 /// One command to run for a kind.
 struct Run<'a> {
@@ -420,7 +446,8 @@ impl Collector {
 
     /// Collect several kinds over one session. A command that appears in the
     /// steps of several kinds is run once. Facts are collected first, whatever
-    /// their place in `kinds`, so that other kinds can refer to them.
+    /// their place in `kinds`, so that other kinds can refer to them, and a
+    /// kind that asks one radio after another last.
     pub async fn collect(
         &self,
         runner: &mut dyn Runner,
@@ -433,7 +460,13 @@ impl Collector {
                 order.push(*kind);
             }
         }
-        order.sort_by_key(|kind| *kind != Kind::Facts);
+        // A radio that does not answer ends the session. That may cost what was
+        // still to be asked about radios, and no table that one command reads.
+        let asks_each = |kind: &Kind| {
+            let mut steps = platform.profile.collect.get(kind).into_iter().flatten();
+            steps.any(|step| step.per.is_some())
+        };
+        order.sort_by_key(|kind| (*kind != Kind::Facts, asks_each(kind)));
 
         let mut snapshot = Snapshot::default();
         let mut outputs = Outputs {
@@ -462,8 +495,7 @@ impl Collector {
         // These messages quote what the device printed — the line no rule
         // could place, the value that did not fit — and they travel on into
         // job results and events. A device can print a line of any length, and
-        // a passphrase in it. The secrets go first: cut in two by the limit,
-        // one would no longer be known for what it is.
+        // a passphrase in it.
         let mut secrets = None;
         let problems = snapshot.problems.iter_mut();
         for message in problems.map(|problem| &mut problem.message).chain(
@@ -474,7 +506,6 @@ impl Collector {
         ) {
             let secrets = secrets.get_or_insert_with(|| outputs.secrets(platform));
             *message = secrets.hide(message);
-            bound(message);
         }
         snapshot
     }
@@ -558,8 +589,7 @@ impl Collector {
 
         let mut mapped = Mapped {
             rows: Vec::with_capacity(parsed.len()),
-            field_errors: 0,
-            first_field_error: None,
+            ..Mapped::default()
         };
         for (number, parsed_row) in parsed.into_iter().enumerate() {
             let variables = variables(parsed_row, lower_case_aliases, facts);
@@ -569,6 +599,7 @@ impl Collector {
                     .truthy(&context)
                     .map_err(|err| format!("when: {err} (row {})", number + 1))?
             {
+                mapped.left_out = true;
                 continue;
             }
             let mut row = Row::new();
@@ -714,7 +745,16 @@ impl Collector {
                 continue;
             }
             if step.per.is_some() && run.row.is_none() {
-                let radios = self.per_row(platform, step, &rows, &stacks, facts);
+                let (radios, count) = self.per_row(platform, step, &rows, &stacks, facts);
+                if count > radios.len() {
+                    snapshot.problems.push(Problem {
+                        kind,
+                        code: ProblemCode::Partial,
+                        message: format!(
+                            "`{command}` is run for no more than {RADIO_LIMIT} radios in one collection, and there are {count}: what it gives of the others is missing"
+                        ),
+                    });
+                }
                 if radios.is_empty() {
                     // Its `for` picks none of them.
                     report.ok = true;
@@ -774,6 +814,20 @@ impl Collector {
                     } else if let Some(at) = run.row {
                         // Asked about this radio, so said of this radio.
                         let count = mapped.rows.len();
+                        // It is there, so there was something to say of it.
+                        if count == 0
+                            && !step.optional
+                            && !mapped.left_out
+                            && mapped.field_errors == 0
+                        {
+                            // Often a refusal `cli.errors` does not know.
+                            unmerged.push(match outputs.first_line(command) {
+                                Some(line) => format!(
+                                    "`{command}` printed nothing the step reads; it begins `{line}`"
+                                ),
+                                None => format!("`{command}` printed nothing"),
+                            });
+                        }
                         for row in mapped.rows {
                             fill(&mut rows[at], row, &model);
                         }
@@ -866,10 +920,11 @@ impl Collector {
             });
             return None;
         }
-        // A step that enriches rows and matched none of them added nothing at
-        // all. The collection is still good — this is `Partial`, not
-        // `Failed` — but it must not pass for complete, because every field
-        // that step was there to fill is missing and nothing else says so.
+        // A step that enriches rows and matched none of them, or read nothing
+        // of the radio it was run for, added nothing at all. The collection is
+        // still good — this is `Partial`, not `Failed` — but it must not pass
+        // for complete, because every field that step was there to fill is
+        // missing and nothing else says so.
         if !unmerged.is_empty() {
             snapshot.problems.push(Problem {
                 kind,
@@ -931,7 +986,8 @@ impl Collector {
     }
 
     /// The radios a `per: row` step is for, by their place in `rows` and their
-    /// name, each with the command to run for it or why none may be sent.
+    /// name, each with the command to run for it or why none may be sent: the
+    /// first [`RADIO_LIMIT`] of them, and how many there are.
     fn per_row(
         &self,
         platform: &Platform,
@@ -939,8 +995,9 @@ impl Collector {
         rows: &[Row],
         stacks: &[Option<&str>],
         facts: Option<&Value>,
-    ) -> Vec<(usize, String, Result<String, String>)> {
+    ) -> (Vec<(usize, String, Result<String, String>)>, usize) {
         let mut radios = Vec::new();
+        let mut count = 0;
         for (at, (row, stack)) in rows.iter().zip(stacks).enumerate() {
             if *stack != step.stack.as_deref() {
                 continue;
@@ -956,14 +1013,20 @@ impl Collector {
                 let row = variables(row.clone(), false, facts);
                 self.expressions.truthy(condition, &row)
             });
+            if chosen == Ok(false) {
+                continue;
+            }
+            count += 1;
+            if count > RADIO_LIMIT {
+                continue;
+            }
             let command = match chosen {
-                Ok(true) => radio::row_command(platform, step, &name),
-                Ok(false) => continue,
+                Ok(_) => radio::row_command(platform, step, &name),
                 Err(err) => Err(format!("for: {err}")),
             };
             radios.push((at, name, command));
         }
-        radios
+        (radios, count)
     }
 }
 
@@ -971,15 +1034,11 @@ impl Collector {
 /// are kept.
 const MESSAGE_LIMIT: usize = 2_000;
 
-/// Cut a message down to [`MESSAGE_LIMIT`] characters, saying how much of it
-/// was left out.
-fn bound(message: &mut String) {
-    let Some((at, _)) = message.char_indices().nth(MESSAGE_LIMIT) else {
-        return;
-    };
-    let left_out = message[at..].chars().count();
-    message.truncate(at);
-    message.push_str(&format!("… ({left_out} more characters)"));
+/// The first `limit` characters of a text, or all of it.
+fn beginning(text: &str, limit: usize) -> &str {
+    text.char_indices()
+        .nth(limit)
+        .map_or(text, |(at, _)| &text[..at])
 }
 
 fn plural(count: usize, noun: &str) -> String {
@@ -1003,9 +1062,9 @@ const MASK: &str = "********";
 /// Asked about the message they would find our own words: "the `key=value`
 /// form" holds a RouterOS key.
 struct Secrets {
-    /// What to look for and what to write instead, the longest first: none is
-    /// cut in two by another one inside it.
-    spelled: Vec<(String, String)>,
+    /// What to look for, and how many bytes of it stay: the key a value stands
+    /// behind.
+    spelled: Vec<(String, usize)>,
 }
 
 impl Secrets {
@@ -1017,17 +1076,25 @@ impl Secrets {
             .flatten()
             .map(|step| step.command.as_str())
             .collect();
-        let mut spelled: Vec<(String, String)> = Vec::new();
+        let mut spelled: Vec<(String, usize)> = Vec::new();
         for found in outputs
             .into_iter()
             .flat_map(|output| platform.secrets_in(output))
         {
             let key = &found.said[..found.said.len() - found.value.len()];
-            spelled.extend(
-                spellings(found.said)
-                    .into_iter()
-                    .zip(spellings(key).map(|key| key + MASK)),
-            );
+            // A pattern may find a value that has no key in front.
+            if !key.trim().is_empty() {
+                let keys = spellings(key).into_iter();
+                spelled.extend(
+                    spellings(found.said)
+                        .into_iter()
+                        .zip(keys)
+                        .map(|(said, key)| {
+                            let stays = if said.starts_with(&key) { key.len() } else { 0 };
+                            (said, stays)
+                        }),
+                );
+            }
             // A device wraps a long line and a parser joins it again, so a
             // value that runs over two lines is looked for as its two parts.
             for part in found.value.lines().map(str::trim) {
@@ -1035,25 +1102,68 @@ impl Secrets {
                 // word of a message; and in place of a word of the command
                 // (`/interface wireless print`), the mask would tell what is
                 // hidden.
-                let number = part.bytes().all(|byte| byte.is_ascii_digit());
-                if part.len() >= if number { 6 } else { 4 }
-                    && !commands.iter().any(|command| command.contains(part))
-                {
-                    spelled.extend(spellings(part).map(|value| (value, MASK.to_string())));
-                }
+                let tells = |value: &String| {
+                    let number = value.bytes().all(|byte| byte.is_ascii_digit());
+                    value.chars().count() >= if number { 6 } else { 4 }
+                        && !commands
+                            .iter()
+                            .any(|command| command.contains(value.as_str()))
+                };
+                let values = spellings(part).into_iter().filter(tells);
+                spelled.extend(values.map(|value| (value, 0)));
             }
         }
-        spelled.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        for (said, _) in &mut spelled {
+            // No message shows more of it.
+            said.truncate(beginning(said, MESSAGE_LIMIT).len());
+        }
+        spelled.sort();
         spelled.dedup();
         Secrets { spelled }
     }
 
+    /// The message as it is passed on: [`MASK`] where a secret stood, and the
+    /// first [`MESSAGE_LIMIT`] characters, with a note of how many are left
+    /// out.
+    ///
+    /// The secrets are looked for before the cut: with half of it gone, one
+    /// would not be known for what it is. But no further than one that begins
+    /// before the cut can reach: a device can print a hundred thousand of them
+    /// and a line of many megabytes, and each would be looked for in all of it.
     fn hide(&self, message: &str) -> String {
-        self.spelled
+        let cut = beginning(message, MESSAGE_LIMIT).len();
+        let reach = beginning(message, 2 * MESSAGE_LIMIT);
+        let mut secret: Vec<Range<usize>> = self
+            .spelled
             .iter()
-            .fold(message.to_string(), |message, (said, hidden)| {
-                message.replace(said.as_str(), hidden)
+            .flat_map(|(said, stays)| {
+                reach
+                    .match_indices(said.as_str())
+                    .map(move |(at, found)| at + stays..at + found.len())
             })
+            .filter(|at| at.start < at.end.min(cut))
+            .collect();
+        secret.sort_by_key(|at| at.start);
+        let mut shown = String::with_capacity(cut);
+        let mut from = 0;
+        for at in secret {
+            if from <= at.start {
+                shown.push_str(&message[from..at.start]);
+                shown.push_str(MASK);
+            }
+            from = from.max(at.end);
+        }
+        if from < cut {
+            shown.push_str(&message[from..cut]);
+        }
+        // A mask can be longer than what stood there.
+        let kept = beginning(&shown, MESSAGE_LIMIT).len();
+        let left_out = message[cut..].chars().count() + shown[kept..].chars().count();
+        shown.truncate(kept);
+        if left_out > 0 {
+            shown.push_str(&format!("… ({left_out} more characters)"));
+        }
+        shown
     }
 }
 
@@ -1108,6 +1218,12 @@ impl Outputs<'_> {
             Err(failure) => failure.refusal.as_deref(),
         });
         Secrets::of(platform, printed)
+    }
+
+    /// The first line with something on it that a command printed.
+    fn first_line(&self, command: &str) -> Option<&str> {
+        let output = self.cache.get(command)?.as_ref().ok()?;
+        output.lines().map(str::trim).find(|line| !line.is_empty())
     }
 
     async fn get(&mut self, platform: &Platform, command: &str) -> Result<String, Failure> {
@@ -2783,6 +2899,43 @@ collect:
         }
     }
 
+    /// Whole, the name of such a listing is longer than any file's may be, and
+    /// a repository with it in cannot be checked out on Windows.
+    #[test]
+    fn a_listing_that_names_every_property_it_wants_has_a_name_a_file_can_have() {
+        const LONG: &str = r#"
+id: long_os
+name: Long OS
+policy:
+  read_only: ['^/interface wireless print\b']
+radio:
+  stacks: {wireless: {}}
+collect:
+  radio:
+    - command: /interface wireless print detail without-paging proplist=name,default-name,disabled,mode,ssid,band,channel-width,frequency,scan-list,country,distance
+      stack: wireless
+      parser: kv
+      map: {interface: name, role: "'master'"}
+    - command: /interface wireless print detail without-paging proplist=name,default-name,disabled,mode,ssid,band,channel-width,frequency,scan-list,country,tx-power
+      stack: wireless
+      merge_on: interface
+      parser: kv
+      map: {interface: name}
+"#;
+        let platform = Registry::empty().add(LONG, Origin::Builtin).unwrap();
+        let steps = &platform.profile.collect[&Kind::Radio];
+        // The two differ in their last word only. The checksums were worked
+        // out elsewhere: captures that exist are called by them.
+        for (step, name) in steps.iter().zip([
+            "interface_wireless_print_detail_without-paging_proplist_name_default-na~0703fc7c",
+            "interface_wireless_print_detail_without-paging_proplist_name_default-na~3c3350ff",
+        ]) {
+            assert_eq!(command_slug(&step.command), name);
+            assert_eq!(name.len(), SLUG_LIMIT);
+            assert_eq!(recorded_command(&platform, name), Ok(step.command.clone()));
+        }
+    }
+
     #[test]
     fn a_file_name_says_which_command_and_which_radio_its_output_is_of() {
         const RADIO_OS: &str = r#"
@@ -2848,6 +3001,7 @@ config:
     - '\bpassphrase="(?P<secret>(?:[^"\\]|\\.)*)"'
     - '\bkey=(?P<secret>"[^"]*"|\S+)'
     - 'WPA-\w+'
+    - '^(?P<secret>\S+) is the key$'
 policy:
   read_only: ['^show\b']
 collect:
@@ -2899,6 +3053,25 @@ collect:
                 "`show wireless interfaces`: first: 0 passphrase=\"wireless\"",
                 "`show wireless interfaces`: first: 0 passphrase=\"********\"",
             ),
+            // With no word in front of it, there is nothing to know a short one
+            // by; and the pattern is written for one line of the output.
+            (
+                "one line\nab is the key\nab1cd is the key\nanother",
+                "a table of ab1cd",
+                "a table of ********",
+            ),
+            // Nor by what is left of one when its escapes are read.
+            (
+                r#"0 passphrase="\"ab""#,
+                r#"first: 0 passphrase="\"ab" in {"name":"ab"}"#,
+                r#"first: 0 passphrase="********" in {"name":"ab"}"#,
+            ),
+            // Two that overlap leave nothing of either.
+            (
+                "0 key=horse-battery\n1 key=battery-staple",
+                "in horse-battery-staple",
+                "in ********",
+            ),
             // Our own words look like a secret here, and are none.
             (
                 "0 key=horse-battery",
@@ -2914,6 +3087,62 @@ collect:
         ] {
             assert_eq!(Secrets::of(&platform, [output]).hide(message), shown);
         }
+    }
+
+    /// The patterns that ship for the IOS family end in `$`, and a secret is
+    /// seldom on the last line of what a device prints.
+    #[tokio::test]
+    async fn a_secret_at_the_end_of_any_line_is_hidden_not_only_on_the_last() {
+        for more in ["", "\n", "\n and more\n", "\r\n and more\r\n"] {
+            let snapshot = read_policies(&format!("tunnel key 7 0822455D0A16{more}")).await;
+            let message = failure(&snapshot);
+            assert!(message.contains("tunnel key 7 ********"), "{message}");
+            let said = format!("{:?}{:?}", snapshot.problems, snapshot.steps);
+            assert!(!said.contains("0822455D0A16"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_secret_is_hidden_wherever_the_cut_of_a_message_falls() {
+        let platform = Registry::empty()
+            .add(
+                "id: a\nname: A\nconfig: {secrets: ['key=(?P<secret>\\S+)']}\n",
+                Origin::Builtin,
+            )
+            .unwrap();
+        // One that the cut goes through, and one longer than any message.
+        for secret in ["correct-horse", &"horse".repeat(MESSAGE_LIMIT)] {
+            let secrets = Secrets::of(&platform, [format!("0 key={secret}").as_str()]);
+            for before in MESSAGE_LIMIT - 20..MESSAGE_LIMIT + 2 {
+                // As the device says it, and as we do, without its key.
+                for key in ["key=", ""] {
+                    let message = format!("{}{key}{secret} and more", "é".repeat(before));
+                    let shown = secrets.hide(&message);
+                    assert!(
+                        !shown.contains("cor") && !shown.contains("hor"),
+                        "{before} before {key}: {shown}"
+                    );
+                    let (text, _) = shown.split_once('…').expect("it was cut");
+                    let begins = before + key.len();
+                    let after = MESSAGE_LIMIT.saturating_sub(begins + secret.len());
+                    assert_eq!(
+                        text.chars().count(),
+                        MESSAGE_LIMIT.min(begins + MASK.len() + after),
+                        "{before} before {key}"
+                    );
+                }
+            }
+        }
+        // The note counts what is not shown of the message.
+        let secrets = Secrets::of(&platform, ["key=correct-horse"]);
+        let message = format!("correct-horse{}", "é".repeat(MESSAGE_LIMIT));
+        assert_eq!(
+            secrets.hide(&message),
+            format!(
+                "{MASK}{}… (13 more characters)",
+                "é".repeat(MESSAGE_LIMIT - 13)
+            )
+        );
     }
 
     /// The built-in profile whose QoS read these tests are about.
@@ -3399,11 +3628,10 @@ collect:
         assert!(step_error.chars().count() < MESSAGE_LIMIT + 40);
 
         // A message that fits is left as it is, whatever it is made of.
-        let mut short = "é".repeat(MESSAGE_LIMIT);
-        bound(&mut short);
-        assert_eq!(short.chars().count(), MESSAGE_LIMIT);
-        let mut long = "é".repeat(MESSAGE_LIMIT + 3);
-        bound(&mut long);
+        let no_secrets = Secrets { spelled: vec![] };
+        let short = "é".repeat(MESSAGE_LIMIT);
+        assert_eq!(no_secrets.hide(&short), short);
+        let long = no_secrets.hide(&"é".repeat(MESSAGE_LIMIT + 3));
         assert!(
             long.ends_with("é… (3 more characters)"),
             "{}",

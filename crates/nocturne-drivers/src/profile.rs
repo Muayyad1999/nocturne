@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value as Yaml;
 
@@ -1127,7 +1127,7 @@ impl Platform {
 
     /// The secrets `config.secrets` finds in a device's text, in order. Of a
     /// match the secret is its `secret` group, or all of it where the pattern
-    /// has none.
+    /// has none. `^` and `$` are the ends of a line.
     pub fn secrets_in<'a>(&self, text: &'a str) -> Vec<FoundSecret<'a>> {
         // (where the match begins, where the value begins, where it ends)
         let mut places: Vec<(usize, usize, usize)> = self
@@ -1243,7 +1243,19 @@ impl Platform {
                 )
             })
             .collect();
-        let secrets = compile_list(&mut problems, "config.secrets", &profile.config.secrets);
+        // Each is written for one line, and says so with `^` or `$` where that
+        // matters. It is asked about whole outputs (`Platform::secrets_in`), in
+        // which every line has a beginning and an end.
+        let secrets = compile_list(&mut problems, "config.secrets", &profile.config.secrets)
+            .into_iter()
+            .map(|pattern| {
+                RegexBuilder::new(pattern.as_str())
+                    .multi_line(true)
+                    .crlf(true)
+                    .build()
+                    .unwrap_or(pattern)
+            })
+            .collect();
 
         let (policy, policy_usable) =
             match Policy::new(&profile.policy.read_only, &profile.policy.dangerous)

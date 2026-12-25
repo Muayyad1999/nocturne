@@ -881,7 +881,7 @@ collect:
         );
         assert_eq!(
             device.commands_run(),
-            [WIRELESS, W60G, WIRELESS_PEERS, W60G_PEERS],
+            [WIRELESS_PEERS, W60G_PEERS, WIRELESS, W60G],
             "and there is no radio to ask about"
         );
         for step in &snapshot.steps {
@@ -1246,6 +1246,102 @@ collect:
             code == ProblemCode::Partial
                 && message.starts_with("3 steps failed, so what they would have added is missing: `/interface wireless monitor wlan1 once`: no response for 30s"),
             "{message}"
+        );
+    }
+
+    /// The peers are read by one command, which would have come after it.
+    #[tokio::test]
+    async fn a_radio_that_does_not_answer_costs_no_other_kind_its_listing() {
+        let mut device = Hanging {
+            device: both_stacks()
+                .with(
+                    WIRELESS_PEERS,
+                    "0 interface=\"wlan1\" mac-address=02:00:00:00:00:01\n",
+                )
+                .with(W60G_PEERS, ""),
+            at: "/interface wireless monitor wlan1 once",
+        };
+        let kinds = [Kind::Radio, Kind::RadioPeers];
+        let snapshot = collect(STACKS, &mut device, &kinds).await;
+        assert_eq!(radios(&snapshot).len(), 3);
+        assert_eq!(snapshot.radio_peers.as_ref().map(Vec::len), Some(1));
+        let (code, message) = problem(&snapshot);
+        assert!(
+            code == ProblemCode::Partial && message.starts_with("3 steps failed"),
+            "{message}"
+        );
+    }
+
+    /// `cli.errors` cannot know every way a device says no, and a figure that
+    /// is missing without a word reads as one the platform does not have.
+    #[tokio::test]
+    async fn a_radio_whose_command_gives_nothing_is_a_gap_that_is_named() {
+        const MONITOR: &str = "/interface wireless monitor wlan1 once";
+        for (answer, says) in [
+            ("\n", "printed nothing"),
+            (
+                "\n  failure: no such item\n\n",
+                "printed nothing the step reads; it begins `failure: no such item`",
+            ),
+            (
+                "wlan1 is busy\ntry again later\n",
+                "printed nothing the step reads; it begins `wlan1 is busy`",
+            ),
+        ] {
+            let mut device = both_stacks().with(MONITOR, answer);
+            let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+            assert_eq!(radios(&snapshot)[0].state, None);
+            assert_eq!(radios(&snapshot)[1].state.as_deref(), Some("disabled"));
+            let (code, message) = problem(&snapshot);
+            assert_eq!(code, ProblemCode::Partial);
+            assert_eq!(message, format!("1 step added nothing: `{MONITOR}` {says}"));
+            // A step that may fail may find nothing.
+            let optional = with("      per: row\n", "      per: row\n      optional: true\n");
+            let mut device = both_stacks().with(MONITOR, answer);
+            let snapshot = collect(&optional, &mut device, &[Kind::Radio]).await;
+            assert_eq!(snapshot.problems, vec![], "{answer:?}");
+        }
+        // What `when` leaves out was read.
+        let when = with(
+            "      per: row\n",
+            "      per: row\n      when: status != 'disabled'\n",
+        );
+        let snapshot = collect(&when, &mut both_stacks(), &[Kind::Radio]).await;
+        assert_eq!(snapshot.problems, vec![]);
+        assert_eq!(radios(&snapshot)[1].state, None);
+    }
+
+    /// How many commands it is sent is not for the device to say.
+    #[tokio::test]
+    async fn a_device_that_lists_radios_without_end_is_asked_about_so_many() {
+        let listed = 1_200;
+        let mut device = both_stacks().with(
+            WIRELESS,
+            &(0..listed)
+                .map(|number| format!("{number} R name=\"wlan{number}\" frequency=5180\n"))
+                .collect::<String>(),
+        );
+        for number in 0..listed {
+            device = device.with(
+                &format!("/interface wireless monitor wlan{number} once"),
+                "status: running-ap\n",
+            );
+        }
+        let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+        assert_eq!(radios(&snapshot).len(), listed + 1, "every one is listed");
+        let asked = radios(&snapshot)
+            .iter()
+            .filter(|radio| radio.stack == "wireless" && radio.state.is_some());
+        assert_eq!(asked.count(), 1_000);
+        // The listings, the thousand, and the radio of the other stack.
+        assert_eq!(device.commands_run().len(), 2 + 1_000 + 1);
+        let (code, message) = problem(&snapshot);
+        assert_eq!(
+            (code, message),
+            (
+                ProblemCode::Partial,
+                "`/interface wireless monitor {interface} once` is run for no more than 1000 radios in one collection, and there are 1200: what it gives of the others is missing"
+            )
         );
     }
 

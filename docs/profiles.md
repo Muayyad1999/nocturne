@@ -424,7 +424,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `errors` | Patterns for a rejected configuration line, when they differ from `cli.errors`. |
 | `answers` | Questions asked while configuring. |
 | `guard` | The platform's dead-man switch: `name`, `arm` (with `{minutes}`), `disarm`, `effect`. `reload in 5` on IOS, `commit confirmed` on Junos. If the platform has none that can be armed by sending a command, leave it out and say why — do not invent one. |
-| `secrets` | Extra patterns with a `(?P<secret>…)` group, so passwords and keys are redacted before anything is shown, logged or sent to the AI. Where a collection quotes what a command printed (the line no parser could place, a row that did not fit), no other patterns are asked: have one for every secret a listing can print, and begin it with the word the device prints in front. |
+| `secrets` | Extra patterns with a `(?P<secret>…)` group, so passwords and keys are redacted before anything is shown, logged or sent to the AI. Where a collection quotes what a command printed (the line no parser could place, a row that did not fit), no other patterns are asked: have one for every secret a listing can print, and begin it with the word the device prints in front. `^` and `$` are the ends of a line there. |
 
 ### `policy`
 
@@ -663,7 +663,7 @@ interface_names: verbatim
 cli:
   errors: ['^(?:bad command name|expected end of command|not enough permissions)\b']
 config:
-  secrets: ['\bpassphrase="(?P<secret>[^"]*)"']
+  secrets: ['\bpassphrase="(?P<secret>(?:[^"\\]|\\.)*)"']  # a `\"` does not end it
 policy:
   read_only: ['^/interface [\w-]+ (?:print(?: detail| proplist=[\w,-]+)*|monitor [\w.-]+ once)$']
 radio:
@@ -703,7 +703,7 @@ collect:
 |---|---|
 | `stack` | The stack the step reads. **Required** in the two radio kinds, and written into every radio the step lists. A step that adds to rows (`merge_on`) adds to those of its own stack, and is not run on a device where that stack has none. |
 | `absent` | Patterns for the answers that mean the device has no such stack. Only on a step that lists one. |
-| `per: row` | Run the command once for each radio of the stack, with the radio's name in place of `{interface}`, and add what it reads to that radio's row. Only in `radio`, and always with `merge_on: interface`. |
+| `per: row` | Run the command once for each radio of the stack, with the radio's name in place of `{interface}`, and add what it reads to that radio's row. Only in `radio`, and always with `merge_on: interface`. A radio for which it prints nothing the step reads is named in a **partial** problem, unless the step is `optional`. In one collection the step is run for the first 1 000 radios; a **partial** problem says when there are more. |
 | `for` | Which of those radios: an expression over the row as the steps before have mapped it (`for: enabled`). What a device printed is still text there, so turn it into a number before comparing it (`frequency_mhz \| num > 5000`). Without `for`, all of them. |
 
 Four rules, because the difference between "no radio" and "could not look" is
@@ -734,8 +734,9 @@ what everything built on these rows depends on:
   words; nothing is quoted or escaped for you.
 
 The steps that list a stack are run first, wherever they stand, and then the
-others in their order. A radio that does not answer ends the session: this way
-it costs the details that were still to be asked for, and never a listing.
+others in their order; and a kind that has a `per: row` step is collected after
+the other kinds. A radio that does not answer ends the session: this way it
+costs the details that were still to be asked for, and never a table.
 
 ### `snmp`
 
@@ -1143,7 +1144,9 @@ The file names are the command with everything that is not a letter, a digit,
 radio (`per: row`) has a file for each: the name of the command as the profile
 writes it, `@`, and the radio, so `/interface wireless monitor {interface} once`
 for `wlan1` → `interface_wireless_monitor_interface_once@wlan1.txt`. What
-cannot stand in a file name is written as its bytes (`0/1` → `0%2F1`). Run it
+cannot stand in a file name is written as its bytes (`0/1` → `0%2F1`). A command
+whose name would have more than 80 characters, such as a listing that names
+twenty properties, has its first 71, `~` and a checksum of the command. Run it
 without a directory and it prints the names the profile expects.
 
 ### Before it ships
