@@ -17,9 +17,12 @@
 //! those. An invoice that was wrong is voided and a new one issued, so the
 //! trail shows what happened.
 
+use std::collections::BTreeMap;
+
 use nocturne_app::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 
+use crate::calendar::{Calendar, Days};
 use crate::money::{Conversion, Currency, Money};
 
 /// Settings section `isp`.
@@ -52,6 +55,24 @@ pub struct Settings {
     /// counted in ([`crate::calendar::Calendar`]). A fixed offset, not a
     /// zone: daylight-saving rules are not modelled.
     pub utc_offset_minutes: i32,
+    /// What a new bill's total is rounded to, per currency code, in minor
+    /// units: `{"IQD": 250}`, because there is no smaller note to pay with.
+    /// A currency that is not in it, or is at 0, is not rounded, and that is
+    /// how it starts: a bill that differs from its lines' sum is something
+    /// the owner decides on. A draft keeps the step it was written with
+    /// ([`Invoice::rounding`]), so changing this moves no bill that exists.
+    pub bill_rounding: BTreeMap<String, i64>,
+}
+
+impl Settings {
+    /// What a bill in this currency is rounded to, when it is.
+    pub fn rounding_step(&self, currency: Currency) -> Option<i64> {
+        self.bill_rounding
+            .iter()
+            .find(|(code, _)| code.trim().eq_ignore_ascii_case(currency.code()))
+            .map(|(_, step)| *step)
+            .filter(|step| *step > 0)
+    }
 }
 
 impl Default for Settings {
@@ -63,6 +84,7 @@ impl Default for Settings {
             usage_window_hours: 24,
             invoice_number_prefix: String::new(),
             utc_offset_minutes: 0,
+            bill_rounding: BTreeMap::new(),
         }
     }
 }
@@ -97,7 +119,7 @@ impl CustomerState {
             "suspended" => Ok(CustomerState::Suspended),
             "cancelled" | "canceled" => Ok(CustomerState::Cancelled),
             other => Err(AppError::invalid(format!(
-                "`{other}` is not a customer state (active, suspended, cancelled)"
+                "“{other}” is not a customer state (active, suspended, cancelled)"
             ))),
         }
     }
@@ -143,6 +165,10 @@ pub struct Customer {
     /// invoice of theirs is in it; nothing converts between them.
     pub currency: Currency,
     pub state: CustomerState,
+    /// When the account came into that state. `None` when nobody can say:
+    /// it was set by a version that did not write it down, or never changed
+    /// since the account was added.
+    pub state_since: Option<i64>,
     pub service: Service,
     pub tags: Vec<String>,
     pub notes: String,
@@ -163,6 +189,7 @@ impl Default for Customer {
             // the currency from the caller and refuses to guess.
             currency: Currency::of("USD").expect("USD is in the currency table"),
             state: CustomerState::Active,
+            state_since: None,
             service: Service::default(),
             tags: Vec::new(),
             notes: String::new(),
@@ -191,7 +218,7 @@ impl Unit {
             "per_mbit" | "per_megabit" | "mbit" => Ok(Unit::PerMbit),
             "flat" => Ok(Unit::Flat),
             other => Err(AppError::invalid(format!(
-                "`{other}` is not a pricing unit (per_mbit, flat)"
+                "“{other}” is not a way to price a plan (per_mbit, flat)"
             ))),
         }
     }
@@ -214,8 +241,26 @@ impl Period {
             "quarterly" | "quarter" => Ok(Period::Quarterly),
             "yearly" | "year" | "annual" | "annually" => Ok(Period::Yearly),
             other => Err(AppError::invalid(format!(
-                "`{other}` is not a billing period (monthly, quarterly, yearly)"
+                "“{other}” is not a billing period (monthly, quarterly, yearly)"
             ))),
+        }
+    }
+
+    /// One of them, as it is said after a price: `35000 IQD a month`.
+    pub fn each(self) -> &'static str {
+        match self {
+            Period::Monthly => "a month",
+            Period::Quarterly => "a quarter",
+            Period::Yearly => "a year",
+        }
+    }
+
+    /// `month`, `quarter`, `year`.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Period::Monthly => "month",
+            Period::Quarterly => "quarter",
+            Period::Yearly => "year",
         }
     }
 
@@ -349,8 +394,17 @@ pub struct Subscription {
     pub price: Money,
     pub period: Period,
     pub started_at: i64,
+    /// Where it stops: the first moment of the day after its last one, when
+    /// a last day was named. It may be in the future, and the plan is in
+    /// force until then ([`Subscription::state_at`]).
     pub ended_at: Option<i64>,
+    /// As it reads now: what is stored says that an end was recorded, and
+    /// the query that reads it back says whether that end has come.
     pub state: SubscriptionState,
+    /// The calendar its first and last day are days of: the business's
+    /// offset from UTC, in minutes, when it was agreed. `None` on a plan from
+    /// before this was written down, which is read in the calendar of today.
+    pub utc_offset_minutes: Option<i32>,
     /// The subscription this one replaced, when terms were amended.
     pub amends: Option<String>,
     pub note: String,
@@ -374,6 +428,7 @@ impl Default for Subscription {
             started_at: 0,
             ended_at: None,
             state: SubscriptionState::Active,
+            utc_offset_minutes: None,
             amends: None,
             note: String::new(),
             created_at: 0,
@@ -383,17 +438,39 @@ impl Default for Subscription {
 }
 
 impl Subscription {
-    /// Was this subscription in force at any point between `from` and `to`?
-    pub fn overlaps(&self, from: i64, to: i64) -> bool {
-        let ended = self.ended_at.unwrap_or(i64::MAX);
-        self.started_at < to && ended > from
+    /// The calendar its days are read in, `business` being the calendar as it
+    /// is set now.
+    pub fn calendar(&self, business: &Calendar) -> Calendar {
+        self.utc_offset_minutes.map_or(*business, Calendar::stored)
     }
 
-    /// The milliseconds of `[from, to)` this subscription covers.
-    pub fn covered_ms(&self, from: i64, to: i64) -> i64 {
-        let start = self.started_at.max(from);
-        let end = self.ended_at.unwrap_or(i64::MAX).min(to);
-        (end - start).max(0)
+    /// Did this plan ever run? One that ended where it began was taken back.
+    pub fn ran(&self) -> bool {
+        self.ended_at.is_none_or(|ended| ended > self.started_at)
+    }
+
+    /// The days this plan was in force on, the first and the last whole —
+    /// none for one that never ran, and no end to them while it has no last
+    /// day. On the day of an amendment the new terms count, which one
+    /// subscription cannot know about itself: `billing.rs` takes that day
+    /// away from the old ones.
+    pub fn days(&self, business: &Calendar) -> Days {
+        let calendar = self.calendar(business);
+        match self.ended_at {
+            Some(ended) => calendar.touched(self.started_at, ended),
+            None => Days::new(calendar.day(self.started_at), i64::MAX),
+        }
+    }
+
+    /// Whether it is in force at this moment, or sold and still to begin. An
+    /// end that lies ahead has not come yet, and until it does the customer
+    /// has the plan, the megabits are sold and the tariff is in use.
+    pub fn state_at(&self, now: i64) -> SubscriptionState {
+        match self.ended_at {
+            Some(ended) if ended > now && self.ran() => SubscriptionState::Active,
+            Some(_) => SubscriptionState::Ended,
+            None => self.state,
+        }
     }
 
     /// The agreed figure as a monthly one, for reports that compare plans of
@@ -435,7 +512,7 @@ impl InvoiceState {
             "issued" => Ok(InvoiceState::Issued),
             "void" | "voided" => Ok(InvoiceState::Void),
             other => Err(AppError::invalid(format!(
-                "`{other}` is not an invoice state (draft, issued, void)"
+                "“{other}” is not an invoice state (draft, issued, void)"
             ))),
         }
     }
@@ -476,6 +553,49 @@ pub enum LineKind {
     /// Anything a person added by hand: an installation, a discount, a
     /// correction on a draft.
     Adjustment,
+    /// What rounding the bill added or took away
+    /// ([`Settings::bill_rounding`]). A line of its own, so that every other
+    /// line still says what it charges for.
+    Rounding,
+}
+
+/// What stretch of time an invoice is for.
+///
+/// Written down rather than worked out from its length, because the length
+/// does not say: 1 to 28 December is as long as a February, and is not a
+/// month.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Span {
+    Monthly,
+    Quarterly,
+    Yearly,
+    /// From one day to another that are no whole period.
+    Days,
+    /// No stretch at all: a single charge, dated the day it was written.
+    Charge,
+}
+
+impl Span {
+    /// The whole period it is one of, if it is.
+    pub fn period(self) -> Option<Period> {
+        match self {
+            Span::Monthly => Some(Period::Monthly),
+            Span::Quarterly => Some(Period::Quarterly),
+            Span::Yearly => Some(Period::Yearly),
+            Span::Days | Span::Charge => None,
+        }
+    }
+}
+
+impl From<Period> for Span {
+    fn from(period: Period) -> Span {
+        match period {
+            Period::Monthly => Span::Monthly,
+            Period::Quarterly => Span::Quarterly,
+            Period::Yearly => Span::Yearly,
+        }
+    }
 }
 
 /// Why a line is not the whole period's price, and the arithmetic that got
@@ -490,6 +610,11 @@ pub struct Proration {
     /// False when minor units were rounded away.
     pub exact: bool,
     pub basis: String,
+    /// The line charges `covered_days` of `period_days` and nothing else.
+    /// False on a line from before plans were counted in whole days: those
+    /// charge the milliseconds beside them, which the days only describe.
+    #[serde(default)]
+    pub whole_days: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -550,6 +675,15 @@ pub struct Invoice {
     pub state: InvoiceState,
     pub period_start: i64,
     pub period_end: i64,
+    /// What that stretch is. `None` on an invoice from before it was written
+    /// down, whose length has to say.
+    pub span: Option<Span>,
+    /// The one plan this invoice was made for, when it was: its other plans'
+    /// days in the same period are still to be billed.
+    pub for_subscription: Option<String>,
+    /// What its total is rounded to, in minor units, when it is. Kept on the
+    /// invoice so that a line added to a draft rounds it again the same way.
+    pub rounding: Option<i64>,
     /// The calendar this invoice was written in: the business's offset from
     /// UTC, in minutes, when it was drafted. Its period, its lines' periods
     /// and its due date are days of *that* calendar, and are read in it for
@@ -584,6 +718,9 @@ impl Default for Invoice {
             state: InvoiceState::Draft,
             period_start: 0,
             period_end: 0,
+            span: None,
+            for_subscription: None,
+            rounding: None,
             utc_offset_minutes: 0,
             lines: Vec::new(),
             total: Currency::of("USD")
@@ -610,7 +747,7 @@ impl Invoice {
         for line in &self.lines {
             if line.amount.currency != self.currency {
                 return Err(AppError::invalid(format!(
-                    "line `{}` is in {} and the invoice is in {}: an invoice is in one currency",
+                    "the line “{}” is in {} and the invoice is in {}: an invoice is in one currency",
                     line.description, line.amount.currency, self.currency
                 )));
             }
@@ -618,6 +755,24 @@ impl Invoice {
         }
         Ok(total)
     }
+
+    /// How a sentence calls it: by its number, or `a draft` before it has one.
+    pub fn called(&self) -> String {
+        match (&self.number, self.state) {
+            (Some(number), _) => number.clone(),
+            (None, InvoiceState::Void) => "a draft that was withdrawn".to_string(),
+            (None, _) => "a draft".to_string(),
+        }
+    }
+}
+
+/// Another invoice, as much of it as a link needs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct InvoiceRef {
+    pub id: String,
+    /// `None` while it is a draft.
+    pub number: Option<String>,
+    pub state: InvoiceState,
 }
 
 /// An invoice with what the payments say about it. The invoice half is
@@ -641,6 +796,10 @@ pub struct InvoiceView {
     pub payments: Vec<Payment>,
     /// The credit notes against it, newest first.
     pub credits: Vec<CreditNote>,
+    /// The invoice it replaces and the one that replaced it, by number: the
+    /// ids in `replaces` and `replaced_by` are nothing a person can read.
+    pub replaces_invoice: Option<InvoiceRef>,
+    pub replaced_by_invoice: Option<InvoiceRef>,
 }
 
 // ------------------------------------------------------------------- payment
@@ -668,7 +827,7 @@ impl CreditState {
             "issued" => Ok(CreditState::Issued),
             "void" => Ok(CreditState::Void),
             other => Err(AppError::invalid(format!(
-                "`{other}` is not a credit note state (issued, void)"
+                "“{other}” is not a credit note state (issued, void)"
             ))),
         }
     }

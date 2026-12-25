@@ -112,9 +112,8 @@ impl Currency {
             })
             .ok_or_else(|| {
                 AppError::invalid(format!(
-                    "`{wanted}` is not a currency Nocturne knows the minor unit of, and it will \
-                     not assume one. Accepted: {}. Adding another is a change to \
-                     `nocturne-isp::money::CURRENCIES`, with its minor digits written down.",
+                    "“{wanted}” is not a currency Nocturne keeps books in, and it will not guess \
+                     how many decimal places it is written with. Accepted: {}.",
                     CURRENCIES
                         .iter()
                         .map(|known| known.code)
@@ -200,6 +199,9 @@ pub struct Money {
     pub currency: Currency,
 }
 
+/// A thin space, which is what the screens group digits with.
+const GROUP: char = '\u{2009}';
+
 /// The most one entry may be, either side of zero, in minor units: a
 /// thousand million million — ten million million dollars, or a thousand
 /// million million dinars.
@@ -222,14 +224,12 @@ impl Money {
     pub fn enterable(self, what: &str) -> AppResult<Money> {
         if self.minor.unsigned_abs() > ENTRY_LIMIT_MINOR.unsigned_abs() {
             return Err(AppError::invalid(format!(
-                "{what} of {} {} is more than one entry in this ledger may be ({} {}). A figure \
-                 that size is a slip in the units — the amount where whole minor units were \
-                 meant, or a number pasted into the wrong field — and it is refused here rather \
-                 than left to stop every total it would be part of from adding up.",
-                self.text(),
-                self.currency,
-                Money::new(ENTRY_LIMIT_MINOR, self.currency).text(),
-                self.currency
+                "{what} of {} is more than one entry in this ledger may be ({}). A figure that \
+                 size is a slip — too many zeros, or a number pasted into the wrong field — and \
+                 it is refused here rather than left to stop every total it would be part of \
+                 from adding up.",
+                self.said(),
+                Money::new(ENTRY_LIMIT_MINOR, self.currency).said()
             )));
         }
         Ok(self)
@@ -262,6 +262,29 @@ impl Money {
         format!("{sign}{whole}.{fraction:0digits$}")
     }
 
+    /// The amount for a sentence: grouped in threes from five digits up, as
+    /// the screens write it, and never without its currency. `35 000 IQD`,
+    /// `1320 IQD`, `-46.45 USD`.
+    pub fn said(self) -> String {
+        let text = self.text();
+        let (sign, digits) = match text.strip_prefix('-') {
+            Some(digits) => ("-", digits),
+            None => ("", text.as_str()),
+        };
+        let (whole, fraction) = match digits.split_once('.') {
+            Some((whole, fraction)) => (whole, format!(".{fraction}")),
+            None => (digits, String::new()),
+        };
+        let mut grouped = String::with_capacity(whole.len() + whole.len() / 3);
+        for (index, digit) in whole.chars().enumerate() {
+            if index > 0 && whole.len() > 4 && (whole.len() - index).is_multiple_of(3) {
+                grouped.push(GROUP);
+            }
+            grouped.push(digit);
+        }
+        format!("{sign}{grouped}{fraction} {}", self.currency)
+    }
+
     /// Parse an exact decimal string in `currency`: `25`, `25.5`, `-1.07`.
     ///
     /// More fractional digits than the currency has is an error rather than a
@@ -283,9 +306,12 @@ impl Money {
         let digits = currency.digits() as usize;
         let bad = |why: &str| {
             AppError::invalid(format!(
-                "`{trimmed}` is not an amount in {currency}: {why}. Write it as digits with at \
-                 most {digits} decimal place(s), or send the whole number of minor units as \
-                 `minor`."
+                "“{trimmed}” is not an amount in {currency}: {why}. Write it in digits, {}.",
+                match digits {
+                    0 => "with no decimal places".to_string(),
+                    1 => "with at most one decimal place".to_string(),
+                    digits => format!("with at most {digits} decimal places"),
+                }
             ))
         };
         if whole_text.is_empty() && fraction_text.is_empty() {
@@ -301,8 +327,7 @@ impl Money {
         }
         if fraction_text.len() > digits {
             return Err(bad(&format!(
-                "{currency} has {digits} minor digit(s), so {} of them cannot be represented \
-                 without inventing a rounding",
+                "it has {} digits after the point, and keeping it would mean rounding it",
                 fraction_text.len()
             )));
         }
@@ -336,12 +361,10 @@ impl Money {
             Ok(())
         } else {
             Err(AppError::invalid(format!(
-                "{} {} and {} {} cannot be {what}: they are different currencies, and nothing \
-                 here will convert one into the other without a rate somebody entered",
-                self.text(),
-                self.currency,
-                other.text(),
-                other.currency
+                "{} and {} cannot be {what}: they are different currencies, and nothing here \
+                 will convert one into the other without a rate somebody entered",
+                self.said(),
+                other.said()
             )))
         }
     }
@@ -406,7 +429,7 @@ impl Money {
 
 pub(crate) fn overflow(what: &str) -> AppError {
     AppError::invalid(format!(
-        "{what} these amounts overflows the ledger's 64-bit minor units; the figure is wrong by \
+        "{what} these amounts comes to more than this ledger can hold: one of them is wrong by \
          several orders of magnitude"
     ))
 }
@@ -476,8 +499,8 @@ impl MoneyInput {
             && digits != currency.digits()
         {
             return Err(AppError::invalid(format!(
-                "{currency} has {} minor digit(s), not {digits}; an amount cannot carry its own \
-                 idea of the minor unit",
+                "{currency} is written with {} decimal place(s), not {digits}, and an amount \
+                 cannot carry its own idea of that",
                 currency.digits()
             )));
         }
@@ -487,17 +510,18 @@ impl MoneyInput {
                 Some(minor) if !number.is_f64() => Some(Money::new(minor, currency)),
                 _ => {
                     return Err(AppError::invalid(format!(
-                        "`{number}` is not an amount: money is a whole number of minor units \
-                         ({} per {currency}), never a decimal or floating-point number. Send \
-                         `{{\"currency\": \"{currency}\", \"minor\": <whole {currency} minor \
-                         units>}}`, or the exact decimal as a string in `text`.",
+                        "{number} is not an amount: money is a whole number of its smallest unit \
+                         ({} of them are 1 {currency}), never a decimal or floating-point \
+                         number. Send it in minor as that whole number, or in text as the exact \
+                         decimal in quotes.",
                         currency.scale()
                     )));
                 }
             },
             Some(other) => {
                 return Err(AppError::invalid(format!(
-                    "`minor` is a whole number of {currency} minor units, not {}",
+                    "an amount in minor is a whole number of the smallest unit of {currency}, \
+                     not {}",
                     kind_of(other)
                 )));
             }
@@ -508,15 +532,14 @@ impl MoneyInput {
         };
         match (from_minor, from_text) {
             (Some(minor), Some(text)) if minor != text => Err(AppError::invalid(format!(
-                "this amount contradicts itself: `minor` is {} and `text` is `{}`, which is {}",
-                minor.minor,
-                self.text.unwrap_or_default(),
-                text.minor
+                "this amount contradicts itself: it says {} and, in digits, {}",
+                minor.said(),
+                text.said()
             ))),
             (Some(amount), _) | (None, Some(amount)) => Ok(amount),
             (None, None) => Err(AppError::invalid(format!(
-                "an amount needs `minor` (whole {currency} minor units) or `text` (an exact \
-                 decimal string)"
+                "an amount in {currency} needs its figure: minor, a whole number of its smallest \
+                 unit, or text, the exact decimal in quotes"
             ))),
         }
     }
@@ -527,7 +550,7 @@ fn kind_of(value: &Value) -> &'static str {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
         Value::Number(_) => "a number",
-        Value::String(_) => "a string (decimals go in `text`)",
+        Value::String(_) => "a string (decimals go in text)",
         Value::Array(_) => "a list",
         Value::Object(_) => "an object",
     }
@@ -581,29 +604,30 @@ impl ConversionInput {
         let to = Currency::of(&self.to)?;
         if from == to {
             return Err(AppError::invalid(format!(
-                "a rate converts between two currencies; `from` and `to` are both {from}"
+                "a rate is between two currencies, and both of these are {from}"
             )));
         }
         let rate = match &self.rate {
             Value::Number(number) if !number.is_f64() => number.as_i64().unwrap_or(0),
             Value::Number(number) => {
                 return Err(AppError::invalid(format!(
-                    "`{number}` is not a rate this ledger can keep: a rate is a whole number of \
-                     {to} minor units per one {from}, so that the receipt still reconciles in \
-                     ten years. Enter what you actually got."
+                    "{number} is not a rate this ledger can keep: a rate is how much {to} was \
+                     given for one {from}, as a whole number of its smallest unit, so that the \
+                     receipt still reconciles in ten years. Enter what you actually got."
                 )));
             }
             other => {
                 return Err(AppError::invalid(format!(
-                    "a rate is a whole number of {to} minor units per one {from}, not {}",
+                    "a rate is how much {to} was given for one {from}, as a whole number of its \
+                     smallest unit, not {}",
                     kind_of(other)
                 )));
             }
         };
         if rate <= 0 {
             return Err(AppError::invalid(
-                "a rate is greater than zero: it is how many minor units of the one currency were \
-                 given for one unit of the other",
+                "a rate is greater than zero: it is how much of the one currency was given for \
+                 one of the other",
             ));
         }
         Ok(Conversion {
@@ -624,8 +648,8 @@ impl<'de> Deserialize<'de> for Conversion {
         let input = ConversionInput::deserialize(deserializer)?;
         let at = input.at.ok_or_else(|| {
             serde::de::Error::custom(
-                "a recorded rate carries the moment it was taken (`at`), because that is what \
-                 makes it a fact rather than an opinion",
+                "a recorded rate carries the moment it was taken, because that is what makes it \
+                 a fact rather than an opinion",
             )
         })?;
         input
@@ -842,7 +866,7 @@ pub fn convert_totals(
         exact,
         note: format!(
             "a conversion into {to} at the rates given, not the ledger: the amounts owed and \
-             received are the per-currency figures in `of`"
+             received are the figures it was made from, one per currency"
         ),
     })
 }
@@ -858,6 +882,18 @@ mod tests {
 
     fn iqd() -> Currency {
         Currency::of("IQD").unwrap()
+    }
+
+    #[test]
+    fn a_sentence_never_names_an_amount_without_its_currency() {
+        let said = |minor: i64, code: &str| Money::new(minor, Currency::of(code).unwrap()).said();
+        assert_eq!(said(35_000, "IQD"), "35\u{2009}000 IQD");
+        assert_eq!(said(1_250_000, "IQD"), "1\u{2009}250\u{2009}000 IQD");
+        // Four digits read as well without a space, and so does a price.
+        assert_eq!(said(1_320, "IQD"), "1320 IQD");
+        assert_eq!(said(4_645, "USD"), "46.45 USD");
+        assert_eq!(said(-12_345_678, "USD"), "-123\u{2009}456.78 USD");
+        assert_eq!(said(0, "JOD"), "0.000 JOD");
     }
 
     #[test]

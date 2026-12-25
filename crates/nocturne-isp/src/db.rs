@@ -32,9 +32,10 @@
 //! have another request land between them.
 
 use nocturne_app::store::Store;
-use nocturne_app::{AppError, AppResult};
+use nocturne_app::{AppError, AppResult, util};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::model::{
     CreditNote, Customer, CustomerState, Invoice, InvoiceState, Payment, Subscription,
@@ -267,9 +268,17 @@ fn moment_of(conn: &Connection, table: &str, id: &str) -> rusqlite::Result<Optio
 
 fn not_a_row(what: &str, cursor: &str) -> AppError {
     AppError::invalid(format!(
-        "`cursor` is the id of the last {what} of the page before, and there is no {what} \
-         `{cursor}` to continue after; load the list again from the start"
+        "the next page of a list begins after the last {what} of the page before, and that \
+         {what} is not in the ledger; load the list again from the start"
     ))
+    .with_details(json!({"cursor": cursor}))
+}
+
+/// Something asked for by its id that is not there. The id goes with the
+/// refusal and not into its sentence: a person who reads it has never seen
+/// that id, and a script finds it in the details.
+fn missing(what: &str, id: &str) -> AppError {
+    AppError::not_found(format!("that {what}")).with_details(json!({"id": id}))
 }
 
 /// The cursor that follows a page of customers: the last one's sort key.
@@ -284,8 +293,8 @@ fn customer_cursor(customer: &Customer) -> String {
 fn parse_customer_cursor(cursor: &str) -> AppResult<(String, String)> {
     serde_json::from_str::<(String, String)>(cursor).map_err(|_| {
         AppError::invalid(
-            "`cursor` is the `next_cursor` the page before ended with, and that is not one; load \
-             the list again from the start",
+            "that is not where the page before ended, which is what a next_cursor says; load the \
+             list again from the start",
         )
     })
 }
@@ -387,7 +396,7 @@ pub fn customer(db: &impl Sql, id: &str) -> AppResult<Option<Customer>> {
 }
 
 pub fn require_customer(db: &impl Sql, id: &str) -> AppResult<Customer> {
-    customer(db, id)?.ok_or_else(|| AppError::not_found(format!("customer `{id}`")))
+    customer(db, id)?.ok_or_else(|| missing("customer", id))
 }
 
 /// The id of the customer with this account code, if any.
@@ -512,18 +521,27 @@ pub fn customers(db: &impl Sql, query: &CustomerQuery) -> AppResult<CustomerPage
     })
 }
 
-/// Every customer in one state, by name — all of them, not a page.
+/// Every customer a billing run may not pass over in silence, by name — all
+/// of them, not a page: whoever has an active account, and whoever had a plan
+/// at any moment between the two, whatever has become of the account since.
 ///
-/// A billing run is the one reader that must not stop at the end of a page:
-/// whoever it does not reach is not billed and not told. [`customers`] is
-/// for a screen, and caps what it returns.
-pub fn customers_in_state(db: &impl Sql, state: CustomerState) -> AppResult<Vec<Customer>> {
+/// A customer who left on the 20th had the service until then, and a
+/// suspended one may be owed for: going by the account's state alone dropped
+/// both without a word. The caller widens the window by as far as two
+/// calendars can disagree and then asks which days the plan really had.
+pub fn customers_to_bill(db: &impl Sql, from: i64, to: i64) -> AppResult<Vec<Customer>> {
     db.with(|conn| {
         let mut statement = conn.prepare_cached(
-            "SELECT body FROM isp_customer WHERE state = ?1 ORDER BY name COLLATE NOCASE, id",
+            "SELECT body FROM isp_customer c
+              WHERE c.state = 'active' OR EXISTS (
+                    SELECT 1 FROM isp_subscription s
+                     WHERE s.customer_id = c.id AND s.started_at < ?2
+                       AND (s.ended_at IS NULL
+                            OR (s.ended_at > ?1 AND s.ended_at > s.started_at)))
+              ORDER BY name COLLATE NOCASE, id",
         )?;
         statement
-            .query_map(params![state.as_str()], |row| body_of(row, 0))?
+            .query_map(params![from, to], |row| body_of(row, 0))?
             .collect()
     })
 }
@@ -590,19 +608,40 @@ fn write_subscription(conn: &Connection, subscription: &Subscription) -> rusqlit
     Ok(())
 }
 
+/// A subscription as it reads at `now`: an end that was recorded for a day
+/// still to come has not come ([`Subscription::state_at`]).
+fn subscription_of(row: &Row<'_>, index: usize, now: i64) -> rusqlite::Result<Subscription> {
+    let mut subscription: Subscription = body_of(row, index)?;
+    subscription.state = subscription.state_at(now);
+    Ok(subscription)
+}
+
+/// The same question in SQL, of the table under this alias: is the plan in
+/// force at `?`, or sold and still to begin? The `state` column alone cannot
+/// say, because nothing writes to a row on the day its end arrives.
+fn still_active(alias: &str) -> String {
+    // COALESCE because a comparison with no end is neither true nor false in
+    // SQL, and a row that is neither would be missing from both lists.
+    format!(
+        "COALESCE(({alias}.ended_at IS NULL AND {alias}.state = 'active') \
+         OR ({alias}.ended_at > ? AND {alias}.ended_at > {alias}.started_at), 0)"
+    )
+}
+
 pub fn subscription(db: &impl Sql, id: &str) -> AppResult<Option<Subscription>> {
+    let now = util::now_ms();
     db.with(|conn| {
         conn.query_row(
             "SELECT body FROM isp_subscription WHERE id = ?1",
             params![id],
-            |row| body_of(row, 0),
+            |row| subscription_of(row, 0, now),
         )
         .optional()
     })
 }
 
 pub fn require_subscription(db: &impl Sql, id: &str) -> AppResult<Subscription> {
-    subscription(db, id)?.ok_or_else(|| AppError::not_found(format!("subscription `{id}`")))
+    subscription(db, id)?.ok_or_else(|| missing("plan", id))
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -615,28 +654,28 @@ pub struct SubscriptionQuery {
 }
 
 pub fn subscriptions(db: &impl Sql, query: &SubscriptionQuery) -> AppResult<Vec<Subscription>> {
-    let mut clauses: Vec<&str> = Vec::new();
+    let now = util::now_ms();
+    let mut clauses: Vec<String> = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(customer_id) = &query.customer_id {
-        clauses.push("customer_id = ?");
+        clauses.push("s.customer_id = ?".to_string());
         values.push(customer_id.clone().into());
     }
     if let Some(tariff_id) = &query.tariff_id {
-        clauses.push("tariff_id = ?");
+        clauses.push("s.tariff_id = ?".to_string());
         values.push(tariff_id.clone().into());
     }
     if let Some(state) = &query.state {
-        let state = match state.trim().to_ascii_lowercase().as_str() {
-            "active" => "active",
-            "ended" => "ended",
+        match state.trim().to_ascii_lowercase().as_str() {
+            "active" => clauses.push(still_active("s")),
+            "ended" => clauses.push(format!("NOT {}", still_active("s"))),
             other => {
                 return Err(AppError::invalid(format!(
-                    "`{other}` is not a subscription state (active, ended)"
+                    "“{other}” is not a subscription state (active, ended)"
                 )));
             }
-        };
-        clauses.push("state = ?");
-        values.push(state.to_string().into());
+        }
+        values.push(now.into());
     }
     let where_clause = if clauses.is_empty() {
         String::new()
@@ -645,10 +684,12 @@ pub fn subscriptions(db: &impl Sql, query: &SubscriptionQuery) -> AppResult<Vec<
     };
     db.with(|conn| {
         let mut statement = conn.prepare(&format!(
-            "SELECT body FROM isp_subscription{where_clause} ORDER BY started_at DESC, id"
+            "SELECT s.body FROM isp_subscription s{where_clause} ORDER BY s.started_at DESC, s.id"
         ))?;
         statement
-            .query_map(params_from_iter(values.iter()), |row| body_of(row, 0))?
+            .query_map(params_from_iter(values.iter()), |row| {
+                subscription_of(row, 0, now)
+            })?
             .collect()
     })
 }
@@ -681,21 +722,27 @@ pub struct Served {
 
 /// Every active subscription, optionally only those behind one tower.
 pub fn served(db: &impl Sql, tower: Option<&str>) -> AppResult<Vec<Served>> {
-    let (filter, values): (&str, Vec<rusqlite::types::Value>) = match tower {
-        Some(tower) => (" AND c.tower = ?", vec![tower.to_string().into()]),
-        None => ("", Vec::new()),
+    let now = util::now_ms();
+    let mut values: Vec<rusqlite::types::Value> = vec![now.into()];
+    let filter = match tower {
+        Some(tower) => {
+            values.push(tower.to_string().into());
+            " AND c.tower = ?"
+        }
+        None => "",
     };
+    let active = still_active("s");
     db.with(|conn| {
         let mut statement = conn.prepare(&format!(
             "SELECT s.body, c.id, c.name, c.state, c.currency, c.tower, c.device_id, c.interface
              FROM isp_subscription s JOIN isp_customer c ON c.id = s.customer_id
-             WHERE s.state = 'active'{filter}
+             WHERE {active}{filter}
              ORDER BY c.name COLLATE NOCASE, s.started_at"
         ))?;
         let rows = statement.query_map(params_from_iter(values.iter()), |row| {
             let currency: String = row.get(4)?;
             Ok(Served {
-                subscription: body_of(row, 0)?,
+                subscription: subscription_of(row, 0, now)?,
                 customer_id: row.get(1)?,
                 customer_name: row.get(2)?,
                 customer_state: CustomerState::of(&row.get::<_, String>(3)?)
@@ -761,7 +808,7 @@ pub fn invoice(db: &impl Sql, id: &str) -> AppResult<Option<Invoice>> {
 }
 
 pub fn require_invoice(db: &impl Sql, id: &str) -> AppResult<Invoice> {
-    invoice(db, id)?.ok_or_else(|| AppError::not_found(format!("invoice `{id}`")))
+    invoice(db, id)?.ok_or_else(|| missing("invoice", id))
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -845,29 +892,18 @@ pub fn invoices(db: &impl Sql, query: &InvoiceQuery) -> AppResult<Vec<Invoice>> 
     page.ok_or_else(|| not_a_row("invoice", cursor.unwrap_or_default()))
 }
 
-/// This customer's invoices that are not void and whose period touches
-/// `[from, to)`, oldest first.
-///
-/// "Has this period been billed already?" starts here. The caller widens
-/// the window by as far as two calendars can disagree and then compares
-/// days, not milliseconds: an invoice for October written under one offset
-/// and a request for October under another are the same month, and their
-/// instants are not equal.
-pub fn invoices_touching(
-    db: &impl Sql,
-    customer_id: &str,
-    from: i64,
-    to: i64,
-) -> AppResult<Vec<Invoice>> {
+/// This customer's invoices that are not void, oldest period first: all of
+/// them, because "has this day been billed already?" is asked of days that
+/// may lie in a year that was billed in advance, or in a month nobody billed.
+pub fn bills_of(db: &impl Sql, customer_id: &str) -> AppResult<Vec<Invoice>> {
     db.with(|conn| {
         let mut statement = conn.prepare_cached(
             "SELECT body FROM isp_invoice
               WHERE customer_id = ?1 AND state <> 'void'
-                AND period_end > ?2 AND period_start < ?3
               ORDER BY period_start, created_at, id",
         )?;
         statement
-            .query_map(params![customer_id, from, to], |row| body_of(row, 0))?
+            .query_map(params![customer_id], |row| body_of(row, 0))?
             .collect()
     })
 }
@@ -1043,7 +1079,7 @@ pub fn payment(db: &impl Sql, id: &str) -> AppResult<Option<Payment>> {
 }
 
 pub fn require_payment(db: &impl Sql, id: &str) -> AppResult<Payment> {
-    payment(db, id)?.ok_or_else(|| AppError::not_found(format!("payment `{id}`")))
+    payment(db, id)?.ok_or_else(|| missing("payment", id))
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -1088,7 +1124,7 @@ pub fn payments(db: &impl Sql, query: &PaymentQuery) -> AppResult<Vec<Payment>> 
             "void" | "voided" => "void",
             other => {
                 return Err(AppError::invalid(format!(
-                    "`{other}` is not a payment state (recorded, void)"
+                    "“{other}” is not a payment state (recorded, void)"
                 )));
             }
         };
@@ -1251,7 +1287,7 @@ pub fn credit(db: &impl Sql, id: &str) -> AppResult<Option<CreditNote>> {
 }
 
 pub fn require_credit(db: &impl Sql, id: &str) -> AppResult<CreditNote> {
-    credit(db, id)?.ok_or_else(|| AppError::not_found(format!("credit note `{id}`")))
+    credit(db, id)?.ok_or_else(|| missing("credit note", id))
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -1295,7 +1331,7 @@ pub fn credits(db: &impl Sql, query: &CreditQuery) -> AppResult<Vec<CreditNote>>
             "void" | "voided" => "void",
             other => {
                 return Err(AppError::invalid(format!(
-                    "`{other}` is not a credit note state (issued, void)"
+                    "“{other}” is not a credit note state (issued, void)"
                 )));
             }
         };

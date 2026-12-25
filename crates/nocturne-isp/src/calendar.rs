@@ -19,10 +19,15 @@
 //! rules are not modelled. A business that moves its clocks either keeps its
 //! books on standard time all year or changes the setting twice a year — and
 //! an invoice remembers the offset it was written under
-//! ([`crate::model::Invoice::utc_offset_minutes`]), so changing the setting
-//! moves no date on a document that already exists.
+//! ([`crate::model::Invoice::utc_offset_minutes`]), and a plan the one it was
+//! agreed under, so changing the setting moves no date on anything that
+//! already exists.
+//!
+//! What is charged is counted in **whole days** ([`Days`]) and never in
+//! milliseconds: twenty-four of the month's thirty-one days is a sum anybody
+//! can do again on paper, and 2,073,600,000 of 2,678,400,000 is not.
 
-use chrono::{DateTime, Datelike, NaiveDate};
+use chrono::{DateTime, Datelike, Months, NaiveDate, TimeDelta};
 use nocturne_app::{AppError, AppResult};
 
 use crate::model::Settings;
@@ -39,6 +44,130 @@ pub const MAX_OFFSET_MINUTES: i32 = 840;
 /// A month named under one offset and the same month named under another are
 /// never further apart than this.
 pub const WIDEST_SHIFT_MS: i64 = (MAX_OFFSET_MINUTES - MIN_OFFSET_MINUTES) as i64 * MINUTE_MS;
+
+/// Whole days, `[first, end)`: `end` is the day after the last one, where
+/// the next stretch begins. Counted from 1 January 1970, as [`Calendar::day`]
+/// counts them, so two stretches read in two calendars can be compared: the
+/// 1st of October is the same day in both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Days {
+    pub first: i64,
+    pub end: i64,
+}
+
+impl Days {
+    pub fn new(first: i64, end: i64) -> Days {
+        Days { first, end }
+    }
+
+    /// How many days there are. Never less than none.
+    pub fn count(self) -> i64 {
+        self.end.saturating_sub(self.first).max(0)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.end <= self.first
+    }
+
+    /// The last day in it.
+    pub fn last(self) -> i64 {
+        self.end.saturating_sub(1)
+    }
+
+    /// The days that are in both.
+    pub fn meet(self, other: Days) -> Days {
+        Days {
+            first: self.first.max(other.first),
+            end: self.end.min(other.end),
+        }
+    }
+
+    /// Is every day of `other` in this one? A stretch of no days is.
+    pub fn holds(self, other: Days) -> bool {
+        other.is_empty() || (self.first <= other.first && other.end <= self.end)
+    }
+
+    /// The days of this one that are in none of `taken`, in order.
+    pub fn without(self, taken: &[Days]) -> Vec<Days> {
+        let mut left = Vec::new();
+        let mut taken: Vec<Days> = taken
+            .iter()
+            .map(|days| days.meet(self))
+            .filter(|days| !days.is_empty())
+            .collect();
+        taken.sort_by_key(|days| days.first);
+        let mut from = self.first;
+        for days in taken {
+            if days.first > from {
+                left.push(Days::new(from, days.first));
+            }
+            from = from.max(days.end);
+        }
+        if from < self.end {
+            left.push(Days::new(from, self.end));
+        }
+        left
+    }
+
+    /// `2025-10-01 to 2025-10-31`, or the one date of a single day.
+    pub fn text(self) -> String {
+        if self.count() == 1 {
+            day_text(self.first)
+        } else {
+            format!("{} to {}", day_text(self.first), day_text(self.last()))
+        }
+    }
+}
+
+/// The date of a day, or `None` for one no calendar has a year for.
+pub fn date_of(day: i64) -> Option<NaiveDate> {
+    NaiveDate::default().checked_add_signed(TimeDelta::try_days(day)?)
+}
+
+fn day_of(date: NaiveDate) -> i64 {
+    date.signed_duration_since(NaiveDate::default()).num_days()
+}
+
+/// A day for a sentence, and for a caller: `2025-10-01`.
+pub fn day_text(day: i64) -> String {
+    match date_of(day) {
+        Some(date) => date.format("%Y-%m-%d").to_string(),
+        None => format!("day {day}"),
+    }
+}
+
+/// The day a caller named: `2025-10-01`, and nothing shorter or looser. A
+/// date that was read generously is a bill for days nobody meant.
+pub fn parse_day(text: &str) -> AppResult<i64> {
+    let text = text.trim();
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let written_out = text.len() == 10
+        && text.is_ascii()
+        && digits(&text[..4])
+        && &text[4..5] == "-"
+        && digits(&text[5..7])
+        && &text[7..8] == "-"
+        && digits(&text[8..]);
+    if written_out && let Ok(date) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+        return Ok(day_of(date));
+    }
+    Err(AppError::invalid(format!(
+        "“{text}” is not a date: write the year, the month and the day, like 2025-10-01"
+    )))
+}
+
+/// The same day so many months later, or the last day of that month when it
+/// has no such day: three months after 30 November is the end of February.
+pub fn add_months(day: i64, months: i64) -> Option<i64> {
+    let months = Months::new(u32::try_from(months).ok()?);
+    date_of(day)?.checked_add_months(months).map(day_of)
+}
+
+/// The calendar month a day is in, whole.
+pub fn month_of(day: i64) -> Option<Days> {
+    let first = day_of(date_of(day)?.with_day(1)?);
+    Some(Days::new(first, add_months(first, 1)?))
+}
 
 /// A fixed offset from UTC, east positive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,11 +186,11 @@ impl Calendar {
         let minutes = settings.utc_offset_minutes;
         if !(MIN_OFFSET_MINUTES..=MAX_OFFSET_MINUTES).contains(&minutes) {
             return Err(AppError::invalid(format!(
-                "the `isp` setting `utc_offset_minutes` is {minutes}, and it has to be between \
-                 {MIN_OFFSET_MINUTES} and {MAX_OFFSET_MINUTES} (UTC-12:00 to UTC+14:00): it is \
-                 how far the business's clock is ahead of UTC, in minutes. Nothing is billed, \
-                 aged or called overdue until it is put right, because every one of those depends \
-                 on where a day begins."
+                "the business's calendar (the setting utc_offset_minutes) is {minutes} minutes \
+                 ahead of UTC, and it has to be between {MIN_OFFSET_MINUTES} and \
+                 {MAX_OFFSET_MINUTES}, which is UTC-12:00 to UTC+14:00. Nothing is billed, aged \
+                 or called overdue until it is put right, because every one of those depends on \
+                 where a day begins."
             )));
         }
         Ok(Calendar {
@@ -86,10 +215,8 @@ impl Calendar {
     }
 
     /// The moment as this calendar's wall clock reads it, in milliseconds
-    /// since its own epoch. Two documents written under different offsets
-    /// are compared on this scale, where "October" is the same span for
-    /// both.
-    pub fn local(&self, at: i64) -> i64 {
+    /// since its own epoch.
+    fn local(&self, at: i64) -> i64 {
         at.saturating_add(self.offset_ms())
     }
 
@@ -98,6 +225,33 @@ impl Calendar {
     /// this is equal.
     pub fn day(&self, at: i64) -> i64 {
         self.local(at).div_euclid(DAY_MS)
+    }
+
+    /// The first moment of a day.
+    pub fn first_moment_of(&self, day: i64) -> i64 {
+        day.saturating_mul(DAY_MS).saturating_sub(self.offset_ms())
+    }
+
+    /// The days a window from one moment up to another is for. The day the
+    /// end falls on is where the next window begins, so it is not one of
+    /// them, whatever the hour: from nine in the morning of 1 October to nine
+    /// in the morning of 1 November is October, and thirty-one days back from
+    /// now are the thirty-one days before today.
+    pub fn days(&self, from: i64, to: i64) -> Days {
+        Days::new(self.day(from), self.day(to))
+    }
+
+    /// Every day something that ran from one moment up to another touched,
+    /// the first and the last included. This is how a plan counts: the day it
+    /// began is a day of it, and so is the day it ended, at whatever hour
+    /// either was.
+    pub fn touched(&self, from: i64, to: i64) -> Days {
+        let first = self.day(from);
+        if to <= from {
+            Days::new(first, first)
+        } else {
+            Days::new(first, self.day(to.saturating_sub(1)).saturating_add(1))
+        }
     }
 
     /// The date a moment falls on, or `None` for a moment no calendar has a
@@ -142,7 +296,7 @@ impl Calendar {
     pub fn month(&self, text: &str) -> AppResult<(i64, i64)> {
         let bad = || {
             AppError::invalid(format!(
-                "`{}` is not a month: write the year and the month as `2025-10`",
+                "“{}” is not a month: write the year and the month, like 2025-10",
                 text.trim()
             ))
         };
@@ -269,6 +423,91 @@ mod tests {
         }
         assert_eq!(offset(180).name(), "UTC+03:00");
         assert_eq!(offset(-570).name(), "UTC-09:30");
+    }
+
+    #[test]
+    fn a_day_is_written_and_read_as_a_date_and_nothing_looser_is_one() {
+        assert_eq!(day_text(0), "1970-01-01");
+        for text in ["2025-10-01", "2024-02-29", "1969-12-31", "2026-12-25"] {
+            assert_eq!(day_text(parse_day(text).expect("a date")), text);
+        }
+        assert_eq!(
+            parse_day(" 2025-10-01 ").expect("a date"),
+            offset(180).day(at("2025-10-01T00:00:00+03:00"))
+        );
+        for nonsense in [
+            "2025-02-29",
+            "2025-13-01",
+            "2025-1-1",
+            "01/10/2025",
+            "2025-10",
+            "٢٠٢٥-١٠-٠١",
+            "",
+        ] {
+            let err = parse_day(nonsense).expect_err(nonsense);
+            assert_eq!(err.code, "invalid");
+            assert!(err.message.contains("2025-10-01"), "{}", err.message);
+        }
+        // A day no calendar has a year for is an answer and not a panic.
+        assert_eq!(date_of(i64::MAX), None);
+        assert_eq!(add_months(i64::MAX, 1), None);
+        assert_eq!(month_of(i64::MIN), None);
+    }
+
+    #[test]
+    fn a_window_is_the_days_it_begins_on_up_to_the_day_it_ends_on() {
+        let baghdad = offset(180);
+        let (start, end) = baghdad.month("2025-10").expect("a month");
+        let october = baghdad.days(start, end);
+        assert_eq!(october.count(), 31);
+        assert_eq!(october.text(), "2025-10-01 to 2025-10-31");
+        assert_eq!(baghdad.first_moment_of(october.first), start);
+        assert_eq!(baghdad.first_moment_of(october.end), end);
+        // A millisecond or some hours later it is the same thirty-one days.
+        for late in [1, 9 * 3_600_000] {
+            assert_eq!(baghdad.days(start + late, end + late), october);
+        }
+        // Something that ran is counted by the days it touched: from two in
+        // the afternoon of the 8th to nine in the morning of the 10th is
+        // three days, and up to the first moment of the 10th is two.
+        let ran = |to: &str| baghdad.touched(at("2025-10-08T14:00:00+03:00"), at(to));
+        assert_eq!(
+            ran("2025-10-10T09:00:00+03:00").text(),
+            "2025-10-08 to 2025-10-10"
+        );
+        assert_eq!(
+            ran("2025-10-10T00:00:00+03:00").text(),
+            "2025-10-08 to 2025-10-09"
+        );
+        assert_eq!(ran("2025-10-08T15:00:00+03:00").text(), "2025-10-08");
+        assert!(ran("2025-10-08T14:00:00+03:00").is_empty());
+    }
+
+    #[test]
+    fn months_are_counted_by_the_calendar_and_not_in_thirty_days() {
+        let day = |text: &str| parse_day(text).expect("a date");
+        assert_eq!(add_months(day("2026-09-01"), 12), Some(day("2027-09-01")));
+        assert_eq!(add_months(day("2025-12-15"), 1), Some(day("2026-01-15")));
+        // The 30th of February is the end of February.
+        assert_eq!(add_months(day("2025-11-30"), 3), Some(day("2026-02-28")));
+        assert_eq!(
+            month_of(day("2024-02-17")).expect("a month").text(),
+            "2024-02-01 to 2024-02-29"
+        );
+    }
+
+    #[test]
+    fn what_is_left_of_a_stretch_is_the_days_nobody_has_taken() {
+        let ten = Days::new(0, 10);
+        assert_eq!(ten.without(&[]), [ten]);
+        assert_eq!(
+            ten.without(&[Days::new(5, 7), Days::new(-3, 2), Days::new(6, 8)]),
+            [Days::new(2, 5), Days::new(8, 10)]
+        );
+        assert_eq!(ten.without(&[Days::new(-1, 99)]), []);
+        assert_eq!(ten.without(&[Days::new(20, 30)]), [ten]);
+        assert!(ten.holds(Days::new(3, 10)) && !ten.holds(Days::new(3, 11)));
+        assert!(ten.meet(Days::new(10, 12)).is_empty());
     }
 
     #[test]
