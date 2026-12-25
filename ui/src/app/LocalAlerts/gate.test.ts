@@ -172,4 +172,22 @@ describe('the sound gate', () => {
     noAudio.start({ desktop: true, withoutClick: false });
     expect(noAudio.snapshot()).toEqual({ state: 'unavailable', reason: null });
   });
+
+  it('a browser that cannot give the page an audio context now is asked again at the next click', async () => {
+    const audio = fakeAudio({ allowed: true });
+    let refusals = 2;
+    const Limited = function () {
+      refusals -= 1;
+      if (refusals >= 0) throw new DOMException('The number of hardware contexts is at its maximum.', 'NotSupportedError');
+      return new audio.Context();
+    } as unknown as new () => AudioContext;
+    const target = new EventTarget();
+    const gate = createGate({ AudioContext: Limited, userActivation: undefined, getAutoplayPolicy: undefined, target });
+    gate.start({ desktop: false, withoutClick: false });
+    for (const expected of ['waiting', 'waiting', 'running']) {
+      target.dispatchEvent(new Event('pointerdown'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(gate.snapshot().state).toBe(expected);
+    }
+  });
 });

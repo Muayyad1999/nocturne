@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QuietHours } from '@/api/types/monitor';
 import { createElection } from './election';
-import { fakeStorage, fullStorage } from './fakes.fixture';
+import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
 import { firing, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
 import { HEARD_KEY, SILENCED_KEY } from './memory';
 import { RETRY_MIN_MS } from './runtime';
@@ -124,6 +124,18 @@ describe('quiet hours, mute and silence here', () => {
     expect(silent.frequencies()).toEqual([]);
     expect(silent.speech.lines).toEqual([]);
     expect(silent.status(high.id)).toBe('Nocturne screens makes no sound for high alerts');
+  });
+
+  it('a volume of 0 is silence, and is said to be', async () => {
+    const screen = await started(screenHarness({ desktop: true, prefs: { volume: 0 } }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    expect(screen.frequencies()).toEqual([]);
+    expect(screen.status(alert.id)).toBe('The volume is 0 on this screen');
+    screen.setPrefs({ volume: 30 });
+    await pass(MINUTE);
+    expect(screen.sirens()).toBe(1);
   });
 
   it('speech turned off on this screen leaves the sound', async () => {
@@ -477,6 +489,30 @@ describe('what goes wrong around it', () => {
     await pass(3_000);
     expect(screen.lines()).toMatchObject([{ key: alert.id, status: 'No sound in this browser', heldBack: false }]);
     expect(screen.bells).toHaveLength(1);
+  });
+
+  it('a tab nobody clicked says that sound waits for a click only while no other tab plays', async () => {
+    const locks = fakeLocks();
+    const storage = fakeStorage();
+    const tab = (id: string) =>
+      screenHarness({ storage, election: createElection({ desktop: false, locks: locks.manager, BroadcastChannel: undefined, id, now: () => Date.now() }) });
+    const clicked = await started(tab('clicked'));
+    const untouched = await started(tab('untouched'));
+    clicked.click();
+    await pass(0);
+    const alert = firing();
+    for (const screen of [clicked, untouched]) screen.announce(alert);
+    await pass(100);
+    expect(untouched.lines()).toMatchObject([{ status: 'Ringing', heldBack: false }]);
+    await pass(1_900);
+    expect([clicked.sirens(), untouched.sirens()]).toEqual([1, 0]);
+    // The other tab is closed: now it does wait for a click here.
+    clicked.runtime.dispose();
+    await pass(MINUTE);
+    expect(untouched.lines()).toMatchObject([{ status: 'No sound yet: this browser plays sound only after you click on the page.', heldBack: true }]);
+    untouched.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    await pass(100);
+    expect(untouched.lines()[0]).toMatchObject({ kind: 'test', heldBack: true });
   });
 
   it('what one tab played reaches the others through the storage they share', async () => {

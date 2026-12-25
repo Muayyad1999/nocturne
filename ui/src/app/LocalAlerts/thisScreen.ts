@@ -79,7 +79,7 @@ export function useGate(): GateSnapshot {
 }
 
 export interface SoundStateInput {
-  prefs: Pick<ThisScreenPrefs, 'sound' | 'muted_until' | 'listen'>;
+  prefs: Pick<ThisScreenPrefs, 'sound' | 'volume' | 'muted_until' | 'listen'>;
   desktop: boolean;
   gate: GateSnapshot;
   /** The engine's channel list; undefined while it has not answered. */
@@ -98,7 +98,7 @@ export function soundState({ prefs, desktop, gate, channels, now }: SoundStateIn
   );
   if (listened.length === 0) return 'no_channel';
   if (gate.state === 'unavailable') return 'unavailable';
-  if (!prefs.sound) return 'off_here';
+  if (!prefs.sound || prefs.volume === 0) return 'off_here';
   if (mutedNow(prefs, now)) return 'muted';
   if (gate.state === 'waiting') return 'waiting_for_click';
   const at = new Date(now);

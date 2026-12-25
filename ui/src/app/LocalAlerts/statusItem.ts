@@ -68,7 +68,7 @@ export function soundItem({ state, reason, prefs, quiet }: SoundItemInput): Omit
       };
     }
     case 'off_here':
-      return { label: 'Sound off here', icon: VolumeX, detail: "This screen's settings turn its sound off. Alerts are still shown." };
+      return { label: 'Sound off here', icon: VolumeX, detail: "This screen's settings turn its sound off, or its volume is 0. Alerts are still shown." };
     case 'unavailable':
       return { label: 'No sound in this browser', icon: VolumeOff, detail: 'This browser cannot play sound from a page. Alerts are shown either way.' };
   }

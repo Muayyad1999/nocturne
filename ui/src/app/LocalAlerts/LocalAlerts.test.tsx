@@ -173,14 +173,14 @@ describe('local alerts in the shell', () => {
   it('an alert reaches the strip, the speakers, the bell and the tab, and stops at a choice made in the settings', async () => {
     const { useToasts, setThisScreen, getThisScreen } = await openPage();
     await click(document.body);
-    const alert = firing({ title: 'Core switch is not answering', device: 'CORE-SW1' });
+    const alert = firing({ title: 'Core switch is not answering', device: 'CORE-SW1', lab: true });
     await announce(alert);
     expect(strip()?.textContent).toContain('Core switch is not answering');
-    expect(document.querySelector('[aria-live="assertive"]')?.textContent).toBe('Critical alert: Core switch is not answering, CORE-SW1');
+    expect(document.querySelector('[aria-live="assertive"]')?.textContent).toBe('Critical alert: Core switch is not answering, CORE-SW1 (lab)');
     expect(useToasts.getState()).toMatchObject({
       toasts: [],
       unread: 1,
-      history: [{ tone: 'error', title: 'Critical alert: Core switch is not answering', description: 'CORE-SW1 · Device down' }],
+      history: [{ tone: 'error', title: 'Critical alert: Core switch is not answering', description: 'CORE-SW1 (lab) · Device down' }],
     });
     await pass(2_000);
     expect(audio.frequencies().slice(0, 2)).toEqual([960, 770]);

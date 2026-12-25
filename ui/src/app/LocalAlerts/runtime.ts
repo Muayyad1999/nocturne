@@ -277,8 +277,10 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   /** Alerts whose sound waited for a click, and the slot that was due then. */
   const heldBack = new Map<string, number>();
+  /** Another tab of this browser plays, as last asked: nothing waits for a click on this one. */
+  let elsewhere = false;
   const resolved = new Map<string, { alert: Alert; channel: ScreenChannel; until: number }>();
-  /** The test on the strip; `owed` while its sound waits for a click no other tab has had. */
+  /** The test on the strip; `owed` while its sound waits for a click. */
   let test: { channel: ScreenChannel; until: number; owed: boolean } | null = null;
   /** Alerts held back by the rate limit, by when, for the strip's count. */
   let dropped: { at: number; count: number }[] = [];
@@ -303,11 +305,14 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   const context = (): ScreenContext => ({ channels, listen: prefs.listen, desktop: apis.desktop, lists: LISTS_EVERY_ALERT });
   const canPlay = () => apis.gate.snapshot().state === 'running' && apis.election.isSpeaker();
+  /** Sound here waits for a click, and no other tab makes it meanwhile. */
+  const waits = () => apis.gate.snapshot().state === 'waiting' && !elsewhere;
   const forgotten = (alertId: string) => answered.has(alertId);
 
   /** Why this screen is silent whatever happens, by its own choice; or null. */
   const screenSilent = (): string | null => {
     if (!prefs.sound) return 'Sound is off on this screen';
+    if (prefs.volume === 0) return 'The volume is 0 on this screen';
     return mutedNow(prefs, apis.localNow()) ? 'Muted on this screen' : null;
   };
 
@@ -364,6 +369,18 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
 
   const named = (key: string, local: number) => local - (shownSince.get(key) ?? local) >= NAMED_MS;
 
+  /** Finds out whether another tab makes the sound this one cannot make yet. */
+  const lookElsewhere = (): void => {
+    if (apis.gate.snapshot().state !== 'waiting' || (heldBack.size === 0 && !test?.owed)) return;
+    void apis.election.playsElsewhere().then((plays) => {
+      if (disposed || plays === elsewhere) return;
+      elsewhere = plays;
+      // The other tab plays the test, so no click here is waited for.
+      if (plays && test) test.owed = false;
+      evaluate();
+    });
+  };
+
   const ring = (alert: Alert): void => {
     if (inBell.has(alert.id)) return;
     inBell.add(alert.id);
@@ -375,7 +392,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const statusOf = (alert: Alert, channel: ScreenChannel, now: number, heard: Heard | undefined, mark: SilenceMark | undefined) => {
     if (mark === 'silenced') return { status: 'Silenced here', held: false };
     const heldSlot = heldBack.get(alert.id);
-    if (heldSlot !== undefined && (heard?.slot ?? -1) < heldSlot) return { status: CLICK_FIRST, held: true };
+    if (heldSlot !== undefined && (heard?.slot ?? -1) < heldSlot && waits()) return { status: CLICK_FIRST, held: true };
     const settings = channel.screen;
     const why = silentBecause(alert.severity, channel, soundFor(alert, settings));
     if (why) return { status: why, held: false };
@@ -396,7 +413,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     return { status: `Rang here${count}${ago}`, held: false };
   };
 
-  const testLine = ({ channel, owed }: NonNullable<typeof test>): StripLine => {
+  const testLine = ({ channel, owed: unplayed }: NonNullable<typeof test>): StripLine => {
+    const owed = unplayed && waits();
     const unavailable = apis.gate.snapshot().state === 'unavailable' ? 'No sound in this browser' : null;
     const none = testSound(channel.screen) === 'none' ? `${channel.name} has no sound for any severity` : null;
     const silence = unavailable ?? screenSilent() ?? none;
@@ -538,6 +556,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     if ((Object.keys(next) as (keyof StripState)[]).some((key) => next[key] !== previous[key])) store.setState(next);
 
     apis.attention?.update(ringing.length, prefs.title_mark);
+    lookElsewhere();
 
     if (watch && ticker === undefined) ticker = setInterval(evaluate, TICK_MS);
     if (!watch && ticker !== undefined) {
@@ -731,21 +750,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     whenKnown(() => {
       const channel = channelsKnown ? decideTest(event, context()) : null;
       if (!channel) return channels.has(event.channel_id);
-      const mine = { channel, until: apis.localNow() + TEST_LINE_MS, owed: apis.gate.snapshot().state === 'waiting' };
-      test = mine;
+      test = { channel, until: apis.localNow() + TEST_LINE_MS, owed: apis.gate.snapshot().state === 'waiting' && !elsewhere };
       fromSpeaker(() => apis.notifier?.test(channel, prefs, screenSilent() !== null));
       // A test is a person's deliberate act, so a channel's quiet hours do
       // not hold it back; this screen's mute does.
       if (canPlay() && screenSilent() === null) burst.add(testItem(channel));
-      else if (mine.owed && !apis.election.isSpeaker()) {
-        // Another tab of this browser may be the one that plays: then no
-        // click here is waited for.
-        void apis.election.speakerExists().then((exists) => {
-          if (!exists || !mine.owed) return;
-          mine.owed = false;
-          evaluate();
-        });
-      }
       return true;
     });
     evaluate();

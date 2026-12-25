@@ -146,7 +146,12 @@ export function createGate(apis: GateApis): Gate {
 
   const make = (): AudioContext | null => {
     if (context || !apis.AudioContext) return context;
-    context = new apis.AudioContext();
+    try {
+      context = new apis.AudioContext();
+    } catch {
+      // Out of audio hardware contexts, for one: the next click tries again.
+      return null;
+    }
     // The browser can suspend a running context (another tab took the audio
     // device, an interruption on a phone); the screen then waits again.
     context.addEventListener('statechange', () => sync('click'));

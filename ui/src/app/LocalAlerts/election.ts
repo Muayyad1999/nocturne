@@ -52,6 +52,8 @@ export interface Election {
   isSpeaker(): boolean;
   /** Whether any tab is (with the lock, a tab may hold none while no tab's audio runs). */
   speakerExists(): Promise<boolean>;
+  /** Whether another tab of this browser is the one, and its audio runs: then nothing waits for a click on this one. */
+  playsElsewhere(): Promise<boolean>;
   /** This tab's audio runs (or stopped running). */
   setCanPlay(canPlay: boolean): void;
   /** This tab was just clicked or typed in. */
@@ -73,6 +75,7 @@ type Behaviour = Omit<Election, 'mode' | 'subscribe'>;
 const PLAYS: Behaviour = {
   isSpeaker: () => true,
   speakerExists: async () => true,
+  playsElsewhere: async () => false,
   setCanPlay() {},
   clicked() {},
   dispose() {},
@@ -113,6 +116,7 @@ export function createElection(apis: ElectionApis): Election {
     },
     isSpeaker: () => behaviour.isSpeaker(),
     speakerExists: () => behaviour.speakerExists(),
+    playsElsewhere: () => behaviour.playsElsewhere(),
     setCanPlay(next) {
       canPlay = next;
       behaviour.setCanPlay(next);
@@ -194,17 +198,20 @@ function lockElection(locks: LockManager, notify: () => void, onRefused: () => v
     if (was) notify();
   };
 
+  /** Only a tab whose audio runs asks for the lock, so whoever holds it plays. */
+  const held = async () => {
+    try {
+      const state = await locks.query();
+      return (state.held ?? []).some((lock) => lock.name === SPEAKER_LOCK);
+    } catch {
+      return false;
+    }
+  };
+
   return {
     isSpeaker: () => holding,
-    speakerExists: async () => {
-      if (holding) return true;
-      try {
-        const state = await locks.query();
-        return (state.held ?? []).some((lock) => lock.name === SPEAKER_LOCK);
-      } catch {
-        return false;
-      }
-    },
+    speakerExists: async () => holding || held(),
+    playsElsewhere: async () => !holding && held(),
     setCanPlay(next) {
       if (next === canPlay) return;
       canPlay = next;
@@ -321,6 +328,7 @@ function broadcastElection(
   return {
     isSpeaker: () => speaker === self.id,
     speakerExists: async () => true,
+    playsElsewhere: async () => speaker !== null && Boolean(peers.get(speaker)?.canPlay),
     setCanPlay(canPlay) {
       if (self.canPlay === canPlay) return;
       self.canPlay = canPlay;

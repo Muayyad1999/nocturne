@@ -183,6 +183,7 @@ describe('the sound state', () => {
     expect(state({ gate: { state: 'unavailable', reason: null } })).toBe('unavailable');
     expect(state({ gate: { state: 'waiting', reason: 'click' } })).toBe('waiting_for_click');
     expect(state({ prefs: { ...prefs, sound: false } })).toBe('off_here');
+    expect(state({ prefs: { ...prefs, volume: 0 } })).toBe('off_here');
     expect(state({ prefs: { ...prefs, muted_until: now + 60_000 } })).toBe('muted');
     expect(state({ prefs: { ...prefs, muted_until: now - 60_000 } })).toBe('on');
     expect(state({ prefs: { ...prefs, muted_until: 'manual' }, gate: { state: 'waiting', reason: 'click' } })).toBe('muted');

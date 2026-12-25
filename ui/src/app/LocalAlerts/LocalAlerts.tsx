@@ -54,8 +54,9 @@ const BELL_TONE: Record<Alert['severity'], ToastTone> = {
 
 /** A line in the bell for an alert that rang here, so a person coming back sees what sounded. */
 function bell(alert: Alert): void {
+  const device = alert.device && `${alert.device}${alert.lab ? ' (lab)' : ''}`;
   notifications.record(BELL_TONE[alert.severity] ?? 'info', `${severityWord(alert.severity)} alert: ${alert.title}`, {
-    description: [alert.device, alert.rule_name].filter(Boolean).join(' · '),
+    description: [device, alert.rule_name].filter(Boolean).join(' · '),
   });
 }
 
