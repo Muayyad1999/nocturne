@@ -1904,8 +1904,8 @@ everything before P3 can go to `main` as it gets ready, and nobody notices.
 | **P11** | **A phone by picture** | `access/phones.rs`, `ui/src/app/Access/Phone.tsx` (new), a line in `You.tsx` and in the person's menu, its lines in `session.rs` | P3 to P5 | medium |
 
 Order: P1a; then P1b and P4a side by side; then P2, P4b to P4f, P6 and P7a to
-P7g side by side, P2 landing first the signatures that P3 and P7b call, so
-that both can begin; P3 lands when P6 and P7 have; then P5; then P4g, and the
+P7g side by side, P2 landing first the signatures that P3, P6 and P7b call, so
+that they can begin; P3 lands when P6 and P7 have; then P5; then P4g, and the
 first version is there. After it P8a, P9 and P10 side by side; P8b to P8d;
 P11; the appendices. The racks and the cameras need P1a to put real names in
 their records, P8a for rights by place and P9 for visits, and work without any
