@@ -524,7 +524,10 @@ Eight defects, all in what the second pass added or left alone.
 * `pnpm --dir ui test`: green; 99 of them in this screen's five files
   (`graph.test.ts`, `search.test.ts`, `trace.test.ts`, and from this pass
   `load.test.ts` and `session.test.ts`). After the third pass: 117 in six
-  files — `dialogs.test.tsx` renders the two dialogs in happy-dom.
+  files — `dialogs.test.tsx` renders the two dialogs in happy-dom. Since the
+  networks are kept apart, eight files: `network.test.ts`, and
+  `panels.test.tsx`, which renders the two panels, the inspector and the band
+  above the canvas with a real network and a lab beside each other.
 * `pnpm --dir ui build` (whole-repo typecheck, then the bundle): clean. The
   screen is its own 73 kB chunk, 19 kB more than before this pass.
 * `tests/topology.spec.ts`: 24 tests (31 after the third pass: the view
@@ -536,9 +539,15 @@ Eight defects, all in what the second pass added or left alone.
   real, EDGE and the ISP router are left unmonitored so some links honestly
   have no rate at all, and DS2 is taken off monitoring with a five-second
   interval so one link's readings really do go stale while the suite runs.
+  Four more tests have an engine of their own, with six real switches beside
+  the lab they are copies of: the lab's consoles, served by `labs.expose` and
+  added by hand, so both sides report the same names, addresses and MACs.
   Every test asserts the console is clean.
   Run: `NOCTURNE_SERVER_BIN=~/.cache/nocturne-target/main/debug/nocturne-server
   pnpm exec playwright test --project=e2e topology.spec.ts`.
+* `tests/topology.networks.shots.ts`: the same drawing and answers with a
+  real network, its lab and a second lab with a very long name, both themes,
+  1440, 1280 and 900 pixels wide, into `tests/shots/topology-networks/`.
 * `tests/topology.shots.ts`: 46 PNGs into `tests/shots/topology/` (23 per
   theme: both themes, 1440×900 and 1280×720, dock open and closed, and from
   this pass the load at a zoom where it is written out, a link's load in the

@@ -6,7 +6,8 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError } from '@/api/errors';
 import type {
   Graph,
@@ -18,8 +19,14 @@ import type {
   Trace,
 } from '@/api/types/topology';
 import { HostPanel, type HostPanelProps } from './HostPanel';
+import { Inspector } from './Inspector';
 import { PathPanel, type PathPanelProps } from './PathPanel';
 import { Warnings } from './Warnings';
+
+// What a device is connected to; nothing here is a device.
+vi.mock('@/api/hooks', () => ({
+  useRpc: () => ({ data: undefined, isPending: false, isError: false, error: null }),
+}));
 
 const campus: LabNetwork = { lab_id: 'l1', name: 'Campus' };
 
@@ -248,6 +255,44 @@ describe('trace a path', () => {
     expect(words()).toContain('This is about the lab Campus.');
     render(panel({ trace: trace(campus, []), graph: graph([simulated('Campus/SW1')]) }));
     expect(words()).not.toContain('This is about');
+  });
+});
+
+describe('something that is not in the inventory', () => {
+  const added: string[] = [];
+  const nothing = () => undefined;
+  const inspector = (seen: Node) => (
+    <MemoryRouter>
+      <Inspector
+        graph={graph([seen])}
+        node={seen}
+        link={null}
+        onClose={nothing}
+        onTraceFrom={nothing}
+        onTraceBetween={nothing}
+        onPin={nothing}
+        onAddToInventory={(node) => added.push(node.name)}
+        onDeleteManual={nothing}
+        onSelectNode={nothing}
+      />
+    </MemoryRouter>
+  );
+  const seen = (id: string, extra: Partial<Node> = {}): Node => {
+    const { device_id: _none, ...neighbour } = node(id, { name: 'ap-lobby', unmanaged: true });
+    return { ...neighbour, ...extra };
+  };
+
+  it('can be added where a real switch reported it', () => {
+    render(inspector(seen('u:ap-lobby')));
+    expect(words()).toContain('A neighbour protocol reported this device');
+    press('Add as a device…');
+    expect(added).toEqual(['ap-lobby']);
+  });
+
+  it('is the lab’s where only a lab has seen it, and there is nothing to add', () => {
+    render(inspector(seen('u:ap-lobby@l1', { lab: true, network: campus })));
+    expect(words()).toContain('A device of the lab Campus reported this neighbour.');
+    expect(words()).not.toContain('Add as a device…');
   });
 });
 
