@@ -6,6 +6,7 @@
 
 use nocturne_app::{App, AppError, AppResult};
 use nocturne_cabling::ident::Ref;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::prepare::Prepared;
@@ -67,16 +68,37 @@ pub fn is_what_was_shown(app: &App, shown: &str, prepared: &Prepared) -> AppResu
         return Ok(());
     }
     let step: i64 = step.parse().unwrap_or(0);
+    let is_later = |of: &Ref| {
+        let row = prepared.base.records.row(of);
+        row.is_some_and(|row| row.rev > step)
+    };
     let moved: Vec<Ref> = prepared
         .changes
         .iter()
-        .filter(|change| change.before.as_ref().is_some_and(|row| row.rev > step))
         .map(|change| change.of.clone())
+        .filter(is_later)
         .collect();
-    if moved.is_empty() {
-        return Err(AppError::conflict(
-            "What these names lead to has changed since you looked. Look at it again.",
-        ));
+    if !moved.is_empty() {
+        return Err(super::changed_since(app, &moved, prepared)?);
     }
-    Err(super::changed_since(app, &moved, prepared)?)
+    // Nobody touched the rows it would write: somebody was quicker with what
+    // it would take, a socket or a name.
+    if let Some((of, why)) = prepared.in_the_way.iter().find(|(of, _)| is_later(of)) {
+        let row = super::moved_row(app, of, prepared)?;
+        let by = row.by.as_deref().unwrap_or("Somebody");
+        let on = row
+            .at
+            .map_or_else(String::new, |at| format!(" on {}", super::day(at)));
+        return Err(
+            AppError::conflict(format!("{why} {by} was quicker{on}."))
+                .with_details(json!({ "rows": [row] })),
+        );
+    }
+    let why = match prepared.answer.first_stop() {
+        Some(stop) => format!("since you looked: {}", stop.text),
+        None => "since you looked. Look at it again.".into(),
+    };
+    Err(AppError::conflict(format!(
+        "What these names lead to has changed {why}"
+    )))
 }

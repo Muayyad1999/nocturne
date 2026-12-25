@@ -480,17 +480,11 @@ fn why_refused(app: &App, refused: &Refused) -> AppError {
 /// The history has it; now the audit trail, and whoever is looking.
 fn tell(app: &App, prepared: &Prepared, step: i64, head: &Head) {
     let refs: Vec<&Ref> = head.refs.iter().map(|named| &named.of).collect();
-    app.audit(
-        prepared.action,
-        None,
-        prepared.title.clone(),
-        json!({
-            "step": step,
-            "refs": refs,
-            "count": head.count,
-            "undoes": prepared.undoes,
-        }),
-    );
+    let mut detail = json!({ "step": step, "refs": refs, "count": head.count });
+    if let Some(undoes) = prepared.undoes {
+        detail["undoes"] = json!(undoes);
+    }
+    app.audit(prepared.action, None, prepared.title.clone(), detail);
     let (mut devices, mut places) = (Vec::new(), Vec::new());
     let mut more = head.count > head.refs.len();
     let mut add = |all: &mut Vec<String>, id: String| {
