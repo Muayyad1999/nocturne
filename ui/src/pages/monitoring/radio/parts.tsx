@@ -13,7 +13,7 @@ import { cx } from '@/lib/cx';
 import shared from '../Monitoring.module.css';
 import { severityLabel, severityTone } from '../vocab';
 import styles from './Radio.module.css';
-import { airText, sentence, UNVERIFIED } from './words';
+import { airText, instruction, sentence, UNVERIFIED } from './words';
 
 /** Two short lines in one cell of a table. */
 export function Two({
@@ -156,7 +156,7 @@ export function Notices({ status, linkId, nameOf }: NoticesProps) {
           }
         >
           <p className={styles.quiet}>{sentence(entry.why)}</p>
-          <p className={styles.text}>{sentence(entry.what_to_do)}</p>
+          <p className={styles.text}>{instruction(entry.what_to_do)}</p>
         </Notice>
       ))}
 

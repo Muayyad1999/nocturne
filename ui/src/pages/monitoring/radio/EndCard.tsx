@@ -21,14 +21,11 @@ import { leftovers, listOf, whyNoDrill, whyNoPrepare, whyNoSurvey, type Names, t
 import { figuresOf } from './figures';
 import { AskButtons, type AskEntry } from './parts';
 import styles from './Radio.module.css';
-import { airText, dbm, ended, MANAGEABLE, REACH_LABEL, REACH_TONE, sentence, stackText } from './words';
-
-/** Old enough that a figure should not be taken for the present one, in milliseconds. */
-const OLD = 3_600_000;
+import { airText, dbm, ended, isOld, MANAGEABLE, REACH_LABEL, REACH_TONE, sentence, stackText } from './words';
 
 function ReadAt({ what, at }: { what: string; at: number | null | undefined }) {
   if (at == null) return <>{what} not read yet</>;
-  const old = Date.now() - at > OLD;
+  const old = isOld(at);
   return (
     <span className={old ? styles.old : undefined}>
       {what} {old ? 'last read' : 'read'} <TimeAgo at={at} />

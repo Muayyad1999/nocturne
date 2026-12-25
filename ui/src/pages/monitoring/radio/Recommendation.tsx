@@ -123,7 +123,7 @@ function Verdict({ evaluation, names }: { evaluation: Evaluation; names: Names }
   return (
     <>
       <div className={styles.verdict}>
-        <StatusPill tone={said.tone}>{evaluation.trial && evaluation.decision === 'proposal' ? 'Trial' : PILL[said.tone]}</StatusPill>
+        <StatusPill tone={said.tone}>{said.tone === 'info' && evaluation.trial ? 'Trial' : PILL[said.tone]}</StatusPill>
         <p className={styles.verdictText}>{said.sentence}</p>
       </div>
       <p className={styles.quiet} data-testid="evaluated-at">

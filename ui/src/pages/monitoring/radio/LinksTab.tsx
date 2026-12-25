@@ -67,6 +67,7 @@ import {
   decibels,
   gainText,
   isFirstSeen,
+  isOld,
   megahertz,
   MOVED_BY,
   MOVED_SHORT,
@@ -402,7 +403,7 @@ function LinksTable({
       align: 'right',
       // The end that hears worse is the one to look at first.
       sortValue: (row) => worse(row.master.signal_dbm, row.slave.signal_dbm),
-      cell: (row) => <Pair master={row.master.signal_dbm} slave={row.slave.signal_dbm} format={dbm} />,
+      cell: (row) => <Pair row={row} of={(end) => end.signal_dbm} format={dbm} />,
     },
     {
       id: 'snr',
@@ -410,7 +411,7 @@ function LinksTable({
       width: 78,
       align: 'right',
       sortValue: (row) => worse(row.master.snr_db, row.slave.snr_db),
-      cell: (row) => <Pair master={row.master.snr_db} slave={row.slave.snr_db} format={decibels} />,
+      cell: (row) => <Pair row={row} of={(end) => end.snr_db} format={decibels} />,
     },
     {
       id: 'quality',
@@ -418,9 +419,7 @@ function LinksTable({
       width: 94,
       align: 'right',
       sortValue: (row) => worse(row.master.quality_pct, row.slave.quality_pct),
-      cell: (row) => (
-        <Pair master={row.master.quality_pct} slave={row.slave.quality_pct} format={(value) => formatPercent(value)} />
-      ),
+      cell: (row) => <Pair row={row} of={(end) => end.quality_pct} format={(value) => formatPercent(value)} />,
     },
     {
       id: 'moved',
@@ -486,15 +485,20 @@ function endText(end: EndBrief): string {
   return end.device_name ?? (end.seen_as ? airText(end.seen_as) : (end.mac ?? 'not named'));
 }
 
-/** Which radio it is and how it is reached. Of the two, the name gives way: the way decides what can be done. */
+/**
+ * Which radio it is and how it is reached. Of the two, the name gives way: the
+ * way decides what can be done. A radio that has not been read for a while has
+ * that in its place, because the figures beside it are of then.
+ */
 function End({ role, end }: { role: string; end: EndBrief }) {
   const text = [endText(end), end.interface].filter(Boolean).join(' ');
   const way = reachShort(end);
+  const last = end.manageable !== 'not_in_inventory' && isOld(end.read_at) ? `last read ${formatRelative(end.read_at)}` : null;
   return (
-    <span className={styles.radio} title={`${role}: ${text}, ${way}`}>
+    <span className={styles.radio} title={`${role}: ${[text, way, last].filter(Boolean).join(', ')}`}>
       <span className="visually-hidden">{role}: </span>
       <span className={styles.cut}>{text}</span>
-      <span className={styles.way}> · {way}</span>
+      <span className={cx(styles.way, last && styles.old)}> · {last ?? way}</span>
     </span>
   );
 }
@@ -542,17 +546,25 @@ function NotRead() {
 }
 
 function Pair({
-  master,
-  slave,
+  row,
+  of,
   format,
 }: {
-  master: number | null | undefined;
-  slave: number | null | undefined;
+  row: LinkSummary;
+  of: (end: EndBrief) => number | null | undefined;
   format: (value: number) => string;
 }) {
-  const one = (value: number | null | undefined, role: string) =>
-    value == null ? <NotRead /> : <span title={`At the ${role}`}>{format(value)}</span>;
-  return <Two align="right" first={one(master, 'master')} second={one(slave, 'slave')} />;
+  const one = (end: EndBrief, role: string) => {
+    const value = of(end);
+    if (value == null) return <NotRead />;
+    const old = isOld(end.read_at);
+    return (
+      <span className={old ? styles.old : undefined} title={`At the ${role}${old ? `, read ${formatRelative(end.read_at)}` : ''}`}>
+        {format(value)}
+      </span>
+    );
+  };
+  return <Two align="right" first={one(row.master, 'master')} second={one(row.slave, 'slave')} />;
 }
 
 function State({ row }: { row: LinkSummary }) {

@@ -1,0 +1,400 @@
+// @vitest-environment happy-dom
+/**
+ * The page of one radio link: the states of it that must read differently,
+ * and what a page that shows yesterday's figures, or half of a link, may not
+ * leave out.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChartMark } from '@/design/TimeSeriesChart';
+import { evaluation, ladder, NOW, proof, Refusal, type RadioWorld } from '../../../../tests/support/radio';
+import { emit, newWorld } from '../../../../tests/support/radioClient';
+import { control, controls, fill, later, mount, press, rowsOf, text, unmount, where } from '../../../../tests/support/radioScreen';
+import { RadioLinkPage } from '.';
+import type { ChartLine } from '../MetricChart';
+import { UNVERIFIED } from './words';
+
+vi.mock('@/api/client', async () => (await import('../../../../tests/support/radioClient')).client);
+
+/** What the page has drawn. The drawing itself is `MetricChart.test.tsx`'s and `marks.test.tsx`'s. */
+const drawn = new Map<string, { of?: string; lines: readonly ChartLine[]; marks?: readonly ChartMark[] }>();
+vi.mock('../MetricChart', () => ({
+  MetricChart: ({ title, subtitle, lines, marks }: { title: string; subtitle?: string; lines: readonly ChartLine[]; marks?: readonly ChartMark[] }) => {
+    drawn.set(title, { of: subtitle, lines, marks });
+    return <figure aria-label={title} />;
+  },
+}));
+
+let world: RadioWorld;
+const back = vi.fn();
+
+beforeEach(() => {
+  world = newWorld();
+  drawn.clear();
+  back.mockClear();
+});
+afterEach(unmount);
+
+const open = (id = 'rl-tower') => mount(<RadioLinkPage id={id} onBack={back} />, `/monitoring/radio?link=${id}`);
+
+/** The part of the page under a heading. */
+function panel(title: string): HTMLElement {
+  const heading = [...document.querySelectorAll('h2, h3')].find((entry) => entry.textContent?.startsWith(title));
+  const found = heading?.closest('section');
+  if (!found) throw new Error(`there is no panel “${title}”; there are: ${[...document.querySelectorAll('h2, h3')].map((entry) => entry.textContent).join(' | ')}`);
+  return found;
+}
+
+describe('the two ends', () => {
+  it('stand side by side, every figure with the age of the read it is from', async () => {
+    await open();
+    expect(text(panel('Master: TOWER-A'))).toContain('Radio and peer read 2m ago');
+    expect(text(panel('Slave: TOWER-B'))).toMatch(/Signal it receives−61\sdBm/);
+    expect(text(panel('Slave: TOWER-B'))).toContain('Reached through its own link');
+  });
+
+  it('say that a figure is old, and that the peer was read at another time than the radio', async () => {
+    const { detail } = world.find('rl-tower');
+    Object.assign(detail.ends[0], { read_at: NOW - 3 * 3_600_000, peers_read_at: NOW - 60_000 });
+    await open();
+    expect(text(panel('Master: TOWER-A'))).toContain('Radio last read 3h ago, its peer read 1m ago');
+  });
+
+  it('keep a read that failed apart from one that a change holds back, and from a radio never read', async () => {
+    const { detail } = world.find('rl-tower');
+    detail.ends[0].read_error = 'held by the change ch-5, which is applying';
+    Object.assign(detail.ends[1], { read_at: null, peers_read_at: null, radio: null, peer: null });
+    await open();
+    expect(text(panel('Master: TOWER-A'))).toContain('Not read at the latest attempt: held by the change ch-5, which is applying. What is shown is from 2m ago.');
+    expect(text(panel('Slave: TOWER-B'))).toContain('Radio not read yet');
+  });
+
+  it('are honest about one that is not in the inventory: nothing is read from it, and it can be added', async () => {
+    await open('rl-barn');
+    const slave = panel('Slave: barn-cpe');
+    expect(text(slave)).toContain('Not in the inventory, so nothing is read from this end and what stands here is what GATE-N reports of it.');
+    expect(control('Add the device', slave).getAttribute('href')).toBe('/devices');
+    expect(text(slave)).not.toContain('Not read');
+  });
+
+  it('call an end that no survey can be made at a blind one', async () => {
+    await open();
+    expect(text(panel('Slave: TOWER-B'))).toContain('blind end');
+    expect(text(panel('Master: TOWER-A'))).not.toContain('blind end');
+  });
+
+  it('say how the way was worked out, and what could not be seen of it', async () => {
+    await open();
+    expect(text(panel('Master: TOWER-A'))).toContain('What could not be seen on the way:ROUTER-7 has no command line');
+    expect(text(panel('Slave: TOWER-B'))).toContain('Every step of the way could be read.');
+  });
+
+  it('say that the way did not hold when the channel was last changed', async () => {
+    world.find('rl-tower').detail.reach[0].last_test = { change_id: 'ch-77', at: NOW - 9 * 86_400_000, passed: false, seen: 'TOWER-A answered nothing for 40 s' };
+    await open();
+    expect(text(panel('Master: TOWER-A'))).toContain('A channel change 9d ago did not bear this out: TOWER-A answered nothing for 40 s.');
+  });
+
+  it('never let the name a radio gave itself turn the page around', async () => {
+    const { detail } = world.find('rl-barn');
+    detail.link.ends[1].seen_as = 'cpe\u202etxt.exe';
+    await open('rl-barn');
+    expect(text()).not.toContain('\u202e');
+    expect(text(panel('Slave: cpe\ufffdtxt.exe'))).toBeTruthy();
+  });
+});
+
+describe('a read that was never checked against a real device', () => {
+  it('is said above everything that is built on it, with what has not been checked', async () => {
+    await open();
+    const note = document.querySelector('[role="note"]');
+    expect(note?.textContent).toContain(UNVERIFIED);
+    expect(note?.textContent).toContain('the revert of a wireless radio');
+    const first = panel('Master: TOWER-A');
+    expect(note && note.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('is not said of a link that has none', async () => {
+    await open('rl-depot');
+    expect(text()).not.toContain(UNVERIFIED);
+  });
+});
+
+describe('the recommendation', () => {
+  const said = () => text(panel('Recommendation'));
+
+  it('is a sentence, with what holds it, what is assumed, and who decides', async () => {
+    await open();
+    expect(said()).toContain('Try 5795/40: a trial, because the evidence for it has gaps.');
+    expect(said()).toContain('Evaluated 8h ago.');
+    expect(said()).toContain('What the evidence lacksNo survey here measures airtime: TOWER-A decoded networks and nothing else.');
+    expect(said()).toContain('Assumed, because nobody measured it');
+    expect(said()).toContain('5795/40: not a radar channel.');
+    expect(said()).toContain('Nocturne does not change this link by itself: every change is a plan you approve in Changes.');
+  });
+
+  it('is not the last good one when the latest evaluation failed', async () => {
+    world.find('rl-tower').detail.evaluation = evaluation('rl-tower', { ok: false, error: 'no traffic was read since Tuesday' });
+    await open();
+    expect(said()).toContain('FailedThe last evaluation failed, so there is no recommendation.');
+    expect(said()).toContain('No traffic was read since Tuesday.');
+    expect(said()).not.toContain('What the evidence lacks');
+    expect(controls('Move to 5795/40…')).toEqual([]);
+  });
+
+  it('is not there yet, and then says when there will be one', async () => {
+    await open('rl-barn');
+    expect(said()).toContain('Not evaluated yetEvery link is evaluated each day at 12:00, and whenever a survey of it is stored.');
+  });
+
+  it('is not made for a link whose evaluation is switched off, nor by a build that cannot', async () => {
+    world.find('rl-barn').detail.link.policy.evaluate = false;
+    await open('rl-barn');
+    expect(said()).toContain('Evaluation is switched off in the settings of this link.');
+    unmount();
+    world.methods.delete('radio.evaluate');
+    await open('rl-barn');
+    expect(said()).toContain('No recommendation in this build');
+    expect(controls('Evaluate now')).toEqual([]);
+  });
+
+  it('is worked out again on request, and the page shows the new one', async () => {
+    await open();
+    await press('Evaluate now');
+    expect(world.asked('radio.evaluate')).toEqual([{ link_id: 'rl-tower' }]);
+    await later(100);
+    expect(document.querySelector('[data-testid="evaluated-at"]')?.textContent).toMatch(/Evaluated (just now|0s ago|now)/);
+  });
+
+  it('puts making the slave ready before the move that needs it, each with what stops it', async () => {
+    await open();
+    const add = control('Add 5785 MHz to the slave’s list…') as HTMLButtonElement;
+    const move = control('Move to 5795/40…') as HTMLButtonElement;
+    expect(add.compareDocumentPosition(move) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect([add.disabled, move.disabled]).toEqual([true, true]);
+    const reason = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent;
+    expect(reason(add)).toBe('The revert has not been shown to work on TOWER-B. Test it first: nothing is changed on a radio whose way back is unproven.');
+    expect(reason(move)).toContain('A move waits for a passed test of the revert: the revert has not been tested on TOWER-B since its upgrade to 7.16.');
+  });
+});
+
+describe('a link that is held', () => {
+  it('says why, where a person looks first', async () => {
+    await open('rl-school');
+    expect(text()).toContain('Held: nothing is done with this linkMAST-2 chooses its own channel, so Nocturne watches this link and does not move it.');
+  });
+});
+
+describe('the charts', () => {
+  it('are of the signal, the noise ratio, the quality, the rates and the frequency, with every move marked', async () => {
+    await open();
+    expect([...drawn.keys()]).toEqual(['Signal', 'Signal-to-noise', 'Quality', 'Rate in use', 'Frequency']);
+    for (const { marks } of drawn.values()) {
+      // The read that found the link is no move.
+      expect(marks?.map((mark) => mark.label)).toEqual(['to 5755/40', 'to 5805/40']);
+    }
+    expect(drawn.get('Signal')?.lines.map((line) => line.label)).toEqual(['TOWER-A', 'TOWER-B']);
+  });
+
+  it('that are not there are named, with the reason', async () => {
+    const { detail } = world.find('rl-tower');
+    for (const end of detail.ends) end.not_available = ['quality'];
+    await open();
+    expect(drawn.has('Quality')).toBe(false);
+    expect(text(panel('History of the signal'))).toContain('Not charted: quality (no such figure on wireless');
+  });
+
+  it('say so when nothing is recorded, instead of being empty', async () => {
+    world.overrides['metrics.series'] = () => [];
+    await open();
+    expect(text(panel('History of the signal'))).toContain('Nothing is recorded of this link yet');
+  });
+
+  it('are read again when one of the two radios was, and not for another', async () => {
+    await open();
+    const reads = () => world.asked('metrics.series').length;
+    const before = reads();
+    emit('monitor.radio.updated', { device_id: 'd-gate' });
+    await later(3_000);
+    expect(reads()).toBe(before);
+    emit('monitor.radio.updated', { device_id: 'd-tower-b' });
+    await later(3_000);
+    expect(reads()).toBeGreaterThan(before);
+  });
+});
+
+describe('the evidence', () => {
+  it('says for each end how many hours of the week were read, and that the others are not known', async () => {
+    await open();
+    const readout = document.querySelector('[data-testid="week-readout"]')?.textContent ?? '';
+    expect(readout).toMatch(/TOWER-A: \d+ of 168 hours read on this channel, .*7 with nothing recorded\./);
+    expect(readout).toMatch(/TOWER-B: \d+ of 168 hours read on this channel, .*33 with nothing recorded\./);
+  });
+
+  it('lists the surveys with their hours, what they measured and what they covered; a failed one has its reason', async () => {
+    await open();
+    const [latest, failed] = rowsOf('Surveys of this link');
+    expect(latest?.slice(1, 6)).toEqual(['TOWER-A', 'Busy hours', 'Networks', '4 channels', '14s']);
+    expect(failed?.slice(1)).toEqual([
+      'TOWER-A',
+      'Not worked out',
+      'Networks',
+      'Coverage not known',
+      'Could not be measured',
+      'Failed: TOWER-A did not answer inside the time the scan was given.',
+    ]);
+  });
+
+  it('says of an end that was never surveyed that nobody knows, and why it cannot be', async () => {
+    await open();
+    expect(text(panel('Evidence'))).toContain(
+      'TOWER-B was never surveyed. What is on other channels there is unknown, which is not the same as quiet. TOWER-B is reached through its own link.',
+    );
+  });
+
+  it('opens a survey, and does not call a channel quiet on which nothing was decoded', async () => {
+    await open();
+    await press(rowsOf('Surveys of this link')[0]?.[0] ?? '');
+    expect(world.asked('radio.surveys').at(-1)).toEqual({ id: 'sv-1' });
+    // Strongest first; a name from the air cannot turn the row around; one of the networks is the person's own.
+    expect(rowsOf('Networks this survey decoded').map((cells) => cells.slice(0, 3))).toEqual([
+      ['5765/20', expect.stringMatching(/52\sdBm/), 'nr-sector · SECTOR-1yours'],
+      ['5775/40', expect.stringMatching(/66\sdBm/), 'free\ufffdwifi'],
+      ['5745/20', expect.stringMatching(/78\sdBm/), 'Harbour WISP 3 · hw-sector-3'],
+    ]);
+    // 5785 is under the wide network at 5775, so only 5795 heard nothing.
+    expect(text()).toContain('Nothing was decoded on 5795 MHz. That is not the same as quiet');
+    expect(text()).toContain('Left outThis link’s own other end (48:8f:5a:00:00:02)');
+  });
+});
+
+describe('the ladder', () => {
+  const rungs = () => [...panel('What has been shown to work').querySelectorAll('ol > li')].map((entry) => text(entry as HTMLElement));
+
+  it('says which steps are done and what the next one needs', async () => {
+    await open();
+    expect(rungs()).toHaveLength(4);
+    expect(rungs()[0]).toMatch(/^Observedone/);
+    expect(rungs()[2]).toMatch(/^Test the revertnext/);
+    expect(rungs()[2]).toContain('The revert has not been tested on TOWER-B since its upgrade to 7.16.');
+    expect(rungs()[3]).toMatch(/^Supervised movesnot yet/);
+    expect(rungs()[3]).toContain('There is no step after this one: nothing is changed without a person.');
+  });
+
+  it('keeps a proof that no longer counts, and says why it does not', async () => {
+    await open();
+    expect(rungs()[2]).toContain('No longer counts: the software of TOWER-B is 7.16 now, and it was tested on 7.15.3.');
+  });
+
+  it('does not let half a test read like a whole one', async () => {
+    world.find('rl-tower').detail.proofs = [
+      proof('half', { stages: { frame: true, real_line: false } }),
+      proof('lent', { stages: { frame: true, real_line: false }, real_line_from: 'pr-9' }),
+    ];
+    await open();
+    expect(rungs()[2]).toContain('so this is half a proof');
+    expect(rungs()[2]).toContain('it was seen to work on another radio of the same role and software');
+  });
+
+  it('does not hold a move back for a survey that was never made: surveys inform and gate nothing', async () => {
+    world.find('rl-tower').detail.ladder = ladder(null, 'neither end has been surveyed', 'the revert has not been tested on TOWER-A', 'the revert has to be tested first');
+    await open();
+    expect(rungs()[1]).toMatch(/^Surveynot yet/);
+    expect(rungs()[2]).toMatch(/^Test the revertnext/);
+  });
+});
+
+describe('the history of moves', () => {
+  it('has what was predicted against what came of it, and claims nothing for a move that was not planned here', async () => {
+    await open();
+    expect(rowsOf('Moves of this link')).toEqual([
+      ['13h ago', '5805/40 to 5755/40', expect.stringContaining('outside Nocturne'), 'Not planned here', 'Not planned here', ''],
+      ['9d ago', '5755/40 to 5805/40', 'a change approved in Nocturne', '+18% of its need', '+11% of its need', 'held up over 48 hours'],
+      ['1mo ago', 'First seen on 5755/40', '', '', '', ''],
+    ]);
+  });
+});
+
+describe('a page that cannot be brought up to date', () => {
+  it('says that the link is gone when it was deleted, also while the page is open', async () => {
+    await open();
+    world.links = world.links.filter((entry) => entry.detail.link.id !== 'rl-tower');
+    emit('radio.link.changed', { id: 'rl-tower' });
+    await later(3_000);
+    expect(text()).toContain('This link is no longer there');
+    expect(text()).not.toContain('Recommendation');
+    await press('Show every link');
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it('says why it could not be read, and is read again on request', async () => {
+    world.overrides['radio.link.get'] = () => {
+      throw new Refusal('internal', 'the store is busy');
+    };
+    await open();
+    expect(text()).toContain('This link could not be readthe store is busy');
+    delete world.overrides['radio.link.get'];
+    await press('Try again');
+    expect(text(panel('Master: TOWER-A'))).toBeTruthy();
+  });
+
+  it('keeps what it had, and says from when it is', async () => {
+    await open();
+    world.overrides['radio.link.get'] = () => {
+      throw new Refusal('internal', 'the store is busy');
+    };
+    await later(5 * 60_000);
+    expect(text()).toMatch(/This page could not be brought up to date \(the store is busy\)\. What it shows is from 5m ago\./);
+    expect(text(panel('Master: TOWER-A'))).toBeTruthy();
+  });
+
+  it('says what could not be asked, for that is not known here', async () => {
+    world.find('rl-tower').detail.gaps = ['the ladder: this build has no change engine'];
+    await open();
+    expect(text()).toContain('What could not be asked, and is therefore not known here:The ladder: this build has no change engine.');
+  });
+});
+
+describe('a build that plans nothing', () => {
+  it('says so once, and shows no button that would fail', async () => {
+    for (const method of ['radio.survey.request', 'radio.retune.propose', 'radio.prepare.propose', 'radio.drill.propose', 'radio.guard.remove.propose']) {
+      world.methods.delete(method);
+    }
+    await open();
+    expect(text()).toContain('It has no way to plan a change of one');
+    for (const name of ['Survey this end…', 'Test the revert…', 'Add to the slave’s list…', 'Move to another channel…']) {
+      expect(controls(name)).toEqual([]);
+    }
+    expect([...world.unknown]).toEqual([]);
+  });
+});
+
+describe('what a person says about the link', () => {
+  it('is deleted only after a question that says what is forgotten and what is not touched', async () => {
+    await open();
+    await press('More');
+    await press('Delete the link…');
+    expect(text()).toContain('The radios are not touched.');
+    expect(world.asked('radio.link.delete')).toEqual([]);
+    await press('Delete the link');
+    expect(world.asked('radio.link.delete')).toEqual([{ id: 'rl-tower' }]);
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it('is saved with an emptied rate as none, so that the old one does not stay', async () => {
+    world.find('rl-tower').detail.link.policy = { committed_down_bps: 40_000_000, committed_up_bps: 10_000_000, exclude_mhz: [[5600, 5650]], evaluate: true };
+    await open();
+    await press('Settings…');
+    await fill('TOWER-A to TOWER-B', '');
+    await press('Save');
+    expect(world.asked('radio.link.save')).toEqual([
+      {
+        id: 'rl-tower',
+        name: 'TOWER-A to TOWER-B',
+        sync_group: null,
+        policy: { committed_down_bps: null, committed_up_bps: 10_000_000, exclude_mhz: [[5600, 5650]], evaluate: true },
+      },
+    ]);
+    expect(where()).toBe('/monitoring/radio?link=rl-tower');
+  });
+});

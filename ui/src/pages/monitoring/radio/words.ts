@@ -448,8 +448,8 @@ export function needText({ need }: Pick<Evaluation, 'need'>): string {
   return `${formatRate(need.down_bps)} from the master and ${formatRate(need.up_bps)} from the slave, ${from}.`;
 }
 
-/** First words that are no name: a device called `tower-a` keeps its small letter. */
-const ORDINARY = /^(?:an?|cannot|how|its?|neither|no|nothing|one|only|paired|seen|the|there|this|two|what|which|why)\b/;
+/** First words that are no name: a device called `tower-a`, or `one-2`, keeps its small letter. */
+const ORDINARY = /^(?:an?|cannot|how|its?|neither|no|nothing|one|only|paired|seen|the|there|this|two|what|which|why)(?=[\s,:;])/;
 
 /** The backend's words with a full stop, for after a colon: `no station is registered on TOWER-B wlan1.` */
 export function ended(text: string): string {
@@ -461,4 +461,15 @@ export function ended(text: string): string {
 export function sentence(text: string): string {
   const said = ended(text);
   return ORDINARY.test(said) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
+}
+
+/** What a person is told to do instead: it starts with a verb, and that can be any. */
+export function instruction(text: string): string {
+  const said = ended(text);
+  return /^[a-z]+\s/.test(said) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
+}
+
+/** Old enough that a figure must not be taken for the present one. */
+export function isOld(at: number | null | undefined): at is number {
+  return at != null && Date.now() - at > 3_600_000;
 }

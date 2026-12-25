@@ -13,6 +13,7 @@ import {
   ended,
   endName,
   gainText,
+  instruction,
   isFirstSeen,
   megahertz,
   movedFrom,
@@ -262,7 +263,12 @@ describe('the backend’s words on a page', () => {
 
   it('leave the name of a device as it is written', () => {
     expect(sentence('tower-a is set to 5745 and is on 5500')).toBe('tower-a is set to 5745 and is on 5500.');
-    expect(sentence('note-7 does not answer')).toBe('note-7 does not answer.');
+    expect(sentence('one-2 does not answer')).toBe('one-2 does not answer.');
+  });
+
+  it('tell a person what to do with a capital, whatever verb they begin with', () => {
+    expect(instruction('choose another channel by hand')).toBe('Choose another channel by hand.');
+    expect(instruction('tower-a must be moved by hand')).toBe('tower-a must be moved by hand.');
   });
 
   it('are cleaned like everything that came from a device', () => {

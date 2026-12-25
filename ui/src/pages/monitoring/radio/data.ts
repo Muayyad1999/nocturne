@@ -32,6 +32,7 @@ import type {
 import { confirm } from '@/design/Dialog';
 import { plural } from '@/lib/format';
 import { useDevices } from '../data';
+import { airText } from './words';
 
 /** Every event that changes what the feature says about its links. */
 const LINK_EVENTS = [
@@ -210,7 +211,9 @@ export function useRadioLink(id: string) {
 /** A link's name for the header, from the same cached answer as its page. */
 export function useLinkName(id: string | null): string | undefined {
   const link = useRpc<LinkDetail>('radio.link.get', { id: id ?? '' }, { enabled: id !== null });
-  return id === null ? undefined : link.data?.link.name;
+  const name = id === null ? undefined : link.data?.link.name;
+  // A link Nocturne paired by itself is called by its ends, and one of them may have named itself.
+  return name === undefined ? undefined : airText(name);
 }
 
 export function useSurveys(linkId: string) {
