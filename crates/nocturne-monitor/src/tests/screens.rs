@@ -10,6 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use nocturne_app::inventory::{self, DeviceFilter};
 use serde_json::{Value, json};
 
 use super::listeners;
@@ -20,6 +21,7 @@ use crate::db::{
 };
 use crate::model::{Alert, Channel, Severity};
 use crate::notify::BUILTIN_SCREENS;
+use crate::state::MonitorState;
 use crate::testing::{Harness, ManualClock};
 
 /// What every refusal of a URL, a password, a mail server or a receiver on a
@@ -176,6 +178,9 @@ async fn ends(
 ///
 /// The last thing it does is to say that checks stopped counting, if it came
 /// across a device nobody monitors; so one is put there.
+///
+/// A poll would find the change as well. None is due from here on: every
+/// device counts as polled just now, and the clock stands still.
 async fn start(harness: &Harness) {
     let unmonitored = harness
         .device("OFF", "10.0.0.99", json!({"monitor": {"enabled": false}}))
@@ -187,6 +192,11 @@ async fn start(harness: &Harness) {
         json!({"device_id": unmonitored, "notify": []}),
     )
     .await;
+    let state = harness.app.state::<MonitorState>();
+    let now = state.monotonic();
+    for row in inventory::list(&harness.app, &DeviceFilter::default()).expect("the inventory") {
+        state.device(&row.device.id, |runtime| runtime.last_poll_mono = Some(now));
+    }
     let mut events = harness.app.subscribe();
     crate::scheduler::spawn(&harness.app);
     loop {
@@ -1627,7 +1637,7 @@ async fn a_deletion_pushed_off_the_bus_still_ends_what_rings_about_the_device() 
 
     // All of it without letting anybody else run in between, on a runtime
     // of one thread: the deletion, and then more than the bus keeps.
-    nocturne_app::inventory::delete(&harness.app, &devices[..1]).unwrap();
+    inventory::delete(&harness.app, &devices[..1]).unwrap();
     let mut behind = harness.app.subscribe();
     while !matches!(
         behind.try_recv(),
@@ -2376,7 +2386,7 @@ fn start_at(dir: &std::path::Path) -> nocturne_app::App {
         .expect("an application on disk");
     nocturne_app::init(&mut builder);
     crate::init(&mut builder);
-    builder.state(crate::state::MonitorState::fake(
+    builder.state(MonitorState::fake(
         Arc::new(ManualClock::new(crate::testing::epoch())),
         Arc::new(crate::testing::FakeProbe::default()),
         Arc::new(crate::testing::FakeSnmp::default()),
@@ -2580,9 +2590,7 @@ async fn what_the_application_closed_too_soon_to_end_is_ended_at_the_next_start(
         })
         .unwrap();
     assert_ne!(
-        nocturne_app::inventory::get(&app, unreadable)
-            .unwrap_err()
-            .code,
+        inventory::get(&app, unreadable).unwrap_err().code,
         "not_found"
     );
     stop(app).await;
