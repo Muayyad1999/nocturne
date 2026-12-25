@@ -29,9 +29,11 @@ dead-man switch after a failed rollback, the way back in
 cameras, and people with roles (`spec-people.md`) are specified or being
 built elsewhere. Where a part touches one of them it says so, in the names
 their specifications had on 25 December, and part 13 says who comes first
-where two plans change one file. It adds no second way to a device, to an
-alert or to a person: every write to a device goes through the change
-pipeline, every notice through the monitor.
+where two plans change one file. What five testers found on 25 December, each
+with a working day to get through, is repaired from a list of its own and
+stands here only where it changes a part of this document. It adds no second
+way to a device, to an alert or to a person: every write to a device goes
+through the change pipeline, every notice through the monitor.
 
 It is long because it is a set. A builder reads "Rules every part keeps", the
 part their delivery names, and that delivery's row in the build plan. Nothing
@@ -113,7 +115,7 @@ this work.
   *later*. The server is a Windows program too, and a browser on any computer
   may open it.
 * **A list that was cut says so, and goes on.** One line under it, always the
-  same piece (`design/CutLine`, written by `base`): "500 of 1,204" [More]
+  same piece (`design/CutLine`, written by `pieces`): "500 of 1,204" [More]
   where the method pages (`cursor`, `before_id`), "The first 500 are shown.
   Narrow the filters" where it does not. A number in a heading, a chip or a
   badge comes from the engine; one that was counted in the browser says of
@@ -132,7 +134,7 @@ this work.
 * **Ask before what can be lost, not before what only reads.** Something that
   can change a device, or lose something a person made, asks. Something that
   only reads asks from 20 devices on, naming the number; below that it starts
-  at once and its message has [Stop] (part 11.17).
+  at once and its message has [Stop] (part 11.14).
 * **Screens** follow `docs/dev/spec-ui-pages.md`: a skeleton shaped like the
   content, an empty state with the one action that fills it, an error with
   its message and Retry; everything by keyboard; both themes; 1280 × 720, and
@@ -142,8 +144,10 @@ this work.
 * **What a page offers while it is closed** — commands of the palette, entries
   in the menus of a device and of a port, what the box in the header can find,
   the list of keys — stands in an `offers.ts` in that page's own folder and is
-  picked up by itself (part 13, *What `base` writes*), so that no shared list
-  is edited. A delivery that owns the folder of a page moves the page's
+  picked up by itself (part 13, *What `pieces` writes*), so that no shared list
+  is edited. A folder inside a page's may have one of its own
+  (`pages/monitoring/parents/offers.ts`), so two deliveries on one page do not
+  meet in it. A delivery that owns the folder of a page moves the page's
   commands there (11.4).
 * **A build may meet data of a later one.** The first delivery merged after a
   release that stores something the release cannot read (a new kind of check,
@@ -376,6 +380,8 @@ loopback): `a_check_is_added_run_and_seen_to_go_down`,
 `services_are_found_on_a_device_and_added_together`,
 `a_rule_about_one_check_is_made_from_the_check`,
 `the_filters_are_in_the_address_and_survive_a_reload`.
+
+Built in: `services`; `check_id` with its evaluation `base`.
 
 ---
 
@@ -758,6 +764,8 @@ the tree's order and of a device with two parents; end to end
 off in one go shows one alert with two devices behind it, and none after they
 are powered on.
 
+Built in: `parents`; the new fields `base`.
+
 ---
 
 ## 3. Maps: pictures, things that are not devices, maps in maps, live values
@@ -1038,6 +1046,8 @@ picture is put on a map, survives a reload and is in the exported SVG; a map
 per site is made and a gate opens one and Back returns; an address with `node=`
 selects it.
 
+Built in: the store `files`, all the rest `maps`.
+
 ---
 
 ## 4. More kinds of check
@@ -1209,6 +1219,9 @@ Against servers the tests start on loopback, speaking real bytes:
 `a_check_of_a_table_that_holds_communities_is_refused`,
 `trying_a_check_keeps_nothing`.
 
+Built in: `kinds`; the three words a rule can be about, with their
+evaluation, `base`.
+
 ---
 
 ## 5. Notices: again until somebody has it, quiet hours, a rise, and taking back
@@ -1266,9 +1279,10 @@ clock: 14:32 now"). In them nothing is sent, except critical alerts with
 **A title is put together in one place.** Three things want a say in it: the
 rule or the feature that raised the alert, the outage ("SW-CORE is down; 31
 devices hang on it", part 2) and the flaps (below). The alert keeps what the
-raiser said (`said`, written by `base`), and one function, `titles::of(alert)`,
-makes the title of it at every sighting, whenever an outage grows and whenever
-a port flaps again. So no sighting takes away what another part had added.
+raiser said (`said`, written by `base`), and one function, `titles::of(alert)`
+(`parents` writes it with the outage, `notices` adds the flaps), makes the
+title of it at every sighting, whenever an outage grows and whenever a port
+flaps again. So no sighting takes away what another part had added.
 
 **A rise.** A counted sighting takes what it says with it, always. When its
 severity is higher than the alert's, the channels are told `worse`: those that
@@ -1464,6 +1478,8 @@ Microsoft's page),
 `a_restart_does_not_repeat_early`,
 `who_would_be_told_agrees_with_who_is_told` (the same function answers both).
 
+Built in: `notices`; the new fields `base`.
+
 ---
 
 ## 6. A chart of any SNMP object
@@ -1623,6 +1639,9 @@ now].
 `the_newest_values_of_two_thousand_devices_come_in_one_answer`. Against
 net-snmp where it is installed: `a_real_agents_storage_table_is_recorded`.
 
+Built in: `readings`; `metrics.latest`, and the series an alert names,
+`parents`; `eq` and `ne` with their evaluation `base`.
+
 ---
 
 ## 7. Looking into a device over SNMP
@@ -1719,6 +1738,9 @@ community is wrong; it does not answer."
 `the_rows_are_there_after_leaving_the_page`,
 `a_device_named_by_a_name_is_reached`, `no_set_is_ever_sent` (the fake agent
 records every PDU).
+
+Built in: `snmp-tool`. *Chart this…* is offered when `monitor.readings.save`
+is there.
 
 ---
 
@@ -1843,6 +1865,8 @@ Engine: `a_board_with_overlapping_tiles_is_refused`,
 (`ui/tests/wall.spec.ts`): the *Outages* board of the demo campus shows a
 powered-off switch within ten seconds, full screen at 1920 × 1080 and 3840 ×
 2160, with a screenshot of each.
+
+Built in: `wall`.
 
 ---
 
@@ -2151,6 +2175,15 @@ counts it: "5 checks passed, 1 could not be made".
   (`ansible.export_playbook`, which exists).
 * *New change* writes a title until a person does: its first line and its
   devices ("switchport access vlan 20 on AS1 and 3 more").
+* **What the repaired engine says.** Its own document
+  (`docs/dev/features/changes.md`) has the names once that work is merged, and
+  what another builder has shown by then stays as it is. A line that was
+  written out: "`int fa0/1` is sent as `interface FastEthernet0/1`". Short
+  words, all refused together, each with its full form and one button that puts
+  them in. Why a device could not be planned, on its card; today only the job
+  knows, and the page says "1 device could not be planned". And in the result
+  what the device wrote in its own words: "Applied and verified. The device
+  writes two lines differently" [Show them].
 * The history of a change is read by its reference (`audit.search {reference:
   {type: "change", id}, since: the day it was made}`). **Today** (read) the
   page asks for the newest 300 entries about changes and keeps its own, so the
@@ -2193,9 +2226,15 @@ counts it: "5 checks passed, 1 could not be made".
 `a_pc_switched_off_does_not_undo_a_description`,
 `a_gateway_that_went_down_with_its_vlan_still_undoes_the_change`,
 `a_comment_on_a_routeros_port_is_applied_verified_and_can_be_undone`,
-`a_check_that_did_not_run_is_not_drawn_as_passed`. End to end: a lab switch
-with unsaved lines is saved, then restarted, and the page follows it until it
-is back.
+`a_check_that_did_not_run_is_not_drawn_as_passed`,
+`short_words_are_put_in_with_one_button`,
+`a_device_that_could_not_be_planned_says_why_on_its_card`. End to end: a lab
+switch with unsaved lines is saved, then restarted, and the page follows it
+until it is back.
+
+Built in: `changes`; defects 1 to 5 before it, with their tests; *Save it…* on
+a finding `follow-ups-2`. That the monitor and the map ask `carries_others` as
+well is one line in `parents` and one in `maps`.
 
 ---
 
@@ -2228,6 +2267,8 @@ over the components), `an_arabic_name_is_left_as_it_is`, and an end-to-end test
 that opens an incident, a note and a report with such a title and looks at the
 list, the page, the breadcrumb and the tab.
 
+Built in: `words`; the map's names and notes `maps`.
+
 ### b. The lab editor while its lab resets
 
 `Editor.tsx` answers any failed read of `labs.get` with a full-page error, and
@@ -2237,7 +2278,7 @@ and no word (seen). It becomes: the last picture stays, with a band "Resetting:
 every device is restarting from its saved configuration" and the time since it
 began; the tools are off; a read that fails while there is a picture is a line
 above it, never instead of it. The same rule goes into `useRpc`'s callers with
-a helper, `design/Kept` (`data`, `error`, `since`), used here first.
+a helper, `design/Kept` (`data`, `error`, `since`).
 
 **What would be lost is asked before it is lost.** *Stop* names the devices
 whose running configuration was never saved and asks; *Reset* and *Power off*
@@ -2252,6 +2293,8 @@ Tests: `a_lab_being_reset_keeps_its_picture`,
 `a_first_read_that_fails_is_a_page`, `a_reset_names_what_it_would_lose`,
 `powering_a_node_off_asks_for_that_node_only`.
 
+Built in: `lab`; `design/Kept` `pieces`.
+
 ### d. Types that say less than the wire
 
 `ui/src/api/types/`: `topology.ts` — `Link.util_at`, `NeighborRow.util_at`,
@@ -2259,12 +2302,14 @@ Tests: `a_lab_being_reset_keeps_its_picture`,
 there is none, `CheckCoverage.scanned_at`, `Coverage.settings_problems`,
 `ScanSummary.settings_problems`; `core.ts` — `AppInfo.local_access`
 (`changes.ts` gets `Check.not_run` with the radio links). And so that it does
-not happen again: a
-test in the suite calls the read methods the interface uses against the demo
-lab and compares the keys of each answer with a list generated from the type
-files (`ui/scripts/type-keys.mjs`, TypeScript's own parser):
-`every_key_the_engine_sends_is_in_the_types`. The suite is not a builder's to
-edit: the list's generator and the test are handed over for it.
+not happen again: a test in the suite calls the read methods the interface
+uses against the demo lab and compares the keys of each answer with a list
+generated from the type files (`ui/scripts/type-keys.mjs`, TypeScript's own
+parser): `every_key_the_engine_sends_is_in_the_types`. The suite is not a
+builder's to edit: the list's generator and the test are handed over for it.
+
+Built in: `words`; what is missing in `core.ts` `base`, in `insights.ts`
+`follow-ups-2`.
 
 ### e. Quality of service on the screen
 
@@ -2324,6 +2369,9 @@ Tests: `each_absence_of_qos_reads_differently`,
 `a_port_that_never_had_a_link_is_not_a_problem`,
 `a_port_that_had_one_last_week_is`.
 
+Built in: `qos`; *Devices → Data* `devices`; the two fields and their column
+`base`; the strip `parents`.
+
 ### f. Who looked at secrets, counted right
 
 `unredacted_config_views` and `unredacted_terminal_views` count entries of the
@@ -2358,6 +2406,8 @@ Tests: `paging_one_log_is_one_view`,
 `an_export_of_forty_devices_is_forty_views`,
 `the_same_five_do_not_ring_twice`, `an_export_hides_secrets_unless_told`.
 
+Built in: `follow-ups-1`; the default of `config.export` `twins`.
+
 ### g. Backups of a lab twin
 
 A twin of a RouterOS device runs in a simulator that speaks IOS, so its device
@@ -2381,6 +2431,8 @@ in changes (`redact.rs` and its callers in `rpc.rs`, `apply.rs`, `plan.rs` and
 Tests: `a_twins_backup_hides_what_its_source_would`, one through each of the
 five features; `a_lab_from_before_gets_its_sources_at_the_next_start`.
 
+Built in: `base`, `twins` and `changes`, as said.
+
 ### h. A line of syslog costs a disk sync
 
 The writers (`syslog.rs`, `traps/mod.rs`) take whatever is there and commit
@@ -2393,6 +2445,8 @@ front holds it until then. A stop writes at once.
 Tests (with the test clock):
 `a_trickle_is_written_five_times_a_second_at_most`,
 `a_storm_is_not_held_back`, `stopping_writes_what_is_waiting`.
+
+Built in: `follow-ups-1`.
 
 ### i. Work limits for the expressions of a playbook
 
@@ -2410,6 +2464,8 @@ text. The refusal reads as the template's does and names the step: "step 4,
 Tests: `an_expression_that_never_ends_is_stopped_and_named`,
 `a_device_profile_is_not_limited`, `a_pattern_is_compiled_once`.
 
+Built in: `follow-ups-2`.
+
 ### j. Utilisation that stopped being measured
 
 `high_utilisation` sums up a window whatever holes it has, so a port whose
@@ -2425,33 +2481,38 @@ seconds (`scan.rs`, `watcher`): every `collect.updated` puts it off again. With
 tables read around the clock that moment never comes. The first event sets the
 time and later ones do not move it past a minute.
 
-And findings as alerts: a fresh demo raises twelve "high" alerts, two for each
-of six switches (seen): a default SNMP community, unsaved lines. These are
-standing weaknesses, one piece of work for one person. A check in
-`catalogue.rs` says `alert: each | together`: *each* for what breaks one place
-(a duplex mismatch, a flapping port), *together* for what is a habit of the
-network: one alert, key `insight:<check>`, "6 devices have the default SNMP
-community `public`", its detail naming ten of them, resolved when the last is
-gone. The alert opens the findings.
-
 And no alert about a finding ever ends: the scan calls `alerts.raise` when one
 opens and nothing when it is over (`scan.rs`, `raise_alerts`), so a port that
 has been well for an hour is still "firing" (seen). The scan that closes a
-finding clears its alert (`alerts.clear`): *each* with its finding, *together*
-with the last one. Alerts open today without an open finding behind them are
-closed at the first scan.
+finding clears its alert (`alerts.clear`). Alerts open today without an open
+finding behind them are closed at the first scan.
+
+These three are being repaired now, with what else the testers found in the
+findings (`docs/dev/features/insights.md`). What comes after it, in
+`follow-ups-2`:
+
+**A habit of the network is one alert.** A fresh demo raises twelve "high"
+alerts, two for each of six switches (seen): a default SNMP community, unsaved
+lines. These are standing weaknesses, one piece of work for one person. A
+check in `catalogue.rs` says `alert: each | together`: *each* for what breaks
+one place (a duplex mismatch, a flapping port), *together* for what is a habit
+of the network: one alert, key `insight:<check>`, "6 devices have the default
+SNMP community `public`", its detail naming ten of them, over when the last is
+gone. The alert opens the findings.
 
 Tests: `an_alert_about_a_finding_ends_with_it`,
 `a_port_that_stopped_answering_is_undecided`,
-`a_steady_stream_of_readings_does_not_starve_the_scan`,
-`the_same_weakness_on_six_devices_is_one_alert`.
+`a_steady_stream_of_readings_does_not_starve_the_scan` (these three with the
+repair), `the_same_weakness_on_six_devices_is_one_alert`,
+`an_alert_about_six_devices_ends_with_the_last`.
 
 ### k. A token inherited by the tests
 
 `ui/tests/support/backend.ts` starts the server with the whole environment. On
 a machine where `NOCTURNE_TOKEN` or `NOCTURNE_DATA_DIR` is set the tests'
 server would take that token, or that folder. Both are taken out of the
-environment the child gets; a unit test sets them and looks.
+environment the child gets; a unit test sets them and looks. Built in:
+`words`.
 
 ### m. A rule about two series fires for neither
 
@@ -2474,6 +2535,8 @@ its own key after `for_s`.
 
 Tests: `errors_in_one_direction_fire_while_the_other_is_clean`,
 `two_directions_are_two_alerts_and_each_ends_by_itself`.
+
+Built in: `parents`, first thing.
 
 ### l. Documents behind the code
 
@@ -2554,6 +2617,8 @@ Tests: `the_badge_is_the_same_on_every_page`,
 `a_job_can_be_followed_after_leaving_its_page`,
 `a_line_of_the_bell_opens_what_it_is_about`.
 
+Built in: `shell`.
+
 ### 11.3 A device: its form, its page and the list
 
 **Seen**: from a device's page there is no way to its terminal, its
@@ -2608,7 +2673,8 @@ finds the next one.
 terminal, a terminal here and no charts. There is one, `/devices/<id>`. What
 Monitoring shows is its tab *Monitoring*: `offers.ts` lets a page offer the
 body of a tab (`deviceTabs`), so neither imports the other. The old address
-leads there, and every link asks `links.ts` for the tab it means.
+leads there, and every link asks `links.ts` for the tab it means. The page
+keeps what Monitoring's has today, the problems of its polling first.
 
 **One drawer for a port**, for the same reason: Monitoring's, with its charts,
 and in it what Devices' own shows today (description, VLANs, neighbour,
@@ -2632,10 +2698,11 @@ nobody, so it has four groups and seven entries, and *More…* for the rest:
 | **The record** | Edit… | Duplicate… · Replace it… · Put aside… · Copy link · Delete… |
 
 *More…* opens the palette on this device ("AS1: …"), which lists all of them
-and finds one by its letters; the page of the device has its menu open there
-too, under the same four headings. `Action.first` marks the seven, and
-`base`'s test names them, so that an eighth is a decision. Another
-specification's entries come under *More…*.
+and finds one by its letters (until 11.4 is built it opens the whole list in
+its place); the page of the device has its menu open there too, under the same
+four headings. `Action.first` marks the seven, and a test of `pieces` names
+them, so that an eighth is a decision. Another specification's entries come
+under *More…*. An entry whose feature has not come yet is absent.
 
 **The page.** *Terminal* is its primary button; *Collect* and the menu beside
 it.
@@ -2711,6 +2778,11 @@ Tests: `a_devices_menu_is_the_same_in_the_list_on_the_map_and_on_its_page`,
 from an alert to the device, its terminal, its last change and its log lines,
 without the navigation rail.
 
+Built in: the names, the menu and the doors for tabs and the port's drawer
+`pieces`; the form, the page, the list, the terminal's address and `F6`, and
+both importers `devices`; that Monitoring's old address leads to the page
+`services`; the one drawer of a port `qos`; the strip `parents`.
+
 ### 11.4 Finding anything
 
 The box in the header says "Search or run a command". Typing `DS1`, a device,
@@ -2755,6 +2827,8 @@ Tests: `a_device_is_found_by_part_of_its_name`,
 collects), `a_dialog_opened_by_a_command_does_not_open_again_on_a_reload`,
 `every_key_in_the_list_works` (the list is made of the offers).
 
+Built in: `finding`; the five on the overview `wall`.
+
 ### 11.5 Settings without a screen
 
 Settings shows six sections. Fourteen more exist in the engine, and apart from
@@ -2786,6 +2860,7 @@ it takes anything.
 | `labs` | labs at once (1–64*); real protocol timers; packets kept (100–100,000*); **address a lab device is opened to** |
 | `ipam` | days until a sighting is old (1–3,650*); follow collections by itself; largest block shown address by address (16–65,536*) |
 | `toolbox` | under *Limits*, closed until it is opened: what probes and sweeps may do at most, as the engine has it (its nineteen numbers with their ranges); the TFTP and syslog servers of Tools; runs kept (1–2,000) |
+| `radio` | only where the radio links are in the build, whose own plan (`spec-radio.md`) names no screen for them: looked at or not, at what time of day, days of evidence and the busy hours; how much better a channel must be to be proposed; how long it is watched after a move, and how long one that failed is left alone. Its other numbers under *Limits*, with the ranges that plan gives them |
 | `files` | how much room pictures may take (part 3) |
 | `backup` | 11.11 |
 | *elsewhere* | `insights` (Insights → Settings), `isp` (the ledger's own) and `access` (`spec-people.md`) have their screen with their feature; here is a line that leads there |
@@ -2835,6 +2910,8 @@ section without one, or without its line under *elsewhere*, fails),
 `a_device_type_is_tried_before_it_is_saved`,
 `trying_a_device_type_sends_no_command_its_policy_refuses`.
 
+Built in: `settings`.
+
 ### 11.6 Rows, tables and times
 
 * **One click opens.** A click on a row marks it and does nothing else; a
@@ -2875,8 +2952,8 @@ section without one, or without its line under *elsewhere*, fails),
   offset the local alerts already estimate. A time of 0 is "—", not "56 years
   ago".
 * **A filter keeps the old rows, dimmed, until the new ones are there**
-  (`useRpc(…, {keepPrevious: true})`); today the table empties and shows a
-  skeleton at each letter.
+  (`useRpc(…, {keepPrevious: true})`), in every list with a filter; today the
+  table empties and shows a skeleton at each letter.
 * **Not live.** When the connection has been gone for five seconds a band under
   the header says "Not connected since 14:02:10. What you see is from then."
   Today a small word in the corner changes (read).
@@ -2889,6 +2966,9 @@ Tests: `a_click_opens_and_a_selection_does_not`,
 `a_name_that_begins_with_an_equals_sign_is_no_formula`,
 `twelve_hour_clocks_are_twelve_hour_everywhere`,
 `a_browser_an_hour_ahead_shows_the_same_ages`.
+
+Built in: `finding`; the copy button and the download of the audit trail
+`words`; the download of the logs and the rule from a line `follow-ups-1`.
 
 ### 11.7 Addresses, links and unsaved work
 
@@ -2974,6 +3054,12 @@ pages, with more rows than a page holds),
 `two_people_in_one_incident_lose_nothing`,
 `closing_the_desktop_window_asks_when_something_is_unsaved`.
 
+Built in: `links.ts`, `design/CutLine` and `useUnsaved` `pieces`, so that
+whatever is new uses them from its first day; what is typed in Operations, the
+handover and two people in one record `words`; everything else `addresses`,
+which goes over every page that is there by then. The drawer of an alert
+follows its record with `parents`.
+
 ### 11.8 The lab: everything the simulator can already do
 
 `spec-ui-pages.md` describes the whole lab; its editor builds networks, opens
@@ -3057,6 +3143,8 @@ Tests: `an_event_lights_its_hop`, `the_list_goes_on_across_the_wrap`,
 `a_console_opens_from_outside_until_it_is_closed`,
 `one_switch_hides_the_lab_everywhere`.
 
+Built in: `lab`; the switch in the header `addresses`.
+
 ### 11.9 A network from requirements
 
 `design.*` works — requirements in, a proven design out — and no screen calls
@@ -3094,6 +3182,8 @@ Tests: `every_problem_is_shown_at_once`,
 `a_change_of_mind_does_not_show_an_older_answer`,
 `a_design_is_built_started_and_checked`,
 `devices_without_a_configuration_are_named`.
+
+Built in: `design`.
 
 ### 11.10 Configurations: rules of one's own, comparing, taking along
 
@@ -3152,6 +3242,8 @@ Tests: `a_rule_is_tried_before_it_is_saved`,
 `two_devices_are_compared_without_their_own_names`,
 `a_tar_opens_in_any_program` (read back with a tar the tests have),
 `one_switch_makes_the_nightly_backup`.
+
+Built in: `config`.
 
 ### 11.11 A copy of everything
 
@@ -3254,6 +3346,8 @@ Tests: `a_backup_restored_elsewhere_has_every_login`,
 `a_night_that_failed_raises_an_alert`,
 `a_caller_from_the_network_cannot_choose_the_folder`.
 
+Built in: `backup`.
+
 ### 11.12 The terminal, and files on devices
 
 The file panel of the terminal lists a device's files, opens folders and moves
@@ -3304,6 +3398,8 @@ Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 `a_console_at_115200_can_be_read`,
 `enter_after_a_paste_goes_to_the_device`.
 
+Built in: `transfers`.
+
 ### 11.13 Small things, each with its place
 
 | | Where | What, and why | Built in |
@@ -3324,7 +3420,7 @@ Tests: `a_file_goes_through_the_browser_and_arrives_whole`,
 | 14 | Links | *Open the change* beside what led to one: a finding (`FindingDrawer`, `FindingCard`) and a run (`Tasks`) end in the words "a change was drafted", as Templates already does it; and the titles of things where an id stands | `follow-ups-2`, `routines` |
 | 15 | Insights | *Save it…* beside a finding about unsaved lines (part 9) | `follow-ups-2` |
 | 16 | Changes | *Cancel* and *Delete* for several at once, in the list | `changes` |
-| 17 | Monitoring | Its forms think in the machine's units. "5 min" and "100 Mb/s" can be typed where seconds and bits per second are asked for; a rule, a window and a check can be duplicated; the empty page of Health has its button; *Open the device* on the strip opens that device and not the list (read, `StatusStrip.tsx`) | `services`, `devices`, `parents` |
+| 17 | Monitoring | Its forms think in the machine's units. "5 min" and "100 Mb/s" can be typed where seconds and bits per second are asked for; a rule, a window and a check can be duplicated; the empty page of Health has its button; *Open the device* on the strip opens that device and not the list (read, `StatusStrip.tsx`) | the form of a window `pieces`, of a rule and a check `services`; Health and the strip `parents` |
 | 18 | Automation | *Run…* on a playbook and *Draft a change…* on a template take the stored text while the editor shows another (read). As long as something is unsaved the buttons are *Save and run…* and *Save and draft…* | `routines` |
 | 19 | Automation | *Again for the 6 that did not answer* beside *Run again*, which keeps how the answers were to be read (`parse`: dropped today, read, `RunView.tsx`) | `follow-ups-2` |
 | 20 | Tools | Ping takes several names, sixteen at most, and runs until it is stopped (`count: 0`, which no screen sends): a line for each with the last answer, lowest, average, highest and lost, and a strip of the last sixty; a job for each, one [Stop] for all | `tools` |
@@ -3390,9 +3486,7 @@ Tests: `the_five_worst_alerts_are_on_the_overview`,
 A last pass, by task and not by screen: what a person who runs a network does
 in a day, a week, a quarter and a year, and where each of it is done here. All
 of it was found by reading. Racks, cameras, radio links and people bring their
-own; this is what is left. (What five people found who used the application
-for a day on 25 December is repaired by its own list. It stands here only
-where it changes a part of this document.)
+own; this is what is left.
 
 #### Which devices it covers
 
@@ -3701,8 +3795,9 @@ faster than the real server does. Nothing here would notice.
   lease_s, domain?}]}`.
 * **Leases**: a kind of collected data, `leases`: `Lease {address, mac, name?,
   state: active|offered|reserved|expired, expires_at?, interface?, pool?}`,
-  read from IOS (`show ip dhcp binding`) and RouterOS (`/ip dhcp-server
-  lease`), whose tables Nocturne can parse already. IPAM shows who has an
+  read from IOS (`show ip dhcp binding`, which the simulator answers too) and
+  RouterOS (`/ip dhcp-server lease`), whose tables Nocturne can parse already.
+  IPAM shows who has an
   address until when. The name a machine gave its server names an address
   nobody wrote down (source `lease`); a name a person wrote stays. An address
   with an active lease is in use though it does not answer.
@@ -3916,7 +4011,8 @@ Built in: `transfers`.
 Tests: `the_next_device_keeps_the_site_and_not_the_name`,
 `the_log_of_a_failed_poll_is_readable_without_a_shell`.
 
-Built in: `devices`; the log and About `backup`.
+Built in: `devices`; the log and About `backup`. *Ping*, *Trace the way*,
+*Scan its ports* and *Wake it up* are offers of the Tools page, `snmp-tool`.
 
 ### 11.15 From a notice to its page, on a phone
 
@@ -3935,7 +4031,10 @@ of the title in Slack (`title_link`) and Discord (`url`), a button in Teams
 change that waits for its approval are linked in the same way. The link never
 holds a token. Without an address there is none, and the form of a channel says
 why: "Notices cannot lead here yet: Nocturne does not know the address you open
-it at." [Use http://10.0.0.5:8080, as in this window].
+it at." [Use http://10.0.0.5:8080, as in this window] [Type it…]. Under the
+channels stands where notices lead: "Links lead to http://10.0.0.5:8080"
+[Change…]. In the desktop, which nobody opens from elsewhere, neither is
+shown.
 
 **A link opened in a new tab is signed out.** The token of a server lives in
 the tab that was opened with it (`token.ts`, `sessionStorage`), so a link from
@@ -4084,8 +4183,8 @@ Tests: `a_vlan_missing_at_one_end_of_a_trunk_is_a_gap_with_its_port`,
 campus VLAN 20 is taken off one trunk; the map names the port, and the change
 it offers closes the gap.
 
-Built in: the two kinds in `base` and `leases`, the reading and its rule in
-`readings`, the rest `vlans`.
+Built in: the two kinds `leases`, the reading and its rule `readings`, the
+rest `vlans`.
 
 ### 11.17 Looking ahead
 
@@ -4093,16 +4192,16 @@ Built in: the two kinds in `base` and `leases`, the reading and its rule in
 is: the devices are there, and nobody is told of anything, nothing is saved at
 night, and there is no copy of it. `overview.get` gains `ready: [{id, state:
 "done" | "open" | "unknown", done?, of?, detail}]`, each asked by name of the
-feature it belongs to:
+feature it belongs to. Lab devices count in none of them.
 
-| Line | Done when | Until then |
-|---|---|---|
-| `devices` | one is there that is not a lab's | [Find devices…] [Add one…] |
-| `logins` | each has let Nocturne in, or is only to be watched | "5 of 36 have not let Nocturne in" [Show them] |
-| `told` | a channel is there that sends (part 5, `nobody_told`) | [Add a channel] |
-| `saved` | each that has a configuration was saved in the last two days | [Save them every night] |
-| `parents` | what each hangs on is known (part 2) | "Not known for 9 of 36" [Look] |
-| `copy` | a copy of everything is younger than eight days (11.11) | [Make one every night] |
+| Line | Done when | From | Until then |
+|---|---|---|---|
+| `devices` | one is there | `devices.list` | [Find devices…] [Add one…] |
+| `logins` | each has let Nocturne in once (`state.facts_at`), or is only to be watched | `devices.list` | "5 of 36 have not let Nocturne in" [Show them] |
+| `told` | a channel is there that sends, or nobody wants one (part 5) | `monitor.status`, no problem `nobody_told` | [Add a channel] |
+| `saved` | each device whose type has a configuration was read in the last two days | `config.devices`, `running.fetched_at` | [Save them every night] |
+| `parents` | what each hangs on is known (part 2) | `monitor.parents.list`, `without: 0` | "Not known for 9 of 36" [Look] |
+| `copy` | a copy of everything is younger than eight days (11.11) | `app.backup.list` | [Make one every night] |
 
 A card on the overview shows what is open, each line with its button, and is
 gone when all is done. *That is how we want it* in the menu of a line takes it
