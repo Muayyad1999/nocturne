@@ -409,13 +409,14 @@ test.describe('applying', () => {
     const rpc = rpcFor(request, backend);
     const device = await startLab(rpc, 'Midway');
     // Afterwards the switch has to reach an address on its own network that
-    // nobody has, and waits ten seconds of the lab's time for it.
+    // nobody has, and waits ten seconds of the lab's time for it. The change
+    // does not save itself, so no such step may be announced.
     const id = await planned(
       rpc,
       'Give the switch an address',
       device,
       ['interface Loopback0', 'ip address 10.9.0.1 255.255.255.0', 'exit'],
-      { options: { verify: { pings: ['10.9.0.77'] } } },
+      { options: { save: false, verify: { pings: ['10.9.0.77'] } } },
     );
     await openApp(page, `/changes/${id}`, { backend });
     await page.getByRole('checkbox', { name: 'I have reviewed the plans' }).check();
@@ -442,8 +443,9 @@ test.describe('applying', () => {
     const inTheMiddle = async () => {
       await expect
         .poll(status)
-        .toEqual(['done', 'done', 'done', 'done', 'done', 'running', 'waiting', 'waiting']);
+        .toEqual(['done', 'done', 'done', 'done', 'done', 'running', 'waiting']);
       await expect(rows.nth(5)).toContainText('Verify');
+      await expect(rows.nth(6)).toContainText('Backup afterwards');
       await expect(page.getByRole('region', { name: 'Applying' })).toBeVisible();
       return (await said()).slice(0, 5);
     };
