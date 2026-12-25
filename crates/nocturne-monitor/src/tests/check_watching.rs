@@ -28,6 +28,14 @@ fn problem_kinds(status: &serde_json::Value) -> Vec<&str> {
         .collect()
 }
 
+/// Start the scheduler's tasks and let the look at everything that a start
+/// begins with go by. It finds whatever a test changes before then, and
+/// nobody would notice that the event about the change went unheard.
+async fn start(harness: &Harness) {
+    crate::scheduler::spawn(&harness.app);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+}
+
 /// `web` on SW9: the box answers ping, the service does not, and the alert
 /// for it is open.
 async fn a_service_down_on_sw9(
@@ -57,7 +65,7 @@ async fn a_service_down_on_sw9(
 async fn switching_monitoring_off_for_a_device_closes_what_was_open_on_it() {
     let harness = Harness::new().await;
     let (device, check) = a_service_down_on_sw9(&harness, json!({})).await;
-    crate::scheduler::spawn(&harness.app);
+    start(&harness).await;
 
     // The operator is about to decommission SW9.
     harness
@@ -121,8 +129,7 @@ async fn the_screens_are_told_that_checks_stopped_counting_and_not_at_every_edit
     let harness = Harness::new().await;
     harness.silence_rules().await;
     let device = harness.device("SW9", "10.5.0.9", json!({})).await;
-    crate::scheduler::spawn(&harness.app);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    start(&harness).await;
     let mut events = harness.app.subscribe();
     for (change, told) in [
         (json!({"id": device, "site": "North"}), 0),
@@ -173,7 +180,7 @@ async fn switching_monitoring_off_closes_only_what_the_rules_were_keeping_true()
     )
     .unwrap();
     assert_eq!(harness.open_alerts().len(), 3);
-    crate::scheduler::spawn(&harness.app);
+    start(&harness).await;
 
     harness
         .rpc(
@@ -212,16 +219,14 @@ async fn a_rule_that_covers_less_closes_what_it_leaves_behind_and_keeps_the_rest
     }
     assert_eq!(harness.open_alerts().len(), 2);
     // Nothing but hearing of the change can be what closes them: polling is
-    // off for the installation from here on, and the look at everything that
-    // a start begins with is over before the first change is made.
+    // off for the installation from here on.
     harness
         .rpc(
             "settings.set",
             json!({"section": "monitoring", "value": {"enabled": false}}),
         )
         .await;
-    crate::scheduler::spawn(&harness.app);
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    start(&harness).await;
 
     harness
         .rpc(

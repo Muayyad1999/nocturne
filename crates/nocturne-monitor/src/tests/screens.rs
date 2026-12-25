@@ -169,6 +169,54 @@ async fn ends(
     ended
 }
 
+/// Start the scheduler's tasks, and come back once the look at everything
+/// that a start begins with is over. It finds whatever a test changes before
+/// then, and nobody would notice that the event about the change went
+/// unheard.
+///
+/// The last thing it does is to say that checks stopped counting, if it came
+/// across a device nobody monitors; so one is put there.
+async fn start(harness: &Harness) {
+    let unmonitored = harness
+        .device("OFF", "10.0.0.99", json!({"monitor": {"enabled": false}}))
+        .await;
+    raise(
+        harness,
+        "off",
+        "info",
+        json!({"device_id": unmonitored, "notify": []}),
+    )
+    .await;
+    let mut events = harness.app.subscribe();
+    crate::scheduler::spawn(&harness.app);
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(20), events.recv())
+            .await
+            .expect("a start looks at everything something is open about")
+            .expect("the bus");
+        if event.topic == "monitor.status_changed" && event.payload["what"] == "checks" {
+            return;
+        }
+    }
+}
+
+/// Wait until no alert about a device is on record any more.
+async fn nothing_on_record_about(harness: &Harness, device: &str) {
+    let deadline = listeners::soon();
+    while harness
+        .all_alerts()
+        .iter()
+        .any(|alert| alert.device_id.as_deref() == Some(device))
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the alerts of the deleted device are still on record: {:?}",
+            harness.all_alerts()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// A device whose built-in device-down rule — the only rule left on —
 /// fires: two polls that go unanswered, a minute apart.
 async fn a_device_that_goes_down(harness: &Harness, clock: &ManualClock, address: &str) -> String {
@@ -1325,9 +1373,9 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
     .await;
     let elsewhere = raise(&harness, "k-elsewhere", "critical", json!({})).await;
     assert_eq!(hears.events(3).await, ["firing"; 3]);
+    start(&harness).await;
     let mut events = harness.app.subscribe();
 
-    crate::scheduler::spawn(&harness.app);
     harness
         .rpc("devices.delete", json!({"ids": [device]}))
         .await;
@@ -1362,15 +1410,8 @@ async fn deleting_a_device_ends_what_was_ringing_about_it_for_everybody_who_was_
 
     // And then they are gone, with the device; what is about something else
     // rings on.
-    let deadline = listeners::soon();
-    while harness.all_alerts().len() > 1 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the alerts of the deleted device are still on record"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(harness.all_alerts()[0].id, elsewhere["id"]);
+    nothing_on_record_about(&harness, &device).await;
+    assert_eq!(get(&harness, &elsewhere).await["state"], "firing");
     assert_eq!(
         harness.rpc("alerts.summary", json!({})).await["on_screens"],
         json!({"firing": 1, "worst": "critical"})
@@ -1415,11 +1456,7 @@ async fn switching_a_rule_off_ends_what_rings_because_of_it_for_everybody_who_wa
         harness.rpc("alerts.summary", json!({})).await["on_screens"],
         json!({"firing": 3, "worst": "critical"})
     );
-    crate::scheduler::spawn(&harness.app);
-    // The look at everything that a start begins with comes first, or it
-    // would end them too, and nobody would notice that the rule's change
-    // went unheard.
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    start(&harness).await;
     let mut events = harness.app.subscribe();
 
     harness
@@ -1579,38 +1616,18 @@ async fn a_deletion_pushed_off_the_bus_still_ends_what_rings_about_the_device() 
     // has read it.
     let (harness, _clock) = harness().await;
     let mut devices = Vec::new();
-    for (name, address) in [
-        ("SW1", "10.0.0.1"),
-        ("SW2", "10.0.0.2"),
-        ("SW3", "10.0.0.3"),
-    ] {
+    let mut alerts = Vec::new();
+    for (name, address) in [("SW1", "10.0.0.1"), ("SW2", "10.0.0.2")] {
         let device = harness.device(name, address, json!({})).await;
-        raise(&harness, name, "critical", json!({"device_id": device})).await;
+        alerts.push(raise(&harness, name, "critical", json!({"device_id": device})).await);
         devices.push(device);
     }
-    let left = async |count: usize| {
-        let deadline = listeners::soon();
-        while harness.all_alerts().len() > count {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "what is about the deleted device rings on: {:?}",
-                harness.all_alerts()
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    crate::scheduler::spawn(&harness.app);
-    // The first is heard of. Once its alert is gone, the look at everything
-    // that a start begins with is over: it would find the next one as well.
-    harness
-        .rpc("devices.delete", json!({"ids": [devices[0]]}))
-        .await;
-    left(2).await;
+    start(&harness).await;
     let mut events = harness.app.subscribe();
 
     // All of it without letting anybody else run in between, on a runtime
     // of one thread: the deletion, and then more than the bus keeps.
-    nocturne_app::inventory::delete(&harness.app, &devices[1..2]).unwrap();
+    nocturne_app::inventory::delete(&harness.app, &devices[..1]).unwrap();
     let mut behind = harness.app.subscribe();
     while !matches!(
         behind.try_recv(),
@@ -1621,10 +1638,8 @@ async fn a_deletion_pushed_off_the_bus_still_ends_what_rings_about_the_device() 
         }
     }
 
-    left(1).await;
-    let rings_on = &harness.all_alerts()[0];
-    assert_eq!(rings_on.device_id.as_ref(), Some(&devices[2]));
-    assert_eq!(rings_on.state, crate::model::AlertState::Firing);
+    nothing_on_record_about(&harness, &devices[0]).await;
+    assert_eq!(get(&harness, &alerts[1]).await["state"], "firing");
     // Ended, and not only gone.
     let mut ended = Vec::new();
     loop {
@@ -1637,7 +1652,7 @@ async fn a_deletion_pushed_off_the_bus_still_ends_what_rings_about_the_device() 
             Err(_) => break,
         }
     }
-    assert_eq!(ended, [(json!("SW2"), json!("resolved"))]);
+    assert_eq!(ended, [(json!("SW1"), json!("resolved"))]);
     harness.app.shutdown();
 }
 
