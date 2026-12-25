@@ -168,6 +168,13 @@ describe('one sound at a time', () => {
     expect(audio.frequencies().slice(8)).toEqual([1046.5, 1318.51]);
     expect(audio.notes[8]?.at).toBeCloseTo(end);
     expect(audio.notes[7]?.until).toBeCloseTo(end);
+    // A person's own sound begins there too.
+    const own = await player(async () => GONG);
+    own.play(item({}), ['a']);
+    await pass(1_900);
+    own.play(item({ key: 'b:0', alertId: 'b', own: true }), ['b']);
+    await pass(0);
+    expect(own.audio.buffers[0]?.at).toBeCloseTo(end);
   });
 
   it('a test and a resolved notice are not stopped by an answer, and everything is by a mute', async () => {

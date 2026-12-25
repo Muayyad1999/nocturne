@@ -241,6 +241,32 @@ describe('the strip', () => {
     expect(button('Dismiss here', strip()!)).toBeTruthy();
   });
 
+  it('nor does one on buttons that something beside the line has just pushed aside', async () => {
+    const started = await startScreen();
+    const core = firing({ severity: 'critical', title: 'Core switch is not answering' });
+    await announce(core, 1_000);
+    // The line stays what it was, and a button comes after it.
+    await announce(firing({ severity: 'high' }));
+    expect(strip()?.textContent).toContain('1 more needs attention');
+    act(() => button('Silence here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({});
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    act(() => button('Silence here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({ [core.id]: 'silenced' });
+
+    // Twelve sounds in a minute are the most, and those two were one: the next is counted there instead.
+    for (let index = 0; index < 11; index += 1) await announce(firing({ severity: 'high' }), 3_000);
+    await announce(firing({ severity: 'high' }), 1_900);
+    expect(strip()?.textContent).not.toContain('made no sound');
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(strip()?.textContent).toContain('1 alert made no sound: too many at once');
+    act(() => button('Dismiss here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({ [core.id]: 'silenced' });
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    act(() => button('Dismiss here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({ [core.id]: 'dismissed' });
+  });
+
   it("critical lines are announced assertively with the strip's words and never the detail", async () => {
     await startScreen();
     const assertive = () => document.querySelector('[aria-live="assertive"]');
@@ -281,6 +307,19 @@ describe('the strip', () => {
     expect(polite()?.firstChild).not.toBe(said);
     await announce(firing({ severity: 'high', title: 'Uplink errors', device: null }));
     expect(assertive()?.textContent).toBe('High alert: Uplink errors');
+  });
+
+  it('says how bad it is with an icon and a word, never with a colour alone', async () => {
+    await startScreen();
+    const marks: Element[] = [];
+    for (const severity of ['info', 'low', 'medium', 'high', 'critical'] as const) {
+      await announce(firing({ severity }), 100);
+      marks.push(strip()!.querySelector('[data-tone]')!.cloneNode(true) as Element);
+    }
+    expect(marks.map((mark) => mark.textContent)).toEqual(['Info', 'Low', 'Medium', 'High', 'Critical']);
+    const [info, low, medium, high, critical] = marks.map((mark) => mark.querySelector('svg')?.innerHTML);
+    expect([low, medium]).toEqual([info, high]);
+    expect(new Set([undefined, info, high, critical]).size).toBe(4);
   });
 
   it('marks a simulated device as one and a real one not, and keeps in reach the words a narrow window cuts', async () => {
@@ -433,13 +472,19 @@ describe('the strip', () => {
       ['Acknowledge…', 'Silence here', 'Open'],
       ['Open'],
     ]);
-    // Each button says which alert it is for.
-    const silence = button('Silence here', rows()[1]!);
-    const described = silence.getAttribute('aria-describedby') ?? '';
-    expect(document.getElementById(described)?.textContent).toContain('Fan speed high');
-    act(() => silence.click());
+    /** Each button says which alert it is for. */
+    const eachSaysWhich = () => {
+      for (const row of rows()) {
+        const said = [...row.querySelectorAll('button')].map((found) => found.getAttribute('aria-describedby') ?? '');
+        expect(said.map((id) => row.contains(document.getElementById(id)))).toEqual(said.map(() => true));
+      }
+      expect(document.getElementById(button('Open', rows()[1]!).getAttribute('aria-describedby') ?? '')?.textContent).toContain('Fan speed high');
+    };
+    eachSaysWhich();
+    act(() => button('Silence here', rows()[1]!).click());
     expect(readSilenced(started.storage)).toEqual({ [fan.id]: 'silenced' });
     expect(button('Dismiss here', rows()[1]!)).toBeTruthy();
+    eachSaysWhich();
 
     // Open closes the list and shows the alert where it lives.
     await act(() => vi.advanceTimersByTimeAsync(600));
@@ -589,5 +634,8 @@ describe('the strip', () => {
     act(() => button('Show 30 more of 30', list()!).click());
     expect(rows()).toBe(230);
     expect(list()!.textContent).not.toContain('Show');
+    // Or all of them where alerts live, which closes the list.
+    act(() => [...list()!.querySelectorAll('a')].find((link) => link.textContent === 'Open Monitoring → Alerts')!.click());
+    expect([list(), address]).toEqual([null, '/monitoring/alerts']);
   });
 });

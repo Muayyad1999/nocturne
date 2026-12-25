@@ -212,7 +212,8 @@ function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; r
   const [shown, setShown] = useState(LIST_PAGE);
   const left = lines.length - shown;
   const opening = useRef(true);
-  // Runs after the rows' own layout effects, which read it.
+  // Runs after the rows' own layout effects, which read it. Given back for
+  // the second time React's strict mode mounts everything.
   useEffect(() => {
     opening.current = false;
     return () => {

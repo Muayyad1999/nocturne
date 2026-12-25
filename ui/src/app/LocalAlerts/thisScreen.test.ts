@@ -41,6 +41,7 @@ describe('this screen', () => {
       soundWith({ severities: 'critical' }),
       { ...mine, own_sound: 'gong.ogg' },
       { ...mine, v: 2 },
+      { ...mine, volume: '35' },
       { ...mine, volume: 140 },
       { ...mine, volume: -1 },
       { ...mine, listen: ['builtin.screens', 7] },
@@ -72,6 +73,8 @@ describe('this screen', () => {
     expect(getThisScreen().volume).toBe(0);
     setThisScreen({ listen: 'some' as never });
     expect(getThisScreen().listen).toBe('all');
+    setThisScreen({ volume: undefined });
+    expect(getThisScreen().volume).toBe(0);
 
     // A browser that keeps nothing: the choice holds while the page is open.
     vi.stubGlobal('localStorage', fullStorage());

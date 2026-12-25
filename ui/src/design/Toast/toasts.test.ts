@@ -4,11 +4,15 @@
  * on screen, where a toast as well would be a second sign for the same thing.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notifications, toast, useToasts } from './toasts';
 
 beforeEach(() => {
   useToasts.setState({ toasts: [], history: [], unread: 0 });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('the bell', () => {
@@ -28,5 +32,15 @@ describe('the bell', () => {
 
     notifications.markAllRead();
     expect(useToasts.getState().unread).toBe(0);
+  });
+
+  it('keeps the last fifty of the hundreds a network that loses its core rings for, each its own line with its time', () => {
+    const at = Date.UTC(2026, 11, 24, 3, 12);
+    vi.useFakeTimers({ now: at });
+    const ids = Array.from({ length: 300 }, (_, index) => notifications.record('error', `Critical alert: Access switch ${index}`));
+    const { history, unread } = useToasts.getState();
+    expect(new Set(ids).size).toBe(300);
+    expect(history.map((item) => [item.id, item.at])).toEqual(ids.slice(-50).reverse().map((id) => [id, at]));
+    expect(unread).toBe(300);
   });
 });
