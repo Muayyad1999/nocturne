@@ -715,15 +715,10 @@ mod tests {
         tokio::time::sleep(READ_EVERY * 2).await;
         assert_eq!(*counts.lock(), [1]);
 
-        // The store holds a channel that cannot be read, and the summary,
-        // which counts by channels, is an error as long as it does.
-        app.store()
-            .put(
-                "monitor_screens",
-                "broken",
-                &json!({"kind": "carrier pigeon"}),
-            )
-            .unwrap();
+        // The table of alerts is out of the engine's reach, so the summary is
+        // an error, whatever else it is worked out from.
+        let store = |change: &str| app.store().with(|conn| conn.execute_batch(change)).unwrap();
+        store("ALTER TABLE monitor_alerts RENAME TO out_of_reach");
         let refused = app.rpc("alerts.summary", json!({})).await;
         refused.expect_err("the summary cannot be read");
         app.publish("alerts.changed", &json!({}));
@@ -731,7 +726,7 @@ mod tests {
         assert_eq!(*counts.lock(), [1], "not read is not zero");
 
         // Asked again without waiting for the next alert.
-        app.store().delete("monitor_screens", "broken").unwrap();
+        store("ALTER TABLE out_of_reach RENAME TO monitor_alerts");
         tokio::time::sleep(ASK_AGAIN).await;
         assert_eq!(*counts.lock(), [1, 1]);
     }
