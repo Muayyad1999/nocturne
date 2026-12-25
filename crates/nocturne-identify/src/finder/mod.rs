@@ -5,9 +5,10 @@
 //! only one firmware serves, asked of one device without a login, where the
 //! refusal is the answer.
 //!
-//! Both are data of the packs. Nothing is sent here: whoever has a socket asks
-//! [`Finder::question`] for the bytes and hands every datagram that comes back
-//! to [`Finder::read`].
+//! Both are data of the packs. Nothing is sent here: whoever has a socket gets
+//! a [`Packet`] from [`Finder::question`] and hands every datagram that comes
+//! back to [`Finder::read`]. This crate has no source of chance either, so the
+//! number a search is known by is handed in.
 
 mod answer;
 
@@ -17,12 +18,16 @@ use std::net::IpAddr;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::observation::{Asked, FIELD_MAX, Observation, PAGE_MAX, cut, text_of};
+use crate::observation::{FIELD_MAX, Observation, PAGE_MAX, cut, text_of};
 pub use answer::{ANSWER_MAX, DEPTH_MAX};
 use answer::{Content, Width};
 
 /// How long a question may be: one packet that no network has to cut in two.
 pub const QUESTION_MAX: usize = 1_400;
+
+/// The number `bytes_are` and the examples of the packs are written with. A
+/// real search takes a new one every time.
+pub const EXAMPLE_UUID: &str = "7b0a0000-0000-4000-8000-000000000001";
 
 /// A maker's own search.
 #[derive(Clone, Debug)]
@@ -43,7 +48,7 @@ pub struct Finder {
     pub ask: Ask,
     pub hear: Option<Hear>,
     /// The field that tells one device from another when sixty answer from
-    /// the same address.
+    /// the same address, as new cameras do.
     pub one_is: String,
     pub(crate) head: Vec<Head>,
     pub(crate) text: String,
@@ -51,8 +56,26 @@ pub struct Finder {
     pub(crate) fields: Vec<(String, Take)>,
     pub(crate) state: Option<StateWords>,
     pub(crate) empty_when: Vec<(String, String)>,
-    pub(crate) bytes_are: Option<Vec<u8>>,
-    pub(crate) example: Option<AnswerExample>,
+    pub(crate) bytes_are: Vec<u8>,
+    pub(crate) example: AnswerExample,
+}
+
+/// A question ready to be sent. Whoever sends it needs to know no maker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packet {
+    pub to: Vec<To>,
+    /// The UDP port it goes to.
+    pub port: u16,
+    /// The address of [`To::Group`].
+    pub group: Option<IpAddr>,
+    pub bytes: Vec<u8>,
+    /// After how many milliseconds the same is sent once more: one packet can
+    /// be lost.
+    pub again_ms: Vec<u64>,
+    /// How long answers are listened for, from the first packet on.
+    pub hear_ms: u64,
+    /// Where answers come in beside the port it was sent from.
+    pub hear: Option<Hear>,
 }
 
 /// To whom a finder's packet goes, and how often.
@@ -169,32 +192,6 @@ pub(crate) struct AnswerExample {
     pub gives: Vec<(String, Value)>,
 }
 
-/// What one device answered.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Heard {
-    pub finder: String,
-    /// What tells this device from others that answer from the same address:
-    /// its MAC, for every finder there is today.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub one: Option<String>,
-    /// Field and value, `maker.search` with the finder's id among them:
-    /// answering at all is a trace of its own.
-    pub fields: Vec<(String, Value)>,
-}
-
-impl Heard {
-    /// The same as observations, for the thing it was heard from.
-    pub fn observations(&self, at: i64, via: &str, asked: Asked) -> Vec<Observation> {
-        self.fields
-            .iter()
-            .map(|(field, value)| Observation {
-                asked,
-                ..Observation::value(field, value.clone(), at, via)
-            })
-            .collect()
-    }
-}
-
 /// Why nothing was read from a datagram.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unread {
@@ -222,6 +219,9 @@ impl std::error::Error for Unread {}
 
 const UUID: &str = "{uuid}";
 
+/// The field that says which finder a thing has answered.
+pub(crate) const SEARCH: &str = "maker.search";
+
 /// A number for a question may hold letters, digits and hyphens. Anything else
 /// would change the text it is put into.
 fn clean(uuid: &str) -> String {
@@ -235,7 +235,19 @@ impl Finder {
     /// The packet to send. `uuid` has to be a new one for every search, so
     /// that its answers can be told from those of others; a finder that does
     /// not use it ignores it.
-    pub fn question(&self, uuid: &str) -> Vec<u8> {
+    pub fn question(&self, uuid: &str) -> Packet {
+        Packet {
+            to: self.ask.to.clone(),
+            port: self.ask.udp,
+            group: self.ask.group,
+            bytes: self.bytes(uuid),
+            again_ms: self.ask.again_ms.clone(),
+            hear_ms: self.ask.for_s * 1_000,
+            hear: self.hear,
+        }
+    }
+
+    fn bytes(&self, uuid: &str) -> Vec<u8> {
         self.with_head(self.text.replace(UUID, &clean(uuid)).as_bytes())
     }
 
@@ -259,8 +271,18 @@ impl Finder {
         packet
     }
 
-    /// What an answer says. `uuid` is the one that was asked with.
-    pub fn read(&self, datagram: &[u8], uuid: &str) -> Result<Heard, Unread> {
+    /// What one datagram says of the device that sent it, as observations made
+    /// at `at` over `via`. `uuid` is the one that was asked with. Among them is
+    /// `maker.search` with the name of this finder, because answering at all is
+    /// a trace of its own. What was heard without asking is marked by the
+    /// caller, with [`Observation::announced`].
+    pub fn read(
+        &self,
+        uuid: &str,
+        datagram: &[u8],
+        at: i64,
+        via: &str,
+    ) -> Result<Vec<Observation>, Unread> {
         if datagram.len() > ANSWER_MAX {
             return Err(Unread::NotAnAnswer);
         }
@@ -271,7 +293,7 @@ impl Finder {
             .ok_or(Unread::NotAnAnswer)?;
         // The question itself comes back when it was sent to a group this
         // computer listens to.
-        if datagram == self.question(uuid) {
+        if datagram == self.bytes(uuid) {
             return Err(Unread::NotAnAnswer);
         }
         let content = match self.answer.form {
@@ -309,24 +331,17 @@ impl Finder {
         if fields.is_empty() {
             return Err(Unread::Broken("nothing it should say is in it".to_owned()));
         }
-        let one = fields
-            .iter()
-            .find(|(field, _)| *field == self.one_is)
-            .and_then(|(_, value)| text_of(value, FIELD_MAX))
-            .map(|text| text.into_owned());
-        fields.push(("maker.search".to_owned(), Value::from(self.id.as_str())));
-        Ok(Heard {
-            finder: self.id.clone(),
-            one,
-            fields,
-        })
+        fields.push((SEARCH.to_owned(), Value::from(self.id.as_str())));
+        Ok(fields
+            .into_iter()
+            .map(|(field, value)| Observation::value(&field, value, at, via))
+            .collect())
     }
 
     /// Everything that is wrong with it, found by its own example.
     pub(crate) fn check(&self) -> Vec<String> {
-        const ID: &str = "7b0a0000-0000-4000-8000-000000000001";
         let mut wrong = Vec::new();
-        let packet = self.question(ID);
+        let packet = self.bytes(EXAMPLE_UUID);
         if packet.is_empty() {
             wrong.push("it asks nothing: `head` and `text` are both empty".to_owned());
         }
@@ -336,42 +351,48 @@ impl Finder {
                 packet.len()
             ));
         }
-        if let Some(wanted) = &self.bytes_are
-            && *wanted != packet
-        {
+        if self.bytes_are != packet {
             wrong.push(format!(
-                "`bytes_are` says otherwise: the question it builds is {}",
+                "`bytes_are` says otherwise: with {EXAMPLE_UUID} for {UUID} the question is {}",
                 hex::encode(&packet)
             ));
         }
-        let Some(example) = &self.example else {
-            return wrong;
-        };
-        let answer = match &example.bytes {
+        let comes_back = self
+            .answer
+            .same
+            .iter()
+            .any(|(_, wanted)| wanted.contains(UUID));
+        if comes_back && !self.text.contains(UUID) {
+            wrong.push(format!(
+                "the answer should bring back {UUID}, and the question does not send it"
+            ));
+        }
+        let answer = match &self.example.bytes {
             Ok(bytes) => bytes.clone(),
             Err(text) => {
-                let text = text.replace(UUID, ID);
+                let text = text.replace(UUID, EXAMPLE_UUID);
                 let mut head = self.with_head(text.as_bytes());
                 head.truncate(self.answer.skip);
                 head.extend_from_slice(text.as_bytes());
                 head
             }
         };
-        match self.read(&answer, ID) {
-            Err(why) => wrong.push(format!("its example cannot be read: {why}")),
-            Ok(heard) => {
-                for (field, wanted) in &example.gives {
-                    let said = heard.fields.iter().find(|(name, _)| name == field);
-                    let same = said.is_some_and(|(_, said)| {
-                        text_of(said, FIELD_MAX) == text_of(wanted, FIELD_MAX)
-                    });
-                    if !same {
-                        let said = said.map_or("nothing".to_owned(), |(_, said)| said.to_string());
-                        wrong.push(format!(
-                            "its example should give {field} = {wanted}, and gives {said}"
-                        ));
-                    }
-                }
+        let seen = match self.read(EXAMPLE_UUID, &answer, 0, "") {
+            Ok(seen) => seen,
+            Err(why) => {
+                wrong.push(format!("its example cannot be read: {why}"));
+                return wrong;
+            }
+        };
+        for (field, wanted) in &self.example.gives {
+            let said = seen.iter().find(|seen| seen.field == *field);
+            let same = said
+                .is_some_and(|said| text_of(&said.value, FIELD_MAX) == text_of(wanted, FIELD_MAX));
+            if !same {
+                let said = said.map_or("nothing".to_owned(), |said| said.value.to_string());
+                wrong.push(format!(
+                    "its example should give {field} = {wanted}, and gives {said}"
+                ));
             }
         }
         wrong

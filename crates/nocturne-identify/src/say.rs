@@ -9,6 +9,7 @@
 use serde_json::Value;
 
 use crate::claims::{Claim, How};
+use crate::finder::SEARCH;
 use crate::identity::{Family, Question, Reason, Strength};
 use crate::kind::Kind;
 use crate::observation::{Observation, State};
@@ -114,7 +115,14 @@ fn value(claim: &Claim<'_>) -> Value {
 
 /// What was seen, as a sentence about the thing.
 fn fact(packs: &Packs, seen: &Observation, shown: &[String]) -> String {
-    let marked: Vec<String> = shown.iter().map(|text| mark(text)).collect();
+    let marked: Vec<String> = shown
+        .iter()
+        .map(|text| match packs.finder(text) {
+            // Our own word for a search, and not the one it has in the packs.
+            Some(finder) if seen.field == SEARCH => finder.name.clone(),
+            _ => mark(text),
+        })
+        .collect();
     let said = list(&marked, "and");
     let via = quote(&seen.via, QUOTED);
     if let Some(words) = packs.parts().words.get(&seen.field) {

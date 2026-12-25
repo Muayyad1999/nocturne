@@ -1088,17 +1088,19 @@ fn read_finder(parts: &Parts, node: &Node<'_>, from: From<'_>) -> Option<Finder>
             empty_when.push((field, at.text("a field")?));
         }
     }
-    let bytes_are = match node.get("bytes_are") {
-        Some(at) => Some(bytes(&at)?),
-        None => None,
+    let Some(at) = node.get("bytes_are") else {
+        node.wrong(
+            "a finder shows its question byte by byte, so that nobody sends what he has not seen: \
+             `bytes_are` is missing",
+        );
+        return None;
     };
-    let example = match node.get("example") {
-        Some(at) => Some(answer_example(&at)?),
-        None => {
-            node.wrong("a finder shows an answer and what is read from it: `example` is missing");
-            return None;
-        }
+    let bytes_are = bytes(&at)?;
+    let Some(at) = node.get("example") else {
+        node.wrong("a finder shows an answer and what is read from it: `example` is missing");
+        return None;
     };
+    let example = answer_example(&at)?;
     let verified = node.get("verified").and_then(|at| at.text("`verified`"));
     Some(Finder {
         on: from.is_on(&id),

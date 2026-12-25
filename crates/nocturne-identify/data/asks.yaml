@@ -1,3 +1,6 @@
+# The makers' own questions. `bytes_are` is the whole packet, and what is written here is what is sent: with the number
+# 7b0a0000-0000-4000-8000-000000000001 for {uuid}, where a question has one.
+
 finders:                 # one packet, whoever understands it answers. `to`: everybody here, or one address after the other elsewhere
   - id: dahua_search
     name: "Dahua's own search"
@@ -33,6 +36,7 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
       maker.oem: OEMInfo, maker.address: IPv4Address, maker.mask: IPv4SubnetMask, maker.gateway: IPv4Gateway, maker.dhcp: DHCP,
       maker.http_port: HttpPort, maker.channels: DigitalChannelNum}
     state: {at: Activated, words: {'true': set_up, 'false': new}}
+    bytes_are: '3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d227574662d38223f3e3c50726f62653e3c557569643e37623061303030302d303030302d343030302d383030302d3030303030303030303030313c2f557569643e3c54797065733e696e71756972793c2f54797065733e3c2f50726f62653e'
     example: {in: '<ProbeMatch><Uuid>{uuid}</Uuid><Types>inquiry</Types><DeviceDescription>DS-2CD2143G0-I</DeviceDescription><DeviceSN>DS-2CD2143G0-I20190101AAWRD12345678</DeviceSN><MAC>c0-56-e3-00-00-01</MAC><IPv4Address>192.0.2.64</IPv4Address><SoftwareVersion>V5.6.3build 190923</SoftwareVersion><Activated>true</Activated></ProbeMatch>',
       gives: {maker.mac: 'c0:56:e3:00:00:01', maker.model: DS-2CD2143G0-I, maker.state: set_up, maker.address: 192.0.2.64}}
   - id: ubiquiti_search
@@ -44,6 +48,7 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
     answer: {form: tlv, skip: 4, type: u8, length: u16be}
     one_is: maker.mac
     fields: {maker.mac: {type: 1, as: mac}, maker.firmware: {type: 3}, maker.label: {type: 11}, maker.model: {type: 21, else: 20}}
+    bytes_are: '01000000'
     example: {hex: '01000014 010006 0418d6000001 0b0004 41502d31 150002 5537', gives: {maker.mac: '04:18:d6:00:00:01', maker.label: AP-1, maker.model: U7}}
   - id: mikrotik_neighbours
     name: "MikroTik's neighbour announcements"
@@ -55,6 +60,7 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
     answer: {form: tlv, skip: 4, type: u16be, length: u16be}
     one_is: mndp.mac
     fields: {mndp.mac: {type: 1, as: mac}, mndp.identity: {type: 5}, mndp.version: {type: 7}, mndp.platform: {type: 8}, mndp.board: {type: 12}}
+    bytes_are: '00000000'
     example: {hex: '00000001 0001 0006 08550c000001 0005 0002 5231 000c 0004 52423435', gives: {mndp.mac: '08:55:0c:00:00:01', mndp.identity: R1, mndp.board: RB45}}
 questions:               # one question to one device over its web port, without a login: whatever comes, a refusal included, gives the fields
   - {id: dahua_cgi, for: dahua, get: '/cgi-bin/magicBox.cgi?action=getDeviceType', from: maker_seen}

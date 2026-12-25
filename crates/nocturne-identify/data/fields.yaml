@@ -53,7 +53,7 @@ words:
   told.serial: "{via} lists its serial number as {v}"
   told.firmware: "{via} lists its firmware as {v}"
 
-  maker.search: "it answers a maker's own search, {v}"
+  maker.search: "it answers {v}"
   maker.class: "to its maker's search it says that its class is {v}"
   maker.brand: "over its maker's interface its brand is {v}"
   maker.model: "over its maker's interface its model is {v}"
