@@ -51,6 +51,7 @@ import type {
 } from '@/api/types/isp';
 import type { StatusTone } from '@/design/tone';
 import { formatCount, plural } from '@/lib/format';
+import { named } from './bidi';
 import { DAY_MS, dayNumber, dayText, periodText, type Offset } from './calendar';
 import { moneyLike } from './money';
 
@@ -512,7 +513,7 @@ export function leftOutOfRun(skips: readonly RunSkip[]): LeftOutOfRun {
 
 /** One plan on a run's row: which days, and how many of how many. */
 export function chargeText(charge: RunCharge): string {
-  const days = `${charge.tariff_name}, ${stretchText(charge)}`;
+  const days = `${named(charge.tariff_name)}, ${stretchText(charge)}`;
   return charge.period_days === null
     ? days
     : `${days}: ${formatCount(charge.days)} of ${formatCount(charge.period_days)} days`;

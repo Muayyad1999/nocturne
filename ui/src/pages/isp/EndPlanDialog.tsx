@@ -28,9 +28,10 @@ import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { toast } from '@/design/Toast';
 import { dayStart } from './calendar';
-import { endingNote, leftToSettle, othersGoOn } from './closing';
+import { endingNote, leftToSettle, othersGoOn, sentence, sentences } from './closing';
 import { useEndSubscription } from './data';
 import { PortNote } from './PortNote';
+import { Refused } from './Refused';
 import { Settle } from './Settle';
 import styles from './isp.module.css';
 
@@ -92,7 +93,7 @@ function EndPlan({
           ];
           (answer.warnings.length > 0 ? toast.warning : toast.success)(
             `The ${plan.tariff_name} plan goes on`,
-            notes.length > 0 ? { description: notes.join(' ') } : undefined,
+            notes.length > 0 ? { description: sentences(notes) } : undefined,
           );
           onClose();
         },
@@ -148,7 +149,7 @@ function EndPlan({
         <div className={styles.form}>
           {ended.warnings.map((warning) => (
             <p key={warning} className={styles.warning}>
-              {warning}
+              {sentence(warning)}
             </p>
           ))}
           {ended.taken_back.map((terms) => (
@@ -187,7 +188,7 @@ function EndPlan({
         }
       >
         <div className={styles.form}>
-          {end.error && <p className={styles.error}>{end.error.message}</p>}
+          <Refused error={end.error} />
           <p className={styles.note}>
             It ended on {plan.last_day ?? 'its first day'}
             {plan.end_reason === '' ? '.' : `: ${plan.end_reason}.`} A final bill that was made for
@@ -221,7 +222,7 @@ function EndPlan({
       }
     >
       <div className={styles.form}>
-        {end.error && <p className={styles.error}>{end.error.message}</p>}
+        <Refused error={end.error} />
 
         {plan.last_day !== null && (
           <div className={styles.inlineGroup}>

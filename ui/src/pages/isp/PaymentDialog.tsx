@@ -32,10 +32,13 @@ import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { formatCount } from '@/lib/format';
 import { AmountField } from './AmountField';
+import { named } from './bidi';
 import { dayStart, dayText, offsetName } from './calendar';
+import { sentences } from './closing';
 import { useCalendar, useCurrencies, useCustomers, useInvoices, useRecordPayment } from './data';
 import { digitsOf, formatMoney, parseAmount, parseRate } from './money';
 import { useOnOpen } from './opening';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 /** How many customers the picker holds. Beyond this, use the customer's own page. */
@@ -158,9 +161,9 @@ export function PaymentDialog({
           {
             description:
               recorded.warnings.length > 0
-                ? recorded.warnings.join(' ')
+                ? sentences(recorded.warnings)
                 : recorded.invoice
-                  ? `${recorded.invoice.customer_name}: ${formatMoney(
+                  ? `${named(recorded.invoice.customer_name)}: ${formatMoney(
                       recorded.invoice.outstanding,
                     )} outstanding on that invoice.`
                   : 'It is not against an invoice yet, and is reported as money on account.',
@@ -192,7 +195,7 @@ export function PaymentDialog({
       }
     >
       <div className={styles.form}>
-        {record.error && <p className={styles.error}>{record.error.message}</p>}
+        <Refused error={record.error} />
 
         {customerId === undefined && (
           <Field
@@ -241,7 +244,7 @@ export function PaymentDialog({
 
         {invoice && (
           <p className={styles.note}>
-            Against invoice {invoice.number ?? '(a draft)'} for {invoice.customer_name}:{' '}
+            Against invoice {invoice.number ?? '(a draft)'} for {named(invoice.customer_name)}:{' '}
             {formatMoney(invoice.outstanding)} outstanding of {formatMoney(invoice.total)}.
           </p>
         )}

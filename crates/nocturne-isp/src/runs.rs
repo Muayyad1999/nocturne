@@ -23,7 +23,7 @@ use crate::api::invoices_changed;
 use crate::billing::{self, Order, PeriodAsk, Skipped, Window, counted};
 use crate::calendar::{Calendar, WIDEST_SHIFT_MS, day_text};
 use crate::db;
-use crate::model::{Customer, CustomerState, Invoice, InvoiceState, LineKind, Settings};
+use crate::model::{Customer, CustomerState, Invoice, InvoiceState, LineKind, Settings, Span};
 use crate::money::{Money, Totals};
 use crate::plans::{self, Stretch};
 
@@ -615,6 +615,8 @@ struct IssueRow {
     customer_name: String,
     period_start: i64,
     period_end: i64,
+    /// What stretch that is; a single charge is for none.
+    span: Option<Span>,
     utc_offset_minutes: i32,
     total: Money,
     issued_at: Option<i64>,
@@ -719,6 +721,7 @@ pub fn issue_drafts(app: &App, settings: &Settings, order: &IssueOrder) -> AppRe
             customer_name: invoice.customer_name.clone(),
             period_start: invoice.period_start,
             period_end: invoice.period_end,
+            span: invoice.span,
             utc_offset_minutes: invoice.utc_offset_minutes,
             total: invoice.total,
             issued_at: invoice.issued_at,

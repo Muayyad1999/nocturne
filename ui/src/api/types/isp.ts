@@ -1139,6 +1139,8 @@ export interface IssueRow {
   customer_name: string;
   period_start: number;
   period_end: number;
+  /** What stretch that is; `charge` is for none. Null on an older draft. */
+  span: Span | null;
   /** The calendar those moments, and `due_at`, are days of. */
   utc_offset_minutes: number;
   total: Money;

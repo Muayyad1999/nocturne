@@ -11,6 +11,7 @@
 
 import type { Closing, Day, PlanStanding, Standing, SubscriptionRow } from '@/api/types/isp';
 import type { StatusTone } from '@/design/tone';
+import { isolated } from './bidi';
 import { stretchText } from './billing-rows';
 
 export interface RunningWords {
@@ -132,10 +133,16 @@ export function leftToSettle(closings: readonly Closing[]): boolean {
 
 /**
  * The engine's sentences are made to stand inside a line, so they begin small
- * and end open. On their own they are sentences.
+ * and end open. On their own they are sentences — with the Arabic names in
+ * them kept from turning the figures around.
  */
 export function sentence(text: string): string {
   if (text === '') return text;
   const whole = `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-  return /[.!?…:]$/.test(whole) ? whole : `${whole}.`;
+  return isolated(/[.!?…:]$/.test(whole) ? whole : `${whole}.`);
+}
+
+/** Several of them, one after the other. */
+export function sentences(texts: readonly string[]): string {
+  return texts.map(sentence).join(' ');
 }

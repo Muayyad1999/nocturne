@@ -42,8 +42,9 @@ import { Select } from '@/design/Select';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
+import { named } from './bidi';
 import { dayBefore, dayStart, dayText, offsetName } from './calendar';
-import { sentence } from './closing';
+import { sentence, sentences } from './closing';
 import {
   useAmendSubscription,
   useCalendar,
@@ -61,6 +62,7 @@ import {
   UNIT_PRICE_WORDS,
   UNIT_WORDS,
 } from './records';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface SubscriptionDialogProps {
@@ -165,12 +167,12 @@ function Terms({
     }`;
     const title = amending
       ? `${today !== '' && from > today ? `From ${from}` : 'Now'} ${agreed}`
-      : `${saved.subscription.tariff_name}: ${agreed}`;
+      : `${named(saved.subscription.tariff_name)}: ${agreed}`;
     if (saved.warnings.length > 0) {
       // Kept until it is read: it is about money somebody would be charged
       // twice, or at the wrong price.
       toast.warning(title, {
-        description: saved.warnings.map(sentence).join(' '),
+        description: sentences(saved.warnings),
         duration: null,
       });
     } else {
@@ -231,10 +233,8 @@ function Terms({
       }
     >
       <div className={styles.form}>
-        {mutation.error && <p className={styles.error}>{mutation.error.message}</p>}
-        {tariffs.isError && (
-          <p className={styles.error}>The tariffs could not be read: {tariffs.error.message}</p>
-        )}
+        <Refused error={mutation.error} />
+        <Refused error={tariffs.error} what="The tariffs could not be read" />
 
         <Field label="Tariff" required={!amending} hint={tariffHint}>
           <Select
@@ -246,7 +246,7 @@ function Terms({
                 : { value: '', label: 'Choose a tariff', disabled: true },
               ...(tariffs.data ?? []).map((row) => ({
                 value: row.id,
-                label: `${row.name}${
+                label: `${named(row.name)}${
                   row.id === subscription?.tariff_id ? ', as it is sold today' : ''
                 } — ${row.mbit} Mbit/s, ${formatMoney(row.period_price)} ${PERIOD_WORDS[row.period]}`,
                 // A tariff priced in another currency cannot be sold to
@@ -341,7 +341,7 @@ function Terms({
               ) : (
                 <>
                   Until <span className={styles.day}>{dayBefore(starts)}</span>,{' '}
-                  {subscription.tariff_name}:{' '}
+                  {named(subscription.tariff_name)}:{' '}
                 </>
               )}
               {agreedText(subscription, formatMoney(subscription.unit_price))}
@@ -349,7 +349,7 @@ function Terms({
             <p className={styles.note}>
               <strong>
                 From <span className={styles.day}>{starts}</span>,{' '}
-                {chosen?.name ?? subscription.tariff_name}:
+                {named(chosen?.name ?? subscription.tariff_name)}:
               </strong>{' '}
               {agreedText(
                 { mbit: Number(mbit.trim()), unit: quoted, period: charged },

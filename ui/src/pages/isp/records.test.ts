@@ -180,7 +180,7 @@ describe('what a bill can be rounded to', () => {
       { value: 0, label: 'Off: the exact sum' },
       { value: 250, label: 'To the nearest 250\u00a0IQD, the smallest note' },
       { value: 500, label: 'To the nearest 500\u00a0IQD' },
-      { value: 1000, label: 'To the nearest 1\u2009000\u00a0IQD' },
+      { value: 1000, label: 'To the nearest 1\u202f000\u00a0IQD' },
     ]);
   });
 

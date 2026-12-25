@@ -56,24 +56,24 @@ describe('an amount is minor units and a currency', () => {
   });
 
   it('groups the digits and uses a real minus sign', () => {
-    expect(amountText(IQD_150K)).toBe('150 000');
+    expect(amountText(IQD_150K)).toBe('150 000');
     expect(amountText(USD_250)).toBe('250.00');
     expect(amountText({ currency: 'USD', minor: 123456789, digits: 2, text: '1234567.89' })).toBe(
-      '1 234 567.89',
+      '1 234 567.89',
     );
     expect(amountText(USD_MINUS_50)).toBe('−50.00');
   });
 
   it('keeps the currency code beside the figure', () => {
-    expect(formatMoney(IQD_150K)).toBe('150 000 IQD');
+    expect(formatMoney(IQD_150K)).toBe('150 000 IQD');
     expect(formatMoney(USD_250)).toBe('250.00 USD');
   });
 });
 
 describe('a total across currencies', () => {
   it('is several figures, each with its own code', () => {
-    expect(formatTotals([IQD_150K, USD_250])).toEqual(['150 000 IQD', '250.00 USD']);
-    expect(totalsLine([IQD_150K, USD_250])).toBe('150 000 IQD · 250.00 USD');
+    expect(formatTotals([IQD_150K, USD_250])).toEqual(['150 000 IQD', '250.00 USD']);
+    expect(totalsLine([IQD_150K, USD_250])).toBe('150 000 IQD · 250.00 USD');
   });
 
   it('never adds the figures into a third one', () => {
@@ -174,7 +174,7 @@ describe('what a screen says about a currency and a rate', () => {
 
   it('writes a rate in the direction it was quoted in', () => {
     const rate = { from: 'USD', to: 'IQD', rate: 1320, at: 1 } as const;
-    expect(rateText(rate, CURRENCIES)).toBe('1 USD = 1 320 IQD');
+    expect(rateText(rate, CURRENCIES)).toBe('1 USD = 1 320 IQD');
     // Until the decimals of the target are known there is no figure to give:
     // 108 beside "USD" would be a rate of 1.08, stated a hundredfold.
     expect(rateText(rate)).toBe('1 USD = …\u00a0IQD');
@@ -197,7 +197,7 @@ describe('what a screen says about a currency and a rate', () => {
       expect(parseRate('USD', 'JOD', '0.709', currencies)).toMatchObject({ rate: { rate: 709 } });
       expect(parseRate('USD', 'IQD', ' 1320 ', currencies)).toEqual({
         ok: true,
-        rate: { rate: 1320, text: '1 USD = 1\u2009320\u00a0IQD' },
+        rate: { rate: 1320, text: '1 USD = 1\u202f320\u00a0IQD' },
       });
     });
 
@@ -235,7 +235,7 @@ describe('what a screen says about a currency and a rate', () => {
     };
     const caption = conversionCaption(converted, CURRENCIES);
     expect(caption).toContain('conversion');
-    expect(caption).toContain('1 USD = 1 320 IQD');
+    expect(caption).toContain('1 USD = 1 320 IQD');
     expect(caption).toContain('not the ledger');
   });
 });

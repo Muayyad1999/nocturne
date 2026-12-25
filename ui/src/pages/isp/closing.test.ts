@@ -8,6 +8,7 @@ import {
   othersGoOn,
   runningWords,
   sentence,
+  sentences,
 } from './closing';
 
 const stretch = (first_day: string, last_day: string) => ({ first_day, last_day, days: 1 });
@@ -194,5 +195,8 @@ describe('a sentence of the engine on its own', () => {
     );
     expect(sentence('are you sure?')).toBe('Are you sure?');
     expect(sentence('')).toBe('');
+    expect(sentences(['the first thing', 'and the second'])).toBe(
+      'The first thing. And the second.',
+    );
   });
 });

@@ -49,8 +49,12 @@ import type {
   Totals,
 } from '@/api/types/isp';
 
-/** Thin space: groups digits in threes, as `lib/format` does. */
-const GROUP = ' ';
+/**
+ * Groups digits in threes: a narrow space that no line may break at. The thin
+ * space of `lib/format` allows a break, and an amount in a sentence that ends
+ * its line on `settled 11`, before `667 IQD`, says eleven.
+ */
+const GROUP = '\u202f';
 /** No-break space between a figure and its currency code. */
 const NBSP = ' ';
 /** A real minus sign, not a hyphen. */

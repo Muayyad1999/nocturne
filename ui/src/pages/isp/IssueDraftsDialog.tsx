@@ -31,12 +31,14 @@ import { Input } from '@/design/Input';
 import { Skeleton } from '@/design/Skeleton';
 import { toast } from '@/design/Toast';
 import { formatCount, plural } from '@/lib/format';
-import { issueHeadline } from './billing-rows';
-import { DAY_MS, dayStart, dayText, periodText } from './calendar';
+import { named } from './bidi';
+import { invoicePeriod, issueHeadline } from './billing-rows';
+import { DAY_MS, dayStart, dayText } from './calendar';
 import { sentence } from './closing';
 import { useCalendar, useIssueInvoices, useIssuePreview } from './data';
 import { Amount, Dated, Figures } from './Figures';
 import { totalsLine } from './money';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface IssueDraftsDialogProps {
@@ -216,8 +218,8 @@ function IssueDrafts({
       }
     >
       <div className={styles.form}>
-        {issue.error && <p className={styles.error}>{issue.error.message}</p>}
-        {chosen.isError && <p className={styles.error}>{chosen.error.message}</p>}
+        <Refused error={issue.error} />
+        <Refused error={chosen.error} />
 
         <Field
           label="Due date"
@@ -297,9 +299,7 @@ function IssueDrafts({
                           </button>
                         </td>
                         <td>
-                          <span className={styles.amount}>
-                            {periodText(row.period_start, row.period_end, row.utc_offset_minutes)}
-                          </span>
+                          <span className={styles.amount}>{invoicePeriod(row)}</span>
                         </td>
                         <td>
                           <Amount money={row.total} />
@@ -337,21 +337,24 @@ function NotIssued({
   onOpenInvoice: (id: string) => void;
 }) {
   if (result.not_issued.length === 0) return null;
+  const one = result.not_issued.length === 1;
   return (
     <div className={styles.warning}>
       <p className={styles.note}>
         {plural(result.not_issued.length, 'draft')}{' '}
-        {result.dry_run ? 'cannot be issued as it stands:' : 'was left a draft:'}
+        {result.dry_run
+          ? `cannot be issued as ${one ? 'it stands' : 'they stand'}:`
+          : `${one ? 'was' : 'were'} not issued:`}
       </p>
       <ul className={styles.list}>
         {result.not_issued.map((row) => (
           <li key={row.invoice_id}>
             <button
               type="button"
-              className={styles.rowLink}
+              className={styles.linkButton}
               onClick={() => onOpenInvoice(row.invoice_id)}
             >
-              {row.number ?? row.customer_name}
+              {row.number ?? named(row.customer_name)}
             </button>
             : <Dated>{sentence(row.reason)}</Dated>
           </li>

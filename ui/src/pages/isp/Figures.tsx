@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 import type { Money, Totals } from '@/api/types/isp';
 import { Tooltip } from '@/design/Tooltip';
 import { cx } from '@/lib/cx';
+import { isolated } from './bidi';
 import { formatMoney, NOTHING } from './money';
 import styles from './isp.module.css';
 
@@ -62,9 +63,12 @@ export interface WordsProps {
   className?: string;
 }
 
-/** A sentence whose dates stay whole: a line breaks at a hyphen, and `2026-` is no date. */
+/**
+ * A sentence whose dates stay whole: a line breaks at a hyphen, and `2026-` is
+ * no date. Nor does an Arabic name in it turn them around ({@link isolated}).
+ */
 export function Dated({ children }: { children: string }) {
-  return children.split(/(\d{4}-\d{2}-\d{2})/).map((part, index) =>
+  return isolated(children).split(/(\d{4}-\d{2}-\d{2})/).map((part, index) =>
     index % 2 === 1 ? (
       <span key={index} className={styles.day}>
         {part}

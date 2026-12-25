@@ -49,6 +49,7 @@ import { Skeleton } from '@/design/Skeleton';
 import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
+import { isolated, named } from './bidi';
 import {
   dueText,
   invoiceActions,
@@ -75,6 +76,7 @@ import {
 import { Amount, Words } from './Figures';
 import { digitsOf, formatMoney, parseAmount, rateText } from './money';
 import { PaymentDialog } from './PaymentDialog';
+import { Refused } from './Refused';
 import styles from './isp.module.css';
 
 export interface InvoiceDrawerProps {
@@ -95,7 +97,9 @@ export function InvoiceDrawer({ invoiceId, onClose, onOpenInvoice }: InvoiceDraw
       size="lg"
       title={invoice.data?.number ?? (invoice.isPending ? 'Invoice' : 'Draft invoice')}
       description={
-        invoice.data ? `${invoice.data.customer_name} · ${invoicePeriod(invoice.data)}` : undefined
+        invoice.data
+          ? `${named(invoice.data.customer_name)} · ${invoicePeriod(invoice.data)}`
+          : undefined
       }
     >
       {invoice.isError && (
@@ -162,7 +166,7 @@ function Body({
             value: (
               <button
                 type="button"
-                className={styles.rowLink}
+                className={styles.linkButton}
                 onClick={() => onOpenInvoice(other.id)}
               >
                 {invoiceName(other)}
@@ -272,7 +276,7 @@ function Body({
           {invoice.lines.map((line) => (
             <tr key={line.id}>
               <td>
-                <span className={styles.lineDescription}>{line.description}</span>
+                <span className={styles.lineDescription}>{isolated(line.description)}</span>
                 {lineSubtitle(line, formatMoney) !== '' && (
                   <span className={styles.lineSubtitle}>{lineSubtitle(line, formatMoney)}</span>
                 )}
@@ -531,7 +535,7 @@ function IssueDialog({
       }
     >
       <div className={styles.form}>
-        {issue.error && <p className={styles.error}>{issue.error.message}</p>}
+        <Refused error={issue.error} />
         <Field
           label="Due date"
           hint={`Leave it empty for your payment terms (ISP → Settings). It may be the day of issue and not a day before it, and the invoice is overdue only once that day is over. A day of the invoice’s calendar (${offsetName(
@@ -627,7 +631,7 @@ function VoidDialog({
       }
     >
       <div className={styles.form}>
-        {mutation.error && <p className={styles.error}>{mutation.error.message}</p>}
+        <Refused error={mutation.error} />
         <Field label="Reason" required hint="This is what the trail will say happened.">
           <Textarea
             autoFocus
@@ -707,7 +711,7 @@ function LineDialog({
       }
     >
       <div className={styles.form}>
-        {add.error && <p className={styles.error}>{add.error.message}</p>}
+        <Refused error={add.error} />
         <Field label="Description" required>
           <Input
             autoFocus

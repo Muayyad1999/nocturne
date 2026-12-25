@@ -329,6 +329,18 @@ async fn drafts_are_issued_together_after_a_preview_that_names_each() {
         .await["invoice"]["id"]
         .clone();
     ids.push(empty.clone());
+    // A single charge, which is for no days at all.
+    let charge = isp
+        .ok(
+            "isp.invoice.draft",
+            json!({
+                "customer_id": abroad,
+                "charge": {"description": "Installation", "amount": {"currency": "USD", "minor": 5_000}},
+            }),
+        )
+        .await["invoice"]["id"]
+        .clone();
+    ids.push(charge.clone());
     // Ticked twice is one draft.
     ids.push(ids[0].clone());
 
@@ -339,15 +351,23 @@ async fn drafts_are_issued_together_after_a_preview_that_names_each() {
     assert_eq!(preview["dry_run"], json!(true));
     assert_eq!(
         (&preview["considered"], &preview["issued"]),
-        (&json!(4), &json!(0))
+        (&json!(5), &json!(0))
     );
-    assert_eq!(list(&preview["invoices"]).len(), 3);
+    assert_eq!(list(&preview["invoices"]).len(), 4);
     assert!(list(&preview["invoices"]).iter().all(|row| {
-        row["number"].is_null() && row["due_at"].is_i64() && row["customer_name"].is_string()
+        let span = if row["invoice_id"] == charge {
+            "charge"
+        } else {
+            "monthly"
+        };
+        row["number"].is_null()
+            && row["due_at"].is_i64()
+            && row["customer_name"].is_string()
+            && row["span"] == json!(span)
     }));
     let totals = json!([
         {"currency": "IQD", "minor": 62_000, "digits": 0, "text": "62000"},
-        {"currency": "USD", "minor": 2_500, "digits": 2, "text": "25.00"},
+        {"currency": "USD", "minor": 7_500, "digits": 2, "text": "75.00"},
     ]);
     assert_eq!(preview["totals"], totals, "per currency, and never one sum");
     assert_eq!(preview["not_issued"][0]["invoice_id"], empty);
@@ -357,7 +377,7 @@ async fn drafts_are_issued_together_after_a_preview_that_names_each() {
     let done = isp
         .ok("isp.invoice.issue", json!({"ids": ids, "dry_run": false}))
         .await;
-    assert_eq!(done["issued"], json!(3));
+    assert_eq!(done["issued"], json!(4));
     assert_eq!(
         done["totals"], totals,
         "what was previewed is what went out"
@@ -369,7 +389,7 @@ async fn drafts_are_issued_together_after_a_preview_that_names_each() {
     );
     assert_eq!(
         list(&isp.ok("isp.invoices", json!({"state": "issued"})).await).len(),
-        3
+        4
     );
     // One announcement for all of them, and a trail that says what was set
     // out to be done and what was, tied together.
@@ -381,7 +401,7 @@ async fn drafts_are_issued_together_after_a_preview_that_names_each() {
     }
     assert_eq!(announced.len(), 1, "{announced:#?}");
     assert_eq!(announced[0]["change"], json!("issued"));
-    assert_eq!(list(&announced[0]["ids"]).len(), 3);
+    assert_eq!(list(&announced[0]["ids"]).len(), 4);
     let entries = isp.audit_entries();
     let of = |action: &str| {
         entries
@@ -396,8 +416,8 @@ async fn drafts_are_issued_together_after_a_preview_that_names_each() {
     assert!(said(start).is_string());
     assert_eq!(said(start), said(end));
     assert!(
-        end.message.contains("Issued 3 of 4 drafts")
-            && end.message.contains("25.00 USD")
+        end.message.contains("Issued 4 of 5 drafts")
+            && end.message.contains("75.00 USD")
             && end.message.contains("IQD"),
         "{}",
         end.message

@@ -778,6 +778,7 @@ describe('issuing several drafts in one go', () => {
       invoice_id,
       period_start: 1,
       period_end: 2,
+      span: 'monthly' as const,
       utc_offset_minutes: 0,
       issued_at: null,
       due_at: null,
