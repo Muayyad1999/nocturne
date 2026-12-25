@@ -55,8 +55,8 @@ const TELNET_CONSOLE = '127.211.0.3';
 const OTHER_CONSOLE = '127.211.0.4';
 /** A block where nothing listens, for a scan that must still be running when it is stopped. */
 const QUIET_BLOCK = '127.211.1.0/28';
-/** Where the SNMP agent answers, and nothing else does. */
-const AGENT = '127.211.2.9';
+/** Where the SNMP agent answers, and nothing else does. As long as an IPv4 address gets, so the table is seen to have room for it. */
+const AGENT = '127.211.200.109';
 const CREDENTIAL = 'Lab read-only community';
 /** The community the credential holds. The screen must never show it. */
 const COMMUNITY = 'not-a-real-community-7f3a';
@@ -161,6 +161,24 @@ async function openFind(page: Page, address: string): Promise<Locator> {
   return detail;
 }
 
+/**
+ * A find is told by its address and by where it stands: both are readable
+ * whole, whatever the window leaves the other columns.
+ */
+async function expectReadable(page: Page): Promise<void> {
+  const cut = await finds(page)
+    .locator('tbody tr[data-row]')
+    .evaluateAll((rows) =>
+      rows.flatMap((line) =>
+        [...line.querySelectorAll('td')]
+          .slice(1, 3) // after the checkbox
+          .filter((cell) => cell.scrollWidth > cell.clientWidth)
+          .map((cell) => cell.textContent),
+      ),
+    );
+  expect(cut, 'addresses and standings that are cut off').toEqual([]);
+}
+
 async function newScan(page: Page): Promise<Locator> {
   // The page header's: an empty scan offers the same action in its own words.
   await page.getByRole('banner').getByRole('button', { name: 'New scan', exact: true }).click();
@@ -257,6 +275,7 @@ test('a sweep finds the lab consoles on loopback, and only what is chosen is add
   await expect(ignore).toBeHidden();
   await expect(row(page, OTHER_CONSOLE)).toContainText('Ignored');
   await expect(row(page, TELNET_CONSOLE)).toContainText('New');
+  await expectReadable(page);
 
   // The engine agrees: one device, with what was chosen; one ignored address; nothing else moved.
   const devices = await rpc<DeviceRow[]>('devices.list');
@@ -344,6 +363,7 @@ test('a sweep finds a host that answers SNMP and nothing else, and says so', asy
   await expect(line).toContainText('SNMP');
   await expect(line).toContainText('ups-server-room');
   await expect(line).toContainText('Linux · from SNMP');
+  await expectReadable(page);
   // One packet: the GET it was found by.
   await expect(view).toContainText('Probes sent1');
 
@@ -469,6 +489,7 @@ test('a crawl from a lab device names the lab’s devices and sends nothing on t
     await expect(line).toContainText('Not identified');
     await expect(line).toContainText(`OSPF triangle/R1 · ${host.told_by?.protocol}`);
   }
+  await expectReadable(page);
 
   // A find says why it was not probed, in the engine's own words, and nothing
   // about it reads as a question that went unanswered.

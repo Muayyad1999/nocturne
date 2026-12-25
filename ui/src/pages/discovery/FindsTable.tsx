@@ -208,10 +208,12 @@ function ToldByCell({ found }: { found: Found }) {
  * candidate that was not probed) start hidden and the column chooser brings
  * them back.
  *
- * The widths are what the widest content takes: any IPv4 address (in a crawl
- * with the LAB pill beside it), the "In the inventory" pill, an answer with
- * its round trip. Together with the flexible columns they come to the width
- * the table has beside the list of scans in a 1440 px window.
+ * The widths are what the widest content takes, measured in the application's
+ * own fonts: any IPv4 address (in a crawl with the LAB pill beside it), the
+ * "In the inventory" pill, an answer with its round trip. An address or a
+ * standing that is cut off is no answer, so those never are. What is left goes
+ * to the other columns: beside the list of scans in a 1440 px window that is
+ * just enough for "Unknown device".
  */
 function columnsFor(kind: string): TableColumn<Found>[] {
   const crawl = kind === 'crawl';
@@ -222,21 +224,21 @@ function columnsFor(kind: string): TableColumn<Found>[] {
     compare: (a, b) => compareIp(a.address, b.address),
     mono: true,
     required: true,
-    width: crawl ? 190 : 130,
+    width: crawl ? 190 : 134,
   };
   const standingColumn: TableColumn<Found> = {
     id: 'standing',
     header: 'Standing',
     cell: (row) => <StandingCell found={row} />,
     sortValue: (row) => standing(row),
-    width: 146,
+    width: 144,
   };
   const answered: TableColumn<Found> = {
     id: 'answered',
     header: 'Answered',
     cell: (row) => <AnsweredCell found={row} />,
     sortValue: (row) => liveness(row).label,
-    width: crawl ? 114 : 164,
+    width: crawl ? 114 : 150,
   };
   const device: TableColumn<Found> = {
     id: 'device',
