@@ -673,13 +673,6 @@ never the record:
   the index is made again at start when the one in the database was
   created with another condition (a pass that cannot use its index fails,
   and would leave every held-back notice unsent).
-* **an alert does not go missing with its notice.** A stored channel this
-  version cannot read — a later one wrote it, with a kind that did not
-  exist yet — makes who would hear a notice unknown. The alert is recorded,
-  counted and listed as ever; its notice stays owed (`notified_at` null, no
-  `notification` on its event) and the pass above sends it once the channels
-  can be read. Marked announced instead, it would say that somebody had been
-  told, and nobody ever would be.
 * one alert waits for more than that: a rule's alert last seen **before the
   application started**, about a device the scheduler polls and has not
   polled yet since. What the rules knew when the application was closed can
@@ -827,6 +820,16 @@ e-mail, screen.
   entry too many, never a changed rule that no entry names. Finding the
   channel is the record that this ran: a person can take it off a rule
   afterwards, and it is never added again.
+* *Where they are kept.* In a collection of their own (`monitor_screens`),
+  the others in `monitor_channels` as before; no method shows the
+  difference. A stored document a build cannot read is the whole list it
+  cannot read, and both editions open one data folder and are updated apart:
+  among the others, the first start of an updated edition would have stopped
+  every webhook and e-mail of the other, which does not know the kind. The
+  same goes for what a later build stores in turn: screen channels this one
+  cannot read cost the screens and nothing else — said in the log, with the
+  alert recorded and everybody else told — and a kind of the others it does
+  not know leaves the screens ringing.
 * *Which screens an alert reaches* (`Alert.screens`) is decided once, in
   the transaction that sets `notified_at` (`alerts::announce_if_due`, at
   the raise, a later sighting or evaluation, or the scheduler's pass): the
@@ -1067,9 +1070,11 @@ other's audience; a notice paid by an evaluation that sighted nothing new
 going to the rule's channels too; an acknowledgement silencing every screen
 with the end still reaching those that rang, and an alert taken on while it
 was held back never ringing; nothing sent for a screen channel, by any of its
-methods, even with a URL in the vault under its id; an alert recorded, by
-hand and by a rule, while the channels cannot be read, and announced once
-they can; a storm of alerts marking the channel while it is switched off,
+methods, even with a URL in the vault under its id; a build from before
+screen channels reading every channel it knows after everything that writes
+one has run, and channels a later build wrote, of either sort, costing their
+own notices and never an alert; a storm of alerts marking the channel while
+it is switched off,
 renamed and deleted, a hundred times over, undoing none of it; the summary
 right for 2,600 open alerts of which the oldest is the one critical; real
 restarts on one data directory never adding the built-in channel twice or
