@@ -56,6 +56,10 @@ export function DockTranscript({ children, waiting = false }: DockTranscriptProp
     const content = contentRef.current;
     if (!scroll || !content) return;
 
+    // A move of the reader's that has not been reported yet is taken back by
+    // this when something comes in the same instant, and they make it again.
+    // To tell it from the browser's is not always possible, and the other
+    // mistake would leave a question out of view.
     const settle = () => {
       const now = extentOf(scroll);
       // With all of it in view there is nowhere else to be: whoever had

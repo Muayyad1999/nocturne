@@ -35,7 +35,7 @@ Usage.tsx        what the conversations cost, from ai.usage
 Backend: all 19 `ai.*` methods, the `ai.event` stream, and the two extra
 topics the crate added (`ai.chats.changed`, `ai.providers.changed`).
 
-Tests: `ui/tests/assistant.spec.ts` (27, against a real `nocturne-server` —
+Tests: `ui/tests/assistant.spec.ts` (28, against a real `nocturne-server` —
 the free edition, and the ISP edition for the ledger switch — and a real
 OpenAI-compatible endpoint served by the test process) and
 `ui/tests/assistant.shots.ts` (`pnpm shots`, 21 PNGs a theme into
@@ -231,6 +231,10 @@ What the backend (or the shell) made awkward this time:
   only overflowed because of a second mistake: when the chat was slow to be
   read, the window that had sent the message was told that the answer "was
   already being written", which took the room.
+  And whoever had scrolled up to read was not told at all that a question
+  waited below, until the turn gave up on it: `waiting` now puts a line
+  between the transcript and the message field, "The assistant is waiting for
+  you", with a button that goes there.
 * A step's summary in a narrow step was cut mid-word ("flow collector not
   lister"): a flex container draws no ellipsis for its own text. It is in a
   box of its own now and ends in one.

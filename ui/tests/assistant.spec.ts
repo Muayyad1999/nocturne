@@ -1926,6 +1926,8 @@ test.describe('the dock', () => {
     const card = dock.getByRole('group', { name: 'Approval needed' });
     const show = dock.getByRole('button', { name: 'Show', exact: true });
     await expect(card).toContainText('show version');
+    // The last thing to arrive on it, once the list of tools has answered.
+    await expect(card).toContainText('devices.exec');
     await expect(card).toBeInViewport({ ratio: 0.99 });
     await expect(show).toHaveCount(0);
 
