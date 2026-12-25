@@ -218,6 +218,13 @@ export function whyNoMove(detail: LinkDetail, names: Names): string | null {
   return revertUntested(detail, 0, names);
 }
 
+/** Why no channel can be named by hand: only its frequency is typed, and the rest is the present channel's. */
+export function whyNoChoice(detail: LinkDetail, names: Names): string | null {
+  return channelOf(detail.ends[0].radio)
+    ? null
+    : `The present channel of ${names[0]} was not read, and a move keeps its width. Read the radios again first.`;
+}
+
 /**
  * The channel a move back would return to: the one the latest move that was
  * approved here left. Such a move asks nothing of the slave, whose list was

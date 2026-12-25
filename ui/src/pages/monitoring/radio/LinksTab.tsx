@@ -17,6 +17,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useHasMethod, useRpcMutation } from '@/api/hooks';
 import type { RadioDeviceCoverage } from '@/api/types/monitor';
 import type {
+  Decision,
   EndBrief,
   Evaluation,
   LinkControl,
@@ -64,15 +65,18 @@ import {
   CONTROL,
   dbm,
   decibels,
+  gainText,
   isFirstSeen,
   megahertz,
   MOVED_BY,
+  MOVED_SHORT,
   movedFrom,
   movedTo,
   ONE_SIDED,
   qualifiers,
   reachShort,
   READ_STATE,
+  sentence,
   STATE,
   UNVERIFIED,
 } from './words';
@@ -146,7 +150,11 @@ export function LinksTab() {
   }
 
   const coverage = links.page?.coverage.devices ?? [];
-  const unverified = links.rows.filter((row) => row.unverified).length;
+  const nothing = links.rows.length === 0 && !links.isPending && !filtered;
+  const unverified = links.rows.filter((row) => row.unverified);
+  // Every link but those of the labs is the usual case, and is said once.
+  const real = links.rows.filter((row) => !row.lab);
+  const marked = unverified.length > 0 && unverified.length < real.length;
   const counts = status.data;
   const stateLabel = (value: LinkState) => {
     const count = { proposal: counts?.proposals, held: counts?.held, probation: counts?.in_probation }[value as string];
@@ -168,56 +176,60 @@ export function LinksTab() {
       />
 
       <Toolbar className={shared.filters}>
-        <SearchInput
-          className={styles.search}
-          size="sm"
-          aria-label="Search radio links"
-          placeholder="Link, device, interface or MAC"
-          value={text}
-          onChange={setText}
-        />
-        <Select
-          size="sm"
-          className={styles.filter}
-          aria-label="State"
-          value={state ?? ''}
-          onChange={(event) => setFilter('state', event.target.value)}
-          options={[
-            { value: '', label: 'Any state' },
-            ...STATES.map((value) => ({ value, label: stateLabel(value) })),
-          ]}
-        />
-        <Select
-          size="sm"
-          className={styles.filter}
-          aria-label="What Nocturne controls"
-          value={control ?? ''}
-          onChange={(event) => setFilter('control', event.target.value)}
-          options={[
-            { value: '', label: 'Controls anything' },
-            ...CONTROLS.map((value) => ({ value, label: CONTROL[value].short })),
-          ]}
-        />
-        {sites.length > 0 && (
-          <Select
-            size="sm"
-            className={styles.filter}
-            aria-label="Site"
-            value={site ?? ''}
-            onChange={(event) => setFilter('site', event.target.value)}
-            options={[
-              { value: '', label: 'Every site' },
-              // A site in the address that no device has any more still says why the list is short.
-              ...[...new Set([...sites, ...(site ? [site] : [])])].map((value) => ({ value, label: value })),
-            ]}
-          />
+        {!nothing && (
+          <>
+            <SearchInput
+              className={styles.search}
+              size="sm"
+              aria-label="Search radio links"
+              placeholder="Link, device, interface or MAC"
+              value={text}
+              onChange={setText}
+            />
+            <Select
+              size="sm"
+              className={styles.filter}
+              aria-label="State"
+              value={state ?? ''}
+              onChange={(event) => setFilter('state', event.target.value)}
+              options={[
+                { value: '', label: 'Any state' },
+                ...STATES.map((value) => ({ value, label: stateLabel(value) })),
+              ]}
+            />
+            <Select
+              size="sm"
+              className={styles.filter}
+              aria-label="What Nocturne controls"
+              value={control ?? ''}
+              onChange={(event) => setFilter('control', event.target.value)}
+              options={[
+                { value: '', label: 'Controls anything' },
+                ...CONTROLS.map((value) => ({ value, label: CONTROL[value].short })),
+              ]}
+            />
+            {sites.length > 0 && (
+              <Select
+                size="sm"
+                className={styles.filter}
+                aria-label="Site"
+                value={site ?? ''}
+                onChange={(event) => setFilter('site', event.target.value)}
+                options={[
+                  { value: '', label: 'Every site' },
+                  // A site in the address that no device has any more still says why the list is short.
+                  ...[...new Set([...sites, ...(site ? [site] : [])])].map((value) => ({ value, label: value })),
+                ]}
+              />
+            )}
+            <Switch checked={problems} onChange={(event) => setFilter('problems', event.target.checked ? '1' : '')}>
+              Needs a look
+            </Switch>
+            <span className={shared.count} aria-live="polite">
+              {links.isPending ? '' : countText(rows.length, links.rows.length, counts?.links, filtered)}
+            </span>
+          </>
         )}
-        <Switch checked={problems} onChange={(event) => setFilter('problems', event.target.checked ? '1' : '')}>
-          Needs a look
-        </Switch>
-        <span className={shared.count} aria-live="polite">
-          {links.isPending ? '' : countText(rows.length, links.rows.length, counts?.links, filtered)}
-        </span>
         <ToolbarSpacer />
         {canPair && (
           <Button size="sm" icon={Link2} onClick={() => setPairing(true)}>
@@ -242,14 +254,20 @@ export function LinksTab() {
           <TimeAgo at={links.readAt} />.
         </p>
       )}
-      {unverified > 0 && (
+      {unverified.length > 0 && (
         <Unverified
           what={counts?.unverified}
-          some={unverified === links.rows.length ? undefined : 'It concerns the links marked unchecked.'}
+          some={
+            marked
+              ? 'It concerns the links marked unchecked.'
+              : unverified.length < links.rows.length
+                ? 'It concerns every link that is not in a lab.'
+                : undefined
+          }
         />
       )}
 
-      {links.rows.length === 0 && !links.isPending && !filtered ? (
+      {nothing ? (
         // No table: ten empty columns are wider than the page, and what is
         // said in the middle of them is not in the middle of anything.
         <Card>
@@ -282,7 +300,7 @@ export function LinksTab() {
         <LinksTable
           rows={rows}
           loading={links.isPending}
-          markUnverified={unverified > 0 && unverified < links.rows.length}
+          markUnverified={marked}
         />
       )}
       <Missing missing={links.missing} shown={links.rows.length} onRetry={links.refetch} />
@@ -338,7 +356,7 @@ function LinksTable({
     {
       id: 'link',
       header: 'Link',
-      width: 222,
+      width: 206,
       required: true,
       sortValue: (row) => row.name,
       cell: (row) => (
@@ -356,23 +374,23 @@ function LinksTable({
       ),
     },
     {
+      id: 'state',
+      header: 'State',
+      width: 232,
+      sortValue: (row) => STATE_ORDER.indexOf(row.state),
+      cell: (row) => <State row={row} />,
+    },
+    {
       id: 'ends',
-      header: 'Master and slave',
-      width: 180,
+      header: 'Master, then slave',
+      width: 226,
       sortValue: (row) => endText(row.master),
       cell: (row) => <Two first={<End role="Master" end={row.master} />} second={<End role="Slave" end={row.slave} />} />,
     },
     {
-      id: 'reach',
-      header: 'Reached',
-      width: 130,
-      sortValue: (row) => reachShort(row.master),
-      cell: (row) => <Two first={<Reached end={row.master} />} second={<Reached end={row.slave} />} />,
-    },
-    {
       id: 'channel',
       header: 'Channel',
-      width: 88,
+      width: 100,
       sortValue: (row) =>
         row.channel ? row.channel.control_mhz + row.channel.offset_mhz : (row.frequency_mhz ?? null),
       cell: (row) =>
@@ -389,7 +407,7 @@ function LinksTable({
     {
       id: 'signal',
       header: 'Signal',
-      width: 82,
+      width: 88,
       align: 'right',
       // The end that hears worse is the one to look at first.
       sortValue: (row) => worse(row.master.signal_dbm, row.slave.signal_dbm),
@@ -398,7 +416,7 @@ function LinksTable({
     {
       id: 'snr',
       header: 'SNR',
-      width: 70,
+      width: 78,
       align: 'right',
       sortValue: (row) => worse(row.master.snr_db, row.slave.snr_db),
       cell: (row) => <Pair master={row.master.snr_db} slave={row.slave.snr_db} format={decibels} />,
@@ -406,19 +424,12 @@ function LinksTable({
     {
       id: 'quality',
       header: 'Quality',
-      width: 84,
+      width: 94,
       align: 'right',
       sortValue: (row) => worse(row.master.quality_pct, row.slave.quality_pct),
       cell: (row) => (
         <Pair master={row.master.quality_pct} slave={row.slave.quality_pct} format={(value) => formatPercent(value)} />
       ),
-    },
-    {
-      id: 'state',
-      header: 'State',
-      width: 178,
-      sortValue: (row) => STATE_ORDER.indexOf(row.state),
-      cell: (row) => <State row={row} />,
     },
     {
       id: 'moved',
@@ -484,13 +495,15 @@ function endText(end: EndBrief): string {
   return end.device_name ?? (end.seen_as ? airText(end.seen_as) : (end.mac ?? 'not named'));
 }
 
+/** Which radio it is and how it is reached. Of the two, the name gives way: the way decides what can be done. */
 function End({ role, end }: { role: string; end: EndBrief }) {
-  const name = endText(end);
-  const text = end.interface ? `${name} · ${end.interface}` : name;
+  const text = [endText(end), end.interface].filter(Boolean).join(' ');
+  const way = reachShort(end);
   return (
-    <span className={styles.cut} title={`${role}: ${text}`}>
+    <span className={styles.radio} title={`${role}: ${text}, ${way}`}>
       <span className="visually-hidden">{role}: </span>
-      {text}
+      <span className={styles.cut}>{text}</span>
+      <span className={styles.way}> · {way}</span>
     </span>
   );
 }
@@ -505,15 +518,6 @@ function Standing({ row, markUnverified }: { row: LinkSummary; markUnverified: b
       title={[detail, row.one_sided ? ONE_SIDED : null, unchecked ? UNVERIFIED : null].filter(Boolean).join(' ')}
     >
       {[short, row.one_sided ? 'one end seen' : null, unchecked ? 'unchecked' : null].filter(Boolean).join(' · ')}
-    </span>
-  );
-}
-
-function Reached({ end }: { end: EndBrief }) {
-  const text = reachShort(end);
-  return (
-    <span className={styles.cut} title={text}>
-      {text}
     </span>
   );
 }
@@ -543,47 +547,54 @@ function Pair({
 function State({ row }: { row: LinkSummary }) {
   const { label, tone, detail } = STATE[row.state];
   const evaluation = row.last_evaluation;
-  const why = [...row.held_by, ...(row.problems ?? [])].map(airText);
+  const pill = (
+    <StatusPill tone={tone} title={detail}>
+      {label}
+    </StatusPill>
+  );
 
-  // The channel and everything it may not be shown without, in one line.
+  // The channel and everything it may not be shown without, in one cell.
   if (row.state === 'proposal' && evaluation?.best) {
-    const with_it = [...qualifiers(evaluation), formatRelative(evaluation.at)].join(', ');
+    const { short, full } = qualifiers(evaluation);
+    const said = [
+      `${evaluation.trial ? 'A trial of' : 'A move to'} ${channelText(evaluation.best)}, with an expected gain of ${gainText(evaluation.gain)}.`,
+      ...full,
+      `Evaluated ${formatRelative(evaluation.at)}.`,
+    ].join(' ');
     return (
       <Two
         first={
           <>
-            <StatusPill tone={tone} title={detail}>
-              {label}
-            </StatusPill>
-            <span>{channelText(evaluation.best)}</span>
+            {pill}
+            <span className={styles.cut} title={said}>
+              {channelText(evaluation.best)}
+              {evaluation.trial && ', a trial'}
+            </span>
           </>
         }
         second={
-          <span className={styles.cut} title={with_it}>
-            {with_it}
+          <span className={styles.cut} title={said}>
+            {[...short, formatRelative(evaluation.at)].join(', ')}
           </span>
         }
       />
     );
   }
 
+  const why = [...row.held_by, ...(row.problems ?? [])].map((reason) => sentence(airText(reason)));
   const second =
     why.length > 0
       ? why.join(' ')
       : row.state === 'probation'
-        ? 'the new channel against the old one'
+        ? 'Compared with the old channel'
         : evaluation
           ? evaluation.ok
-            ? `evaluated ${formatRelative(evaluation.at)}: ${evaluation.decision === 'stay' ? 'stay' : evaluation.decision}`
-            : `the evaluation failed ${formatRelative(evaluation.at)}`
-          : 'not evaluated';
+            ? `${DECIDED[evaluation.decision]} ${formatRelative(evaluation.at)}`
+            : `Evaluation failed ${formatRelative(evaluation.at)}`
+          : 'Not evaluated';
   return (
     <Two
-      first={
-        <StatusPill tone={tone} title={detail}>
-          {label}
-        </StatusPill>
-      }
+      first={pill}
       second={
         <span className={styles.cut} title={second}>
           {second}
@@ -592,6 +603,13 @@ function State({ row }: { row: LinkSummary }) {
     />
   );
 }
+
+/** What the latest evaluation came to, for a link whose state is not that itself. */
+const DECIDED: Record<Decision, string> = {
+  proposal: 'A move was proposed',
+  stay: 'Found to be best where it is',
+  held: 'Evaluated while held',
+};
 
 /** From the row where the backend sends it there, else asked for: only the rows in view are. */
 function LastMove({ row }: { row: LinkSummary }) {
@@ -610,15 +628,24 @@ function LastMove({ row }: { row: LinkSummary }) {
   }
   if (move === null) return <span className={styles.absent}>None recorded</span>;
   if (isFirstSeen(move)) {
-    return <span className={styles.absent} title={`First seen on ${movedTo(move)}, ${formatDateTime(move.at)}`}>None since it was found</span>;
+    const since = `Found on ${movedTo(move)}, ${formatDateTime(move.at)}. It has not been seen to move since.`;
+    return (
+      <Two
+        first={<span title={since}>None seen</span>}
+        second={
+          <span className={styles.cut} title={since}>
+            since {formatRelative(move.at)}
+          </span>
+        }
+      />
+    );
   }
-  const by = `from ${movedFrom(move)}, by ${MOVED_BY[move.by]}`;
   return (
     <Two
       first={<TimeAgo at={move.at} />}
       second={
-        <span className={styles.cut} title={by}>
-          {by}
+        <span className={styles.cut} title={`From ${movedFrom(move)} to ${movedTo(move)}, by ${MOVED_BY[move.by]}`}>
+          {MOVED_SHORT[move.by]}
         </span>
       }
     />
@@ -677,6 +704,10 @@ function NoLinks({
         next === 'add_devices' ? (
           <Link className={shared.deviceLink} to="/devices">
             Go to Devices
+          </Link>
+        ) : next === 'device_types' ? (
+          <Link className={shared.deviceLink} to="/settings/device-types">
+            See what each device type reads
           </Link>
         ) : next === 'read' && onRead ? (
           <Button size="sm" variant="primary" icon={RefreshCw} onClick={onRead}>

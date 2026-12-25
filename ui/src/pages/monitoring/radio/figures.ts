@@ -35,6 +35,11 @@ function kilometres(metres: number): string {
   return metres < 1000 ? `${metres}\u00a0m` : `${Math.round(metres / 100) / 10}\u00a0km`;
 }
 
+/** `-61,-62` as the device prints it, with the minus sign every other figure here has. */
+function chains(text: string): string {
+  return text.split(',').map((entry) => entry.trim().replace('-', '\u2212')).join(', ');
+}
+
 /** Both directions of a figure, a line each, where either is known. */
 function bothWays(
   sending: number | null | undefined,
@@ -59,7 +64,7 @@ export function figuresOf(status: EndStatus, other: EndStatus, otherName: string
       ? {
           label: 'Signal it receives',
           value: dbm(peer.signal_dbm),
-          note: peer.signal_chains ? `per chain ${peer.signal_chains.split(',').join(', ')}` : undefined,
+          note: peer.signal_chains ? `per chain ${chains(peer.signal_chains)}` : undefined,
         }
       : told?.remote_signal_dbm != null
         ? { label: 'Signal it receives', value: dbm(told.remote_signal_dbm), note: reported }
@@ -85,7 +90,7 @@ export function figuresOf(status: EndStatus, other: EndStatus, otherName: string
           label: 'Channel',
           value: channelText(channel),
           // The number the device's own configuration shows.
-          note: channel.offset_mhz === 0 ? undefined : `control frequency ${channel.control_mhz}`,
+          note: channel.offset_mhz === 0 ? undefined : `control ${megahertz(channel.control_mhz)}`,
         }
       : radio?.frequency_mhz != null
         ? {

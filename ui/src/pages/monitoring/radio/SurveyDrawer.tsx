@@ -16,7 +16,17 @@ import type { Names } from './can';
 import { useSurvey } from './data';
 import { Unverified } from './parts';
 import styles from './Radio.module.css';
-import { airText, channelText, coverageText, dbm, MEASURES, megahertz, outageText, sentence } from './words';
+import {
+  airText,
+  channelText,
+  coverageText,
+  dbm,
+  MEASURES,
+  megahertz,
+  nothingDecodedOn,
+  outageText,
+  sentence,
+} from './words';
 
 const NETWORKS: readonly TableColumn<SurveyNetwork>[] = [
   {
@@ -95,10 +105,7 @@ export function SurveyDrawer({ survey, names, onClose }: { survey: Survey; names
   const networks = useMemo(() => whole?.networks ?? [], [whole]);
   const rows = whole?.rows ?? [];
 
-  const quiet = useMemo(() => {
-    const heard = new Set(networks.map((network) => network.control_mhz));
-    return survey.covered.control_mhz.filter((frequency) => !heard.has(frequency));
-  }, [networks, survey]);
+  const silent = useMemo(() => nothingDecodedOn(survey, networks), [networks, survey]);
 
   return (
     <Drawer
@@ -132,7 +139,7 @@ export function SurveyDrawer({ survey, names, onClose }: { survey: Survey; names
               }`,
             },
             ...(survey.removed.length > 0
-              ? [{ label: 'Left out', value: `${survey.removed.join(', ')}: this link’s own other end`, mono: true }]
+              ? [{ label: 'Left out', value: `This link’s own other end (${survey.removed.join(', ')})` }]
               : []),
             {
               label: 'Made by',
@@ -172,8 +179,8 @@ export function SurveyDrawer({ survey, names, onClose }: { survey: Survey; names
                   )}
                   <p className={styles.text}>
                     {networks.length === 0 && 'No network was decoded. '}
-                    {quiet.length > 0
-                      ? `Nothing was decoded on ${quiet.join(', ')} MHz. That is not the same as quiet: radar and anything that is not a network of this kind may still be there.`
+                    {silent.length > 0
+                      ? `Nothing was decoded on ${silent.join(', ')} MHz. That is not the same as quiet: radar and anything that is not a network of this kind may still be there.`
                       : survey.covered.known && networks.length > 0
                         ? 'A network was heard on every channel it covered.'
                         : ''}

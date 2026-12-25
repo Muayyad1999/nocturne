@@ -16,12 +16,22 @@ import { Panel } from '@/design/Panel';
 import { StatusPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { plural } from '@/lib/format';
-import shared from '../Monitoring.module.css';
 import type { Asked } from './Asks';
-import { homeOf, looksOn, whyNoMove, whyNoPrepare, whyNotThere, type Names } from './can';
-import { AskButton } from './parts';
+import { homeOf, looksOn, whyNoChoice, whyNoMove, whyNoPrepare, whyNotThere, type Names } from './can';
+import { AskButtons, type AskEntry } from './parts';
 import styles from './Radio.module.css';
-import { airText, channelText, HOURS, MEASURES, megahertz, needText, recommendation, sentence, type Recommendation as Said } from './words';
+import {
+  airText,
+  channelText,
+  HOURS,
+  MEASURES,
+  megahertz,
+  needText,
+  radarFacts,
+  recommendation,
+  sentence,
+  type Recommendation as Said,
+} from './words';
 
 /** Under every recommendation, word for word as the specification has it. */
 export const BY_ITSELF =
@@ -56,24 +66,17 @@ export function RecommendationPanel({ detail, names, moves, settings, onAsk }: R
     <Panel
       title="Recommendation"
       actions={
-        <>
-          {evaluation && (
-            <span className={shared.count}>
-              Evaluated <TimeAgo at={evaluation.at} />
-            </span>
-          )}
-          {canEvaluate && (
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={RefreshCw}
-              loading={evaluate.isPending}
-              onClick={() => evaluate.mutate({ link_id: link.id })}
-            >
-              Evaluate now
-            </Button>
-          )}
-        </>
+        canEvaluate ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={RefreshCw}
+            loading={evaluate.isPending}
+            onClick={() => evaluate.mutate({ link_id: link.id })}
+          >
+            Evaluate now
+          </Button>
+        ) : undefined
       }
     >
       <div className={styles.stack}>
@@ -123,6 +126,9 @@ function Verdict({ evaluation, names }: { evaluation: Evaluation; names: Names }
         <StatusPill tone={said.tone}>{evaluation.trial && evaluation.decision === 'proposal' ? 'Trial' : PILL[said.tone]}</StatusPill>
         <p className={styles.verdictText}>{said.sentence}</p>
       </div>
+      <p className={styles.quiet} data-testid="evaluated-at">
+        Evaluated <TimeAgo at={evaluation.at} />.
+      </p>
       {said.grounds.map((ground) => (
         <p key={ground} className={styles.text}>
           {airText(ground)}
@@ -149,6 +155,14 @@ function Verdict({ evaluation, names }: { evaluation: Evaluation; names: Names }
               <Lines items={findings.map((finding) => finding.text)} />
             </section>
           )}
+          <section>
+            <h4>Radar</h4>
+            <ul className={styles.list}>
+              {radarFacts(evaluation).map((fact) => (
+                <li key={fact}>{fact}</li>
+              ))}
+            </ul>
+          </section>
           <section>
             <h4>What the link must carry</h4>
             <p className={styles.text}>{needText(evaluation)}</p>
@@ -217,34 +231,39 @@ function Requests({
   // The slave is made ready first: moved before that, it would not follow.
   const missing = best && link.control !== 'master_only' && looksOn(detail.ends[1], best.control_mhz) === false;
 
-  return (
-    <div className={styles.actions}>
-      {missing && canPrepare && (
-        <AskButton
-          why={whyNoPrepare(detail, names)}
-          variant="primary"
-          icon={ListPlus}
-          onClick={() => onAsk({ kind: 'prepare', add: [best.control_mhz] })}
-        >
-          Add {megahertz(best.control_mhz)} to the slave’s list…
-        </AskButton>
-      )}
-      {best && canMove && (
-        <AskButton
-          why={there}
-          variant={missing ? 'secondary' : 'primary'}
-          icon={ArrowRightLeft}
-          onClick={() => onAsk({ kind: 'move', to: best })}
-        >
-          Move to {channelText(best)}…
-        </AskButton>
-      )}
-      {/* What stops the one stops the other, and is said once. */}
-      {canMove && !(best && never) && (
-        <AskButton why={never} icon={Shuffle} onClick={() => onAsk({ kind: 'move', to: null })}>
-          Move to another channel…
-        </AskButton>
-      )}
-    </div>
-  );
+  const entries: AskEntry[] = [
+    ...(missing && canPrepare
+      ? [
+          {
+            label: `Add ${megahertz(best.control_mhz)} to the slave’s list…`,
+            variant: 'primary' as const,
+            icon: ListPlus,
+            why: whyNoPrepare(detail, names),
+            onClick: () => onAsk({ kind: 'prepare', add: [best.control_mhz] }),
+          },
+        ]
+      : []),
+    ...(best && canMove
+      ? [
+          {
+            label: `Move to ${channelText(best)}…`,
+            variant: missing ? ('secondary' as const) : ('primary' as const),
+            icon: ArrowRightLeft,
+            why: there,
+            onClick: () => onAsk({ kind: 'move', to: best }),
+          },
+        ]
+      : []),
+    ...(canMove
+      ? [
+          {
+            label: 'Move to another channel…',
+            icon: Shuffle,
+            why: never ?? whyNoChoice(detail, names),
+            onClick: () => onAsk({ kind: 'move', to: null }),
+          },
+        ]
+      : []),
+  ];
+  return entries.length > 0 ? <AskButtons entries={entries} /> : null;
 }

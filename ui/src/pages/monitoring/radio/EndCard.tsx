@@ -8,6 +8,7 @@ import { Link } from 'react-router';
 import { useHasMethod } from '@/api/hooks';
 import type { LedgerGuard, LinkDetail } from '@/api/types/radio';
 import { Badge } from '@/design/Badge';
+import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
 import { KeyValue, type KeyValueItem } from '@/design/KeyValue';
 import { Panel } from '@/design/Panel';
@@ -18,7 +19,7 @@ import shared from '../Monitoring.module.css';
 import type { Asked } from './Asks';
 import { leftovers, listOf, whyNoDrill, whyNoPrepare, whyNoSurvey, type Names, type Side } from './can';
 import { figuresOf } from './figures';
-import { AskButton } from './parts';
+import { AskButtons, type AskEntry } from './parts';
 import styles from './Radio.module.css';
 import { airText, dbm, MANAGEABLE, REACH_LABEL, REACH_TONE, sentence, stackText } from './words';
 
@@ -56,6 +57,38 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
   const canPrepare = useHasMethod('radio.prepare.propose') === true;
   const canRemove = useHasMethod('radio.guard.remove.propose') === true;
   const left = leftovers(ledger, detail, side);
+  const requests: AskEntry[] = [
+    ...(canSurvey
+      ? [
+          {
+            label: 'Survey this end…',
+            icon: RadioTower,
+            why: whyNoSurvey(detail, side, names),
+            onClick: () => onAsk({ kind: 'survey', side }),
+          },
+        ]
+      : []),
+    ...(canDrill
+      ? [
+          {
+            label: 'Test the revert…',
+            icon: ShieldCheck,
+            why: whyNoDrill(detail, side, names),
+            onClick: () => onAsk({ kind: 'drill', side }),
+          },
+        ]
+      : []),
+    ...(canPrepare && side === 1
+      ? [
+          {
+            label: 'Add to the slave’s list…',
+            icon: ListPlus,
+            why: whyNoPrepare(detail, names),
+            onClick: () => onAsk({ kind: 'prepare' }),
+          },
+        ]
+      : []),
+  ];
 
   return (
     <Panel
@@ -145,40 +178,14 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
               no other change of this radio is planned until it is gone.
             </span>
             {canRemove && end.device_id && (
-              <AskButton why={null} icon={Eraser} onClick={() => onAsk({ kind: 'remove', side, entry })}>
+              <Button size="sm" icon={Eraser} onClick={() => onAsk({ kind: 'remove', side, entry })}>
                 Remove the leftover revert…
-              </AskButton>
+              </Button>
             )}
           </div>
         ))}
 
-        {(canSurvey || canDrill || (canPrepare && side === 1)) && (
-          <div className={styles.actions}>
-            {canSurvey && (
-              <AskButton
-                why={whyNoSurvey(detail, side, names)}
-                icon={RadioTower}
-                onClick={() => onAsk({ kind: 'survey', side })}
-              >
-                Survey this end…
-              </AskButton>
-            )}
-            {canDrill && (
-              <AskButton
-                why={whyNoDrill(detail, side, names)}
-                icon={ShieldCheck}
-                onClick={() => onAsk({ kind: 'drill', side })}
-              >
-                Test the revert…
-              </AskButton>
-            )}
-            {canPrepare && side === 1 && (
-              <AskButton why={whyNoPrepare(detail, names)} icon={ListPlus} onClick={() => onAsk({ kind: 'prepare' })}>
-                Add to the slave’s list…
-              </AskButton>
-            )}
-          </div>
-        )}
+        {requests.length > 0 && <AskButtons entries={requests} />}
       </div>
     </Panel>
   );

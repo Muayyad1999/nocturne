@@ -52,14 +52,14 @@ export function EvidencePanel({
     {
       id: 'end',
       header: 'End',
-      width: 150,
+      width: 140,
       sortValue: (row) => row.end,
       cell: (row) => names[row.end === 'master' ? 0 : 1],
     },
     {
       id: 'hours',
       header: 'Hours',
-      width: 130,
+      width: 120,
       sortValue: (row) => hours.get(row.id) ?? null,
       cell: (row) => {
         const when = hours.get(row.id);
@@ -75,21 +75,21 @@ export function EvidencePanel({
     {
       id: 'kind',
       header: 'Measured',
-      width: 130,
+      width: 120,
       sortValue: (row) => MEASURES[row.measures].label,
       cell: (row) => <span title={MEASURES[row.measures].detail}>{MEASURES[row.measures].label}</span>,
     },
     {
       id: 'coverage',
       header: 'Coverage',
-      width: 140,
+      width: 150,
       cell: (row) => (
         <span title={row.covered.known ? row.covered.control_mhz.join(', ') : 'What it walked cannot be shown, so it rules no channel in.'}>
           {coverageText(row)}
         </span>
       ),
     },
-    { id: 'outage', header: 'Outage', width: 150, sortValue: (row) => row.outage_s ?? null, cell: outageText },
+    { id: 'outage', header: 'Outage', width: 170, sortValue: (row) => row.outage_s ?? null, cell: outageText },
     {
       id: 'result',
       header: 'Result',

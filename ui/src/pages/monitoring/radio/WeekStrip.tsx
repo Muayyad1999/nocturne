@@ -21,7 +21,7 @@ import { radioInstance } from './lines';
 import styles from './Radio.module.css';
 import { classifyHours, countKinds, groupByDay, HOUR, HOUR_KIND, hoursOfTheWeek, HOURS_SHOWN, type HourKind } from './week';
 
-const KINDS: readonly HourKind[] = ['here', 'elsewhere', 'alone', 'none'];
+const KINDS: readonly HourKind[] = ['here', 'elsewhere', 'unplaced', 'alone', 'none'];
 
 const dayName = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric' });
 const dayInFull = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
@@ -116,9 +116,9 @@ export function WeekStrip({
                 {lanes.length > 1 && (index === 0 ? ' (upper line)' : ' (lower line)')}
               </li>
             ))}
-            {KINDS.map((kind) => (
+            {KINDS.filter((kind) => lanes.some((lane) => lane.kinds.includes(kind))).map((kind) => (
               <li key={kind}>
-                <span className={styles.key} aria-hidden="true">
+                <span className={styles.key} data-kind={kind} aria-hidden="true">
                   <span className={styles.hour} data-kind={kind} />
                 </span>
                 {HOUR_KIND[kind]}
@@ -191,6 +191,7 @@ function summary({ side, kinds }: Lane, names: Names): string {
   const counts = countKinds(kinds);
   const rest = [
     counts.elsewhere > 0 ? `${formatCount(counts.elsewhere)} on another channel` : null,
+    counts.unplaced > 0 ? `${formatCount(counts.unplaced)} with the channel not known` : null,
     counts.alone > 0 ? `${formatCount(counts.alone)} with no peer registered` : null,
     counts.none > 0 ? `${formatCount(counts.none)} with nothing recorded` : null,
   ].filter((part) => part !== null);

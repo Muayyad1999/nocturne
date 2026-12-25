@@ -176,6 +176,18 @@
   color: var(--text-3);
 }
 
+/* A radio and how it is reached: the name is cut before the way is. */
+.radio {
+  display: flex;
+  min-width: 0;
+}
+
+.way {
+  flex: none;
+  color: var(--text-2);
+  white-space: pre;
+}
+
 /* Row heights are fixed, so what sits in a row may not be taller than it. */
 .two :global([data-tone]) {
   height: 16px;
@@ -239,6 +251,12 @@
   font-size: var(--fs-12);
 }
 
+/* Beside its icon also where it takes several lines. */
+.unverifiedText {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .unverified details {
   flex: 1 1 100%;
 }
@@ -263,6 +281,23 @@
 
 .disclosure > :not(summary) {
   margin-top: var(--sp-6);
+}
+
+/* The buttons of a link's page stay together when its name takes the line. */
+.headActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-left: auto;
+}
+
+/* As the panel has room, not the window: a phone's is narrower than one of
+   the other screens' charts. */
+.charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  gap: var(--sp-16);
 }
 
 /* ---------------------------------------------------------------- the ends */
@@ -515,6 +550,16 @@
   opacity: 0.65;
 }
 
+/* Read, and not known where: a hatch of the end's colour. */
+.hour[data-kind='unplaced']::after {
+  height: 100%;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--hour-color, transparent) 0 2px,
+    transparent 2px 4px
+  );
+}
+
 .hour[data-kind='alone']::after {
   height: 4px;
   background: var(--warn);
@@ -571,6 +616,12 @@
   border-radius: 2px;
   background: var(--bg-1);
   --hour-color: var(--chart-muted);
+}
+
+/* The empty hour is the lane itself, which has no edge of its own here. */
+.key[data-kind='none'] {
+  outline: 1px solid var(--line-strong);
+  outline-offset: -1px;
 }
 
 .swatch {

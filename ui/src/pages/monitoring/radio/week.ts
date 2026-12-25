@@ -3,12 +3,13 @@
  * hold observations, and of what.
  *
  * What the recommendation can say rests on the hours that were read: a busy
- * hour nobody read is unknown, not quiet. So an hour is one of four things,
- * and the four are never merged:
+ * hour nobody read is unknown, not quiet. So an hour is one of these, and
+ * they are never merged:
  *
- * * `here` — read, with the peer registered, on the channel the link is on;
- * * `elsewhere` — the same, on another channel (before a move): it says
- *   nothing about this one;
+ * * `here` — read, on the channel the link is on;
+ * * `elsewhere` — read, on another channel (before a move): it says nothing
+ *   about this one;
+ * * `unplaced` — read, but not on which channel;
  * * `alone` — read, and no peer was registered: the link was down;
  * * `none` — nothing was recorded.
  *
@@ -22,11 +23,12 @@ import type { MetricSeries } from '@/api/types/monitor';
 export const HOUR = 3_600_000;
 export const HOURS_SHOWN = 7 * 24;
 
-export type HourKind = 'here' | 'elsewhere' | 'alone' | 'none';
+export type HourKind = 'here' | 'elsewhere' | 'unplaced' | 'alone' | 'none';
 
 export const HOUR_KIND: Record<HourKind, string> = {
   here: 'Read, on this channel',
   elsewhere: 'Read, on another channel',
+  unplaced: 'Read, channel not known',
   alone: 'Read, no peer registered',
   none: 'Nothing recorded',
 };
@@ -63,14 +65,13 @@ export function classifyHours(
     const count = registered.get(hour);
     if (on === undefined && count === undefined) return 'none';
     if (count === 0) return 'alone';
-    // A frequency that was not read is not "another channel".
-    if (channel != null && on !== undefined && Math.abs(on - channel) > 0.5) return 'elsewhere';
-    return 'here';
+    if (on === undefined || channel == null) return 'unplaced';
+    return Math.abs(on - channel) > 0.5 ? 'elsewhere' : 'here';
   });
 }
 
 export function countKinds(kinds: readonly HourKind[]): Record<HourKind, number> {
-  const counts: Record<HourKind, number> = { here: 0, elsewhere: 0, alone: 0, none: 0 };
+  const counts: Record<HourKind, number> = { here: 0, elsewhere: 0, unplaced: 0, alone: 0, none: 0 };
   for (const kind of kinds) counts[kind] += 1;
   return counts;
 }

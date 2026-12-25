@@ -32,6 +32,7 @@ import type {
   Scored,
   Survey,
   SurveyMeasures,
+  SurveyNetwork,
 } from '@/api/types/radio';
 import type { StatusTone } from '@/design/tone';
 import { formatDuration, formatPercent, formatRate, plural, type Numeric } from '@/lib/format';
@@ -91,7 +92,6 @@ export function plainMac(mac: string | null | undefined): string {
  * seen at all.
  */
 export function airText(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '\ufffd');
 }
 
@@ -161,18 +161,20 @@ export const REACH_TONE: Record<ReachValue, StatusTone> = {
 };
 
 const REACH_SHORT: Record<ReachValue, string> = {
-  direct: 'Directly',
-  through_link: 'Through its own link',
-  behind_link: 'Across another link',
-  unknown: 'Not known',
+  direct: 'directly',
+  through_link: 'through its own link',
+  behind_link: 'across another link',
+  unknown: 'way not known',
 };
 
 /**
- * How an end is reached, for a cell. An end that is not in the inventory or
- * does not answer has no way worth naming: that is what the cell says.
+ * How an end is reached, after its name in a cell. An end that is not in the
+ * inventory or does not answer has no way worth naming: that is what the cell
+ * says instead.
  */
 export function reachShort({ manageable, reach }: { manageable: Manageable; reach: ReachValue }): string {
-  if (manageable === 'not_in_inventory' || manageable === 'unreachable') return MANAGEABLE[manageable];
+  if (manageable === 'not_in_inventory') return 'not in the inventory';
+  if (manageable === 'unreachable') return 'does not answer';
   return manageable === 'read_only' ? `${REACH_SHORT[reach]}, read only` : REACH_SHORT[reach];
 }
 
@@ -256,6 +258,14 @@ export function movedTo(move: Move): string {
   return whereText(move.to, move.to_mhz) ?? 'a channel that was not read';
 }
 
+/** The same in a cell of the list, under the time of the move. */
+export const MOVED_SHORT: Record<Move['by'], string> = {
+  person: 'approved here',
+  device: 'by itself',
+  outside: 'outside Nocturne',
+  unknown: 'cause not known',
+};
+
 /** A step in the history that moved nothing: the row a link starts with. */
 export function isFirstSeen(move: Move): boolean {
   return movedFrom(move) === undefined;
@@ -286,6 +296,24 @@ export function coverageText({ covered }: Pick<Survey, 'covered'>): string {
   return plural(covered.control_mhz.length, 'channel');
 }
 
+/**
+ * The frequencies a survey covered on which it decoded nothing: those inside
+ * no network's channel. A 40 MHz network is there on both of its halves.
+ */
+export function nothingDecodedOn(survey: Pick<Survey, 'covered'>, networks: readonly SurveyNetwork[]): number[] {
+  const taken = networks.map(({ control_mhz, width_mhz, offset_mhz }) => ({
+    centre: control_mhz + (offset_mhz ?? 0),
+    half: (width_mhz ?? 0) / 2,
+    control_mhz,
+  }));
+  return survey.covered.control_mhz.filter(
+    (frequency) =>
+      !taken.some(
+        ({ centre, half, control_mhz }) => frequency === control_mhz || Math.abs(frequency - centre) < half,
+      ),
+  );
+}
+
 export function outageText({ outage_s }: Pick<Survey, 'outage_s'>): string {
   return outage_s == null ? 'Could not be measured' : formatDuration(outage_s * 1000);
 }
@@ -300,14 +328,13 @@ export const RADAR: Record<Radar, string> = {
   unknown: 'radar status unknown',
 };
 
-/** The evidence for one channel at one end, in words that keep "nothing decoded" apart from "quiet". */
-export const EVIDENCE: Record<EvidenceClass, string> = {
-  measured: 'measured in busy hours',
-  measured_off_peak: 'measured outside busy hours',
-  heard: 'a network was heard',
-  nothing_decoded: 'nothing was decoded',
-  no_better_than_now: 'not seen: assumed no better than now',
-};
+/** What the radio's own list says of radar on the channel in use, and on the one recommended. */
+export function radarFacts({ current, best, candidates }: Evaluation): string[] {
+  const scored = best ? candidates.find((entry) => sameChannel(entry.channel, best)) : undefined;
+  return [current, ...(scored && !sameChannel(scored.channel, current.channel) ? [scored] : [])].map(
+    ({ channel, radar }) => `${channelText(channel)}: ${RADAR[radar]}.`,
+  );
+}
 
 /** Weakest first: what a predicted figure is worth is what its weaker end is worth. */
 const WEAKEST: readonly EvidenceClass[] = ['nothing_decoded', 'heard', 'measured_off_peak', 'measured'];
@@ -398,14 +425,18 @@ export function recommendation(evaluation: Evaluation): Recommendation {
   return { tone: 'ok', sentence: `Stay on ${here}.`, grounds };
 }
 
-/** Everything a recommendation may not travel without, short enough for one line of a list. */
-export function qualifiers(brief: EvaluationBrief): string[] {
-  return [
-    brief.trial ? 'a trial' : null,
-    brief.one_sided ? 'one end only' : null,
-    brief.assumed ? 'rests on assumptions' : null,
-    brief.unverified ? 'unchecked reads' : null,
-  ].filter((entry) => entry !== null);
+/**
+ * What a recommendation may not travel without, short enough to stand whole
+ * under it in a list, and in sentences. That it is a trial is said beside the
+ * channel itself.
+ */
+export function qualifiers(brief: EvaluationBrief): { short: string[]; full: string[] } {
+  const all = [
+    brief.one_sided && { short: 'one end', full: 'Computed from one end only.' },
+    brief.assumed && { short: 'assumptions', full: 'It rests on assumptions.' },
+    brief.unverified && { short: 'unchecked', full: 'It was computed from reads that have not been checked against a real device.' },
+  ].filter((entry) => entry !== false);
+  return { short: all.map((entry) => entry.short), full: all.map((entry) => entry.full) };
 }
 
 /** What the link must carry, and who says so. */
@@ -417,8 +448,16 @@ export function needText({ need }: Pick<Evaluation, 'need'>): string {
   return `${formatRate(need.down_bps)} from the master and ${formatRate(need.up_bps)} from the slave, ${from}.`;
 }
 
-/** Ends somebody else's words as a sentence, so that they can stand in a paragraph. */
+/** First words that are no name: a device called `tower-a` keeps its small letter. */
+const ORDINARY = /^(?:an?|cannot|how|its?|neither|no|nothing|one|only|paired|seen|the|there|this|two|what|which|why)\b/;
+
+/**
+ * Makes a sentence of the backend's words, which come as `no station is
+ * registered on TOWER-B wlan1`, so that they can stand in a list or in a
+ * paragraph.
+ */
 export function sentence(text: string): string {
   const trimmed = text.trim();
-  return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  const begun = ORDINARY.test(trimmed) ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : trimmed;
+  return /[.!?…]$/.test(begun) ? begun : `${begun}.`;
 }

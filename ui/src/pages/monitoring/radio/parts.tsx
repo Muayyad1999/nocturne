@@ -42,7 +42,7 @@ export function Unverified({ what, some }: { what?: readonly string[]; some?: st
   return (
     <div className={styles.unverified} role="note">
       <Icon icon={TriangleAlert} size={14} />
-      <span>
+      <span className={styles.unverifiedText}>
         {UNVERIFIED} {some ?? 'Compare a figure with the device itself before you rely on it.'}
       </span>
       {what && what.length > 0 && (
@@ -186,23 +186,46 @@ export function Notices({ status, linkId, nameOf }: NoticesProps) {
   );
 }
 
+export interface AskEntry extends Pick<ButtonProps, 'variant' | 'icon' | 'onClick'> {
+  label: string;
+  /** Why it cannot be asked for, or `null` when it can. */
+  why: string | null;
+}
+
 /**
- * A button that may not be available, with the reason beside it. In sight
+ * Buttons that may not be available, with the reason beside them. In sight
  * and not only in a tooltip: a disabled button takes no focus, so whoever
- * needs the reason most would not get it.
+ * needs the reason most would not get it. Neighbours that one thing stops
+ * share the sentence that says so.
  */
-export function AskButton({ why, children, ...rest }: Omit<ButtonProps, 'disabled'> & { why: string | null }) {
+export function AskButtons({ entries }: { entries: readonly AskEntry[] }) {
   const id = useId();
+  const groups: AskEntry[][] = [];
+  for (const entry of entries) {
+    const last = groups.at(-1);
+    if (last?.[0]?.why === entry.why && last) last.push(entry);
+    else groups.push([entry]);
+  }
   return (
-    <div className={styles.action}>
-      <Button size="sm" {...rest} disabled={why !== null} aria-describedby={why ? id : undefined}>
-        {children}
-      </Button>
-      {why && (
-        <span id={id} className={styles.why}>
-          {why}
-        </span>
-      )}
+    <div className={styles.actions}>
+      {groups.map((group, index) => {
+        const why = group[0]?.why ?? null;
+        const reason = `${id}-${index}`;
+        return (
+          <div key={group.map((entry) => entry.label).join()} className={styles.action}>
+            {group.map(({ label, why: _, ...button }) => (
+              <Button key={label} size="sm" {...button} disabled={why !== null} aria-describedby={why ? reason : undefined}>
+                {label}
+              </Button>
+            ))}
+            {why && (
+              <span id={reason} className={styles.why}>
+                {why}
+              </span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

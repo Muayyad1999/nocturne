@@ -23,7 +23,7 @@ import { ErrorState } from '@/design/ErrorState';
 import { Skeleton } from '@/design/Skeleton';
 import { LabPill, StatusPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
-import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { Toolbar } from '@/design/Toolbar';
 import { formatDateTime } from '@/lib/time';
 import shared from '../Monitoring.module.css';
 import { Ask, type Asked } from './Asks';
@@ -179,42 +179,43 @@ function LinkView({
               one end only
             </Badge>
           )}
-          <ToolbarSpacer />
-          {canRead && ours.length > 0 && (
-            <Button
-              size="sm"
-              icon={RefreshCw}
-              loading={readAgain.pending}
-              onClick={() =>
-                void readAgain.run(
-                  names.filter((_, side) => link.ends[side as 0 | 1].device_id != null).join(' and '),
-                  ours,
-                )
-              }
-            >
-              Read again…
-            </Button>
-          )}
-          {canSave && (
-            <Button size="sm" icon={SlidersHorizontal} onClick={() => setEditing(true)}>
-              Settings…
-            </Button>
-          )}
-          {canDelete && (
-            <DropdownMenu
-              aria-label="More for this link"
-              trigger={<IconButton size="sm" icon={Ellipsis} aria-label="More" loading={remove.isPending} />}
-              items={[
-                {
-                  label: 'Delete the link…',
-                  icon: Trash,
-                  tone: 'danger',
-                  disabled: link.state === 'executing',
-                  onSelect: () => void onDelete(),
-                },
-              ]}
-            />
-          )}
+          <div className={styles.headActions}>
+            {canRead && ours.length > 0 && (
+              <Button
+                size="sm"
+                icon={RefreshCw}
+                loading={readAgain.pending}
+                onClick={() =>
+                  void readAgain.run(
+                    names.filter((_, side) => link.ends[side as 0 | 1].device_id != null).join(' and '),
+                    ours,
+                  )
+                }
+              >
+                Read again…
+              </Button>
+            )}
+            {canSave && (
+              <Button size="sm" icon={SlidersHorizontal} onClick={() => setEditing(true)}>
+                Settings…
+              </Button>
+            )}
+            {canDelete && (
+              <DropdownMenu
+                aria-label="More for this link"
+                trigger={<IconButton size="sm" icon={Ellipsis} aria-label="More" loading={remove.isPending} />}
+                items={[
+                  {
+                    label: 'Delete the link…',
+                    icon: Trash,
+                    tone: 'danger',
+                    disabled: link.state === 'executing',
+                    onSelect: () => void onDelete(),
+                  },
+                ]}
+              />
+            )}
+          </div>
         </div>
 
         <div className={styles.stackTight}>

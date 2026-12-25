@@ -53,7 +53,7 @@ export interface WhyEmpty {
   title: string;
   description: string;
   /** What fills the list from here. */
-  next: 'add_devices' | 'read' | 'pair' | null;
+  next: 'add_devices' | 'read' | 'pair' | 'device_types' | null;
 }
 
 /** Why no link is listed when no filter hides one. `readsRunning`: `radio.pair_after_reads`. */
@@ -92,16 +92,25 @@ export function whyNoLinks(devices: readonly RadioDeviceCoverage[], readsRunning
       next: counts.never > 0 ? 'read' : null,
     };
   }
+  const others =
+    counts.unsupported > 0 ? ` ${be(counts.unsupported)} of a type whose radios Nocturne cannot read.` : '';
   if (counts.no_radio > 0) {
     return {
-      title: 'None of your devices has a radio',
-      description: `${plural(counts.no_radio, 'device was', 'devices were')} read, and none of them has one.`,
-      next: null,
+      // What was not asked has no radio only as far as anybody knows.
+      title: counts.unsupported > 0 ? 'No radio was found' : 'None of your devices has a radio',
+      description:
+        counts.no_radio === 1
+          ? `One device was read, and it has none.${others}`
+          : `${plural(counts.no_radio, 'device was', 'devices were')} read, and none of them has one.${others}`,
+      next: counts.unsupported > 0 ? 'device_types' : null,
     };
   }
   return {
     title: 'Radios are not collected from your devices',
-    description: `None of your ${plural(counts.unsupported, 'device')} is of a type whose radios Nocturne can read.`,
-    next: null,
+    description:
+      counts.unsupported === 1
+        ? 'The one device in your inventory is of a type whose radios Nocturne cannot read.'
+        : `None of your ${plural(counts.unsupported, 'device')} is of a type whose radios Nocturne can read.`,
+    next: 'device_types',
   };
 }

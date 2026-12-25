@@ -21,11 +21,15 @@ export interface LinkLine {
   instance: string;
   label: string;
   slot: SeriesSlot;
+  /** The end this line is about, where it is the other one that recorded it. */
+  reported?: Side;
 }
 
 export interface LinkChart {
   id: string;
   title: string;
+  /** What a line of it is of: a figure of a link has a direction. */
+  of?: string;
   metric: MetricName;
   lines: LinkLine[];
 }
@@ -66,31 +70,31 @@ export function peerSeries(
 interface Wanted {
   id: string;
   title: string;
+  /** Which of a link's two directions a line is of, where a figure has one. */
+  of?: string;
   /** What each end records of itself. */
   metric: MetricName;
   /** What the other end records of the same thing. */
   told?: MetricName;
-  verb: string;
 }
 
 const OF_PEERS: readonly Wanted[] = [
-  { id: 'signal', title: 'Signal', metric: 'radio.signal_dbm', told: 'radio.remote_signal_dbm', verb: 'receives' },
-  { id: 'snr', title: 'Signal-to-noise', metric: 'radio.snr_db', verb: 'receives' },
-  { id: 'quality', title: 'Quality', metric: 'radio.quality_tx_pct', told: 'radio.quality_rx_pct', verb: 'sends' },
-  { id: 'per', title: 'Packet error rate', metric: 'radio.per_pct', verb: 'reports' },
-  { id: 'rate', title: 'Rate in use', metric: 'radio.tx_rate_bps', told: 'radio.rx_rate_bps', verb: 'sends' },
+  { id: 'signal', title: 'Signal', of: 'as each end receives it', metric: 'radio.signal_dbm', told: 'radio.remote_signal_dbm' },
+  { id: 'snr', title: 'Signal-to-noise', of: 'where it is received', metric: 'radio.snr_db' },
+  { id: 'quality', title: 'Quality', of: 'of what each end sends', metric: 'radio.quality_tx_pct', told: 'radio.quality_rx_pct' },
+  { id: 'per', title: 'Packet error rate', metric: 'radio.per_pct' },
+  { id: 'rate', title: 'Rate in use', of: 'by the end that sends', metric: 'radio.tx_rate_bps', told: 'radio.rx_rate_bps' },
 ];
 
 /** The charts of a link, each with the lines there is anything recorded for. */
 export function linkCharts(detail: LinkDetail, names: Names, recorded: Recorded): LinkChart[] {
-  const charts = OF_PEERS.map(({ id, title, metric, told, verb }): LinkChart => {
+  const charts = OF_PEERS.map(({ id, title, of, metric, told }): LinkChart => {
     const lines = ([0, 1] as const).flatMap((side): LinkLine[] => {
       const other = side === 0 ? 1 : 0;
-      const label = `${names[side]} ${verb}`;
       const own = peerSeries(detail, side, recorded, metric);
       const ownDevice = detail.ends[side].end.device_id;
       if (own && ownDevice) {
-        return [{ device_id: ownDevice, metric, instance: own.instance, label, slot: SLOT[side] }];
+        return [{ device_id: ownDevice, metric, instance: own.instance, label: names[side], slot: SLOT[side] }];
       }
       const report = told && peerSeries(detail, other, recorded, told);
       const otherDevice = detail.ends[other].end.device_id;
@@ -100,16 +104,19 @@ export function linkCharts(detail: LinkDetail, names: Names, recorded: Recorded)
             device_id: otherDevice,
             metric: told,
             instance: report.instance,
-            label: `${label}, as ${names[other]} reports it`,
+            label: `${names[side]} (reported)`,
             slot: SLOT[side],
+            reported: side,
           },
         ];
       }
       return [];
     });
-    return { id, title, metric, lines };
+    return { id, title, of, metric, lines };
   });
 
+  // A slave is on the frequency of its master: two lines would lie on each
+  // other, and only the one drawn last would be seen.
   const frequency = ([0, 1] as const).flatMap((side): LinkLine[] => {
     const instance = radioInstance(detail, side);
     const device = detail.ends[side].end.device_id;
@@ -118,5 +125,20 @@ export function linkCharts(detail: LinkDetail, names: Names, recorded: Recorded)
       ? [{ device_id: device, metric: 'radio.freq_mhz', instance, label: names[side], slot: SLOT[side] }]
       : [];
   });
-  return [...charts, { id: 'frequency', title: 'Frequency', metric: 'radio.freq_mhz', lines: frequency }];
+  const [on] = frequency;
+  return [
+    ...charts,
+    {
+      id: 'frequency',
+      title: 'Frequency',
+      of: on ? `of ${on.label}` : undefined,
+      metric: 'radio.freq_mhz',
+      lines: on ? [on] : [],
+    },
+  ];
+}
+
+/** Which ends have a line that the other end reported, not they themselves. */
+export function reportedSides(charts: readonly LinkChart[]): Side[] {
+  return ([0, 1] as const).filter((side) => charts.some(({ lines }) => lines.some((line) => line.reported === side)));
 }

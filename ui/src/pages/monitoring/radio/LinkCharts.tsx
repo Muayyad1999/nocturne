@@ -16,7 +16,7 @@ import { MetricChart } from '../MetricChart';
 import shared from '../Monitoring.module.css';
 import { range, RANGES } from '../series';
 import type { Names } from './can';
-import { linkCharts, type LinkChart, type Recorded } from './lines';
+import { linkCharts, reportedSides, type LinkChart, type Recorded } from './lines';
 import styles from './Radio.module.css';
 import { doesNotExist, isFirstSeen, movedTo, stackText, type Figure } from './words';
 
@@ -91,11 +91,12 @@ export function LinkCharts({ detail, names, moves }: { detail: LinkDetail; names
         />
       ) : (
         <div className={styles.stack}>
-          <div className={shared.charts}>
+          <div className={styles.charts}>
             {drawn.map((chart) => (
               <MetricChart
                 key={chart.id}
                 title={chart.title}
+                subtitle={chart.of}
                 lines={chart.lines}
                 unitOf={chart.metric}
                 since={since}
@@ -107,6 +108,11 @@ export function LinkCharts({ detail, names, moves }: { detail: LinkDetail; names
               />
             ))}
           </div>
+          {reportedSides(charts).map((side) => (
+            <p key={side} className={styles.quiet}>
+              {names[side]} (reported): what {names[side === 0 ? 1 : 0]} records of it. It has no such series of its own.
+            </p>
+          ))}
           <NotDrawn charts={charts} detail={detail} />
         </div>
       )}

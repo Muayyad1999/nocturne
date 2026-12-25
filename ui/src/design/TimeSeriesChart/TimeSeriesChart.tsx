@@ -113,8 +113,8 @@ export interface TimeSeriesChartProps {
   utc?: boolean;
   /**
    * Moments drawn as dashed lines across the plot, for reading a line
-   * against what was done to it. They are said in the chart's description
-   * and in the tooltip too; a screen that has many also lists them.
+   * against what was done to it. The tooltip, the table view and the chart's
+   * description say them too.
    */
   marks?: readonly ChartMark[];
   /**
@@ -153,6 +153,8 @@ const PICTURE_TOKENS = ['--text-1', '--text-3'] as const;
 const MAX_SERIES = SLOT_TOKENS.length;
 /** Direct labels at the line ends are only legible for a few series. */
 const MAX_DIRECT_LABELS = 4;
+/** The share of the width those labels may take from the plot: past it the legend names the lines alone. */
+const MAX_LABEL_SHARE = 0.25;
 const AXIS_FONT = "11px 'Inter Variable', system-ui, sans-serif";
 /** The least room between two dates on the axis, in pixels. */
 const DATE_GAP = 8;
@@ -185,6 +187,8 @@ function textWidth(text: string): number {
 
 /** Room above the plot for the labels of the marks, in pixels: on it they would cover the data. */
 const MARK_ROOM = 24;
+/** More marks than a chart's spoken description can name and still be listened to. */
+const MAX_MARKS_TOLD = 5;
 
 /**
  * A dashed line at each mark that falls inside the plot, with its label above
@@ -308,7 +312,12 @@ export function TimeSeriesChart({
 
   const empty = timestamps.length === 0;
   const directLabels = series.length >= 2 && series.length <= MAX_DIRECT_LABELS;
-  const marked = (marks?.length ?? 0) > 0;
+  const firstTime = timestamps[0];
+  const lastTime = timestamps.at(-1);
+  const plottedMarks = (marks ?? []).filter(
+    (mark) => firstTime !== undefined && lastTime !== undefined && mark.at >= firstTime && mark.at <= lastTime,
+  );
+  const marked = plottedMarks.length > 0;
   // What the plot is built from. When this changes the plot is rebuilt;
   // when only the data changes it is updated in place.
   const structure = JSON.stringify({
@@ -329,16 +338,18 @@ export function TimeSeriesChart({
 
     const surface = surfaceColor(container);
     const single = series.length === 1;
-    const gutter = directLabels
+    const labelRoom = directLabels
       ? Math.ceil(Math.max(...series.map((entry) => textWidth(entry.label)))) + 14
-      : 12;
+      : 0;
+    // Asked at every size the plot takes, not once: a window is made narrower.
+    const labelled = (self: uPlot) => labelRoom > 0 && labelRoom <= self.width * MAX_LABEL_SHARE;
 
     const plot = new uPlot(
       {
         width: container.clientWidth,
         height,
         ms: 1,
-        padding: [marked ? MARK_ROOM : 10, gutter, 0, 0],
+        padding: [marked ? MARK_ROOM : 10, (self) => (labelled(self) ? labelRoom : 12), 0, 0],
         legend: { show: false },
         tzDate: utc ? (timestamp) => uPlot.tzDate(new Date(timestamp), 'Etc/UTC') : undefined,
         cursor: {
@@ -462,7 +473,7 @@ export function TimeSeriesChart({
                 const previous = sorted[index - 1];
                 return previous !== undefined && label.top - previous.top < LABEL_HEIGHT;
               });
-              const next = collide ? [] : labels;
+              const next = collide || !labelled(self) ? [] : labels;
               setEndLabels((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
             },
           ],
@@ -536,11 +547,10 @@ export function TimeSeriesChart({
     event.preventDefault();
   };
 
-  const firstTime = timestamps[0];
-  const lastTime = timestamps.at(-1);
-  const plottedMarks = (marks ?? []).filter(
-    (mark) => firstTime !== undefined && lastTime !== undefined && mark.at >= firstTime && mark.at <= lastTime,
-  );
+  const markText =
+    plottedMarks.length > MAX_MARKS_TOLD
+      ? ` ${formatCount(plottedMarks.length)} moments are marked: the table names each.`
+      : plottedMarks.map((mark) => ` Marked at ${formatDateTime(mark.at, { utc })}: ${mark.label}.`).join('');
   const hoverTime = hover ? timestamps[hover.index] : undefined;
 
   // The table view: the same numbers, one row per sample. A row is its index.
@@ -733,7 +743,7 @@ export function TimeSeriesChart({
           data-stale={loading || undefined}
           role="group"
           tabIndex={0}
-          aria-label={`${title}: line chart, ${formatCount(series.length)} series, ${formatCount(timestamps.length)} points from ${formatDateTime(firstTime, { utc })} to ${formatDateTime(lastTime, { utc })}.${plottedMarks.map((mark) => ` Marked at ${formatDateTime(mark.at, { utc })}: ${mark.label}.`).join('')} Use the arrow keys to read values, or show it as a table.`}
+          aria-label={`${title}: line chart, ${formatCount(series.length)} series, ${formatCount(timestamps.length)} points from ${formatDateTime(firstTime, { utc })} to ${formatDateTime(lastTime, { utc })}.${markText} Use the arrow keys to read values, or show it as a table.`}
           onKeyDown={onKeyDown}
           onFocus={() => {
             setFocused(true);
