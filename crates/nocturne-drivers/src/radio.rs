@@ -435,3 +435,868 @@ fn names_in(command: &str) -> Vec<&str> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::collect::{Collector, ProblemCode, Recorded, Runner, Snapshot};
+    use crate::model::Radio;
+    use crate::profile::{Origin, Registry};
+    use crate::session::DriverError;
+
+    /// Two radio stacks in the words RouterOS uses. The profile and everything
+    /// the devices below print were written for these tests; what a real radio
+    /// prints is for a profile's captures to show.
+    const STACKS: &str = r#"
+id: stacks_os
+name: Stacks OS
+interface_names: verbatim
+cli:
+  errors: ['^\s*(?:bad command name|expected end of command|not enough permissions)\b']
+config:
+  secrets:
+    - '\bpassphrase="(?P<secret>[^"]*)"'
+    - '\b(?:passphrase|key)=(?P<secret>\S+)'
+policy:
+  read_only: ['^/interface \S+ (?:print|registration-table print|station print|monitor)\b']
+  disruptive: ['\bscan\b']
+radio:
+  stacks:
+    wireless: {values: {interface: '[A-Za-z0-9._-]+'}}
+    w60g: {values: {interface: '[A-Za-z0-9._-]+'}}
+collect:
+  radio:
+    - command: /interface wireless print detail proplist=name,frequency,disabled
+      stack: wireless
+      absent: ['^bad command name wireless\b']
+      parser: kv
+      map: {interface: name, role: "'master'", enabled: "'X' not in flags", frequency_mhz: frequency}
+    - command: /interface wireless monitor {interface} once
+      stack: wireless
+      per: row
+      merge_on: interface
+      parser: colon
+      map: {state: status, noise_floor_dbm: "noise_floor | replace('dBm', '')"}
+    - command: /interface w60g print detail proplist=name,frequency,disabled
+      stack: w60g
+      absent: ['^bad command name w60g\b']
+      optional: true
+      parser: kv
+      map: {interface: name, role: "'master'", enabled: "'X' not in flags", frequency_mhz: frequency}
+    - command: /interface w60g monitor {interface} once
+      stack: w60g
+      per: row
+      merge_on: interface
+      parser: colon
+      map: {state: status}
+  radio_peers:
+    - command: /interface wireless registration-table print detail
+      stack: wireless
+      absent: ['^bad command name wireless\b']
+      parser: kv
+      map: {interface: interface, peer_mac: mac_address}
+    - command: /interface w60g station print detail
+      stack: w60g
+      absent: ['^bad command name w60g\b']
+      parser: kv
+      map: {interface: interface, peer_mac: mac_address}
+"#;
+
+    const WIRELESS: &str = "/interface wireless print detail proplist=name,frequency,disabled";
+    const W60G: &str = "/interface w60g print detail proplist=name,frequency,disabled";
+    const WIRELESS_PEERS: &str = "/interface wireless registration-table print detail";
+    const W60G_PEERS: &str = "/interface w60g station print detail";
+    const NO_WIRELESS: &str = "bad command name wireless (line 1 column 12)";
+    const NO_W60G: &str = "bad command name w60g (line 1 column 12)";
+
+    fn load(yaml: &str) -> (Collector, Arc<Platform>) {
+        let mut registry = Registry::empty();
+        let platform = registry
+            .add(yaml, Origin::Builtin)
+            .unwrap_or_else(|err| panic!("{:#?}", err.problems));
+        (Collector::new(registry.expressions()), platform)
+    }
+
+    /// The profile above with one thing changed.
+    fn with(old: &str, new: &str) -> String {
+        assert!(STACKS.contains(old), "the profile has no `{old}` to change");
+        STACKS.replacen(old, new, 1)
+    }
+
+    fn refused(yaml: &str) -> Vec<String> {
+        Registry::empty()
+            .add(yaml, Origin::Builtin)
+            .expect_err("the profile must not load")
+            .problems
+    }
+
+    async fn collect(yaml: &str, device: &mut dyn Runner, kinds: &[Kind]) -> Snapshot {
+        let (collector, platform) = load(yaml);
+        collector.collect(device, &platform, kinds).await
+    }
+
+    /// The one problem a collection had.
+    fn problem(snapshot: &Snapshot) -> (ProblemCode, &str) {
+        assert_eq!(snapshot.problems.len(), 1, "{:#?}", snapshot.problems);
+        let problem = &snapshot.problems[0];
+        (problem.code, &problem.message)
+    }
+
+    fn radios(snapshot: &Snapshot) -> &[Radio] {
+        let problems = &snapshot.problems;
+        snapshot
+            .radio
+            .as_deref()
+            .unwrap_or_else(|| panic!("the radios were not read: {problems:#?}"))
+    }
+
+    /// Answers like the recorded device, until a command it never answers.
+    struct Hanging {
+        device: Recorded,
+        at: &'static str,
+    }
+
+    #[async_trait]
+    impl Runner for Hanging {
+        async fn run(&mut self, command: &str) -> Result<String, DriverError> {
+            let answer = self.device.run(command).await;
+            if command != self.at {
+                return answer;
+            }
+            Err(DriverError::Timeout {
+                waiting_for: format!("running `{command}`"),
+                seconds: 30,
+                last_output: String::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn an_absent_answer_must_name_the_stacks_menu_word_and_sit_on_the_listing_step() {
+        load(STACKS);
+        let listing = "absent: ['^bad command name wireless\\b']";
+        for (pattern, says) in [
+            // RouterOS answers a mistyped sub-command with the same words.
+            (
+                "bad command name",
+                "write the word `wireless` in it, as the device does",
+            ),
+            // The words of another menu, and of a longer name.
+            ("bad command name w60g", "write the word `wireless` in it"),
+            (
+                "bad command name wireless-old",
+                "write the word `wireless` in it",
+            ),
+            // `\b` is no letter `b`, so this one holds the word `wireles`.
+            (r"bad command name \bwireles\b", "write the word"),
+            ("wireless(", "invalid regular expression"),
+        ] {
+            let problems = refused(&with(listing, &format!("absent: ['{pattern}']")));
+            assert_eq!(problems.len(), 1, "{pattern}: {problems:#?}");
+            assert!(
+                problems[0].starts_with("collect.radio[0].absent[0]: ")
+                    && problems[0].contains(says),
+                "{pattern}: {problems:#?}"
+            );
+        }
+
+        // A radio that was listed is there; no answer about it says otherwise.
+        let problems = refused(&with(
+            "      per: row\n",
+            "      per: row\n      absent: ['bad command name wireless']\n",
+        ));
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].starts_with(
+                "collect.radio[1].absent: only a step that lists radios or peers can find"
+            ),
+            "{problems:#?}"
+        );
+        // A command that never says the menu's word is not refused for it.
+        let problems = refused(&with(
+            "- command: /interface wireless print detail",
+            "- command: /interface wifi print detail",
+        ));
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(
+            problems[0].starts_with(
+                "collect.radio[0].absent: the command does not hold the word `wireless`"
+            ),
+            "{problems:#?}"
+        );
+    }
+
+    #[test]
+    fn a_step_that_reads_radios_says_which_declared_stack_it_reads() {
+        for (old, new, says) in [
+            (
+                "      stack: wireless\n",
+                "",
+                "collect.radio[0].stack: say which radio stack this step reads, one of `radio.stacks` (declared: `wireless`, `w60g`)",
+            ),
+            (
+                "      stack: wireless\n      absent: ['^bad command name wireless\\b']\n",
+                "      stack: wifi\n",
+                "collect.radio[0].stack: `wifi` is not in `radio.stacks` (declared: `wireless`, `w60g`)",
+            ),
+            // Said twice, the two could differ.
+            (
+                "map: {interface: name,",
+                "map: {stack: \"'wireless'\", interface: name,",
+                "collect.radio[0].map.stack: leave it out",
+            ),
+            (
+                "  radio_peers:\n",
+                "  arp:\n    - {command: /interface wireless print, parser: kv, stack: wireless}\n  radio_peers:\n",
+                "collect.arp[0].stack: only a step of `radio` or `radio_peers` has a radio stack, and this one reads arp",
+            ),
+        ] {
+            let problems = refused(&with(old, new));
+            assert!(
+                problems.iter().any(|problem| problem.starts_with(says)),
+                "{says}\nnot in {problems:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_step_per_row_that_could_not_tell_its_radios_apart_is_refused() {
+        let monitor = "/interface wireless monitor {interface} once";
+        for (old, new, says) in [
+            (
+                monitor,
+                "/interface wireless monitor wlan1 once",
+                "collect.radio[1].command: a `per: row` step needs `{interface}`",
+            ),
+            (
+                monitor,
+                "/interface wireless monitor {interface} {seconds}",
+                "collect.radio[1].command: `{seconds}` cannot be filled in",
+            ),
+            (
+                "      merge_on: interface\n",
+                "",
+                "collect.radio[1].merge_on: a `per: row` step needs `merge_on: interface`",
+            ),
+            (
+                "wireless: {values: {interface: '[A-Za-z0-9._-]+'}}",
+                "wireless: {}",
+                "collect.radio[1].command: `{interface}` needs the pattern a name must match",
+            ),
+            // Its only listing is another stack's: no row would ever be its.
+            (
+                "      stack: wireless\n      absent: ['^bad command name wireless\\b']\n",
+                "      stack: w60g\n",
+                "collect.radio[1].per: no step lists the radios of `wireless`",
+            ),
+            (
+                "      per: row\n",
+                "",
+                "collect.radio[1].command: `{interface}` is a radio's name only in a step with `per: row`",
+            ),
+            (
+                "      absent: ['^bad command name wireless\\b']\n",
+                "      for: enabled\n",
+                "collect.radio[0].for: it chooses the radios a `per: row` step is run for",
+            ),
+            // A misspelled name is empty, so the step would quietly never run.
+            (
+                "      per: row\n",
+                "      per: row\n      for: enable\n",
+                "collect.radio[1].for: `enable` is not a field of radio rows",
+            ),
+            (
+                "      per: row\n",
+                "      per: row\n      for: enabled and\n",
+                "collect.radio[1].for: ",
+            ),
+            (
+                "/interface w60g station print detail\n",
+                "/interface w60g station print {interface}\n      per: row\n      merge_on: interface\n",
+                "collect.radio_peers[1].per: only `radio` has a row for each radio",
+            ),
+        ] {
+            let problems = refused(&with(old, new));
+            assert!(
+                problems.iter().any(|problem| problem.starts_with(says)),
+                "{says}\nnot in {problems:#?}"
+            );
+        }
+        // What a condition may use: the row's fields, the whole row, the facts.
+        load(&with(
+            "      per: row\n",
+            "      per: row\n      for: enabled and row.mode != 'off' and facts.model\n",
+        ));
+    }
+
+    #[test]
+    fn a_command_per_radio_is_judged_at_load_with_a_name_in_it() {
+        // Read-only only when the name is a plain word: the template is not.
+        let plain = with(
+            r"read_only: ['^/interface \S+ (?:print|registration-table print|station print|monitor)\b']",
+            r"read_only: ['^/interface \S+ (?:(?:registration-table |station )?print|monitor [\w-]+ once$)']",
+        );
+        load(&plain);
+
+        let survey = refused(&with(
+            "/interface wireless monitor {interface} once",
+            "/interface wireless scan {interface} duration=5",
+        ));
+        assert_eq!(survey.len(), 1, "{survey:#?}");
+        assert!(
+            survey[0].starts_with("collect.radio[1].command: ")
+                && survey[0].contains("takes the radio off the air"),
+            "{survey:#?}"
+        );
+        let change = refused(&with(
+            "/interface wireless monitor {interface} once",
+            "/interface wireless reset-configuration {interface}",
+        ));
+        assert_eq!(change.len(), 1, "{change:#?}");
+        assert!(
+            change[0].starts_with(
+                "collect.radio[1].command: collectors may only run read-only commands"
+            ),
+            "{change:#?}"
+        );
+    }
+
+    #[test]
+    fn a_radio_section_that_cannot_work_is_refused_where_it_stands() {
+        let unnamed = refused(&with(
+            "    w60g: {values: {interface: '[A-Za-z0-9._-]+'}}\n",
+            "    w60g: {values: {interface: '[A-Za-z0-9._-]+'}}\n    60 GHz: {}\n",
+        ));
+        assert_eq!(unnamed.len(), 1, "{unnamed:#?}");
+        assert!(
+            unnamed[0].starts_with("radio.stacks.60 GHz: call a stack by the one word"),
+            "{unnamed:#?}"
+        );
+        // Two halves that only fit together inside somebody else's brackets.
+        let halves = refused(&with(
+            "w60g: {values: {interface: '[A-Za-z0-9._-]+'}}",
+            "w60g: {values: {interface: 'wlan)|(ath'}}",
+        ));
+        assert!(
+            halves.iter().any(|problem| problem
+                .starts_with("radio.stacks.w60g.values.interface: invalid regular expression")),
+            "{halves:#?}"
+        );
+        let misspelled = refused(&with("wireless: {values:", "wireless: {value:"));
+        assert!(
+            misspelled[0].contains("unknown field `value`"),
+            "{misspelled:#?}"
+        );
+    }
+
+    /// The profile editor and `profile.get` pass profiles on as JSON.
+    #[test]
+    fn the_radio_keys_of_a_profile_read_back_as_they_were_written() {
+        let yaml = with("      per: row\n", "      per: row\n      for: enabled\n");
+        let (_, platform) = load(&yaml);
+        let json = serde_json::to_value(&platform.profile).unwrap();
+        assert_eq!(
+            (
+                &json["collect"]["radio"][1]["per"],
+                &json["collect"]["radio"][1]["for"],
+                &json["collect"]["radio"][0]["absent"][0],
+                &json["radio"]["stacks"]["w60g"]["values"]["interface"],
+            ),
+            (
+                &"row".into(),
+                &"enabled".into(),
+                &r"^bad command name wireless\b".into(),
+                &"[A-Za-z0-9._-]+".into(),
+            )
+        );
+        let back: Profile = serde_json::from_value(json).unwrap();
+        assert_eq!(back, platform.profile);
+
+        // A platform without radios is written as it always was.
+        let json = serde_json::to_value(Profile::default()).unwrap();
+        assert_eq!(json.get("radio"), None);
+        let step = serde_json::to_value(CollectStep::default()).unwrap();
+        for key in ["stack", "absent", "per", "for"] {
+            assert_eq!(step.get(key), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_put_into_a_command_only_when_the_pattern_matches_all_of_it() {
+        for (pattern, name, admitted) in [
+            ("wlan1", "wlan1", true),
+            ("wlan1", "wlan10", false),
+            ("wlan1|ath0", "ath0", true),
+            ("wlan1|ath0", "wlan1 once; /system reboot", false),
+            ("^wlan1$", "wlan1", true),
+            // `$` also matches before a line break at the end of some engines.
+            ("^wlan1$", "wlan1\n", false),
+            // However generous the pattern: a line break sends two commands,
+            // and with nothing in its place the command asks about them all.
+            ("(?s).*", "wlan1\r/system reboot", false),
+            ("(?s).*", "wlan1\n/system reboot", false),
+            (".*", "", false),
+            (".*", "  ", false),
+            ("(?s).*", "tower A", true),
+        ] {
+            assert_eq!(admits(pattern, name), admitted, "{pattern:?} for {name:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_router_with_no_radio_package_reads_as_empty_not_failed() {
+        let mut device = Recorded::new()
+            .refusing(WIRELESS, NO_WIRELESS)
+            .refusing(W60G, NO_W60G)
+            .refusing(WIRELESS_PEERS, NO_WIRELESS)
+            // As an output: a platform's `cli.errors` need not know the line.
+            .with(W60G_PEERS, &format!("{NO_W60G}\n"));
+        let snapshot = collect(STACKS, &mut device, &[Kind::Radio, Kind::RadioPeers]).await;
+
+        assert_eq!(snapshot.problems, vec![]);
+        assert_eq!(
+            (&snapshot.radio, &snapshot.radio_peers),
+            (&Some(vec![]), &Some(vec![])),
+            "that the device has none was read"
+        );
+        assert_eq!(
+            device.commands_run(),
+            [WIRELESS, W60G, WIRELESS_PEERS, W60G_PEERS],
+            "and there is no radio to ask about"
+        );
+        for step in &snapshot.steps {
+            assert!(
+                step.ok && step.rows == 0 && step.error.is_none(),
+                "{step:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn no_other_answer_is_taken_for_a_missing_stack() {
+        // Looser than its author thought: it holds the word, and matches
+        // without it.
+        let loose = with(
+            r"absent: ['^bad command name wireless\b']",
+            r"absent: ['bad command name (?:wireless|\S+)']",
+        );
+        for answer in [
+            // The sub-command is mistyped, or the word is part of another.
+            "bad command name prnt (line 1 column 21)",
+            "bad command name wireless-old (line 1 column 12)",
+            "expected end of command (line 1 column 34)",
+            "not enough permissions (9)",
+        ] {
+            for yaml in [STACKS, &loose] {
+                let mut device = Recorded::new()
+                    .refusing(WIRELESS, answer)
+                    .refusing(W60G, NO_W60G);
+                let snapshot = collect(yaml, &mut device, &[Kind::Radio]).await;
+                assert_eq!(snapshot.radio, None, "{answer}");
+                let (code, message) = problem(&snapshot);
+                assert!(
+                    code == ProblemCode::Failed
+                        && message.starts_with("the radio stack `wireless` could not be read")
+                        && message.contains(answer),
+                    "{message}"
+                );
+            }
+        }
+    }
+
+    /// `cli.errors` cannot know every way a device says no.
+    #[tokio::test]
+    async fn a_listing_that_is_no_listing_does_not_read_as_no_radio() {
+        for (output, says) in [
+            (
+                "/interface/wireless is not available in this mode\n",
+                Some("/interface/wireless is not available in this mode"),
+            ),
+            // The answer the step knows, and a radio after it.
+            (
+                &format!("{NO_WIRELESS}\n0 R wlan1 5180\n"),
+                Some("0 R wlan1 5180"),
+            ),
+            ("Flags: X - disabled, R - running\n", None),
+            (
+                "Flags: X - disabled, \nR - running\n17:20:06 echo: system,info device changed\n",
+                None,
+            ),
+            ("\n", None),
+        ] {
+            let mut device = Recorded::new()
+                .with(WIRELESS, output)
+                .refusing(W60G, NO_W60G);
+            let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+            match says {
+                None => {
+                    assert_eq!(snapshot.problems, vec![], "{output}");
+                    assert_eq!(snapshot.radio, Some(vec![]), "{output}");
+                }
+                Some(line) => {
+                    assert_eq!(snapshot.radio, None, "{output}");
+                    let (code, message) = problem(&snapshot);
+                    assert!(
+                        code == ProblemCode::Failed && message.contains(line),
+                        "{message}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_timeout_on_an_optional_stack_is_a_failure_not_an_empty_table() {
+        let (_, platform) = load(STACKS);
+        assert!(platform.profile.collect[&Kind::Radio][2].optional);
+        let mut device = Hanging {
+            device: Recorded::new().with(WIRELESS, "0 R name=\"wlan1\" frequency=5180\n"),
+            at: W60G,
+        };
+        let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+        assert_eq!(
+            snapshot.radio, None,
+            "a table with wlan1 alone says that there is no 60 GHz radio"
+        );
+        let (code, message) = problem(&snapshot);
+        assert_eq!(code, ProblemCode::Failed);
+        assert!(
+            message.starts_with("the radio stack `w60g` could not be read, so nothing was stored")
+                && message.contains("no response for 30s"),
+            "{message}"
+        );
+        assert_eq!(
+            device.device.commands_run(),
+            [WIRELESS, W60G],
+            "nothing more is asked for a table that will not be stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn every_stack_that_could_not_be_read_is_named() {
+        let mut device = Recorded::new()
+            .refusing(WIRELESS, "not enough permissions (9)")
+            .refusing(W60G, "not enough permissions (9)");
+        let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+        let (code, message) = problem(&snapshot);
+        assert_eq!(code, ProblemCode::Failed);
+        assert!(
+            message.starts_with("the radio stacks `wireless`, `w60g` could not be read"),
+            "{message}"
+        );
+    }
+
+    /// A device with radios of both stacks.
+    fn both_stacks() -> Recorded {
+        Recorded::new()
+            .with(
+                WIRELESS,
+                "Flags: X - disabled, R - running\n 0  R name=\"wlan1\" frequency=5180\n 1  X name=\"wlan2\" frequency=5500\n",
+            )
+            .with(W60G, " 0  R name=\"wlan60-1\" frequency=58320\n")
+            .with(
+                "/interface wireless monitor wlan1 once",
+                "       status: running-ap\n  noise-floor: -104dBm\n",
+            )
+            .with(
+                "/interface wireless monitor wlan2 once",
+                "       status: disabled\n  noise-floor: -99dBm\n",
+            )
+            .with(
+                "/interface w60g monitor wlan60-1 once",
+                "  status: connected\n  noise-floor: -70dBm\n",
+            )
+    }
+
+    #[tokio::test]
+    async fn a_step_per_row_runs_once_for_each_radio_of_its_stack_and_no_other() {
+        let mut device = both_stacks();
+        let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+        assert_eq!(snapshot.problems, vec![]);
+        assert_eq!(
+            radios(&snapshot)
+                .iter()
+                .map(|radio| (
+                    radio.interface.as_str(),
+                    radio.stack.as_str(),
+                    radio.state.as_deref(),
+                    radio.noise_floor_dbm,
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("wlan1", "wireless", Some("running-ap"), Some(-104)),
+                ("wlan2", "wireless", Some("disabled"), Some(-99)),
+                ("wlan60-1", "w60g", Some("connected"), None),
+            ]
+        );
+        assert_eq!(
+            device.commands_run(),
+            [
+                WIRELESS,
+                W60G,
+                "/interface wireless monitor wlan1 once",
+                "/interface wireless monitor wlan2 once",
+                "/interface w60g monitor wlan60-1 once",
+            ]
+        );
+        assert_eq!(
+            snapshot
+                .steps
+                .iter()
+                .map(|step| (step.command.as_str(), step.ok, step.rows))
+                .collect::<Vec<_>>(),
+            device
+                .commands_run()
+                .iter()
+                .zip([2, 1, 1, 1, 1])
+                .map(|(command, rows)| (command.as_str(), true, rows))
+                .collect::<Vec<_>>(),
+            "one line in the report for each command sent"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_step_per_row_is_run_only_for_the_radios_its_condition_picks() {
+        let yaml = with("      per: row\n", "      per: row\n      for: enabled\n");
+        let mut device = both_stacks();
+        let snapshot = collect(&yaml, &mut device, &[Kind::Radio]).await;
+        assert_eq!(snapshot.problems, vec![], "wlan2 was not meant to be asked");
+        assert_eq!(
+            radios(&snapshot)
+                .iter()
+                .map(|radio| (radio.interface.as_str(), radio.noise_floor_dbm))
+                .collect::<Vec<_>>(),
+            vec![("wlan1", Some(-104)), ("wlan2", None), ("wlan60-1", None)]
+        );
+        assert!(
+            !device
+                .commands_run()
+                .contains(&"/interface wireless monitor wlan2 once".to_string())
+        );
+    }
+
+    /// In the profile, wlan1 is asked for more before `w60g` is listed.
+    #[tokio::test]
+    async fn a_radio_that_does_not_answer_costs_no_other_stack_its_listing() {
+        let mut device = Hanging {
+            device: both_stacks(),
+            at: "/interface wireless monitor wlan1 once",
+        };
+        let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+        assert_eq!(
+            radios(&snapshot)
+                .iter()
+                .map(|radio| (radio.interface.as_str(), radio.state.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![("wlan1", None), ("wlan2", None), ("wlan60-1", None)]
+        );
+        let (code, message) = problem(&snapshot);
+        assert!(
+            code == ProblemCode::Partial
+                && message.starts_with("3 steps failed, so what they would have added is missing: `/interface wireless monitor wlan1 once`: no response for 30s"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_radio_whose_name_is_not_a_plain_word_is_listed_and_not_monitored() {
+        let mut device = both_stacks().with(
+            WIRELESS,
+            "0 R name=\"wlan1\" frequency=5180\n1 R name=\"tower A\" frequency=5500\n2 R name=\"b once; /system reboot\" frequency=5520\n",
+        );
+        let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+        assert_eq!(
+            radios(&snapshot)
+                .iter()
+                .map(|radio| (
+                    radio.interface.as_str(),
+                    radio.frequency_mhz,
+                    radio.noise_floor_dbm
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("wlan1", Some(5180), Some(-104)),
+                ("tower A", Some(5500), None),
+                ("b once; /system reboot", Some(5520), None),
+                ("wlan60-1", Some(58320), None),
+            ]
+        );
+        assert_eq!(
+            device.commands_run(),
+            [
+                WIRELESS,
+                W60G,
+                "/interface wireless monitor wlan1 once",
+                "/interface w60g monitor wlan60-1 once",
+            ]
+        );
+        let (code, message) = problem(&snapshot);
+        assert_eq!(code, ProblemCode::Partial);
+        assert!(
+            message.starts_with("2 radios were listed and not asked for more")
+                && message.contains("\"tower A\": its name does not match `[A-Za-z0-9._-]+`")
+                && message.contains("\"b once; /system reboot\": its name does not match"),
+            "{message}"
+        );
+        let refused: Vec<_> = snapshot.steps.iter().filter(|step| !step.ok).collect();
+        assert_eq!(refused.len(), 2, "{refused:#?}");
+        for step in refused {
+            assert_eq!(step.command, "/interface wireless monitor {interface} once");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rendered_command_is_classified_not_its_template() {
+        // `scan` is a plain word, and `monitor scan` is this platform's survey.
+        let mut device = both_stacks()
+            .with(
+                WIRELESS,
+                "0 R name=\"wlan1\" frequency=5180\n1 R name=\"scan\" frequency=5500\n",
+            )
+            .with(
+                "/interface wireless monitor scan once",
+                "  status: off the air\n",
+            );
+        let snapshot = collect(STACKS, &mut device, &[Kind::Radio]).await;
+        assert_eq!(
+            device.commands_run(),
+            [
+                WIRELESS,
+                W60G,
+                "/interface wireless monitor wlan1 once",
+                "/interface w60g monitor wlan60-1 once",
+            ]
+        );
+        assert_eq!(radios(&snapshot)[1].state, None);
+        let (code, message) = problem(&snapshot);
+        assert!(
+            code == ProblemCode::Partial
+                && message.starts_with("1 radio was listed and not asked for more")
+                && message.contains("\"scan\": with its name in it the command is not a read")
+                && message.contains("takes the radio off the air"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_proplist_fails_the_read_and_does_not_fall_back() {
+        // What a careless profile would try next: everything, secrets and all.
+        const EVERYTHING: &str = "/interface wireless print detail";
+        let yaml = with(
+            "    - command: /interface wireless monitor",
+            "    - command: /interface wireless print detail\n      stack: wireless\n      parser: kv\n      map: {interface: name, role: \"'master'\"}\n    - command: /interface wireless monitor",
+        );
+        let mut device = both_stacks()
+            .refusing(WIRELESS, "expected end of command (line 1 column 34)")
+            .with(
+                EVERYTHING,
+                "0 R name=\"wlan1\" passphrase=\"correct-horse-battery\"\n",
+            );
+        let snapshot = collect(&yaml, &mut device, &[Kind::Radio]).await;
+        assert_eq!(snapshot.radio, None);
+        assert_eq!(
+            device.commands_run(),
+            [WIRELESS, W60G],
+            "the restricted listing is not repeated without its restriction"
+        );
+        let (code, message) = problem(&snapshot);
+        assert!(
+            code == ProblemCode::Failed
+                && message.starts_with("the radio stack `wireless` could not be read")
+                && message.contains("expected end of command"),
+            "{message}"
+        );
+        let step = snapshot
+            .steps
+            .iter()
+            .find(|step| step.command == EVERYTHING)
+            .unwrap();
+        assert_eq!(
+            (step.ok, step.error.as_deref()),
+            (
+                false,
+                Some("not run: the `wireless` stack could not be read")
+            )
+        );
+    }
+
+    /// Everything a read says about itself when the wireless listing gives
+    /// this output, or is refused with this line.
+    async fn said(yaml: &str, listing: Result<String, String>) -> String {
+        let device = both_stacks();
+        let mut device = match &listing {
+            Ok(output) => device.with(WIRELESS, output),
+            Err(refusal) => device.refusing(WIRELESS, refusal),
+        };
+        let snapshot = collect(yaml, &mut device, &[Kind::Radio]).await;
+        assert!(!snapshot.problems.is_empty(), "{listing:?}");
+        serde_json::to_string(&(&snapshot.problems, &snapshot.steps)).unwrap()
+    }
+
+    /// The listing's passphrase goes into a field of the model, and the row
+    /// lacks its role: it is dropped, and quoted with what it has.
+    fn dropping_the_row() -> String {
+        with(
+            "map: {interface: name, role: \"'master'\",",
+            "map: {interface: name, mode: ssid, ssid: passphrase, role: role,",
+        )
+    }
+
+    #[tokio::test]
+    async fn a_secret_a_radio_listing_prints_reaches_no_step_error_or_problem() {
+        let secret = "correct-horse-battery";
+        let dropped = dropping_the_row();
+        for (yaml, listing) in [
+            // A listing in a form the parser does not read, and an answer that
+            // is no listing: the step quotes the line.
+            (
+                STACKS,
+                Ok(format!("0 R wlan1 5180 passphrase=\"{secret}\"\n")),
+            ),
+            (STACKS, Ok(format!("no property passphrase={secret}\n"))),
+            // The device's refusal, which repeats what it stumbled on.
+            (
+                STACKS,
+                Err(format!("expected end of command passphrase=\"{secret}\"")),
+            ),
+            (
+                &dropped,
+                Ok(format!("0 R name=\"wlan1\" passphrase=\"{secret}\"\n")),
+            ),
+        ] {
+            let said = said(yaml, listing).await;
+            assert!(
+                !said.contains(secret) && said.contains("********"),
+                "{said}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn no_half_of_a_secret_is_left_where_a_message_is_cut() {
+        let secret = "correct-horse-battery";
+        let dropped = dropping_the_row();
+        // The limit falls before, in and after the secret.
+        let mut listings = Vec::new();
+        for length in 225..275 {
+            let long = "x".repeat(length);
+            listings.push((
+                dropped.as_str(),
+                format!("0 R name=\"wlan1\" ssid=\"{long}\" passphrase=\"{secret}\"\n"),
+            ));
+        }
+        for length in (1_700..1_950).step_by(5) {
+            let long = "x".repeat(length);
+            listings.push((STACKS, format!("no property {long} passphrase={secret}\n")));
+        }
+        for (yaml, listing) in listings {
+            let said = said(yaml, Ok(listing)).await;
+            assert!(!said.contains("corr"), "{said}");
+        }
+    }
+}

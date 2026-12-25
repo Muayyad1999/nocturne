@@ -769,6 +769,32 @@ mod tests {
     }
 
     #[test]
+    fn the_variables_of_an_expression_are_named_without_its_functions() {
+        let expressions = Expressions::new();
+        for (expression, names) in [
+            (
+                "enabled and row.mode != 'off' or facts.model",
+                vec!["enabled", "facts", "row"],
+            ),
+            (
+                "cidr(address, mask)[0] in range(3)",
+                vec!["address", "mask"],
+            ),
+            ("[m for m in modes]", vec![]),
+            ("'up'", vec![]),
+        ] {
+            assert_eq!(
+                expressions
+                    .names(expression)
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                names,
+                "{expression}"
+            );
+        }
+    }
+
+    #[test]
     fn a_counter_in_the_upper_half_of_64_bits_is_not_rounded() {
         // 2^63 + 2: as a float this is 9223372036854775808, and a float is
         // what `num` used to make of it.

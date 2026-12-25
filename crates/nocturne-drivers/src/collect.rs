@@ -256,7 +256,8 @@ pub struct Problem {
 pub enum ProblemCode {
     /// The profile defines no steps for this kind.
     Unsupported,
-    /// No step that creates rows succeeded.
+    /// No step that creates rows succeeded, or one that lists a radio stack
+    /// did not: nothing is stored.
     Failed,
     /// Some steps, rows or fields could not be collected or mapped.
     Partial,
@@ -2611,6 +2612,92 @@ collect:
             ),
         ] {
             assert_eq!(command_slug(command), slug);
+        }
+        // Which radio was asked is part of the name, and `/` cannot be.
+        let monitor = "/interface wireless monitor {interface} once";
+        for (interface, name) in [
+            ("wlan1", "interface_wireless_monitor_interface_once@wlan1"),
+            ("ap 0/1", "interface_wireless_monitor_interface_once@ap_0_1"),
+        ] {
+            assert_eq!(row_slug(monitor, interface), name);
+        }
+    }
+
+    #[test]
+    fn a_secret_is_taken_out_of_a_message_however_the_message_spells_it() {
+        const SECRETIVE: &str = r#"
+id: secretive_os
+name: Secretive OS
+config:
+  secrets:
+    - '\bpassphrase="(?P<secret>(?:[^"\\]|\\.)*)"'
+    - '\bkey=(?P<secret>"[^"]*"|\S+)'
+    - 'WPA-\w+'
+policy:
+  read_only: ['^show\b']
+collect:
+  interfaces:
+    - {command: show wireless interfaces, parser: kv, map: {name: name}}
+"#;
+        let platform = Registry::empty().add(SECRETIVE, Origin::Builtin).unwrap();
+        let escaped = r#"0 passphrase="a \"b\" horse""#;
+        for (output, message, shown) in [
+            // As it was printed; as the parser reads it, where `\"` is a
+            // quote; and that inside JSON.
+            (
+                escaped,
+                r#"first: 0 passphrase="a \"b\" horse""#,
+                r#"first: 0 passphrase="********""#,
+            ),
+            (
+                escaped,
+                r#"cannot add 1 to a "b" horse"#,
+                "cannot add 1 to ********",
+            ),
+            (
+                escaped,
+                r#"missing field `role` in {"mode":"a \"b\" horse"}"#,
+                r#"missing field `role` in {"mode":"********"}"#,
+            ),
+            // The device wrapped the line and the parser joined it again.
+            (
+                "0 passphrase=\"correct\n   horse\"",
+                "in {\"mode\":\"correct horse\"}",
+                "in {\"mode\":\"******** ********\"}",
+            ),
+            // The whole match, where a pattern does not say which part.
+            (
+                "phrase WPA-horsebattery",
+                "WPA-horsebattery is no number",
+                "******** is no number",
+            ),
+            // Short, it is hidden where its key gives it away, and is any
+            // number elsewhere.
+            (
+                "0 key=5180 frequency=5180",
+                "first: 0 key=5180 frequency=5180",
+                "first: 0 key=******** frequency=5180",
+            ),
+            // A mask in our own command would tell what is hidden.
+            (
+                "0 passphrase=\"wireless\"",
+                "`show wireless interfaces`: first: 0 passphrase=\"wireless\"",
+                "`show wireless interfaces`: first: 0 passphrase=\"********\"",
+            ),
+            // Our own words look like a secret here, and are none.
+            (
+                "0 key=horse-battery",
+                "not in the `key=value` form; first: 0 key=horse-battery",
+                "not in the `key=value` form; first: 0 key=********",
+            ),
+            // No value is no secret, and a mask is one already.
+            (
+                "0 passphrase=\"\" key=********",
+                "first: 0 passphrase=\"\" key=********",
+                "first: 0 passphrase=\"\" key=********",
+            ),
+        ] {
+            assert_eq!(Secrets::of(&platform, [output]).hide(message), shown);
         }
     }
 
