@@ -196,6 +196,40 @@ async fn a_command_that_is_not_a_read_refuses_the_whole_run_before_anything_is_s
     );
 }
 
+/// To a device that lets its user edit the line, a control character is a
+/// key: Ctrl+U takes back the `show`, and what follows it is the command.
+#[tokio::test]
+async fn a_command_hidden_behind_a_key_press_is_not_sent() {
+    let lab = lab(&["SW1"]).await;
+    for hidden in ["show version\u{15}reload", "show version\u{15}show clock"] {
+        for (method, params) in [
+            (
+                "runner.run",
+                json!({"device_ids": [lab.id("SW1")], "commands": [hidden]}),
+            ),
+            (
+                "devices.exec",
+                json!({"id": lab.id("SW1"), "commands": [hidden]}),
+            ),
+        ] {
+            let refused = lab
+                .app
+                .rpc(method, params)
+                .await
+                .expect_err("not a read, whatever it begins with");
+            assert_eq!(
+                refused.code, "forbidden",
+                "{method} {hidden:?}: {refused:?}"
+            );
+        }
+    }
+    let seen = lab.fake("SW1").seen();
+    assert!(
+        !seen.iter().any(|line| line.contains("show version")),
+        "neither gate let it through: {seen:?}"
+    );
+}
+
 #[tokio::test]
 async fn the_runner_refuses_a_survey_with_the_survey_words() {
     let lab = lab(&["AP1"]).await;
@@ -257,6 +291,17 @@ async fn the_runner_refuses_a_survey_with_the_survey_words() {
         .expect("array")
         .len();
     assert_eq!(runs, 0, "a refused run leaves no record");
+
+    // However it is written: a radio takes two spaces for one, and Ctrl+U for
+    // the key that takes back what stands before it.
+    for written in ["radio  scan wlan1", "radio print\u{15}radio scan wlan1"] {
+        let refused = run(json!([written])).await.expect_err("still a survey");
+        assert!(
+            refused.message.contains(DISRUPTIVE_REFUSAL) && !refused.message.contains("change"),
+            "{written:?}: {}",
+            refused.message
+        );
+    }
 
     // What is a change on that radio is still sent where changes are made…
     let refused = run(json!(["configure terminal"]))
