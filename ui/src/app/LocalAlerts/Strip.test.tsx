@@ -309,6 +309,19 @@ describe('the strip', () => {
     expect(assertive()?.textContent).toBe('High alert: Uplink errors');
   });
 
+  it('says how bad it is with an icon and a word, never with a colour alone', async () => {
+    await startScreen();
+    const marks: Element[] = [];
+    for (const severity of ['info', 'low', 'medium', 'high', 'critical'] as const) {
+      await announce(firing({ severity }), 100);
+      marks.push(strip()!.querySelector('[data-tone]')!.cloneNode(true) as Element);
+    }
+    expect(marks.map((mark) => mark.textContent)).toEqual(['Info', 'Low', 'Medium', 'High', 'Critical']);
+    const [info, low, medium, high, critical] = marks.map((mark) => mark.querySelector('svg')?.innerHTML);
+    expect([low, medium]).toEqual([info, high]);
+    expect(new Set([undefined, info, high, critical]).size).toBe(4);
+  });
+
   it('marks a simulated device as one and a real one not, and keeps in reach the words a narrow window cuts', async () => {
     await startScreen();
     await announce(firing({ severity: 'high', title: 'Uplink errors on the far side', device: 'AS1' }));
