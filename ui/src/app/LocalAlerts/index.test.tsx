@@ -113,7 +113,7 @@ describe('what the settings read of this screen', () => {
     expect(live(useNotificationAccess)()).toBe('desktop');
   });
 
-  it('a choice made anywhere on the page is the choice everywhere on it', () => {
+  it('a choice made anywhere on the page, or in another tab of this browser, is the choice everywhere on it', () => {
     const prefs = live(useThisScreen);
     expect(prefs()[0].muted_until).toBeNull();
     act(() => muteThisScreen(MUTE_CHOICES[0]?.ms ?? 0));
@@ -122,6 +122,18 @@ describe('what the settings read of this screen', () => {
     expect(prefs()[0]).toMatchObject({ volume: 35, muted_until: expect.any(Number) });
     act(() => prefs()[1](({ volume }) => ({ volume: volume * 2 })));
     expect(prefs()[0].volume).toBe(70);
+
+    // Another tab writes, and the browser tells this one.
+    const told = (key: string | null) => act(() => void window.dispatchEvent(new StorageEvent('storage', { key })));
+    localStorage.setItem('nocturne.screen', JSON.stringify({ ...prefs()[0], volume: 5 }));
+    told('nocturne.screen.heard');
+    expect(prefs()[0].volume).toBe(70);
+    told('nocturne.screen');
+    expect(prefs()[0].volume).toBe(5);
+    // And tells it of everything at once when the site's data is cleared.
+    localStorage.clear();
+    told(null);
+    expect(prefs()[0]).toMatchObject({ volume: 70, muted_until: null });
   });
 
   it('how the tabs decide which one plays is told before local alerts have started, too', () => {

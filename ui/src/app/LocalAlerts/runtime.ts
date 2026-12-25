@@ -84,7 +84,6 @@ export interface StripLine {
   kind: 'ringing' | 'resolved' | 'test';
   /** Null for a test. */
   alert: Alert | null;
-  channelName: string;
   /** What this screen did and does about it, after the alert's own words. */
   status: string;
   /** For a test: why this screen makes no sound for it, which is what a test is there to find out. Null when it does. */
@@ -182,9 +181,8 @@ function clockTime(at: number, today: number): string {
 
 /** What the live regions say for a line: the strip's own words, never the detail. */
 export function announcementOf(line: StripLine): string {
-  if (line.kind === 'test') return `Test of ${line.channelName}, no device is in trouble`;
-  const alert = line.alert;
-  if (!alert) return '';
+  const { alert } = line;
+  if (!alert) return line.status;
   const device = alert.device ? `, ${alert.device}${alert.lab ? ' (lab)' : ''}` : '';
   const lead = line.kind === 'resolved' ? 'Resolved' : `${severityWord(alert.severity)} alert`;
   return `${lead}: ${alert.title}${device}`;
@@ -263,7 +261,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const heldBack = new Map<string, number>();
   /** Another tab of this browser plays, as last asked: nothing waits for a click on this one. */
   let elsewhere = false;
-  const resolved = new Map<string, { alert: Alert; channel: ScreenChannel; until: number }>();
+  const resolved = new Map<string, { alert: Alert; until: number }>();
   /** The test on the strip; `owed` while its sound waits for a click. */
   let test: { channel: ScreenChannel; until: number; owed: boolean } | null = null;
   /** Which alerts the rate limit held back, and when, for the strip's count. */
@@ -405,7 +403,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       key: `test:${channel.id}`,
       kind: 'test',
       alert: null,
-      channelName: channel.name,
       status: `Test of ${channel.name} — no device is in trouble`,
       silence: silence ?? (owed ? CLICK_FIRST : null),
       heldBack: owed && silence === null,
@@ -434,8 +431,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     let watch = false;
 
     /** Puts the slot that is due for an alert in the burst, or records why it passes in silence. */
-    const consider = (alert: Alert, channel: ScreenChannel): void => {
-      const slot = dueSlot(alert, channel.screen, now, heard[alert.id]);
+    const consider = (alert: Alert, channel: ScreenChannel, known: Heard | undefined): void => {
+      const slot = dueSlot(alert, channel.screen, now, known);
       if (slot === null || burst.has(slotKey(alert.id, slot))) return;
       if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) {
         passed.push({ id: alert.id, slot });
@@ -471,18 +468,14 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
         // Not before this tab knows engine time: a tab that has just been
         // opened would put right by its own wrong clock what another tab has
         // recorded by the engine's.
-        const done = clock.known ? settleHeard(alert, channel.screen, now, before) : before;
-        if (done && done !== before) {
-          heard[alert.id] = done;
-          settled[alert.id] = done;
-        }
-        if (!mark) consider(alert, channel);
-        const { status, held } = statusOf(alert, channel, now, heard[alert.id], mark);
+        const known = clock.known ? settleHeard(alert, channel.screen, now, before) : before;
+        if (known && known !== before) settled[alert.id] = known;
+        if (!mark) consider(alert, channel, known);
+        const { status, held } = statusOf(alert, channel, now, known, mark);
         ringing.push({
           key: alert.id,
           kind: 'ringing',
           alert,
-          channelName: channel.name,
           status,
           silence: null,
           heldBack: held,
@@ -491,7 +484,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       }
     }
     rewriteHeard(memory, settled);
-    if (passed.length > 0) recordHeard(memory, passed, false, now, forgotten);
+    recordHeard(memory, passed, false, now, forgotten);
 
     const over: StripLine[] = [];
     for (const [id, entry] of resolved) {
@@ -503,7 +496,6 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
         key: `resolved:${id}`,
         kind: 'resolved',
         alert: entry.alert,
-        channelName: entry.channel.name,
         status: 'Resolved',
         silence: null,
         heldBack: false,
@@ -697,7 +689,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       return true;
     }
     if (mark === 'dismissed') return true;
-    resolved.set(alert.id, { alert, channel: decision.channel, until: apis.localNow() + RESOLVED_LINE_MS });
+    resolved.set(alert.id, { alert, until: apis.localNow() + RESOLVED_LINE_MS });
     if (!mark && canPlay() && silentBecause(alert.severity, decision.channel, decision.sound) === null) {
       burst.add({
         key: `resolved:${alert.id}`,

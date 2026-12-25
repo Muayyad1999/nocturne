@@ -54,6 +54,9 @@ describe('this screen', () => {
     // What a browser has kept is read the same way.
     const storage = fakeStorage();
     vi.stubGlobal('localStorage', storage);
+    storage.setItem(PREFS_KEY, JSON.stringify(mine));
+    reloadThisScreen();
+    expect(getThisScreen()).toEqual(mine);
     storage.setItem(PREFS_KEY, '{"v":1,"listen":"all","sound":"maybe"}');
     reloadThisScreen();
     expect(getThisScreen()).toEqual(DEFAULT_PREFS);

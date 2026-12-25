@@ -75,8 +75,7 @@ function storage(): Storage | undefined {
 
 function readPrefs(): ThisScreenPrefs {
   try {
-    const raw = storage()?.getItem(PREFS_KEY);
-    return raw == null ? { ...DEFAULT_PREFS } : parsePrefs(JSON.parse(raw));
+    return parsePrefs(JSON.parse(storage()?.getItem(PREFS_KEY) ?? 'null'));
   } catch {
     return { ...DEFAULT_PREFS };
   }
@@ -107,7 +106,7 @@ export function getThisScreen(): ThisScreenPrefs {
  */
 export function setThisScreen(change: PrefsChange): void {
   const current = getThisScreen();
-  const next: ThisScreenPrefs = { ...current, ...(typeof change === 'function' ? change(current) : change), v: 1 };
+  const next: ThisScreenPrefs = { ...current, ...(typeof change === 'function' ? change(current) : change) };
   if (typeof next.volume === 'number') next.volume = Math.round(Math.min(100, Math.max(0, next.volume)));
   if (!isPrefs(next)) return;
   usePrefsStore.setState({ prefs: next });
@@ -119,7 +118,7 @@ export function reloadThisScreen(): void {
   usePrefsStore.setState({ prefs: readPrefs() });
 }
 
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     // `key` is null when the whole storage was cleared.
     if (event.key === PREFS_KEY || event.key === null) reloadThisScreen();

@@ -89,7 +89,7 @@ export type Forget = (alertId: string) => boolean;
 
 /**
  * Records that this screen is done with `slots` — `played` if they sounded at
- * `at`, otherwise passed in silence — and answers what is remembered now.
+ * `at`, otherwise passed in silence.
  *
  * All of them in one write: a site that loses its uplink raises hundreds of
  * alerts at once, and every write wakes every other tab of the browser. Read
@@ -97,7 +97,8 @@ export type Forget = (alertId: string) => boolean;
  * kept; only what `forget` names is dropped, so that a wall screen left open
  * for a year does not carry every alert of the year with it.
  */
-export function recordHeard(memory: Memory, slots: readonly DoneSlot[], played: boolean, at: number, forget: Forget = () => false): HeardMap {
+export function recordHeard(memory: Memory, slots: readonly DoneSlot[], played: boolean, at: number, forget: Forget = () => false): void {
+  if (slots.length === 0) return;
   const heard = readHeard(memory);
   for (const id of Object.keys(heard)) if (forget(id)) delete heard[id];
   for (const { id, slot } of slots) {
@@ -108,8 +109,7 @@ export function recordHeard(memory: Memory, slots: readonly DoneSlot[], played: 
       at: played ? at : (before?.at ?? null),
     };
   }
-  if (slots.length > 0) memory.setItem(HEARD_KEY, JSON.stringify(heard));
-  return heard;
+  memory.setItem(HEARD_KEY, JSON.stringify(heard));
 }
 
 /** Replaces what is remembered about some alerts (`schedule.ts`, `settleHeard`). */

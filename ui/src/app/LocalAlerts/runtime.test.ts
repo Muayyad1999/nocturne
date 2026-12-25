@@ -497,7 +497,7 @@ describe('a test of a channel', () => {
     expect(screen.lines()).toMatchObject([
       { kind: 'test', status: 'Test of Nocturne screens — no device is in trouble', silence: 'No sound yet: this browser plays sound only after you click on the page.', heldBack: true },
     ]);
-    expect(screen.store.getState().announcement).toMatchObject({ text: 'Test of Nocturne screens, no device is in trouble', assertive: false });
+    expect(screen.store.getState().announcement).toMatchObject({ text: 'Test of Nocturne screens — no device is in trouble', assertive: false });
     expect(screen.frequencies()).toEqual([]);
     screen.click();
     await pass(0);
@@ -561,7 +561,7 @@ describe('a test of a channel', () => {
     expect(screen.lines()).toEqual([]);
     expect(screen.refreshes).toBe(1);
     screen.setChannels([screenChannel('builtin.screens'), screenChannel('night', { name: 'Night shift' }, { sounds: { critical: 'double', high: 'none', medium: 'none', low: 'none', info: 'none' } })]);
-    expect(screen.lines()).toMatchObject([{ kind: 'test', channelName: 'Night shift' }]);
+    expect(screen.lines()).toMatchObject([{ kind: 'test', status: 'Test of Night shift — no device is in trouble' }]);
     await pass(2_000);
     expect(screen.frequencies()).toEqual([660, 660]);
   });
