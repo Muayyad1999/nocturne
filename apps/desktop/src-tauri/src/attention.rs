@@ -76,6 +76,13 @@ impl Attention {
         taskbar.request_user_attention(Some(wanted));
     }
 
+    /// The window is about to come to the front.
+    pub fn take_back(&self, taskbar: &impl Taskbar) {
+        if self.standing.lock().take().is_some() {
+            taskbar.request_user_attention(None);
+        }
+    }
+
     /// The window came to the front, or left it.
     pub fn focus_changed(&self, taskbar: &impl Taskbar, focused: bool) {
         self.focused.store(focused, Ordering::SeqCst);
