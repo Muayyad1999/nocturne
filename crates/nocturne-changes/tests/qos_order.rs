@@ -480,6 +480,185 @@ fn from_anywhere_between_two_policies_the_router_is_put_back_as_it_was() {
     }
 }
 
+/// Lines somebody types over the configuration `on` without looking at what
+/// is there: new shares for the classes of `P` and `Q`, a class taken out, a
+/// port's or a shaper's rate changed, in any order. `None` when they come to
+/// nothing.
+fn typed_over(rng: &mut Rng, on: &str) -> Option<Vec<String>> {
+    let tree = ConfigTree::parse(on, Syntax::Ios);
+    // Each edit with the section it is typed in.
+    let mut edits: Vec<(String, Vec<String>)> = Vec::new();
+    for policy in tree
+        .roots
+        .iter()
+        .filter(|node| matches!(node.text.as_str(), "policy-map P" | "policy-map Q"))
+    {
+        if rng.chance(25) {
+            continue;
+        }
+        let shares: Vec<(&str, &str)> = policy
+            .children
+            .iter()
+            .filter_map(|class| {
+                let line = class
+                    .children
+                    .iter()
+                    .map(|line| line.text.as_str())
+                    .find(|line| {
+                        (line.starts_with("priority ") || line.starts_with("bandwidth "))
+                            && !line.contains("remaining")
+                    })?;
+                Some((class.text.as_str(), line))
+            })
+            .collect();
+        // As much as the policy shares out now, given out another way.
+        let kbps: u64 = shares
+            .iter()
+            .filter_map(|(_, line)| line.split_whitespace().nth(1)?.parse::<u64>().ok())
+            .sum();
+        let percents = split(rng, shares.len());
+        for ((class, line), percent) in shares.iter().zip(percents) {
+            let verb = line.split_whitespace().next().unwrap_or_default();
+            let typed = match rng.below(100) {
+                0..=9 if *class != "class class-default" => {
+                    edits.push((policy.text.clone(), vec![format!("no {class}")]));
+                    continue;
+                }
+                10..=29 => continue,
+                _ if line.contains("percent") => format!("percent {percent}"),
+                _ => (kbps * percent / 100).max(1).to_string(),
+            };
+            let mut lines = vec![(*class).to_string()];
+            // `bandwidth` has to stay in the unit of the others: only what is
+            // a priority changes places here.
+            if verb == "priority" && rng.chance(10) {
+                lines.push("no priority".into());
+                lines.push("priority".into());
+            } else {
+                lines.push(format!("{verb} {typed}"));
+            }
+            lines.push("exit".into());
+            edits.push((policy.text.clone(), lines));
+        }
+    }
+    for section in &tree.roots {
+        if section.text.starts_with("interface ")
+            && section
+                .children
+                .iter()
+                .any(|line| line.text.starts_with("bandwidth "))
+            && rng.chance(40)
+        {
+            edits.push((
+                section.text.clone(),
+                vec![format!("bandwidth {}", rng.pick(&RATES))],
+            ));
+        }
+        for class in &section.children {
+            if class
+                .children
+                .iter()
+                .any(|line| line.text.starts_with("shape "))
+                && rng.chance(30)
+            {
+                edits.push((
+                    section.text.clone(),
+                    vec![
+                        class.text.clone(),
+                        format!("shape average {}", rng.pick(&RATES) * 1000),
+                        "exit".into(),
+                    ],
+                ));
+            }
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    for at in (1..edits.len()).rev() {
+        edits.swap(at, rng.below(at as u64 + 1) as usize);
+    }
+    let mut typed: Vec<String> = Vec::new();
+    let mut open: Option<String> = None;
+    for (section, lines) in edits {
+        if open.as_ref() != Some(&section) {
+            if open.is_some() {
+                typed.push("exit".into());
+            }
+            typed.push(section.clone());
+            open = Some(section);
+        }
+        typed.extend(lines);
+    }
+    Some(typed)
+}
+
+/// Lines typed over `on`, as the change pipeline plans them. Gives back
+/// whether the order they were typed in had to be changed.
+fn typed_goes(on: &str, typed: &[String]) -> Result<bool, String> {
+    let mut end = ConfigTree::parse(on, Syntax::Ios);
+    end.apply(typed, Syntax::Ios);
+    let order = hier::qos_room_first(on, typed);
+    let changed = order.is_some();
+    let planned = order.map_or_else(|| typed.to_vec(), |order| order.commands);
+    if let Some(refusal) = hier::qos_refusal(on, &planned) {
+        return Err(format!(
+            "refused at planning, although it fits: {}\n{}",
+            refusal.message,
+            marked(&planned, refusal.index)
+        ));
+    }
+    let mut router = Router::with(on).ok_or("the router does not take what it printed")?;
+    goes(&mut router, &planned, &end.render(), "as planned")?;
+    Ok(changed)
+}
+
+/// Lines typed over what a router has, and what they lead to when it takes
+/// that: a change whose end does not fit is not one an order can help.
+fn typed_change(rng: &mut Rng) -> (String, Vec<String>) {
+    loop {
+        let kept = rng.chance(60).then_some("bandwidth percent 12");
+        let Some(router) = Router::with(&configuration(rng, kept)) else {
+            continue;
+        };
+        let on = router.running();
+        let Some(typed) = typed_over(rng, &on) else {
+            continue;
+        };
+        let mut end = ConfigTree::parse(&on, Syntax::Ios);
+        end.apply(&typed, Syntax::Ios);
+        if facts(&end.render()) != facts(&on) && Router::with(&end.render()).is_some() {
+            return (on, typed);
+        }
+    }
+}
+
+/// The same property for lines somebody types, or a template renders, without
+/// knowing the shares the device has: when what they lead to fits, they are
+/// planned (not refused) and every line of the plan is taken.
+#[test]
+fn lines_typed_in_any_order_are_planned_in_one_the_router_takes_when_their_end_fits() {
+    let mut rng = Rng(0x5eed_0515_0dde_0003);
+    let mut changed = 0;
+    for round in 0..150_u32 {
+        let seed = rng.0;
+        let (on, typed) = typed_change(&mut rng);
+        match typed_goes(&on, &typed) {
+            Ok(reordered) => changed += u32::from(reordered),
+            Err(problem) => panic!(
+                "round {round}, seed {seed:#x}: {problem}\n--- typed ---\n{}\n--- on ---\n{}",
+                typed.join("\n"),
+                qos_of(&on)
+            ),
+        }
+    }
+    // The pairs hold what the property is about: orders that would not do.
+    assert!(
+        changed >= 20,
+        "only {changed} of 150 had to be put in order"
+    );
+}
+
 /// The part of a configuration these tests are about, for a failure message.
 fn qos_of(config: &str) -> String {
     let tree = ConfigTree::parse(config, Syntax::Ios);
