@@ -46,30 +46,18 @@ here is, yet.
 ## The model (contract)
 
 ```ts
-Observation { field /* "rtsp.sdp" */, value, at, first_at, via /*
-"192.0.2.31:554", "SW-B2 port 7" */,
-    asked: 'we_asked'|'it_announced'|'told' /* another device said it */,
-    login?: credential_id,
-    state:
-    'value'|'empty'|'refused'|'needs_login'|'closed'|'timeout'|'not_asked'|'broken'|'not_supported',
-    note? }
-Thing { ref: 'thing:<id>', keys: { macs, serial?, maker?, guid?, engine?,
-ssh_key?, host? },
-    addresses: [{ address, at, via }], device_id?, identity, first_seen,
-    last_seen, changed_at, lab_id? }
-Identity { kind: Said, brand: Said, builder: Said, model: Said, serial: Said,
-firmware: Said,
-    label?: string /* the name it gives itself */, place_told?: { text, at, via
-    } /* never a place by itself */,
+Observation { field /* "rtsp.sdp" */, value, at, first_at, via /* "192.0.2.31:554", "SW-B2 port 7" */,
+    asked: 'we_asked'|'it_announced'|'told' /* another device said it */, login?: credential_id,
+    state: 'value'|'empty'|'refused'|'needs_login'|'closed'|'timeout'|'not_asked'|'broken'|'not_supported', note? }
+Thing { ref: 'thing:<id>', keys: { macs, serial?, maker?, guid?, engine?, ssh_key?, host? },
+    addresses: [{ address, at, via }], device_id?, identity, first_seen, last_seen, changed_at, lab_id? }
+Identity { kind: Said, brand: Said, builder: Said, model: Said, serial: Said, firmware: Said,
+    label?: string /* the name it gives itself */, place_told?: { text, at, via } /* never a place by itself */,
     careful: bool, not_asked: [{ source, why }], next?: Step, pack: string }
-Said { value?: string, or?: [string] /* "camera or recorder" */, word:
-'confirmed'|'sure'|'likely'|'possible'|'unknown',
+Said { value?: string, or?: [string] /* "camera or recorder" */, word: 'confirmed'|'sure'|'likely'|'possible'|'unknown',
     why: [Reason], against: [Reason], by?: { who, at } }
-Reason { family, rule?, field, value, at, via, says: string /* in plain words */
-}
-Step { do:
-'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_it_is',
-text, device_id? }
+Reason { family, rule?, field, value, at, via, says: string /* in plain words */ }
+Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_it_is', text, device_id? }
 ```
 
 * **Nothing has nine names**, and no screen turns one into another. `empty`: it
@@ -450,15 +438,10 @@ delivery, in the build plan of `spec-cameras.md`.
 | `discovery.why_nothing` | `{networks}` → `[{word, text, fix?}]`, the first true one first | see | any | S7 |
 
 ```ts
-Row { ref, device_id?, name, name_from:
-'written'|'inventory'|'recorder'|'device'|'dhcp'|'dns'|'maker', kind, word,
-    or?: [string], maker?, model?, serial?, firmware?, mac?, addresses:
-    [string], same_address?: int /* others with it */,
-    state: { word:
-    'new'|'set_up'|'old'|'signed_in'|'refused'|'locked'|'quiet'|'left_alone'|'gone'|'unknown',
-    at?, until? },
-    on?: { device_id, device, interface, others }, place?: { id?, name, sure },
-    said_by?, stranger: bool, careful: bool,
+Row { ref, device_id?, name, name_from: 'written'|'inventory'|'recorder'|'device'|'dhcp'|'dns'|'maker', kind, word,
+    or?: [string], maker?, model?, serial?, firmware?, mac?, addresses: [string], same_address?: int /* others with it */,
+    state: { word: 'new'|'set_up'|'old'|'signed_in'|'refused'|'locked'|'quiet'|'left_alone'|'gone'|'unknown', at?, until? },
+    on?: { device_id, device, interface, others }, place?: { id?, name, sure }, said_by?, stranger: bool, careful: bool,
     first_seen, last_seen, why: string /* one line */ }
 ```
 

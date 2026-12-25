@@ -138,32 +138,20 @@ second list. Of the inventory's record:
 ```ts
 Camera {                     // table `camera`, one row per device_id
   device_id, kind: 'camera'|'recorder'|'encoder'|'intercom', rev,
-  number?: int,              // "fourteen", what people say; unique, proposed,
-  never forced
+  number?: int,              // "fourteen", what people say; unique, proposed, never forced
   also?: [string],           // nicknames and earlier names; search finds them
   state: 'in_use'|'spare'|'not_mounted'|'retired', state_at,
-  looks_at?: string,         // where it looks, in words; a gate or a door as a
-  thing is `sees` of Places. Where it hangs is a place, asked for, not kept
-  lenses?: [{ channel, name?, looks_at?, turn?: 0|90|180|270, fisheye?: bool }],
-  // only where there is more to say than for channel 1
-  beside?: { left?: Lens, right?: Lens }, order?: number,   // its neighbours;
-  the order somebody walks past
-  shows?: ['street'|'neighbour'|'workplace'|'private'], why?: string,
-  keep_days?: int,     // for the register, and for what is kept
-  hands_off?: { why, by, at, only?: [property] },          // in no batch,
-  restarted from no list; `only`: just these settings are left alone
-  powered_by?: 'port'|'own_supply',        // own supply: no watts at the port
-  are then no fault
-  ports?: { http?, https?, rtsp?, onvif? },         // where they differ from
-  the profile's
-  logins?: { changes?: credential_id, onvif?: credential_id },  // the second is
-  used inside an approved change only
-  through?: { recorder: device_id, channel },       // it has no address of its
-  own
-  on_box?: { box: device_id, port?, how: 'typed'|'test'|'photo'|'import', by, at
-  },  // until Places is there, "Where it is"
-  mount?: { height_m?, lens_mm?, note? }, before?: [{ serial?, mac?, model?,
-  until, change_id? }] }
+  looks_at?: string,         // where it looks, in words; a gate or a door as a thing is `sees` of Places. Where it hangs is a place, asked for, not kept
+  lenses?: [{ channel, name?, looks_at?, turn?: 0|90|180|270, fisheye?: bool }],  // only where there is more to say than for channel 1
+  beside?: { left?: Lens, right?: Lens }, order?: number,   // its neighbours; the order somebody walks past
+  shows?: ['street'|'neighbour'|'workplace'|'private'], why?: string, keep_days?: int,     // for the register, and for what is kept
+  hands_off?: { why, by, at, only?: [property] },          // in no batch, restarted from no list; `only`: just these settings are left alone
+  powered_by?: 'port'|'own_supply',        // own supply: no watts at the port are then no fault
+  ports?: { http?, https?, rtsp?, onvif? },         // where they differ from the profile's
+  logins?: { changes?: credential_id, onvif?: credential_id },  // the second is used inside an approved change only
+  through?: { recorder: device_id, channel },       // it has no address of its own
+  on_box?: { box: device_id, port?, how: 'typed'|'test'|'photo'|'import', by, at },  // until Places is there, "Where it is"
+  mount?: { height_m?, lens_mm?, note? }, before?: [{ serial?, mac?, model?, until, change_id? }] }
 Lens { device_id, channel }
 ```
 
@@ -248,17 +236,13 @@ rows, which the page says.
 ## Doors: crates, and what the core gains
 
 ```
-      discovery ── nocturne-identify (packs) · nocturne-netprobe (finders,
-      traces)
+      discovery ── nocturne-identify (packs) · nocturne-netprobe (finders, traces)
           │
-nocturne-cameras ── nocturne-onvif · nocturne-video · nocturne-drivers::web (a
-make is a file)
+nocturne-cameras ── nocturne-onvif · nocturne-video · nocturne-drivers::web (a make is a file)
           │                              │
-          ├── settings, operations ──► nocturne-changes ──► approve ──► send ──►
-          prove
+          ├── settings, operations ──► nocturne-changes ──► approve ──► send ──► prove
           ▼                              ▼
-   core: connect::stream · connect::api · logins · media   ◄── one door for
-   every byte
+   core: connect::stream · connect::api · logins · media   ◄── one door for every byte
 ```
 
 | Crate | Is | Never |
@@ -270,32 +254,20 @@ make is a file)
 
 ```rust
 // nocturne-onvif
-pub fn question(op: &Op, args: &Args, login: Option<&Token>) -> Request;
-pub fn answer(op: &Op, body: &[u8]) -> Result<Value, Fault>;
-impl Op { pub fn class(&self) -> Class /* Read | Use | Change | Disruptive |
-Dangerous */; pub fn reads_back(&self) -> Option<Op>; }
-pub async fn first_contact(call: &dyn Call) -> Contact;
-// time, services, what it lets in without a login
+pub fn question(op: &Op, args: &Args, login: Option<&Token>) -> Request;       pub fn answer(op: &Op, body: &[u8]) -> Result<Value, Fault>;
+impl Op { pub fn class(&self) -> Class /* Read | Use | Change | Disruptive | Dangerous */; pub fn reads_back(&self) -> Option<Op>; }
+pub async fn first_contact(call: &dyn Call) -> Contact;                         // time, services, what it lets in without a login
 // nocturne-video
-pub async fn open<S: AsyncRead + AsyncWrite>(io: S, ask: Ask) -> Result<Session,
-Error>;
-pub struct Ask { url: Address /* cannot hold a login */, login: Option<Login>,
-tracks: Tracks, talk: bool, manners: Manners }
-impl Session { tracks(); play(Play); pause(); next() -> Option<Result<Unit,
-Error>>; say(&[i16]); close() }
-pub enum Error { Refused { realm }, Full, NotFound, NotOffered(String), Silent,
-Closed, Garbled { lost: usize } }
+pub async fn open<S: AsyncRead + AsyncWrite>(io: S, ask: Ask) -> Result<Session, Error>;
+pub struct Ask { url: Address /* cannot hold a login */, login: Option<Login>, tracks: Tracks, talk: bool, manners: Manners }
+impl Session { tracks(); play(Play); pause(); next() -> Option<Result<Unit, Error>>; say(&[i16]); close() }
+pub enum Error { Refused { realm }, Full, NotFound, NotOffered(String), Silent, Closed, Garbled { lost: usize } }
 // core
-connect::stream(app, &device, port, tls) -> ByteStream
-// direct, through a jump host, or into the lab
-connect::api(app, &device, Purpose::{Read, Use, Change}) -> Api
-// `Change` can be made by the change engine only
-logins::{may_try, worked, refused, locked, state, forget}
-// the ledger; every sign-in of every protocol asks it
-media::{source, open_view, set, take, close}
-// tickets, one source for many viewers
-app.media().register("cameras", Box<dyn SourceMaker>)
-// the server and the shell know no cameras
+connect::stream(app, &device, port, tls) -> ByteStream                         // direct, through a jump host, or into the lab
+connect::api(app, &device, Purpose::{Read, Use, Change}) -> Api                // `Change` can be made by the change engine only
+logins::{may_try, worked, refused, locked, state, forget}                      // the ledger; every sign-in of every protocol asks it
+media::{source, open_view, set, take, close}                                   // tickets, one source for many viewers
+app.media().register("cameras", Box<dyn SourceMaker>)                          // the server and the shell know no cameras
 ```
 
 * **One door for every byte.** `connect::stream` goes direct, through the
@@ -361,18 +333,11 @@ behind it.
 ### Requests, reads, ways
 
 ```yaml
-api.requests.<name>: {get|post|put|delete: <line>, json|xml|file: …, class:
-read|use|change|disruptive|dangerous, answer: jpeg|file, hide: […],
-may_hold_secrets: true, from: doc|std|seen}
-reads.<topic>:       [{request|onvif: …, with: {…}, set: {stream: main}, rows:
-"list[*]", map: {<our field>: <path>}, merge_on: …, optional: true}]
-settings.<property>: [{doc: <place>, base: …, keys: {<our field>: <field>},
-with: {<constants>}, pick: {…}, together: all|[…], limits: video_limits, then:
-{…}, check: {within_s: 3}, clashes: "…", when: {…}, only: true, from: …}]
+api.requests.<name>: {get|post|put|delete: <line>, json|xml|file: …, class: read|use|change|disruptive|dangerous, answer: jpeg|file, hide: […], may_hold_secrets: true, from: doc|std|seen}
+reads.<topic>:       [{request|onvif: …, with: {…}, set: {stream: main}, rows: "list[*]", map: {<our field>: <path>}, merge_on: …, optional: true}]
+settings.<property>: [{doc: <place>, base: …, keys: {<our field>: <field>}, with: {<constants>}, pick: {…}, together: all|[…], limits: video_limits, then: {…}, check: {within_s: 3}, clashes: "…", when: {…}, only: true, from: …}]
 #                or  [{request: …, read: …, keys: …}]   or  [{onvif: <operation>, with: …}]   or  [{steps: [<way>, <way>]}]
-<field>:             <path>  or  {at: <path>|[<paths>]|{<word>: <path>}, as:
-{<ours>: <theirs>}, by: <our field>|which: {at, as}, scale, grid, form,
-line_break, only: address, min, max}
+<field>:             <path>  or  {at: <path>|[<paths>]|{<word>: <path>}, as: {<ours>: <theirs>}, by: <our field>|which: {at, as}, scale, grid, form, line_break, only: address, min, max}
 ```
 
 * **A request** goes out as written, with its placeholders filled. The program
@@ -421,30 +386,18 @@ line_break, only: address, min, max}
 the upper left, zones minutes from UTC, bit rates kbit/s, in every make.
 
 ```
-name.device text · name.channel[c] text · text.name[c] enabled left top ·
-text.clock[c] enabled left top week_day · text.own[c] enabled text left top
-network.ipv4 dhcp address prefix gateway dns1 dns2 · network.behind[c] dhcp
-address prefix gateway · network.ports http https rtsp
-network.{https ssh telnet upnp cloud phone_app lldp search safe_login} enabled ·
-network.onvif enabled login · network.snmp enabled version
-network.allow enabled kind only never · login.lock enabled tries minutes
-forgets_s
+name.device text · name.channel[c] text · text.name[c] enabled left top · text.clock[c] enabled left top week_day · text.own[c] enabled text left top
+network.ipv4 dhcp address prefix gateway dns1 dns2 · network.behind[c] dhcp address prefix gateway · network.ports http https rtsp
+network.{https ssh telnet upnp cloud phone_app lldp search safe_login} enabled · network.onvif enabled login · network.snmp enabled version
+network.allow enabled kind only never · login.lock enabled tries minutes forgets_s
 time.source kind server port every_min · time.zone offset_min · time.now now
-time.summer enabled shift_min from_month from_week from_day from_hour to_month
-to_week to_day to_hour
-video.{main light third}[c] enabled codec width height fps kbps rate quality
-key_every sound · video.smart[c] main light · video.hz hz · still.allowed[c]
-enabled
-picture.look[c] brightness contrast saturation hue gamma · picture.sharp[c]
-sharpness noise · picture.white[c] mode red blue
-picture.exposure[c] mode shortest_ms longest_ms gain_max · picture.backlight[c]
-mode level · picture.hz[c] hz · picture.daynight[c] mode delay_s
-picture.lamps[c] enabled kind mode level · picture.set[c] mode set ·
-picture.turn[c] turn · picture.masks[c] enabled left top right bottom
-motion[c] enabled sensitivity area · motion.smart[c] enabled people vehicles
-sensitivity · covered[c] enabled sensitivity
-record.week[c] week enabled before_s after_s · record.mode[c] mode ·
-record.fill_in[c] enabled send_later · record.keep overwrite days
+time.summer enabled shift_min from_month from_week from_day from_hour to_month to_week to_day to_hour
+video.{main light third}[c] enabled codec width height fps kbps rate quality key_every sound · video.smart[c] main light · video.hz hz · still.allowed[c] enabled
+picture.look[c] brightness contrast saturation hue gamma · picture.sharp[c] sharpness noise · picture.white[c] mode red blue
+picture.exposure[c] mode shortest_ms longest_ms gain_max · picture.backlight[c] mode level · picture.hz[c] hz · picture.daynight[c] mode delay_s
+picture.lamps[c] enabled kind mode level · picture.set[c] mode set · picture.turn[c] turn · picture.masks[c] enabled left top right bottom
+motion[c] enabled sensitivity area · motion.smart[c] enabled people vehicles sensitivity · covered[c] enabled sensitivity
+record.week[c] week enabled before_s after_s · record.mode[c] mode · record.fill_in[c] enabled send_later · record.keep overwrite days
 upkeep.weekly_restart day hour minute
 ```
 
@@ -752,12 +705,9 @@ computers, clips and stills share it; it closes 10 s after the last of them.
 Its states go out as `cameras.stream.changed`:
 
 ```
-asked_for → connecting → signed_in → waiting_key → live ⇄ stopped (5 s or three
-intervals) → lost → connecting …
-connecting → refused   stays until a person acts          connecting → locked
-stays until the time the device names
-connecting → full      asks again after 60 s, then every 5 min
-connecting → not_offered   stays
+asked_for → connecting → signed_in → waiting_key → live ⇄ stopped (5 s or three intervals) → lost → connecting …
+connecting → refused   stays until a person acts          connecting → locked   stays until the time the device names
+connecting → full      asks again after 60 s, then every 5 min                  connecting → not_offered   stays
 ```
 
 *Lost* tries again after 1, 2, 4, 8, 15, 30, 60 s, each ±30 %, at once when the
@@ -782,21 +732,11 @@ and authorised; nothing can be asked for through it.*
 | **Close** | `cameras.view.close`; the end of the session, right or visit it stands on; 30 s without a page |
 
 ```ts
-Tile { track: int, device_id, channel, quality:
-'auto'|'full'|'light'|'third'|'stills'|'quiet' /* a still a minute, live while
-something moves */, sound: bool, paused: bool, width: px, reason? }
-// a record, little endian: u32 length of what follows · u8 kind · u8 flags ·
-u16 track · f64 stream time µs · f64 arrived (live) or filmed (back) µs since
-1970 · body
-// kind 1 description, 2 whole picture, 3 other picture, 4 sound, 5 notice, 6
-end · flags 1 decode, do not show; 2 something is missing before this; 4 last of
-the catching up; 8 camera time not known
-Description { epoch, media: 'video'|'audio', codec: "avc1.64001E", description?:
-base64, width?, height?, fps?, rate?, channels?, source:
-'full'|'light'|'third'|'still'|'back' }
-Notice { code:
-'alive'|'dropped'|'stopped'|'resumed'|'reconnecting'|'refused'|'reordered',
-pictures?, since?, try?, in_ms?, why? }
+Tile { track: int, device_id, channel, quality: 'auto'|'full'|'light'|'third'|'stills'|'quiet' /* a still a minute, live while something moves */, sound: bool, paused: bool, width: px, reason? }
+// a record, little endian: u32 length of what follows · u8 kind · u8 flags · u16 track · f64 stream time µs · f64 arrived (live) or filmed (back) µs since 1970 · body
+// kind 1 description, 2 whole picture, 3 other picture, 4 sound, 5 notice, 6 end · flags 1 decode, do not show; 2 something is missing before this; 4 last of the catching up; 8 camera time not known
+Description { epoch, media: 'video'|'audio', codec: "avc1.64001E", description?: base64, width?, height?, fps?, rate?, channels?, source: 'full'|'light'|'third'|'still'|'back' }
+Notice { code: 'alive'|'dropped'|'stopped'|'resumed'|'reconnecting'|'refused'|'reordered', pictures?, since?, try?, in_ms?, why? }
 ```
 
 * An unknown or used ticket is answered with 404 and nothing else. The desktop's
@@ -1062,23 +1002,15 @@ switch once; one such reading a switch in ten seconds at most. The alarm still
 waits for the second missed answer.
 
 ```ts
-Verdict { device_id, at, took_ms, word:
-'fine'|'worth_a_look'|'broken'|'cannot_say',
-    cause?: Cause /* the words of the ladder */, rung?: 0..12, sure:
-    'proven'|'points_to'|'cannot_tell',
-    whose: 'network'|'power'|'camera'|'recorder'|'settings'|'us'|'nobody',
-    since?, until?,
-    text: { state, where, why, before, next } /* the parts of the sentence, each
-    ready to read aloud */,
-    facts: [{ rung, word:
-    'good'|'bad'|'not_asked'|'cannot_be_asked'|'could_not_ask', text, source, at
-    }],
+Verdict { device_id, at, took_ms, word: 'fine'|'worth_a_look'|'broken'|'cannot_say',
+    cause?: Cause /* the words of the ladder */, rung?: 0..12, sure: 'proven'|'points_to'|'cannot_tell',
+    whose: 'network'|'power'|'camera'|'recorder'|'settings'|'us'|'nobody', since?, until?,
+    text: { state, where, why, before, next } /* the parts of the sentence, each ready to read aloud */,
+    facts: [{ rung, word: 'good'|'bad'|'not_asked'|'cannot_be_asked'|'could_not_ask', text, source, at }],
     others: { silent: [device_id], fine: [device_id], share?: string },
-    same_before?: [{ at, cause, fixed_by? }], changed_before?: [{ at, what,
-    change_id? }],
+    same_before?: [{ at, cause, fixed_by? }], changed_before?: [{ at, what, change_id? }],
     tries: [Remedy], cannot: [{ what, why }] }
-Remedy { do, label, costs: string, who_feels: [device_id], change?: Draft /* for
-cameras.change or ports.change */, method?, params? }
+Remedy { do, label, costs: string, who_feels: [device_id], change?: Draft /* for cameras.change or ports.change */, method?, params? }
 ```
 
 `proven` only where one device says so itself ("the port is shut"); `points_to`
@@ -1250,17 +1182,11 @@ A caller names **what**, never **how**: no request, no maker's word, no path.
 
 ```rust
 Intent::Settings { set: Vec<Set>, expect: Expect }
-Intent::Operate  { operation, args, expect: Expect }          // an operation of
-the closed list
-Set    { property, channel?, picture_set?, value }  |  { property: "login",
-credential_id }     // never a password, only its entry in the vault
-Expect { serial?, mac? }                                      // who must answer
-at that address when we send
-Plan  += properties: [{ property, channel?, from: Said, to, effect?, near_ok:
-bool }], steps: [{ n, on: device_id, text, way, proof, way_back }],
-         who_feels: [{ device_id, text }], by_hand: [{ n, text, open?: url,
-         green_when }], no_way_back?: string, needs_consent?: [{ profile,
-         operation }]
+Intent::Operate  { operation, args, expect: Expect }          // an operation of the closed list
+Set    { property, channel?, picture_set?, value }  |  { property: "login", credential_id }     // never a password, only its entry in the vault
+Expect { serial?, mac? }                                      // who must answer at that address when we send
+Plan  += properties: [{ property, channel?, from: Said, to, effect?, near_ok: bool }], steps: [{ n, on: device_id, text, way, proof, way_back }],
+         who_feels: [{ device_id, text }], by_hand: [{ n, text, open?: url, green_when }], no_way_back?: string, needs_consent?: [{ profile, operation }]
 ```
 
 `Settings` and `Operate` are shared with the other typed changes: what is common
@@ -1546,23 +1472,14 @@ only after it has asked the person, everything else is on its "never" list.
 computer, or with the server's token, may do all of it.
 
 ```ts
-Row { device_id, name, number?, kind, state, maker?, model?, address?,
-looks_at?, channels: int, tags, shows?, hands_off?: bool, through?,
+Row { device_id, name, number?, kind, state, maker?, model?, address?, looks_at?, channels: int, tags, shows?, hands_off?: bool, through?,
     word /* "The sentence" */, since?, sentence: string, tone,
     lamps: { network: Lamp, login: Lamp, picture: Lamp, recorded: Lamp },
-    where: { line, word, exact: bool, building?: { ref?, name, sure }, floor?,
-    switch?: { device_id, name, port? }, box?: { device_id, name, port? }, at?,
-    offers?: [Offer] },
-    recorders?: [{ recorder_id, name, channel, state }], still?: { channel, at
-    }, clock_off_ms?, differs?: int }
-Lamp { tone: 'ok'|'warn'|'bad'|'unknown'|'behind', word, at?, why? }          //
-'behind': it lies behind an earlier broken lamp
-LoginState { device_id, credential_id, way, word, at, tries_left?,
-locked_until?, lock_from }
-View { id, name, shared, rev, layout:
-"1"|"4"|"6"|"8"|"9"|"16"|"25"|"36"|"64"|{cols, rows, areas}, tiles: [{ at,
-lens?, does?: 'alarm'|'fills_itself', quality?, cut?: [x, y, w, h], turn? }],
-tour?: { every_s, pages: [view_id | tiles] }, start?: bool }
+    where: { line, word, exact: bool, building?: { ref?, name, sure }, floor?, switch?: { device_id, name, port? }, box?: { device_id, name, port? }, at?, offers?: [Offer] },
+    recorders?: [{ recorder_id, name, channel, state }], still?: { channel, at }, clock_off_ms?, differs?: int }
+Lamp { tone: 'ok'|'warn'|'bad'|'unknown'|'behind', word, at?, why? }          // 'behind': it lies behind an earlier broken lamp
+LoginState { device_id, credential_id, way, word, at, tries_left?, locked_until?, lock_from }
+View { id, name, shared, rev, layout: "1"|"4"|"6"|"8"|"9"|"16"|"25"|"36"|"64"|{cols, rows, areas}, tiles: [{ at, lens?, does?: 'alarm'|'fills_itself', quality?, cut?: [x, y, w, h], turn? }], tour?: { every_s, pages: [view_id | tiles] }, start?: bool }
 Span { from, to, kinds: ['always'|'motion'|'alarm'|'by_hand'|string] }
 ```
 
