@@ -1,0 +1,252 @@
+//! The tables of SNMP devices, read round after round by the scheduler: when
+//! they are, how many at a time, and when they are not. The agents and their
+//! tables are synthetic; what a table is made into is the core's and tested
+//! there.
+
+use std::time::Duration;
+
+use nocturne_app::collect;
+use nocturne_drivers::model::Kind;
+use nocturne_snmp::{Value, oids};
+use serde_json::json;
+
+use crate::testing::{AgentData, AgentIf, Harness};
+
+const CAMERA: &str = "3c:ef:8c:10:20:30";
+const PHONE: &str = "00:1b:21:aa:bb:cc";
+
+/// Let `seconds` of virtual time go by, with the scheduler's ticks in them.
+async fn run_for(seconds: u64) {
+    tokio::time::sleep(Duration::from_secs(seconds)).await;
+}
+
+/// A switch with one address on each of its first ports.
+fn switch(hosts: &[&str]) -> AgentData {
+    let mut agent = AgentData {
+        uptime_ticks: Some(8_640_000),
+        interfaces: vec![AgentIf::up("Gi0/1", 1_000), AgentIf::up("Gi0/2", 1_000)],
+        counter64: true,
+        ..AgentData::default()
+    };
+    learns(&mut agent, hosts);
+    agent
+}
+
+/// Give a switch these addresses and no others, in VLAN 1.
+fn learns(agent: &mut AgentData, hosts: &[&str]) {
+    agent.scalars = vec![
+        (format!("{}.1", oids::DOT1D_BASE_PORT_IF_INDEX), 1i32.into()),
+        (format!("{}.2", oids::DOT1D_BASE_PORT_IF_INDEX), 2i32.into()),
+        (format!("{}.0.1", oids::DOT1Q_VLAN_FDB_ID), 1i32.into()),
+    ];
+    for (port, mac) in (1i32..).zip(hosts) {
+        let index: Vec<String> = mac
+            .split(':')
+            .map(|octet| u8::from_str_radix(octet, 16).unwrap().to_string())
+            .collect();
+        let index = format!("1.{}", index.join("."));
+        agent.scalars.extend([
+            (format!("{}.{index}", oids::DOT1Q_TP_FDB_PORT), port.into()),
+            (
+                format!("{}.{index}", oids::DOT1Q_TP_FDB_STATUS),
+                Value::Integer(3),
+            ),
+        ]);
+    }
+}
+
+/// The addresses stored for a device, `None` when its table never was.
+fn stored(harness: &Harness, device_id: &str) -> Option<Vec<String>> {
+    let stored = collect::latest(&harness.app, device_id, Kind::MacTable).unwrap()?;
+    assert_eq!(stored.source, "snmp");
+    Some(
+        stored
+            .rows
+            .iter()
+            .map(|row| row["mac"].as_str().unwrap().to_string())
+            .collect(),
+    )
+}
+
+async fn harness() -> Harness {
+    let harness = Harness::new().await;
+    harness.silence_rules().await;
+    harness.with_snmp_credential("public").await;
+    harness
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switchs_table_is_read_round_after_round_without_anybody_asking() {
+    let harness = harness().await;
+    let id = harness
+        .snmp_device("SW1", "10.0.0.1", switch(&[CAMERA]))
+        .await;
+    let mut events = harness.app.subscribe();
+    crate::scheduler::spawn(&harness.app);
+    // The turns are in the first third of a round of five minutes.
+    run_for(110).await;
+    assert_eq!(stored(&harness, &id), Some(vec![CAMERA.to_string()]));
+
+    // Somebody plugs a phone in where the camera was. The next round has it,
+    // and until then the table is as old as it says.
+    harness
+        .snmp
+        .edit("10.0.0.1:161", |agent| learns(agent, &[PHONE]));
+    run_for(80).await;
+    assert_eq!(stored(&harness, &id), Some(vec![CAMERA.to_string()]));
+    run_for(220).await;
+    assert_eq!(stored(&harness, &id), Some(vec![PHONE.to_string()]));
+
+    let mut reads = 0;
+    while let Ok(event) = events.try_recv() {
+        let of_the_table = event.topic == "collect.updated"
+            && event.payload["kinds"]
+                .as_array()
+                .is_some_and(|kinds| kinds.contains(&json!("mac_table")));
+        reads += usize::from(of_the_table);
+    }
+    assert_eq!(reads, 2, "one a round");
+    harness.app.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_device_that_is_down_is_left_alone_and_read_as_soon_as_it_is_back() {
+    let harness = harness().await;
+    let mut agent = switch(&[CAMERA]);
+    agent.fail = Some("the request timed out".into());
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent).await;
+    harness.probe.down("10.0.0.1");
+    // Two failed polls make it down, before its first turn can come.
+    harness.poll(&id).await;
+    harness.poll(&id).await;
+    crate::scheduler::spawn(&harness.app);
+    run_for(700).await;
+    assert_eq!(
+        collect::failures(&harness.app, Some(&id), None).unwrap(),
+        [],
+        "a table nobody asked for has not failed"
+    );
+
+    harness.probe.up("10.0.0.1");
+    harness.snmp.edit("10.0.0.1:161", |agent| agent.fail = None);
+    // The poll within the next minute finds it, and its table comes with it.
+    run_for(65).await;
+    assert_eq!(stored(&harness, &id), Some(vec![CAMERA.to_string()]));
+    harness.app.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_so_many_tables_are_read_at_once_and_everybody_gets_a_turn() {
+    let harness = harness().await;
+    crate::scheduler::spawn(&harness.app);
+    // Late in the round every turn has been, so that devices added now are
+    // all due together.
+    run_for(120).await;
+    let mut ids = Vec::new();
+    for index in 0..20 {
+        let mut agent = switch(&[CAMERA]);
+        // Every request takes this agent two seconds.
+        agent.delay = Duration::from_secs(2);
+        let id = harness
+            .snmp_device(&format!("SW{index}"), &format!("10.0.0.{index}"), agent)
+            .await;
+        // Its polls are not what is counted here.
+        harness
+            .rpc(
+                "devices.update",
+                json!({"id": id, "monitor": {"icmp": false, "snmp": true, "interval_s": 3600}}),
+            )
+            .await;
+        harness.due_now(&id, 0);
+        ids.push(id);
+    }
+    run_for(180).await;
+    let read = ids.iter().filter(|id| stored(&harness, id).is_some());
+    assert_eq!(read.count(), 20, "everybody got a turn");
+    assert_eq!(
+        harness.snmp.peak_in_flight(),
+        crate::tables::AT_ONCE as usize,
+        "twenty wanted at once, eight allowed"
+    );
+    harness.app.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_keeps_failing_is_asked_for_at_the_slower_pace() {
+    let harness = harness().await;
+    let mut agent = switch(&[CAMERA]);
+    // It has an address on port 1, and does not say which interface that is.
+    agent
+        .scalars
+        .retain(|(oid, _)| !oid.starts_with(oids::DOT1D_BASE_PORT_IF_INDEX));
+    let id = harness.snmp_device("SW1", "10.0.0.1", agent).await;
+    crate::scheduler::spawn(&harness.app);
+    let attempts = || {
+        collect::failures(&harness.app, Some(&id), Some(Kind::MacTable))
+            .unwrap()
+            .first()
+            .map(|failure| failure.attempts)
+    };
+    run_for(3 * 300).await;
+    assert_eq!(attempts(), Some(3), "tried in each of the first rounds");
+    run_for(8 * 300).await;
+    assert_eq!(attempts(), Some(3), "and then given a rest");
+    run_for(2 * 300).await;
+    assert_eq!(attempts(), Some(4), "but not given up");
+
+    // Mended, it is found working by the next of the slow reads, and is back
+    // at the usual pace.
+    harness
+        .snmp
+        .edit("10.0.0.1:161", |agent| learns(agent, &[CAMERA]));
+    run_for(12 * 300).await;
+    assert_eq!(attempts(), None);
+    harness
+        .snmp
+        .edit("10.0.0.1:161", |agent| learns(agent, &[PHONE]));
+    run_for(300).await;
+    assert_eq!(stored(&harness, &id), Some(vec![PHONE.to_string()]));
+    harness.app.shutdown();
+}
+
+#[tokio::test(start_paused = true)]
+async fn switched_off_there_are_polls_and_no_tables() {
+    let harness = harness().await;
+    harness
+        .rpc(
+            "settings.set",
+            json!({"section": "monitoring", "value": {"tables_enabled": false}}),
+        )
+        .await;
+    let id = harness
+        .snmp_device("SW1", "10.0.0.1", switch(&[CAMERA]))
+        .await;
+    let quiet = harness
+        .device(
+            "SW2",
+            "10.0.0.2",
+            json!({"monitor": {"enabled": false, "snmp": true},
+                   "credential_id": harness.credential_id}),
+        )
+        .await;
+    harness.snmp.set("10.0.0.2:161", switch(&[PHONE]));
+    crate::scheduler::spawn(&harness.app);
+    run_for(600).await;
+    assert!(harness.probe.count("10.0.0.1") > 5);
+    assert_eq!(stored(&harness, &id), None);
+
+    harness
+        .rpc(
+            "settings.set",
+            json!({"section": "monitoring", "value": {"tables_enabled": true}}),
+        )
+        .await;
+    run_for(300).await;
+    assert_eq!(stored(&harness, &id), Some(vec![CAMERA.to_string()]));
+    assert_eq!(
+        stored(&harness, &quiet),
+        None,
+        "a device that is not monitored is not read either"
+    );
+    harness.app.shutdown();
+}

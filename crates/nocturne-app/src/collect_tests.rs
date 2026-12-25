@@ -179,11 +179,15 @@ async fn the_agent_stands_in_until_the_command_line_has_brought_a_kind_once() {
 #[tokio::test]
 async fn a_read_that_may_not_log_in_leaves_what_the_command_line_has_read() {
     let both = Both::new().await;
-    let agent_only = Reach { cli: None };
+    let agent_only = Reach {
+        cli: None,
+        ..Reach::default()
+    };
     let kinds = [Kind::MacTable, Kind::Arp];
     let read = run_within(&both.app, &both.id, &kinds, agent_only)
         .await
-        .unwrap();
+        .unwrap()
+        .snapshot;
     assert!(read.mac_table.is_some() && read.arp.is_some());
     assert_eq!(
         both.fake.with(|state| state.sessions),
@@ -197,9 +201,82 @@ async fn a_read_that_may_not_log_in_leaves_what_the_command_line_has_read() {
     assert_eq!(from_the_line.source, "cli");
     let read = run_within(&both.app, &both.id, &kinds, agent_only)
         .await
-        .unwrap();
+        .unwrap()
+        .snapshot;
     assert!(read.mac_table.is_none() && read.arp.is_some());
     assert_eq!(both.stored(Kind::MacTable).unwrap(), from_the_line);
+}
+
+#[tokio::test]
+async fn a_read_nobody_asked_for_leaves_the_routing_table_and_a_strange_device_alone() {
+    let both = Both::new().await;
+    let routes = r#"  routes:
+    - command: show ip route
+      parser: {regex: '(?m)^S\s+(?P<prefix>\S+)'}
+      map: {prefix: prefix}
+"#;
+    profiles::save(&both.app, &format!("{}{routes}", WITH_MACS)).unwrap();
+    let unattended = Reach {
+        unattended: true,
+        ..Reach::default()
+    };
+    let kinds = [Kind::MacTable, Kind::Routes];
+    let read = run_within(&both.app, &both.id, &kinds, unattended)
+        .await
+        .unwrap();
+    assert!(matches!(read.line, Some(Ok(()))));
+    let commands: Vec<&str> = read
+        .snapshot
+        .steps
+        .iter()
+        .map(|step| step.command.as_str())
+        .collect();
+    assert_eq!(commands, ["show mac address-table"]);
+
+    // A device that has yet to be found out is not logged in to for that.
+    both.app
+        .rpc("devices.update", json!({"id": both.id, "profile": ""}))
+        .await
+        .unwrap();
+    let sessions = both.fake.with(|state| state.sessions);
+    let read = run_within(&both.app, &both.id, &[Kind::Arp], unattended)
+        .await
+        .unwrap();
+    assert!(read.snapshot.arp.is_some(), "the agent was asked");
+    assert_eq!(both.fake.with(|state| state.sessions), sessions);
+}
+
+#[tokio::test]
+async fn a_read_says_what_came_of_each_of_the_two_ways() {
+    let both = Both::new().await;
+    both.admits(false);
+    let kinds = [Kind::MacTable];
+    let read = run_within(&both.app, &both.id, &kinds, Reach::default())
+        .await
+        .unwrap();
+    // The agent stood in, and that nobody could log in is still to be known.
+    assert!(read.snapshot.mac_table.is_some() && read.agent.is_some_and(|agent| agent.is_ok()));
+    let refused = read.line.expect("a login was tried").unwrap_err();
+    assert_eq!(refused.code, "unauthorized", "{}", refused.message);
+
+    both.admits(true);
+    let mut monitor = inventory::get(&both.app, &both.id).unwrap().monitor;
+    monitor.snmp_port = Some(9);
+    both.app
+        .rpc("devices.update", json!({"id": both.id, "monitor": monitor}))
+        .await
+        .unwrap();
+    let read = run_within(
+        &both.app,
+        &both.id,
+        &[Kind::MacTable, Kind::Arp],
+        Reach::default(),
+    )
+    .await
+    .unwrap();
+    assert!(read.snapshot.mac_table.is_some() && read.line.is_some_and(|line| line.is_ok()));
+    let silent = read.agent.expect("the agent was asked").unwrap_err();
+    assert_eq!(silent.code, "timeout", "{}", silent.message);
 }
 
 #[tokio::test]

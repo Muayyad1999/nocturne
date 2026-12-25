@@ -294,6 +294,9 @@ type Agents = Arc<Mutex<HashMap<String, AgentData>>>;
 pub struct FakeSnmp {
     agents: Agents,
     pub opened: Mutex<Vec<String>>,
+    /// Requests being answered now, and the most there have ever been at
+    /// once.
+    in_flight: Arc<Mutex<(usize, usize)>>,
 }
 
 impl FakeSnmp {
@@ -319,6 +322,11 @@ impl FakeSnmp {
             .filter(|seen| *seen == address)
             .count()
     }
+
+    /// The most requests that have been in flight at once, over all agents.
+    pub fn peak_in_flight(&self) -> usize {
+        self.in_flight.lock().1
+    }
 }
 
 #[async_trait]
@@ -337,6 +345,7 @@ impl SnmpTransport for FakeSnmp {
         Ok(Box::new(FakeSession {
             address: key,
             agents: self.agents.clone(),
+            in_flight: self.in_flight.clone(),
         }))
     }
 }
@@ -346,6 +355,7 @@ impl SnmpTransport for FakeSnmp {
 struct FakeSession {
     address: String,
     agents: Agents,
+    in_flight: Arc<Mutex<(usize, usize)>>,
 }
 
 impl FakeSession {
@@ -355,6 +365,19 @@ impl FakeSession {
             .get(&self.address)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Take as long over a request as the agent does.
+    async fn take(&self, delay: Duration) {
+        {
+            let mut counts = self.in_flight.lock();
+            counts.0 += 1;
+            counts.1 = counts.1.max(counts.0);
+        }
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        self.in_flight.lock().0 -= 1;
     }
 }
 
@@ -416,9 +439,7 @@ fn oid(text: &str) -> Oid {
 impl SnmpSession for FakeSession {
     async fn get(&mut self, oids: &[Oid]) -> Result<Vec<VarBind>, String> {
         let data = self.data();
-        if !data.delay.is_zero() {
-            tokio::time::sleep(data.delay).await;
-        }
+        self.take(data.delay).await;
         if let Some(error) = data.fail {
             return Err(error);
         }
@@ -446,9 +467,7 @@ impl SnmpSession for FakeSession {
 
     async fn table(&mut self, columns: &[Oid], limit: usize) -> Result<Vec<TableRow>, String> {
         let data = self.data();
-        if !data.delay.is_zero() {
-            tokio::time::sleep(data.delay).await;
-        }
+        self.take(data.delay).await;
         if let Some(error) = data.fail {
             return Err(error);
         }

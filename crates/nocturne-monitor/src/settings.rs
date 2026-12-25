@@ -53,6 +53,23 @@ pub struct MonitorSettings {
     /// queue per subscriber has thousands; the current table holds them all
     /// and `monitor.qos` says when the series were cut here.
     pub qos_max_series: u32,
+    /// Whether the tables of devices with an SNMP agent are read without
+    /// anybody asking ([`crate::tables`]).
+    pub tables_enabled: bool,
+    /// How often their MAC address and ARP tables are.
+    ///
+    /// Five minutes by default, because a bridge forgets an address it has
+    /// not heard from for that long (`dot1dTpAgingTime`, 300 s in IEEE
+    /// 802.1D): read less often, an address can come and go between two
+    /// reads and never be seen; read more often, the same rows come back.
+    pub tables_interval_s: u32,
+    /// How often the rest is, which changes when somebody configures the
+    /// device.
+    pub tables_slow_interval_s: u32,
+    /// Whether that includes the tables a device's command line is read for,
+    /// where it has a login. They are then read every `cli_interval_s`, but
+    /// no more often than the others.
+    pub tables_over_cli: bool,
 }
 
 impl Default for MonitorSettings {
@@ -71,6 +88,10 @@ impl Default for MonitorSettings {
             notify_for_lab: false,
             qos_interval_s: 300,
             qos_max_series: 256,
+            tables_enabled: true,
+            tables_interval_s: 300,
+            tables_slow_interval_s: 3_600,
+            tables_over_cli: true,
         }
     }
 }
@@ -81,6 +102,7 @@ impl MonitorSettings {
     /// of zero would make every lost packet an outage.
     pub fn load(app: &App) -> MonitorSettings {
         let stored: MonitorSettings = nocturne_app::settings::get(app, SECTION).unwrap_or_default();
+        let tables_interval_s = stored.tables_interval_s.clamp(60, 86_400);
         MonitorSettings {
             concurrency: stored.concurrency.clamp(1, 512),
             down_after: stored.down_after.clamp(1, 100),
@@ -96,6 +118,10 @@ impl MonitorSettings {
             // Zero is allowed and means what it says: a table, no series.
             // The ceiling is five series a class, per device, every read.
             qos_max_series: stored.qos_max_series.min(10_000),
+            tables_interval_s,
+            tables_slow_interval_s: stored
+                .tables_slow_interval_s
+                .clamp(tables_interval_s, 7 * 86_400),
             ..stored
         }
     }
@@ -121,14 +147,17 @@ mod tests {
             json!({"enabled": true, "concurrency": 32, "down_after": 2, "cli_interval_s": 300,
                    "retention_days_raw": 7, "retention_days_rollup": 365, "ping_timeout_ms": 1000,
                    "checks_enabled": true, "check_history_days": 90, "cert_warn_days": 14,
-                   "notify_for_lab": false, "qos_interval_s": 300, "qos_max_series": 256})
+                   "notify_for_lab": false, "qos_interval_s": 300, "qos_max_series": 256,
+                   "tables_enabled": true, "tables_interval_s": 300,
+                   "tables_slow_interval_s": 3600, "tables_over_cli": true})
         );
 
         app.rpc(
             "settings.set",
             json!({"section": SECTION, "value": {"concurrency": 0, "down_after": 0, "cli_interval_s": 1,
                                                  "cert_warn_days": 0, "check_history_days": 0,
-                                                 "qos_interval_s": 1, "qos_max_series": 2_000_000}}),
+                                                 "qos_interval_s": 1, "qos_max_series": 2_000_000,
+                                                 "tables_interval_s": 1, "tables_slow_interval_s": 2}}),
         )
         .await
         .unwrap();
@@ -150,6 +179,11 @@ mod tests {
             (settings.qos_interval_s, settings.qos_max_series),
             (30, 10_000),
             "a CLI session a second and a million series a device are both typos"
+        );
+        assert_eq!(
+            (settings.tables_interval_s, settings.tables_slow_interval_s),
+            (60, 60),
+            "a walk of every switch every second is another"
         );
     }
 }

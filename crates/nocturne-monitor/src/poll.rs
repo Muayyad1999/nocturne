@@ -553,7 +553,10 @@ pub async fn poll_device(app: &App, device_id: &str) -> AppResult<Poll> {
         });
     }
 
-    state.device(&device.id, |runtime| runtime.last_poll_mono = Some(tick));
+    state.device(&device.id, |runtime| {
+        runtime.last_poll_mono = Some(tick);
+        runtime.down = record.down;
+    });
     {
         let mut runtime = state.runtime.lock();
         runtime.polls.record(tick);

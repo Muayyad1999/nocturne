@@ -398,12 +398,43 @@ pub struct Reach {
     /// another one on the device to finish. Without it, only the agent is
     /// asked, and what the command line has read is left alone.
     pub cli: Option<Duration>,
+    /// Nobody asked for this read, and it comes round again: the command
+    /// line is not probed for what the device is, and not asked for the
+    /// routing table, which on a border router is a million lines of paging.
+    pub unattended: bool,
 }
 
 impl Default for Reach {
     fn default() -> Reach {
         Reach {
             cli: Some(CliOptions::default().wait),
+            unattended: false,
+        }
+    }
+}
+
+/// What [`run_within`] brought, and what came of each of the two ways to the
+/// device: `None` for one that was not to be asked, an error for one that
+/// was and was not there.
+#[derive(Debug, Default)]
+pub struct Collected {
+    pub snapshot: Snapshot,
+    /// The command-line session.
+    pub line: Option<AppResult<()>>,
+    /// The SNMP agent.
+    pub agent: Option<AppResult<()>>,
+}
+
+impl Collected {
+    /// The snapshot, or why nothing could be asked at all.
+    fn or_nothing(self) -> AppResult<Snapshot> {
+        match (self.line, self.agent) {
+            (Some(Err(line)), Some(Err(agent))) => Err(AppError::new(
+                line.code,
+                format!("{}; over SNMP: {}", line.message, agent.message),
+            )),
+            (Some(Err(err)), None) | (None, Some(Err(err))) => Err(err),
+            _ => Ok(self.snapshot),
         }
     }
 }
@@ -421,16 +452,19 @@ impl Default for Reach {
 /// An error means that nothing could be asked at all; what one of the two
 /// could not bring is in the snapshot's problems.
 pub async fn run(app: &App, device_id: &str, kinds: &[Kind]) -> AppResult<Snapshot> {
-    run_within(app, device_id, kinds, Reach::default()).await
+    run_within(app, device_id, kinds, Reach::default())
+        .await?
+        .or_nothing()
 }
 
-/// [`run`], going no further than `reach`.
+/// [`run`], going no further than `reach`. An error means that there was
+/// nothing to ask about: no such device, a profile that does not exist.
 pub async fn run_within(
     app: &App,
     device_id: &str,
     kinds: &[Kind],
     reach: Reach,
-) -> AppResult<Snapshot> {
+) -> AppResult<Collected> {
     let device = inventory::get(app, device_id)?;
     let agent = has_agent(&device);
     let login = !agent || has_login(app, &device)?;
@@ -447,22 +481,27 @@ pub async fn run_within(
         supported_kinds(platform)
             .into_iter()
             .filter(|kind| kinds.is_empty() || kinds.contains(kind))
+            .filter(|kind| !reach.unattended || *kind != Kind::Routes)
             .collect()
     };
-    let mut snapshot = Snapshot::default();
-    let mut refused: Option<AppError> = None;
-    if login && let Some(wait) = reach.cli {
+    let mut collected = Collected::default();
+    let probing = platform.is_none();
+    if login
+        && !(probing && reach.unattended)
+        && let Some(wait) = reach.cli
+    {
         // A device with a command line and nothing else is asked for
         // everything on it, and answers for what it does not have.
         let wanted = match &platform {
-            Some(platform) if agent => Some(of_the_line(platform)),
+            Some(platform) if agent || reach.unattended => Some(of_the_line(platform)),
             _ => None,
         };
         if wanted.as_ref().is_none_or(|wanted| !wanted.is_empty()) {
             let asked = wanted.as_deref().unwrap_or(kinds);
             match over_cli(app, &device, asked, wait).await {
                 Ok((read, found)) => {
-                    snapshot = read;
+                    collected.snapshot = read;
+                    collected.line = Some(Ok(()));
                     platform = Some(found);
                 }
                 Err(err) => {
@@ -474,24 +513,14 @@ pub async fn run_within(
                     .map(|kind| (kind, err.message.clone()))
                     .collect();
                     record_failures(app, &device.id, &failed, over_a_command_line(&device))?;
-                    snapshot.problems = failed
-                        .into_iter()
-                        .map(|(kind, message)| Problem {
-                            kind,
-                            code: ProblemCode::Failed,
-                            message,
-                        })
-                        .collect();
-                    refused = Some(err);
+                    collected.snapshot.problems = as_problems(failed);
+                    collected.line = Some(Err(err));
                 }
             }
         }
     }
     if !agent {
-        return match refused {
-            Some(err) => Err(err),
-            None => Ok(snapshot),
-        };
+        return Ok(collected);
     }
 
     // What is left for the agent.
@@ -501,7 +530,7 @@ pub async fn run_within(
     };
     let mut wanted = Vec::new();
     for kind in snmp::KINDS {
-        if snapshot.has(kind) || !(kinds.is_empty() || kinds.contains(&kind)) {
+        if collected.snapshot.has(kind) || !(kinds.is_empty() || kinds.contains(&kind)) {
             continue;
         }
         let owned = line.contains(&kind) || (login && platform.is_none());
@@ -515,9 +544,9 @@ pub async fn run_within(
         // Asked for by name, and there is nobody to ask.
         if !line.contains(kind)
             && !snmp::KINDS.contains(kind)
-            && snapshot.problems_for(*kind).next().is_none()
+            && collected.snapshot.problems_for(*kind).next().is_none()
         {
-            snapshot.problems.push(Problem {
+            collected.snapshot.problems.push(Problem {
                 kind: *kind,
                 code: ProblemCode::Unsupported,
                 message: "this is not read over SNMP, and the device's type has no commands for it"
@@ -526,10 +555,7 @@ pub async fn run_within(
         }
     }
     if wanted.is_empty() {
-        return match refused {
-            Some(err) => Err(err),
-            None => Ok(snapshot),
-        };
+        return Ok(collected);
     }
     match over_snmp(app, &device, platform.as_deref(), &wanted).await {
         Ok(mut read) => {
@@ -537,30 +563,37 @@ pub async fn run_within(
             // the agent has none of it either.
             read.problems.retain(|problem| {
                 problem.code != ProblemCode::Unsupported
-                    || snapshot.problems_for(problem.kind).next().is_none()
+                    || collected
+                        .snapshot
+                        .problems_for(problem.kind)
+                        .next()
+                        .is_none()
             });
-            snapshot.absorb(read);
-            Ok(snapshot)
+            collected.snapshot.absorb(read);
+            collected.agent = Some(Ok(()));
         }
-        Err(err) => match refused {
-            Some(refused) => Err(AppError::new(
-                refused.code,
-                format!("{}; over SNMP: {}", refused.message, err.message),
-            )),
-            // The command line was not asked for anything, or not to be asked.
-            None if snapshot.steps.is_empty() => Err(err),
-            None => {
-                snapshot
-                    .problems
-                    .extend(wanted.into_iter().map(|kind| Problem {
-                        kind,
-                        code: ProblemCode::Failed,
-                        message: err.message.clone(),
-                    }));
-                Ok(snapshot)
-            }
-        },
+        Err(err) => {
+            let failed = wanted
+                .into_iter()
+                .map(|kind| (kind, err.message.clone()))
+                .collect();
+            collected.snapshot.problems.extend(as_problems(failed));
+            collected.agent = Some(Err(err));
+        }
     }
+    Ok(collected)
+}
+
+/// Failed kinds as a snapshot words them.
+fn as_problems(failed: Vec<(Kind, String)>) -> Vec<Problem> {
+    failed
+        .into_iter()
+        .map(|(kind, message)| Problem {
+            kind,
+            code: ProblemCode::Failed,
+            message,
+        })
+        .collect()
 }
 
 /// Whether the device has an SNMP agent to ask. A lab's devices have none:

@@ -14,6 +14,7 @@ use crate::clock::{Clock, SharedClock, SystemClock};
 use crate::probe::{NetProbe, Reachability, SharedProbe};
 use crate::rates::{Counter, TimeBase};
 use crate::snmp::SharedSnmp;
+use crate::tables::{Refusals, TablesRuntime};
 
 /// The counters of one interface as last read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +56,10 @@ pub struct DeviceRuntime {
     pub last_cli_mono: Option<i64>,
     /// When SNMP interfaces were last handed to the collected-data store.
     pub last_collect_mono: Option<i64>,
+    /// Whether the last poll left the device declared down.
+    pub down: bool,
+    /// When its tables were last read ([`crate::tables`]).
+    pub tables: TablesRuntime,
     /// When the per-class QoS statistics were last asked for, and what that
     /// read left to subtract from. Apart from the interface counters above:
     /// QoS comes off the command line on its own cadence, also on a device
@@ -124,6 +129,10 @@ pub struct Runtime {
     pub devices: HashMap<String, DeviceRuntime>,
     /// Devices being polled right now, so a slow poll is not started twice.
     pub in_flight: HashSet<String>,
+    /// Devices whose tables are being read right now, and how the
+    /// credentials that open command lines for that have fared, by id.
+    pub tables_in_flight: HashSet<String>,
+    pub logins: HashMap<String, Refusals>,
     /// When each service check last ran, and which are running now — the
     /// same pair of facts the device poller keeps, for the same reasons.
     pub checks: HashMap<String, CheckRuntime>,

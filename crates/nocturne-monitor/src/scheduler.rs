@@ -16,7 +16,7 @@ use tokio::sync::Semaphore;
 
 use crate::settings::MonitorSettings;
 use crate::state::MonitorState;
-use crate::{alerts, checks, interfaces, poll, rules};
+use crate::{alerts, checks, interfaces, poll, rules, tables};
 
 /// How often the scheduler looks at the clock. The shortest interval a
 /// device may have is five seconds, so a second of granularity is plenty.
@@ -89,6 +89,9 @@ async fn scheduler(app: App) {
     let state = app.state::<MonitorState>();
     let mut limit = 0u32;
     let mut gate = Arc::new(Semaphore::new(1));
+    // The tables have a gate of their own: one can take minutes, and must
+    // not take a poll's place for as long.
+    let mut tables_gate = gate.clone();
     let mut devices: Vec<nocturne_app::model::Device> = Vec::new();
     // Devices that are monitored at all. Wider than `devices`, which only
     // holds the ones there is a way to *poll*: a device with no ICMP, no
@@ -117,6 +120,7 @@ async fn scheduler(app: App) {
         if settings.concurrency != limit {
             limit = settings.concurrency;
             gate = Arc::new(Semaphore::new(limit as usize));
+            tables_gate = Arc::new(Semaphore::new(limit.min(tables::AT_ONCE) as usize));
         }
         // Everything this loop decides is cadence — has an interval gone by
         // since the last poll, the last run, the last look at the inventory
@@ -219,6 +223,8 @@ async fn scheduler(app: App) {
                 }
             });
         }
+
+        tables::start_due(&app, &state, &settings, &devices, &tables_gate, now);
 
         // ------------------------------------------------- service checks
         //
@@ -328,8 +334,15 @@ async fn events(app: App, mut stream: tokio::sync::broadcast::Receiver<nocturne_
                 forget_devices(&app, &event.payload);
             }
             // Created, updated or imported: any of them can be the moment
-            // monitoring is switched off for a device.
-            "devices.changed" => stand_down_unmonitored(&app, &event.payload),
+            // monitoring is switched off for a device, or it is given the
+            // credential that opens it.
+            "devices.changed" => {
+                stand_down_unmonitored(&app, &event.payload);
+                tables::forget_refusals(&app.state::<MonitorState>());
+            }
+            "credentials.changed" | "vault.changed" => {
+                tables::forget_refusals(&app.state::<MonitorState>());
+            }
             _ => {}
         }
     }

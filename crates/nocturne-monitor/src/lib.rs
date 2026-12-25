@@ -48,6 +48,7 @@ pub mod settings;
 pub mod smtp;
 pub mod state;
 pub mod status;
+pub mod tables;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]

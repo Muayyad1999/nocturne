@@ -701,10 +701,15 @@ async fn cli_staged(
     let permit = tokio::time::timeout(options.wait, semaphore.acquire_owned())
         .await
         .map_err(|_| {
-            connecting(AppError::unavailable(format!(
-                "`{}` is busy with another operation; try again when it has finished",
-                device.name
-            )))
+            connecting(
+                AppError::unavailable(format!(
+                    "`{}` is busy with another operation; try again when it has finished",
+                    device.name
+                ))
+                // The one refusal that is Nocturne's own: the device was not
+                // spoken to.
+                .with_details(json!({"busy": true})),
+            )
         })?
         .map_err(|_| connecting(AppError::internal("device gate closed")))?;
 
