@@ -524,7 +524,14 @@ async fn apply_device(
         }
     }
 
-    // 5. Arm the dead-man switch before anything is sent.
+    // 5. Arm the dead-man switch before anything is sent. It takes the place of
+    // one an earlier change left running, and what that one was left to undo
+    // is this one's to undo until this change is known to be good.
+    let inherited = db::guard_left(app, device_id, &before, syntax)
+        .ok()
+        .flatten()
+        .filter(|left| left.needed)
+        .map(|left| left.armed);
     let mut armed: Option<Armed> = None;
     if let Some(guard) = &plan.guard {
         match arm(&mut cli, guard).await {
@@ -537,6 +544,12 @@ async fn apply_device(
                         title: title.to_string(),
                         guard: guard.clone(),
                         armed_at: how.at,
+                        // Where the device has to get back to: before the first
+                        // of the changes that are still on it.
+                        before_version_id: match &inherited {
+                            Some(earlier) => earlier.before_version_id,
+                            None => run.result.before_version_id,
+                        },
                     },
                 );
                 armed = Some(how);
@@ -564,6 +577,7 @@ async fn apply_device(
         settings,
         syntax,
         armed: armed.as_ref(),
+        inherited: inherited.as_ref(),
     };
 
     // 6. Send.
@@ -919,6 +933,16 @@ fn fires(device: &str, guard: &GuardPlan, armed: &Armed) -> String {
     )
 }
 
+/// The same for a switch that is left armed on purpose, and what not to do
+/// until it fires.
+fn still_the_way_back(device: &str, guard: &GuardPlan, armed: &Armed) -> String {
+    format!(
+        "{}. Nothing has been saved. Cancel it ({}) only once the configuration has been put right by hand: until then it is the way back.",
+        fires(device, guard, armed),
+        cancelling(guard)
+    )
+}
+
 /// What is said of a switch that was armed for a change Nocturne did not live
 /// to finish.
 pub(crate) fn left_behind(device: &str, armed: &db::ArmedGuard) -> String {
@@ -987,6 +1011,9 @@ struct Undo<'a> {
     settings: &'a Settings,
     syntax: Syntax,
     armed: Option<&'a Armed>,
+    /// The switch an earlier change had left armed, to undo what is still on
+    /// the device: "as it was before this change" is then as that one left it.
+    inherited: Option<&'a db::ArmedGuard>,
 }
 
 impl Undo<'_> {
@@ -1002,7 +1029,8 @@ impl Undo<'_> {
 /// A device that is back as it was has its switch cancelled before anything
 /// else. One the rollback could not put back keeps it: the reload into the
 /// saved configuration is the one way back that is left, so it is neither
-/// cancelled nor overtaken by a save. Either way, while a switch is armed the
+/// cancelled nor overtaken by a save. So does one that is back as an earlier
+/// change left it, waiting for the same. Whenever a switch stays armed the
 /// words say when the device reloads, and what a person has to do about it.
 async fn conclude(
     mut run: Run<'_>,
@@ -1013,8 +1041,33 @@ async fn conclude(
 ) -> TargetResult {
     let device = run.device_name.clone();
     let so_far = said.trim_end_matches('.').to_string();
+    // What was kept as the configuration after the change is not what the
+    // device holds any more.
+    run.result.after_version_id = None;
     let left = match restored {
         Ok(()) => {
+            if let (Some(earlier), Some((armed, guard))) = (undo.inherited, undo.guarded()) {
+                db::guard_armed(
+                    run.app,
+                    &run.device_id,
+                    &db::ArmedGuard {
+                        guard: guard.clone(),
+                        armed_at: armed.at,
+                        ..earlier.clone()
+                    },
+                );
+                let words = still_the_way_back(&device, guard, armed);
+                run.step("guard", true, format!("left armed: it {words}"));
+                run.fail(
+                    TargetState::RolledBack,
+                    format!(
+                        "{so_far}. `{device}` is back as it was before this change, which is as `{}` left it. Its {} is left armed to undo that, and {words}",
+                        earlier.title, guard.name
+                    ),
+                );
+                finish(&mut run, cli, undo.settings).await;
+                return run.result;
+            }
             let (cli, cancelled) = cancel(&mut run, cli, undo).await;
             let error = match (cancelled, undo.guarded()) {
                 (Err(why), Some((armed, guard))) => {
@@ -1038,11 +1091,7 @@ async fn conclude(
     };
     let words = match undo.guarded() {
         Some((armed, guard)) => {
-            let words = format!(
-                "{}. Nothing has been saved. Cancel it ({}) only once the configuration has been put right by hand: until then it is the way back.",
-                fires(&device, guard, armed),
-                cancelling(guard)
-            );
+            let words = still_the_way_back(&device, guard, armed);
             run.step("guard", true, format!("left armed: it {words}"));
             format!("Its {} is left armed and {words}", guard.name)
         }

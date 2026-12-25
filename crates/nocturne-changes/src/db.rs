@@ -7,9 +7,11 @@ use std::sync::Arc;
 use nocturne_app::error::{AppError, AppResult};
 use nocturne_app::util::now_ms;
 use nocturne_app::{App, inventory};
+use nocturne_drivers::hier::Syntax;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use crate::compare;
 use crate::model::{
     Change, ChangeState, ChangeSummary, DeviceSummary, GuardPlan, Origin, RiskLevel,
 };
@@ -57,6 +59,8 @@ pub struct ArmedGuard {
     pub guard: GuardPlan,
     /// By Nocturne's clock.
     pub armed_at: i64,
+    /// The configuration the device had before that change.
+    pub before_version_id: Option<i64>,
 }
 
 impl ArmedGuard {
@@ -80,10 +84,36 @@ pub fn guard_cancelled(app: &App, device_id: &str) {
     }
 }
 
-/// The switch that is still to fire on a device, if one was left armed there.
-pub fn guard_left(app: &App, device_id: &str) -> AppResult<Option<ArmedGuard>> {
+/// A switch an earlier change left armed on a device, still to fire.
+pub struct LeftArmed {
+    pub armed: ArmedGuard,
+    /// The device still holds something of that change: the switch is its way
+    /// back. When it is as it was before the change (put right by hand, or
+    /// rolled back on a device that would not cancel the switch), nothing is
+    /// left for the switch to undo.
+    pub needed: bool,
+}
+
+/// The switch that is still to fire on a device, if one was left armed there,
+/// judged by the configuration `now` that the device holds.
+pub fn guard_left(
+    app: &App,
+    device_id: &str,
+    now: &str,
+    syntax: Syntax,
+) -> AppResult<Option<LeftArmed>> {
     let left: Option<ArmedGuard> = app.store().get(GUARDS, device_id)?;
-    Ok(left.filter(|left| left.fires_at() > now_ms()))
+    Ok(left.filter(|left| left.fires_at() > now_ms()).map(|armed| {
+        let before = armed
+            .before_version_id
+            .and_then(|id| app.store().config_get(id).ok());
+        LeftArmed {
+            needed: before.is_none_or(|(_, before)| {
+                !compare::differences_of(&before, now, syntax).is_empty()
+            }),
+            armed,
+        }
+    }))
 }
 
 /// The names of a change's devices, with a placeholder for ones that have

@@ -314,51 +314,80 @@ async fn a_session_lost_twice_while_a_change_is_being_undone_leaves_the_switch_a
 
 // ----------------------------------------------- the next change on a device
 
-/// A change whose rollback failed left the reload timer running, as it should.
-/// The next change on the device — somebody putting it right, through Nocturne
-/// — verified, was saved, and the device then reloaded all the same. The plan
-/// says that a timer is running, arms its own in its place whatever its risk,
-/// and cancels it.
-#[tokio::test]
-async fn the_next_change_on_a_device_takes_over_a_switch_that_was_left_armed() {
-    let lab = lab(&["SW1"]).await;
-    let app = &lab.app;
-    let change = planned(app, &lab.id("SW1"), desk_change(), doomed()).await;
+/// `SW1` left by a change that failed its checks and could not be put back:
+/// half changed, its reload timer running, and the cause then gone.
+async fn left_to_its_switch(lab: &nocturne_app::testing::Lab) {
+    let change = planned(&lab.app, &lab.id("SW1"), desk_change(), doomed()).await;
     lab.fake("SW1").with(|state| {
         state.unreachable.push("192.0.2.7".into());
         state.reject.push("desk 12".into());
     });
-    let failed = apply(app, &change).await;
-    assert_eq!(target_state(&failed), "rollback_failed");
+    let failed = apply(&lab.app, &change).await;
+    assert_eq!(
+        target_state(&failed),
+        "rollback_failed",
+        "{}",
+        story(&failed)
+    );
     lab.fake("SW1").with(|state| {
         assert_eq!(state.reload_in, Some(10));
         state.reject.clear();
     });
+}
 
-    // A low-risk change that asks for no switch gets one.
-    let put_right = json!({"type": "lines", "lines": [
+/// The line that puts `SW1` right again.
+fn put_right() -> Value {
+    json!({"type": "lines", "lines": [
         "interface GigabitEthernet0/2",
         "description desk 12",
         "exit",
-    ]});
-    let next = planned(app, &lab.id("SW1"), put_right.clone(), json!({})).await;
-    assert_eq!(plan(&next)["risk"]["level"], "low");
+    ]})
+}
+
+/// A change whose rollback failed left the reload timer running, as it should.
+/// The next change on the device — somebody putting it right, through Nocturne
+/// — verified, was saved, and the device then reloaded all the same. The plan
+/// says that a timer is running, arms its own in its place whatever its lines
+/// are, and cancels it.
+#[tokio::test]
+async fn the_next_change_on_a_device_takes_over_a_switch_that_was_left_armed() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    left_to_its_switch(&lab).await;
+
+    let next = planned(app, &lab.id("SW1"), put_right(), json!({})).await;
+    assert_eq!(
+        plan(&next)["risk"]["level"],
+        "high",
+        "a description, on a device that is waiting for its reload"
+    );
+    says(
+        &plan(&next)["risk"]["reasons"][0].to_string(),
+        &["`test change` left the reload timer of this device armed"],
+    );
     assert_eq!(
         plan(&next)["guard"]["arm"],
-        json!(["reload cancel", "reload in 10"]),
-        "the one that is running is taken off first"
+        json!(["reload in 10"]),
+        "armed again, it takes the place of the one that is running"
     );
     says(
         &warnings(&next),
         &[
             "`test change` left the reload timer of `SW1` armed",
             "it fires at about ",
-            "This change cancels it and arms its own",
+            "This change arms its own before it sends anything, which takes the place of that one, and cancels it once it has passed its checks, and saves.",
+            "make sure that this change puts it right",
         ],
     );
 
     // Told not to arm one, the plan says what that means.
-    let without = planned(app, &lab.id("SW1"), put_right, json!({"guard_minutes": 0})).await;
+    let without = planned(
+        app,
+        &lab.id("SW1"),
+        put_right(),
+        json!({"guard_minutes": 0}),
+    )
+    .await;
     assert!(plan(&without)["guard"].is_null());
     says(
         &warnings(&without),
@@ -378,7 +407,135 @@ async fn the_next_change_on_a_device_takes_over_a_switch_that_was_left_armed() {
     // Nothing is said of a timer once it is cancelled.
     let after = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
     assert!(plan(&after)["guard"].is_null(), "{}", plan(&after));
+    assert_eq!(plan(&after)["risk"]["level"], "low");
     assert!(!warnings(&after).contains("armed"), "{}", warnings(&after));
+}
+
+/// The next change fails too, and is rolled back: to what the device held
+/// before it, which is what the first one left there. Its reload is still the
+/// way back, so it is not cancelled with the second change's.
+#[tokio::test]
+async fn a_second_change_that_is_rolled_back_leaves_the_switch_the_first_one_needs() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    left_to_its_switch(&lab).await;
+    let half_way = lab.fake("SW1").running_config();
+
+    // The address still does not answer.
+    let second = planned(
+        app,
+        &lab.id("SW1"),
+        json!({"type": "lines", "lines": ["ntp server 192.0.2.1"]}),
+        json!({"guard_minutes": 20, "verify": {"pings": ["192.0.2.7"]}}),
+    )
+    .await;
+    let second = apply(app, &second).await;
+    assert_eq!(target_state(&second), "rolled_back", "{}", story(&second));
+    assert_eq!(lab.fake("SW1").running_config(), half_way);
+    says(
+        &error_of(&second),
+        &[
+            "`SW1` is back as it was before this change, which is as `test change` left it",
+            "Its reload timer is left armed to undo that",
+            "20 minutes after it was armed",
+            "only once the configuration has been put right by hand",
+        ],
+    );
+    lab.fake("SW1").with(|state| {
+        assert_eq!(state.reload_in, Some(20), "still armed, by the later one");
+        assert_eq!(state.reload_cancelled, 0);
+    });
+    // And the change after that is told of it.
+    let third = planned(app, &lab.id("SW1"), put_right(), json!({})).await;
+    says(
+        &warnings(&third),
+        &["`test change` left the reload timer of `SW1` armed"],
+    );
+}
+
+/// Somebody has put the device right at its console, as the words asked, and
+/// left the timer. It is as it was before the change that failed: a change to
+/// it is an ordinary one again, and only has the timer to take away.
+#[tokio::test]
+async fn a_device_put_right_by_hand_has_nothing_left_for_its_switch_to_undo() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let before = lab.fake("SW1").running_config();
+    left_to_its_switch(&lab).await;
+    lab.fake("SW1").with(|state| {
+        state
+            .apply(&["interface GigabitEthernet0/2", "description desk 12"])
+            .expect("by hand");
+    });
+    assert_eq!(lab.fake("SW1").running_config(), before);
+
+    let next = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    assert_eq!(plan(&next)["risk"]["level"], "low");
+    assert!(plan(&next)["guard"].is_object());
+    says(
+        &warnings(&next),
+        &["The device is as it was before `test change`, so nothing is left for it to undo."],
+    );
+    // Rolled back or applied, the timer goes with it.
+    let doomed = planned(app, &lab.id("SW1"), desk_change(), doomed()).await;
+    let undone = apply(app, &doomed).await;
+    assert_eq!(target_state(&undone), "rolled_back", "{}", story(&undone));
+    lab.fake("SW1").with(|state| {
+        assert_eq!(state.reload_in, None);
+        assert_eq!(state.reload_cancelled, 1);
+    });
+}
+
+/// The reload is the way back a person was told not to take away. Applied by
+/// the assistant, which may apply such a change to any other lab device, the
+/// next change would cancel it and save what the failed one left.
+#[tokio::test]
+async fn the_assistant_may_not_change_a_device_that_was_left_to_its_switch() {
+    let lab = lab(&["SW1", "SW2"]).await;
+    let app = &lab.app;
+    app.rpc(
+        "settings.set",
+        json!({"section": "assistant", "value": {"autonomy": "lab"}}),
+    )
+    .await
+    .expect("the autonomy setting");
+    left_to_its_switch(&lab).await;
+    lab.fake("SW1").clear_seen();
+
+    let on = |name: &str| {
+        let device_id = lab.id(name);
+        async move { planned(app, &device_id, put_right(), json!({})).await }
+    };
+    let refused = app
+        .rpc(
+            "changes.assistant_apply",
+            json!({"id": on("SW1").await["id"]}),
+        )
+        .await
+        .expect_err("a person decides that");
+    assert_eq!(refused.code, "forbidden", "{refused}");
+    assert_eq!(refused.details.as_ref().unwrap()["needs"], "human_approval");
+    says(
+        &refused.message,
+        &["high risk", "left the reload timer of this device armed"],
+    );
+    lab.fake("SW1").with(|state| {
+        assert_eq!(state.reload_in, Some(10));
+        assert!(
+            !state.seen.iter().any(|line| line == "configure terminal"),
+            "{:?}",
+            state.seen
+        );
+    });
+
+    let started = app
+        .rpc(
+            "changes.assistant_apply",
+            json!({"id": on("SW2").await["id"]}),
+        )
+        .await
+        .expect("a lab device with nothing the matter");
+    finish(app, &started).await;
 }
 
 /// A switch whose time has passed has fired: it is not a reason to arm one.

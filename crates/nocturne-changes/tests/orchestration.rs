@@ -329,6 +329,17 @@ async fn changes_found_applying_after_a_restart_are_failed_with_the_devices_to_c
         stored["state"] = json!("applying");
         stored["targets"][0]["result"] = json!({"state": "applying", "started_at": 1});
         app.store().put("changes", &change_id, &stored).unwrap();
+        // It had armed the switch's reload timer, which nobody will cancel
+        // now. 1970 is the time it fires, so that the words can be held to it.
+        app.store()
+            .put(
+                "changes.guards",
+                &lab.id("SW1"),
+                &json!({"change_id": change_id, "title": "test change", "armed_at": 60_000,
+                        "guard": {"name": "reload timer", "minutes": 10, "arm": ["reload in 10"],
+                                  "disarm": ["reload cancel"], "effect": "The device reloads."}}),
+            )
+            .unwrap();
         app.shutdown();
     }
 
@@ -348,6 +359,12 @@ async fn changes_found_applying_after_a_restart_are_failed_with_the_devices_to_c
     assert!(
         error.contains("SW1"),
         "it names the devices to check: {error}"
+    );
+    assert!(
+        error.contains(
+            "The reload timer of `SW1` was armed before the change was sent, and nothing has cancelled it since: it fired at about 1970-01-01 00:11:00 UTC by Nocturne's clock (the device reloads). Cancel it (`reload cancel`) only if the device is to stay as it is now."
+        ),
+        "it says what the device does by itself: {error}"
     );
     assert!(
         audit(&app)

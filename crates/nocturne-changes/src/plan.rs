@@ -25,7 +25,7 @@ use crate::abbrev::{self, Verdict};
 use crate::apply;
 use crate::compare;
 use crate::db;
-use crate::model::{GuardPlan, Intent, Options, Plan};
+use crate::model::{GuardPlan, Intent, Options, Plan, RiskLevel};
 use crate::protect;
 use crate::redact::{self, Hider};
 use crate::risk;
@@ -496,7 +496,7 @@ pub async fn plan_on(
     let protected_hits = protect::detect(&device, &survey, &commands, syntax);
 
     let guard_spec = platform.profile.config.guard.clone();
-    let risk = risk::assess(&risk::Inputs {
+    let mut risk = risk::assess(&risk::Inputs {
         commands: &commands,
         syntax,
         protected_hits: &protected_hits,
@@ -508,30 +508,55 @@ pub async fn plan_on(
     });
 
     // A switch an earlier change left armed here goes off whatever this one
-    // does, and would reload a device this one has put right.
-    let left = db::guard_left(app, &device.id)?;
-    let guard = guard_plan(
-        &guard_spec,
-        options,
-        &settings,
-        risk.level,
-        left.as_ref().map(|left| &left.guard),
-    );
+    // does. Where the device still holds something of that change, the switch
+    // is its way back: to take that away and save keeps what the other left,
+    // and a person decides that, whatever the lines of this change are.
+    let left = db::guard_left(app, &device.id, &running, syntax)?;
+    if let Some(left) = left.as_ref().filter(|left| left.needed) {
+        risk.level = risk.level.max(RiskLevel::High);
+        risk.reasons.insert(
+            0,
+            format!(
+                "`{}` left the {} of this device armed, to undo what it left on it",
+                left.armed.title, left.armed.guard.name
+            ),
+        );
+    }
+    let guard = guard_plan(&guard_spec, options, &settings, risk.level, left.is_some());
     if let Some(left) = &left {
-        warnings.push(format!(
-            "`{}` left the {} of `{}` armed: unless somebody has cancelled it since, it fires at about {} by Nocturne's clock ({}). {}",
-            left.title,
-            left.guard.name,
-            device.name,
-            apply::utc(left.fires_at()),
-            apply::clause(&left.guard.effect),
-            match &guard {
-                Some(_) => "This change cancels it and arms its own before it sends anything, and cancels that once it has passed its checks.".to_string(),
-                None => format!(
-                    "This change arms none of its own (`guard_minutes` is 0), so nothing in it cancels that one: cancel it by hand first ({}), or it goes off during this change or after it.",
-                    apply::cancelling(&left.guard)
-                ),
+        let (earlier, switch) = (&left.armed.title, &left.armed.guard);
+        let state = if left.needed {
+            String::new()
+        } else {
+            format!(
+                " The device is as it was before `{earlier}`, so nothing is left for it to undo."
+            )
+        };
+        let what_now = match &guard {
+            None => format!(
+                "This change arms none of its own (`guard_minutes` is 0), so nothing in it cancels that one: cancel it by hand first ({}), or it goes off during this change or after it.",
+                apply::cancelling(switch)
+            ),
+            Some(_) => {
+                let saves = if options.save { ", and saves" } else { "" };
+                let after = if left.needed {
+                    format!(
+                        " From then on nothing takes away what `{earlier}` left on the device: make sure that this change puts it right."
+                    )
+                } else {
+                    String::new()
+                };
+                format!(
+                    "This change arms its own before it sends anything, which takes the place of that one, and cancels it once it has passed its checks{saves}.{after}"
+                )
             }
+        };
+        warnings.push(format!(
+            "`{earlier}` left the {} of `{}` armed: unless somebody has cancelled it since, it fires at about {} by Nocturne's clock ({}).{state} {what_now}",
+            switch.name,
+            device.name,
+            apply::utc(left.armed.fires_at()),
+            apply::clause(&switch.effect),
         ));
     }
     if let Some(guard) = &guard
@@ -628,22 +653,24 @@ async fn unsaved(
     ))
 }
 
-/// The dead-man switch that will be armed for this plan, if any. `left` is one
-/// an earlier change left armed on the device: this plan then arms its own
-/// unless it was asked not to, and cancels that one first, so that there is
-/// never a switch on the device that nobody will cancel.
+/// The dead-man switch that will be armed for this plan, if any. Where an
+/// earlier change left one running (`left_armed`) the plan has one whatever
+/// its risk, unless it was asked not to: armed again it takes the place of the
+/// one that is running, and is cancelled with it once this change is good. One
+/// that is not cancelled first, because the device would be without any if it
+/// then refused to arm the other.
 fn guard_plan(
     spec: &Option<nocturne_drivers::profile::Guard>,
     options: &Options,
     settings: &Settings,
-    level: crate::model::RiskLevel,
-    left: Option<&GuardPlan>,
+    level: RiskLevel,
+    left_armed: bool,
 ) -> Option<GuardPlan> {
     let spec = spec.as_ref()?;
     let wanted = match options.guard_minutes {
         Some(0) => return None,
         Some(minutes) => minutes,
-        None if level >= crate::model::RiskLevel::High || left.is_some() => settings.guard_minutes,
+        None if level >= RiskLevel::High || left_armed => settings.guard_minutes,
         None => return None,
     };
     let minutes = wanted.clamp(1, 240);
@@ -653,12 +680,10 @@ fn guard_plan(
             .map(|command| command.replace("{minutes}", &minutes.to_string()))
             .collect()
     };
-    let mut arm = left.map(|left| left.disarm.clone()).unwrap_or_default();
-    arm.extend(substitute(&spec.arm));
     Some(GuardPlan {
         name: spec.name.clone(),
         minutes,
-        arm,
+        arm: substitute(&spec.arm),
         disarm: substitute(&spec.disarm),
         effect: spec.effect.clone(),
     })

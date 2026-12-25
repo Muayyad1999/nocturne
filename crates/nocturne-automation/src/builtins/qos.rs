@@ -120,13 +120,13 @@ pub(super) fn all() -> Vec<Template> {
              reserves 75 percent of an interface at most unless `max-reserved-bandwidth` \
              raises it, and refuses to attach a policy that asks for more. A policy has to \
              keep to that after every line, and the template sets voice, video and critical \
-             data in that order without knowing the shares the device has: run again to \
-             move share from a later class to an earlier one (critical data down, voice up), \
-             it can go over on the way. A run that would go over 99 percent is refused when \
-             it is planned, before anything is sent, and the refusal names the share to \
-             lower first: lower it in a change of its own, then run the template again. A \
-             device held to less refuses the line itself, and the change is rolled back. A \
-             marking is \
+             data in that order without knowing the shares the device has. Run again to move \
+             share from a later class to an earlier one (critical data down, voice up), the \
+             change sends the share that comes down first, and its plan says so. Shares that \
+             do not fit beside a class somebody added to the policy by hand are refused when \
+             the run is planned, before anything is sent, and the refusal names that class: \
+             give it less in the same change, or ask for less here. A device held to less \
+             refuses the line itself, and the change is rolled back. A marking is \
              written the way the device shows it: by name where it has one, a class's \
              markings in ascending order. Syntax: Cisco, QoS Modular QoS Command-Line \
              Interface Configuration \

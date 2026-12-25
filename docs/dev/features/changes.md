@@ -94,7 +94,7 @@ struct Verify {                                      // #[serde(default)]
 struct Approval { by, at, plan_hashes: Vec<String>, note, confirmed_devices: Vec<String> }
 
 struct TargetResult {                                 // nothing in here holds a secret value: `<hidden>` stands where one was
-    state: pending|applying|applied|failed|rolled_back|rollback_failed|skipped|guard_fired,
+    state: pending|applying|applied|failed|rolled_back|rollback_failed|skipped|guard_fired, // guard_fired: the dead-man switch will fire and take the change away
     started_at, finished_at,
     steps: Vec<Step { name, ok, detail, at }>,       // connect, drift check, snapshot, backup, arm guard, apply, verify, rollback, reconnect, guard, disarm guard, save, final backup
     sent: Vec<CommandOutput>,                         // every configuration line that was sent with the device's answer, values hidden (the planned lines are whole in the plan)
@@ -248,7 +248,9 @@ For each target, over one CLI session:
 2. Build the command list:
    * `Lines`: the lines as given, validated against the tree: each must be
      parseable into the platform's hierarchy (a sub-command with no section
-     header before it is an error, not a guess).
+     header before it is an error, not a guess). They are sent in the order
+     given, with one exception, which a warning names: QoS lines whose order
+     is all that is wrong with them ([Quality of service](#quality-of-service)).
    * `Intended`: `hier::remediate(running, intended, syntax)`; for
      `exact: false` drop the removals.
    On platforms where `remediate` reports `supported: false`, `Intended` is
@@ -271,7 +273,22 @@ For each target, over one CLI session:
    refuse for a QoS reason are refused here too (`invalid`, with the line and
    the way past it) — see [Quality of service](#quality-of-service).
 6. Risk and protected resources — rules below.
-7. `plan_hash`.
+7. The dead-man switch, if one is to be armed (Applying, step 4). Two things
+   are said about it while there is still time to act on them. What it
+   brings back is the *saved* configuration, so the plan reads that too and
+   names the lines in which the running one differs: somebody's unsaved work
+   would go with this change. And a switch an earlier change left armed on
+   this device goes off whatever this one does: the plan names that change
+   and the time, and arms a switch of its own whatever its risk. Armed, that
+   takes the place of the one that is running (`reload in` again), and it is
+   cancelled once this change has passed its checks. With `guard_minutes: 0`
+   the plan arms none, and says that the other has to be cancelled by hand.
+   Where the device still holds something of the earlier change (it is not
+   what it was before it), its switch is the way back: the risk is then high
+   at least, with that as the first reason, because this change takes that
+   away and saves what the other left — a person decides that, never the
+   assistant.
+8. `plan_hash`.
 
 A plan is only valid for the configuration it was computed against: applying
 re-reads the running-config and refuses with `conflict` ("the configuration
@@ -340,7 +357,11 @@ Per device (in `options.parallel` lanes, in target order):
    armed, by Nocturne's clock, and what the device answered (on IOS `Reload
    scheduled for …`, by its own clock; its questions and the answers typed
    to them left out) are kept for step 8, and the answer is quoted in the
-   step's detail.
+   step's detail. That it is armed is also kept apart from the change (store
+   collection `changes.guards`, one per device, removed when Nocturne cancels
+   it): the change itself is written down only when a device is done with,
+   and starts over when it is planned again, and the switch fires all the
+   same.
 5. Send the commands (`CliSession::configure`). A rejected line stops the
    device immediately → rollback.
 6. Wait `settle_s`, then verify: re-read the running-config and compare with
@@ -368,11 +389,17 @@ Per device (in `options.parallel` lanes, in target order):
    the running-config to equal the pre-change version; if the stored rollback
    is not enough, compute `remediate(now, before)` and apply that. Report
    `rolled_back` or — if the device still differs — `rollback_failed` with
-   the exact remaining diff (in a `rollback` step and in `error`). If the
-   session was lost during apply or verify: reconnect (3 attempts over
-   ~60 s); if reachable, roll back; if not, the result is `guard_fired` when
-   a guard was armed (with what the device will do and when) or `failed` with
-   "the device is unreachable and no dead-man switch was armed".
+   the exact remaining diff (in a `rollback` step and in `error`).
+
+   If the session is lost — during apply or verify, while the change is being
+   undone, or before the guard of a verified change is cancelled (until then
+   the change has not proved that it leaves the way in open) — reconnect (3
+   attempts over ~60 s). If reachable, roll back; what a rollback already
+   under way left to do is worked out from what the device holds, the plan's
+   own is not sent twice. Lost a second time, that is where it ends. If not
+   reachable, the result is `guard_fired` when a guard was armed (with when it
+   fires and what it does) or `failed` with "the device is unreachable and no
+   dead-man switch was armed".
 8. Disarm the guard — after a verified change, or a rollback that put the
    device back; save if `options.save` (a verified change only); store the
    post-change version (`after_version_id`); done.
@@ -397,6 +424,25 @@ Per device (in `options.parallel` lanes, in target order):
    `error` says the rollback failed, what is left, and that nothing will put
    the device back by itself.
 
+   **A guard that cannot be cancelled is said the same way**, because the
+   device is going to reload whatever became of the change. After a rollback
+   that put it back, the target is `rolled_back` and `error` adds that the
+   guard is still armed, why, when it fires, and to cancel it by hand before
+   then (a session lost at that point is first reached again). After a
+   verified change that the device will not let go of, the reload takes the
+   change away, so the target is not `applied` but `guard_fired`; nothing is
+   saved, and `error` says how to keep the change: cancel the guard by hand,
+   then save.
+
+   **A guard this change took over from an earlier one** (Planning, step 7)
+   stays armed when this change is rolled back: "as it was" is then as the
+   earlier one left the device, whose way back the reload still is. `error`
+   says so, and names that change.
+
+   **An apply that Nocturne did not live to finish** (below) says it too: the
+   guard of a device it had reached is still armed, and the target's `error`
+   gives the time it fires, or fired.
+
    The `error` of a lab router left like that, copied from a test run (a
    change that creates vty lines 5 to 15, which the engine never takes away,
    and fails its ping):
@@ -418,7 +464,8 @@ that re-sends lines without re-reading the device.
 Cancelling an apply: finish or roll back the device in flight, skip the
 rest. An app shutdown mid-apply is the same; on the next start, changes found
 in `applying` are marked `failed` with "Nocturne was closed during the apply
-— check these devices" and the devices listed.
+— check these devices" and the devices listed, each with the guard that was
+armed on it.
 
 ## On-demand undo
 
@@ -604,25 +651,70 @@ through the lines before it: `no policy-map P` while `P` is attached or
 applied inside another policy, `no class-map C` while a policy has `class
 C`, a `class`, `service-policy` or child policy naming a class map or policy
 map that is not defined at that point, a second `service-policy` in one
-direction on an interface, and a `priority percent N` or `bandwidth percent
+direction on an interface, a `priority percent N` or `bandwidth percent
 N` after which the classes of its policy reserve more than 99 percent
 together (each class counts its priority rate, else its bandwidth
 guarantee; they "cannot exceed 99 percent of the total bandwidth available
-on the interface", Cisco, "Low Latency Queueing with Priority Percentage
-Support", and the simulator refuses the same line). The refusal names the
-line (`details: {index, line}`) and the line that gets past it (`take it off
-there first (`no service-policy output SHAPE`)`). For a share, that is the
-shares at that line and where the whole change ends: when it ends over 99
-too, the classes to give shares that add up to 99 at most, naming those the
-change leaves as they are (``OTHER keeps 20``); when only its order goes
-over, to put the lines that lower a share first, or to run it as two
-changes — first the lowering lines it names (``first `policy-map WAN-EDGE /
-class WAN-EDGE-CRITICAL / bandwidth percent 20`, then this one``). Not every
-one of those refusals is worded so that the driver's error patterns see it,
+on the interface", Cisco, [Low Latency Queueing with Priority Percentage
+Support](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/qos_conmgt/configuration/xe-16/qos-conmgt-xe-16-book/qos-conmgt-llq-pps.html)),
+and a `bandwidth` in another unit, percent or kbit/s, than the other classes
+of the policy give theirs in ("The bandwidth units within the same policy map
+must be identical", the same page; the rate of a priority class may be in
+either). The simulator refuses the same lines. The refusal names the line
+(`details: {index, line}`) and what gets past it (`take it off there first
+(`no service-policy output SHAPE`)`).
+
+Most of those refusals are not worded so that the driver's error patterns see
+them (on Cisco's community forum an IOS 12.4 is reported to say `Sum total of
+class bandwidths exceeds 99 percent`, without the `%` a refusal is known by),
 so sent, such a change would be half taken and caught only by its
-verification; one that is seen (a share over 99) still leaves the lines
-before it on the device, for the rollback to take away. A plan's own
-`rollback` is held to the same refusals (Planning, step 4).
+verification; one that is seen still leaves the lines before it on the
+device, for the rollback to take away. A plan's own `rollback` is held to the
+same refusals (Planning, step 4). None of this applies to a device type whose
+lines are only a candidate until a `commit` takes them together: nothing on
+the way is in force there, and the device judges the whole.
+
+A share is refused at planning only when no order of the lines helps:
+
+* the change *ends* over 99 percent. The refusal gives the shares at that
+  line and where the change ends, and asks for shares that add up to 99 at
+  most, naming those the change leaves as they are (``OTHER keeps 20``);
+* it gives a policy's classes bandwidth in the other unit: whichever goes
+  first is refused beside those that still have the old one. The refusal
+  names the change to make first (``first `policy-map P / class B / no
+  bandwidth`, then this one``), or, when it leaves a class in the old unit,
+  that class.
+
+The limit is what the device shows it takes: where a policy of the running
+configuration already reserves more than 99 percent (some releases take 100),
+or gives bandwidth in both units, that is not refused there.
+
+Where the order is all that is wrong, the plan changes it. Somebody who types
+the shares of a policy class by class, or runs a template again, does not know
+what the device has; a share that goes up then comes before the one that makes
+room for it. The lines that make room are sent first — a share that comes down
+or is taken off, a class that goes, a port's or a shaper's rate that has to be
+the larger one — and the others follow as they were given: the same lines, none
+more and none less, leading to the same configuration
+(`hier::qos_room_first`). A warning says that the order is not the one given,
+what that one would have come to, and which lines went first. When no such
+order is found (a class is set twice, up and then down), the refusal says to
+run the change as two, and which lines to run first.
+
+*Shares in kbit/s* are put in order the same way, but one that does not fit at
+the end is not refused. What it has to fit in is the rate of the place it
+applies in. The configuration does not always give it (a port's own rate is
+nowhere in it), and what counts where it does is the device's own: how much of
+a rate may be reserved, and whether a port's `bandwidth` is what it shares
+out, differ between releases and platforms. A refusal at planning cannot be
+got past, so one that is wrong would close the only way in; and the device's
+own (`I/f … requested bandwidth … Available only …`) is worded as Cisco's
+documentation quotes it, so the driver knows it, stops at that line, and the
+change is undone. So the plan *says* it: where the rates the configuration
+gives (a port's `bandwidth` or `speed`, a shaper) have no room for a share, a
+warning names the share, what it needs, what is left and of what — unless the
+running configuration does not fit by those figures either, which means that
+the device goes by others.
 
 **Order.** IOS refuses to remove a class map or policy map in use, to name
 one it has not seen yet, and to attach a second policy in one direction, so
@@ -636,52 +728,61 @@ QoS lines in an order the device takes:
    direction, a warning says that for a moment none applies there.
 2. A policy that goes is taken out of the classes of a parent that stays
    (`no service-policy CHILD`), and the class of a class map that goes out of
-   a policy that stays (`no class C`).
+   a policy that stays (`no class C`). So is a policy that stays, is edited,
+   and leaves the class it is in for another: edited where it was, it would
+   have to fit in both places.
 3. Policy maps that go are removed, a parent before the policies inside it.
 4. Class maps that go are removed.
 5. Then the additions, top level first: class maps, then policy maps (a
    policy applied inside another before it), then everything else — which
    puts attachments back after what they name exists.
 
-Inside a policy map that is edited where it is, its classes share what the
-interface has, so they are edited in an order that never reserves more than
-the policy does at one end or the other: the classes that go are taken out
-first (`no class C`), then the classes whose share comes down, then those
-whose share stays, then those whose share goes up, and the new classes last,
-in their order. In class order, a way back that returned share from video
-to voice raised voice while video still held its share — 110 percent with a
-class somebody had added by hand — and the device refused the rollback and
-its second pass alike. The same order holds for the commands of an
-`Intended` change.
+Between the teardown and the additions, what the policies that are edited where
+they are share out is moved, so that no line leaves more reserved than there
+is. Every line on the way has to be one the device takes, not only the two
+ends: a way back refused half way is how a rollback failed.
 
-A share is a class's priority rate, else its bandwidth guarantee, in
-percent or kbit/s. One that changes unit cannot be told against the other
-(a percentage is a share of a rate the configuration may not give): one
-that leaves percent for kbit/s frees its percentage, which the device holds
-to 99 whatever the rate, and goes after the shares that stay and before
-those that go up; one that comes into percent goes up. A priority class may
-give kbit/s beside bandwidth in percent, and a change that moved one class
-each way was undone in class order, through 100 percent, which the device
-refused.
+* **Shares that change unit** come off first, and are given back with the ones
+  that go up. When a policy's bandwidth changes unit, that is every class that
+  has one, because the device takes one unit for all of them. Of shares that
+  cross between percent and kbit/s, one may change where it is, once the
+  others hold the least they will: a priority class if there is one, so that
+  voice does not wait with the rest. (Which of two goes first cannot be told:
+  it depends on the rate they are carved from.) A warning says which classes
+  are without their share for a moment.
+* **Rates that have to be the larger one** go next, from the outside in: a
+  port's `bandwidth` (or its `speed`, which is what it shares out without
+  one), then a class's `shape average`. One that goes up is moved. One that is
+  taken away leaves a rate the configuration may not give (a serial port's
+  own is 1544 kbit/s; a class's policy gets the rate above it): it goes first
+  when what will be carved from it does not fit in the figure taken away —
+  what it leaves is then the larger. One that comes in goes first when what is
+  carved from it now has room in it. Every other change of a rate stays where
+  it falls, after the shares, which is safe whichever is the larger. A port
+  that loses both has its `speed` changed before its `bandwidth` goes, or the
+  old `speed` would show through.
+* **The classes of a policy** then: those that go (`no class C`), those whose
+  share comes down, those whose share stays, the one that changes unit where
+  it is, those whose share goes up, and the new ones last, in their order. In
+  class order, a way back that returned share from video to voice raised voice
+  while video still held its share — 110 percent with a class somebody had
+  added by hand — and the device refused the rollback and its second pass
+  alike.
 
-What a share in kbit/s is carved from grows before any share does: an
-interface's `bandwidth` (what the policy attached there shares out) and a
-class's `shape average` (what the policy applied inside it shares out) that
-go up are set right after the teardown above. Left in the usual order, the
-policy map — or the child, which comes before its parent — raised its share
-while the rate was still the smaller one, and the device refused it (`I/f …
-requested bandwidth … Available only …`). A rate that comes down stays
-where it falls, after the shares that come down with it. A rate that is
-taken away (`no bandwidth`, a shaper's whole line) leaves a port its own
-rate and a class's policy the rate above it, figures the configuration does
-not give (a serial port's own is 1544 kbit/s): it goes first when what is
-carved from it in the configuration the commands lead to would not fit in
-the figure taken away — what it leaves is then the larger — and stays where
-it falls when it would, which is safe whichever is larger. A shaper is taken
-away by its whole line (`no shape average 10000000`): the command reference
-gives that form beside `no shape average`, and the simulator takes only the
-whole line. A port's `speed`, which the policies share out where no
-`bandwidth` is set, is not moved.
+A share is a class's priority rate, else its bandwidth guarantee. In that order
+each class holds, after any line, no more than at the start, until all of them
+hold no more than at the end; so what is reserved fits wherever both ends do,
+and the rate need not be known. That is tested as a property
+(`tests/qos_order.rs`).
+
+Inside a class what goes is taken away before what comes is added, because the
+actions exclude each other (a priority class takes no bandwidth or shaper); a
+policy applied inside it that goes, or is swapped for another, does so before
+the class's own lines, while the rate is still the larger one, and one that
+comes in, after them. On a port, `bandwidth` is typed before anything else and
+the policy last, after what the port loses. A shaper is taken away by its
+whole line (`no shape average 10000000`): the command reference gives that form
+beside `no shape average`, and the simulator takes only the whole line.
 
 A policy map *goes* when it is removed, when its classes change order (it is
 then removed and typed again in full, with a warning that for a moment it
@@ -690,12 +791,11 @@ when it is removed, typed with another match type, or changed other than by
 statements added at the end (taking one value out takes it out of every
 statement that lists it, so statements are not edited one by one; a warning
 says the policies that use it are rebuilt with it). A policy whose classes
-keep their order is edited where it is: new classes at the end, and inside a
-class what goes is taken away before what comes is added, because the
-actions exclude each other (a priority class takes no bandwidth or shaper).
-An additive intended configuration (`exact: false`) drops every `no` line,
-so it cannot rebuild a policy; where what is left would be refused (a second
-policy in one direction), the plan is refused.
+keep their order is edited where it is, new classes at the end. An additive
+intended configuration (`exact: false`) drops every `no` line, so it can
+neither rebuild a policy nor take old shares off; where what is left would be
+refused (a second policy in one direction, bandwidth in two units), the plan
+is refused.
 
 **Risk and protection.** Two protected kinds, each a typed confirmation:
 
@@ -752,10 +852,13 @@ leaves out the interfaces in question, the check is `not_run: true` with the
 reason: never passed. A read made with a parser that has not met output
 recorded from a real device says so in the detail (`unverified: [qos]`).
 
-**Rollback.** A policy is taken off before it is removed, and inside a
-policy a share comes down before another goes up (the order above), in the
-plan's own `rollback`, in the second pass of an automatic rollback and in an
-undo. One that still cannot put the device back leaves the dead-man switch
+**Rollback.** The order above is that of the plan's own `rollback`, of the
+second pass of an automatic rollback and of an undo. A change stopped half way
+— a line refused, a session lost — leaves the device between two
+configurations; the plan's rollback was worked out for the whole change and
+may be refused there, and the second pass, worked out from what the device
+holds, is not (the property test stops changes anywhere and requires it). A
+rollback that still cannot put the device back leaves the dead-man switch
 armed (Applying, step 8). The fake device of `nocturne_app::testing` holds
 one level of configuration, so it cannot hold a policy map's classes: QoS
 changes are tested against the lab simulator (`nocturne-netsim`, a
@@ -928,44 +1031,86 @@ its loopback, and DHCP and unnumbered links as uplinks. In `compare.rs` and
 `verify.rs`: a policy whose classes come back in another order is a
 difference. In `hier.rs`: the replace, removal and
 dependency rules above, each checked against what the commands reach — and
-against what the device refuses, line by line, the 99 percent included; a
-share lowered before another is raised and a class that goes taken out
-before a new one comes in, with what the policy reserves after every line
-worked out apart from the engine's own check; an interface's `bandwidth`
-and a parent's `shape` raised before the kbit/s share carved from them, and
-cut after it; taken away, before the share when it needs more than they
-gave, after it when it does not; a share leaving percent for kbit/s before
-another class's coming into percent, both ways; the 99 percent refusal with
-each of its two ways past.
+against what the device refuses, line by line, the 99 percent and the unit
+included; every rule of the order on its own (a share lowered before another
+is raised, with what the policy reserves after every line worked out apart
+from the engine's own check; a class that goes, before a new one; shares that
+change unit, one kept where it is; rates that are raised, come in, are taken
+away or stay after the shares; a `speed` under a `bandwidth` that goes; a
+policy that leaves a class, or is swapped in it); each refusal with its way
+past; a device that holds more than 99 percent; typed lines put in order, and
+left alone when there is nothing wrong with theirs.
 
-A rollback that cannot finish (`tests/failed_rollback.rs`; the router is the
-lab simulator, armed with its own reload timer): the reproduction's way
-back, a change that moved share from voice to video over a class added by
-hand and then failed its ping, lowers video before it raises voice and puts
-the router back exactly, the reload timer cancelled; one that cut a kbit/s
-share and the port's `bandwidth` raises the port's first and is put back
-exactly too (the router refused it twice before), and so are one that set
-a port's `bandwidth` where it had none and one that put a shaper on a
+The order as a property (`tests/qos_order.rs`; a fixed seed, no clock): pairs
+of configurations generated near the most a policy may reserve — shares of
+`priority` and `bandwidth` in percent and in kbit/s, a class added by hand,
+classes that come, go and change places, policies inside classes of another,
+swapped and moved, shapers, a port's `bandwidth` and `speed`, two ports, three
+levels — each typed on a lab router fresh from its box, which decides whether
+it fits. Between any two it takes, the router refuses no line of
+`hier::remediate`'s commands, there or back; stopped anywhere on the way, the
+plan's rollback and then the pass worked out from the router put it back, and
+of that pass it refuses no line; and lines typed in any order over what a
+router has are planned, and all of them taken, whenever what they lead to
+fits.
+
+Going back, and a rollback that cannot finish (`tests/failed_rollback.rs`; the
+router is the lab simulator, armed with its own reload timer): the
+reproduction's way back, a change that moved share from voice to video over a
+class added by hand and then failed its ping, lowers video before it raises
+voice and puts the router back exactly, the reload timer cancelled; one that
+cut a kbit/s share and the port's `bandwidth` raises the port's first and is
+put back exactly too (the router refused it twice before), and so are one that
+set a port's `bandwidth` where it had none and one that put a shaper on a
 parent class, each cutting the kbit/s share carved from it (the way back
 takes the rate away first), one that put a shaper on a class that stays
 (taken away by its whole line), and one that moved voice from percent to
-kbit/s and video the other way (undone video first, with no warning in its
-plan); the WAN template run
-again with shares that end at 110 percent over that class is refused at
-planning (preview and plan alike, the change left a draft, nothing sent),
-naming the line, the shares and the class it leaves; a re-run whose order
-alone goes over (130 percent on the way, 90 at the end) is refused with the
-two changes to make, and those two are then applied. A change that creates
-vty lines 5 to 15 on a router (which the engine never takes away) and fails
-its ping ends `rollback_failed` with the reload timer still armed (no
-`disarm guard`, no save, `show reload` still scheduled), a `guard` step, and
-`error` and the step giving the reload time by Nocturne's clock within the
-minutes it was armed for and the router's own `Reload scheduled for …`
-(1993, by its clock); the reload then brings the router back as it was
+kbit/s and video the other way (video's share is off while voice changes, and
+the plan says so); a policy moved from percent to kbit/s as an intended
+configuration, applied on one router and rolled back on another, not a line
+refused; the same typed class by class is refused with the change to make
+first, and those two are then applied; a kbit/s share that does not fit in the
+port's `bandwidth` is a warning in the plan, refused by the router, and undone;
+the WAN template run again with shares that end at 110 percent over the class
+added by hand is refused at planning (preview and plan alike, the change left a
+draft, nothing sent), naming the line, the shares and the class it leaves; a
+re-run whose order alone goes over (130 percent on the way, 90 at the end) is
+planned with the line that makes room first, the same lines otherwise, a
+warning that says so, and every line taken — applied in
+`tests/qos_template_reruns.rs`, and here, its ping failing, undone exactly. A
+change that creates vty lines 5 to 15 on a router (which the engine never takes
+away) and fails its ping ends `rollback_failed` with the reload timer still
+armed (no `disarm guard`, no save, `show reload` still scheduled), a `guard`
+step, and `error` and the step giving the reload time by Nocturne's clock
+within the minutes it was armed for and the router's own `Reload scheduled for
+…` (1993, by its clock); the reload then brings the router back as it was
 saved. On the fake switch, refusing the line the rollback puts back, the
 same after a failed check and after a lost session reached again: the guard
 still armed and never cancelled, nothing saved, the words with the switch's
 own answer.
+
+The guard when something goes wrong with it, or with the session that has to
+cancel it (`tests/guard.rs`, the fake switch; the session is cut at one exact
+line, which the switch never receives): a `reload cancel` the switch refuses,
+after a rollback that put it back (`rolled_back`, and `error` says it reloads
+all the same) and after a verified change (`guard_fired`, not `applied`,
+nothing saved, how to keep it); a session lost before the guard of a verified
+change is cancelled, reached again (undone, the timer cancelled) and not
+reached (`guard_fired`, the time by both clocks); a session lost while a change
+is being undone, reached again and finished from what the switch holds without
+a guard to help, and lost twice (`rollback_failed`, the guard left armed); the
+next change on a device whose timer was left armed is high risk whatever its
+lines are, arms its own in its place, cancels it and saves, says so, and with
+`guard_minutes: 0` says it has to be cancelled by hand; one that is rolled back
+leaves the timer armed for what the first one left; a device put right by hand
+in the meantime is an ordinary one, whose timer goes with the next change; the
+assistant, which may change any other lab device, may not change one that is
+waiting for its reload; a guard whose time has passed is not one that is
+armed; a plan that arms a guard names the unsaved lines a reload would take
+away, no secret among them, and one that arms none does not. An apply
+interrupted by a restart says when the guard it had armed fires
+(`tests/orchestration.rs`). On a device type that commits, lines whose order
+IOS would refuse are planned (`tests/planning.rs`).
 
 Secrets (`tests/secrets.rs`, synthetic configurations): a device whose
 configuration holds an enable secret, a type 7 password, a community, a
