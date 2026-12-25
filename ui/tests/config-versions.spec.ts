@@ -244,6 +244,24 @@ test.describe('two switches that do the same job', () => {
   });
 });
 
+test('switches whose names differ only at the end can be told apart in the table', async ({ page, request }) => {
+  const rpc = rpcFor(request, backend);
+  for (const number of [1, 2]) {
+    await rpc('devices.create', {
+      name: `campus-north-access-sw-${number}`,
+      address: `198.51.100.${20 + number}`,
+      profile: 'cisco_ios',
+    });
+  }
+  await openApp(page, '/config/backups', { backend });
+  const table = page.getByRole('table', { name: 'Backup coverage' });
+  const name = table.getByText('campus-north-access-sw-2', { exact: true });
+  await expect(name).toBeVisible();
+  // Nothing of the name is cut off, and the room for it was not taken from the last columns.
+  expect(await name.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  expect(await table.evaluate((element) => element.scrollWidth - element.parentElement!.clientWidth)).toBe(0);
+});
+
 test('the copy a change of ours saved belongs to that change and is no news', async ({
   page,
   request,

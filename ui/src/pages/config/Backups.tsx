@@ -79,10 +79,10 @@ export function BackupsTab({
   const chosen = rows.filter((row) => selected.has(row.device_id));
   const waiting = new Set(unsaved?.devices.map((device) => device.device_id));
 
-  // As wide as the longest name needs, within reason: sharing what is left with the
-  // problems, on a small window "Campus/access-sw-1" and "-sw-2" read the same.
-  const longest = rows.reduce((most, row) => Math.max(most, row.name.length + (row.lab ? 9 : 0)), 0);
-  const nameWidth = Math.min(235, Math.max(170, 32 + 7 * longest));
+  // As wide as the longest name needs: cut short, "Campus/access-sw-1" and "-sw-2" read the
+  // same. At most what a window of 1280 has to spare without a column scrolling out of it.
+  const needed = rows.reduce((most, row) => Math.max(most, 24 + 9 * row.name.length + (row.lab ? 60 : 0)), 170);
+  const nameWidth = Math.min(245, needed);
 
   const columns: readonly TableColumn<Coverage>[] = [
     {
@@ -117,7 +117,7 @@ export function BackupsTab({
     {
       id: 'last',
       header: 'Last capture',
-      width: 130,
+      width: 124,
       cell: (row) =>
         row.running ? (
           <TimeAgo at={row.running.fetched_at} />
@@ -130,7 +130,7 @@ export function BackupsTab({
       id: 'lines',
       header: 'Lines',
       align: 'right',
-      width: 90,
+      width: 84,
       mono: true,
       cell: (row) => (row.running ? formatCount(row.running.lines) : <span className={styles.never}>—</span>),
       sortValue: (row) => row.running?.lines ?? -1,
@@ -139,7 +139,7 @@ export function BackupsTab({
       id: 'versions',
       header: 'Versions',
       align: 'right',
-      width: 108,
+      width: 102,
       mono: true,
       // Of the running configuration. The startup configuration is a history of
       // its own: counted together, one saved change looks like two.
