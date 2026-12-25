@@ -8,6 +8,7 @@ mod crawling;
 mod live;
 mod naming;
 mod records;
+mod suggesting;
 mod support;
 mod sweeping;
 mod targets;

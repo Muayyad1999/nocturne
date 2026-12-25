@@ -7,12 +7,14 @@
 //! result says plainly rather than pretending to know the user's own
 //! networks.
 
+use ipnet::IpNet;
 use nocturne_app::{App, AppResult, NoParams, Router};
 use serde::Serialize;
 
 use crate::db;
 use crate::model::{SuggestedGateway, SuggestedNetwork};
-use crate::settings::DiscoverySettings;
+use crate::settings::{DiscoverySettings, MAX_HOSTS_LIMIT};
+use crate::targets;
 
 #[derive(Debug, Serialize)]
 pub struct Suggestions {
@@ -34,15 +36,12 @@ pub async fn suggest(app: &App) -> AppResult<Suggestions> {
             continue;
         }
         for address in &interface.addresses {
-            let Ok(net) = address.parse::<ipnet::IpNet>() else {
+            let Ok(net) = address.parse::<IpNet>() else {
                 continue;
             };
             let block = net.trunc();
-            // Every network this machine is attached to is a plausible place
-            // to start, whoever the addresses belong to — but only blocks
-            // small enough to mean something: a /64 is not a sweep.
-            let hosts = crate::targets::host_count(&block);
-            if hosts == 0 {
+            let hosts = targets::host_count(&block);
+            if !worth_sweeping(&block, hosts) {
                 continue;
             }
             let cidr = block.to_string();
@@ -53,7 +52,7 @@ pub async fn suggest(app: &App) -> AppResult<Suggestions> {
                 continue;
             }
             networks.push(SuggestedNetwork {
-                needs_allow_public: !crate::targets::is_internal(block.addr()),
+                needs_allow_public: !targets::is_internal(block.addr()),
                 cidr,
                 interface: interface.name.clone(),
                 hosts,
@@ -82,6 +81,15 @@ pub async fn suggest(app: &App) -> AppResult<Suggestions> {
         local: app.local_access(),
         max_hosts: settings.max_hosts,
     })
+}
+
+/// Whether a network this machine is on is a place to start, whoever its
+/// addresses belong to. Two are not, and nearly every machine has one of them:
+/// a block of this machine's own address and no other (what a VPN hands out),
+/// and an IPv6 link. No settings let a scan cover a /64, and unlike a large
+/// IPv4 network, nobody can name the smaller part of it that is worth probing.
+fn worth_sweeping(block: &IpNet, hosts: u64) -> bool {
+    hosts > 1 && (block.addr().is_ipv4() || hosts <= u64::from(MAX_HOSTS_LIMIT))
 }
 
 pub fn register(router: &mut Router) {

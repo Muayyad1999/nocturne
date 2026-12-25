@@ -241,17 +241,16 @@ async fn suggest_offers_this_machines_own_networks() {
             !crate::targets::is_internal(block.addr()),
             "{network}"
         );
-        let planned = crate::targets::plan(cidr, 65_536, public, &[]).await;
-        assert!(
-            planned.is_ok(),
-            "{cidr} is offered as a starting point, so it must be scannable: {:?}",
+        let planned = crate::targets::plan(cidr, 4_096, public, &[]).await;
+        assert_eq!(
+            planned.is_err(),
+            network["too_large"].as_bool().unwrap(),
+            "{cidr} is offered as a starting point, so it is scannable or says it is too large: {:?}",
             planned.err()
         );
         if public {
             assert!(
-                crate::targets::plan(cidr, 65_536, false, &[])
-                    .await
-                    .is_err(),
+                crate::targets::plan(cidr, 4_096, false, &[]).await.is_err(),
                 "{cidr} is public, so a scan of it must ask for that"
             );
         }
