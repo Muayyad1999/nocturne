@@ -322,7 +322,10 @@ struct FromOtherFeatures {
 async fn ask_other_features(app: &App) -> FromOtherFeatures {
     let methods = app.methods();
     let topology = if methods.contains(&"topology.get") {
-        app.rpc("topology.get", json!({"layer": "physical"}))
+        // The filter is said to be empty rather than left out, or the default
+        // view's would apply, and a map somebody narrowed to one lab would
+        // take the links of the real network away from the checks.
+        app.rpc("topology.get", json!({"layer": "physical", "filter": {}}))
             .await
             .ok()
     } else {

@@ -16,11 +16,27 @@ use crate::world::{DeviceData, World};
 /// Look-alike: **a group too small to have a majority.** With two devices on
 /// two versions there is no way to say which is the odd one out, so the check
 /// does not run until the group reaches the threshold (three by default).
+///
+/// A group is of one network: what four simulated switches of a lab run does
+/// not make the fifth, real one the odd one out, and three real ones that
+/// agree say nothing about a lab somebody built to try the next version in.
 pub fn software_inconsistent(world: &World, settings: &Settings, report: &mut CheckReport) {
+    for devices in world.networks() {
+        software_of(world, &devices, settings, report);
+    }
+}
+
+/// The software one network runs, model by model.
+fn software_of(
+    world: &World,
+    devices: &[&DeviceData],
+    settings: &Settings,
+    report: &mut CheckReport,
+) {
     let minimum = settings.thresholds.software_min_group.max(3) as usize;
     // model → version → devices
     let mut models: BTreeMap<String, BTreeMap<String, Vec<&DeviceData>>> = BTreeMap::new();
-    for data in &world.devices {
+    for data in devices.iter().copied() {
         let Some(facts) = data.facts.as_ref().and_then(|facts| facts.one()) else {
             continue;
         };
@@ -41,7 +57,7 @@ pub fn software_inconsistent(world: &World, settings: &Settings, report: &mut Ch
             .get(facts.model.trim())
             .map(|versions| versions.values().map(Vec::len).sum())
     };
-    for data in world.targets() {
+    for data in devices.iter().filter(|data| world.is_target(data.id())) {
         match group_of(data) {
             Some(size) if size >= minimum => report.ok(data.id()),
             Some(size) => report.skip(

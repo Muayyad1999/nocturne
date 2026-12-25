@@ -1,6 +1,6 @@
 //! Addresses, prefixes and routing tables.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::net::Ipv4Addr;
 
 use crate::checks::{NO_LINK, link_ends, owner, skip_link, skip_rest};
@@ -48,16 +48,61 @@ fn is_anycast_loopback(interface: &str, cidr: Cidr) -> bool {
 /// * **The same address in two different subnets.** Two isolated networks
 ///   reusing 10.0.0.1 behind different masks are not in conflict; only
 ///   addresses in the same subnet are compared.
+/// * **A lab.** A twin has the addresses of the real devices because it is
+///   their twin, and two labs may be built from one plan; only devices of one
+///   network are compared, in their configurations and in their ARP tables.
 /// * **ARP tables collected hours apart.** A host that was replaced legitimately
 ///   has a new MAC; two tables only disagree if they were read close together.
 /// * **A router answering for a host** (proxy ARP, or the gateway itself): a
 ///   MAC that belongs to a managed device's own interface is not a second host.
 pub fn duplicate_ip(world: &World, settings: &Settings, report: &mut CheckReport) {
     let stale_hours = settings.thresholds.stale_data_hours;
+    let networks = world.networks();
+    // Devices holding an address that cannot be judged either way.
+    let mut undecided: HashSet<String> = HashSet::new();
+    for devices in &networks {
+        configured_twice(world, devices, stale_hours, &mut undecided, report);
+    }
 
-    // --- configured addresses
+    for data in world.targets() {
+        if data.interfaces.is_none() && data.arp.is_none() {
+            report.skip(
+                data.id(),
+                "no interface addresses and no ARP table collected",
+            );
+        } else if data.stale(world.now, stale_hours) {
+            report.skip(
+                data.id(),
+                "the device's collected data is older than the staleness threshold",
+            );
+        } else if undecided.contains(data.id()) {
+            report.skip(
+                data.id(),
+                "the device shares an address with another, and a configuration that would show \
+                 a first-hop redundancy group (HSRP, VRRP, GLBP) is not stored for every holder \
+                 in a grammar this reads",
+            );
+        } else {
+            report.ok(data.id());
+        }
+    }
+
+    for devices in &networks {
+        duplicate_in_arp(world, devices, settings, report);
+    }
+}
+
+/// One address on two interfaces of one network, by what the devices say of
+/// themselves. A device that cannot be judged goes into `undecided`.
+fn configured_twice(
+    world: &World,
+    devices: &[&DeviceData],
+    stale_hours: u32,
+    undecided: &mut HashSet<String>,
+    report: &mut CheckReport,
+) {
     let mut holders: BTreeMap<(u32, u8, Ipv4Addr), Vec<(&DeviceData, String)>> = BTreeMap::new();
-    for data in &world.devices {
+    for data in devices.iter().copied() {
         if data.interfaces.is_none() {
             continue;
         }
@@ -80,8 +125,6 @@ pub fn duplicate_ip(world: &World, settings: &Settings, report: &mut CheckReport
         }
     }
 
-    // Devices holding an address that cannot be judged either way.
-    let mut undecided: std::collections::HashSet<String> = Default::default();
     for ((_, prefix, address), mut found) in holders {
         if found.len() < 2 {
             continue;
@@ -147,47 +190,27 @@ pub fn duplicate_ip(world: &World, settings: &Settings, report: &mut CheckReport
             ),
         );
     }
-
-    for data in world.targets() {
-        if data.interfaces.is_none() && data.arp.is_none() {
-            report.skip(
-                data.id(),
-                "no interface addresses and no ARP table collected",
-            );
-        } else if data.stale(world.now, stale_hours) {
-            report.skip(
-                data.id(),
-                "the device's collected data is older than the staleness threshold",
-            );
-        } else if undecided.contains(data.id()) {
-            report.skip(
-                data.id(),
-                "the device shares an address with another, and a configuration that would show \
-                 a first-hop redundancy group (HSRP, VRRP, GLBP) is not stored for every holder \
-                 in a grammar this reads",
-            );
-        } else {
-            report.ok(data.id());
-        }
-    }
-
-    duplicate_in_arp(world, settings, report);
 }
 
-/// Two ARP tables, read close together, disagreeing about who holds an address.
-fn duplicate_in_arp(world: &World, settings: &Settings, report: &mut CheckReport) {
+/// Two ARP tables of one network, read close together, disagreeing about who
+/// holds an address.
+fn duplicate_in_arp(
+    world: &World,
+    devices: &[&DeviceData],
+    settings: &Settings,
+    report: &mut CheckReport,
+) {
     let window = i64::from(settings.thresholds.arp_window_minutes) * 60_000;
     // Every MAC that belongs to a managed device's own interface: a router
     // answering for an address is not a second host.
-    let device_macs: std::collections::HashSet<String> = world
-        .devices
+    let device_macs: HashSet<String> = devices
         .iter()
         .flat_map(|data| data.interface_rows())
         .filter_map(|port| net::normalise_mac(&port.mac))
         .collect();
 
     let mut seen: BTreeMap<String, Vec<(&DeviceData, String, i64, String)>> = BTreeMap::new();
-    for data in &world.devices {
+    for data in devices.iter().copied() {
         let Some(arp) = data.arp.as_ref() else {
             continue;
         };

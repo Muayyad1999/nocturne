@@ -8,12 +8,14 @@
 //! check that uses it.
 //!
 //! **What the matcher does.** A neighbour row names a remote device and a
-//! remote port. The remote device is resolved against the inventory by, in
-//! order: the device's own name, its collected hostname (`Facts`), either of
-//! those without the DNS domain, its management address, or any IPv4 address
-//! collected from its interfaces. A key that two devices share is dropped
-//! rather than guessed at. The remote port must exist in the remote device's
-//! collected interfaces, in some spelling `ifname` understands.
+//! remote port. The remote device is resolved against the devices of the same
+//! network — the real one, or the lab the row was reported in — by, in
+//! order: the device's own name, its name in the lab, its collected hostname
+//! (`Facts`), any of those without the DNS domain, its management address, or
+//! any IPv4 address collected from its interfaces. A key that two devices
+//! share is dropped rather than guessed at. The remote port must exist in the
+//! remote device's collected interfaces, in some spelling `ifname`
+//! understands.
 //!
 //! **What it refuses to do, and so what the checks never see.**
 //!
@@ -35,7 +37,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use nocturne_drivers::ifname;
 use serde_json::Value;
 
-use crate::world::{DeviceData, canonical};
+use crate::world::{DeviceData, by_network, canonical};
 
 /// One end of a link.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -100,9 +102,9 @@ fn looks_like_mac(text: &str) -> bool {
     digits.len() == 12 && digits.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Names and addresses a device can be recognised by. Keys shared by two
-/// devices are removed: an ambiguous match is not a match.
-fn identity_index(devices: &[DeviceData]) -> HashMap<String, usize> {
+/// Names and addresses the devices of one network can be recognised by. Keys
+/// shared by two devices are removed: an ambiguous match is not a match.
+fn identity_index(devices: &[&DeviceData]) -> HashMap<String, usize> {
     let mut seen: HashMap<String, Option<usize>> = HashMap::new();
     let add = |key: &str, position: usize, seen: &mut HashMap<String, Option<usize>>| {
         let key = key.trim().to_ascii_lowercase();
@@ -123,6 +125,10 @@ fn identity_index(devices: &[DeviceData]) -> HashMap<String, usize> {
         add(&data.device.name, position, &mut seen);
         if let Some(label) = data.device.name.split('.').next() {
             add(label, position, &mut seen);
+        }
+        // `Campus/SW1` announces itself to the rest of its lab as `SW1`.
+        if let Some(lab) = &data.device.lab {
+            add(&lab.node, position, &mut seen);
         }
         if !data.device.address.is_empty() {
             add(&data.device.address, position, &mut seen);
@@ -150,10 +156,10 @@ fn identity_index(devices: &[DeviceData]) -> HashMap<String, usize> {
 
 fn resolve<'a>(
     index: &HashMap<String, usize>,
-    devices: &'a [DeviceData],
+    devices: &[&'a DeviceData],
     name: &str,
     address: &str,
-) -> Option<(usize, &'a DeviceData)> {
+) -> Option<&'a DeviceData> {
     let candidates = [
         name.trim().to_ascii_lowercase(),
         name.split('.')
@@ -174,7 +180,7 @@ fn resolve<'a>(
             continue;
         }
         if let Some(position) = index.get(&candidate) {
-            return devices.get(*position).map(|data| (*position, data));
+            return devices.get(*position).copied();
         }
     }
     None
@@ -183,6 +189,16 @@ fn resolve<'a>(
 /// Derive links from collected neighbours. See the module documentation for
 /// what this deliberately will not infer.
 pub fn from_neighbors(devices: &[DeviceData]) -> Vec<Link> {
+    let mut links: Vec<Link> = by_network(devices)
+        .iter()
+        .flat_map(|devices| within(devices))
+        .collect();
+    links.sort();
+    links
+}
+
+/// The links of one network, from what its own devices reported.
+fn within(devices: &[&DeviceData]) -> Vec<Link> {
     let index = identity_index(devices);
     // (local device, local interface) → the one remote end it may have.
     let mut reported: BTreeMap<(String, String), Option<(End, String)>> = BTreeMap::new();
@@ -200,8 +216,7 @@ pub fn from_neighbors(devices: &[DeviceData]) -> Vec<Link> {
             local_names
                 .entry(local_key.clone())
                 .or_insert_with(|| ifname::long(&neighbor.local_interface));
-            let Some((_, remote)) = resolve(&index, devices, &neighbor.device, &neighbor.address)
-            else {
+            let Some(remote) = resolve(&index, devices, &neighbor.device, &neighbor.address) else {
                 // Not in the inventory: nothing of its side can be read.
                 continue;
             };
@@ -312,8 +327,10 @@ pub fn from_neighbors(devices: &[DeviceData]) -> Vec<Link> {
 
 /// Links from the topology feature's graph, when it is registered.
 ///
-/// Only links between two devices in the inventory, both ends naming an
-/// interface, are usable here; endpoint and subnet links are not cables.
+/// Only links between two devices of one network, both ends naming an
+/// interface, are usable here; endpoint and subnet links are not cables, and
+/// there is no cable between a real switch and a simulated one, whoever says
+/// so.
 pub fn from_topology(graph: &Value, devices: &[DeviceData]) -> Vec<Link> {
     let by_node: HashMap<&str, (&str, &str)> = graph["nodes"]
         .as_array()
@@ -330,7 +347,10 @@ pub fn from_topology(graph: &Value, devices: &[DeviceData]) -> Vec<Link> {
             ))
         })
         .collect();
-    let known: HashSet<&str> = devices.iter().map(|data| data.device.id.as_str()).collect();
+    let network: HashMap<&str, Option<String>> = devices
+        .iter()
+        .map(|data| (data.device.id.as_str(), data.device.network()))
+        .collect();
 
     let mut links = Vec::new();
     for link in graph["links"]
@@ -346,7 +366,7 @@ pub fn from_topology(graph: &Value, devices: &[DeviceData]) -> Vec<Link> {
             let node = link[side]["node"].as_str()?;
             let interface = link[side]["interface"].as_str()?;
             let (device_id, name) = by_node.get(node)?;
-            known.contains(device_id).then(|| End {
+            network.contains_key(device_id).then(|| End {
                 device_id: (*device_id).to_string(),
                 device: (*name).to_string(),
                 interface: ifname::long(interface),
@@ -355,7 +375,9 @@ pub fn from_topology(graph: &Value, devices: &[DeviceData]) -> Vec<Link> {
         let (Some(a), Some(b)) = (end("a"), end("b")) else {
             continue;
         };
-        if a.device_id == b.device_id {
+        if a.device_id == b.device_id
+            || network.get(a.device_id.as_str()) != network.get(b.device_id.as_str())
+        {
             continue;
         }
         let confirmed = link["confidence"].as_str() == Some("confirmed");

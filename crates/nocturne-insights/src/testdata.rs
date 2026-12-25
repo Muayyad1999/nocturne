@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nocturne_app::model::Device;
+use nocturne_app::model::{Device, LabRef, Transport};
 use nocturne_app::store::Store;
 use nocturne_drivers::hier::Syntax;
 use nocturne_drivers::model::{
@@ -51,10 +51,15 @@ impl DeviceData {
         self
     }
 
-    pub fn lab_node(mut self) -> DeviceData {
-        self.device.lab = Some(nocturne_app::model::LabRef {
-            lab_id: "testlab".into(),
-            node: self.device.name.clone(),
+    /// A node of a lab, as the lab feature puts it into the inventory: the
+    /// name so far is its name in the lab.
+    pub fn in_lab(mut self, lab_id: &str) -> DeviceData {
+        let node = std::mem::take(&mut self.device.name);
+        self.device.name = format!("{lab_id}/{node}");
+        self.device.transport = Transport::Sim;
+        self.device.lab = Some(LabRef {
+            lab_id: lab_id.to_string(),
+            node,
         });
         self
     }
