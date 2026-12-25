@@ -214,6 +214,140 @@ async fn a_turn_whose_answer_was_stored_is_not_said_to_have_been_interrupted() {
     assert_eq!((chat.pending_turn, chat.messages), (None, 2));
 }
 
+/// A machine that starts without a network has the wrong time until it finds
+/// one, and the conversation goes on across the correction. The database goes
+/// by when a message was written. The conversation must not: a screen takes
+/// the last message for the one that is being answered, and what it hears
+/// about any other for the end of an old turn.
+#[tokio::test]
+async fn a_clock_that_is_set_back_does_not_put_a_question_above_older_answers() {
+    let harness = Harness::with(Options {
+        settings: json!({"confirm_reads": true, "approval_timeout_s": 60}),
+        ..Options::default()
+    })
+    .await;
+    harness.script(vec![
+        Step::text("It is up."),
+        Step::tool(
+            "run_commands",
+            json!({"devices": ["SW1"], "commands": ["show version"]}),
+        ),
+        Step::text("Then I leave it at that."),
+    ]);
+    let app = harness.app();
+    harness.send("is SW1 up?").await;
+    // An hour ahead until now, and then put right.
+    app.store()
+        .with(|conn| {
+            conn.execute(
+                "UPDATE docs SET created_at = created_at + 3600000
+                 WHERE collection = 'ai_messages.' || ?1",
+                [&harness.chat_id],
+            )
+        })
+        .unwrap();
+
+    let mut events = app.subscribe();
+    let turn = harness
+        .start(&harness.chat_id, "and what does it run?")
+        .await
+        .unwrap();
+    let call = loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+            .await
+            .expect("an event arrived")
+            .expect("the bus is open");
+        if event.payload["event"]["type"] == "approval_needed" {
+            break event.payload["event"]["call_id"].clone();
+        }
+    };
+    let last = harness.messages().await.pop().unwrap();
+    assert_eq!(
+        (&last["turn_id"], &last["role"]),
+        (&json!(turn), &json!("user")),
+        "the question that is being answered is the last thing said"
+    );
+
+    let answer = json!({"chat_id": harness.chat_id, "call_id": call, "allow": false});
+    app.rpc("ai.approve", answer).await.unwrap();
+    loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv())
+            .await
+            .expect("an event arrived")
+            .expect("the bus is open");
+        if event.payload["event"]["type"] == "done" {
+            break;
+        }
+    }
+    let said: Vec<String> = harness
+        .messages()
+        .await
+        .iter()
+        .filter_map(|message| {
+            let blocks = message["blocks"].as_array()?;
+            let text = blocks.iter().rev().find_map(|block| block["text"].as_str());
+            text.map(str::to_string)
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "is SW1 up?",
+            "It is up.",
+            "and what does it run?",
+            "Then I leave it at that."
+        ]
+    );
+}
+
+/// What a newer version has stored, an older one may not be able to read
+/// after somebody went back to it. That is one chat that cannot be shown, and
+/// no reason for the others to be answering for ever.
+#[tokio::test]
+async fn a_history_that_cannot_be_read_does_not_keep_the_other_chats_from_being_repaired() {
+    let harness = Harness::new().await;
+    let app = harness.app();
+    let mut chats = vec![harness.chat_id.clone()];
+    for _ in 0..2 {
+        let chat = app.rpc("ai.chats.create", json!({})).await.unwrap();
+        chats.push(chat["id"].as_str().unwrap().to_string());
+    }
+    for id in &chats {
+        let mut chat = nocturne_assistant::chats::get(app, id).unwrap();
+        chat.pending_turn = Some(format!("the turn of {id}"));
+        nocturne_assistant::chats::save(app, &chat).unwrap();
+    }
+    // The first and the last can be read; the one in the middle cannot.
+    let unreadable = json!({"id": "00000000", "chat_id": chats[1], "role": "user",
+                            "blocks": [{"type": "hologram"}]});
+    app.store()
+        .put(
+            &format!("ai_messages.{}", chats[1]),
+            "00000000",
+            &unreadable,
+        )
+        .unwrap();
+    app.rpc("ai.chats.get", json!({"id": chats[1]}))
+        .await
+        .expect_err("this version cannot read it");
+
+    nocturne_assistant::chats::repair_interrupted(app).unwrap();
+    for id in &chats {
+        let chat = nocturne_assistant::chats::get(app, id).unwrap();
+        assert_eq!(
+            chat.pending_turn, None,
+            "a chat is still said to be answering"
+        );
+    }
+    // Nor is anything of the one that cannot be read thrown away.
+    let kept: serde_json::Value = app
+        .store()
+        .get(&format!("ai_messages.{}", chats[1]), "00000000")
+        .unwrap()
+        .expect("the message is still there");
+    assert_eq!(kept, unreadable);
+}
+
 /// The number stored with a chat is where the running turn began. A screen
 /// whose first event of it is further on tells the reader that the answer was
 /// already being written when the screen opened, so a turn that failed before

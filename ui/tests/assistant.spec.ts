@@ -810,8 +810,10 @@ test.describe('approvals', () => {
     await ask(page, 'read three things off core-rtr1');
     const card = page.getByRole('group', { name: 'Approval needed' });
     for (const command of commands) {
+      // The one that nobody said a word about is found by a page that asks
+      // after two seconds of silence, and a busy machine is slower than that.
+      await expect(card).toContainText(command, { timeout: 30_000 });
       await expect(card).toHaveCount(1);
-      await expect(card).toContainText(command);
       await card.getByRole('button', { name: 'Deny' }).click();
     }
     await expect(page.getByText('Three times no.')).toBeVisible();
@@ -820,6 +822,46 @@ test.describe('approvals', () => {
     // Every step is there once the turn has ended, the ones with a hole too.
     await expect(page.getByRole('button', { name: /Run commands/ })).toHaveCount(3);
     await expect(page.getByText(/did not reach this window/)).toHaveCount(0);
+
+    expect(console.messages).toEqual([]);
+  });
+
+  test('a question is asked though the event stream had died before the message was sent, and nobody had noticed', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    await reset(rpc);
+    await configure(rpc, { confirmReads: true });
+    await seedDevice(rpc);
+    model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: ['show version'] }, 'call_dead_socket')]);
+    model.reply([text('Then I leave it at that.'), stopped()]);
+
+    // As when a laptop changes networks: the socket passes for open for a
+    // minute or two, and nothing comes down it. The calls go on, over
+    // connections of their own.
+    let dead = false;
+    let lost = 0;
+    await page.routeWebSocket(/\/api\/events/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (dead) lost += 1;
+        else socket.send(message);
+      });
+    });
+
+    await openApp(page, '/assistant', { backend });
+    await expect(page.getByRole('heading', { name: 'Ask about your network' })).toBeVisible();
+    dead = true;
+    await ask(page, 'read the version off core-rtr1');
+    const card = page.getByRole('group', { name: 'Approval needed' });
+    await expect(card).toContainText('show version', { timeout: 30_000 });
+    await expect(log(page).getByText('read the version off core-rtr1', { exact: true })).toHaveCount(1);
+    await card.getByRole('button', { name: 'Deny' }).click();
+    await expect(page.getByText('Then I leave it at that.')).toBeVisible({ timeout: 30_000 });
+    await expect(card).toHaveCount(0);
+    expect(lost).toBeGreaterThan(0);
 
     expect(console.messages).toEqual([]);
   });
@@ -836,14 +878,18 @@ test.describe('approvals', () => {
     model.reply([calls('run_commands', { devices: ['core-rtr1'], commands: ['show version'] }, 'call_slow')]);
     model.reply([text('Done.'), stopped()]);
 
-    // The read that opens the conversation is answered after the message was
-    // sent and the turn has begun, as a busy machine does it.
+    // The conversation cannot be read before the message was sent and the turn
+    // has begun, as on a busy machine. Not by a second read either, which a
+    // socket that is made anew asks for: then this would prove nothing.
     let release: () => void = () => {};
     const sent = new Promise<void>((done) => (release = done));
-    let reads = 0;
+    let held = 0;
     await page.route('**/api/rpc', async (route) => {
       const { method } = route.request().postDataJSON() as { method: string };
-      if (method === 'ai.chats.get' && (reads += 1) === 1) await sent;
+      if (method === 'ai.chats.get') {
+        held += 1;
+        await sent;
+      }
       await route.continue();
     });
 
@@ -857,6 +903,8 @@ test.describe('approvals', () => {
         return view.approvals.length;
       })
       .toBe(1);
+    expect(held).toBeGreaterThan(0);
+    await expect(page.getByLabel('Loading the conversation')).toBeVisible();
     release();
 
     const card = page.getByRole('group', { name: 'Approval needed' });

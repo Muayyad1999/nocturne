@@ -35,7 +35,7 @@ Usage.tsx        what the conversations cost, from ai.usage
 Backend: all 19 `ai.*` methods, the `ai.event` stream, and the two extra
 topics the crate added (`ai.chats.changed`, `ai.providers.changed`).
 
-Tests: `ui/tests/assistant.spec.ts` (28, against a real `nocturne-server` —
+Tests: `ui/tests/assistant.spec.ts` (29, against a real `nocturne-server` —
 the free edition, and the ISP edition for the ledger switch — and a real
 OpenAI-compatible endpoint served by the test process) and
 `ui/tests/assistant.shots.ts` (`pnpm shots`, 21 PNGs a theme into

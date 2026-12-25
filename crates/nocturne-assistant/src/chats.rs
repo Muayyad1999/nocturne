@@ -124,12 +124,19 @@ pub fn list(app: &App, limit: usize) -> AppResult<Vec<Chat>> {
 
 // ------------------------------------------------------------ UI messages
 
+/// The readable history, oldest first: by the ids, which count the messages.
+/// The store's own order is the time each was written, and a clock that is
+/// set back in the middle of a conversation puts a new question above the
+/// answers before it. A screen takes the last message for the one being
+/// answered.
 pub fn ui_messages(app: &App, chat_id: &str) -> AppResult<Vec<UiMessage>> {
-    app.store().list(&ui_collection(chat_id))
+    let mut messages: Vec<UiMessage> = app.store().list(&ui_collection(chat_id))?;
+    messages.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(messages)
 }
 
-/// Append a message to the readable history. Ids are ordinals, so the store's
-/// own ordering is the conversation's.
+/// Append a message to the readable history. Its id is its place in there
+/// (see [`ui_messages`]).
 pub fn append_ui(app: &App, chat: &mut Chat, message: UiMessage) -> AppResult<UiMessage> {
     let collection = ui_collection(&chat.id);
     let index = app.store().count(&collection)?;
@@ -323,11 +330,13 @@ pub fn repair_interrupted(app: &App) -> AppResult<()> {
             continue;
         };
         // An answer is stored just before the chat that counts it. A turn that
-        // got that far was not interrupted.
-        let messages = ui_messages(app, &chat.id)?;
-        if messages
-            .last()
-            .is_some_and(|last| last.role == UiRole::Assistant && last.turn_id == turn_id)
+        // got that far was not interrupted. A history that cannot be read (a
+        // newer version wrote it) does not say so, and must not keep the
+        // chats after this one from being looked at.
+        if let Ok(messages) = ui_messages(app, &chat.id)
+            && messages
+                .last()
+                .is_some_and(|last| last.role == UiRole::Assistant && last.turn_id == turn_id)
         {
             chat.messages = messages.len();
             save(app, &chat)?;
