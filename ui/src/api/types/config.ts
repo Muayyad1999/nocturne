@@ -34,9 +34,34 @@ export type ConfigKind = 'running' | 'startup';
 /** The grammar a configuration is written in (`nocturne_drivers::hier::Syntax`). */
 export type ConfigSyntax = 'ios' | 'vrp' | 'set' | 'routeros' | 'flat';
 
+/**
+ * What a change of ours has to do with a stored version: it was sent to this
+ * configuration (`before`), it left this one behind (`after`), or this is the
+ * copy the change itself saved (`saved`).
+ */
+export type ChangeRole = 'before' | 'after' | 'saved';
+
+/** A change of ours a version belongs to. */
+export interface VersionChange {
+  id: string;
+  role: ChangeRole;
+  /** What the change is called. Absent when nobody could be asked, or it is `gone`. */
+  title?: string;
+  /** Its state today: `applied`, `rolled_back`, … */
+  state?: string;
+  /** The record of the change has been deleted since. */
+  gone?: boolean;
+}
+
 /** One stored version of a device's configuration, without its text. */
 export interface ConfigVersion {
+  /** What methods and links go by. Counted over all devices together. */
   id: number;
+  /**
+   * What a person calls it, "version 3": counted from 1 in the history of this
+   * device and kind, and never given to another version.
+   */
+  number: number;
   device_id: string;
   kind: ConfigKind;
   sha256: string;
@@ -46,12 +71,25 @@ export interface ConfigVersion {
   first_seen: number;
   /** When a fetch last returned exactly this content. */
   last_seen: number;
+  /** When another version of this kind took its place. Absent while it is the newest. */
+  replaced_at?: number;
   /** What stored it: `manual`, `scheduled`, `assistant`, `event`, `pre-change`, `post-change`, … */
   origin: string;
   /** Pinned versions are never pruned or deleted. */
   pinned: boolean;
   pin_reasons?: string[];
   note?: string;
+  /** The version before it that is still stored. Absent for the oldest one kept. */
+  previous_id?: number;
+  previous_number?: number;
+  /**
+   * Lines it added and removed against `previous_id`, as the comparison of the
+   * two shows them. Only `config.versions` says so.
+   */
+  added?: number;
+  removed?: number;
+  /** The changes of ours it belongs to. Named by `config.versions` only. */
+  changes?: VersionChange[];
 }
 
 /** One line of a unified diff (`nocturne_drivers::hier::DiffLine`). */
@@ -121,6 +159,10 @@ export interface JobStarted {
 /** The latest stored version of one kind, as the coverage table shows it. */
 export interface CoverageSnapshot {
   version_id: number;
+  /** Its number in the history of this kind. */
+  number: number;
+  /** How many versions of this kind are stored. */
+  versions: number;
   /** When a fetch last returned this content. */
   fetched_at: number;
   lines: number;
@@ -136,7 +178,7 @@ export interface Coverage {
   lab: boolean;
   running?: CoverageSnapshot;
   startup?: CoverageSnapshot;
-  /** Stored versions of both kinds. */
+  /** Stored versions of both kinds together; each kind's own count is in its snapshot. */
   versions: number;
   /** When the running configuration was last seen to differ from the version before it. */
   last_change_at?: number;
@@ -190,16 +232,23 @@ export interface UnsavedReport {
 // ----------------------------------------------------------- reading text
 
 export interface ConfigVersionsParams {
-  device_id: string;
+  /** Whose history… */
+  device_id?: string;
   /** Defaults to `running`. */
   kind?: ConfigKind;
   /** 1–500, default 50. */
   limit?: number;
   /** Page backwards: only versions older than this one. */
   before_id?: number;
+  /** …or these versions, for whoever holds ids; at most 500. One of the two. */
+  version_ids?: number[];
 }
 
-/** `config.versions` {@link ConfigVersionsParams} → {@link ConfigVersion}[] (newest first) */
+/**
+ * `config.versions` {@link ConfigVersionsParams} → {@link ConfigVersion}[]
+ * (a history newest first; versions named by id in the order asked, without
+ * those that are no longer stored)
+ */
 
 /** A version together with its text. */
 export interface ConfigText {
@@ -233,9 +282,30 @@ export interface ConfigDiffParams {
   /** Instead of `a`/`b`: this device's latest configuration against the one before it. */
   device_id?: string;
   kind?: ConfigKind;
+  /**
+   * With `device_id` alone: what the device has saved (`a`) against what it
+   * runs (`b`), as its last backup read the two, and as {@link Unsaved} counts
+   * them. `invalid` with the reason when that is not known.
+   */
+  unsaved?: boolean;
   /** Unchanged lines kept around each change; default 3. */
   context?: number;
   redact?: boolean;
+}
+
+/** Two lines that say the same once each device's own name and addresses are set aside. */
+export interface OwnLine {
+  old_line: number;
+  new_line: number;
+  old: string;
+  new: string;
+}
+
+/** What was taken for one device's own. */
+export interface OwnIdentity {
+  names: string[];
+  /** With prefix length. */
+  addresses: string[];
 }
 
 export interface DiffResult {
@@ -245,6 +315,12 @@ export interface DiffResult {
   /** The change grouped by the configuration section it sits in. */
   sections: SectionChange[];
   redacted: boolean;
+  /**
+   * With `hide_own`: the lines that differ only in the two devices' own names
+   * and addresses. They are not in the counts, and stand among the lines of
+   * `diff` as unchanged ones.
+   */
+  own?: { lines: OwnLine[]; a: OwnIdentity; b: OwnIdentity };
 }
 
 /** `config.diff` {@link ConfigDiffParams} → {@link DiffResult} */
@@ -260,6 +336,8 @@ export interface ConfigCompareParams {
   a: CompareSide;
   b: CompareSide;
   kind?: ConfigKind;
+  /** Set aside the lines that differ only in the devices' own names and addresses. */
+  hide_own?: boolean;
   context?: number;
   redact?: boolean;
 }
@@ -370,16 +448,40 @@ export interface ExportResult {
 /** `config.export` {@link ConfigExportParams} → {@link ExportResult} (local access only) */
 
 export interface ConfigDeleteParams {
-  /** Every stored version of this device… */
+  /** Every stored version of this device, the newest included… */
   device_id?: string;
-  /** …or exactly these versions. One of the two. */
+  /** …or exactly these versions, but never the newest of a history. One of the two. */
   version_ids?: number[];
+  /** With `device_id`: only this history. */
+  kind?: ConfigKind;
+  /**
+   * With `device_id`: only what had been replaced by this time, so that what
+   * was in force after it can still be looked up.
+   */
+  replaced_before?: number;
+  /** Only say what would go. */
+  dry_run?: boolean;
+}
+
+/** A version that was deleted, or would be. */
+export interface GoneVersion {
+  id: number;
+  number: number;
+  kind: ConfigKind;
+  lines: number;
+  first_seen: number;
 }
 
 export interface DeleteResult {
+  /** How many went; with `dry_run`, how many would. */
   deleted: number;
-  /** Versions that were asked for but stay because they are pinned. */
+  /** Versions that were meant but stay because they are pinned. */
   kept_pinned: number[];
+  /** Versions that were meant but stay because the next backup is compared with them. */
+  kept_newest: number[];
+  /** What went, or would go: oldest first. */
+  versions: GoneVersion[];
+  dry_run: boolean;
 }
 
 /** `config.delete` {@link ConfigDeleteParams} → {@link DeleteResult} */
@@ -748,6 +850,17 @@ export interface ConfigChangedEvent {
   previous_id: number;
   added: number;
   removed: number;
+}
+
+/**
+ * `config.saved` — the startup configuration now holds what a change of ours
+ * left. A new version is stored, and it is nobody's news.
+ */
+export interface ConfigSavedEvent {
+  device_id: string;
+  name: string;
+  version_id: number;
+  change_id: string;
 }
 
 /** `config.pinned` — a version was pinned or unpinned. */

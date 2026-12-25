@@ -7,6 +7,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use nocturne_app::store::{LogEntry, LogQuery};
@@ -52,6 +53,8 @@ pub struct ChangesStub {
     calls: Mutex<Vec<Value>>,
     /// When set, `changes.create` answers with this error code instead.
     fail: Mutex<Option<(&'static str, String)>>,
+    /// What `changes.get` answers, by id.
+    records: Mutex<HashMap<String, Value>>,
 }
 
 impl ChangesStub {
@@ -87,11 +90,43 @@ impl ChangesStub {
     pub fn fail_with(&self, code: &'static str, message: &str) {
         *self.fail.lock() = Some((code, message.to_string()));
     }
+
+    /// Let `changes.get` know a change that was applied to one device, with
+    /// the steps it took there. The shape is the change engine's own
+    /// (`nocturne-changes/src/model.rs`), cut down to what is read here.
+    pub fn record(&self, id: &str, title: &str, device_id: &str, steps: &[(&str, bool)]) {
+        let steps: Vec<Value> = steps
+            .iter()
+            .map(|(name, ok)| json!({"name": name, "ok": ok, "detail": "", "at": 0}))
+            .collect();
+        self.records.lock().insert(
+            id.to_string(),
+            json!({
+                "id": id, "title": title, "state": "applied",
+                "targets": [{"device_id": device_id, "result": {"state": "applied", "steps": steps}}],
+            }),
+        );
+    }
+
+    /// Delete a change's record, as `changes.delete` does.
+    pub fn forget(&self, id: &str) {
+        self.records.lock().remove(id);
+    }
 }
 
 /// Register a stand-in for the change pipeline that records what it was sent.
 pub fn stub_changes(builder: &mut AppBuilder) -> Arc<ChangesStub> {
     let stub = Arc::new(ChangesStub::default());
+    let records = stub.clone();
+    builder
+        .router
+        .add("changes.get", move |_app: App, params: Value| {
+            let id = params["id"].as_str().unwrap_or_default().to_string();
+            let record = records.records.lock().get(&id).cloned();
+            async move {
+                record.ok_or_else(|| nocturne_app::AppError::not_found(format!("change `{id}`")))
+            }
+        });
     let handle = stub.clone();
     builder
         .router
@@ -118,7 +153,7 @@ pub async fn lab(names: &[&str]) -> Lab {
     nocturne_app::testing::lab(builder, names).await
 }
 
-/// The same, with a stand-in for `changes.create`.
+/// The same, with a stand-in for `changes.create` and `changes.get`.
 pub async fn lab_with_changes(names: &[&str]) -> (Lab, Arc<ChangesStub>) {
     let mut builder = nocturne_app::testing::builder();
     nocturne_config::init(&mut builder);

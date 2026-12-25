@@ -27,6 +27,8 @@ pub struct Match {
     pub name: String,
     pub lab: bool,
     pub version_id: i64,
+    /// The version's number in the history of this device and kind.
+    pub version_number: u32,
     /// Line number (from 1) in the version's text.
     pub line_no: usize,
     /// The sections the line sits in, outermost first; empty at the top level.
@@ -160,6 +162,7 @@ fn scan(
                 name: target.device.name.clone(),
                 lab: target.device.lab.is_some(),
                 version_id: version.id,
+                version_number: version.number,
                 line_no: index + 1,
                 section: outline.enclosing(index + 1),
                 line: line.to_string(),
@@ -181,6 +184,8 @@ pub struct DeviceRef {
     /// The version that was looked at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_number: Option<u32>,
     /// When that version was last fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fetched_at: Option<i64>,
@@ -213,6 +218,7 @@ fn lacking(app: &App, targets: &[Target], query: &Query, kind: Kind) -> AppResul
             name: target.device.name.clone(),
             lab: target.device.lab.is_some(),
             version_id: version.map(|version| version.id),
+            version_number: version.map(|version| version.number),
             fetched_at: version.map(|version| version.last_seen),
         };
         let Some(version) = version else {

@@ -7,8 +7,18 @@
  * on screen. Writes are `useRpcMutation`. Nothing here renders.
  */
 
-import { useEffect, useRef, useState } from 'react';
-import { useRpc, useRpcMutation } from '@/api/hooks';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryKey,
+} from '@tanstack/react-query';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { rpc, subscribe } from '@/api/client';
+import type { RpcError } from '@/api/errors';
+import { rpcQueryKey, useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   ComplianceResults,
   ComplianceResultsParams,
@@ -17,10 +27,13 @@ import type {
   ComplianceTestParams,
   ComplianceTestResult,
   ConfigBackupParams,
+  ConfigCompareParams,
+  ConfigDeleteParams,
   ConfigKind,
   ConfigText,
   ConfigVersion,
   Coverage,
+  DeleteResult,
   DiffResult,
   Drift,
   Handover,
@@ -38,7 +51,13 @@ import { toast } from '@/design/Toast';
 import { formatCount, plural } from '@/lib/format';
 
 /** Events that mean a stored configuration somewhere has changed. */
-const STORED = ['config.changed', 'config.first_backup', 'config.deleted', 'config.pinned'];
+const STORED = [
+  'config.changed',
+  'config.first_backup',
+  'config.saved',
+  'config.deleted',
+  'config.pinned',
+];
 
 // ------------------------------------------------------------------- reading
 
@@ -54,11 +73,64 @@ export function useDevices() {
   return useRpc<Device[]>('devices.list', {}, { invalidateOn: ['devices.changed'] });
 }
 
-export function useVersions(deviceId: string | null, kind: ConfigKind) {
+/** Versions asked for at a time. */
+const HISTORY_PAGE = 100;
+
+/** Backups of many devices report in bursts; one refetch answers a burst. */
+const HISTORY_WINDOW_MS = 100;
+
+/**
+ * A device's history, newest first, a page at a time. All loaded pages are
+ * one query, so a backup that lands anywhere refreshes everything on screen.
+ */
+export function useHistory(deviceId: string | null, kind: ConfigKind) {
+  const queryClient = useQueryClient();
+  const params = { device_id: deviceId, kind, limit: HISTORY_PAGE };
+  // Not the key of the plain call: what is cached here has another shape.
+  const queryKey: QueryKey = ['config.versions', { ...params, pages: true }];
+
+  const refresh = useEffectEvent(() => {
+    void queryClient.invalidateQueries({ queryKey, exact: true });
+  });
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A version carries the name and the state of its change.
+    const unsubscribes = [...STORED, 'changes.changed'].map((topic) =>
+      subscribe(topic, () => {
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          refresh();
+        }, HISTORY_WINDOW_MS);
+      }),
+    );
+    return () => {
+      clearTimeout(timer);
+      for (const unsubscribe of unsubscribes) unsubscribe();
+    };
+  }, []);
+
+  return useInfiniteQuery<
+    ConfigVersion[],
+    RpcError,
+    InfiniteData<ConfigVersion[], number | undefined>,
+    QueryKey,
+    number | undefined
+  >({
+    queryKey,
+    enabled: deviceId !== null,
+    initialPageParam: undefined,
+    queryFn: ({ pageParam }) =>
+      rpc<ConfigVersion[]>('config.versions', { ...params, before_id: pageParam }),
+    getNextPageParam: (page) => (page.length < HISTORY_PAGE ? undefined : page.at(-1)?.id),
+  });
+}
+
+/** One version by its id, for a link that leads beyond the loaded part of a history. */
+export function useVersion(versionId: number | null) {
   return useRpc<ConfigVersion[]>(
     'config.versions',
-    { device_id: deviceId, kind, limit: 200 },
-    { enabled: deviceId !== null, invalidateOn: STORED },
+    { version_ids: [versionId] },
+    { enabled: versionId !== null, invalidateOn: STORED },
   );
 }
 
@@ -71,12 +143,47 @@ export function useConfigText(versionId: number | null, redact: boolean) {
   );
 }
 
+/** Unchanged lines the engine keeps around a change. */
+const CONTEXT = 3;
+
 /** The diff between two versions, as the engine computes it. */
-export function useDiff(a: number | null, b: number | null, context: number) {
+export function useDiff(a: number | null, b: number | null, redact: boolean) {
   return useRpc<DiffResult>(
     'config.diff',
-    { a, b, context },
+    { a, b, context: CONTEXT, redact },
     { enabled: a !== null && b !== null && a !== b },
+  );
+}
+
+/** What a device runs against what it has saved, as its last backup read the two. */
+export function useUnsavedLines(deviceId: string, redact: boolean) {
+  return useRpc<DiffResult>(
+    'config.diff',
+    { device_id: deviceId, unsaved: true, context: CONTEXT, redact },
+    { invalidateOn: STORED },
+  );
+}
+
+/**
+ * Two devices, compared. The last answer stays on screen while the next one
+ * is on its way: switching off the devices' own names must not blank the page.
+ */
+export function useCompare(params: Pick<ConfigCompareParams, 'a' | 'b' | 'kind' | 'hide_own' | 'redact'> | null) {
+  const asked = { ...params, context: CONTEXT };
+  return useQuery<DiffResult, RpcError>({
+    queryKey: rpcQueryKey('config.compare', asked),
+    queryFn: () => rpc<DiffResult>('config.compare', asked),
+    enabled: params !== null,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** What a deletion would take and what would stay, without anything happening. */
+export function useDeletionPlan(params: ConfigDeleteParams | null) {
+  return useRpc<DeleteResult>(
+    'config.delete',
+    { ...params, dry_run: true },
+    { enabled: params !== null, invalidateOn: STORED },
   );
 }
 
@@ -144,6 +251,13 @@ export function usePin() {
 export function useUnpin() {
   return useRpcMutation<ConfigVersion, { version_id: number }>('config.unpin', {
     invalidates: ['config.'],
+  });
+}
+
+export function useDeleteVersions() {
+  return useRpcMutation<DeleteResult, ConfigDeleteParams>('config.delete', {
+    invalidates: ['config.'],
+    errorToast: 'Nothing was deleted',
   });
 }
 

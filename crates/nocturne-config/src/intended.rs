@@ -112,6 +112,8 @@ struct Drift {
     diff: TextDiff,
     /// The running-config version the device was judged by, and when it was last fetched.
     version_id: i64,
+    /// That version's number in the history of the device's running-config.
+    version_number: u32,
     fetched_at: i64,
     redacted: bool,
 }
@@ -219,6 +221,7 @@ fn drift(app: &App, target: &Target, context: usize, redact: bool) -> AppResult<
         warnings,
         diff,
         version_id: computed.version.id,
+        version_number: computed.version.number,
         fetched_at: computed.version.last_seen,
         redacted: redact,
     })
@@ -280,7 +283,7 @@ async fn fix(app: &App, target: &Target) -> AppResult<String> {
             } else {
                 "what it contains must be present; nothing else is removed"
             },
-            computed.version.id,
+            computed.version.number,
             if commands == 1 { "" } else { "s" },
         ),
         "drift",
@@ -315,12 +318,12 @@ async fn restore(app: &App, version_id: i64) -> AppResult<String> {
             "Restore `{name}` to its {} of {} (version {})",
             kind.label(),
             when(version.first_seen),
-            version.id
+            version.number
         ),
         &format!(
-            "Make the running configuration of `{name}` equal to stored version {} ({} lines, sha256 {}). \
+            "Make the running configuration of `{name}` equal to stored {} ({} lines, sha256 {}). \
              The commands are computed by the change pipeline from what the device has now; nothing is overwritten blindly.",
-            version.id,
+            version.called(),
             version.lines,
             &version.sha256[..version.sha256.len().min(12)],
         ),
@@ -336,10 +339,10 @@ async fn restore(app: &App, version_id: i64) -> AppResult<String> {
         "config.restore",
         Some(&target.device.id),
         format!(
-            "Created change {change_id} to restore `{name}` to configuration version {}",
-            version.id
+            "Created change {change_id} to restore `{name}` to {}",
+            version.called()
         ),
-        json!({"change_id": change_id, "version_id": version.id}),
+        json!({"change_id": change_id, "version_id": version.id, "number": version.number}),
     );
     Ok(change_id)
 }

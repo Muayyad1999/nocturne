@@ -62,17 +62,29 @@ export function hasRedaction(line: string): boolean {
   return line.includes('<secret:');
 }
 
+/** How much of a configuration is on screen: all of it, or the lines of a comparison. */
+export type Shown = 'whole' | 'lines';
+
 /**
  * What the screen says about a redacted document. `redacted` is the
  * backend's own flag: a document can be redacted and contain no secrets,
  * which is worth saying — it means nothing was hidden from this reader.
+ *
+ * What a comparison leaves out may well hold secrets, so about a comparison
+ * only its own lines are spoken for.
  */
-export function redactionSentence(redacted: boolean, summary: RedactionSummary): string {
+export function redactionSentence(
+  redacted: boolean,
+  summary: RedactionSummary,
+  shown: Shown = 'whole',
+): string {
   if (!redacted) {
     return 'Shown with its secrets in place. This view was recorded in the audit trail.';
   }
   if (summary.count === 0) {
-    return 'Secrets are hidden by default. This configuration has none that Nocturne recognises, so nothing here is held back.';
+    return shown === 'whole'
+      ? 'Secrets are hidden by default. This configuration has none that Nocturne recognises, so nothing here is held back.'
+      : 'Secrets are hidden by default. There are none in the lines shown here.';
   }
   const secrets = summary.distinct === 1 ? '1 secret' : `${summary.distinct} secrets`;
   const places = summary.count === 1 ? '1 place' : `${summary.count} places`;

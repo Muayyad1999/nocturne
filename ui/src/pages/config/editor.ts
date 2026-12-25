@@ -66,6 +66,7 @@ export const configTheme = EditorView.theme({
   },
   '.ncfg-match': { backgroundColor: 'var(--warn-soft)', outline: '1px solid var(--warn)' },
   '.ncfg-match-current': { backgroundColor: 'var(--accent-soft)', outline: '1px solid var(--accent)' },
+  '.ncfg-line': { backgroundColor: 'var(--accent-soft)', boxShadow: 'inset 3px 0 0 var(--accent)' },
 });
 
 // ------------------------------------------------------------ search matches
@@ -74,6 +75,8 @@ export interface Marks {
   ranges: readonly Range[];
   /** Index into `ranges` of the one the engineer is looking at. */
   current: number;
+  /** A line somebody was sent to, by the place where it starts. */
+  line?: number;
 }
 
 export const setMarks = StateEffect.define<Marks>();
@@ -158,7 +161,7 @@ function flatten(marks: Mark[]): Mark[] {
 
 function decorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
-  const { ranges, current } = view.state.field(marksField);
+  const { ranges, current, line: opened } = view.state.field(marksField);
   const marks: Mark[] = [];
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to; ) {
@@ -175,9 +178,18 @@ function decorations(view: EditorView): DecorationSet {
     to: range.to,
     cls: index === current ? 'ncfg-match ncfg-match-current' : 'ncfg-match',
   }));
+  // The builder wants everything in order, and a line's own decoration first.
+  let marked = opened === undefined || opened > view.state.doc.length;
+  const markLine = () => {
+    const { from } = view.state.doc.lineAt(opened ?? 0);
+    builder.add(from, from, Decoration.line({ class: 'ncfg-line' }));
+    marked = true;
+  };
   for (const mark of [...kept, ...hits].sort((a, b) => a.from - b.from || a.to - b.to)) {
+    if (!marked && mark.from >= (opened ?? 0)) markLine();
     builder.add(mark.from, mark.to, Decoration.mark({ class: mark.cls }));
   }
+  if (!marked) markLine();
   return builder.finish();
 }
 

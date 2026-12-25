@@ -11,7 +11,7 @@
 import { Eye, EyeOff, ShieldAlert } from 'lucide-react';
 import { Button } from '@/design/Button';
 import { Icon } from '@/design/Icon';
-import { summarise, redactionSentence } from './redaction';
+import { redactionSentence, summarise, type Shown } from './redaction';
 import styles from './Redacted.module.css';
 
 export interface RedactedNoteProps {
@@ -19,12 +19,14 @@ export interface RedactedNoteProps {
   redacted: boolean;
   /** The text as it is being shown. */
   text: string;
+  /** Whether that is a whole configuration or the lines of a comparison. */
+  shown?: Shown;
   /** Offered only where an unredacted read makes sense (one stored version). */
   onToggle?: () => void;
   busy?: boolean;
 }
 
-export function RedactedNote({ redacted, text, onToggle, busy }: RedactedNoteProps) {
+export function RedactedNote({ redacted, text, shown, onToggle, busy }: RedactedNoteProps) {
   const summary = summarise(text);
   const tone = redacted ? (summary.weak > 0 ? 'warn' : 'maint') : 'crit';
 
@@ -35,7 +37,7 @@ export function RedactedNote({ redacted, text, onToggle, busy }: RedactedNotePro
         <strong className={styles.lead}>
           {redacted ? 'Secrets hidden' : 'Secrets shown'}
         </strong>
-        {redactionSentence(redacted, summary)}
+        {redactionSentence(redacted, summary, shown)}
       </p>
       {onToggle && (
         <Button
