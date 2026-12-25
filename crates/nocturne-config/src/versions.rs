@@ -922,7 +922,10 @@ pub struct ConfigText {
     pub redacted: bool,
 }
 
+/// A misspelt limit is refused: passed over, it would leave a request to
+/// delete everything a device has.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DeleteParams {
     device_id: Option<String>,
     version_ids: Option<Vec<i64>>,

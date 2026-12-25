@@ -969,6 +969,30 @@ async fn old_versions_can_go_and_the_pinned_and_the_newest_stay() {
 }
 
 #[tokio::test]
+async fn a_deletion_whose_limit_is_misspelt_deletes_nothing() {
+    let lab = lab(&["SW1"]).await;
+    let device = lab.id("SW1");
+    for n in 1..=3 {
+        store(&lab.app, &device, "running", &format!("{CONFIG}vlan {n}\n"));
+    }
+    // Without the word that was meant, each of these says "the whole history".
+    for misspelt in [
+        json!({"device_id": device, "replaced_befor": 5}),
+        json!({"device_id": device, "kinds": ["startup"]}),
+        json!({"device_id": device, "dryRun": true}),
+    ] {
+        let err = lab
+            .app
+            .rpc("config.delete", misspelt.clone())
+            .await
+            .expect_err("a word it does not know");
+        assert_eq!(err.code, "invalid", "{misspelt}");
+        assert!(err.message.contains("unknown field"), "{}", err.message);
+    }
+    assert_eq!(history(&lab.app, &device, "running").await.len(), 3);
+}
+
+#[tokio::test]
 async fn what_was_in_force_after_the_day_can_still_be_looked_up() {
     let lab = lab(&["SW1"]).await;
     let device = lab.id("SW1");

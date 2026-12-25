@@ -96,7 +96,7 @@ count: a change that saves is one new version in each.
 | `config.search` | `{query, regex?: false, case?: false, filter?, kind?: "running", context?: 1, limit?: 500}` → `{matches: [{device_id, name, version_id, version_number, line_no, section: [..], line, before: [..], after: [..]}], devices_searched, devices_matched, truncated}` — over the latest version of every device. Invalid regex → `invalid` with the regex error. Always redacted. |
 | `config.missing` | `{query, regex?, filter?}` → devices whose latest config does **not** contain the line/pattern |
 | `config.export` | `{dir, filter?, redact?: false}` → writes `<dir>/<device name>.<kind>.cfg`; local access only; refuses a non-empty directory that is not a previous export (marker file) |
-| `config.delete` | `{version_ids, dry_run?}` or `{device_id, kind?, replaced_before?, dry_run?}` → `{deleted, kept_pinned: [id], kept_newest: [id], versions: [{id, number, kind, lines, first_seen}], dry_run}`. `replaced_before` takes the versions another one had replaced by that time: what was in force on that day can still be looked up. |
+| `config.delete` | `{version_ids, dry_run?}` or `{device_id, kind?, replaced_before?, dry_run?}` → `{deleted, kept_pinned: [id], kept_newest: [id], versions: [{id, number, kind, lines, first_seen}], dry_run}`. `replaced_before` takes the versions another one had replaced by that time: what was in force on that day can still be looked up. A parameter it does not know is refused: a misspelt limit would otherwise delete everything. |
 
 **Two devices** differ in lines that only say they are two devices. `hide_own`
 sets those aside, and is strict, because a comparison that hides a real
