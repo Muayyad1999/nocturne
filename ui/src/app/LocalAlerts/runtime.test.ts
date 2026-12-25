@@ -548,6 +548,19 @@ describe('sound that waited', () => {
     expect(screen.sirens()).toBe(2);
   });
 
+  it('for a click is not owed any more once the alert was snoozed: the end of the snooze brings back no old notice', async () => {
+    const screen = await started(screenHarness({ channels: SPEAKS }));
+    const alert = firing({ severity: 'high' });
+    screen.announce(alert);
+    await pass(5_000);
+    screen.change({ ...alert, snoozed_until: Date.now() + MINUTE });
+    await pass(2 * MINUTE);
+    screen.click();
+    await pass(3_000);
+    expect(screen.status(alert.id)).toBeDefined();
+    expect([screen.frequencies(), screen.speech.lines]).toEqual([[], []]);
+  });
+
   it('because the browser took it away while a burst was gathering has not been heard, and comes at the next click', async () => {
     const screen = await started(screenHarness());
     screen.click();
@@ -784,12 +797,19 @@ describe('what goes wrong around it', () => {
     const untouched = await started(tab('untouched'));
     clicked.click();
     await pass(0);
+    for (const screen of [clicked, untouched]) screen.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
+    await pass(100);
+    expect(untouched.lines()).toMatchObject([{ kind: 'test', silence: null, heldBack: false }]);
+    await pass(MINUTE);
+    expect([clicked.frequencies().length > 0, untouched.frequencies().length]).toEqual([true, 0]);
+    expect(untouched.lines()).toEqual([]);
+    const before = clicked.sirens();
     const alert = firing();
     for (const screen of [clicked, untouched]) screen.announce(alert);
     await pass(100);
     expect(untouched.lines()).toMatchObject([{ status: 'Ringing', heldBack: false }]);
     await pass(1_900);
-    expect([clicked.sirens(), untouched.sirens()]).toEqual([1, 0]);
+    expect([clicked.sirens() - before, untouched.sirens()]).toEqual([1, 0]);
     // The other tab is closed: now it does wait for a click here.
     clicked.runtime.dispose();
     await pass(MINUTE);
@@ -797,6 +817,25 @@ describe('what goes wrong around it', () => {
     untouched.emit('notify.screen_tested', { channel_id: 'builtin.screens', name: 'Nocturne screens' });
     await pass(100);
     expect(untouched.lines()[0]).toMatchObject({ kind: 'test', heldBack: true });
+  });
+
+  it('the other tabs are asked who plays only while a sound waits for a click on this one', async () => {
+    const screen = await started(screenHarness());
+    const asked = vi.spyOn(screen.election, 'playsElsewhere');
+    // On the strip, looked at every second, and without a sound of its own.
+    screen.announce(firing({ severity: 'info' }));
+    await pass(5_000);
+    expect(asked).not.toHaveBeenCalled();
+    screen.announce(firing());
+    await pass(1_000);
+    expect(asked).toHaveBeenCalled();
+    // Clicked, but another tab was clicked last: that one plays, and there is nothing to ask.
+    vi.spyOn(screen.election, 'isSpeaker').mockReturnValue(false);
+    screen.click();
+    await pass(0);
+    asked.mockClear();
+    await pass(5_000);
+    expect(asked).not.toHaveBeenCalled();
   });
 
   it('a tab that is not the one to play is silent: when the end is told, when its turn passes while a burst gathers, and when it was clicked too', async () => {

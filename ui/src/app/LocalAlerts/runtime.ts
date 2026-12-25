@@ -349,10 +349,9 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     line: speaks(channel) ? testSpokenLine(channel.name) : null,
   });
 
-  /** Nothing more of an alert sounds here for now, from this moment on. */
+  /** Nothing more of an alert sounds here for now, from this moment on; what gathers in a burst is looked at again when it plays (`asItIsNow`). */
   const hush = (alertId: string): void => {
     heldBack.delete(alertId);
-    burst.cancel(alertId);
     player.answered(alertId);
   };
 

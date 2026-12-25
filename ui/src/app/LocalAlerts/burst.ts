@@ -152,13 +152,8 @@ export class BurstQueue {
       this.timer = undefined;
       const items = this.items;
       this.items = [];
-      if (items.length > 0) this.flush(items);
+      this.flush(items);
     }, this.windowMs);
-  }
-
-  /** Drops what waits for one alert: it was acknowledged, snoozed or resolved in the meantime. */
-  cancel(alertId: string): void {
-    this.items = this.items.filter((item) => item.alertId !== alertId || item.kind === 'resolved');
   }
 
   dispose(): void {

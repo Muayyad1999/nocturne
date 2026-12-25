@@ -8,7 +8,7 @@
 import { Window } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeAudio } from './fakes.fixture';
-import { createGate, SETTLE_MS, type GateApis, type GateSnapshot } from './gate';
+import { browserGateApis, createGate, SETTLE_MS, type GateApis, type GateSnapshot } from './gate';
 import { firing, screenHarness, T0 } from './harness.fixture';
 
 function setup(options: {
@@ -63,7 +63,13 @@ describe('the sound gate', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(audio.made).toHaveLength(1);
     expect(gate.snapshot()).toEqual({ state: 'running', reason: null });
+    // One output for every sound, so that the volume is heard to change in the middle of one.
     expect(gate.output(70)).not.toBeNull();
+    expect(gate.output(20)).toBe(gate.output(70));
+
+    // The alerts' part of the page mounted again finds the audio it has.
+    gate.start({ desktop: false, withoutClick: false });
+    expect(gate.snapshot()).toEqual({ state: 'running', reason: null });
 
     // A page the person already used (a screen mounted after a click) needs no second one.
     const used = setup({ allowed: true, activation: { hasBeenActive: true, isActive: false } });
@@ -235,6 +241,28 @@ describe('the sound gate', () => {
     const noAudio = createGate({ AudioContext: undefined, userActivation: undefined, getAutoplayPolicy: undefined, target: new EventTarget() });
     noAudio.start({ desktop: true, withoutClick: false });
     expect(noAudio.snapshot()).toEqual({ state: 'unavailable', reason: null });
+  });
+
+  it('reads what this browser has to say, and does without what it has not', () => {
+    const Context = fakeAudio({ allowed: true }).Context;
+    const navigator = {
+      userActivation: { hasBeenActive: true, isActive: false },
+      // As the browser's own: it answers only when asked as `navigator`'s.
+      getAutoplayPolicy(this: unknown, type: string) {
+        if (this !== navigator) throw new TypeError('Illegal invocation');
+        return `${type} is disallowed`;
+      },
+    };
+    const document = new EventTarget();
+    vi.stubGlobal('AudioContext', Context);
+    vi.stubGlobal('document', document);
+    vi.stubGlobal('navigator', navigator);
+    const firefox = browserGateApis();
+    expect(firefox).toMatchObject({ AudioContext: Context, userActivation: { hasBeenActive: true }, target: document });
+    expect(firefox.getAutoplayPolicy?.('audiocontext')).toBe('audiocontext is disallowed');
+    vi.stubGlobal('navigator', {});
+    expect(browserGateApis()).toMatchObject({ userActivation: undefined, getAutoplayPolicy: undefined });
+    vi.unstubAllGlobals();
   });
 
   it('a browser that cannot give the page an audio context now is asked again at the next click', async () => {

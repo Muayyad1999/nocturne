@@ -183,20 +183,16 @@ export function createGate(apis: GateApis): Gate {
 
 /** What the gate uses of this browser. */
 export function browserGateApis(): GateApis {
-  const scope = globalThis as {
-    AudioContext?: new () => AudioContext;
-    webkitAudioContext?: new () => AudioContext;
-    navigator?: Navigator & { getAutoplayPolicy?: (type: 'audiocontext') => string };
-    document?: Document;
+  const { AudioContext } = globalThis as { AudioContext?: new () => AudioContext };
+  // Declared as always there; Firefox before 120 has no `userActivation`, and only Firefox can say its policy.
+  const navigator = globalThis.navigator as Partial<Pick<Navigator, 'userActivation'>> & {
+    getAutoplayPolicy?: (type: 'audiocontext') => string;
   };
-  const navigator = scope.navigator;
-  const policy = navigator?.getAutoplayPolicy;
   return {
-    AudioContext: scope.AudioContext ?? scope.webkitAudioContext,
-    // Declared as always there; Firefox before 120 has none.
-    userActivation: (navigator as { userActivation?: UserActivation } | undefined)?.userActivation,
-    getAutoplayPolicy: policy ? (type) => policy.call(navigator, type) : undefined,
-    target: scope.document ?? new EventTarget(),
+    AudioContext,
+    userActivation: navigator.userActivation,
+    getAutoplayPolicy: navigator.getAutoplayPolicy?.bind(navigator),
+    target: document,
   };
 }
 
