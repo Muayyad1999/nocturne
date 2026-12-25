@@ -155,7 +155,7 @@ function row(page: Page, address: string): Locator {
  * row is the name of the device, which is a link to it.
  */
 async function openFind(page: Page, address: string): Promise<Locator> {
-  await finds(page).getByText(address, { exact: true }).dblclick();
+  await finds(page).getByText(address, { exact: true }).dblclick({ timeout: 10_000 });
   const detail = page.getByRole('dialog', { name: address, exact: true });
   await expect(detail).toBeVisible();
   return detail;

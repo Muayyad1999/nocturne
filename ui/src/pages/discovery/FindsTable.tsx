@@ -88,7 +88,7 @@ function AddressCell({ found }: { found: Found }) {
   if (!found.lab_id) return found.address;
   return (
     <span className={styles.labAddress}>
-      {found.address}
+      <span>{found.address}</span>
       <LabPill title="This address exists only inside a lab: simulated, not on the real network" />
     </span>
   );
