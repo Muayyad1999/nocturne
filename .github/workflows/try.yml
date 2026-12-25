@@ -1,0 +1,94 @@
+name: Try
+
+# Deliberate breaks, one at a time: the program is damaged in one place and the
+# tests named for it have to notice. This file stands in for try.yml on a
+# branch that only a tool writes (try/<track>-breaks); it is never on main.
+run-name: try ${{ inputs.label || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: A JSON list of the parts, for example [1,2,3,4]
+        type: string
+        default: "[1]"
+      total:
+        description: How many parts there are
+        type: string
+        default: "1"
+      ui:
+        description: The breaks need the interface's packages
+        type: boolean
+        default: false
+      browser:
+        description: The breaks need a browser and the server
+        type: boolean
+        default: false
+      interop:
+        description: The breaks need net-snmp, OpenSSH and telnetd
+        type: boolean
+        default: false
+      label:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # The name of the job is part of the name of the build cache that ci.yml
+  # writes on main: hence `e2e`.
+  e2e:
+    name: Breaks ${{ matrix.part }} of ${{ inputs.total }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Install net-snmp, OpenSSH server and telnetd
+        if: inputs.interop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends snmpd snmp openssh-server sshpass inetutils-telnetd telnet
+      - uses: pnpm/action-setup@v4
+        if: inputs.ui || inputs.browser
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@v4
+        if: inputs.ui || inputs.browser
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm --dir ui install --frozen-lockfile
+        if: inputs.ui || inputs.browser
+      - name: Browser and server
+        if: inputs.browser
+        run: |
+          pnpm --dir ui exec playwright install --with-deps chromium
+          pnpm --dir ui build
+          cargo build -p nocturne-server
+      - name: Breaks
+        env:
+          CARGO_INCREMENTAL: "1"
+          CARGO_TERM_COLOR: never
+          NO_COLOR: "1"
+          # The browser tests start the server with `cargo run`; without this
+          # line they compile all of it a second time, in a folder of their own.
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          # The tests against real daemons make a user of their own and bind what
+          # only root may; without root they skip.
+          AS_ROOT: ${{ inputs.interop && 'sudo -E env' || 'env' }}
+        run: $AS_ROOT "PATH=$PATH" "HOME=$HOME" python3 .github/breaks.py run .github/breaks.json ${{ matrix.part }} ${{ inputs.total }}

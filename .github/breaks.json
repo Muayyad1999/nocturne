@@ -1,0 +1,65 @@
+[
+ {
+  "name": "a restarted engine answers a read at number nought",
+  "file": "crates/nocturne-assistant/src/chats.rs",
+  "old": "        let seq = seq.max(chat.seq);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-assistant --test housekeeping"
+ },
+ {
+  "name": "a question nobody answered stays on the list",
+  "file": "crates/nocturne-assistant/src/turn.rs",
+  "old": "        state.take_question(&self.chat_id, call_id);\n        answer\n",
+  "new": "        answer\n",
+  "test": "cargo test -p nocturne-assistant --test boundary"
+ },
+ {
+  "name": "two calls of one reply keep one id",
+  "file": "crates/nocturne-ai/src/provider/openai.rs",
+  "old": "!taken.insert(&call.id)",
+  "new": "taken.contains(call.id.as_str())",
+  "test": "cargo test -p nocturne-ai --lib openai"
+ },
+ {
+  "name": "a zero of two bytes is printed as two",
+  "file": "crates/nocturne-netprobe/src/tls.rs",
+  "old": "        .unwrap_or(magnitude.len() - 1);\n",
+  "new": "        .unwrap_or(0);\n",
+  "test": "cargo test -p nocturne-netprobe --lib serial"
+ },
+ {
+  "name": "every stray reply starts the wait anew",
+  "file": "crates/nocturne-snmp/src/client/transport.rs",
+  "old": "timeout_at(deadline, self.socket",
+  "new": "timeout_at(Instant::now() + self.timeout, self.socket",
+  "test": "cargo test -p nocturne-snmp --test loopback"
+ },
+ {
+  "name": "the end of a receiver's start waits for the rules",
+  "file": "crates/nocturne-logs/src/syslog.rs",
+  "old": "    app.spawn(\"logs.syslog.writer\", writer(app.clone(), writer_queue));\n",
+  "new": "    app.spawn(\"logs.syslog.writer\", writer(app.clone(), writer_queue));\n    drop(state.rules.read());\n",
+  "test": "cargo test -p nocturne-logs --test receiving"
+ },
+ {
+  "name": "a receiver switched off throws away what it had taken",
+  "file": "crates/nocturne-logs/src/syslog.rs",
+  "old": "        drop(messages);\n        drop(held);\n",
+  "new": "        drop(messages);\n        drop(held);\n        if app.state::<LogsState>().syslog.queue.lock().is_none() {\n            return;\n        }\n",
+  "test": "cargo test -p nocturne-logs --test receiving"
+ },
+ {
+  "name": "a no is heard as a yes",
+  "file": "crates/nocturne-assistant/src/turn.rs",
+  "old": "let _ = tx.send(params.allow);",
+  "new": "let _ = tx.send(true);",
+  "test": "cargo test -p nocturne-assistant --test boundary"
+ },
+ {
+  "name": "silence is heard as a yes",
+  "file": "crates/nocturne-assistant/src/turn.rs",
+  "old": "() = tokio::time::sleep(self.timeout) => Some(Answer::Nobody),",
+  "new": "() = tokio::time::sleep(self.timeout) => Some(Answer::Yes),",
+  "test": "cargo test -p nocturne-assistant --test boundary"
+ }
+]
