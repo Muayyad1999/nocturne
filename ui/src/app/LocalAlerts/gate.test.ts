@@ -69,10 +69,6 @@ describe('the sound gate', () => {
     expect(gate.output(20)).toBe(output);
     expect(output?.gain.gain.value).toBeCloseTo(0.04);
 
-    // The alerts' part of the page mounted again finds the audio it has.
-    gate.start({ desktop: false, withoutClick: false });
-    expect(gate.snapshot()).toEqual({ state: 'running', reason: null });
-
     // A page the person already used (a screen mounted after a click) needs no second one.
     const used = setup({ allowed: true, activation: { hasBeenActive: true, isActive: false } });
     used.gate.start({ desktop: false, withoutClick: false });
@@ -152,6 +148,11 @@ describe('the sound gate', () => {
     button.dispatchEvent(new PageEvent('click', { bubbles: true }));
     await vi.advanceTimersByTimeAsync(0);
     expect(gate.snapshot().state).toBe('running');
+
+    // The alerts' part of the page mounted again finds the audio it has, also
+    // in a browser that does not say whether somebody has used the page.
+    gate.start({ desktop: false, withoutClick: false });
+    expect(gate.snapshot()).toEqual({ state: 'running', reason: null });
   });
 
   it('playing without a click is tried only when this screen asks and the policy does not say no', async () => {
@@ -268,24 +269,35 @@ describe('the sound gate', () => {
   });
 
   it('a browser that cannot give the page an audio context now is asked again at the next click', async () => {
-    const audio = fakeAudio({ allowed: true });
-    let refusals = 2;
-    const Limited = function () {
-      refusals -= 1;
-      if (refusals >= 0) throw new DOMException('The number of hardware contexts is at its maximum.', 'NotSupportedError');
-      return new audio.Context();
-    } as unknown as new () => AudioContext;
-    const target = new EventTarget();
-    const gate = createGate({ AudioContext: Limited, userActivation: undefined, getAutoplayPolicy: undefined, target });
-    // Asked for before a click, as this screen may ask, and in vain; the click
-    // is heard all the same.
-    gate.start({ desktop: false, withoutClick: true });
+    /** A browser that refuses the first context it is asked for. */
+    const busy = () => {
+      const audio = fakeAudio({ allowed: true });
+      let refused = false;
+      const Limited = function () {
+        if (refused) return new audio.Context();
+        refused = true;
+        throw new DOMException('The number of hardware contexts is at its maximum.', 'NotSupportedError');
+      } as unknown as new () => AudioContext;
+      const target = new EventTarget();
+      const gate = createGate({ AudioContext: Limited, userActivation: undefined, getAutoplayPolicy: undefined, target });
+      return {
+        gate,
+        async afterAClick() {
+          target.dispatchEvent(new Event('pointerdown'));
+          await vi.advanceTimersByTimeAsync(0);
+          return gate.snapshot().state;
+        },
+      };
+    };
+    // Asked for before a click, as this screen may ask, and in vain: the click is heard all the same.
+    const early = busy();
+    early.gate.start({ desktop: false, withoutClick: true });
     await vi.advanceTimersByTimeAsync(0);
-    expect(gate.snapshot()).toEqual({ state: 'waiting', reason: 'click' });
+    expect(early.gate.snapshot()).toEqual({ state: 'waiting', reason: 'click' });
+    await expect(early.afterAClick()).resolves.toBe('running');
     // "Turn on sound here" is answered, not thrown at.
-    await expect(gate.unlock()).resolves.toBe('waiting');
-    target.dispatchEvent(new Event('pointerdown'));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(gate.snapshot().state).toBe('running');
+    const pressed = busy();
+    await expect(pressed.gate.unlock()).resolves.toBe('waiting');
+    await expect(pressed.afterAClick()).resolves.toBe('running');
   });
 });
