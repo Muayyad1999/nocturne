@@ -202,7 +202,7 @@ fn announced_for(row: &Row<3>, interfaces: &Interfaces) -> Option<u32> {
 
 /// A name up to its last number, and that number: `gigabitEthernet 1/0/` and
 /// 24 of `gigabitEthernet 1/0/24 : copper`.
-fn numbered(name: &str) -> Option<(&str, u32)> {
+pub fn numbered(name: &str) -> Option<(&str, u32)> {
     let end = name.rfind(|c: char| c.is_ascii_digit())? + 1;
     let start = name[..end]
         .rfind(|c: char| !c.is_ascii_digit())

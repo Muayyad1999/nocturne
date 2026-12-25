@@ -189,7 +189,7 @@ impl Interfaces {
             // There is no device without an interface: this one was reached
             // through one.
             return Err(Trouble::Bad(
-                "the agent lists no interfaces, so nothing it says of a port can be tied to one"
+                "the agent answers but lists no interfaces, so nothing it says of a port can be tied to one. Usually that is a community or an SNMPv3 user that is allowed to see only a part of what the agent has: look at its view on the device"
                     .into(),
             ));
         }

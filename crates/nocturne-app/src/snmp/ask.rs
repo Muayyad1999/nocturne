@@ -214,6 +214,20 @@ impl Agent {
         Ok(rows(walk.into_rows()))
     }
 
+    /// Which of these columns have anything in them, whichever tables they
+    /// are of. A request for every few of them: an agent in a small switch
+    /// need not take a longer one than the tables themselves are asked with.
+    pub async fn have_rows(&mut self, columns: &[Oid]) -> Asked<Vec<bool>> {
+        const AT_ONCE: usize = 10;
+        let mut have = Vec::with_capacity(columns.len());
+        for columns in columns.chunks(AT_ONCE) {
+            let mut walk = new_walk(columns, 1)?;
+            while self.step(None, &mut walk).await? {}
+            have.extend(walk.ends().iter().map(|end| *end == Some(WalkEnd::Limit)));
+        }
+        Ok(have)
+    }
+
     async fn walk(
         &mut self,
         scope: Option<&Scope>,

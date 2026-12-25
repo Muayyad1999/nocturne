@@ -15,6 +15,7 @@ use crate::testing::builder;
 use crate::testing::snmp::{COMMUNITY, Host, Mib, Network, collect as collect_from, device};
 
 mod neighbors;
+mod poe;
 
 const CAMERA: &str = "3c:ef:8c:10:20:30";
 const PHONE: &str = "00:1b:21:aa:bb:cc";

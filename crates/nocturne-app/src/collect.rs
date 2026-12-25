@@ -439,6 +439,11 @@ impl Collected {
     }
 }
 
+/// The kinds an agent knows more of than any command prints: what a port
+/// that gives power draws is measured, and `show power inline` has only what
+/// was set aside for it.
+const AGENT_FIRST: [Kind; 2] = [Kind::Poe, Kind::PoeBudget];
+
 /// Read `kinds` from the device and store them; none given = everything that
 /// can be read of it.
 ///
@@ -448,6 +453,9 @@ impl Collected {
 /// long as the command line has never brought it: from the first time it has,
 /// a failed login leaves the last good document and its age rather than
 /// replacing it with another picture of the same thing.
+///
+/// For the kinds of [`AGENT_FIRST`] it is the other way round: the command
+/// line stands in until the agent has brought them once.
 ///
 /// An error means that nothing could be asked at all; what one of the two
 /// could not bring is in the snapshot's problems.
@@ -475,16 +483,65 @@ pub async fn run_within(
         platform = snmp::identify(app, &device).await?;
     }
 
+    let wants = |kind: &Kind| kinds.is_empty() || kinds.contains(kind);
+    let mut collected = Collected::default();
+    // What the agent has been asked for already, and what is its own
+    // whatever the command line reads.
+    let mut asked: Vec<Kind> = Vec::new();
+    let mut its_own: Vec<Kind> = Vec::new();
+    if agent {
+        for kind in AGENT_FIRST {
+            if latest(app, &device.id, kind)?.is_some_and(|stored| !from_a_command_line(&stored)) {
+                its_own.push(kind);
+            }
+        }
+    }
+    if agent
+        && login
+        && reach.cli.is_some()
+        && let Some(platform) = &platform
+    {
+        let line = supported_kinds(platform);
+        let trying: Vec<Kind> = AGENT_FIRST
+            .into_iter()
+            .filter(|kind| wants(kind) && line.contains(kind) && !its_own.contains(kind))
+            .collect();
+        if !trying.is_empty() {
+            // Together with what nobody else can bring: one read of the
+            // agent, and not two.
+            asked = snmp::KINDS
+                .into_iter()
+                .filter(|kind| {
+                    trying.contains(kind)
+                        || wants(kind) && (!line.contains(kind) || its_own.contains(kind))
+                })
+                .collect();
+            over_snmp(
+                app,
+                &device,
+                Some(platform),
+                &asked,
+                &trying,
+                &mut collected,
+            )
+            .await?;
+            its_own.extend(
+                trying
+                    .into_iter()
+                    .filter(|kind| collected.snapshot.has(*kind)),
+            );
+        }
+    }
+
     // What is asked of the command line; `None` as long as only the session
     // itself can say what it reads.
     let of_the_line = |platform: &Platform| -> Vec<Kind> {
         supported_kinds(platform)
             .into_iter()
-            .filter(|kind| kinds.is_empty() || kinds.contains(kind))
+            .filter(|kind| wants(kind) && !its_own.contains(kind))
             .filter(|kind| !reach.unattended || *kind != Kind::Routes)
             .collect()
     };
-    let mut collected = Collected::default();
     let probing = platform.is_none();
     if login
         && !(probing && reach.unattended)
@@ -498,9 +555,9 @@ pub async fn run_within(
         };
         if wanted.as_ref().is_none_or(|wanted| !wanted.is_empty()) {
             let asked = wanted.as_deref().unwrap_or(kinds);
-            match over_cli(app, &device, asked, wait).await {
+            match over_cli(app, &device, asked, &its_own, wait).await {
                 Ok((read, found)) => {
-                    collected.snapshot = read;
+                    collected.snapshot.absorb(read);
                     collected.line = Some(Ok(()));
                     platform = Some(found);
                 }
@@ -513,7 +570,7 @@ pub async fn run_within(
                     .map(|kind| (kind, err.message.clone()))
                     .collect();
                     record_failures(app, &device.id, &failed, over_a_command_line(&device))?;
-                    collected.snapshot.problems = as_problems(failed);
+                    collected.snapshot.problems.extend(as_problems(failed));
                     collected.line = Some(Err(err));
                 }
             }
@@ -530,10 +587,11 @@ pub async fn run_within(
     };
     let mut wanted = Vec::new();
     for kind in snmp::KINDS {
-        if collected.snapshot.has(kind) || !(kinds.is_empty() || kinds.contains(&kind)) {
+        if collected.snapshot.has(kind) || !wants(&kind) || asked.contains(&kind) {
             continue;
         }
-        let owned = line.contains(&kind) || (login && platform.is_none());
+        let owned =
+            !AGENT_FIRST.contains(&kind) && (line.contains(&kind) || (login && platform.is_none()));
         if !owned
             || latest(app, &device.id, kind)?.is_none_or(|stored| !from_a_command_line(&stored))
         {
@@ -554,32 +612,16 @@ pub async fn run_within(
             });
         }
     }
-    if wanted.is_empty() {
-        return Ok(collected);
-    }
-    match over_snmp(app, &device, platform.as_deref(), &wanted).await {
-        Ok(mut read) => {
-            // Why the command line did not bring a kind matters more than that
-            // the agent has none of it either.
-            read.problems.retain(|problem| {
-                problem.code != ProblemCode::Unsupported
-                    || collected
-                        .snapshot
-                        .problems_for(problem.kind)
-                        .next()
-                        .is_none()
-            });
-            collected.snapshot.absorb(read);
-            collected.agent = Some(Ok(()));
-        }
-        Err(err) => {
-            let failed = wanted
-                .into_iter()
-                .map(|kind| (kind, err.message.clone()))
-                .collect();
-            collected.snapshot.problems.extend(as_problems(failed));
-            collected.agent = Some(Err(err));
-        }
+    if !wanted.is_empty() {
+        over_snmp(
+            app,
+            &device,
+            platform.as_deref(),
+            &wanted,
+            &[],
+            &mut collected,
+        )
+        .await?;
     }
     Ok(collected)
 }
@@ -621,11 +663,13 @@ fn has_login(app: &App, device: &Device) -> AppResult<bool> {
 }
 
 /// Open a CLI session to the device, collect, and close it. Gives the
-/// platform the device turned out to be as well.
+/// platform the device turned out to be as well. `kinds` empty = everything
+/// that has commands but `except`, which the agent brings.
 async fn over_cli(
     app: &App,
     device: &Device,
     kinds: &[Kind],
+    except: &[Kind],
     wait: Duration,
 ) -> AppResult<(Snapshot, Arc<Platform>)> {
     let options = CliOptions {
@@ -634,36 +678,76 @@ async fn over_cli(
     };
     let mut cli = connect::cli(app, &device.id, options).await?;
     let platform = cli.platform.clone();
-    let snapshot = run_on(app, &mut cli, kinds).await;
+    let kinds: Vec<Kind> = if kinds.is_empty() && !except.is_empty() {
+        supported_kinds(&platform)
+    } else {
+        kinds.to_vec()
+    }
+    .into_iter()
+    .filter(|kind| !except.contains(kind))
+    .collect();
+    let snapshot = run_on(app, &mut cli, &kinds).await;
     cli.close().await;
     Ok((snapshot?, platform))
 }
 
-/// Ask the device's agent, store what it said and announce it.
+/// Ask the device's agent, store what it said, announce it and add it to
+/// what is `collected`.
+///
+/// What it does not have of the kinds in `trying` is not worth a word: the
+/// command line is asked for those next. An error is one of the store's.
 async fn over_snmp(
     app: &App,
     device: &Device,
     platform: Option<&Platform>,
     kinds: &[Kind],
-) -> AppResult<Snapshot> {
+    trying: &[Kind],
+    collected: &mut Collected,
+) -> AppResult<()> {
     const SOURCE: &str = "snmp";
-    match snmp::read(app, device, platform, kinds).await {
-        Ok(snapshot) => {
+    // An agent that has not answered once in this read is not waited for
+    // another time.
+    let read = match &collected.agent {
+        Some(Err(before)) => Err(before.clone()),
+        _ => snmp::read(app, device, platform, kinds).await,
+    };
+    match read {
+        Ok(mut read) => {
+            let without: Vec<Kind> = trying
+                .iter()
+                .filter(|kind| !read.has(**kind))
+                .copied()
+                .collect();
+            read.problems.retain(|problem| {
+                // Why the command line did not bring a kind matters more than
+                // that the agent has none of it either.
+                let known = collected
+                    .snapshot
+                    .problems_for(problem.kind)
+                    .next()
+                    .is_some();
+                !(without.contains(&problem.kind)
+                    || known && problem.code == ProblemCode::Unsupported)
+            });
             // The reader asks the standard MIBs, which no profile has a say in.
-            let readings = Reading::of(&snapshot, |_| false);
+            let readings = Reading::of(&read, |_| false);
             store_readings(app, &device.id, readings, SOURCE)?;
-            record_failures(app, &device.id, &failed_in(&snapshot), SOURCE)?;
-            Ok(snapshot)
+            record_failures(app, &device.id, &failed_in(&read), SOURCE)?;
+            collected.snapshot.absorb(read);
+            collected.agent = Some(Ok(()));
         }
         Err(err) => {
             let failed: Vec<(Kind, String)> = kinds
                 .iter()
+                .filter(|kind| !trying.contains(kind))
                 .map(|kind| (*kind, err.message.clone()))
                 .collect();
             record_failures(app, &device.id, &failed, SOURCE)?;
-            Err(err)
+            collected.snapshot.problems.extend(as_problems(failed));
+            collected.agent = Some(Err(err));
         }
     }
+    Ok(())
 }
 
 /// The outcome of collecting from one device, for job results.

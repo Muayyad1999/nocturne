@@ -627,3 +627,20 @@ snmp:
       - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.3, is: 1}   # vtpVlanType: ethernet, which leaves out the FDDI and Token Ring VLANs 1002 to 1005
     community: '@{vlan}'
     context: 'vlan-{vlan}'
+
+  # Which port gives power is in the standard table, and what the supply can
+  # give. The watts of a port, and why one is refused, are in Cisco's own
+  # table beside it. In the layout of published recordings of a Catalyst
+  # 2960-X and of a stack of 9200L; nobody has pointed it at a device.
+  poe:
+    - state:
+        - oid: 1.3.6.1.4.1.9.9.402.1.2.1.5           # cpeExtPsePortAdditionalStatus: BITS
+          bits: {0: budget, 1: overload}             # deny: refused for want of power; overdraw: refused because it takes too much
+      allotted_w:
+        - {oid: 1.3.6.1.4.1.9.9.402.1.2.1.7, scale: 0.001}   # cpeExtPsePortPwrAllocated: milliwatts
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.9.9.402.1.2.1.9, scale: 0.001}   # cpeExtPsePortPwrConsumption: milliwatts, as measured
+      entity: 1.3.6.1.4.1.9.9.402.1.2.1.11           # cpeExtPsePortEntPhyIndex
+      supply:
+        allotted_w:
+          - {oid: 1.3.6.1.4.1.9.9.402.1.3.1.4, scale: 0.001}   # cpeExtMainPseUsedPower: milliwatts set aside for ports

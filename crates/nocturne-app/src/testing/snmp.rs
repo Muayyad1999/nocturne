@@ -165,6 +165,32 @@ impl Mib {
         .cell(oids::DOT1D_TP_FDB_STATUS, &index, 3)
     }
 
+    /// A row of `pethPsePortTable`. `status` is its detection status:
+    /// 1 disabled, 2 searching, 3 delivering, 4 fault.
+    pub fn powers(&mut self, group: u32, port: u32, enabled: bool, status: i32) -> &mut Mib {
+        let at = &[group, port];
+        self.cell(
+            oids::PETH_PSE_PORT_ADMIN_ENABLE,
+            at,
+            if enabled { 1 } else { 2 },
+        )
+        .cell(oids::PETH_PSE_PORT_DETECTION_STATUS, at, status)
+        // class0(1): what an agent has for a port that powers nothing, too.
+        .cell(oids::PETH_PSE_PORT_POWER_CLASSIFICATIONS, at, 1)
+    }
+
+    /// A row of `pethMainPseTable`, in watts: a supply that is on.
+    pub fn supply(&mut self, group: u32, capacity: u32, drawn: u32) -> &mut Mib {
+        let at = &[group];
+        self.cell(oids::PETH_MAIN_PSE_POWER, at, Value::Gauge32(capacity))
+            .cell(oids::PETH_MAIN_PSE_OPER_STATUS, at, 1)
+            .cell(
+                oids::PETH_MAIN_PSE_CONSUMPTION_POWER,
+                at,
+                Value::Gauge32(drawn),
+            )
+    }
+
     /// The name the agent announces for one of its ports in LLDP.
     pub fn announced(&mut self, port: u32, name: &str) -> &mut Mib {
         self.cell(oids::LLDP_LOC_PORT_ID_SUBTYPE, &[port], 5).cell(

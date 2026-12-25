@@ -752,10 +752,20 @@ async fn a_component_without_a_sensor_has_no_temperature() {
 // ------------------------------------------------- every built-in block
 
 /// OIDs a built-in block may name although the application's name table
-/// does not know them, each with the reason. Empty: every object named is
-/// known. An entry the table has since learned fails the test, so the list
-/// cannot go stale.
-const UNNAMED: &[(&str, &str)] = &[];
+/// does not know them, each with the reason. An entry the table has since
+/// learned fails the test, so the list cannot go stale.
+const UNNAMED: &[(&str, &str)] = &[
+    ("1.3.6.1.4.1.52642.9.43.1.3.1.1.3", ELSEWHERE),
+    ("1.3.6.1.4.1.52642.9.43.1.3.1.1.2", ELSEWHERE),
+    ("1.3.6.1.4.1.52642.9.43.1.3.1.1.4", ELSEWHERE),
+    ("1.3.6.1.4.1.52642.9.43.1.2.2.1.1.2", ELSEWHERE),
+    ("1.3.6.1.4.1.19829.1.43.1.3.1.1.3", ELSEWHERE),
+    ("1.3.6.1.4.1.19829.1.43.1.3.1.1.2", ELSEWHERE),
+    ("1.3.6.1.4.1.19829.1.43.1.3.1.1.4", ELSEWHERE),
+    ("1.3.6.1.4.1.19829.1.43.1.2.2.1.1.2", ELSEWHERE),
+];
+
+const ELSEWHERE: &str = "an object of VTSS-POE-MIB under the number of who sells the switch: the name table has it once, under the kit's own";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Shape {
@@ -854,7 +864,7 @@ fn judge(oid: &str, shape: Shape, comments: &[(String, String)]) -> Option<Strin
         return Some(format!("`{oid}` is not written on a line of the block"));
     };
     let without_module = described.rsplit("::").next().unwrap_or(&described);
-    if first != without_module && first != bare {
+    if ![without_module, bare, described.as_str()].contains(&first.as_str()) {
         return Some(format!(
             "`{oid}` is {described}, and the comment on its line begins `{first}`"
         ));
@@ -883,6 +893,32 @@ fn every_oid_in_a_built_in_snmp_block_is_the_object_its_comment_names() {
                 checked += 1;
                 if let Some(problem) = judge(&test.oid, Shape::Column, &comments) {
                     failures.push(format!("{}: snmp.mac_per_vlan: {problem}", platform.id()));
+                }
+            }
+        }
+        if block.iter().any(|line| line.trim() == "poe:") {
+            for (index, table) in platform.profile.snmp.poe.iter().enumerate() {
+                let of_ports = table.state.iter().map(|state| state.oid.as_str());
+                let mut asked: Vec<(&str, Shape)> = of_ports
+                    .chain(table.entity.as_deref())
+                    .map(|oid| (oid, Shape::Column))
+                    .collect();
+                let supply = table.supply.iter().flat_map(|supply| supply.lists());
+                for (_, entries) in table.lists().into_iter().chain(supply) {
+                    asked.extend(entries.iter().filter_map(|entry| {
+                        let shape = if entry.is_column() {
+                            Shape::Column
+                        } else {
+                            Shape::Scalar
+                        };
+                        Some((entry.target()?, shape))
+                    }));
+                }
+                for (oid, shape) in asked {
+                    checked += 1;
+                    if let Some(problem) = judge(oid, shape, &comments) {
+                        failures.push(format!("{}: snmp.poe[{index}]: {problem}", platform.id()));
+                    }
                 }
             }
         }
@@ -923,7 +959,7 @@ fn every_oid_in_a_built_in_snmp_block_is_the_object_its_comment_names() {
         }
     }
     assert!(
-        blocks >= 7 && checked >= 25,
+        blocks >= 7 && checked >= 80,
         "only {blocks} blocks and {checked} OIDs were looked at"
     );
     assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
@@ -943,6 +979,36 @@ fn an_oid_excused_from_the_name_table_is_one_the_table_still_does_not_know() {
             "the name table now knows `{oid}`: take it off the list and give it a comment"
         );
     }
+}
+
+#[test]
+fn the_switch_kits_power_tables_are_read_alike_under_each_number_they_stand_under() {
+    let registry = Registry::builtin().0;
+    let generic = registry.get("generic").expect("a built-in profile");
+    let kit = |root: &str| {
+        let root = format!("{root}.43.");
+        let of_the_root: Vec<_> = generic
+            .profile
+            .snmp
+            .poe
+            .iter()
+            .filter(|table| table.state.iter().any(|state| state.oid.starts_with(&root)))
+            .map(|table| {
+                let text = serde_json::to_string(table).unwrap();
+                assert_eq!(
+                    text.matches("1.3.6.1.4.1.").count(),
+                    text.matches(&root).count(),
+                    "a table under two numbers: {text}"
+                );
+                text.replace(&root, "")
+            })
+            .collect();
+        assert_eq!(of_the_root.len(), 1, "under {root}");
+        of_the_root
+    };
+    let own = kit("1.3.6.1.4.1.6603.1");
+    assert_eq!(own, kit("1.3.6.1.4.1.52642.9"));
+    assert_eq!(own, kit("1.3.6.1.4.1.19829.1"));
 }
 
 #[tokio::test(start_paused = true)]

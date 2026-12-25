@@ -29,6 +29,7 @@ mod ask;
 mod bridge;
 pub mod interfaces;
 mod neighbors;
+mod poe;
 pub mod session;
 mod text;
 
@@ -53,7 +54,13 @@ use crate::{inventory, profiles};
 pub use session::SnmpState;
 
 /// The kinds an agent can be asked for, in the order it is asked.
-pub const KINDS: [Kind; 3] = [Kind::MacTable, Kind::Arp, Kind::Neighbors];
+pub const KINDS: [Kind; 5] = [
+    Kind::MacTable,
+    Kind::Arp,
+    Kind::Neighbors,
+    Kind::Poe,
+    Kind::PoeBudget,
+];
 
 /// What an agent answered: the rows, or that it has no such table — which is
 /// not the same as a table with nothing in it.
@@ -94,11 +101,17 @@ pub async fn read(
     let long = interfaces::long_names(app, device);
     // What is said of a device nobody has a profile for: agents of makes
     // unknown share their makers' MIBs with ones that are known.
-    let unknown = profiles::registry(app).get(GENERIC);
-    let spec = platform
-        .or(unknown.as_deref())
+    let unknown = profiles::registry(app)
+        .get(GENERIC)
         .map(|platform| platform.profile.snmp.clone())
         .unwrap_or_default();
+    let mut spec =
+        platform.map_or_else(|| unknown.clone(), |platform| platform.profile.snmp.clone());
+    if spec.poe.is_empty() {
+        // One request says which of these an agent has, so a type of device
+        // that names none is asked for all that are known.
+        spec.poe = unknown.poe;
+    }
     read_from(agent, spec, long, kinds).await
 }
 
@@ -194,6 +207,14 @@ async fn read_from(
                 let answer = reader.neighbors().await;
                 snapshot.neighbors = settle.answer(answer, &mut reader.missing);
             }
+            Kind::Poe => {
+                let answer = reader.poe().await;
+                snapshot.poe = settle.answer(answer, &mut reader.missing);
+            }
+            Kind::PoeBudget => {
+                let answer = reader.poe_budget().await;
+                snapshot.poe_budget = settle.answer(answer, &mut reader.missing);
+            }
             _ => {}
         }
     }
@@ -256,6 +277,12 @@ fn unsupported(kind: Kind) -> &'static str {
         Kind::Arp => "the agent has no ARP table: it does not serve IP-MIB",
         Kind::Neighbors => {
             "the agent has no table of neighbours: it serves neither LLDP-MIB nor CISCO-CDP-MIB"
+        }
+        Kind::Poe => {
+            "the agent says of no port that it can give power: it serves neither POWER-ETHERNET-MIB nor a table of its maker's that the device's type knows"
+        }
+        Kind::PoeBudget => {
+            "the agent says of no supply for Power over Ethernet what it can give or what is drawn from it"
         }
         _ => "this is not read over SNMP",
     }

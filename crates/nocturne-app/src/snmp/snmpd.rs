@@ -311,3 +311,59 @@ async fn a_neighbour_served_by_net_snmp_is_on_the_port_the_agent_calls_by_that_n
         })]
     );
 }
+
+/// The objects are those of POWER-ETHERNET-MIB and VTSS-POE-MIB; the switch
+/// they describe is made up.
+#[tokio::test]
+async fn a_powered_port_served_by_net_snmp_is_one_row_of_the_standard_and_the_makers_table() {
+    let wired = |name: &str| {
+        std::fs::read_to_string(format!("/sys/class/net/{name}/type"))
+            .is_ok_and(|kind| kind.trim() == "1")
+    };
+    let Some((index, name)) = interfaces().into_iter().rfind(|(_, name)| wired(name)) else {
+        eprintln!("this machine has no Ethernet interface: skipping this test");
+        return;
+    };
+    let mut tables = String::new();
+    let mut serve = |oid: String, value: i64| {
+        let _ = writeln!(tables, "override 1.3.6.1.{oid} integer {value}");
+    };
+    // The standard table calls it port 7, as the bridge does: it may give
+    // power, does, and to a device of class 3. Its supply has 120 W.
+    serve("2.1.17.1.4.1.2.7".into(), i64::from(index));
+    serve("2.1.105.1.1.1.3.1.7".into(), 1);
+    serve("2.1.105.1.1.1.6.1.7".into(), 3);
+    serve("2.1.105.1.1.1.10.1.7".into(), 4);
+    serve("2.1.105.1.3.1.1.2.1".into(), 120);
+    serve("2.1.105.1.3.1.1.3.1".into(), 1);
+    serve("2.1.105.1.3.1.1.4.1".into(), 7);
+    // The maker's has the tenths of a watt, by ifIndex.
+    serve(format!("4.1.6603.1.43.1.3.1.1.3.{index}"), 3);
+    serve(format!("4.1.6603.1.43.1.3.1.1.4.{index}"), 64);
+
+    let Some(agent) = start(&tables) else { return };
+    let (app, id) = app_for(&agent).await;
+    let kinds = json!(["poe", "poe_budget"]);
+    let Some(device) = collect_when_ready(&app, &id, kinds.clone()).await else {
+        return;
+    };
+    if device["problems"][0]["code"] == "unsupported" {
+        eprintln!("this snmpd is built without `override`: skipping the assertions of this test");
+        return;
+    }
+    assert_eq!(device["collected"], kinds, "{device}");
+    assert_eq!(device["problems"], json!([]));
+    assert_eq!(
+        rows(&app, &id, "poe").await,
+        [json!({
+            "interface": name, "enabled": true, "delivering": true, "class": 3,
+            "drawn_w": 6.4, "allotted_w": null, "group": "1", "fault": "",
+        })]
+    );
+    assert_eq!(
+        rows(&app, &id, "poe_budget").await,
+        [json!({
+            "group": "1", "capacity_w": 120.0, "allotted_w": null, "drawn_w": 7.0, "state": "on",
+        })]
+    );
+}

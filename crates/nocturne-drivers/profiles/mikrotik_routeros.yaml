@@ -503,3 +503,28 @@ snmp:
       scale: 0.1
       label: cpu-temperature
       fallback: true
+  # Which ports give power, and how much. RouterOS has no standard table of
+  # them, and no figure for the supply. Its power column is in tenths of a
+  # watt: a published recording of an RB5009 has 91 there beside 48.7 V and
+  # 184 mA.
+  poe:
+    - rows: if_index
+      state:
+        - oid: 1.3.6.1.4.1.14988.1.1.15.1.1.3       # mtxrPOEStatus
+          values:
+            1: disabled
+            2: idle                                 # waitingForLoad
+            3: delivering                           # poweredOn
+            4: overload
+            5: short_circuit
+            6: fault                                # voltageTooLow
+            7: fault                                # currentTooLow
+            8: "off"                                # powerReset: somebody has it switched off for a moment
+            9: fault                                # voltageTooHigh
+            10: fault                               # controllerError
+            12: fault                               # poeInDetected: what is on it gives power itself
+            13: fault                               # noValidPsu
+            15: fault                               # lowVoltageTooLow
+            # controllerUpgrade(11) and controllerInit(14) say nothing of the port.
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.14988.1.1.15.1.1.6, scale: 0.1}   # mtxrPOEPower: tenths of a watt

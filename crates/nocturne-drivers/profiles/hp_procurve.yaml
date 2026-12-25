@@ -319,3 +319,11 @@ snmp:
       si_scale: 1.3.6.1.2.1.99.1.1.1.2          # entPhySensorScale
       precision: 1.3.6.1.2.1.99.1.1.1.3         # entPhySensorPrecision
       absent: [-1000000000, 1000000000]         # RFC 3433: underflow and overflow markers
+  # The watts of a port, beside the standard table that says which one gives
+  # power. Written from HP-ICF-POE-MIB (revision 2021-01-20) alone: the
+  # published recordings of ProCurve switches do not have these rows. The first is the
+  # newer object; a switch without it has the second.
+  poe:
+    - drawn_w:
+        - {oid: 1.3.6.1.4.1.11.2.14.11.1.9.1.1.1.8, scale: 0.001}   # hpicfPoePethPsePortActualPower: milliwatts "drained by the device connected to this port"
+        - {oid: 1.3.6.1.4.1.11.2.14.11.1.9.1.1.1.3, scale: 0.001}   # hpicfPoePethPsePortPower: milliwatts "supplied at this port"

@@ -80,3 +80,172 @@ snmp:
       - {oid: 1.3.6.1.4.1.9.9.46.1.3.1.1.3, is: 1}   # vtpVlanType: ethernet
     community: '@{vlan}'
     context: 'vlan-{vlan}'
+
+  # Power over Ethernet, by the makers whose tables have a figure for each
+  # port. An agent is asked once which of these tables it has. The standard
+  # table (POWER-ETHERNET-MIB) needs nothing here.
+  poe:
+    # The switch software kit of Vitesse, now Microchip's: the managed ONV
+    # switches of the 33, 36 and 38 series run it, and so do switches of
+    # several other names. Written from VTSS-POE-MIB and never tried on a
+    # device: published recordings of such switches do not have these rows.
+    # The tables stand under the number of the kit or of who sells it, which
+    # is not always the one in sysObjectID, so all three known are tried.
+    # Never read, let alone write, the port settings beside them
+    # (….43.1.2.3): a write there switches a camera off.
+    - rows: if_index
+      state:
+        - oid: 1.3.6.1.4.1.6603.1.43.1.3.1.1.3   # vtssPoeStatusInterfaceCurrentState
+          values:
+            0: none                                 # notSupported
+            1: budget                               # budgetExceeded
+            2: idle                                 # noPoweredDevice
+            3: delivering
+            4: "off"
+            5: overload
+            7: disabled
+      class:
+        - {oid: 1.3.6.1.4.1.6603.1.43.1.3.1.1.2, absent: [-1]}   # vtssPoeStatusInterfacePDClass
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.6603.1.43.1.3.1.1.4, scale: 0.1}   # vtssPoeStatusInterfacePowerConsumption: tenths of a watt
+      supply:
+        capacity_w: [1.3.6.1.4.1.6603.1.43.1.2.2.1.1.2]   # vtssPoeConfigSwitchParamMaxPower: watts, one row per switch
+    # The same tables where FS has them.
+    - rows: if_index
+      state:
+        - oid: 1.3.6.1.4.1.52642.9.43.1.3.1.1.3
+          values:
+            0: none                                 # notSupported
+            1: budget                               # budgetExceeded
+            2: idle                                 # noPoweredDevice
+            3: delivering
+            4: "off"
+            5: overload
+            7: disabled
+      class:
+        - {oid: 1.3.6.1.4.1.52642.9.43.1.3.1.1.2, absent: [-1]}
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.52642.9.43.1.3.1.1.4, scale: 0.1}
+      supply:
+        capacity_w: [1.3.6.1.4.1.52642.9.43.1.2.2.1.1.2]
+    # The same tables where Bitstream has them.
+    - rows: if_index
+      state:
+        - oid: 1.3.6.1.4.1.19829.1.43.1.3.1.1.3
+          values:
+            0: none                                 # notSupported
+            1: budget                               # budgetExceeded
+            2: idle                                 # noPoweredDevice
+            3: delivering
+            4: "off"
+            5: overload
+            7: disabled
+      class:
+        - {oid: 1.3.6.1.4.1.19829.1.43.1.3.1.1.2, absent: [-1]}
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.19829.1.43.1.3.1.1.4, scale: 0.1}
+      supply:
+        capacity_w: [1.3.6.1.4.1.19829.1.43.1.2.2.1.1.2]
+    # MikroTik, for its switches that run SwOS and not RouterOS.
+    - rows: if_index
+      state:
+        - oid: 1.3.6.1.4.1.14988.1.1.15.1.1.3       # mtxrPOEStatus
+          values:
+            1: disabled
+            2: idle                                 # waitingForLoad
+            3: delivering                           # poweredOn
+            4: overload
+            5: short_circuit
+            6: fault                                # voltageTooLow
+            7: fault                                # currentTooLow
+            8: "off"                                # powerReset: somebody has it switched off for a moment
+            9: fault                                # voltageTooHigh
+            10: fault                               # controllerError
+            12: fault                               # poeInDetected: what is on it gives power itself
+            13: fault                               # noValidPsu
+            15: fault                               # lowVoltageTooLow
+            # controllerUpgrade(11) and controllerInit(14) say nothing of the port.
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.14988.1.1.15.1.1.6, scale: 0.1}   # mtxrPOEPower: tenths of a watt
+    # TP-Link JetStream. The rows are numbered by the port alone, from 1.
+    # In the layout of published recordings of a T2500G-10MPS and an SG2218P.
+    - state:
+        - oid: 1.3.6.1.4.1.11863.6.56.1.1.2.1.1.2   # tpPoePortStatus
+          values: {0: disabled, 1: enabled}
+        - oid: 1.3.6.1.4.1.11863.6.56.1.1.2.1.1.11  # tpPoePowerStatus
+          values:
+            0: "off"
+            1: idle                                 # turning-on
+            2: delivering
+            3: overload
+            4: short_circuit
+            5: fault                                # nonstandard-pd
+            6: fault                                # voltage-high
+            7: fault                                # voltage-low
+            8: fault                                # hardware-fault
+            9: fault                                # overtemperature
+      class:
+        - {oid: 1.3.6.1.4.1.11863.6.56.1.1.2.1.1.10, absent: [7]}   # tpPoeClass: 7 is "not defined"
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.11863.6.56.1.1.2.1.1.7, scale: 0.1}   # tpPoePower: tenths of a watt
+      supply:
+        capacity_w:
+          - {oid: 1.3.6.1.4.1.11863.6.56.1.1.1.1.0, scale: 0.1}   # tpSystemPowerLimit.0: tenths of a watt
+        drawn_w:
+          - {oid: 1.3.6.1.4.1.11863.6.56.1.1.1.3.0, scale: 0.1}   # tpSystemPowerConsumption.0: tenths of a watt
+    # Huawei, in the layout of published recordings of an S5720 and others.
+    - rows: if_index
+      state:
+        - oid: 1.3.6.1.4.1.2011.5.25.195.3.1.3      # hwPoePortEnable
+          values: {1: enabled, 2: disabled}
+        - oid: 1.3.6.1.4.1.2011.5.25.195.3.1.6      # hwPoePortPowerOnStatus: a text
+          values: {"on": delivering, "off": "off"}
+      class:
+        - {oid: 1.3.6.1.4.1.2011.5.25.195.3.1.8, absent: [255]}   # hwPoePortPdClass
+      allotted_w:
+        - {oid: 1.3.6.1.4.1.2011.5.25.195.3.1.9, scale: 0.001}   # hwPoePortReferencePower: milliwatts
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.2011.5.25.195.3.1.10, scale: 0.001}   # hwPoePortConsumingPower: milliwatts
+      supply:
+        capacity_w:
+          - {oid: 1.3.6.1.4.1.2011.5.25.195.2.1.2, scale: 0.001}   # hwPoeSlotMaximumPower: milliwatts, one row per slot
+        allotted_w:
+          - {oid: 1.3.6.1.4.1.2011.5.25.195.2.1.4, scale: 0.001}   # hwPoeSlotReferencePower: milliwatts
+        drawn_w:
+          - {oid: 1.3.6.1.4.1.2011.5.25.195.2.1.5, scale: 0.001}   # hwPoeSlotConsumingPower: milliwatts
+    # Switches on Marvell's software, Eltex among them, and Cisco's small
+    # business series, which has the same table under its own number. Whether
+    # a port gives power is in the standard table.
+    - drawn_w:
+        - {oid: 1.3.6.1.4.1.89.108.1.1.5, scale: 0.001}   # MARVELL-POE-MIB::rlPethPsePortOutputPower: milliwatts
+    - drawn_w:
+        - {oid: 1.3.6.1.4.1.9.6.1.101.108.1.1.5, scale: 0.001}   # CISCOSB-POE-MIB::rlPethPsePortOutputPower: milliwatts
+    # Foundry, later Brocade, now Ruckus ICX, in the layout of a published
+    # recording of a FastIron. The watts a port may take at most are left out:
+    # a limit is not what the supply has set aside.
+    - rows: if_index
+      state:
+        - oid: 1.3.6.1.4.1.1991.1.1.2.14.2.2.1.2    # snAgentPoePortControl
+          values: {1: none, 2: disabled, 3: enabled, 4: enabled}   # other, disable, enable, enableLegacyDevice
+      class:
+        - 1.3.6.1.4.1.1991.1.1.2.14.2.2.1.4         # snAgentPoePortClass
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.1991.1.1.2.14.2.2.1.6, scale: 0.001}   # snAgentPoePortConsumed: milliwatts
+      supply:
+        capacity_w:
+          - {oid: 1.3.6.1.4.1.1991.1.1.2.14.4.1.1.2, scale: 0.001}   # snAgentPoeUnitPowerCapacityTotal: milliwatts, one row per unit
+    # Cisco and HP ProCurve, for a switch of theirs that nobody has named.
+    - state:
+        - oid: 1.3.6.1.4.1.9.9.402.1.2.1.5          # cpeExtPsePortAdditionalStatus: BITS
+          bits: {0: budget, 1: overload}            # deny: refused for want of power; overdraw: refused because it takes too much
+      allotted_w:
+        - {oid: 1.3.6.1.4.1.9.9.402.1.2.1.7, scale: 0.001}   # cpeExtPsePortPwrAllocated: milliwatts
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.9.9.402.1.2.1.9, scale: 0.001}   # cpeExtPsePortPwrConsumption: milliwatts, as measured
+      entity: 1.3.6.1.4.1.9.9.402.1.2.1.11          # cpeExtPsePortEntPhyIndex
+      supply:
+        allotted_w:
+          - {oid: 1.3.6.1.4.1.9.9.402.1.3.1.4, scale: 0.001}   # cpeExtMainPseUsedPower: milliwatts set aside for ports
+    - drawn_w:
+        - {oid: 1.3.6.1.4.1.11.2.14.11.1.9.1.1.1.8, scale: 0.001}   # hpicfPoePethPsePortActualPower: milliwatts "drained by the device connected to this port"
+        - {oid: 1.3.6.1.4.1.11.2.14.11.1.9.1.1.1.3, scale: 0.001}   # hpicfPoePethPsePortPower: milliwatts "supplied at this port"

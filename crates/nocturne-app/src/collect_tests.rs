@@ -25,13 +25,23 @@ collect:
       map: {vlan: vlan, mac: 'mac | mac', kind: 'kind | lower', interface: port}
 "#;
 
+/// The same type with a command for Power over Ethernet, which prints what is
+/// set aside for a port and not what it draws.
+const AND_POWER: &str = r#"  poe:
+    - command: show power inline
+      parser: {regex: '(?m)^(?P<port>\S+)\s+auto\s+(?P<state>on|off)\s+(?P<watts>[\d.]+)\s*$'}
+      map: {interface: port, enabled: 'true', delivering: "state == 'on'", allotted_w: 'watts | num'}
+"#;
+
 /// A switch with a command line and an agent, which say different things
 /// about its one host, so that it shows which of them was asked.
 struct Both {
     app: App,
     id: String,
     fake: FakeDevice,
-    _host: Host,
+    host: Host,
+    /// What the agent serves.
+    mib: Mib,
 }
 
 impl Both {
@@ -79,7 +89,8 @@ impl Both {
             app,
             id: device["id"].as_str().unwrap().to_string(),
             fake,
-            _host: host,
+            host,
+            mib,
         }
     }
 
@@ -88,6 +99,47 @@ impl Both {
             json!({"name": "login", "username": "admin", "password": "pw", "enable_secret": "ena"}),
         )
         .await
+    }
+
+    /// The switch gives power, and has a command that says so.
+    async fn powered() -> Both {
+        let both = Both::new().await;
+        profiles::save(&both.app, &format!("{WITH_MACS}{AND_POWER}")).unwrap();
+        both.fake.with(|state| {
+            state
+                .outputs
+                .insert("show power inline".into(), "Gi0/1 auto on 15.4".into());
+        });
+        both
+    }
+
+    /// From now on the agent says so too, with what the port draws.
+    fn agent_measures(&mut self) {
+        self.mib
+            .powers(1, 1, true, 3)
+            // cpeExtPsePortPwrConsumption. This type of device says nothing of
+            // such tables, so its agent is asked for every known one.
+            .cell("1.3.6.1.4.1.9.9.402.1.2.1.9", &[1, 1], 6_400);
+        self.host.show(&self.mib);
+    }
+
+    /// Take the agent off the network, or put it back.
+    fn silence_agent(&self, silent: bool) {
+        self.host.line.unplug(silent);
+        // Where no answer comes there is no point in waiting for a slow one.
+        self.app
+            .state::<snmp::session::SnmpState>()
+            .set_timeout(if silent {
+                Duration::from_millis(200)
+            } else {
+                snmp::session::TIMEOUT
+            });
+    }
+
+    /// How often the switch was asked on its command line.
+    fn typed(&self, command: &str) -> usize {
+        self.fake
+            .with(|state| state.seen.iter().filter(|seen| *seen == command).count())
     }
 
     /// Whether the switch lets anybody in.
@@ -174,6 +226,100 @@ async fn the_agent_stands_in_until_the_command_line_has_brought_a_kind_once() {
     both.admits(false);
     both.collect(json!(["mac_table"])).await;
     assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+}
+
+#[tokio::test]
+async fn what_a_port_draws_is_the_agents_to_say_although_a_command_has_a_picture_of_its_own() {
+    let mut both = Both::powered().await;
+    both.agent_measures();
+    let outcome = both.collect(json!(["mac_table", "poe"])).await;
+    assert_eq!(outcome["collected"], json!(["mac_table", "poe"]));
+    assert_eq!(outcome["problems"], json!([]));
+    assert_eq!(both.source(Kind::MacTable).as_deref(), Some("cli"));
+    let measured = both.stored(Kind::Poe).unwrap();
+    assert_eq!(measured.source, "snmp");
+    assert_eq!(measured.rows[0]["drawn_w"], 6.4);
+    assert_eq!(both.typed("show power inline"), 0, "it was not needed");
+
+    // An agent that has gone silent does not hand the kind back: what was
+    // measured stays, with its age, and is not swapped for the other picture.
+    both.silence_agent(true);
+    let outcome = both.collect(json!(["poe"])).await;
+    assert_eq!(outcome["collected"], json!([]), "{outcome}");
+    assert_eq!(both.stored(Kind::Poe).unwrap(), measured);
+    assert_eq!(both.typed("show power inline"), 0);
+    let failed = failures(&both.app, Some(&both.id), Some(Kind::Poe)).unwrap();
+    assert_eq!(failed[0].source, "snmp");
+    assert_eq!(failed[0].last_good_at, Some(measured.collected_at));
+    // Nor does a read of everything there is.
+    both.collect(json!([])).await;
+    assert_eq!(both.stored(Kind::Poe).unwrap(), measured);
+    assert_eq!(both.typed("show power inline"), 0);
+}
+
+#[tokio::test]
+async fn the_command_line_says_which_port_gives_power_until_the_agent_has_once() {
+    let mut both = Both::powered().await;
+    // This agent has no table of such ports. That is not worth a word.
+    let outcome = both.collect(json!(["poe"])).await;
+    assert_eq!(outcome["collected"], json!(["poe"]), "{outcome}");
+    assert_eq!(outcome["problems"], json!([]), "{outcome}");
+    assert_eq!(failures(&both.app, None, None).unwrap(), []);
+    let printed = both.stored(Kind::Poe).unwrap();
+    assert_eq!(printed.source, "cli");
+    assert_eq!(printed.rows[0]["allotted_w"], 15.4);
+    assert_eq!(printed.rows[0]["drawn_w"], Value::Null);
+
+    // One that is silent leaves it to the command line too.
+    both.silence_agent(true);
+    let outcome = both.collect(json!(["poe"])).await;
+    assert_eq!(outcome["collected"], json!(["poe"]), "{outcome}");
+    assert_eq!(both.source(Kind::Poe).as_deref(), Some("cli"));
+    both.silence_agent(false);
+
+    // Newer software on the switch: its agent measures now. It is asked even
+    // where nobody may log in.
+    both.agent_measures();
+    let agent_only = Reach {
+        cli: None,
+        ..Reach::default()
+    };
+    run_within(&both.app, &both.id, &[Kind::Poe], agent_only)
+        .await
+        .unwrap();
+    assert_eq!(both.source(Kind::Poe).as_deref(), Some("snmp"));
+    let before = both.typed("show power inline");
+    both.collect(json!([])).await;
+    assert_eq!(both.source(Kind::Poe).as_deref(), Some("snmp"));
+    assert_eq!(both.typed("show power inline"), before);
+}
+
+#[tokio::test]
+async fn an_agent_that_does_not_answer_is_waited_for_once_in_a_read() {
+    let both = Both::powered().await;
+    both.admits(false);
+    both.silence_agent(true);
+    let asked = || both.host.line.asked();
+    both.collect(json!(["arp"])).await;
+    let once = asked();
+    assert!(once > 0);
+    // PoE before the command line is asked, the MAC table after nobody could
+    // log in: it is the same agent.
+    let outcome = both.collect(json!(["poe", "arp", "mac_table"])).await;
+    assert_eq!(asked() - once, once, "{outcome}");
+    let failed: Vec<(Kind, String)> = failures(&both.app, Some(&both.id), None)
+        .unwrap()
+        .into_iter()
+        .map(|failure| (failure.kind, failure.source))
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            (Kind::MacTable, "snmp".to_string()),
+            (Kind::Arp, "snmp".to_string()),
+            (Kind::Poe, "cli".to_string()),
+        ]
+    );
 }
 
 #[tokio::test]
