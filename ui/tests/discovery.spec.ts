@@ -176,6 +176,11 @@ async function expectReadable(table: Locator, columns: readonly string[]): Promi
   }
 }
 
+/** The characters a device sent, not what the interface's face makes of them: `x86` after a digit is not `×86`. */
+async function expectAsItWasSaid(text: Locator): Promise<void> {
+  await expect(text).toHaveCSS('font-variant-ligatures', 'none');
+}
+
 async function newScan(page: Page): Promise<Locator> {
   // The page header's: an empty scan offers the same action in its own words.
   await page.getByRole('banner').getByRole('button', { name: 'New scan', exact: true }).click();
@@ -361,12 +366,14 @@ test('a sweep finds a host that answers SNMP and nothing else, and says so', asy
   await expect(line).toContainText('ups-server-room');
   await expect(line).toContainText('Linux · from SNMP');
   await expectReadable(finds(page), TOLD_APART_BY);
+  await expectAsItWasSaid(line);
   // One packet: the GET it was found by.
   await expect(view).toContainText('Probes sent1');
 
   const detail = await openFind(page, AGENT);
   await expect(detail).toContainText('answered SNMP; no echo request was sent and no TCP port was tried');
   await expect(detail).toContainText(`On UDP port${agent.port}`);
+  await expectAsItWasSaid(detail.getByText('with sysDescr'));
   await expect(detail).not.toContainText(COMMUNITY);
   // Its monitoring will ask where it answered, not on the usual port.
   await detail.getByRole('button', { name: 'Add to the inventory…' }).click();
@@ -374,6 +381,7 @@ test('a sweep finds a host that answers SNMP and nothing else, and says so', asy
   const wouldBe = add.getByRole('table', { name: 'What would be created' });
   await expect(wouldBe).toContainText(`None · ping, SNMP :${agent.port}`);
   await expectReadable(wouldBe, ['Address', 'Outcome']);
+  await expectAsItWasSaid(wouldBe);
   await add.getByRole('button', { name: 'Add 1 device' }).click();
   await expect(page.getByRole('dialog', { name: 'Added 1 device' })).toBeVisible();
   const device = (await rpc<DeviceRow[]>('devices.list')).find((entry) => entry.address === AGENT);

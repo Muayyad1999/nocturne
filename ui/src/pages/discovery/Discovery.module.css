@@ -6,6 +6,9 @@
   flex-direction: column;
   gap: var(--sp-12);
   min-height: 0;
+  /* Device text in the interface's face: its ligatures would show the
+     "x86" of a Linux box as "×86", and "->" as an arrow. */
+  font-variant-ligatures: none;
 }
 
 .body {

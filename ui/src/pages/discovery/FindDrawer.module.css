@@ -4,6 +4,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-20);
+  /* As on the page: what a device said, letter by letter. */
+  font-variant-ligatures: none;
 }
 
 .section {
