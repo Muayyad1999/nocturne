@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 /// Values so well known that telling the model "this is a default" leaks
@@ -192,11 +192,12 @@ impl Redactor {
     }
 
     /// Add platform-specific rules (from device profiles). A rule should name
-    /// its secret group `secret`; without one the whole match is hidden.
+    /// its secret group `secret`; without one the whole match is hidden. In a
+    /// rule `^` and `$` are the ends of a line, whatever ends it.
     pub fn with_rules<S: AsRef<str>>(patterns: &[S]) -> Result<Redactor, regex::Error> {
         let extra = patterns
             .iter()
-            .map(|pattern| Regex::new(pattern.as_ref()))
+            .map(|pattern| per_line(pattern.as_ref()))
             .collect::<Result<_, _>>()?;
         Ok(Redactor {
             extra,
@@ -275,6 +276,22 @@ impl Redactor {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+/// A device type's rule, compiled to read each line of a text.
+///
+/// Whoever writes one writes it for a line of configuration, and says where
+/// the value ends with a `$`. To the regex engine that is the end of the
+/// *text* unless it is told otherwise, so such a rule used to find a key on
+/// the last line of a configuration and on none before it: in the middle of
+/// one, `server-private … key 7 …` reached the model whole. The author of a
+/// rule is not asked to know that. `\r\n` counts as a line's end too, because
+/// that is what a session prints and what a file from Windows holds.
+fn per_line(pattern: &str) -> Result<Regex, regex::Error> {
+    RegexBuilder::new(pattern)
+        .multi_line(true)
+        .crlf(true)
+        .build()
 }
 
 fn apply(rule: &Regex, text: &str, table: &mut Table) -> String {
@@ -381,6 +398,75 @@ mod tests {
             hidden,
             "a careless rule should make no difference to the result"
         );
+    }
+
+    /// Three rules as the IOS family of device types has them: written for one
+    /// line of a configuration, with `$` for the end of that line and no flag
+    /// that says so.
+    const WRITTEN_FOR_A_LINE: &[&str] = &[
+        r"\bkey (?:\d+ )?(?P<secret>\S+)\s*$",
+        r"md5 (?:\d+ )?(?P<secret>\S+)\s*$",
+        r"pre-shared-key (?:\S+ )*?(?P<secret>\S+)\s*$",
+    ];
+
+    #[test]
+    fn a_device_types_rule_reads_every_line_of_a_configuration_and_not_only_its_last() {
+        let config = "\
+aaa group server radius CAMPUS
+ server-private 10.1.1.1 auth-port 1812 acct-port 1813 key 7 0822455D0A16
+ deadtime 5
+aaa server radius dynamic-author
+ client 10.1.1.2 server-key 7 13061E010803
+ port 3799
+crypto keyring BRANCHES
+ pre-shared-key address 10.0.0.1 key SharedSecret9
+interface Vlan10
+ ip address 10.1.1.254 255.255.255.0
+";
+        for config in [config.to_string(), config.replace('\n', "\r\n")] {
+            let redactor = Redactor::with_rules(WRITTEN_FOR_A_LINE).unwrap();
+            let hidden = redactor.redact(&config);
+            // A type 7 value is not a hash: anybody turns it back in a second.
+            for secret in ["0822455D0A16", "13061E010803", "SharedSecret9"] {
+                assert!(!hidden.contains(secret), "`{secret}` is shown:\n{hidden}");
+            }
+            for kept in [
+                " server-private 10.1.1.1 auth-port 1812 acct-port 1813 key 7 <secret:",
+                " client 10.1.1.2 server-key 7 <secret:",
+                " deadtime 5",
+                " port 3799",
+                "interface Vlan10",
+                " ip address 10.1.1.254 255.255.255.0",
+            ] {
+                assert!(hidden.contains(kept), "`{kept}` is gone:\n{hidden}");
+            }
+            assert_eq!(
+                redactor.restore(&hidden).text,
+                config,
+                "every line comes back as it was, its line end included"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_with_flags_of_its_own_reads_every_line_whatever_ends_it() {
+        // The second says itself that it reads lines. A `$` straight after
+        // the value still has to be told that a line can end in `\r\n`.
+        for rule in [
+            r"(?i)^\s*WLAN-KEY (?P<secret>\S+)$",
+            r"(?im)^\s*WLAN-KEY (?P<secret>\S+)$",
+            r"^\s*wlan-key (?P<secret>\S+)$",
+        ] {
+            for end in ["\n", "\r\n"] {
+                let config = ["hostname AP1", " wlan-key lowercasewlankey", "end", ""].join(end);
+                let hidden = Redactor::with_rules(&[rule]).unwrap().redact(&config);
+                assert_eq!(
+                    hidden,
+                    ["hostname AP1", " wlan-key <secret:1>", "end", ""].join(end),
+                    "`{rule}`, lines ending in {end:?}"
+                );
+            }
+        }
     }
 
     #[test]
