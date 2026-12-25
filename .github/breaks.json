@@ -1,0 +1,163 @@
+[
+ {
+  "name": "an outline of a lab pushes one of the real sites out",
+  "file": "crates/nocturne-topology/src/export/mod.rs",
+  "old": "        one_in\n            .is_some()\n            .cmp(&other_in.is_some())\n",
+  "new": "        other_in\n            .is_some()\n            .cmp(&one_in.is_some())\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "the smaller outline wins, whoever's it is",
+  "file": "crates/nocturne-topology/src/export/mod.rs",
+  "old": "        one_in\n            .is_some()\n            .cmp(&other_in.is_some())\n            .then(one.area()",
+  "new": "        std::cmp::Ordering::Equal\n            .then(one.area()",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "the text formats do not put a lab in a box",
+  "file": "crates/nocturne-topology/src/export/mod.rs",
+  "old": "    if !real && labs.len() < 2 {",
+  "new": "    if !real || labs.len() < 9 {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "an address goes to the first device in the store that has it",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "    if found.network().is_none() || !found.address.eq_ignore_ascii_case(wanted) {",
+  "new": "    if !found.id.is_empty() || !found.address.eq_ignore_ascii_case(wanted) {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "no device is the first simulated one",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "    if wanted.is_empty() {\n        // A simulated",
+  "new": "    if wanted == \"-\" {\n        // A simulated",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "of two devices with one address the first is taken",
+  "file": "crates/nocturne-topology/src/data.rs",
+  "old": "            _ => Owner::Several(ids),",
+  "new": "            [first, ..] => Owner::Device(first),",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "a view of one lab has a real part",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "            None => options.filter.lab_id.is_none(),",
+  "new": "            None => true,",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "the wiring of every lab is every lab's",
+  "file": "crates/nocturne-topology/src/graph.rs",
+  "old": "row.get(\"lab_id\").and_then(Value::as_str) == Some(this.lab_id.as_str());",
+  "new": "row.get(\"lab_id\").and_then(Value::as_str).is_some_and(|_| !this.lab_id.is_empty());",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "every warning is shown with every device",
+  "file": "crates/nocturne-topology/src/warning.rs",
+  "old": "            About::Devices(devices) => devices.contains(device_id),",
+  "new": "            About::Devices(devices) => !devices.is_empty() || !device_id.is_empty(),",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "sightings in the wrong order",
+  "file": "crates/nocturne-topology/src/endpoints.rs",
+  "old": "    devices.sort_by_cached_key(|id| (collected.name_of(id).to_lowercase(), *id));",
+  "new": "    devices.sort_by_cached_key(|id| std::cmp::Reverse((collected.name_of(id).to_lowercase(), *id)));",
+  "test": "cargo test -p nocturne-topology --lib"
+ },
+ {
+  "name": "places stored under a former id are forgotten",
+  "file": "crates/nocturne-topology/src/views.rs",
+  "old": "    keep_former_places(graph, &mut stored);\n",
+  "new": "    let _ = (keep_former_places as fn(&Graph, &mut BTreeMap<String, Position>), &mut stored);\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "the middle of a radial drawing is whoever comes first",
+  "file": "crates/nocturne-topology/src/api.rs",
+  "old": "        .or_else(|| first(&|node| node.network.is_none() && named(node)))\n",
+  "new": "        .or_else(|| first(&|node| node.network.is_some() && named(node)))\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "nothing makes room for what a person placed",
+  "file": "crates/nocturne-topology/src/layout.rs",
+  "old": "        make_room(&mut block, &own, &taken);\n",
+  "new": "        let _ = (make_room as fn(&mut Positions, &Positions, &Positions), &taken);\n",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "all snapshots count against one limit",
+  "file": "crates/nocturne-topology/src/history.rs",
+  "old": "        let before = stored.remove(&snapshot.lab_id).unwrap_or_default();",
+  "new": "        let before: Vec<Snapshot> = std::mem::take(&mut stored).into_values().flatten().collect();",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "the snapshots of a deleted lab stay",
+  "file": "crates/nocturne-topology/src/history.rs",
+  "old": "    for old in stored.into_values().flatten() {",
+  "new": "    for old in stored.into_values().flatten().take(0) {",
+  "test": "cargo test -p nocturne-topology --lib -- scenarios"
+ },
+ {
+  "name": "links are looked for among the devices of all networks",
+  "file": "crates/nocturne-insights/src/links.rs",
+  "old": "    let mut links: Vec<Link> = by_network(devices)\n",
+  "new": "    let mut links: Vec<Link> = [devices.iter().collect::<Vec<_>>()]\n",
+  "test": "cargo test -p nocturne-insights --test apart --"
+ },
+ {
+  "name": "the software of a lab counts for what most devices run (unit test)",
+  "file": "crates/nocturne-insights/src/checks/fleet.rs",
+  "old": "    for devices in world.networks() {\n        software_of",
+  "new": "    for devices in [world.devices.iter().collect::<Vec<_>>()] {\n        software_of",
+  "test": "cargo test -p nocturne-insights --lib --"
+ },
+ {
+  "name": "the names a lab gives its VLANs count (unit test)",
+  "file": "crates/nocturne-insights/src/checks/l2.rs",
+  "old": "    for devices in world.networks() {\n        vlan_names_of",
+  "new": "    for devices in [world.devices.iter().collect::<Vec<_>>()] {\n        vlan_names_of",
+  "test": "cargo test -p nocturne-insights --lib --"
+ },
+ {
+  "name": "somebody trying a lab reads about networks",
+  "file": "ui/src/pages/topology/network.ts",
+  "old": "  return network ? there < devices.length : there === 0 && devices.length > 0;",
+  "new": "  return there >= 0;",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "the line of numbers does not say that devices are simulated",
+  "file": "ui/src/pages/topology/network.ts",
+  "old": "  if (inLabs.length === 0 || inLabs.length === devices.length) return null;",
+  "new": "  if (inLabs.length >= 0) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "a site named after its lab is said twice",
+  "file": "ui/src/pages/topology/graph.ts",
+  "old": "      if (words(seen.label) !== words(group.label)) seen.label",
+  "new": "      if (seen.label !== group.label) seen.label",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "a person is told to add what only a lab has seen",
+  "file": "ui/src/pages/topology/session.ts",
+  "old": "  if (node.network) {\n    return `${node.name} is something",
+  "new": "  if (node.network && false) {\n    return `${node.name} is something",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ },
+ {
+  "name": "any refusal is taken for an answer about a network",
+  "file": "ui/src/pages/topology/network.ts",
+  "old": "  if (asked === undefined || !Array.isArray(alsoIn)) return null;",
+  "new": "  if (!Array.isArray(alsoIn)) return { network: null, alsoIn: [] };\n  if (asked === undefined) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/topology"
+ }
+]
