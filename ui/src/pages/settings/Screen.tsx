@@ -20,6 +20,7 @@ import type { ChannelRow, ScreenSettings, ScreenSound, Severity, Weekday } from 
 import {
   askForBrowserNotifications,
   canKeepOwnSound,
+  chooseVoice,
   MUTE_CHOICES,
   muteThisScreen,
   OWN_SOUND_MAX_BYTES,
@@ -267,10 +268,17 @@ function useSteadyWhilePressed(moment: Moment): Moment {
 /** A time of day, as the status bar writes it: `14:30`. */
 const hhmm = (at: number) => formatTime(at).slice(0, 5);
 
-/** Until when this screen is muted, in words; null when it is not. */
+const LONGEST_MUTE_MS = Math.max(...MUTE_CHOICES.map(({ ms }) => (ms === 'manual' ? 0 : ms)));
+
+/**
+ * Until when this screen is muted, in words; null when it is not. One with
+ * more than the longest mute left was chosen on a clock put right since, and
+ * silences nothing.
+ */
 function mutedUntil({ muted_until: until }: ThisScreenPrefs): string | null {
   if (until === 'manual') return 'until you unmute it';
-  return until !== null && until > Date.now() ? `until ${hhmm(until)}` : null;
+  const left = (until ?? 0) - Date.now();
+  return until !== null && left > 0 && left <= LONGEST_MUTE_MS ? `until ${hhmm(until)}` : null;
 }
 
 interface Line {
@@ -737,16 +745,6 @@ const isEnglish = (lang: string) => /^en(?:[-_]|$)/i.test(lang);
 /** Android writes `en_GB`. */
 const languageOf = ({ lang }: SpeechSynthesisVoice) => lang.replace('_', '-');
 
-/**
- * The voice that speaks while none is chosen: the first local English one,
- * Nocturne's lines being English, else the first. It is the rule of
- * `chooseVoice` (`LocalAlerts/speech.ts`), which is not exported;
- * `Screen.test.tsx` holds the two together.
- */
-export function automaticVoice<V extends { lang: string }>(voices: readonly V[]): V | undefined {
-  return voices.find(({ lang }) => isEnglish(lang)) ?? voices[0];
-}
-
 function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: readonly ScreenChannel[] | undefined }) {
   const voices = useLocalVoices();
   const [waited, setWaited] = useState(() => performance.now() - LOADED_AT > VOICES_LATE_MS);
@@ -758,9 +756,9 @@ function Speech({ prefs, change, saved, desktop, ringing }: Part & { ringing: re
   }, []);
 
   const none = voices === null || (voices.length === 0 && waited);
-  const chosen = voices?.find(({ voiceURI }) => voiceURI === prefs.voice);
-  const gone = prefs.voice !== null && Boolean(voices?.length) && !chosen;
-  const voice = chosen ?? automaticVoice(voices ?? []);
+  /** The one that speaks here now. */
+  const voice = chooseVoice(voices ?? [], prefs.voice);
+  const gone = voice !== null && prefs.voice !== null && voice.voiceURI !== prefs.voice;
 
   const say = async (voice: SpeechSynthesisVoice) => {
     setSaying(true);
@@ -837,7 +835,7 @@ function VoiceOptions({ voices, gone }: { voices: readonly SpeechSynthesisVoice[
   ];
   return (
     <>
-      <option value={AUTOMATIC}>Automatic ({automaticVoice(voices)?.name})</option>
+      <option value={AUTOMATIC}>Automatic ({chooseVoice(voices, null)?.name})</option>
       {gone !== null && (
         <option value={gone} disabled>
           The voice chosen before
@@ -1039,7 +1037,7 @@ function OwnSound({ prefs, change, saved, desktop }: Part) {
           help={
             own
               ? `${own.name}: ${formatDuration(own.duration_ms)}, ${formatBytes(own.bytes)}. This ${keeper} keeps a copy, which never leaves it.`
-              : `None yet. At most ${formatDuration(OWN_SOUND_MAX_MS)} and ${formatBytes(OWN_SOUND_MAX_BYTES)}. This ${keeper} keeps a copy, which never leaves it.`
+              : `None yet. At most ${OWN_SOUND_MAX_MS / 1_000} seconds and ${formatBytes(OWN_SOUND_MAX_BYTES)}. This ${keeper} keeps a copy, which never leaves it.`
           }
           error={refusal ?? problem ?? undefined}
         >

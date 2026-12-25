@@ -16,7 +16,6 @@ import type { AppEvent } from '@/api/events';
 import type { ChannelRow } from '@/api/types/monitor';
 import { fakeActivation, fakeAudio, fakeBroadcast, fakeSpeech, fullStorage } from '@/app/LocalAlerts/fakes.fixture';
 import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
-import { chooseVoice } from '@/app/LocalAlerts/speech';
 import type { ThisScreenPrefs } from '@/app/LocalAlerts';
 
 const engine = vi.hoisted(() => ({
@@ -550,6 +549,9 @@ describe('Settings → This screen', () => {
         'Sound off here',
         `The volume below is 0, so nothing is played or spoken here. ${off} This screen is also muted until 04:00.`,
       ],
+      // Longer than any mute there is: chosen on a wrong clock, and over. Nothing is said of it, and there is nothing to undo.
+      [{ muted_until: NOW + 5 * 3_600_000 }, [builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
+      [{ muted_until: NOW - 1 }, [builtin], 'Sound on', 'An alert on Nocturne screens makes its sound here.'],
       [{}, [night], 'Quiet hours', `Quiet now: Night shift until 07:00 (critical alerts still sound). ${off}`],
       [
         {},
@@ -580,7 +582,7 @@ describe('Settings → This screen', () => {
       await changeChannels(...rows);
       expect(cardSays()).toEqual([label, text]);
       // What keeps sound back can be undone from here, and only what would sound can be muted.
-      expect(Boolean(button('Unmute')), label).toBe(Boolean(prefs.muted_until));
+      expect(Boolean(button('Unmute')), label).toBe(/^Muted|also muted/.test(`${label}${text}`));
       expect(Boolean(button('Mute here')), label).toBe(/^(Sound on|Muted|Quiet hours)/.test(label));
     }
 
@@ -817,13 +819,7 @@ describe('Settings → This screen', () => {
   });
 
   it('the voice called automatic is the one an alert is said with', async () => {
-    const { automaticVoice } = await import('./Screen');
-    const [anna, thomas, samantha, daniel] = [voice('Anna', 'de-DE'), voice('Thomas', 'fr-FR'), voice('Samantha', 'en_US'), voice('Daniel', 'en')];
-    for (const voices of [[], [anna], [anna, thomas], [anna, samantha, daniel], [daniel, samantha], [voice('Enga', 'enq'), samantha]]) {
-      expect(automaticVoice(voices)).toBe(chooseVoice(voices, null) ?? undefined);
-    }
-
-    const speech = speaks([anna, samantha, daniel]);
+    const speech = speaks([voice('Anna', 'de-DE'), voice('Samantha', 'en_US'), voice('Daniel', 'en')]);
     channels(screenChannel('builtin.screens', {}, { speak: true }));
     activation.use();
     await open();
@@ -908,7 +904,7 @@ describe('Settings → This screen', () => {
   it('a sound of one’s own is kept, played, replaced with its severities, and removed after a question', async () => {
     const files = keepsFiles();
     await open();
-    expect(help('Sound file')).toBe('None yet. At most 15s and 2 MiB. This browser keeps a copy, which never leaves it.');
+    expect(help('Sound file')).toBe('None yet. At most 15 seconds and 2 MiB. This browser keeps a copy, which never leaves it.');
     expect(box('Critical')).toBeUndefined();
     await choose(soundFile('gong.ogg', '2.4'));
     expect(kept()?.own_sound).toEqual({ name: 'gong.ogg', bytes: 3, duration_ms: 2_400, severities: ['critical', 'high'] });
