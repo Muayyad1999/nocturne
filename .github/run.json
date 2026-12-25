@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test -p nocturne-assistant --test reach", "cargo test -p nocturne-suite --test assistant_tools"], "tests": [], "keep": []}
