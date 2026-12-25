@@ -189,6 +189,20 @@ async function newScan(page: Page): Promise<Locator> {
   return drawer;
 }
 
+/**
+ * What the dialog after an add says of a device: its name, which is a link to
+ * it, and its address. The name is the one the engine gave, whatever that is:
+ * this machine's resolver has a say in it, and some answer every address of
+ * the loopback network with a name.
+ */
+async function expectListedAsAdded(added: Locator, address: string): Promise<void> {
+  const line = added.getByRole('list', { name: 'Added' }).getByRole('listitem').filter({ hasText: address });
+  await expect(line).toBeVisible();
+  const device = (await rpc<DeviceRow[]>('devices.list')).find((entry) => entry.address === address);
+  expect(device, `the device at ${address}`).toBeDefined();
+  await expect(line.getByRole('link', { name: device?.name, exact: true })).toBeVisible();
+}
+
 async function scansKept(): Promise<Scan[]> {
   return rpc<Scan[]>('discovery.scans', { limit: 200 });
 }
@@ -263,7 +277,7 @@ test('a sweep finds the lab consoles on loopback, and only what is chosen is add
   await expect(add).toContainText('1 device will be added');
   await add.getByRole('button', { name: 'Add 1 device' }).click();
   const added = page.getByRole('dialog', { name: 'Added 1 device' });
-  await expect(added.getByRole('link', { name: SSH_CONSOLE })).toBeVisible();
+  await expectListedAsAdded(added, SSH_CONSOLE);
   await added.getByRole('button', { name: 'Close' }).first().click();
   await expect(row(page, SSH_CONSOLE)).toContainText('In the inventory');
 
@@ -329,8 +343,8 @@ test('every new find is added at once when that is what is asked for, and nothin
   await expect(preview).not.toContainText(SSH_CONSOLE);
   await add.getByRole('button', { name: 'Add 2 devices' }).click();
   const added = page.getByRole('dialog', { name: 'Added 2 devices' });
-  await expect(added.getByRole('link', { name: TELNET_CONSOLE })).toBeVisible();
-  await expect(added.getByRole('link', { name: OTHER_CONSOLE })).toBeVisible();
+  await expectListedAsAdded(added, TELNET_CONSOLE);
+  await expectListedAsAdded(added, OTHER_CONSOLE);
   await added.getByRole('button', { name: 'Close' }).first().click();
   expect((await rpc<DeviceRow[]>('devices.list')).length).toBe(before + 2);
 

@@ -83,9 +83,10 @@ The counters on a scan's record are what the scan saw **when it ran**. They
 are written about once a second while it runs (so a scan the process did not
 live to finish still says how far it got, and closes as `failed` at the next
 start with its finds counted) and are final when it ends. Where a find stands
-*now* is `discovery.scan_get`'s to say: `device_id` and `ignored` are
-re-evaluated on every read. `planned` is the addresses a sweep set out to
-probe, or the addresses the devices a crawl read had in their tables;
+*now* is `discovery.scan_get`'s to say: `device_id`, `ignored` and the name
+it would get are re-evaluated on every read. `planned` is the addresses a
+sweep set out to probe, or the addresses the devices a crawl read named:
+more than its finds when there were more of them than it may probe;
 `probes_sent` counts what was sent, not what was still queued when the scan
 was stopped; `devices_read` and `devices_failed` are a crawl's coverage — what
 a device that could not be read knows is missing from the finds.
@@ -96,7 +97,9 @@ a device that could not be read knows is missing from the finds.
   exceed `max_hosts`, include multicast/broadcast/unspecified addresses, or
   are not private/link-local **unless** `allow_public: true` is passed
   explicitly (and the job log says so): sweeping the Internet from a NOC
-  workstation is never what the user meant.
+  workstation is never what the user meant. An IPv4 address in IPv6 spelling
+  (`::ffff:10.0.0.1`) is that IPv4 address, in a target, on the never-scan
+  and the ignore list and in a device's tables alike: it is the same host.
 * Pipeline per address, bounded concurrency: echo → port check → SNMP with
   every credential the request names, in order, until one answers
   (`sysDescr/sysObjectID/sysName/sysUpTime`) — asked of **every** address,
@@ -110,12 +113,22 @@ a device that could not be read knows is missing from the finds.
   (the UI shows "unknown device", the terminal still works with `generic`).
   A role is suggested only from the capabilities a managed device's
   neighbour table reported (a crawl); never from open ports or `sysDescr`.
-* `discovery.add`: creates devices through `inventory::create` (name =
-  sysName, else reverse-DNS short name, else the address; a name that a
-  device or an earlier row of the same import has gets the address appended,
-  with that reason as evidence), sets `profile`, `monitor.snmp` + the SNMP
-  credential that answered, transport `ssh` when 22 is open else `telnet`
-  when 23 is open else `none`. It does not log in anywhere. It acts on the
+* A find's **name** (`suggested.name`) is what the device calls itself
+  (sysName), else the first label of its reverse-DNS name, else its address;
+  always one line of at most 255 characters, whatever an agent says. A
+  resolver may give many addresses one name (a wildcard record, a provider's
+  generic name): one that several finds of a scan have in reverse DNS gets the
+  address appended on each of them, and `localhost`, which every machine calls
+  itself, is no name at all. The evidence says which it was.
+* `discovery.add`: creates devices through `inventory::create`, under the
+  names above. Names in the inventory are unique: one that a device already
+  has gets the address appended, and of several rows that would join under one
+  name each does, with that reason as evidence; a row that is skipped takes
+  no name. (Nothing left to call it, because another device has the name with
+  the address too: skipped, and the reason says which to rename.) It sets
+  `profile`, `monitor.snmp` + the SNMP credential that answered, transport
+  `ssh` when 22 is open else `telnet` when 23 is open else `none`. It does not
+  log in anywhere. It acts on the
   `addresses` named, or on every new find with `all: true`; an empty list
   without `all` (or both at once) is refused as `invalid`, so a selection
   filtered down to nothing adds nothing. `defaults.monitor: false` adds the
@@ -130,23 +143,27 @@ a device that could not be read knows is missing from the finds.
   one was.
 * **Crawl**: for each seed device, `collect::run` neighbours, its ARP cache
   (`use_arp`, on unless switched off; the first 256 entries) and on request
-  its routes' next hops (`use_routes`; the first 128). Each address not yet
-  in the inventory becomes a candidate, probed like a scan host (at most 4096
-  per crawl, up to `concurrency` at the same time, reported in the order of
-  the tables); with `add: true` candidates that are positively identified as
-  network devices are added (with the seed's credential and site) and crawled
-  in turn until `depth`. Never crawls into a device it could not identify,
-  never tries credentials the user did not list, records the path (`path:
-  [seed, …]`, and `told_by`: the device, the table and the interfaces) for
-  every found device. Only a neighbour table names the device at the other
-  end (`reported_name`); a route says which network lies behind its next hop
-  (`prefix`). An address is reported once per crawl (per lab, see
-  below). A device that cannot be read is said in the log and counted
-  (`devices_failed`); the crawl carries on.
+  its routes' next hops (`use_routes`; the first 128); the job log says when a
+  table was longer. Each address not yet in the inventory becomes a
+  candidate, probed like a scan host (up to `concurrency` at the same time,
+  reported in the order of the tables). A crawl probes at most as many as a
+  scan may cover, the settings' `max_hosts`: past that a candidate is sent
+  nothing and is not among the finds, the job log and `planned` say how many
+  there were, and what is managed is still read. With `add: true` candidates
+  that are positively identified as network devices are added (with the
+  seed's credential and site) once their level is probed — only then does it
+  show which of them share a name — and crawled in turn until `depth`. Never
+  crawls into a device it could not identify, never tries credentials the user
+  did not list, records the path (`path: [seed, …]`, and `told_by`: the
+  device, the table and the interfaces) for every found device. Only a
+  neighbour table names the device at the other end (`reported_name`); a
+  route says which network lies behind its next hop (`prefix`). An address is
+  reported once per crawl (per lab, see below). A device that cannot be read
+  is said in the log and counted (`devices_failed`); the crawl carries on.
 * **A stopped scan keeps what it found.** Cancelling the job of a sweep or a
-  crawl stops the sending at once, in the middle of a probe too; the record
-  closes as `cancelled` with its finds and counters, and
-  `discovery.finished` says so.
+  crawl stops the sending at once, in the middle of a probe too, and the
+  asking of the resolver after it; the record closes as `cancelled` with its
+  finds and counters, and `discovery.finished` says so.
 * **A lab device's neighbours are inside its lab.** A candidate a lab device
   (`lab` set, transport `sim`; or an inventory device that reaches a console
   the lab feature serves, see below) reported gets `lab_id` and is never sent
@@ -182,6 +199,10 @@ a device that could not be read knows is missing from the finds.
   `forbidden`), is reported but sent nothing, with the reason as evidence:
   `address`/`settings`, or `address`/`user` when the settings allow public
   space and the crawl did not ask for it.
+* A long list of targets, or of devices to crawl from, is named in short in
+  the job's title and the audit entry's sentence. The audit entry and the
+  scan's record have all the targets; a crawl's record names the first 20
+  devices and says how many more there were.
 * Results are stored per scan (documents; keep the last 20 scans).
 * Every mutation is audited when it changed something: `discovery.scan`,
   `.crawl`, `.add`, `.ignore`, `.unignore`, `.scan_delete`.
@@ -203,6 +224,11 @@ and each value is brought into range when it is read: `max_hosts` 4096
 (≤ 65536), `rate` 500 (≤ 20000), `concurrency` 64 (≤ 512), `timeout_ms` 800
 (50–30000), `ports` `"22,23,80,443,161,8291"`, `allow_public` false,
 `never_scan` [], `keep_scans` 20 (≤ 200), `max_crawl_depth` 3 (≤ 8).
+`settings.set` refuses (`invalid`) what a scan could not read: a value of the
+wrong kind, a `never_scan` entry that is no address or block, ports that are
+no ports. Should the section hold such a value all the same, no scan starts
+and none is pruned until it is put right: a leash that cannot be read is not
+the same as none.
 
 ## Tests
 
@@ -211,7 +237,9 @@ against local fixtures: a TCP listener that prints an SSH banner, the
 in-crate SNMP `Agent` answering sysDescr of a known platform (register a test
 profile with `detect:` rules), a dead address; a host that answers SNMP
 only; `device_id` matching by address and by collected interface IP, and
-never across the lab/real-network line; `discovery.add` naming, duplicates,
+never across the lab/real-network line; naming when a resolver gives many
+addresses one name, or `localhost`, and in a scan kept from before; limits
+that cannot be read; `discovery.add` naming, duplicates,
 transport choice, monitor/SNMP wiring (and `monitor: false`), ignored
 addresses, an empty selection refused and `all: true`; evidence sources that
 never cite a probe that was not sent; crawl over three fake devices whose
@@ -222,7 +250,8 @@ that parses them; a crawl from devices on the real network (fakes served over
 SSH on loopback) and from lab devices (fakes behind the simulator), the
 latter sending no packet at all, also when a lab console is reached over SSH
 like any device; the leash on crawl candidates; cancellation mid-scan, of a
-sweep and of a crawl; how many candidates a crawl probes at once; the cap on
+sweep (while it asks the resolver too) and of a crawl; how many candidates a
+crawl probes at once and in all; the cap on
 `discovery.found`; rate limiting (count probes per second with an injected
 probe layer) and the count of what was really sent; the audit entry of
 `scan_delete`; a scan interrupted by a restart.

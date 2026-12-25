@@ -143,10 +143,12 @@ The open scan: header with the targets, kind, state, when, and the counters
 of the scan as it ran (a sweep: planned, probed, answered; a crawl: devices
 read, finds, probed; both: identified, new then, probes sent). A crawl that
 could not read a device says how many, because what those know is missing
-from the finds. While it runs: the job's progress (`jobs.changed`), finds
+from the finds; so does one that was told of more addresses than it may
+probe. While it runs: the job's progress (`jobs.changed`), finds
 appearing as `discovery.found` arrives (and, past the engine's cap on those
-events, from `discovery.progress` and re-reads), the job log on request, and
-**Stop** (`jobs.cancel`; what was found is kept). The finds table: address
+events, from `discovery.progress` and re-reads; a filtered list is always
+what the engine answers, read again as finds arrive), the job log on request,
+and **Stop** (`jobs.cancel`; what was found is kept). The finds table: address
 (mono), how it answered (`via`, RTT), its own name (sysName) and its
 reverse-DNS name as two claims, what it is (the matched device type and how
 it matched, or *Unknown device* — never a guess from ports, MAC vendor or a

@@ -195,7 +195,7 @@ export interface Found {
 export interface Scan {
   id: string;
   kind: ScanKind;
-  /** The target expression as typed, or the seed devices of a crawl. */
+  /** The target expression as typed, however long, or the seed devices of a crawl: the first 20, and how many more. */
   targets: string;
   note: string;
   job_id: string;
@@ -203,7 +203,10 @@ export interface Scan {
   finished_at: number | null;
   state: ScanState;
   error: string | null;
-  /** Sweep: addresses it set out to probe. Crawl: addresses the devices read named. */
+  /**
+   * Sweep: addresses it set out to probe. Crawl: addresses the devices read
+   * named, which is more than `found` when it may not probe that many.
+   */
   planned: number;
   /** Addresses something was sent to. */
   probed: number;
@@ -280,8 +283,9 @@ export interface ScanRequest {
  * device's own credential. A candidate on the real network that is not in the
  * inventory is probed exactly like a scan host and never logged into; nothing
  * is sent to one inside a lab, in the settings' `never_scan` list, or in
- * public space that was not asked for. Without `add` the crawl can only read
- * devices the user already manages, so that is as far as it goes.
+ * public space that was not asked for. At most `max_hosts` are probed, as in a
+ * sweep; what is beyond that is not among the finds. Without `add` the crawl
+ * can only read devices the user already manages, so that is as far as it goes.
  */
 export interface CrawlRequest {
   /** Devices to start from. Left out = every device in the inventory; an empty list is refused. */
@@ -326,8 +330,9 @@ export interface ScansParams {
  * `discovery.scan_get` — a scan and its finds, while it runs as well as
  * after. Params `ScanGetParams`, result `ScanGetResult`.
  *
- * `device_id` and `ignored` are re-evaluated on every read, so a scan from
- * last week reflects the inventory and the ignore list as they are now.
+ * `device_id`, `ignored` and the name each would get are re-evaluated on
+ * every read, so a scan from last week reflects the inventory and the ignore
+ * list as they are now.
  */
 export interface ScanGetParams {
   scan_id: string;
@@ -403,7 +408,10 @@ export interface AddParams {
 /** One device that would be created. */
 export interface PreviewRow {
   address: string;
-  /** Unique in the inventory: a clashing name gets the address appended. */
+  /**
+   * Unique in the inventory: one that a device has already gets the address
+   * appended, and so does each of several rows that would join under one name.
+   */
   name: string;
   profile: string;
   transport: SuggestedTransport;
@@ -511,8 +519,10 @@ export interface Suggestions {
 
 /**
  * The `discovery` settings section (`settings.get` / `settings.set`). These
- * are the bounds on what a sweep may touch: a request can ask for less, never
- * more, and every value is clamped when it is read.
+ * are the bounds on what a scan may touch: a request can ask for less, never
+ * more, and every value is clamped when it is read. A write that no scan could
+ * read (`invalid`) is refused: a value of the wrong kind, a block that is
+ * none, ports that are none.
  */
 export interface DiscoverySettings {
   /** The most addresses one scan may cover. Default 4096, at most 65536. */

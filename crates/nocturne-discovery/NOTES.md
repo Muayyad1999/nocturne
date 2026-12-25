@@ -89,9 +89,13 @@ Written in full at the top of `lib.rs`; in short:
   `add: true`. Reading a device Nocturne has not been allowed to add would
   mean logging into something the user never approved.
 * **ARP and route tables are capped per device** (256 ARP entries, 128 next
-  hops, 4096 candidates per crawl) and the job log says when a cap bit. A
-  distribution switch knows thousands of workstations; a crawl is for finding
-  the network.
+  hops), and a crawl probes at most `max_hosts` addresses, the leash of every
+  scan (it had a number of its own, 4096, whatever the settings said). The job
+  log says when a cap bit, and `Scan.planned` counts the addresses named, so
+  the difference from `found` is what was left out. The cap leaves out one
+  address, not what follows it in the tables: a managed device costs no probe
+  and is read all the same. A distribution switch knows thousands of
+  workstations; a crawl is for finding the network.
 * **The rate limit wraps the call sites, not the probe implementation**, so it
   bounds the real probes and anything a test injects, and it is scheduled on
   tokio's clock — which is how
@@ -103,6 +107,13 @@ Written in full at the top of `lib.rs`; in short:
   log says so and `discovery.progress {probed, found, streaming: false}`
   carries the counters while the finds stay in `discovery.scan_get`. The
   event bus is shared with every other window.
+* **The neighbour table's finds are finds like any other.** They go the same
+  way as the sweep's (`scan::report`: live set, events, the cap on them); a
+  /22 of machines that drop every probe used to send a thousand events at
+  once. Their names are asked for as many at a time as the scan probes,
+  because a resolver that does not know an address may only let the time run
+  out (1.5 s each, one after another, was 25 minutes for that /22), and the
+  asking ends when the scan is stopped.
 * **A running scan keeps its finds in memory and flushes them every 750 ms**;
   `scan_get` serves the live set while it runs and the stored document after,
   so a reader cannot tell the difference. Rewriting one document per
@@ -111,9 +122,9 @@ Written in full at the top of `lib.rs`; in short:
   `total`), because a /16 can answer tens of thousands of times. The contract
   named no paging; the defaults are generous enough that a caller written
   against it still works.
-* **`device_id` and `ignored` are re-evaluated on every read** of a scan, and
-  on `preview`/`add`. A find is a record of what answered, not of what
-  Nocturne managed at the time.
+* **`device_id`, `ignored` and the suggested name are re-evaluated on every
+  read** of a scan, and on `preview`/`add`. A find is a record of what
+  answered, not of what Nocturne managed at the time.
 * **A scan deleted while it runs stays deleted**: the job updates its record
   in place (`db::update_scan`) and drops its results when the record is gone.
   Scans left `running` by a killed process are marked `failed` at start-up,
@@ -218,12 +229,33 @@ Written in full at the top of `lib.rs`; in short:
   device, an empty list is refused (`Option<Vec<String>>`, because serde
   cannot tell the two apart otherwise). And what is named twice is added, or
   crawled from, once.
-* **Only a find that is added takes a name.** Names in the inventory are
-  unique, so a second `CORE1` gets its address appended; a find the import
-  skips used to take the name all the same, and the one that was added then
-  carried an address in its name because of a device that never came to be.
-  The evidence says who has the name: a device that exists, or another one of
-  the same import.
+* **A name that several addresses share names none of them.** Resolvers give
+  whole ranges one name (a wildcard PTR, a provider's generic one), and answer
+  `localhost` for all of 127.0.0.0/8. The first such find used to join as
+  `localhost` and the others as `localhost (address)`, so which one had the
+  bare name was an accident of order. Now the finds of a scan are named
+  together (`identify::name_together`, on every read, because which names are
+  shared shows only among all of them): a shared reverse-DNS name carries the
+  address on every one, and `localhost` is not a name. What a device calls
+  itself (sysName) stays the suggestion as it is; two devices that call
+  themselves the same are told apart when they join.
+* **Only a find that is added takes a name** (`add::Names`, for an import and
+  for a crawl that adds). Names in the inventory are unique, so one that
+  exists gets the address appended, and so does each of several that would
+  join under one name; a find the import skips takes none. A crawl therefore
+  adds at the end of a level, when it has seen all of them. The evidence says
+  who has the name: a device that exists, or others of the same import.
+* **What an agent says is text of its choosing.** A sysName may hold line
+  breaks and be as long as a datagram, and it becomes a device's name and a
+  line of its notes: `identify::one_line`.
+* **One host, one spelling.** `::ffff:10.0.0.1` is 10.0.0.1 to the socket that
+  is opened to it, so it is on the never-scan list, on the ignore list and in
+  the finds as well (`targets::canonical`). A device's table, or a target,
+  written the long way used to walk past the list.
+* **Settings that cannot be read stop a scan.** One value of the wrong kind in
+  the section used to mean the defaults for all of it, and the default
+  never-scan list is empty. `settings::check_write` keeps such a value out;
+  `DiscoverySettings::load` refuses to start on one that is there already.
 * **The search looks through what the rows show**, the inventory's name of a
   managed device, its neighbour's word for it and who told us included: in a
   crawl's finds those are the names there are.

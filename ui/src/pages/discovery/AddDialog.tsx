@@ -3,9 +3,9 @@
  *
  * `discovery.preview` and `discovery.add` take the same parameters, so the
  * table here is exactly what the add will do — the names it will give
- * (a clashing one gets the address appended), the device type, the
- * transport, how it will be monitored, and every row it will skip with the
- * engine's reason. The credential attached is not tried: that would be a
+ * (one that is taken, or that several rows would get, has the address
+ * appended), the device type, the transport, how it will be monitored, and
+ * every row it will skip with the engine's reason. The credential attached is not tried: that would be a
  * login, and the first login is the person's own act.
  *
  * What is added is what the person ticked, or every new find when they asked
