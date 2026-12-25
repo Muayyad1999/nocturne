@@ -641,10 +641,11 @@ HTTP (a server started with `--allow-insecure-http`) the tabs elect over a
 `BroadcastChannel` named `nocturne.screen` (a heartbeat each second; of the
 tabs whose audio runs, the one clicked last plays, else the one with the
 lowest id; a tab answers another's heartbeat, since a hidden tab's own timer
-may run only once a minute). A browser that has locks and refuses them to
-the page (site data blocked) is treated as one that has none. Where neither
-exists every tab plays, and the settings say so. The desktop application has
-one window and elects nothing. What has been played is shared between tabs
+may run only once a minute and a tab just opened must know at once who
+plays). A browser that has locks and refuses them to the page (site data
+blocked) is treated as one that has none. Where neither exists every tab
+plays, and the settings say so. The desktop application has one window and
+elects nothing. What has been played is shared between tabs
 (`nocturne.screen.heard` in `localStorage`: alert id → the last slot this
 screen is done with, how often it sounded and when, pruned of alerts no longer
 ringing), so a tab that takes over does not play again what another tab
@@ -656,11 +657,11 @@ page remembers itself until it is closed.
 On start, on reconnect and after `events.lagged`, the screen reads
 `alerts.list {state: "firing", limit: 2000}` and the channels again and
 rebuilds what rings; a read that fails is made again, after two seconds and
-then less and less often, up to once a minute. A page may have read the list
-before its event stream was open, and no event tells it of an alert raised in
-between, so it reads the list again when the stream opens for the first time
-too. It plays only the slot engine time is in, and an alert without repeats
-only if its notice went out in the last two minutes and
+then less and less often, up to once a minute. A page may have read them
+before its event stream was open, and no event tells it of an alert raised or
+a channel edited in between, so it reads both again when the stream opens for
+the first time too. It plays only the slot engine time is in, and an alert
+without repeats only if its notice went out in the last two minutes and
 `nocturne.screen.heard` says this screen has not played it. Everything else
 is on the strip in silence, marked "announced at 03:12 while this screen was
 closed". Opening Nocturne never sets off every open alert.

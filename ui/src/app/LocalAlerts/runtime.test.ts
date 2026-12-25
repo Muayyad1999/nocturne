@@ -7,7 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Alert } from '@/api/types/monitor';
+import type { Alert, ScreenSettings, Severity } from '@/api/types/monitor';
 import { createElection } from './election';
 import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
 import { SETTLE_MS } from './gate';
@@ -69,6 +69,37 @@ describe('quiet hours, mute and silence here', () => {
     quiet.announce(later);
     await pass(2_000);
     expect(quiet.frequencies()).toEqual([880, 880, 880]);
+  });
+
+  it("the end of an alert is shown, and heard with the channel's sound for it: not in its quiet hours, and not at all with none", async () => {
+    const ended = async (severity: Severity, settings: Partial<ScreenSettings>) => {
+      const screen = await started(screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { speak: true, ...settings })] }));
+      screen.change(firing({ severity, state: 'resolved', resolved_at: Date.now() }), 'resolved');
+      await pass(3_000);
+      expect(screen.lines()).toMatchObject([{ kind: 'resolved', status: 'Resolved' }]);
+      return [screen.frequencies(), screen.speech.lines];
+    };
+    const heard = [[1318.51, 1046.5], ['Resolved: Device down.']];
+    const nothing = [[], []];
+    expect(await ended('high', {})).toEqual(heard);
+    expect(await ended('critical', { quiet: quietAroundT0('none') })).toEqual(nothing);
+    expect(await ended('high', { quiet: quietAroundT0('critical') })).toEqual(nothing);
+    expect(await ended('critical', { quiet: quietAroundT0('critical') })).toEqual(heard);
+    expect(await ended('critical', { resolved: 'none' })).toEqual(nothing);
+  });
+
+  it('the end of an alert that somebody acknowledged is told like any other', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    const alert = firing();
+    screen.announce(alert);
+    await pass(3_000);
+    screen.change({ ...alert, state: 'acknowledged', acked_at: Date.now() });
+    expect(screen.lines()).toEqual([]);
+    await pass(MINUTE);
+    screen.change({ ...alert, state: 'resolved', acked_at: Date.now(), resolved_at: Date.now() }, 'resolved');
+    expect(screen.lines()).toMatchObject([{ key: `resolved:${alert.id}`, status: 'Resolved' }]);
+    await pass(3_000);
+    expect(screen.frequencies().slice(-2)).toEqual([1318.51, 1046.5]);
   });
 
   it('a muted screen goes on showing, and sounds again from the first slot after the mute', async () => {
@@ -889,6 +920,21 @@ describe('what goes wrong around it', () => {
     for (let count = 2; count < 9; count += 1) screen.change({ ...orphan, count });
     expect(screen.refreshes).toBe(3);
     expect(screen.lines().map((line) => line.key)).toContain(orphan.id);
+    // Decided once, however often the list is read after that…
+    expect(notified).toEqual([early.id, night.id, orphan.id]);
+    // …also when there was nothing to do about it: a channel switched on a moment later tells no old news.
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night', { enabled: false })]);
+    screen.announce(firing({ screens: ['night'] }));
+    screen.setChannels([screenChannel('builtin.screens'), screenChannel('night')]);
+    expect(notified).toHaveLength(3);
+
+    // One found in the list of what is firing, and not announced here, names a channel as new.
+    screen.setList([firing({ screens: ['late'] })]);
+    screen.reconnect();
+    // The channels may have changed unheard, and are read again whatever the list says.
+    expect(screen.refreshes).toBe(4);
+    await pass(0);
+    expect(screen.refreshes).toBe(5);
   });
 
   it('without Web Audio the strip still names the alert, and says that this browser has no sound', async () => {

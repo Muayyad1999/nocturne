@@ -162,13 +162,23 @@ describe('local alerts in the shell', () => {
     }
   });
 
-  it('the click that turns sound on does not open the settings as well; the next one does', async () => {
-    /** Something on the page keeps presses to itself, as menus and editors do: they are heard on their way down. */
-    const kept = () => {
-      for (const type of ['pointerdown', 'keydown']) soundItem()!.addEventListener(type, (event) => event.stopPropagation());
-    };
+  /** Keeps presses to itself, as menus and editors on a page do. */
+  const keeps = (element: Element, ...types: string[]) => {
+    for (const type of types) element.addEventListener(type, (event) => event.stopPropagation());
+  };
+
+  it('a click anywhere on the page turns sound on, also on something that keeps clicks to itself', async () => {
     await openPage();
-    kept();
+    const editor = document.createElement('div');
+    document.body.append(editor);
+    keeps(editor, 'pointerdown', 'pointerup', 'keydown', 'click');
+    await click(editor);
+    expect(soundItem()?.textContent).toBe('Sound on');
+  });
+
+  it('the click that turns sound on does not open the settings as well; the next one does', async () => {
+    await openPage();
+    keeps(soundItem()!, 'pointerdown');
     expect(soundItem()?.textContent).toBe('Sound waits for a click');
     expect(audio.made).toHaveLength(0);
     await click(soundItem()!);
@@ -185,7 +195,7 @@ describe('local alerts in the shell', () => {
       act(() => root?.unmount());
       Object.assign(activation, { hasBeenActive: false, isActive: false });
       await openPage();
-      kept();
+      keeps(soundItem()!, 'keydown');
       expect(soundItem()?.textContent).toBe('Sound waits for a click');
       activation.use();
       if (key) soundItem()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
@@ -397,19 +407,20 @@ describe('local alerts in the shell', () => {
     expect(engine.calls.filter((method) => method === 'app.methods')).toHaveLength(asked);
   });
 
-  it('the alerts are read again after a break in the connection, and when it opens after the page had read them', async () => {
+  it('the alerts and the channels are read again after a break in the connection, and when it opens after the page had read them', async () => {
     const { useConnection } = await openPage('http', 'connecting');
-    const reads = () => engine.calls.filter((method) => method === 'alerts.list').length;
+    const reads = (list = 'alerts.list') => engine.calls.filter((method) => method === list).length;
     const goes = async (...states: ConnectionState[]) => {
       for (const state of states) act(() => useConnection.setState({ state }));
       await pass(0);
     };
-    expect(reads()).toBe(1);
-    // Raised before there was a stream of events to tell of it.
+    expect([reads(), reads('notify.channels.list')]).toEqual([1, 1]);
+    // Raised, and the channel edited, before there was a stream of events to tell of either.
     engine.answers['alerts.list'] = [firing({ title: 'Announced in between' })];
+    engine.answers['notify.channels.list'] = [screenChannel('builtin.screens', { name: 'Night shift' }, { quiet: quietAroundT0('none') })];
     await goes('online');
-    expect(reads()).toBe(2);
-    expect(strip()?.textContent).toContain('Announced in between');
+    expect([reads(), reads('notify.channels.list')]).toEqual([2, 2]);
+    expect(strip()?.textContent).toMatch(/Announced in between.*Quiet hours/);
 
     engine.answers['alerts.list'] = [firing({ title: 'Announced meanwhile' })];
     await goes('offline', 'connecting', 'online');

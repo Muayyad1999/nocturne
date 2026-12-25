@@ -259,8 +259,12 @@ export function fakeLocks() {
   return { manager: manager as unknown as LockManager, holders, waiting: (name: string) => queues.get(name)?.length ?? 0 };
 }
 
-/** `BroadcastChannel` between the tabs of one test: a message reaches every other channel of the same name. */
-export function fakeBroadcast() {
+/**
+ * `BroadcastChannel` between the tabs of one test: a message reaches every
+ * other channel of the same name, at once or, as in a browser, a moment
+ * `later`.
+ */
+export function fakeBroadcast({ later = false } = {}) {
   const open = new Set<FakeChannel>();
   class FakeChannel {
     onmessage: ((event: MessageEvent) => void) | null = null;
@@ -268,9 +272,13 @@ export function fakeBroadcast() {
       open.add(this);
     }
     postMessage(data: unknown) {
-      for (const other of open) {
-        if (other !== this && other.name === this.name) other.onmessage?.({ data } as MessageEvent);
-      }
+      const arrive = () => {
+        for (const other of open) {
+          if (other !== this && other.name === this.name) other.onmessage?.({ data } as MessageEvent);
+        }
+      };
+      if (later) setTimeout(arrive, 0);
+      else arrive();
     }
     close() {
       open.delete(this);
