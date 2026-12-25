@@ -257,9 +257,7 @@ impl<'a> EndEvidence<'a> {
                     });
                 }
                 let (span, _) = heard_on(network);
-                if !span.is_empty() {
-                    heard.push(span);
-                }
+                heard.push(span);
             }
             each.push(bins);
         }

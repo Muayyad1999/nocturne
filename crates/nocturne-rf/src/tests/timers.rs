@@ -268,6 +268,23 @@ fn a_deadline_over_the_limit_is_refused_with_the_figure_that_made_it() {
          1860 s: no deadline may exceed 1800 s, and a time this link has shown is never shortened"
     );
 
+    // Each deadline over the limit has figures of its own, and every one is
+    // named: both have to be put right before the link can be moved.
+    let mut two = plan();
+    two.management_returns = vec![figure(600, "c-3")];
+    two.leaving = long_wait.leaving.clone();
+    let refused = timers(&two).unwrap_err();
+    assert_eq!(
+        (refused.deadline, refused.seconds),
+        (Deadline::GuardDelay, 2190)
+    );
+    assert_eq!(
+        refused.to_string(),
+        "this link's far end took 600 s to answer after its link came back on 2026-11-21, and this \
+         link's master waited 1500 s for radar on 5755/40 on 2026-11-21; Nocturne will not wait \
+         2190 s: no deadline may exceed 1800 s, and a time this link has shown is never shortened"
+    );
+
     // Of several deadlines over the limit, the longest is the one named: a
     // 650 s figure makes the follow 1950 s, the guard's delay 2280 s and the
     // way home 3900 s.
@@ -515,14 +532,14 @@ fn the_order_of_the_figures_never_decides_what_set_a_deadline() {
         answers.swap_remove(0)
     };
 
-    // Of three equal times the latest is named; of three of one moment, the
-    // one of the first change.
+    // Of equal times the latest is named; of those of one moment, the one of
+    // the first change.
     let at = |figure: Figure, at: i64| Figure { at, ..figure };
     let mut input = plan();
     input.follows = vec![
         follow(100, "c-1", NOV_21),
         follow(100, "c-2", NOV_28),
-        follow(100, "c-3", NOV_21),
+        follow(100, "c-3", NOV_28),
     ];
     input.management_returns = vec![
         at(figure(50, "c-2"), NOV_21),

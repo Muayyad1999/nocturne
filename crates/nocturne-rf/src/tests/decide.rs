@@ -351,6 +351,38 @@ fn a_slave_is_prepared_for_more_than_what_is_offered_gives_and_for_nothing_less(
 }
 
 #[test]
+fn a_channel_never_moved_to_is_the_best_only_where_nothing_scores_more() {
+    // 5795/40 scores 1.000 and the operator excluded it. The radar channel
+    // 5510/40 would gain enough too, and is not the best: nothing is said.
+    let mut input = t1();
+    input.candidates = candidates(&[ch(5510, 40), ch(5795, 40)]);
+    input.exclude_mhz = vec![(5780, 5785)];
+    let outscored = evaluate(&input);
+    assert_eq!(outscored.decision, Decision::Stay);
+    share(scored(&outscored, ch(5510, 40)).gain.unwrap(), 0.37, 0.370);
+    assert_eq!(said(&outscored), vec![]);
+
+    // Busy for 7.1 % of the time the excluded one scores 0.9503 and the radar
+    // channel 0.95: as good as the best is the best, and the one there is
+    // nothing to say of hides it no more.
+    input.link.master.surveys = vec![fresh(usage(
+        "m",
+        End::Master,
+        &[(5745, 20, -70.0, 60.0), (5795, 40, -70.0, 7.1)],
+    ))];
+    let tied = evaluate(&input);
+    share(scored(&tied, ch(5795, 40)).a, 0.9503, 0.950);
+    assert_eq!(
+        said(&tied),
+        vec![(
+            FindingKind::BestIsRadar,
+            "5510/40 scores 0.950 and would gain 0.370, over the 0.20 a radar channel would have to \
+             clear: it is a radar channel, shown with what it would cost and never offered"
+        )]
+    );
+}
+
+#[test]
 fn a_link_that_stays_whatever_a_channel_scores_prepares_its_slave_for_nothing() {
     // On a radar channel with five detections any clean channel would gain
     // 0.300, and the slave does not look on the one there is.
@@ -1509,6 +1541,18 @@ fn a_channel_in_use_nobody_watched_and_evidence_gone_old_hold_a_proposal() {
     input.link.slave.surveys = three_days(End::Slave, 1);
     let mut old = t1_survey(End::Slave, 121, true, qualified(best));
     input.link.slave.surveys.push(old.clone());
+    assert_eq!(
+        evaluate(&input).held_by,
+        vec!["row 7 (fresh): a survey of the slave the gain rests on is 5 days old"]
+    );
+    // Nor does it need to have covered the channel to move to: the gain is
+    // over the present one, and rests on what was read there.
+    let mut of_the_present = old.clone();
+    of_the_present
+        .survey
+        .rows
+        .retain(|row| (5735..5775).contains(&row.control_mhz));
+    *input.link.slave.surveys.last_mut().unwrap() = of_the_present;
     assert_eq!(
         evaluate(&input).held_by,
         vec!["row 7 (fresh): a survey of the slave the gain rests on is 5 days old"]

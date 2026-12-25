@@ -36,9 +36,10 @@
 //!   and the bin stays `level_assumed` whatever level another hour measured;
 //! * a busy share under 0 %, or a spectrum row whose peak lies under its own
 //!   average, contradicts itself and measures nothing;
-//! * a width wider than any radio's ([`MAX_WIDTH_MHZ`]) is no channel: a
-//!   usage row with one measures nothing, a network with one is heard on its
-//!   control channel alone, and a working channel with one spreads no floor;
+//! * a width of 0, or wider than any radio's ([`MAX_WIDTH_MHZ`]), is no
+//!   channel: a usage row with one measures nothing, a network with one is
+//!   heard on its control channel alone, as one whose width was not given is,
+//!   and a working channel with one spreads no floor;
 //! * a frequency above every radio's ([`MAX_FREQUENCY_MHZ`]) is in no bin: a
 //!   row or a network there measures nothing.
 
@@ -610,7 +611,8 @@ impl Survey {
 
 /// The stretch of spectrum a decoded network may lie on, and how many bins
 /// its own width is. With its offset, or 20 MHz or narrower, that is one place;
-/// wider with no offset, every place its control channel could hold within it.
+/// wider with no offset, every place its control channel could hold within it;
+/// with no width that is one, the 20 MHz of its control channel.
 ///
 /// Those places follow each other 20 MHz apart and each is wider than that,
 /// so they are one stretch, and are given as one: the widest network has 432
@@ -619,12 +621,16 @@ impl Survey {
 pub(crate) fn heard_on(network: &SurveyNetwork) -> (Span, usize) {
     let at = |width, offset| Channel::new(network.control_mhz, width, offset).span();
     let one = |span: Span| (span, span.bins().len());
-    let width = network.width_mhz.unwrap_or(CONTROL_WIDTH_MHZ);
-    // Wider than any radio's, the width places it nowhere: it was decoded on
-    // its control channel, and is heard there.
-    if width > MAX_WIDTH_MHZ {
+    // Not given, none at all, or wider than any radio's: such a width places
+    // it nowhere, and no offset does without one. It was decoded on its
+    // control channel, and is heard there: left out, the channel somebody is
+    // on would read as one where nothing was decoded.
+    let Some(width) = network
+        .width_mhz
+        .filter(|width| (1..=MAX_WIDTH_MHZ).contains(width))
+    else {
         return one(at(CONTROL_WIDTH_MHZ, 0));
-    }
+    };
     if let Some(offset) = network.offset_mhz {
         return one(at(width, offset));
     }

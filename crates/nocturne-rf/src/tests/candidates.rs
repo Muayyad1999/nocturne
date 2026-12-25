@@ -130,6 +130,21 @@ fn a_figure_that_is_not_finite_or_a_sum_of_no_bins_never_scores_a_candidate() {
     let mut input = clean();
     input.link.nss = 0;
     unscored(&input, "the link reports no spatial stream");
+    // A table with a step missing, or whose symbol takes no time or less.
+    let mut input = clean();
+    input.link.rates.bits.pop();
+    unscored(
+        &input,
+        "the rate table holds 10 signal-to-noise requirements and 9 bit counts",
+    );
+    for no_time in [0.0, -4.0, f64::NAN] {
+        let mut input = clean();
+        input.link.rates.tsym_us = no_time;
+        unscored(
+            &input,
+            "the symbol time of the rate table is not a positive figure",
+        );
+    }
     // A table whose modulations carry nothing gives a need of nothing to a
     // link whose need is not known: every share would be divided by zero.
     let mut input = clean();
@@ -395,6 +410,19 @@ fn an_end_that_does_not_know_its_peer_is_not_scored_on_what_may_be_that_peer() {
     for input in [taken_out, decoded_nobody] {
         assert_eq!(evaluate(&input), known);
     }
+    // What a survey stored without the peer still holds is a stranger's.
+    let mut beside_a_stranger = n1();
+    let heard = &mut beside_a_stranger.link.slave.surveys[0].survey;
+    heard
+        .networks
+        .push(network("4C:5E:0C:11:22:33", 5805, 20, -80));
+    let known = evaluate(&beside_a_stranger);
+    let heard = &mut beside_a_stranger.link.slave.surveys[0].survey;
+    heard.take_out_peer(&Peer::new([MASTER_MAC]));
+    assert_eq!(heard.networks.len(), 1);
+    beside_a_stranger.link.slave.peer = Vec::new();
+    assert_eq!(evaluate(&beside_a_stranger), known);
+    assert!(known.not_scored.is_empty(), "{:?}", known.not_scored);
     let mut airtime = not_known(Vec::new());
     airtime.link.slave.surveys = vec![fresh(usage("s", End::Slave, &[]))];
     let airtime = evaluate(&airtime);
@@ -1275,6 +1303,28 @@ fn an_unseen_slaves_power_is_an_assumption_and_a_lower_limit_on_the_masters_list
         vec!["the slave's power mode and its list cannot be read"]
     );
     assert_eq!(lower.decision, Decision::Stay);
+}
+
+#[test]
+fn a_slave_surveyed_before_it_could_no_longer_be_asked_is_not_a_blind_end() {
+    // T9b's link, whose slave gave a clean survey and is not managed any more.
+    let mut input = link(
+        ch(5755, 40),
+        vec![usage("m", End::Master, &[(5755, 40, -65.0, 70.0)])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.link.slave.radio = None;
+    input.candidates = candidates(&[ch(5795, 40)]);
+    let seen = evaluate(&input);
+    assert!(!seen.one_sided);
+    // Its end was seen, so the gain it needs is not doubled. A person still
+    // states that it will follow, and the proposal is a trial for that.
+    let there = scored(&seen, ch(5795, 40));
+    figure(there.required, 0.1, 0.10, 2);
+    assert!(there.slave_unseen);
+    assert_eq!(there.evidence.slave, Class::Measured);
+    assert_eq!(seen.decision, Decision::Proposal);
+    assert!(seen.trial);
 }
 
 /// T1's link: a neighbour busy 60 % of the time on the master's channel,

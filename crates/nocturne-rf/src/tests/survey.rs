@@ -3,8 +3,8 @@
 
 use super::{NOV_21, spec_bin_constants};
 use crate::{
-    Bin, BinState, Bins, Channel, Coverage, End, Measures, Peer, Survey, SurveyNetwork, SurveyRow,
-    combine, db, lin,
+    Bin, BinConstants, BinState, Bins, Channel, Coverage, End, Measures, Peer, Survey,
+    SurveyNetwork, SurveyRow, combine, db, lin,
 };
 
 /// The bins of 5745/20.
@@ -215,6 +215,44 @@ fn a_busy_bin_with_no_level_is_an_assumption() {
     let bin = at(&heard, 5745);
     assert_eq!(bin.state, BinState::Heard);
     assert!(bin.p_assumed);
+    assert_eq!(bin.p_dbm, bin.q_dbm + 10.0);
+}
+
+#[test]
+fn a_network_one_survey_heard_stands_over_the_worst_floor_any_survey_read() {
+    // The radio's floor was at -95 dBm when it decoded a network on 5745/20,
+    // and at -88 dBm the next evening, when it decoded nobody there. The
+    // network is not gone, and neither is the noise.
+    let decoded = scan(
+        "decoded",
+        End::Master,
+        &[5745],
+        vec![network("02:00:00:00:00:09", 5745, 20, 0, -80)],
+    );
+    let mut noisier = scan("noisier", End::Master, &[5745], Vec::new());
+    noisier.noise_floor_dbm = Some(-88);
+    let (decoded, noisier) = (bins(&decoded, true), bins(&noisier, true));
+    for both in [combine([&decoded, &noisier]), combine([&noisier, &decoded])] {
+        let bin = at(&both, 5745);
+        assert_eq!((bin.state, bin.p_dbm), (BinState::Heard, -80.0 - db(4.0)));
+        assert_eq!((bin.q_dbm, bin.q_assumed), (-88.0 - db(8.0), false));
+    }
+
+    // One survey read the floor, and the radio of the other reported none and
+    // was taken to have the same: the figure was read, and is no assumption.
+    let constants = BinConstants {
+        quiet_bin_dbm: -95.0 - db(8.0),
+        ..spec_bin_constants()
+    };
+    let of = |survey: &Survey| survey.bins(&Peer::default(), &constants, true);
+    let read = scan("read", End::Master, &[5745], Vec::new());
+    let mut unread = read.clone();
+    unread.noise_floor_dbm = None;
+    let (read, unread) = (of(&read), of(&unread));
+    assert!(!at(&read, 5745).q_assumed && at(&unread, 5745).q_assumed);
+    for both in [combine([&read, &unread]), combine([&unread, &read])] {
+        assert_eq!(both, read);
+    }
 }
 
 #[test]
@@ -377,6 +415,33 @@ fn a_wide_network_whose_place_was_not_given_is_heard_wherever_it_could_be() {
     );
     let keys: Vec<u32> = placed.iter().map(|(k, _)| k).collect();
     assert_eq!(keys, (5735..5775).step_by(5).collect::<Vec<u32>>());
+}
+
+#[test]
+fn a_network_whose_width_is_not_known_is_heard_on_its_control_channel() {
+    // Not printed, or printed as nothing: it was decoded on 5745 all the same,
+    // and left out it would be a channel where nothing was decoded. Without a
+    // width no offset says where the rest of it lies.
+    let mut unknown = network("02:00:00:00:00:0A", 5745, 20, 10, -61);
+    for (width, offset) in [
+        (None, None),
+        (None, Some(10)),
+        (Some(0), None),
+        (Some(0), Some(10)),
+    ] {
+        unknown.width_mhz = width;
+        unknown.offset_mhz = offset;
+        let heard = bins(
+            &scan("unknown", End::Master, &[5745], vec![unknown.clone()]),
+            false,
+        );
+        assert_eq!(
+            heard.iter().map(|(k, _)| k).collect::<Vec<u32>>(),
+            BINS_5745
+        );
+        let bin = at(&heard, 5745);
+        assert_eq!((bin.state, bin.p_dbm), (BinState::Heard, -61.0 - db(4.0)));
+    }
 }
 
 #[test]
