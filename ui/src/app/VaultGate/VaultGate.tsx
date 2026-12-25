@@ -151,16 +151,18 @@ function Question({ since }: { since: number }) {
             }
           />
         </Field>
-        <p className={styles.sign} role="status">
-          {capsLock && (
-            <>
-              <Icon icon={ArrowBigUpDash} size={14} /> Caps Lock is on
-            </>
+        <div className={styles.signs}>
+          <p className={styles.sign} role="status">
+            {capsLock && (
+              <>
+                <Icon icon={ArrowBigUpDash} size={14} /> Caps Lock is on
+              </>
+            )}
+          </p>
+          {seconds > 0 && (
+            <p className={styles.wait}>{`After that many wrong tries the next one is looked at in ${seconds} s.`}</p>
           )}
-        </p>
-        {seconds > 0 && (
-          <p className={styles.wait}>{`After that many wrong tries the next one is looked at in ${seconds} s.`}</p>
-        )}
+        </div>
       </form>
     </Dialog>
   );

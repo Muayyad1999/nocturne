@@ -21,7 +21,8 @@ function Band() {
     <div className={styles.band} role="status">
       <Icon icon={Lock} size={14} className={styles.bandIcon} />
       <p className={styles.bandText}>
-        <strong>The vault is locked:</strong> {standstill}.
+        <strong>The vault is locked</strong>
+        <span className={styles.bandWhat}>: {standstill}.</span>
       </p>
       <Button size="sm" onClick={openVaultGate}>
         Unlock…

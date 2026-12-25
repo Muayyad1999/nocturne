@@ -19,6 +19,10 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
 * Every backend `Event` is emitted to all windows as `nocturne://event` with
   payload `{ topic, payload, at }`. If the forwarder falls behind the
   broadcast channel, emit `{topic: "events.lagged", payload: {missed}, at}`.
+  The shell has one more topic of its own, `shell.ask_for_password` `{}`:
+  somebody clicked on the notification that the vault is locked, and the
+  interface asks for the master password, whatever was answered to it before.
+  It is not an event of the engine, because it is about this window.
 * `window.__TAURI_INTERNALS__` is how the UI detects the desktop, and the
   only thing injected that the UI relies on. Two plugins the shell uses for
   itself inject scripts of their own: the dialog plugin replaces
@@ -219,6 +223,24 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
   `snoozed_until` are not looked at — guessing from them announced alerts
   the channels had kept quiet about, and announced an alert again whenever
   it was snoozed.
+* **A locked vault nobody can see** (`src/locked.rs`,
+  `docs/dev/spec-way-back-in.md`): the question for the master password is in the
+  window, so when no window is on the screen — hidden in the tray, or
+  minimised — the system says it: one notification for each time the vault is
+  locked, after three looks two seconds apart. Nothing tells the shell that a
+  window was minimised, so it looks, and only while there is something to say.
+  Another program in front of the window is no reason: there the question has
+  been put on the screen. A click brings the window forward as any other does,
+  and `shell.ask_for_password` has it ask. The ten seconds between two alerts
+  do not hold it back.
+
+  On **Windows** the notification plugin hears of a click only while the
+  notification is on the screen; one in the notification centre does nothing
+  when it is clicked. The tray icon, starting Nocturne again and the window's
+  own [Unlock…] are the other ways. And Nocturne has **no setting to start in
+  the tray or minimised**: it always shows its window at start, so the
+  notification is for a window that was put away since, or one that a shortcut
+  starts minimised ("Run: Minimized").
 
 ## Starting, in order
 

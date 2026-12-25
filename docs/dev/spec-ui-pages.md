@@ -52,12 +52,17 @@ backend contract for a screen is the feature spec named in its heading
   started produces a toast with its outcome and a link.
 * **Notifications bell**: open alerts and failed jobs, newest first; badge =
   unseen count.
-* **Vault**: when `vault.state` is `locked`, a blocking unlock dialog (the
-  app is useless without credentials); wrong password says so and stays.
-* **Host key changed** (`connect.host_key_changed`): a dialog that cannot be
-  missed — host, both fingerprints, when the old one was first seen, and two
-  buttons: *Keep refusing* (default) and *Trust the new key* (`hostkeys.trust`).
-  Explains in one sentence when each is right.
+* **Vault** (`ui/src/app/VaultGate`): while `vault.state` is `locked`, "Unlock
+  Nocturne" over whatever page is open; a wrong password says so and stays.
+  *Carry on without it* leaves a band at the top of every page that says what
+  does not happen, with [Unlock…].
+* **Host keys** (`ui/src/app/HostKeyDialog`): a changed one is a dialog that
+  cannot be missed — the device, both fingerprints, when the old one was first
+  seen, when each answer is right — with *Keep refusing* (which has the focus)
+  and *Trust the new key* (which takes the device's name). A new device under
+  the policy `strict` is a toast that leads to the same dialog.
+
+  Both, with what the engine does behind them: `docs/dev/spec-way-back-in.md`.
 * **Device picker** (shared component): search + filters + multi-select with
   "select all matching", used by every screen that targets devices.
 * **Ask the assistant** (shared): a small `--ai` button on device headers,
@@ -327,8 +332,8 @@ these screens offers to suspend a service: arrears are a record.
 ## Settings — core + each feature's settings section
 
 Sections: **General** (theme, density, time format) · **Security** (vault
-state and master password; known SSH host keys with forget; host-key
-policy) · **Credentials** (list; editor that never shows a stored secret —
+state and master password, [Unlock…] while it is locked; the SSH host keys that
+were refused, each with [Look at it…]; the known ones with forget) · **Credentials** (list; editor that never shows a stored secret —
 only "set / not set" with replace and clear) · **Device types** (the profile
 list with maturity badges; a YAML editor with validation as you type, the
 resolved view, and *Test against pasted output* per collector; duplicate a

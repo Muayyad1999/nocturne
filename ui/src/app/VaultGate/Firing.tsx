@@ -53,7 +53,7 @@ export function Firing({ onShow }: { onShow: () => void }) {
         <strong>{first.severity === 'critical' ? 'Critical alert:' : 'Alert:'}</strong> {first.title}
         {first.device && !first.title.includes(first.device) ? `, ${first.device}` : ''}
         {others > 0 &&
-          ` and ${rows.length >= LIMIT ? `at least ${others} more` : plural(others, 'more', 'more')}`}
+          `, and ${rows.length >= LIMIT ? 'at least ' : ''}${plural(others, 'more alert', 'more alerts')}`}
       </p>
       <Button
         size="sm"

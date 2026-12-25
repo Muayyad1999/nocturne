@@ -95,6 +95,7 @@ test('sets a master password, and says what the vault state means', async ({ pag
   await openApp(page, '/settings/security', { backend });
   await expect(page.getByText('No master password', { exact: true })).toBeVisible();
   await expect(page.getByText(/anyone who can read this computer/i)).toBeVisible();
+  await expect(page.getByText('No key is refused')).toBeVisible();
 
   await page.getByRole('button', { name: 'Set a master password' }).click();
   const dialog = page.getByRole('dialog', { name: 'Set a master password' });

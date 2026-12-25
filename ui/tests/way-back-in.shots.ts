@@ -17,7 +17,7 @@ import { test, type Page } from '@playwright/test';
 import { goTo, openApp, settle, type Theme } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 import { rpcFor, type Rpc } from './support/seed';
-import { sshDevice } from './support/ssh';
+import { sshDevice, type SshDevice } from './support/ssh';
 
 const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -33,10 +33,10 @@ let backend: Backend;
 let uiDir: string;
 let dataDir: string;
 
-/** The addresses the host key questions are about, by device name. */
-const devices: Record<string, string> = {};
+/** The devices the host key questions are about, by name. */
+const devices: Record<string, SshDevice> = {};
 
-const reach = (rpc: Rpc, name: string) => rpc('devices.test', { id: devices[name] });
+const reach = (rpc: Rpc, name: string) => rpc('devices.test', { id: devices[name]!.id });
 
 test.beforeAll(async ({ request }) => {
   test.setTimeout(900_000);
@@ -61,16 +61,13 @@ test.beforeAll(async ({ request }) => {
     streams: ['syslog', 'trap', 'event', 'audit'],
   });
   for (const name of ['EDGE-1', LONG, 'EDGE-3']) {
-    const device = await sshDevice(rpc, name);
-    devices[name] = device.id;
+    devices[name] = await sshDevice(rpc, name);
     await reach(rpc, name);
-    await device.replace();
   }
-  devices['SW-7'] = (await sshDevice(rpc, 'SW-7')).id;
   await rpc('schedules.save', {
     name: 'Nightly backup',
     when: { type: 'daily', at: '02:30' },
-    action: { method: 'config.backup', params: { device_ids: [devices['EDGE-1']], kinds: ['running'] } },
+    action: { method: 'config.backup', params: { device_ids: [devices['EDGE-1']!.id], kinds: ['running'] } },
   });
   await rpc('vault.set_password', { new: MASTER });
   await rpc('alerts.raise', { severity: 'critical', title: 'Core switch unreachable', dedup_key: 'shots:core' });
@@ -127,7 +124,12 @@ for (const theme of THEMES) {
 
   test(`${THEME_FOLDER[theme]}: the band, and what waits on other screens`, async ({ page, request }) => {
     const rpc = rpcFor(request, backend);
-    await rpc('vault.lock').catch(() => undefined);
+    await rpc('vault.lock');
+    const due = await rpc<{ id: string }>('schedules.save', {
+      name: 'Backup of the edge',
+      when: { type: 'interval', every_s: 10 },
+      action: { method: 'config.backup', params: { device_ids: [devices['EDGE-1']!.id], kinds: ['running'] } },
+    });
     await openApp(page, '/devices', { backend, theme });
     await page.getByRole('button', { name: 'Carry on without it' }).click();
     const band = page.getByRole('status').filter({ hasText: 'The vault is locked:' });
@@ -138,8 +140,6 @@ for (const theme of THEMES) {
       ['/terminal', 'terminal'],
       ['/topology', 'topology'],
       ['/monitoring', 'monitoring'],
-      ['/monitoring/rules', 'channels'],
-      ['/automation/schedules', 'schedules'],
       ['/monitoring/logs?pane=forwarding', 'forwarding'],
       ['/lab', 'lab'],
       ['/assistant', 'assistant'],
@@ -154,8 +154,20 @@ for (const theme of THEMES) {
     await shoot(page, theme, 'band-security-locked-390');
     await page.setViewportSize({ width: 1440, height: 900 });
 
+    await goTo(page, '/automation/schedules');
+    await page.getByText('Waits for the vault').waitFor();
+    await atEverySize(page, theme, 'band-schedules');
+    await rpc('schedules.delete', { id: due.id });
+
+    await goTo(page, '/monitoring/rules');
+    await page.getByText('Waits for the vault').last().scrollIntoViewIfNeeded();
+    await shoot(page, theme, 'band-channels');
+    await page.getByText('Night shift').last().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Unlock the vault…' }).waitFor();
+    await shoot(page, theme, 'channel-locked');
+
     // Why a device was not reached, where a person tries it.
-    await goTo(page, `/devices/${devices['EDGE-1']}`);
+    await goTo(page, `/devices/${devices['EDGE-1']!.id}`);
     await page.getByRole('button', { name: 'Test', exact: true }).click();
     await page.getByRole('button', { name: 'Unlock the vault…' }).waitFor();
     await shoot(page, theme, 'test-locked');
@@ -167,6 +179,7 @@ for (const theme of THEMES) {
     await openApp(page, '/settings/security', { backend, theme });
     await page.getByText(theme === 'dark' ? 'No key is refused' : 'Refused host keys').waitFor();
     await shoot(page, theme, 'security-unlocked');
+    for (const name of theme === 'dark' ? ['EDGE-1', LONG, 'EDGE-3'] : []) await devices[name]!.replace();
 
     await reach(rpc, 'EDGE-1');
     const question = page.getByRole('dialog', { name: 'EDGE-1 shows another key than before' });
@@ -184,11 +197,14 @@ for (const theme of THEMES) {
     await atEverySize(page, theme, 'key-long-name');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Notifications/ }).click();
+    await shoot(page, theme, 'key-in-the-bell');
+    await page.keyboard.press('Escape');
 
     await rpc('settings.set', { section: 'connections', value: { host_key_policy: 'strict' } });
+    devices['SW-7'] ??= await sshDevice(rpc, 'SW-7');
     await reach(rpc, 'SW-7');
-    await page.getByRole('button', { name: 'Look at it…' }).last().waitFor();
-    await page.waitForTimeout(1_800);
+    await page.getByRole('button', { name: 'Look at it…', exact: true }).waitFor();
     await shoot(page, theme, 'security-refused');
     await page.setViewportSize({ width: 700, height: 900 });
     await shoot(page, theme, 'security-refused-700');
@@ -199,7 +215,7 @@ for (const theme of THEMES) {
     await page.keyboard.press('Escape');
 
     // Where a person tries a device whose key is refused.
-    await goTo(page, `/devices/${devices['EDGE-3']}`);
+    await goTo(page, `/devices/${devices['EDGE-3']!.id}`);
     await page.getByRole('button', { name: 'Test', exact: true }).click();
     await page.getByRole('button', { name: 'Look at the key…' }).waitFor();
     await shoot(page, theme, 'test-refused');

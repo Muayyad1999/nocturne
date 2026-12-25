@@ -14,7 +14,9 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import type { RpcError } from '@/api/client';
 import type { DeviceRow } from '@/api/types/core';
 import type { AlertSummary, MonitorStatus } from '@/api/types/monitor';
+import { openVaultGate } from '@/app/VaultGate';
 import { Badge } from '@/design/Badge';
+import { Button } from '@/design/Button';
 import { Card } from '@/design/Card';
 import { ErrorState } from '@/design/ErrorState';
 import { Icon } from '@/design/Icon';
@@ -37,7 +39,6 @@ const PROBLEM_LINK: Record<string, { to: string; label: string }> = {
   channel: { to: '/monitoring/rules', label: 'Show the channels' },
   snmp_credential: { to: '/settings/connections', label: 'Open settings' },
   no_probe: { to: '/devices', label: 'Open the device' },
-  vault_locked: { to: '/settings/security', label: 'Unlock the vault' },
 };
 
 export function StatusStrip({ status, devices, summary }: StatusStripProps) {
@@ -158,6 +159,11 @@ export function StatusStrip({ status, devices, summary }: StatusStripProps) {
             <Card key={`${problem.kind}:${problem.device_id ?? ''}`} className={styles.problem} padding="sm">
               <Icon icon={TriangleAlert} size={16} className={styles.problemIcon} />
               <span className={styles.problemText}>{problem.message}</span>
+              {problem.kind === 'vault_locked' && (
+                <Button size="sm" onClick={openVaultGate}>
+                  Unlock the vault…
+                </Button>
+              )}
               {link && (
                 <Link className={styles.problemLink} to={link.to}>
                   {link.label}

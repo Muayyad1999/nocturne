@@ -129,7 +129,7 @@ requests have finished or after 5 s.
 ```
 nocturne-server [serve] [--data-dir DIR] [--bind ADDR] [--port N] [--token T]
                 [--tls-cert F --tls-key F | --tls-self-signed] [--allow-insecure-http]
-                [--ui-dir DIR] [--open] [--log-level L]
+                [--vault-password-file F] [--ui-dir DIR] [--open] [--log-level L]
 nocturne-server call <method> [params-json] [--url URL] [--token T] [--data-dir DIR] [--insecure]
 nocturne-server methods [--url …]
 nocturne-server token [--data-dir DIR]          # print the token (creates it if needed)
@@ -156,6 +156,68 @@ nocturne-server token [--data-dir DIR]          # print the token (creates it if
   for stdin. This is the automation hook for people who live in shells.
 * Ctrl-C / SIGTERM → graceful shutdown (`app.shutdown()`, then the server).
 
+### The master password at start (`--vault-password-file`)
+
+A vault with a master password is locked after every start, and on a server
+nobody sits at that means until the first person opens the interface: no device
+is logged in to, no SNMP is read, and no channel whose address is in the vault is
+told anything (`docs/dev/spec-way-back-in.md`). `--vault-password-file <file>`
+unlocks it at start, before the address is printed.
+
+* The file holds the password on **one line**, and nothing else. What Windows'
+  own tools put around a line is taken off (CR LF, the byte order mark of
+  Notepad, the UTF-16 that `>` in Windows PowerShell writes); spaces belong to
+  the password. An empty file, two lines, or more than 4 KiB are refused.
+* The password itself has no option and no environment variable: every user of a
+  machine can read the command lines on it, and a service manager keeps both.
+* **A file that somebody else can read is refused**, and the server does not
+  start (exit code 1, nothing opened yet): it would give away every credential
+  while looking as if they were protected. Who can read it is found out like
+  this (`src/vault_password.rs`), and the log says which it was (`checked=`):
+
+  | | Checked | Not checked |
+  |---|---|---|
+  | **Windows** | Its access list, with what Windows brings along: `icacls <file> /save` writes the list down as Windows stores it, `whoami /user` says which account the server runs as, `Get-Acl` in PowerShell who owns the file (each asked only when the one before leaves somebody over). Only SYSTEM, the administrators, that account and the owner may be in it, with whatever permission: somebody who may only change the list can give himself the rest. An answer that cannot be read to its end is a refusal, and so is a file with no list (FAT, exFAT): keep it on NTFS. | Who is an administrator; who may read files for a backup; a share or a disk that is reached another way. The list is looked up by the file's path, a moment after the file was opened. |
+  | **Linux, macOS** | The mode of the opened file: no permission for anybody but its owner. One exception, below. | Access lists that the mode does not show; root. |
+  | anything else | nothing, and the log says "NOT CHECKED who else can read it" | |
+
+  The refusal says what is wrong (the mode, or who is in the list) and the
+  command that puts it right: `chmod 600`, or two `icacls` commands that take the
+  file's own entries off and let in SYSTEM, the administrators and the server's
+  account.
+* A password that does not open the vault is an error in the log, and the server
+  runs on with a locked vault: most likely somebody changed it in the interface,
+  and the interface is where the right one can be entered. A vault without a
+  master password is a warning.
+* The log says that the file was used, never what it held. The audit trail has
+  `vault.password_file {file}`.
+
+**Windows.** A file made in the server's data directory (`%APPDATA%\Nocturne`,
+of the account it runs as) is closed as it stands: the folder lets in that
+account, SYSTEM and the administrators, and the file takes that over. Under
+another account — a scheduled task that runs as SYSTEM or as an account of its
+own — the refusal prints the commands with that account in them.
+
+**systemd** hands the file over by itself, from a file that only root can read:
+
+```ini
+[Service]
+User=nocturne
+LoadCredential=vault-password:/etc/nocturne/vault-password
+ExecStart=/usr/local/bin/nocturne-server --data-dir /var/lib/nocturne --vault-password-file ${CREDENTIALS_DIRECTORY}/vault-password
+```
+
+With `User=` such a file belongs to root and the service is let in by an access
+list, which the mode shows as `0440`. That is accepted directly in
+`$CREDENTIALS_DIRECTORY` and nowhere else: the directory is the service's own.
+
+**What Nocturne itself writes with a mode** — `server.token`, `server-key.pem`,
+`vault.key` — is `0600` on Unix. Windows has no modes: there each has the access
+list of the data directory. In its usual place that lets in the account, SYSTEM
+and the administrators. A folder named with `--data-dir` lets in whoever its own
+list does, a new folder on `C:\` for example every user of the machine; Nocturne
+does not check that, and does not claim to.
+
 ## Validation you must do
 
 1. Integration tests in `tests/` using the library API on port 0 with an
@@ -176,6 +238,9 @@ nocturne-server token [--data-dir DIR]          # print the token (creates it if
    the real port), parse the printed URL, call `devices.list` through the
    `call` subcommand, check the token file permissions, send SIGTERM and
    expect exit code 0 and `server.json` removed.
+   The master password from a file, against the program itself: used, refused
+   when others can read it (on Windows with an entry for Everyone, elsewhere
+   with a mode), no longer the right one, and of no use.
 4. `cargo clippy -p nocturne-server --all-targets -- -D warnings` clean,
    `cargo fmt -p nocturne-server`, no `unsafe`.
 5. `cargo check -p nocturne-server --target x86_64-pc-windows-gnu` (the

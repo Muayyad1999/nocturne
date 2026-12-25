@@ -320,7 +320,7 @@ describe('an alert that is ringing behind the question', () => {
     ];
     await open();
     const ringing = gate()?.querySelector('[role="alert"]')?.textContent;
-    expect(ringing).toContain('Critical alert: Device down, CORE-SW1 and 1 more');
+    expect(ringing).toContain('Critical alert: Device down, CORE-SW1, and 1 more alert');
 
     press('Show');
     expect(path).toBe('/monitoring/alerts');

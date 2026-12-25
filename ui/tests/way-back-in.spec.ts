@@ -172,6 +172,14 @@ test('carrying on without it leaves a band on every page until the vault changes
   await expect(bandOf(page)).toBeVisible();
   await expect(gateOf(page)).toBeHidden();
 
+  // A page that says what the locked vault holds up has the way out beside it.
+  await goTo(page, '/monitoring');
+  await page.getByRole('button', { name: 'Unlock the vault…' }).click();
+  await expect(gateOf(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(gateOf(page)).toBeHidden();
+  await expect(bandOf(page)).toBeVisible();
+
   // Where a person looks for it: no more a button the engine refuses.
   await goTo(page, '/settings/security');
   await expect(page.getByRole('button', { name: 'Change master password' })).toHaveCount(0);
