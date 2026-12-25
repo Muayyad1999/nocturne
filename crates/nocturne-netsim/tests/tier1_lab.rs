@@ -4,8 +4,8 @@ mod common;
 
 use common::*;
 use nocturne_netsim::{
-    CableKind, Fault, FlowPattern, FlowSpec, HostConfig, Lab, LabError, LabEvent, LabSpec,
-    PacketEventKind, PduKind, catalog,
+    CableKind, CliKind, Fault, FlowPattern, FlowSpec, HostConfig, Lab, LabError, LabEvent, LabSpec,
+    NodeSpec, PacketEventKind, PduKind, catalog, demo_campus, examples,
 };
 
 /// PC1 - SW1 - R1 - R2 - PC2, fully configured and settled.
@@ -215,6 +215,151 @@ fn spec_round_trip_preserves_the_lab() {
     assert_eq!(
         Lab::from_spec(&bad).err(),
         Some(LabError::DuplicateName("PC1".into()))
+    );
+}
+
+/// A lab of one device that starts from `config`, and the device.
+fn one_device(model: &str, config: &str) -> (Lab, u32) {
+    let spec = LabSpec {
+        name: "one".into(),
+        nodes: vec![NodeSpec {
+            name: "ONE".into(),
+            model: model.into(),
+            startup_config: Some(config.into()),
+            ..NodeSpec::default()
+        }],
+        seed: 7,
+        ..LabSpec::default()
+    };
+    let lab = Lab::from_spec(&spec).unwrap();
+    let node = lab.node_by_name("ONE").unwrap();
+    (lab, node)
+}
+
+/// The saved configuration as its owner reads it, without the line that says
+/// how large it is.
+fn shown_startup(lab: &mut Lab, node: u32) -> String {
+    let shown = exec(lab, node, "show startup-config");
+    let (size, text) = shown.split_once('\n').unwrap();
+    assert_eq!(
+        size,
+        format!("Using {} out of 262144 bytes", text.len()),
+        "the size is that of the text shown"
+    );
+    text.to_string()
+}
+
+#[test]
+fn a_device_nobody_touched_is_saved() {
+    for spec in std::iter::once(demo_campus()).chain(examples()) {
+        let mut lab = Lab::from_spec(&spec).unwrap();
+        lab.settle(120 * SECOND);
+        for node in lab.snapshot().nodes {
+            if node.cli != CliKind::Ios {
+                continue;
+            }
+            let what = format!("{} / {}", spec.name, node.name);
+            let running = lab.running_config(node.id).unwrap();
+            assert_eq!(
+                shown_startup(&mut lab, node.id),
+                running,
+                "{what}: what it would restart with is what it runs"
+            );
+            assert_eq!(lab.startup_config(node.id).unwrap(), running, "{what}");
+        }
+        // The lab file goes on saying what its author wrote, the password of
+        // the demo's devices included: a copy must be able to log in too.
+        let texts = |spec: &LabSpec| -> Vec<(String, Option<String>)> {
+            let of = |node: &NodeSpec| (node.name.clone(), node.startup_config.clone());
+            spec.nodes.iter().map(of).collect()
+        };
+        assert_eq!(texts(&lab.to_spec()), texts(&spec), "{}", spec.name);
+    }
+}
+
+#[test]
+fn a_restart_keeps_the_hash_of_a_password_that_the_lab_file_holds_in_words() {
+    let (mut lab, node) = one_device(
+        "switch",
+        "hostname EDGE-1\nusername admin privilege 15 secret in-words\n\
+         line vty 0 4\n login local\nend\n",
+    );
+    let before = lab.running_config(node).unwrap();
+    assert!(before.contains("secret 5 $1$"), "{before}");
+    lab.advance(90 * SECOND);
+    exec(&mut lab, node, "reload");
+    assert_eq!(
+        lab.running_config(node).unwrap(),
+        before,
+        "a device restarts from its own hash, it does not make another"
+    );
+    assert_eq!(shown_startup(&mut lab, node), before);
+    // `copy startup-config running-config` changes nothing on it either.
+    exec(&mut lab, node, "copy startup-config running-config");
+    assert_eq!(lab.running_config(node).unwrap(), before);
+    let kept = lab.to_spec().nodes[0].startup_config.clone().unwrap();
+    assert!(kept.contains("secret in-words"), "{kept}");
+
+    // Saved by hand, the device's own writing is the lab's from then on.
+    cfg(&mut lab, node, "hostname EDGE-2");
+    exec(&mut lab, node, "write memory");
+    let running = lab.running_config(node).unwrap();
+    assert_eq!(shown_startup(&mut lab, node), running);
+    assert_eq!(
+        lab.to_spec().nodes[0].startup_config.as_deref(),
+        Some(running.as_str())
+    );
+
+    // Erased, there is nothing left to show, neither text nor writing.
+    exec(&mut lab, node, "erase startup-config");
+    assert!(exec(&mut lab, node, "show startup-config").contains("startup-config is not present"));
+    assert!(!exec(&mut lab, node, "dir").contains("config.text"));
+    assert_eq!(lab.to_spec().nodes[0].startup_config, None);
+}
+
+#[test]
+fn a_device_that_refused_a_line_goes_on_showing_what_it_was_given() {
+    let given = "hostname ODD\nfrobnicate the widgets\nvlan 30\n name Voice\nend\n";
+    let (mut lab, node) = one_device("switch", given);
+    assert_eq!(lab.startup_errors(node).len(), 1);
+    assert_eq!(
+        shown_startup(&mut lab, node),
+        given,
+        "it does not run what it was told to start with, and that must be seen"
+    );
+    assert_ne!(lab.startup_config(node), lab.running_config(node));
+    // What it did take is there, its VLANs in vlan.dat.
+    assert!(exec(&mut lab, node, "show vlan brief").contains("30   Voice"));
+    assert_eq!(
+        lab.to_spec().nodes[0].vlan_dat.as_deref(),
+        Some("vlan 30\n name Voice\n")
+    );
+}
+
+#[test]
+fn a_radio_setting_is_stored_in_the_text_and_in_the_writing_and_nothing_else_is() {
+    let (mut lab, node) = one_device(
+        "radio-bridge",
+        "hostname MAST\nusername admin secret in-words\n\
+         radio Dot11Radio0 role=root ssid=TOWERS key=7Q2xLab channel=5745\nend\n",
+    );
+    assert_eq!(lab.startup_errors(node), Vec::new());
+    let before = shown_startup(&mut lab, node);
+    exec(&mut lab, node, "radio Dot11Radio0 set tx-power 17");
+    let shown = shown_startup(&mut lab, node);
+    let differs: Vec<(&str, &str)> = before
+        .lines()
+        .zip(shown.lines())
+        .filter(|(before, after)| before != after)
+        .collect();
+    assert_eq!(differs.len(), 1, "{differs:?}");
+    assert!(differs[0].1.contains(" tx-power=17"), "{differs:?}");
+    assert_eq!(shown.lines().count(), before.lines().count());
+    assert_eq!(shown, lab.running_config(node).unwrap());
+    let given = lab.to_spec().nodes[0].startup_config.clone().unwrap();
+    assert!(
+        given.contains("username admin secret in-words\n") && given.contains(" tx-power=17"),
+        "{given}"
     );
 }
 

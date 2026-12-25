@@ -887,7 +887,7 @@ pub(crate) fn show_running_interface(node: &Node, id: IfId) -> Option<String> {
 
 /// `show startup-config`.
 pub(crate) fn show_startup(node: &Node) -> String {
-    match &node.startup {
+    match node.saved_config() {
         Some(text) => format!("Using {} out of 262144 bytes\n{text}", text.len()),
         None => "startup-config is not present\n".to_string(),
     }

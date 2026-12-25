@@ -154,7 +154,9 @@ impl Lab {
 
     /// The lab in its saved form. Round-trips: `Lab::from_spec(&lab.to_spec())`
     /// behaves identically. `startup_config` is each device's *startup*
-    /// configuration, so unsaved running configuration is not included.
+    /// configuration, so unsaved running configuration is not included: the
+    /// text the lab was made with, until the device is saved and its own
+    /// writing takes the place of it.
     pub fn to_spec(&self) -> LabSpec {
         let name_of = |id: NodeId| {
             self.world
@@ -640,7 +642,10 @@ impl Lab {
         Ok(runcfg::render(n))
     }
 
-    /// The saved configuration; empty if the device was never saved.
+    /// The saved configuration as the device shows it; empty if the device was
+    /// never saved. For a device that booted from text of a lab file this is
+    /// that configuration in the device's own writing; [`Lab::to_spec`] hands
+    /// back the text itself.
     pub fn startup_config(&self, node: NodeId) -> Result<String, LabError> {
         let n = self
             .world
@@ -650,7 +655,7 @@ impl Lab {
         if n.model.cli != CliKind::Ios {
             return Err(LabError::NoCli(n.name.clone()));
         }
-        Ok(n.startup.clone().unwrap_or_default())
+        Ok(n.saved_config().unwrap_or_default().to_string())
     }
 
     /// Startup-configuration lines the device rejected when it last booted,

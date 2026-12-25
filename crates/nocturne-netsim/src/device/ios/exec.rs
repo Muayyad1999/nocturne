@@ -283,7 +283,8 @@ fn terminal_width(cx: &mut Cx, a: &Args) {
 /// Store the running configuration as the startup configuration.
 fn save(cx: &mut Cx) {
     cx.say("Building configuration...");
-    cx.n.startup = Some(runcfg::render(cx.n));
+    let text = runcfg::render(cx.n);
+    cx.n.save_config(Some(text));
     if cx.n.model.is_switch() {
         cx.n.vlan_dat = Some(cx.n.cfg.vlans.clone());
     }
@@ -292,7 +293,7 @@ fn save(cx: &mut Cx) {
 }
 
 fn copy_startup_running(cx: &mut Cx, _: &Args) {
-    let Some(text) = cx.n.startup.clone() else {
+    let Some(text) = cx.n.saved_config().map(str::to_string) else {
         return cx.fail("%% Non-volatile configuration memory invalid or not present");
     };
     let mut shell = IosShell::automation(Mode::Config);
@@ -541,7 +542,7 @@ pub(crate) fn answer(
             if !yes(text) {
                 return Reply::default();
             }
-            node.startup = None;
+            node.save_config(None);
             node.log(
                 fx,
                 7,
@@ -680,7 +681,7 @@ pub(crate) fn answer(
                     Reply::default()
                 }
                 "config.text" if node.startup.is_some() => {
-                    node.startup = None;
+                    node.save_config(None);
                     Reply::default()
                 }
                 _ => Reply {
