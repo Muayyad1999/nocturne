@@ -4,9 +4,10 @@
  * (`docs/dev/spec-local-alerts.md`, "What a screen does").
  *
  * Its inputs are the engine's events, `notify.channels.list`, `alerts.list`
- * (read at start, on reconnect and after `events.lagged`) and this screen's
- * own choices. It writes nothing to the engine: acknowledging is the strip's
- * dialog, through the existing, audited `alerts.ack`.
+ * (read at start, whenever the event stream opens and after `events.lagged`)
+ * and this screen's own choices. It writes nothing to the engine:
+ * acknowledging is the strip's dialog, through the existing, audited
+ * `alerts.ack`.
  *
  * Every browser API it touches comes in through `RuntimeApis`, so the tests
  * drive it with stand-ins and the same code runs in the desktop's WebView and
@@ -127,8 +128,8 @@ export const useStrip = createStripStore();
 export interface RuntimeApis {
   rpc: <T>(method: string, params?: unknown) => Promise<T>;
   subscribe: (topic: string, handler: (event: AppEvent) => void) => () => void;
-  /** Calls back each time the event stream comes back after a break. */
-  onReconnect: (callback: () => void) => () => void;
+  /** Calls back each time the event stream opens: the first time, and after every break. */
+  onOnline: (callback: () => void) => () => void;
   /** Asks for `notify.channels.list` again: an alert or a test named a channel this screen has not read. */
   refreshChannels: () => void;
   localNow: () => number;
@@ -809,7 +810,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       stops.push(judged<AlertsChangedEvent>('alerts.changed', onAlertsChanged));
       stops.push(judged<NotifyScreenTestedEvent>('notify.screen_tested', onTested));
       stops.push(apis.subscribe('events.lagged', () => void rebuild()));
-      stops.push(apis.onReconnect(() => void rebuild()));
+      stops.push(apis.onOnline(() => void rebuild()));
       stops.push(apis.gate.subscribe(onGate));
       stops.push(apis.election.subscribe(onElection));
       if (apis.window) {

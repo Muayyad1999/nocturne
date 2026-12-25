@@ -13,7 +13,7 @@
 
 import { create } from 'zustand';
 import type { Severity } from '@/api/types/monitor';
-import { getThisScreen, setThisScreen } from './prefs';
+import { getThisScreen, setThisScreen, usePrefsStore } from './prefs';
 import type { OwnSoundInfo } from './types';
 
 export const OWN_SOUND_MAX_BYTES = 2 * 1024 * 1024;
@@ -77,17 +77,21 @@ export async function checkOwnSound(file: SoundFile, apis: OwnSoundApis): Promis
   return { bytes, duration_ms: durationMs };
 }
 
+const looks = ({ name, bytes, duration_ms }: OwnSoundInfo): string => JSON.stringify([name, bytes, duration_ms]);
+
 /** Checks the file, keeps it, and makes it this screen's own sound. */
 export async function keepOwnSound(file: SoundFile, severities: readonly Severity[], apis: OwnSoundApis): Promise<OwnSoundInfo> {
   if (!apis.store) throw new Error(NO_STORE);
   const { bytes, duration_ms } = await checkOwnSound(file, apis);
   const info: OwnSoundInfo = { name: file.name, bytes: bytes.byteLength, duration_ms, severities: [...severities] };
+  const before = getThisScreen().own_sound;
+  // Made louder and chosen again, it may look the same in every way, and still has to be told apart.
+  if (before && looks(before) === looks(info)) info.again = (before.again ?? 0) + 1;
   try {
     await apis.store.put({ bytes, info });
   } catch {
     throw new Error('This browser would not keep the sound: it may have no room left for this page.');
   }
-  forgetDecoded();
   setThisScreen({ own_sound: info });
   useOwnSoundProblem.setState({ problem: null });
   return info;
@@ -98,7 +102,7 @@ export async function keepOwnSound(file: SoundFile, severities: readonly Severit
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB refused the request'));
+    req.onerror = () => reject(req.error);
   });
 }
 
@@ -108,7 +112,7 @@ function openDatabase(idb: IDBFactory): Promise<IDBDatabase> {
     // Only when this browser has no such database yet: there has been one version of it.
     open.onupgradeneeded = () => void open.result.createObjectStore(OWN_SOUND_DB.store);
     open.onsuccess = () => resolve(open.result);
-    open.onerror = () => reject(open.error ?? new Error('IndexedDB could not be opened'));
+    open.onerror = () => reject(open.error);
     open.onblocked = () => reject(new Error('IndexedDB is held open by an older version of this page'));
   });
 }
@@ -120,10 +124,10 @@ export function indexedDbStore(idb: IDBFactory): SoundStore {
     try {
       const transaction = db.transaction(OWN_SOUND_DB.store, mode);
       const result = await request(work(transaction.objectStore(OWN_SOUND_DB.store)));
+      // Whatever keeps a transaction from being kept, no room left included, ends in `abort`.
       await new Promise<void>((resolve, reject) => {
         transaction.oncomplete = () => resolve();
-        transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB transaction failed'));
-        transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB transaction aborted'));
+        transaction.onabort = () => reject(transaction.error);
       });
       return result;
     } finally {
@@ -135,10 +139,8 @@ export function indexedDbStore(idb: IDBFactory): SoundStore {
       await run('readwrite', (store) => store.put(record, OWN_SOUND_DB.key));
     },
     async get() {
-      const found: unknown = await run('readonly', (store) => store.get(OWN_SOUND_DB.key));
-      if (typeof found !== 'object' || found === null) return null;
-      const { bytes, info } = found as Partial<StoredSound>;
-      return bytes instanceof ArrayBuffer && info ? { bytes, info } : null;
+      const found = await run('readonly', (store): IDBRequest<StoredSound | undefined> => store.get(OWN_SOUND_DB.key));
+      return found ?? null;
     },
     async remove() {
       await run('readwrite', (store) => store.delete(OWN_SOUND_DB.key));
@@ -157,7 +159,7 @@ export function browserOwnSoundApis(): OwnSoundApis {
   try {
     if (scope.indexedDB) store = indexedDbStore(scope.indexedDB);
   } catch {
-    store = null;
+    // A browser told to keep nothing for this site may refuse even to be asked.
   }
   return {
     decode: (bytes) => {
@@ -186,7 +188,6 @@ export function saveOwnSound(file: File, severities: readonly Severity[]): Promi
 export async function removeOwnSound(): Promise<void> {
   const { store } = browserOwnSoundApis();
   setThisScreen({ own_sound: null });
-  forgetDecoded();
   useOwnSoundProblem.setState({ problem: null });
   try {
     await store?.remove();
@@ -206,9 +207,10 @@ export const useOwnSoundProblem = create<{ problem: string | null }>(() => ({ pr
 
 let decoded: { context: BaseAudioContext; file: string; buffer: Promise<AudioBuffer | null> } | null = null;
 
-function forgetDecoded(): void {
-  decoded = null;
-}
+// Taken away, in this tab or another: a file chosen later may look the same.
+usePrefsStore.subscribe(({ prefs }) => {
+  if (!prefs.own_sound) decoded = null;
+});
 
 /**
  * This screen's own sound, decoded for `context`, or null — when there is
@@ -221,7 +223,7 @@ function forgetDecoded(): void {
 export function ownSoundBuffer(context: BaseAudioContext, apis: Pick<OwnSoundApis, 'store'> = browserOwnSoundApis()): Promise<AudioBuffer | null> {
   const chosen = getThisScreen().own_sound;
   if (!chosen) return Promise.resolve(null);
-  const file = JSON.stringify([chosen.name, chosen.bytes, chosen.duration_ms]);
+  const file = `${looks(chosen)} ${chosen.again}`;
   if (decoded?.context === context && decoded.file === file) return decoded.buffer;
   const buffer = (async () => {
     const stored = await apis.store?.get().catch(() => null);

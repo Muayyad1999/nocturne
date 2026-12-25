@@ -147,7 +147,7 @@ export function screenHarness(options: HarnessOptions = {}) {
   let list = options.firing ?? [];
   let listFails = false;
   let refreshes = 0;
-  let reconnect: () => void = () => {};
+  let online: () => void = () => {};
   let skew = options.skewMs ?? 0;
   const prefs: ThisScreenPrefs = { ...DEFAULT_PREFS, ...options.prefs };
   let channels = options.channels ?? [screenChannel('builtin.screens')];
@@ -166,8 +166,8 @@ export function screenHarness(options: HarnessOptions = {}) {
         throw new Error(`the harness has no answer for ${method}`);
       },
       subscribe: (topic, handler) => hub.subscribe(topic, handler),
-      onReconnect: (callback) => {
-        reconnect = callback;
+      onOnline: (callback) => {
+        online = callback;
         return () => {};
       },
       refreshChannels: () => {
@@ -233,7 +233,8 @@ export function screenHarness(options: HarnessOptions = {}) {
       Object.assign(prefs, patch);
       runtime.setPrefs({ ...prefs });
     },
-    reconnect: () => reconnect(),
+    /** The event stream opens again after a break. */
+    reconnect: () => online(),
     /** Somebody, or a time server, sets this screen's clock: it is now this far ahead of the engine's. */
     setSkew(ms: number) {
       skew = ms;
