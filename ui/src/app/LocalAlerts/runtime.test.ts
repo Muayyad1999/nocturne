@@ -180,7 +180,10 @@ describe('quiet hours, mute and silence here', () => {
     const screen = await started(screenHarness({ desktop: true, channels: SPEAKS, endlessSpeech: true }));
     screen.announce(firing());
     await pass(2_500);
-    // In the middle of the line: that is cut, and the siren goes on.
+    // The volume moved in the middle of the line leaves it alone.
+    screen.setPrefs({ volume: 60 });
+    expect(screen.speech.cancelled).toBe(0);
+    // Speech turned off cuts it, and the siren goes on.
     screen.setPrefs({ speech: false });
     expect(screen.speech.cancelled).toBe(1);
     expect(cut(screen)).toEqual([]);
