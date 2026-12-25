@@ -97,9 +97,9 @@ pub struct Added {
 }
 
 /// Work out what would be created, without creating anything.
-pub fn preview(app: &App, params: &AddParams) -> AppResult<Preview> {
+pub async fn preview(app: &App, params: &AddParams) -> AppResult<Preview> {
     transport_override(&params.defaults)?;
-    let hosts = chosen(app, params)?;
+    let hosts = chosen(app, params).await?;
     let existing: Vec<Device> = app.store().list(DEVICES)?;
     let mut names = Names {
         inventory: existing
@@ -122,8 +122,8 @@ pub fn preview(app: &App, params: &AddParams) -> AppResult<Preview> {
 
 /// Create the devices. Every row the preview would skip is skipped here too,
 /// with the same reason.
-pub fn add(app: &App, params: &AddParams) -> AppResult<Added> {
-    let preview = preview(app, params)?;
+pub async fn add(app: &App, params: &AddParams) -> AppResult<Added> {
+    let preview = preview(app, params).await?;
     let mut added = Added {
         created: Vec::new(),
         skipped: Vec::new(),
@@ -181,7 +181,7 @@ pub fn add(app: &App, params: &AddParams) -> AppResult<Added> {
 
 /// The finds this call is about: the addresses asked for, or every new find
 /// when that is what was asked — never because the list came out empty.
-fn chosen(app: &App, params: &AddParams) -> AppResult<Vec<Found>> {
+async fn chosen(app: &App, params: &AddParams) -> AppResult<Vec<Found>> {
     match (params.all, params.addresses.is_empty()) {
         (false, true) => {
             return Err(AppError::invalid(
@@ -202,7 +202,7 @@ fn chosen(app: &App, params: &AddParams) -> AppResult<Vec<Found>> {
     }
     // The inventory and the ignore list may have moved since the scan ran, and
     // what is skipped must follow them rather than the scan's own memory.
-    crate::scan::refresh(app, &mut hosts)?;
+    crate::scan::refresh(app, &mut hosts).await?;
     if params.all {
         hosts.retain(Found::is_new);
         return Ok(hosts);
@@ -405,10 +405,10 @@ pub struct IgnoreParams {
 pub fn register(router: &mut Router) {
     router.add(
         "discovery.preview",
-        |app: App, params: AddParams| async move { preview(&app, &params) },
+        |app: App, params: AddParams| async move { preview(&app, &params).await },
     );
     router.add("discovery.add", |app: App, params: AddParams| async move {
-        add(&app, &params)
+        add(&app, &params).await
     });
     router.add(
         "discovery.ignore",

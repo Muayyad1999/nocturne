@@ -35,7 +35,7 @@
 //!   candidate is still reported, with the reason it was not probed.
 
 use std::collections::{BTreeSet, HashSet};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,7 +50,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::db;
-use crate::identify::{self, Context, Known};
+use crate::identify::{self, Consoles, Context, Known};
 use crate::model::{Found, Scan, ToldBy};
 use crate::probe::Rate;
 use crate::scan::{FLUSH_EVERY, FOUND_EVENTS, SNMP_PORT, finish_find};
@@ -173,58 +173,8 @@ struct Plan {
     use_arp: bool,
     use_routes: bool,
     leash: Leash,
-    /// Consoles of lab devices served on this machine, and the lab of each.
-    consoles: Vec<(SocketAddr, String)>,
-}
-
-impl Plan {
-    /// The lab a device lives in, `None` on the real network.
-    ///
-    /// A lab console can be served over real SSH or Telnet (`labs.expose`) and
-    /// joined to the inventory like any other device. Its record names no lab,
-    /// but what answers there is a simulated device, and the addresses in its
-    /// tables are as simulated as they are when it is read directly.
-    fn lab_of(&self, device: &Device) -> Option<String> {
-        identify::lab_of(device).or_else(|| {
-            let address: IpAddr = device.address.trim().parse().ok()?;
-            let port = device
-                .port
-                .and_then(|port| u16::try_from(port).ok())
-                .unwrap_or(match device.transport {
-                    Transport::Telnet => identify::TELNET_PORT,
-                    _ => identify::SSH_PORT,
-                });
-            self.consoles
-                .iter()
-                .find(|(served, _)| {
-                    served.port() == port
-                        && (served.ip() == address
-                            || (served.ip().is_unspecified() && address.is_loopback()))
-                })
-                .map(|(_, lab)| lab.clone())
-        })
-    }
-}
-
-/// Where the lab feature serves consoles of its devices on this machine. Asked
-/// by name: a build without labs serves none. One that has them and cannot say
-/// is an error, because a crawl that does not know which of its seeds are
-/// simulated does not know what it may send packets to.
-async fn lab_consoles(app: &App) -> AppResult<Vec<(SocketAddr, String)>> {
-    let rows = match app.rpc("labs.exposed", json!({})).await {
-        Ok(rows) => rows,
-        Err(error) if error.code == "unknown_method" => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    Ok(rows
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            let served = row["address"].as_str()?.parse().ok()?;
-            Some((served, row["lab_id"].as_str()?.to_string()))
-        })
-        .collect())
+    /// The lab devices among the inventory's that do not say they are.
+    consoles: Consoles,
 }
 
 pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
@@ -246,7 +196,7 @@ pub async fn start(app: &App, request: CrawlRequest) -> AppResult<Value> {
             "there is nothing to crawl from: add a device to the inventory first, or name the seeds",
         ));
     }
-    let consoles = lab_consoles(app).await?;
+    let consoles = Consoles::served(app).await?;
     let credentials = Arc::new(crate::snmp::resolve_all(app, &request.credential_ids)?);
     let ports = match request.ports.trim() {
         "" => settings.ports.clone(),
@@ -566,7 +516,7 @@ async fn walk(
             };
             let mut chain = path.clone();
             chain.push(device.name.clone());
-            let lab = plan.lab_of(&device);
+            let lab = plan.consoles.behind(&*context.probes, &device).await;
             let outcome = match read_tables(ctx, &device, lab, plan.use_arp, plan.use_routes).await
             {
                 Ok(found) => {
@@ -616,7 +566,7 @@ async fn walk(
 
         // The inventory changes under us when `add` is on, so it is re-read
         // at every level rather than cached across the whole crawl.
-        let known = Known::load(&app)?;
+        let known = Known::load(&app, &plan.consoles)?;
         let mut to_probe: Vec<Candidate> = Vec::new();
         for candidate in candidates {
             ctx.check()?;

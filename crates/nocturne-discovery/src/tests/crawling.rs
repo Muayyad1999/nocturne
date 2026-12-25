@@ -10,14 +10,16 @@
 //! only inside the lab: nothing is ever sent to it.
 
 use nocturne_app::jobs::JobState;
-use nocturne_app::model::{Device, collections::DEVICES};
+use nocturne_app::model::{Device, Transport, collections::DEVICES};
 use nocturne_app::testing::{FakeDevice, FakeNeighbor, Lab};
-use nocturne_app::{App, AppBuilder, AppError};
+use nocturne_app::{App, AppBuilder, AppError, collect};
+use nocturne_drivers::model::Kind;
 use nocturne_transport::serve::ServerHandle;
 use serde_json::{Value, json};
 
 use super::support::{self, FakeHost, FakeProbes};
 use crate::db;
+use crate::identify::Consoles;
 use crate::model::{Found, Scan, ToldBy};
 use std::sync::Arc;
 
@@ -1104,6 +1106,14 @@ fn labs_exposed(builder: &mut AppBuilder) {
     );
 }
 
+/// The console of the lab's `node` is served at `address`, and no other is.
+fn serve_console(lab: &Lab, node: &str, address: &str) {
+    *lab.app.state::<Exposed>().0.lock() = Some(vec![json!({
+        "id": "exposed-1", "lab_id": "testlab", "lab": "testlab", "node": node,
+        "protocol": "ssh", "address": address, "opened_at": 1,
+    })]);
+}
+
 #[tokio::test]
 async fn a_crawl_that_cannot_tell_which_devices_are_simulated_does_not_start() {
     let (lab, probes) = support::lab_with(&[], labs_exposed).await;
@@ -1144,10 +1154,7 @@ async fn a_lab_console_served_over_ssh_is_crawled_as_the_lab_device_it_is() {
         ],
     );
     let (console, server) = support::on_the_network(&lab, &fake, "HQ").await;
-    *lab.app.state::<Exposed>().0.lock() = Some(vec![json!({
-        "id": "exposed-1", "lab_id": "testlab", "lab": "testlab", "node": "SW1",
-        "protocol": "ssh", "address": server.local_addr().to_string(), "opened_at": 1,
-    })]);
+    serve_console(&lab, "SW1", &server.local_addr().to_string());
     for address in ["10.0.0.2", "10.0.0.50"] {
         probes.host(address, FakeHost::alive().port(80, None));
     }
@@ -1183,6 +1190,146 @@ async fn a_lab_console_served_over_ssh_is_crawled_as_the_lab_device_it_is() {
     )
     .await;
     assert!(!probes.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_lab_console_is_known_by_every_address_and_name_that_reach_it() {
+    let (lab, probes) = support::lab_with(&[], labs_exposed).await;
+    let fake = FakeDevice::new("SW1");
+    neighbours(
+        &fake,
+        &[("GigabitEthernet0/1", "SW2", "10.0.0.2", "Switch IGMP")],
+    );
+    let (console, server) = support::on_the_network(&lab, &fake, "HQ").await;
+    let port = server.local_addr().port();
+
+    // `labs.expose` serves one on loopback or, for others to use, on every
+    // address of this machine; the inventory reaches it by address or by name.
+    for (served, reached) in [
+        ("127.0.0.1", "127.0.0.1"),
+        ("127.0.0.1", "localhost"),
+        ("0.0.0.0", "127.0.0.1"),
+        ("0.0.0.0", "localhost"),
+        ("[::]", "127.0.0.1"),
+    ] {
+        serve_console(&lab, "SW1", &format!("{served}:{port}"));
+        lab.app
+            .rpc("devices.update", json!({"id": console, "address": reached}))
+            .await
+            .expect("the device has another address");
+        let (scan_id, job) = crawl(
+            &lab,
+            json!({"seed_device_ids": [console], "depth": 1, "use_arp": false}),
+        )
+        .await;
+        assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+        let hosts = support::hosts(&lab.app, &scan_id).await;
+        assert_eq!(hosts.len(), 1, "it was read at {reached}");
+        assert_eq!(
+            hosts[0]["lab_id"], "testlab",
+            "served on {served}, reached at {reached}"
+        );
+        assert_eq!(
+            probes.sent(),
+            [],
+            "served on {served}, reached at {reached}: its neighbours are simulated"
+        );
+    }
+
+    // No test can count on an address of this machine's own to connect to, so
+    // for those the question is put the way the crawl puts it.
+    probes
+        .interface("eth0", "192.0.2.10/24", true)
+        .name("bench.campus.example", "192.0.2.10")
+        .name("sw7.campus.example", "192.0.2.11");
+    for (served, reached, port, simulated) in [
+        ("0.0.0.0", "192.0.2.10", Some(2222), true),
+        ("0.0.0.0", "bench.campus.example", Some(2222), true),
+        // Served on one address only, it is not at the others.
+        ("127.0.0.1", "192.0.2.10", Some(2222), false),
+        ("127.0.0.1", "bench.campus.example", Some(2222), false),
+        // Another machine on the same network, and other ports of this one.
+        ("0.0.0.0", "192.0.2.11", Some(2222), false),
+        ("0.0.0.0", "sw7.campus.example", Some(2222), false),
+        ("0.0.0.0", "192.0.2.10", Some(2223), false),
+        ("0.0.0.0", "192.0.2.10", None, false),
+    ] {
+        serve_console(&lab, "SW1", &format!("{served}:2222"));
+        let consoles = Consoles::served(&lab.app).await.unwrap();
+        let device = Device {
+            address: reached.into(),
+            port,
+            transport: Transport::Ssh,
+            ..Device::default()
+        };
+        assert_eq!(
+            consoles.behind(&*probes, &device).await.is_some(),
+            simulated,
+            "served on {served}, reached at {reached} port {port:?}"
+        );
+    }
+    // The resolver is asked only for a name on a port where one is served.
+    probes.looked_up();
+    let consoles = Consoles::served(&lab.app).await.unwrap();
+    let device = Device {
+        address: "core1.campus.example".into(),
+        transport: Transport::Ssh,
+        ..Device::default()
+    };
+    assert_eq!(consoles.behind(&*probes, &device).await, None);
+    assert!(probes.looked_up().is_empty());
+}
+
+#[tokio::test]
+async fn the_interfaces_of_a_served_console_hide_no_host_of_the_real_network() {
+    let (lab, probes) = support::lab_with(&["SW2"], labs_exposed).await;
+    let fake = FakeDevice::new("SW1");
+    support::readdress(&fake, "10.0.0.1");
+    neighbours(
+        lab.fake("SW2"),
+        &[("GigabitEthernet0/1", "SW1", "10.0.0.1", "Switch IGMP")],
+    );
+    let (console, server) = support::on_the_network(&lab, &fake, "HQ").await;
+    serve_console(&lab, "SW1", &server.local_addr().to_string());
+    // Collected like any device's: 10.0.0.1 is on its Vlan1, in the simulation.
+    collect::run(&lab.app, &console, &[Kind::Interfaces])
+        .await
+        .expect("the console answers");
+    probes.host("10.0.0.1", FakeHost::alive().port(80, None));
+
+    let (swept, job) = support::scan(&lab.app, json!({"targets": "10.0.0.1", "ports": "80"}))
+        .await
+        .unwrap();
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    let scan = lab
+        .app
+        .rpc("discovery.scan_get", json!({"scan_id": swept}))
+        .await
+        .unwrap();
+    assert_eq!(scan["scan"]["new"], 1, "when it was found");
+    assert_eq!(
+        scan["hosts"][0]["device_id"],
+        Value::Null,
+        "and when it is read: a simulated interface says nothing about the host that answers at its address out here"
+    );
+    let preview = lab
+        .app
+        .rpc(
+            "discovery.preview",
+            json!({"scan_id": swept, "addresses": ["10.0.0.1"]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview["rows"][0]["status"], "new", "it can be added");
+
+    // Inside the lab the address is that device's.
+    let (crawled, _) = crawl(
+        &lab,
+        json!({"seed_device_ids": [lab.id("SW2")], "depth": 1, "use_arp": false}),
+    )
+    .await;
+    let hosts = support::hosts(&lab.app, &crawled).await;
+    assert_eq!(support::host_at(&hosts, "10.0.0.1")["device_id"], console);
 }
 
 #[tokio::test]

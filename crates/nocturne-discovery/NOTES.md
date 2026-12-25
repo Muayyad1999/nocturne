@@ -4,7 +4,7 @@ Spec: `docs/dev/features/discovery.md`. Conventions: `docs/dev/features/README.m
 
 ## State: complete
 
-80 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
+82 tests, `cargo clippy -p nocturne-discovery --all-targets -- -D warnings`
 clean, `cargo fmt -p nocturne-discovery --check` clean, no `unsafe`, no new
 third-party dependency (`ipnet`, already in the workspace, was added to this
 crate for CIDR containment and block sizes). `nocturne-transport`, a workspace
@@ -151,11 +151,17 @@ Written in full at the top of `lib.rs`; in short:
   puts a node's console on a real TCP port, and it can be joined to the
   inventory like any SSH device; its record then names no lab, but its tables
   name simulated addresses all the same. A crawl asks `labs.exposed` (by name;
-  a build without labs has none) and treats a seed reached at a served
-  address and port as the lab's device. Matched by address and port, so it
-  ends when the console is no longer served there. A build that has labs and
-  cannot say what they serve gets no crawl: not knowing which seeds are
-  simulated is not knowing what may be sent packets.
+  a build without labs has none) and treats a seed that reaches a served
+  console as the lab's device (`identify::Consoles`): at the address and port
+  it is served on, at every address of this machine when that is `0.0.0.0`,
+  as `localhost`, or by a name that leads there, which the crawl looks up as
+  the connection after it will. Matched by address and port, so it ends when
+  the console is no longer served there, and one that another installation
+  serves is not recognised at all. A build that has labs and cannot say what
+  they serve gets no crawl: not knowing which seeds are simulated is not
+  knowing what may be sent packets. The same answer decides whose addresses
+  the console's interfaces hold: the lab's, or a real host that a sweep finds
+  at one of them would read as "already in the inventory".
 * **A next hop has no name.** Its route's prefix used to sit in
   `told_by.reported_name`, and the evidence said a device was "listed as
   `10.20.0.0/16`". It has a field of its own (`told_by.prefix`) and a sentence

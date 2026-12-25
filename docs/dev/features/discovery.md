@@ -148,9 +148,9 @@ a device that could not be read knows is missing from the finds.
   closes as `cancelled` with its finds and counters, and
   `discovery.finished` says so.
 * **A lab device's neighbours are inside its lab.** A candidate a lab device
-  (`lab` set, transport `sim`; or an inventory device reached at the address
-  and port of a console the lab feature serves, asked of `labs.exposed` by
-  name) reported gets `lab_id` and is never sent anything on the real
+  (`lab` set, transport `sim`; or an inventory device that reaches a console
+  the lab feature serves, see below) reported gets `lab_id` and is never sent
+  anything on the real
   network — no echo, connection, SNMP GET or reverse lookup — whatever the
   probe layer would answer. It is matched only to the devices of the same
   lab, whose interface addresses are read through the
@@ -162,11 +162,19 @@ a device that could not be read knows is missing from the finds.
   crawl from a device that is not a lab's) is never matched to a lab device.
   A find stored before this rule — told by a lab device, without `lab_id` —
   is given `lab_id` (and an evidence line saying its answers came from the
-  real network) whenever it is read, so it is never added either. A build
-  without the lab feature serves no consoles; when the feature is there and
-  answers `labs.exposed` with an error, the crawl does not start: which of
-  its seeds are simulated is not known, so neither is what may be sent
-  packets.
+  real network) whenever it is read, so it is never added either.
+* **A served lab console is a lab device.** `labs.expose` puts one on a real
+  port of this machine, and the inventory may hold it as an ordinary SSH or
+  Telnet device. It is recognised by the address and port `labs.exposed`
+  (asked by name) gives: at that address, at any address of this machine when
+  it is served on all of them, as `localhost`, and in a crawl by any name that
+  leads there (looked up only on a port where one is served). Its tables and
+  the addresses on its interfaces are then the lab's, so a crawl sends nothing
+  to them and they hide no host of the real network. A build without the lab
+  feature serves none; when the feature is there and answers with an error, a
+  crawl does not start: which of its seeds are simulated is not known, so
+  neither is what may be sent packets. A console that another installation
+  serves cannot be recognised.
 * **The leash holds for a crawl too.** A candidate on the real network inside
   the settings' `never_scan` list, or in public address space unless the
   crawl asks for `allow_public` and the settings allow it (otherwise

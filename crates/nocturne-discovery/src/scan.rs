@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::db;
-use crate::identify::{self, Context, Known};
+use crate::identify::{self, Consoles, Context, Known};
 use crate::model::{Found, Scan, ScanRequest};
 use crate::probe::Rate;
 use crate::settings::DiscoverySettings;
@@ -214,7 +214,7 @@ async fn run(
     }
 
     let state = db::state(&app);
-    let known = Known::load(&app)?;
+    let known = Known::load(&app, &consoles_or_none(&app).await)?;
     let ignored = db::ignored_set(&app)?;
     let context = Arc::new(context);
     let streamed = Arc::new(AtomicU64::new(0));
@@ -462,11 +462,22 @@ fn parse_ports(request: &ScanRequest, settings: &DiscoverySettings) -> AppResult
     tcp::parse_ports(&spec).map_err(|error| AppError::invalid(error.to_string()))
 }
 
+/// The lab consoles served on this machine, to tell where finds stand. A lab
+/// feature that cannot say is no reason to keep the finds from the user: what
+/// the inventory's records say of labs still holds. (A crawl, which sends
+/// packets by the answer, does not start without one.)
+async fn consoles_or_none(app: &App) -> Consoles {
+    Consoles::served(app).await.unwrap_or_else(|error| {
+        tracing::debug!(%error, "the served lab consoles could not be read");
+        Consoles::default()
+    })
+}
+
 /// Re-read what may have changed since the scan ran: what is in the inventory
 /// now, and what the user has since chosen to ignore. A find is a record of
 /// what answered, not of what Nocturne managed at the time.
-pub fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
-    let known = Known::load(app)?;
+pub async fn refresh(app: &App, hosts: &mut [Found]) -> AppResult<()> {
+    let known = Known::load(app, &consoles_or_none(app).await)?;
     let ignored = db::ignored_set(app)?;
     for host in hosts {
         next_hop(host);
@@ -518,10 +529,10 @@ fn inside_a_lab(known: &Known, host: &mut Found) {
     );
 }
 
-pub fn get(app: &App, params: &ScanGetParams) -> AppResult<ScanGet> {
+pub async fn get(app: &App, params: &ScanGetParams) -> AppResult<ScanGet> {
     let scan = db::get_scan(app, &params.scan_id)?;
     let mut hosts = db::hosts(app, &params.scan_id)?;
-    refresh(app, &mut hosts)?;
+    refresh(app, &mut hosts).await?;
     if params.only_new {
         hosts.retain(Found::is_new);
     }
@@ -657,7 +668,7 @@ pub fn register(router: &mut Router) {
     );
     router.add(
         "discovery.scan_get",
-        |app: App, params: ScanGetParams| async move { get(&app, &params) },
+        |app: App, params: ScanGetParams| async move { get(&app, &params).await },
     );
     router.add(
         "discovery.scan_delete",

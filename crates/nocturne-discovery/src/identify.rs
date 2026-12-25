@@ -29,7 +29,7 @@
 //!   real network never to a lab device.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,7 +38,9 @@ use nocturne_app::{App, AppResult, collect, profiles, util};
 use nocturne_drivers::detect;
 use nocturne_drivers::model::{Interface, Kind};
 use nocturne_netprobe::local::Neighbour;
+use serde_json::json;
 
+use crate::db;
 use crate::model::{Found, OpenPort, ProfileFind, SnmpFind, Suggested};
 use crate::probe::{Probes, Rate};
 use crate::snmp::Credential;
@@ -423,7 +425,8 @@ pub fn short_name(name: &str) -> String {
         .to_string()
 }
 
-/// The lab a device lives in, or `None` for a device on the real network.
+/// The lab a device's record says it lives in, or `None`: then it is on the
+/// real network, or a console [`Consoles`] knows.
 ///
 /// A simulated device that names no lab (the inventory does not make one,
 /// but a record can say so) is still not on the real network: it gets a lab
@@ -433,6 +436,116 @@ pub fn lab_of(device: &Device) -> Option<String> {
         Some(lab) => Some(lab.lab_id.clone()),
         None if device.transport == Transport::Sim => Some(format!("sim:{}", device.id)),
         None => None,
+    }
+}
+
+/// Consoles of lab devices served on this machine over real SSH or Telnet
+/// (`labs.expose`). One can be joined to the inventory like any other device.
+/// Its record names no lab, but what answers there is a simulated device, and
+/// every address in its tables is as simulated as when it is read directly.
+#[derive(Debug, Default)]
+pub struct Consoles {
+    /// Where each is served, and the lab it is in.
+    served: Vec<(SocketAddr, String)>,
+    /// This machine's own addresses, when a console is served on all of them.
+    own: Vec<IpAddr>,
+}
+
+impl Consoles {
+    /// Asked of the lab feature by name: a build without labs serves none.
+    /// One that has them and cannot say is an error, because a crawl that does
+    /// not know which of its seeds are simulated does not know what it may
+    /// send packets to.
+    pub async fn served(app: &App) -> AppResult<Consoles> {
+        let rows = match app.rpc("labs.exposed", json!({})).await {
+            Ok(rows) => rows,
+            Err(error) if error.code == "unknown_method" => return Ok(Consoles::default()),
+            Err(error) => return Err(error),
+        };
+        let served: Vec<(SocketAddr, String)> = rows
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let address = row["address"].as_str()?.parse().ok()?;
+                Some((address, row["lab_id"].as_str()?.to_string()))
+            })
+            .collect();
+        let mut own = Vec::new();
+        if served
+            .iter()
+            .any(|(address, _)| address.ip().is_unspecified())
+        {
+            let interfaces = db::state(app).probes.get().interfaces().await;
+            own = interfaces
+                .iter()
+                .flat_map(|interface| &interface.addresses)
+                .filter_map(|cidr| cidr.split('/').next()?.parse().ok())
+                .collect();
+        }
+        Ok(Consoles { served, own })
+    }
+
+    /// The lab a device is in, as far as its record and its address say.
+    /// Nothing is looked up, so this is for telling where a find stands; a
+    /// device that is about to be read is asked with [`Consoles::behind`].
+    pub fn lab_of(&self, device: &Device) -> Option<String> {
+        lab_of(device).or_else(|| {
+            let address = device.address.trim();
+            let reached: Vec<IpAddr> = match address.parse() {
+                Ok(address) => vec![address],
+                Err(_) if address.eq_ignore_ascii_case("localhost") => {
+                    vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]
+                }
+                Err(_) => Vec::new(),
+            };
+            self.lab_at(&reached, self.port_of(device)?)
+        })
+    }
+
+    /// The lab of what a connection to `device` would reach. A name is looked
+    /// up, as the connection will; one that leads nowhere is a device that
+    /// will not be read either.
+    pub async fn behind(&self, probes: &dyn Probes, device: &Device) -> Option<String> {
+        if let Some(lab) = self.lab_of(device) {
+            return Some(lab);
+        }
+        let port = self.port_of(device)?;
+        let address = device.address.trim();
+        if address.parse::<IpAddr>().is_ok() {
+            return None;
+        }
+        self.lab_at(&probes.addresses_of(address).await, port)
+    }
+
+    /// The port a device is reached at, if any console is served on it.
+    fn port_of(&self, device: &Device) -> Option<u16> {
+        let standard = match device.transport {
+            Transport::Telnet => TELNET_PORT,
+            Transport::Ssh => SSH_PORT,
+            _ => return None,
+        };
+        let port = match device.port {
+            None => standard,
+            Some(port) => u16::try_from(port).ok()?,
+        };
+        self.served
+            .iter()
+            .any(|(served, _)| served.port() == port)
+            .then_some(port)
+    }
+
+    fn lab_at(&self, reached: &[IpAddr], port: u16) -> Option<String> {
+        let here = |address: &IpAddr| address.is_loopback() || self.own.contains(address);
+        self.served
+            .iter()
+            .find(|(served, _)| {
+                served.port() == port
+                    && reached.iter().any(|address| {
+                        served.ip() == *address || (served.ip().is_unspecified() && here(address))
+                    })
+            })
+            .map(|(_, lab)| lab.clone())
     }
 }
 
@@ -454,6 +567,8 @@ pub struct Match {
 /// that answers at the same address on the real network, and the other way
 /// round — mixing them would mark a real find as a lab device (and offer
 /// nothing to add), or send a crawl from a simulated table into a real device.
+/// A lab console served on this machine is on both sides: it is managed at a
+/// real address, and the ones on its interfaces are the lab's.
 pub struct Known {
     real: HashMap<String, Match>,
     labs: HashMap<String, HashMap<String, Match>>,
@@ -462,7 +577,7 @@ pub struct Known {
 }
 
 impl Known {
-    pub fn load(app: &App) -> AppResult<Known> {
+    pub fn load(app: &App, consoles: &Consoles) -> AppResult<Known> {
         let mut known = Known {
             real: HashMap::new(),
             labs: HashMap::new(),
@@ -470,7 +585,7 @@ impl Known {
         };
         let devices: Vec<Device> = app.store().list(DEVICES)?;
         for device in &devices {
-            if let Some(lab) = lab_of(device) {
+            if let Some(lab) = consoles.lab_of(device) {
                 known.lab_devices.insert(device.id.clone(), lab);
             }
             if let Some(address) = normalise(&device.address) {
@@ -490,7 +605,8 @@ impl Known {
             let Some(device) = devices.iter().find(|device| device.id == stored.device_id) else {
                 continue;
             };
-            let scope = known.scope(lab_of(device));
+            let lab = known.lab_devices.get(&device.id).cloned();
+            let scope = known.scope(lab);
             for interface in stored.typed::<Interface>() {
                 for cidr in interface.ipv4.iter().chain(interface.ipv6.iter()) {
                     let address = cidr.split('/').next().unwrap_or_default();

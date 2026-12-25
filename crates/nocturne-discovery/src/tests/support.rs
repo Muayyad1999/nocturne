@@ -91,6 +91,9 @@ pub struct FakeProbes {
     neighbours: Mutex<Vec<Neighbour>>,
     interfaces: Mutex<Vec<LocalInterface>>,
     gateways: Mutex<Vec<LocalRoute>>,
+    names: Mutex<HashMap<String, IpAddr>>,
+    /// Names the resolver was asked for, in order.
+    looked_up: Mutex<Vec<String>>,
     sent: Mutex<Vec<Sent>>,
     /// Added to every probe, so a test can make one take long enough to cancel.
     delay: Mutex<Duration>,
@@ -136,6 +139,18 @@ impl FakeProbes {
             interface: interface.to_string(),
         });
         self.clone()
+    }
+
+    pub fn name(self: &Arc<Self>, name: &str, address: &str) -> Arc<Self> {
+        self.names
+            .lock()
+            .insert(name.to_string(), address.parse().expect("an address"));
+        self.clone()
+    }
+
+    /// The names the resolver has been asked for since the last time.
+    pub fn looked_up(&self) -> Vec<String> {
+        std::mem::take(&mut self.looked_up.lock())
     }
 
     pub fn delay(self: &Arc<Self>, delay: Duration) -> Arc<Self> {
@@ -259,6 +274,11 @@ impl Probes for FakeProbes {
             .lock()
             .get(&address.to_string())
             .and_then(|host| host.ptr.clone())
+    }
+
+    async fn addresses_of(&self, name: &str) -> Vec<IpAddr> {
+        self.looked_up.lock().push(name.to_string());
+        self.names.lock().get(name).copied().into_iter().collect()
     }
 
     async fn neighbours(&self) -> Vec<Neighbour> {
