@@ -215,7 +215,7 @@ const SHOTS_OF: Record<string, Shot> = {
     width: 1280,
   },
   planning: {
-    world: { changes: [refused], jobs: [{ ...radio.refusedJob(''), state: 'running', done: 0, error: undefined, finished_at: undefined }] },
+    world: { changes: [refused], jobs: [radio.planningJob()] },
     route: change(radio.RETUNE),
     width: 1280,
   },
@@ -261,7 +261,7 @@ const SHOTS_OF: Record<string, Shot> = {
               change_id: radio.EARLIER,
               at: radio.NOW - 2 * 24 * 60 * MINUTE,
               passed: false,
-              seen: 'No two reads in a row showed TOWER-B gone between 22:14:03 and 22:14:41.',
+              seen: 'No two reads in a row showed TOWER-B gone between 21:27:02 and 21:30:00.',
             },
           },
           engine: {
@@ -283,7 +283,10 @@ const SHOTS_OF: Record<string, Shot> = {
   lapsed: {
     world: {
       changes: [
-        radio.retune({ plan: radio.planOf(radio.retunePlan(), { planned_at: radio.NOW - 13 * 60 * MINUTE }) }),
+        radio.retune({
+          plan: radio.planOf(radio.retunePlan(), { planned_at: radio.NOW - 13 * 60 * MINUTE }),
+          over: { created_at: radio.NOW - 14 * 60 * MINUTE },
+        }),
       ],
     },
     route: change(radio.RETUNE),

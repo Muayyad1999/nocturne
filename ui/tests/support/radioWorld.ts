@@ -19,7 +19,7 @@ import type {
   Proof,
 } from '../../src/api/types/changes';
 import type { DeviceRow, Job, ProfileRow } from '../../src/api/types/core';
-import { DEVICES, guardProof, MAC_A, MAC_B, ROUTEROS, TOWER_A, TOWER_B } from './radioChanges';
+import { DEVICES, guardProof, MAC_A, MAC_B, REACH_NOT_KNOWN, ROUTEROS, TOWER_A, TOWER_B } from './radioChanges';
 
 export interface World {
   changes: ChangeView[];
@@ -86,6 +86,7 @@ export async function serve(page: Page, world: World): Promise<void> {
     proofs: [guardProof()],
     jobs: [],
     settings: SETTINGS,
+    reach: REACH_NOT_KNOWN,
     absent: [],
     failing: {},
     check: 'gone',
@@ -243,7 +244,7 @@ export async function serve(page: Page, world: World): Promise<void> {
         changed(undo);
         return { change: undo, job_id: undo.job_id };
       },
-      'changes.reach': () => state.reach ?? fail('invalid', 'the walk needs a read of this device, and none is stored'),
+      'changes.reach': () => state.reach,
       'changes.guards': ({ device_id }) =>
         state.guards.filter(
           (entry) =>

@@ -11,6 +11,7 @@
 
 import type {
   Change,
+  ChangesReach,
   ChangeState,
   ChangeView,
   Channel,
@@ -688,22 +689,39 @@ export function guardProof(over: Partial<Proof> = {}): Proof {
   };
 }
 
-/** The job of a planner that refused. */
-export function refusedJob(reason: string): Job {
+/** The job that is still working a plan out, started by whoever made the change. */
+export function planningJob(over: Partial<Job> = {}): Job {
   return {
     id: 'job2job2job2job2',
     kind: 'changes.plan',
     title: 'Planning',
-    state: 'failed',
+    state: 'running',
     origin: 'user',
     device_ids: [TOWER_A],
-    done: 1,
+    done: 0,
     total: 1,
     message: '',
     started_at: NOW - 2 * MINUTE,
-    finished_at: NOW - MINUTE,
-    error: `1 of 1 devices could not be planned: ${reason}`,
     log: [],
     log_dropped: 0,
+    ...over,
   };
 }
+
+/** The same job, of a planner that refused. */
+export function refusedJob(reason: string): Job {
+  return planningJob({
+    state: 'failed',
+    done: 1,
+    finished_at: NOW - MINUTE,
+    error: `1 of 1 devices could not be planned: ${reason}`,
+  });
+}
+
+/** What `changes.reach` answers while a fact is missing: the walk ends there, and the reach is not known. */
+export const REACH_NOT_KNOWN: ChangesReach = {
+  reach: 'unknown',
+  evidence: ['No session with this device is on record, so the address it sees Nocturne at is not known.'],
+  not_seen: [],
+  as_of: NOW - 3 * HOUR,
+};

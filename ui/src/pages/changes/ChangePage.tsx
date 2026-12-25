@@ -46,7 +46,7 @@ import type {
   ChangesRollbackParams,
   ChangesSettings,
 } from '@/api/types/changes';
-import type { AuditList, DeviceRow, Job } from '@/api/types/core';
+import type { AuditList, DeviceRow, Job, JobCancelled } from '@/api/types/core';
 import { registerCommand } from '@/app/CommandPalette/commands';
 import { usePageHeader } from '@/app/Header';
 import { Page } from '@/app/Page';
@@ -256,6 +256,7 @@ export default function ChangePage({ id }: ChangePageProps) {
     { id: data?.job_id },
     { enabled: Boolean(data?.job_id), invalidateOn: ['jobs.changed', 'changes.progress'] },
   );
+  const stopPlanning = useRpcMutation<JobCancelled, { id: string }>('jobs.cancel');
 
   usePageHeader({
     title: data?.title ?? 'Change',
@@ -304,8 +305,14 @@ export default function ChangePage({ id }: ChangePageProps) {
       ? lapseOf(radioPlan.planned_at, settings.data?.radio?.plan_valid_h, now)
       : undefined;
   const armed: ArmedThere = ledger.status === 'read' || ledger.status === 'loading' ? ledger : { status: 'not known' };
-  const refused =
-    planning.running || planning.starting ? undefined : planRefusal(data, applyJob.data);
+  // A change that was only just made is planned by a job this page did not
+  // start: an undo, the removal of a revert, a move another screen proposed.
+  // The change names that job, so the page follows it all the same.
+  const theirs =
+    applyJob.data?.kind === 'changes.plan' && applyJob.data.state === 'running' ? applyJob.data : undefined;
+  const isPlanning = planning.running || planning.starting || theirs !== undefined;
+  const planJob = planning.running ? planning.job : theirs;
+  const refused = isPlanning ? undefined : planRefusal(data, applyJob.data);
 
   const bound = binding(data, names);
   const approvedButStale = data.state === 'approved' && !bound.bound;
@@ -377,7 +384,7 @@ export default function ChangePage({ id }: ChangePageProps) {
         {canPlan(data.state) && (
           <Button
             icon={RefreshCw}
-            loading={planning.running || planning.starting}
+            loading={isPlanning}
             onClick={() => planning.start()}
           >
             {data.state === 'draft' ? 'Plan' : 'Plan again'}
@@ -525,7 +532,7 @@ export default function ChangePage({ id }: ChangePageProps) {
           </section>
         ))}
 
-        {(planning.running || planning.starting) && (
+        {isPlanning && (
           <section className={styles.banner} data-tone="info" aria-label="Planning">
             <div className={styles.bannerText}>
               <strong>Working out the {radio ? 'plan' : 'commands'}</strong>
@@ -537,10 +544,13 @@ export default function ChangePage({ id }: ChangePageProps) {
             </div>
             <ProgressBar
               className={styles.bannerBar}
-              value={planning.job?.done}
-              max={planning.job?.total || data.targets.length}
+              value={planJob?.done}
+              max={planJob?.total || data.targets.length}
             />
-            <Button size="sm" onClick={planning.cancel}>
+            <Button
+              size="sm"
+              onClick={() => (theirs ? stopPlanning.mutate({ id: theirs.id }) : planning.cancel())}
+            >
               Cancel
             </Button>
           </section>
