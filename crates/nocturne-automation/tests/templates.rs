@@ -6,6 +6,7 @@ mod common;
 use common::{Changes, lab};
 use nocturne_app::{collect, inventory};
 use nocturne_drivers::model::Kind;
+use nocturne_drivers::policy::DISRUPTIVE_REFUSAL;
 use serde_json::{Value, json};
 
 async fn render_one(lab: &nocturne_app::testing::Lab, body: &str, vars: Value) -> Value {
@@ -791,6 +792,71 @@ async fn a_commands_template_that_renders_a_change_is_refused_before_anything_is
     assert_eq!(err.code, "forbidden");
     assert!(err.message.contains("reload in 5"), "{}", err.message);
     assert!(lab.fake("SW1").seen().is_empty());
+}
+
+#[tokio::test]
+async fn a_survey_in_a_commands_template_is_refused_with_the_survey_words() {
+    let lab = lab(&["SW1", "AP1"]).await;
+    nocturne_app::profiles::save(
+        &lab.app,
+        r#"
+id: test_radio
+name: Test radio
+extends: test_ios
+policy:
+  read_only_extra: ['^radio ']
+  disruptive: ['^radio scan\b']
+"#,
+    )
+    .expect("the radio's type loads");
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("AP1"), "profile": "test_radio"}),
+        )
+        .await
+        .expect("AP1 is a radio");
+
+    for (what, body) in [
+        ("the same line for both", "radio scan {{ radio }}"),
+        (
+            "a line for the radio only",
+            "{% if device.name == 'AP1' %}radio scan {{ radio }}{% else %}show version{% endif %}",
+        ),
+    ] {
+        lab.app
+            .rpc(
+                "templates.save",
+                json!({"id": "survey", "name": "Survey", "kind": "commands", "body": body,
+                       "variables": [{"name": "radio", "required": true}]}),
+            )
+            .await
+            .expect("templates.save");
+        // The switch first: to it the line is a change like any other.
+        let refused = lab
+            .app
+            .rpc(
+                "templates.apply",
+                json!({"template_id": "survey", "device_ids": [lab.id("SW1"), lab.id("AP1")],
+                       "vars": {"radio": "wlan1"}}),
+            )
+            .await
+            .expect_err("a survey is not a read");
+        assert_eq!(refused.code, "forbidden", "{what}");
+        let said = &refused.message;
+        assert!(
+            said.contains(&format!("`radio scan wlan1` {DISRUPTIVE_REFUSAL}"))
+                && said.contains("`AP1`"),
+            "{what}: {said}"
+        );
+        assert!(!said.contains("change"), "{what}: {said}");
+    }
+    for name in ["SW1", "AP1"] {
+        assert!(
+            lab.fake(name).seen().is_empty(),
+            "{name} was sent something"
+        );
+    }
 }
 
 #[tokio::test]

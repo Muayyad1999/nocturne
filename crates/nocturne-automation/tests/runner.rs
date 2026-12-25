@@ -276,6 +276,62 @@ async fn the_runner_refuses_a_survey_with_the_survey_words() {
     assert_eq!(state_of(&results, "AP1"), "ok", "{results:?}");
 }
 
+/// The switch does not know the survey, so to it the command is a change like
+/// any other. Its words would send a person to the change screen for a scan.
+#[tokio::test]
+async fn a_survey_for_a_switch_and_a_radio_is_called_one_whichever_comes_first() {
+    let lab = lab(&["AP1", "SW1"]).await;
+    nocturne_app::profiles::save(&lab.app, RADIO).expect("the radio's type loads");
+    lab.app
+        .rpc(
+            "devices.update",
+            json!({"id": lab.id("AP1"), "profile": "test_radio"}),
+        )
+        .await
+        .expect("AP1 is a radio");
+    let run = async |names: [&str; 2], commands: Value| {
+        lab.app
+            .rpc(
+                "runner.run",
+                json!({"device_ids": names.map(|name| lab.id(name)), "commands": commands}),
+            )
+            .await
+            .expect_err("not a read on either")
+    };
+
+    for names in [["AP1", "SW1"], ["SW1", "AP1"]] {
+        let refused = run(names, json!(["show version", "radio scan wlan1"])).await;
+        assert_eq!(refused.code, "forbidden");
+        let said = &refused.message;
+        assert!(
+            said.contains(&format!("`radio scan wlan1` {DISRUPTIVE_REFUSAL}"))
+                && said.contains("`AP1`"),
+            "{names:?}: {said}"
+        );
+        assert!(!said.contains("change"), "{names:?}: {said}");
+        let details = refused.details.as_ref().expect("the verdict in parts");
+        assert_eq!(details["device"], "AP1", "{names:?}");
+        assert_eq!(details["class"], "disruptive", "{names:?}");
+
+        // The survey speaks for itself only: what comes before it in the list
+        // and is a change on both keeps its own words.
+        let refused = run(names, json!(["configure terminal", "radio scan wlan1"])).await;
+        assert!(
+            refused.message.contains("`configure terminal`")
+                && refused.message.contains("go through a change"),
+            "{names:?}: {}",
+            refused.message
+        );
+    }
+    for name in ["AP1", "SW1"] {
+        assert_eq!(
+            lab.fake(name).with(|state| state.sessions),
+            0,
+            "{name} was not even connected to"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_dry_run_says_what_would_happen_and_sends_nothing() {
     let lab = lab(&["SW1"]).await;

@@ -35,8 +35,10 @@ The refusal of a command that is not a read says where such a command belongs:
 in a change. A command the device type lists under `policy.disruptive` (a
 radio survey, which takes the radio off the air) configures nothing, so it is
 refused with its classification's reason alone, which names the screen a
-survey is run from. Saved tasks and templates of kind `commands` go through
-the same check.
+survey is run from. That reason is given as soon as one selected device's type
+lists the command, wherever that device stands in the selection: to a switch
+beside the radio the same line is only not a read. Saved tasks and templates
+of kind `commands` go through the same check.
 
 A run whose process ended before it did (a crash, a kill, a power cut) is
 closed at the next start, before the scheduler and the triggers start:
@@ -524,7 +526,8 @@ node — so this is interop, not a dependency.
 ## Tests
 
 Runner: read-only gate (whole run refused, nothing sent; a radio survey in its
-own words, with no change suggested), per-device
+own words, with no change suggested, also when a switch comes before the
+radio and when a `commands` template renders it), per-device
 failures isolated, compare grouping with volatile-line trimming, parse with
 and without a template, output cap, retention. Templates: strict undefined,
 each variable kind's validation, render context from collected data and the

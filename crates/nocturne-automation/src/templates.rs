@@ -514,16 +514,18 @@ pub async fn apply(app: &App, params: ApplyParams) -> AppResult<Value> {
         TemplateKind::Commands => {
             // Every device gets the commands rendered for it, so the gate runs
             // per device rather than over one shared list.
+            let mut sends: Vec<(&Device, &[String])> = Vec::new();
             let mut per_device: Vec<(String, Vec<String>)> = Vec::new();
             for item in &rendered {
-                let commands = item.lines.clone().unwrap_or_default();
+                let commands = item.lines.as_deref().unwrap_or_default();
                 let device = devices
                     .iter()
                     .find(|device| device.id == item.device_id)
                     .expect("rendered device is in the selection");
-                runner::check_read_only(app, std::slice::from_ref(device), &commands)?;
-                per_device.push((item.device_id.clone(), commands));
+                sends.push((device, commands));
+                per_device.push((item.device_id.clone(), commands.to_vec()));
             }
+            runner::check_read_only(app, &sends)?;
             let settings = Settings::load(app);
             let app_for_work = app.clone();
             let lookup = per_device.clone();
