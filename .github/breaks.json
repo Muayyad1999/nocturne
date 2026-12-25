@@ -1,0 +1,37 @@
+[
+ {
+  "name": "an answer that was lost is not asked for again in smaller pages",
+  "file": "crates/nocturne-app/src/snmp/ask.rs",
+  "old": "Err(SnmpError::Timeout) if walk.ask_for_less() => continue,",
+  "new": "Err(SnmpError::Timeout) if false && walk.ask_for_less() => continue,",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "where two readings of a port number differ one is taken",
+  "file": "crates/nocturne-app/src/snmp/bridge.rs",
+  "old": "if differs && interfaces_too {",
+  "new": "if false && differs && interfaces_too {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "entries that are no longer valid are kept",
+  "file": "crates/nocturne-app/src/snmp/arp.rs",
+  "old": "if row.number(1) == Some(2) || matches!(row.number(2), Some(5 | 7)) {",
+  "new": "if row.number(1) == Some(200) {",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests"
+ },
+ {
+  "name": "an address nothing can be reached at is offered",
+  "file": "crates/nocturne-app/src/snmp/neighbors.rs",
+  "old": "(!nobody).then_some(match",
+  "new": "Some(match",
+  "test": "cargo test -p nocturne-app --lib -- snmp::tests::neighbors"
+ },
+ {
+  "name": "a port refused for want of power is only a fault",
+  "file": "crates/nocturne-drivers/profiles/cisco_ios.yaml",
+  "old": "'budget'",
+  "new": "'fault'",
+  "test": "cargo test -p nocturne-drivers --test profiles"
+ }
+]
