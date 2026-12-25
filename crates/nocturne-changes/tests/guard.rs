@@ -182,6 +182,10 @@ async fn a_session_lost_before_the_switch_is_cancelled_undoes_the_change_and_can
         ],
     );
     assert_eq!(lab.fake("SW1").running_config(), before);
+    assert!(
+        applied["targets"][0]["result"]["after_version_id"].is_null(),
+        "what was kept after the checks is not what the change left"
+    );
     lab.fake("SW1").with(|state| {
         assert_eq!(state.reload_in, None, "the timer is cancelled");
         assert_eq!(state.reload_cancelled, 1);
@@ -611,5 +615,48 @@ async fn a_plan_that_arms_a_switch_names_the_unsaved_lines_a_reload_would_take_a
         !warnings(&unguarded).contains("saved"),
         "nothing reloads it: {}",
         warnings(&unguarded)
+    );
+}
+
+/// The IOS family prints a certificate by the name of its file in the saved
+/// configuration and by its bytes in the running one: every switch with a
+/// self-signed certificate would read as one with unsaved changes.
+#[tokio::test]
+async fn a_certificate_the_device_prints_two_ways_is_not_an_unsaved_change() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let with = |certificate: &str, more: &str| {
+        format!(
+            "{BASE_CONFIG}crypto pki certificate chain TP-self-signed-1\n certificate self-signed 01{certificate}\n{more}end\n"
+        )
+    };
+    let show = |running: String| {
+        lab.fake("SW1").with(|state| {
+            state.outputs.insert(
+                "show startup-config".into(),
+                with(" nvram:IOS-Self-Sig#1.cer", ""),
+            );
+            state.outputs.insert("show running-config".into(), running);
+        });
+    };
+    let options = json!({"guard_minutes": 10});
+
+    show(with("\n  3082022B 30820194 A0030201\n  \tquit", ""));
+    let change = planned(app, &lab.id("SW1"), desk_change(), options.clone()).await;
+    assert!(
+        !warnings(&change).contains("saved"),
+        "{}",
+        warnings(&change)
+    );
+
+    // Anything else is one.
+    show(with(
+        "\n  3082022B 30820194 A0030201\n  \tquit",
+        "ntp server 192.0.2.99\n",
+    ));
+    let change = planned(app, &lab.id("SW1"), desk_change(), options).await;
+    says(
+        &warnings(&change),
+        &["comes back with its saved configuration: without `ntp server 192.0.2.99`. Save"],
     );
 }

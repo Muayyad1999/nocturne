@@ -602,3 +602,43 @@ async fn lines_whose_order_ios_would_refuse_are_planned_on_a_device_type_that_co
     let plan = preview().await.expect("one commit takes both");
     assert_eq!(plan["commands"], lines["lines"], "in the order given");
 }
+
+/// A kbit/s share that does not fit in the rate the configuration gives is a
+/// warning — on a device that goes by that rate. One whose configuration does
+/// not fit in it already evidently goes by another, and is not warned about
+/// it with every change.
+#[tokio::test]
+async fn a_device_that_does_not_go_by_the_rate_it_gives_is_not_warned_about_it() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let holding = |kbps: u32| {
+        lab.fake("SW1").with(|state| {
+            state.outputs.insert(
+                "show running-config".into(),
+                format!(
+                    "{BASE_CONFIG}class-map match-any BULK\n match dscp cs1\npolicy-map P\n class BULK\n  bandwidth {kbps}\ninterface GigabitEthernet0/3\n bandwidth 10000\n service-policy output P\nend\n"
+                ),
+            );
+        });
+    };
+    let raised = || {
+        let params = json!({"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": [
+            "policy-map P", "class BULK", "bandwidth 15000",
+        ]}});
+        async move {
+            let plan = app.rpc("changes.preview", params).await.expect("a preview");
+            plan["warnings"].to_string()
+        }
+    };
+    holding(5_000);
+    let warnings = raised().await;
+    assert!(
+        warnings.contains(
+            "By the rates the configuration gives, `policy-map P / class BULK / bandwidth 15000` needs 15000 kbit/s where `interface GigabitEthernet0/3 / bandwidth 10000` leaves 9900"
+        ),
+        "{warnings}"
+    );
+    holding(12_000);
+    let warnings = raised().await;
+    assert!(!warnings.contains("needs"), "{warnings}");
+}

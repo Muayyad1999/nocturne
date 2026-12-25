@@ -5096,6 +5096,35 @@ interface GigabitEthernet0/1
     }
 
     #[test]
+    fn lines_that_would_come_to_something_else_in_another_order_are_left_as_they_are() {
+        // The first class is given a bandwidth, loses it and becomes a
+        // priority class. With the line that takes the bandwidth away sent
+        // before the one that gives it, it would end with both.
+        let running = policy_of(
+            &[("A", "bandwidth percent 20"), ("B", "bandwidth percent 60")],
+            "",
+        );
+        let typed = strings(&[
+            "policy-map P",
+            "class A",
+            "bandwidth percent 30",
+            "no bandwidth",
+            "priority percent 50",
+            "class B",
+            "bandwidth percent 10",
+        ]);
+        assert_eq!(qos_room_first(&running, &typed), None);
+        let refused = qos_refusal(&running, &typed).expect("110 percent at A's priority");
+        assert!(
+            refused.message.contains(
+                "run it as two changes, first `policy-map P / class B / bandwidth percent 10`, then this one"
+            ),
+            "{}",
+            refused.message
+        );
+    }
+
+    #[test]
     fn typed_shares_in_kbit_s_make_room_first_where_the_rate_is_too_small_or_not_known() {
         let on = |port: &str| policy_of(&[("A", "bandwidth 2000"), ("B", "bandwidth 6000")], port);
         let typed = strings(&[
