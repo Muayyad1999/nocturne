@@ -417,6 +417,15 @@ describe('an open form', () => {
   });
 });
 
+/** What stood in each part of the form at the moment it was scrolled to. */
+function watchWhatIsBroughtIntoSight(): string[] {
+  const stoodThere: string[] = [];
+  vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+    stoodThere.push(this.textContent ?? '');
+  });
+  return stoodThere;
+}
+
 describe('“Check it works”', () => {
   const monitored = deviceRow({
     transport: 'none',
@@ -436,6 +445,15 @@ describe('“Check it works”', () => {
     expect(field('Device type').value).toBe('Cisco IOS');
     await press('Save changes');
     expect(sent('devices.update')[0]).toMatchObject({ profile: 'cisco_ios' });
+  });
+
+  it('brings the whole answer into sight, and not only the shorter box that waits for it', async () => {
+    logins = [login('Campus', COMMUNITY)];
+    await show({ device: monitored, devices: [monitored] });
+    const stoodThere = watchWhatIsBroughtIntoSight();
+    await press('Test SNMP');
+    expect(stoodThere.at(0)).toBe('');
+    expect(stoodThere.at(-1)).toContain('SNMP answers: it calls itself block-c');
   });
 
   it('offers the name the device gives itself in place of its address', async () => {
@@ -503,10 +521,7 @@ describe('“Check it works”', () => {
     await show({ device: monitored, devices: [monitored] });
     await press('Test SNMP');
     expect(document.body.textContent).toContain('SNMP does not answer');
-    const broughtIntoSight: string[] = [];
-    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-      broughtIntoSight.push(this.textContent ?? '');
-    });
+    const stoodThere = watchWhatIsBroughtIntoSight();
     await press('Ping it');
     expect(document.body.textContent).not.toContain('No answer to 3 pings');
     ended = true;
@@ -515,7 +530,7 @@ describe('“Check it works”', () => {
     expect(document.body.textContent).toContain('No answer to 3 pings');
     // It stands below the answer it was asked after, where the form has ended:
     // both that something is happening and what came of it have to be seen.
-    expect(broughtIntoSight).toHaveLength(2);
-    expect(broughtIntoSight[1]).toContain('No answer to 3 pings');
+    expect(stoodThere).toHaveLength(2);
+    expect(stoodThere[1]).toContain('No answer to 3 pings');
   });
 });

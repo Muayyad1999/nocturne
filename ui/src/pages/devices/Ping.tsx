@@ -121,16 +121,16 @@ export function PingAnswer({ ping }: { ping: Ping }) {
   }, [asked, answered]);
 
   if (!asked) return null;
-  if (!words) {
-    return (
-      <div ref={box}>
-        <TestResultPending />
-      </div>
-    );
-  }
-  const { tone, headline, detail } = words;
   return (
-    <div ref={box} className={styles.result} data-tone={tone} role="status">
+    <div ref={box} className={styles.ping}>
+      {words ? <Words {...words} /> : <TestResultPending />}
+    </div>
+  );
+}
+
+function Words({ tone, headline, detail }: PingWords) {
+  return (
+    <div className={styles.result} data-tone={tone} role="status">
       <div className={styles.head}>
         <Icon
           icon={tone === 'ok' ? CircleCheck : tone === 'warn' ? TriangleAlert : CircleX}

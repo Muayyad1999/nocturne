@@ -5,6 +5,11 @@
   gap: var(--sp-8);
 }
 
+/* What a ping came to. Brought into sight, it stands clear of the edge. */
+.ping {
+  scroll-margin-block: var(--sp-16);
+}
+
 .result {
   display: flex;
   flex-direction: column;

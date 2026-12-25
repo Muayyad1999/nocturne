@@ -134,8 +134,7 @@ function OpenDrawer({
   const [reveal, setReveal] = useState(0);
   const formRef = useRef<HTMLDivElement>(null);
   const monitoringRef = useRef<HTMLElement>(null);
-  /** The answer is below the fold on a long form: bring it into view. */
-  const resultRef = useRef<HTMLDivElement>(null);
+  const answerRef = useRef<HTMLDivElement>(null);
 
   const credentials = useRpc<Credential[]>('credentials.list', undefined, {
     invalidateOn: ['credentials.changed'],
@@ -185,6 +184,14 @@ function OpenDrawer({
     bringIntoSight(wrong, 'center');
     wrong?.focus({ preventScroll: true });
   }, [reveal]);
+
+  // The answer of a test is below the fold of a long form. It is looked for
+  // when it is drawn: what stands there while it is awaited is a good deal
+  // shorter, and the rest of the answer would stay out of sight.
+  const testing = runTest.isPending;
+  useEffect(() => {
+    if (testing || test) bringIntoSight(answerRef.current, 'nearest');
+  }, [testing, test]);
 
   const simulated = stored?.lab != null;
   const editing = stored !== null;
@@ -340,17 +347,13 @@ function OpenDrawer({
     onClose();
   };
 
-  const showResult = () => requestAnimationFrame(() => bringIntoSight(resultRef.current, 'center'));
-
   const onTest = async (login: boolean) => {
     setTest(null);
     ping.clear();
     const subject = stored && !unsaved ? stored : await save();
     if (!subject) return;
-    showResult();
     try {
       setTest({ result: await runTest.mutateAsync({ id: subject.id }), login });
-      showResult();
     } catch {
       // Told as a toast: the test never ran.
     }
@@ -634,7 +637,7 @@ function OpenDrawer({
             {check.by === 'test' && (
               <Button
                 icon={Plug}
-                loading={runTest.isPending || saving}
+                loading={testing || saving}
                 onClick={() => void onTest(check.login)}
                 disabled={!simulated && form.address.trim() === ''}
               >
@@ -653,9 +656,9 @@ function OpenDrawer({
             )}
             <p className={styles.testHint}>{checkHint(check, unsaved, editing, canPing)}</p>
           </div>
-          <div ref={resultRef} className={styles.section}>
-            {runTest.isPending && <TestResultPending />}
-            {!runTest.isPending && test && (
+          <div ref={answerRef} className={styles.answer}>
+            {testing && <TestResultPending />}
+            {!testing && test && (
               <TestResult
                 result={test.result}
                 login={test.login}
