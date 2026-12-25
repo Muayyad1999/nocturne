@@ -554,10 +554,11 @@ the free edition's identifier and name.
      and its menu says "Show Nocturne — 4 alerts need attention";
    * a click on the notification while it is on the screen, a click on the
      tray icon, and starting Nocturne again each put the window in front,
-     hidden or minimised, with the dot on its button and no flashing. That
-     last took a change: the four flashes went on for two or three seconds
-     in front of the person. They still do for somebody who goes to the
-     button itself while they last;
+     whether it was hidden, minimised or behind something else, with the dot
+     on its button and no flashing. That last took a change: the four flashes
+     of a lesser alert went on for two or three seconds in front of the
+     person. They still do for somebody who clicks the button or the window
+     itself while they last; a critical alert's stop at once;
    * a notification that has gone by, clicked in the notification centre:
      nothing happens and it stays there, whether Nocturne runs or not;
    * Test with the window in front: "Nocturne test notification";
