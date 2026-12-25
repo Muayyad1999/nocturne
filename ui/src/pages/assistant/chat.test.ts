@@ -446,6 +446,21 @@ class World {
       if (waits) expect(asking, 'a question left the screen while it waited').toContainEqual(question);
     }
     this.asking = asking;
+
+    // What has arrived of the turn that spoke last is on the screen as soon
+    // as the chat has been read at all, and until the history has its answer.
+    const speaking = this.arrived.at(-1)?.turn_id;
+    const answered = messages.some((message) => message.role === 'assistant' && message.turn_id === speaking);
+    if (state.view && speaking !== undefined && !answered) {
+      const shown = JSON.stringify(live?.turn_id === speaking ? live.blocks : []);
+      const started = new Set<string>();
+      for (const { turn_id, event } of this.arrived) {
+        if (turn_id !== speaking) continue;
+        if (event.type === 'tool_start') started.add(event.call_id);
+        const said = wordsOf(event, started);
+        if (said !== null) expect(shown, 'something that arrived is not shown').toContain(said);
+      }
+    }
     if (!live) return;
 
     // No sentence is made out of two pieces that do not belong together. (A
@@ -508,6 +523,25 @@ class World {
       }
       await this.happen(['a second', () => vi.advanceTimersByTime(1_000)]);
     }
+  }
+}
+
+/** What an event puts on the screen: the end of a call only where its start is there to be ended. */
+function wordsOf(event: AiEvent, started: ReadonlySet<string>): string | null {
+  switch (event.type) {
+    case 'text':
+    case 'thinking':
+      return event.delta;
+    case 'notice':
+      return event.text;
+    case 'error':
+      return event.message;
+    case 'tool_start':
+      return event.input_summary;
+    case 'tool_end':
+      return started.has(event.call_id) ? event.result_summary : null;
+    default:
+      return null;
   }
 }
 
