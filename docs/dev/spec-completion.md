@@ -2661,11 +2661,13 @@ screen calls it.
 
 * **The palette finds things.** From two characters on, 150 ms after the last
   key: commands first when they match by name, then `search.query {q, limit:
-  5}` in groups. An address or a MAC gets its answer on top: "10.10.20.14 is
-  on AS2 Fa0/2, VLAN 20, seen 4 min ago". What did not answer in time is said
-  ("Logs did not answer in time" [Search there]). `>` looks among commands
-  only.
-* Enter opens; `→` on a device lists its actions in place (`DS1 › Terminal`).
+  5}` in groups. An address, a MAC, or the name of a host IPAM knows gets its
+  answer on top: "10.10.20.14 is on AS2 Fa0/2, VLAN 20, seen 4 min ago". What
+  did not answer in time is said ("Logs did not answer in time" [Search
+  there]). `>` looks among commands only.
+* Enter opens; `→` with the cursor at the end of what was typed lists the
+  actions of the device in place (`DS1 › Terminal`), so an arrow inside the
+  text goes on moving in the text.
 * For an address nobody knows: *Ping it* · *Open a terminal to it…* · *Which
   network is it in*.
 * **Commands from everywhere.** A page registers its commands when it opens and
@@ -2675,8 +2677,9 @@ screen calls it.
   one that opens a dialog goes to `<page>?do=add`, which the page opens once
   and takes out of the address again. What means something only on the open
   page (*Refresh*, *Clear the screen*) stays as it is.
-* What other features know — checks, readings, maps, boards, places, cameras —
-  comes from the `searches` in their `offers.ts`.
+* What other features know — checks, readings, maps, boards, places, cameras,
+  settings by their words (11.5) — comes from the `searches` in their
+  `offers.ts`.
 * **Empty**, it shows what was opened last (devices, changes, incidents, maps:
   names and addresses of pages, 20, in this browser; *Forget them* in Settings
   → General) before the commands. The overview shows the same five under
@@ -2705,56 +2708,105 @@ never appear. A section is offered when `settings.all` has it. Each is a
 `Group` of `Setting`s in its own file, saved one by one as today; `files` and
 `backup` come with this document.
 
+The numbers are what the engine takes today; those with a star are new, where
+it takes anything.
+
 | Section | Holds |
 |---|---|
-| `monitoring` | polling on or off; polls at once (1–256); polls missed before a device is down (1–10); ping timeout (100–10,000 ms); command-line interval (60–86,400 s); QoS interval and classes a device; checks on or off, history (1–365 days); certificate warning (1–90 days); how long samples are kept, in three kinds, with the room that takes (11.14); **tell people about lab devices**; part 2's five and part 5's three |
-| `logs` | receivers for syslog, traps and flows: on, port, address, *only known communities*; days (1–365) and rows (10,000–50,000,000) kept; lines from unknown senders: keep or drop. *Delete stored lines…* (`logs.clear`: by stream and age, with the number first). The lines to paste into a device are there already, in Logs → Receivers; this links to it |
-| `config` | back up the saved configuration too; back up when a device reports a change; at once (1–32); versions kept (5–5,000). *Back up every night* (a schedule, 11.10) |
-| `changes` | default minutes of the dead-man switch (1–240); devices at once (1–32); tries and seconds to reconnect; keep transcripts; **a ticket is required**; **apply through device types nobody has verified** |
-| `assistant` | **what it may do by itself** (draft, lab, low risk) with what each means; ask before every read; steps a turn (1–200); its own instructions; time limits; Assistant → Settings links here |
-| `automation` | devices at once; runs kept; output kept; schedules on or off; triggers on or off; catch up on missed runs within; Ansible: where it is, how long it may take |
-| `discovery` | hosts a scan (1–65,536), packets a second, at once, timeout, ports; networks never to scan; **scan public addresses**; how far a crawl goes (1–10); scans kept |
-| `topology` | when data is old (1–720 h); addresses that make a port an access port (1–50); fold port channels; snapshots kept; how a new map is arranged |
-| `ops` | minutes suggested around an incident; grace around planned work |
-| `detect` | on or off; each detection on or off; grace; how many views of secrets and failed unlocks in how long |
-| `terminal` | lines kept in memory; log every session; sign in by itself; close after silence; keepalive |
-| `labs` | labs at once (1–32); real protocol timers; packets kept; **address a lab device is opened to** |
-| `ipam` | days until a sighting is old; follow collections by itself; largest block shown address by address |
-| `toolbox` | limits of probes and sweeps; the TFTP and syslog servers of Tools; runs kept |
+| `monitoring` | polling on or off; polls at once (1–512); polls missed before a device is down (1–100); ping timeout (50–30,000 ms); command-line interval and QoS interval (30–86,400 s) and QoS classes a device (up to 10,000); checks on or off, their history (1–3,650 days); certificate warning (1–365 days); how long samples are kept, in three kinds (1–3,650 days), with the room that takes (11.14); **tell people about lab devices**; part 2's five and part 5's four |
+| `logs` | receivers for syslog, traps and flows: on, port, address, *only known communities*; days kept (1–3,650, or 0: for ever) and rows (1,000–500,000,000); lines waiting to be stored (100–1,000,000, and 1 MiB–1 GiB); lines from unknown senders: keep or drop. *Delete stored lines…* (`logs.clear`: by stream and age, with the number first). The lines to paste into a device are there already, in Logs → Receivers; this links to it |
+| `config` | back up the saved configuration too; back up when a device reports a change; at once (1–32); versions kept (1–10,000*). *Back up every night* (a schedule, 11.10) |
+| `changes` | default minutes of the dead-man switch (1–240*); devices at once (1–32*); tries (1–100*) and seconds to reconnect (1–600*); keep transcripts; **a ticket is required**; **apply through device types nobody has verified** |
+| `assistant` | **what it may do by itself** (draft, lab, low risk) with what each means; ask before every read; steps a turn (1–200*); rows (1–1,000) and characters (200–200,000) of an answer it is given; its own instructions; time limits; Assistant → Settings links here |
+| `automation` | devices at once (1–64); runs kept (1–1,000); output kept of each (4 KiB–32 MiB); schedules on or off; triggers on or off; catch up on missed runs within; Ansible: where it is, how long it may take |
+| `discovery` | hosts a scan (1–65,536), packets a second (1–20,000), at once (1–512), timeout (50–30,000 ms), ports; networks never to scan; **scan public addresses**; how far a crawl goes (1–8); scans kept (1–200) |
+| `topology` | when data is old (1–8,760 h*); addresses that make a port an access port (1–1,000*); fold port channels; snapshots kept (1–10,000*); how a new map is arranged |
+| `ops` | minutes suggested around an incident and grace around planned work (0–1,440*) |
+| `detect` | on or off; each detection on or off; grace (0–1,440 min); how many views of secrets and failed unlocks (from 1) in how long (1–1,440 min) |
+| `terminal` | memory a session (64–16,384 KiB); log every session; sign in by itself; close after silence (0: never, up to 10,080 min*); keepalive |
+| `labs` | labs at once (1–64*); real protocol timers; packets kept (100–100,000*); **address a lab device is opened to** |
+| `ipam` | days until a sighting is old (1–3,650*); follow collections by itself; largest block shown address by address (16–65,536*) |
+| `toolbox` | under *Limits*, closed until it is opened: what probes and sweeps may do at most, as the engine has it (its nineteen numbers with their ranges); the TFTP and syslog servers of Tools; runs kept (1–2,000) |
 | `files` | how much room pictures may take (part 3) |
 | `backup` | 11.11 |
+| *elsewhere* | `insights` (Insights → Settings), `isp` (the ledger's own) and `access` (`spec-people.md`) have their screen with their feature; here is a line that leads there |
 
-Those in bold ask once and say what they mean. The engine checks what is
-written: each section registers `settings::check_writes` (only `insights` does
-today; every other section stores any JSON, and one wrong value makes the
-section unreadable) and answers `details.field` with the range: "`down_after`
-is a whole number from 1 to 10". A value out of range that is stored already
-is shown with that sentence and *Use the default*.
+Those in bold ask once and say what they mean.
+
+**The engine checks what is written**: each section registers
+`settings::check_writes` (only `insights` does today; every other section
+stores any JSON, and one wrong value makes the section unreadable) and answers
+`details.field` with the range: "`down_after` is a whole number from 1 to
+100". The ranges are constants in each crate's `settings.rs`, and the clamp
+that reads a stored value and the check that refuses a written one use the
+same: what the engine works with today is refused by nobody. A value out of
+range that is stored already is shown with that sentence and *Use the
+default*. Tests that write such a value to see it clamped store it past the
+check (`testing::store_setting`, new) and stay.
+
+**Finding one.** A search box over all sections looks in labels, help and the
+words people use ("retention", "how long", "keep"), and marks what it found in
+its place; the palette finds the same settings (`searches`). A setting that is
+not at its default has a mark; its menu says what the default is and puts it
+back. *Changed settings* lists them all, for the day somebody asks what is
+different here.
 
 *Credentials* gains **Make a key pair…** (`keys.generate`, called by no
 screen): the private half goes into the vault and is not shown, the public
 half is there to copy, with the lines that install it on the device types that
 say how.
 
+*Device types* gains **Try it on…**: a type somebody wrote is saved today
+before anybody knows whether it reads anything. `profiles.try {yaml, device_id?
+| text?, kind?}` → `{detected?, prompt?, reads: [{kind, command, rows, sample,
+problem?}], problems}` logs in to the chosen device with the type as it stands
+in the editor, runs its reads — only commands that *this* type's own policy
+calls read-only, as `Cli::read` does everywhere —, and shows for each kind
+what came out as a table and what did not match; with `text`, it reads pasted
+output and no device is asked. Nothing is saved, not on the device's record
+either; audited (`profiles.try`).
+
 Tests: `every_section_of_the_engine_has_a_screen` (from `settings.all`: a new
-section without one fails), `a_value_out_of_range_is_refused_at_its_field`,
+section without one, or without its line under *elsewhere*, fails),
+`a_value_out_of_range_is_refused_at_its_field`,
+`what_the_engine_worked_with_yesterday_is_still_accepted`,
 `a_stored_value_out_of_range_can_be_put_right`,
-`letting_the_assistant_apply_asks_first`.
+`letting_the_assistant_apply_asks_first`, `a_setting_is_found_by_its_words`,
+`a_changed_setting_goes_back_to_its_default`,
+`a_device_type_is_tried_before_it_is_saved`,
+`trying_a_device_type_sends_no_command_its_policy_refuses`.
 
 ### 11.6 Rows, tables and times
 
 * **One click opens.** A click on a row marks it and does nothing else; a
   second one opens it, and nothing says so (seen, in every table). A click
   opens what Enter opens, except on a control, on a tick box, or when text was
-  selected. On a touch screen the same.
+  selected. On a touch screen the same. The second click of a double click
+  (`event.detail > 1`) does nothing, so a habit neither opens twice nor closes
+  what has just opened, and the tests that double-click today stay as they
+  are.
 * **Names get the room.** In Devices, names are cut short while a third of the
   table is empty (seen). A column may be `grow`; the name column is. The edge
-  of a header can be dragged (or `Alt+←/→` on it), a double click fits, and
-  widths are remembered for each table in this browser.
-* **What is on the screen can be taken along**: Ctrl or ⌘ `C` copies the
-  selected rows with tabs; the table's menu has *Copy as a table* and
-  *Download as CSV* (guarded against formulas, as the engine's exports are),
-  of all rows that match, not only those drawn.
+  of a header can be dragged, takes the focus and then `←` and `→` (not with
+  `Alt`, which is the browser's Back), a double click fits, and widths are
+  remembered for each table in this browser. A port that does not fit loses
+  its middle, never its number: "Gigab…1/0/14", or the short form.
+* **What is on the screen can be taken along**: `Ctrl+C` copies the selected
+  rows with tabs; the table's menu has *Copy as a table* and *Download as CSV*
+  (guarded against formulas, as the engine's exports are), of all rows that
+  match, not only those drawn. **Logs** and the **audit trail** download
+  everything that matches, page by page through `logs.query` and `audit.list`,
+  with a count and [Stop]: hidden on paper as on the screen, and written down
+  in the trail with the filter. The trail also gets *until* beside *since*.
+* **A copy button copies**, on a server reached over plain http as well: a
+  browser gives a page without https no clipboard, and the button does nothing
+  today (read, `lib/clipboard.ts`). There it copies through a field nobody
+  sees (`execCommand('copy')`), and where that fails too it shows the text,
+  marked, to be copied by hand.
+* **From a line of the log to a rule**: a line's menu has *Make a rule from
+  this…* (the rule form with the sender, the facility and the words filled in)
+  and *Hide lines like this* (a filter for this view, shown as a chip that can
+  be taken off; nothing stored is touched).
 * **The two settings that do nothing** (read): *Density* is given to every
   table that does not ask for another; *Clock* is what `lib/time.ts` writes,
   seconds and tooltips included. Durations and the UTC line stay 24-hour.
@@ -2770,6 +2822,9 @@ section without one fails), `a_value_out_of_range_is_refused_at_its_field`,
   Today a small word in the corner changes (read).
 
 Tests: `a_click_opens_and_a_selection_does_not`,
+`a_double_click_opens_once_and_closes_nothing`,
+`a_port_never_loses_its_number`, `a_copy_button_copies_without_https`,
+`a_night_of_logs_is_downloaded_whole`, `a_rule_is_made_from_a_line`,
 `a_column_that_was_dragged_stays_as_it_was_left`,
 `a_name_that_begins_with_an_equals_sign_is_no_formula`,
 `twelve_hour_clocks_are_twelve_hour_everywhere`,
@@ -2777,8 +2832,7 @@ Tests: `a_click_opens_and_a_selection_does_not`,
 
 ### 11.7 Addresses, links and unsaved work
 
-* **Everything a person can open has an address**, written with `replace` so
-  that Back leaves the page:
+* **Everything a person can open has an address**:
 
   | Screen | Address |
   |---|---|
@@ -2787,23 +2841,68 @@ Tests: `a_click_opens_and_a_selection_does_not`,
   | Monitoring | `?alert=<id>` (local alerts bring it), `/monitoring/interfaces?port=<device>~<name>`, `/monitoring/charts` (part 6), `/monitoring/insights?finding`, `/monitoring/rules?rule` |
   | Config | `/config/history?device&version&against`, `/config/compliance?policy&finding` |
   | Changes | `/changes?state&device`, `/changes/new?devices&lines&title` (filled in, never sent) |
+  | Operations | `/ops/notes?note`, `/ops/reports?report`, `/ops/handover?saved` |
   | IPAM | `/ipam?block&address&tab&q` |
-  | Lab, Tools, Settings, Operations | `/lab/<id>?node`, `/tools/<tool>?…` its fields but never a secret one, `/settings/<section>`, as today |
+  | Lab, Tools, Settings | `/lab/<id>?node`, `/tools/<tool>?…` its fields but never a secret one, `/settings/<section>`, as today |
 
+  The three of Operations are written today by the audit trail and the
+  evidence of an incident (`ops.ts`, `refLink`), and those pages do not read
+  them: such a link opens a list (seen).
+* **Back does what a person means.** Opening a thing — a page, a drawer, a
+  tab — is a step; filtering, sorting and typing are not (`replace`). Back
+  therefore closes what was opened last and then leaves the page, and a list
+  comes back as it was left: its filter, its place, its ticks. What fills the
+  screen (a chart, a map, the wall) is closed first.
 * `app/links.ts` has one function for each kind of thing; screens use it
-  instead of writing addresses. **Copy link** is in the header of every page
-  (`Ctrl+Shift+L`): the full address in a browser, `nocturne:/devices/…` in
-  the desktop, and either opens when pasted into the palette. The token is
-  never part of it.
+  instead of writing addresses. **Copy link** is a button in the header of
+  every page: the full address in a browser, `nocturne:/devices/…` in the
+  desktop, and either opens when pasted into the palette. The token is never
+  part of it. (No key of its own: `Ctrl+Shift+L` is taken by browsers and
+  password managers.)
+* **A drawer shows the thing, not a copy of it.** The drawer of an alert and
+  of an interface keep the row they were opened with (read), so somebody
+  acknowledges and it goes on saying "Firing". A drawer holds the id and
+  follows the record, and says so when it is gone: "This alert is over since
+  14:02". Every drawer opened from a table has *previous* and *next*, as
+  buttons and as `Alt+↑` and `Alt+↓`, in the order the table has.
+* **A list that was cut says so** (Rules every part keeps, `design/CutLine`).
+  Cut today without a word (read): findings of a compliance run (500), changes
+  (200), the history of a change (300 entries for all), interfaces, insights,
+  versions, runs, handovers, reports. Each gets its line and *More*, by the
+  `cursor` or `before_id` its method already has.
 * **Unsaved work asks.** `app/unsaved.ts`: `useUnsaved(dirty, "the rule
-  “Uplink down”")` in every drawer and dialog with fields. Closing it, going
+  “Uplink down”")` in every drawer and dialog with fields, and on the pages
+  where people write: the account of an incident, a note, a new change, a
+  template or a playbook, an intended configuration. Closing it, going
   elsewhere, reloading or closing the desktop's window asks: "Leave without
   saving the rule “Uplink down”?" [Stay] [Leave]. Today all of these throw it
   away without a word (read).
+* **What was typed is there until it has arrived.** A composer empties itself
+  when the engine has answered, not when *Send* is pressed: a note that failed
+  is lost today (read, `Composer.tsx`). What is written over hours is not
+  asked about but kept: the text of the shift handover stays in this browser
+  until it is saved, over a look at an alert and over a reload; and its first
+  choice of a period is *Since the last handover (today 07:02)*.
+* **Two people, one record.** The account of an incident sends its three
+  fields together, so the second to save puts the first one's text back to
+  what it was (read, `IncidentPage.tsx`). A form sends the fields that were
+  changed. Where the record moved meanwhile in the *same* field, it shows both
+  and asks; `incidents.update`, `notes.save` and `handover.save` take
+  `seen_at`, the `updated_at` the form was opened with, and answer `conflict`
+  with the record as it is.
 
 Tests: `a_filter_survives_a_reload_and_back_leaves_the_page`,
+`back_closes_the_alert_and_then_leaves_the_page`,
+`a_list_comes_back_as_it_was_left`,
 `a_copied_link_opens_the_same_thing_and_holds_no_token`,
+`a_link_from_the_audit_trail_opens_its_note`,
+`the_open_alert_says_acknowledged_when_it_is`,
+`the_next_alert_is_one_key_away`, `a_list_that_was_cut_says_so` (over all
+pages, with more rows than a page holds),
 `half_a_rule_is_not_lost_to_a_click_beside_it`,
+`a_note_that_was_not_sent_is_still_there`,
+`a_handover_survives_a_look_at_an_alert`,
+`two_people_in_one_incident_lose_nothing`,
 `closing_the_desktop_window_asks_when_something_is_unsaved`.
 
 ### 11.8 The lab: everything the simulator can already do
