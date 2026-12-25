@@ -904,38 +904,48 @@ async fn the_screens_of_an_announced_alert_do_not_follow_later_edits_of_its_rule
 #[tokio::test]
 async fn an_alert_announced_before_this_version_rings_on_no_screen() {
     let (harness, clock) = harness().await;
-    // As a database from before this version holds one: announced, and
-    // with no `screens` at all.
+    // As a database from before this version holds them, with no `screens` at
+    // all: one that was announced, and one a snooze was still holding back.
     let now = harness.now();
-    let mut body = serde_json::to_value(Alert {
-        id: "old".into(),
-        dedup_key: "k1".into(),
-        rule_name: "raised by hand".into(),
-        title: "Something".into(),
-        severity: Severity::Critical,
-        started_at: now - 600_000,
-        last_seen_at: now - 60_000,
-        count: 3,
-        notified_at: Some(now - 600_000),
-        ..Alert::default()
-    })
-    .unwrap();
-    body.as_object_mut().unwrap().remove("screens");
-    harness
-        .app
-        .store()
-        .with(|conn| {
-            conn.execute(
-                "INSERT INTO monitor_alerts
-                 (id, dedup_key, state, severity, device_id, started_at, last_seen_at, body)
-                 VALUES ('old', 'k1', 'firing', 4, NULL, ?1, ?2, ?3)",
-                rusqlite::params![now - 600_000, now - 60_000, body.to_string()],
-            )
+    let store = |id: &str, key: &str, notified_at: Option<i64>, snoozed_until: Option<i64>| {
+        let mut body = serde_json::to_value(Alert {
+            id: id.into(),
+            dedup_key: key.into(),
+            rule_name: "raised by hand".into(),
+            title: "Something".into(),
+            severity: Severity::Critical,
+            started_at: now - 600_000,
+            last_seen_at: now - 60_000,
+            count: 3,
+            notified_at,
+            snoozed_until,
+            ..Alert::default()
         })
         .unwrap();
+        body.as_object_mut().unwrap().remove("screens");
+        harness
+            .app
+            .store()
+            .with(|conn| {
+                conn.execute(
+                    "INSERT INTO monitor_alerts
+                     (id, dedup_key, state, severity, device_id, started_at, last_seen_at, body)
+                     VALUES (?1, ?2, 'firing', 4, NULL, ?3, ?4, ?5)",
+                    rusqlite::params![id, key, now - 600_000, now - 60_000, body.to_string()],
+                )
+            })
+            .unwrap();
+    };
+    store("old", "k1", Some(now - 600_000), None);
+    store("held", "k2", None, Some(now + 30_000));
 
     let old = harness.rpc("alerts.get", json!({"id": "old"})).await;
     assert_eq!(old["screens"], json!([]));
+    assert!(
+        crate::alerts::announce_owed(&harness.app, now)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         harness.rpc("alerts.summary", json!({})).await["on_screens"],
         json!({"firing": 0, "worst": null}),
@@ -955,6 +965,15 @@ async fn an_alert_announced_before_this_version_rings_on_no_screen() {
     // channel; given time to arrive, it would have been marked by now.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(channel(&harness, BUILTIN_SCREENS).await["last_sent_at"].is_null());
+
+    // Nobody had been told of the other, so it is news now, on the screens
+    // as everywhere.
+    let paid = crate::alerts::announce_owed(&harness.app, harness.now()).unwrap();
+    assert_eq!(paid.len(), 1);
+    assert_eq!(
+        (&*paid[0].id, &*paid[0].screens),
+        ("held", &[BUILTIN_SCREENS.to_string()][..])
+    );
 }
 
 // ------------------------------------------------------- sent, and tested
@@ -1036,6 +1055,7 @@ async fn a_screen_channel_sends_nothing_even_with_a_url_in_the_vault_under_its_i
     let listener = listen(vec![]).await;
     let key = channel_secret_id(BUILTIN_SCREENS);
     harness.app.vault().put(&key, &listener.url).unwrap();
+    let mut events = harness.app.subscribe();
 
     let raised = raise(&harness, "k1", "critical", json!({})).await;
     assert_eq!(screens(&raised), [BUILTIN_SCREENS]);
@@ -1073,7 +1093,16 @@ async fn a_screen_channel_sends_nothing_even_with_a_url_in_the_vault_under_its_i
         )
         .await;
     assert_eq!(saved["has_secret"], false);
-    assert_eq!(vault(&harness, BUILTIN_SCREENS), Some(listener.url));
+    assert_eq!(vault(&harness, BUILTIN_SCREENS), Some(listener.url.clone()));
+    // What was published, the audit entries among it, says nothing of it.
+    let published = drain(&mut events);
+    assert!(published.iter().any(|(topic, _)| topic == "audit.appended"));
+    for (topic, payload) in published {
+        assert!(
+            !payload.to_string().contains(&listener.url),
+            "{topic}: {payload}"
+        );
+    }
 }
 
 #[tokio::test]
