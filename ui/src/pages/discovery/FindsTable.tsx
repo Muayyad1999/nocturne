@@ -216,21 +216,21 @@ function columnsFor(kind: string): TableColumn<Found>[] {
     compare: (a, b) => compareIp(a.address, b.address),
     mono: true,
     required: true,
-    width: crawl ? 184 : 130,
+    width: crawl ? 176 : 130,
   };
   const standingColumn: TableColumn<Found> = {
     id: 'standing',
     header: 'Standing',
     cell: (row) => <StandingCell found={row} />,
     sortValue: (row) => standing(row),
-    width: 146,
+    width: 142,
   };
   const answered: TableColumn<Found> = {
     id: 'answered',
     header: 'Answered',
     cell: (row) => <AnsweredCell found={row} />,
     sortValue: (row) => liveness(row).label,
-    width: crawl ? 128 : 164,
+    width: crawl ? 120 : 164,
   };
   const device: TableColumn<Found> = {
     id: 'device',
@@ -255,7 +255,7 @@ function columnsFor(kind: string): TableColumn<Found>[] {
   };
   const type: TableColumn<Found> = {
     id: 'type',
-    header: 'Device type',
+    header: crawl ? 'Type' : 'Device type',
     cell: (row) => <TypeCell found={row} />,
     sortValue: (row) => row.profile?.name ?? null,
   };
