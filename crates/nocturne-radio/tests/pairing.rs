@@ -344,7 +344,10 @@ async fn reads_that_went_by_unseen_do_not_count_as_running() {
     let read = || {
         net.read_unseen(&tower, &[master("wlan1", A)], &[peer("wlan1", B, "house")]);
     };
-    // Whatever was read in between, only the last two are kept anywhere.
+    read();
+    net.list().await;
+    // Only the last two are kept anywhere. Who was registered between the
+    // one that was seen and those, nobody can say.
     (0..5).for_each(|_| read());
     assert!(
         net.unpaired("TOWER-A", "wlan1")
