@@ -483,6 +483,7 @@ describe('what else is offered', () => {
     expect(words()).toContain('No running configuration from SW1 is stored any more');
     expect(words()).toContain('All its versions have been deleted; the last one was version 4.');
     expect(words()).not.toMatch(/ever been captured|Nobody has looked/);
+    expect((host.querySelector('input[aria-label="Device"]') as HTMLInputElement).value).toBe('SW1 — deleted');
     expect(button(/^Back up this device now$/)).toBeDefined();
   });
 });

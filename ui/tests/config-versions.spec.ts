@@ -393,7 +393,8 @@ test('old versions go once they have been named, and a pinned one stays', async 
     .getByRole('row')
     .filter({ hasText: 'Tidy/SW1' });
   await expect(row.getByText('Deleted', { exact: true })).toBeVisible();
-  await expect(row.getByText('Never captured')).toHaveCount(0);
+  await expect(row.getByText('deleted', { exact: true })).toBeVisible();
+  await expect(row.getByText('never', { exact: true })).toHaveCount(0);
 
   // What is read next is version 5: the number 1 was given to another text.
   await backUp(rpc, [device]);

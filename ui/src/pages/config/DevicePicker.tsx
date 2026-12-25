@@ -10,7 +10,7 @@
 import type { ConfigKind, Coverage } from '@/api/types/config';
 import { Combobox } from '@/design/Combobox';
 import { plural } from '@/lib/format';
-import { captureState } from './vocab';
+import { CAPTURE_WORD, captureState } from './vocab';
 
 export interface DevicePickerProps {
   coverage: Coverage[] | undefined;
@@ -29,25 +29,10 @@ export function DevicePicker({
   kind = 'running',
 }: DevicePickerProps) {
   const options = (coverage ?? [])
-    .map((row) => {
-      const state = captureState(row);
-      const note =
-        state === 'never'
-          ? 'never captured'
-          : state === 'deleted'
-            ? 'deleted'
-            : state === 'failed'
-              ? 'could not be read'
-              : state === 'skipped'
-                ? 'not backed up'
-                : row[kind]
-                  ? plural(row[kind].versions, 'version')
-                  : `no ${kind} configuration`;
-      return {
-        value: row.device_id,
-        label: `${row.name}${row.lab ? ' · LAB' : ''} — ${note}`,
-      };
-    })
+    .map((row) => ({
+      value: row.device_id,
+      label: `${row.name}${row.lab ? ' · LAB' : ''} — ${storedWords(row, kind)}`,
+    }))
     .sort((a, b) => a.label.localeCompare(b.label));
 
   return (
@@ -62,4 +47,14 @@ export function DevicePicker({
       onChange={onChange}
     />
   );
+}
+
+/** What is stored of one of a device's two histories, in as few words as fit beside its name. */
+function storedWords(row: Coverage, kind: ConfigKind): string {
+  if (row[kind]) return plural(row[kind].versions, 'version');
+  if (row.absent?.[kind]?.deleted) return 'deleted';
+  const state = captureState(row);
+  // The other history has something, or had: that says nothing about this one.
+  if (state === 'captured' || state === 'deleted') return `no ${kind} configuration`;
+  return CAPTURE_WORD[state].toLowerCase();
 }
