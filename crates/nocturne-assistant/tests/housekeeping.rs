@@ -175,22 +175,7 @@ async fn a_turn_that_never_got_to_run_is_counted_like_any_other() {
         panic!("the turn is still said to be running");
     };
 
-    // The chat's model cannot be reached at all: it has lost its address.
-    let mut record = nocturne_assistant::providers::get(app, &harness.provider_id).unwrap();
-    record.base_url.clear();
-    app.store()
-        .put(
-            nocturne_assistant::providers::COLLECTION,
-            &record.id,
-            &record,
-        )
-        .unwrap();
-    harness.real_providers();
-    let refused = harness.send("hello").await;
-    assert_eq!(refused.kinds(), ["error", "done"]);
-    assert_eq!(stored(&harness.chat_id).await, 2);
-
-    // Another chat has the only place, and keeps it with a question.
+    // One chat has the only place, and keeps it with a question.
     harness.script(vec![Step::tool(
         "run_commands",
         json!({"devices": ["SW1"], "commands": ["show version"]}),
@@ -210,14 +195,26 @@ async fn a_turn_that_never_got_to_run_is_counted_like_any_other() {
         .await
         .unwrap();
     next(&harness.chat_id, "approval_needed").await;
-    let waiting = app.rpc("ai.chats.create", json!({})).await.unwrap();
-    let waiting = waiting["id"].as_str().unwrap();
-    harness.start(waiting, "and this one queues").await.unwrap();
-    app.rpc("ai.cancel", json!({"chat_id": waiting}))
+
+    // Another waits for a place, and is stopped.
+    let chat = app.rpc("ai.chats.create", json!({})).await.unwrap();
+    let chat = chat["id"].as_str().unwrap();
+    harness.start(chat, "and this one queues").await.unwrap();
+    app.rpc("ai.cancel", json!({"chat_id": chat}))
         .await
         .unwrap();
-    assert_eq!(next(waiting, "done").await, 1);
-    assert_eq!(stored(waiting).await, 1);
+    assert_eq!(next(chat, "done").await, 1);
+    assert_eq!(stored(chat).await, 1);
+
+    // Its next turn cannot begin at all: the model's key is in a vault that
+    // has been locked.
+    app.vault().set_password(None, Some("a-password")).unwrap();
+    app.vault().lock();
+    harness.real_providers();
+    let refused = harness.send_in(chat, "and once more", json!(null)).await;
+    assert_eq!(refused.kinds(), ["error", "done"]);
+    assert_eq!(refused.of_kind("error")[0]["code"], "unauthorized");
+    assert_eq!(stored(chat).await, 3);
 }
 
 #[tokio::test]
