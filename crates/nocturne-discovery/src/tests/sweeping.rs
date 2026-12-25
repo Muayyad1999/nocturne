@@ -381,9 +381,10 @@ async fn the_credentials_offered_are_the_ones_the_request_named_and_no_others() 
         FakeHost::alive().snmp("s3cret", support::ios_sysinfo("CORE1")),
     );
 
+    // Named twice, it is still one credential to try.
     let (scan_id, _) = support::scan(
         &lab.app,
-        json!({"targets": "10.0.0.1", "ports": "", "snmp_credential_ids": [offered]}),
+        json!({"targets": "10.0.0.1", "ports": "", "snmp_credential_ids": [offered, offered]}),
     )
     .await
     .unwrap();
@@ -396,7 +397,7 @@ async fn the_credentials_offered_are_the_ones_the_request_named_and_no_others() 
     assert_eq!(
         tried,
         ["public"],
-        "only the credential the request named may be sent anywhere"
+        "only the credential the request named may be sent anywhere, and once"
     );
     let hosts = support::hosts(&lab.app, &scan_id).await;
     assert_eq!(

@@ -2041,6 +2041,42 @@ async fn a_next_hop_is_met_only_when_routes_are_asked_for_and_not_named_after_wh
 }
 
 #[tokio::test]
+async fn a_router_with_more_next_hops_than_a_crawl_follows_is_reported_as_one() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let fake = FakeDevice::new("SW1");
+    neighbours(&fake, &[]);
+    let mut table = String::from("Codes: S - static\n\n");
+    for index in 1..=130 {
+        table.push_str(&format!(
+            "S     10.{index}.0.0/16 [1/0] via 10.0.6.{index}, Vlan1\n"
+        ));
+    }
+    fake.with(|state| state.outputs.insert("show ip route".to_string(), table));
+    let (sw1, _server) = support::on_the_network(&lab, &fake, "HQ").await;
+
+    let (scan_id, job) = crawl(
+        &lab,
+        json!({
+            "seed_device_ids": [sw1], "depth": 1, "ports": "22",
+            "use_arp": false, "use_routes": true,
+        }),
+    )
+    .await;
+    assert_eq!(job.state, JobState::Succeeded, "{:?}", job.error);
+    assert_eq!(support::hosts(&lab.app, &scan_id).await.len(), 128);
+    let said: Vec<&str> = job
+        .log
+        .iter()
+        .map(|line| line.message.as_str())
+        .filter(|message| message.contains("next hops"))
+        .collect();
+    assert_eq!(
+        said,
+        ["`SW1` routes through 130 next hops; only the first 128 are candidates"]
+    );
+}
+
+#[tokio::test]
 async fn a_next_hop_recorded_with_a_network_for_a_name_is_read_as_what_it_is() {
     let (lab, _probes) = support::lab(&[]).await;
     let scan = Scan {

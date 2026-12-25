@@ -313,6 +313,38 @@ async fn the_ignore_list_is_listed_reversible_and_only_takes_addresses() {
 }
 
 #[tokio::test]
+async fn ignoring_addresses_and_giving_them_back_is_on_record_and_doing_neither_is_not() {
+    let (lab, _probes) = support::lab(&[]).await;
+    let on_record = |action: &str| -> Vec<Value> {
+        support::audit_entries(&lab.app, action)
+            .into_iter()
+            .map(|(_, body)| body["addresses"].clone())
+            .collect()
+    };
+
+    lab.app
+        .rpc(
+            "discovery.ignore",
+            json!({"addresses": ["10.0.0.7", "10.0.0.8"], "note": "the lifts"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        on_record("discovery.ignore"),
+        [json!(["10.0.0.7", "10.0.0.8"])]
+    );
+
+    // 10.0.0.9 was never ignored, so nothing of it was changed.
+    for addresses in [json!(["10.0.0.7", "10.0.0.9"]), json!(["10.0.0.9"])] {
+        lab.app
+            .rpc("discovery.unignore", json!({"addresses": addresses}))
+            .await
+            .unwrap();
+    }
+    assert_eq!(on_record("discovery.unignore"), [json!(["10.0.0.7"])]);
+}
+
+#[tokio::test]
 async fn an_address_that_is_not_part_of_the_scan_is_an_error_not_an_invention() {
     let (lab, scan_id, _community) = scanned().await;
     let error = lab
