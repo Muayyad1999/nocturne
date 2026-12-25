@@ -761,13 +761,11 @@ async fn a_plan_that_was_over_before_it_was_entered_is_not_called_billed() {
         )
         .await;
     assert_eq!(bill["invoice"]["total"]["minor"], json!(35_000));
-    let again = isp
-        .ok(
-            "isp.subscription.end",
-            json!({"id": plan, "last_day": "2025-11-30"}),
-        )
-        .await;
-    assert_eq!(again["closing"]["billed_to"], json!("2025-11-30"));
+    let read = isp.ok("isp.customer.get", json!({"id": customer})).await;
+    assert_eq!(
+        read["billing"]["plans"][0]["billed_to"],
+        json!("2025-11-30")
+    );
 }
 
 // -------------------------------------------------------------- the account

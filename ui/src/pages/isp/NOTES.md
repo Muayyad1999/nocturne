@@ -13,22 +13,30 @@ which mirrors the engine's structs and is brought up to them when they move.
 | `CustomerRoute.tsx` | one customer, at `/isp/customer/:id` |
 | `data.ts` | every read and write, the four events that keep them current, the ISP settings and the business's calendar |
 | `calendar.ts` | where a day begins: a typed date to an instant and back, months, all in the business's offset and never the browser's zone |
-| `money.ts` | amounts: formatting from `minor` + `digits`, entry as whole minor units, per-currency totals, integer division, sorting within a currency, a typed rate read back |
+| `money.ts` | amounts: formatting from `minor` + `digits`, entry as people write it and out as whole minor units, per-currency totals, integer division, sorting within a currency, a typed rate read back |
 | `coverage.ts` | the nine reasons there is no usage figure, in words; used-against-sold; a link's own coverage sentence |
 | `ageing.ts` | arrears per currency, the age bands, owed-but-not-late, and what stands in customers' favour |
-| `billing-rows.ts` | invoice status and what may be done to one; the four figures of a settlement; what is said beside a due date; the run's outcome |
+| `billing-rows.ts` | invoice status and what may be done to one; the four figures of a settlement; what is said beside a due date; the run's outcome and its two lists; what issuing many came to |
+| `drafting.ts`, `DraftDialog.tsx` | billing one customer: what a bill can be for, which of those is proposed first, and what is sent for it; the dialog shows what the bill would say before it is made |
+| `closing.ts`, `EndPlanDialog.tsx`, `StateDialog.tsx`, `Settle.tsx` | a plan's last day and an account's: what it leaves to settle, said before it is done and offered after — a final bill, a credit note for days already charged |
+| `SubscriptionDialog.tsx` | selling a plan and amending one, the tariff first |
+| `RunDialog.tsx`, `IssueDraftsDialog.tsx` | billing a period; issuing several drafts in one go |
+| `PortNote.tsx` | which port serves them, with the way to the device: a change to it is made there |
+| `Refused.tsx` | a refusal of the engine, in the dialog that got it |
+| `bidi.ts` | names written from right to left, kept from turning round the figures beside them |
+| `settled.ts` | what somebody is typing, once they have stopped: a preview is not asked for at every letter |
 | `credit-notes.ts` | what a credit note is, where it stands, how much an invoice can still be credited, what may be done to a note |
 | `records.ts` | account states, units, periods, what marking an account does, what a link save sends, the settings typed as text |
 | `Figures.tsx` | `Amount`, `Figures` (one line per currency) and `Words` (a sentence where a figure would be) |
-| `AmountField.tsx` | typing an amount, in the currency's own minor unit |
+| `AmountField.tsx` | typing an amount the way it is written, with what was understood beside it |
 | `CreditDialogs.tsx`, `CreditNoteList.tsx`, `Credits.tsx` | issuing, allocating and voiding a credit note; a customer's or an invoice's notes; the list of all of them |
-| `SettingsTab.tsx` | the business's calendar (with "use this computer's offset"), payment terms, number prefix, arrears bands, usage basis |
+| `SettingsTab.tsx` | the business's calendar (with "use this computer's offset"), payment terms, number prefix, rounding a bill, arrears bands, usage basis |
 | `opening.ts` | when a dialog's form is prepared: as it opens, and not again while it is open |
 | `seed-dates.ts` | not part of the application: the dates the end-to-end seed writes, counted from the day it runs, and the months and document numbers the spec and the screenshots then expect (`tests/support/isp.ts`). It is here because unit tests are collected from `src/` only |
 
 The React-free modules (`money`, `calendar`, `coverage`, `ageing`,
-`billing-rows`, `credit-notes`, `records`) hold every decision that could be
-got wrong quietly, and each has unit tests. They are named for what they do
+`billing-rows`, `credit-notes`, `records`, `drafting`, `closing`, `bidi`) hold
+every decision that could be got wrong quietly, and each has unit tests. They are named for what they do
 rather than for a component, so that an import of `./Billing` can never
 resolve to `billing-rows.ts` on a case-insensitive filesystem
 (`scripts/check-case-collisions.sh`) — which is also why the settings screen
@@ -51,7 +59,9 @@ is `SettingsTab.tsx` and not `Calendar.tsx`.
   While the setting is unread or is not a calendar the offset is `null`:
   dates show as a dash and a typed date is refused, rather than either
   falling back to the browser or to UTC. A billing run and a draft send the
-  month by name (`month: "2026-10"`) and the engine resolves it. The usage
+  month by name (`month: "2026-10"`) or its first and last day, and a plan's
+  first and last day are sent as days (`first_day`, `last_day`): the engine
+  resolves them, and no screen works out where a midnight is. The usage
   report's measurement times are the one exception — they are readings of
   the monitor, compared with device logs, and stay in `lib/time`'s form.
 * **Whether an invoice is overdue is the engine's answer.** `status` and
@@ -114,20 +124,71 @@ is `SettingsTab.tsx` and not `Calendar.tsx`.
   dialogs use it, being the three that are given something a read replaces.
   The others are given a row their parent holds in state, which does not
   change under them.
+* **A dialog that is new each time prepares nothing.** `DraftDialog`,
+  `EndPlanDialog`, `StateDialog`, `SubscriptionDialog`, `RunDialog` and
+  `IssueDraftsDialog` are a wrapper that mounts the dialog when it opens, so
+  its form begins from its props and what the last one left behind is gone
+  with it. That is the simpler way where nothing has to outlive the opening;
+  `useOnOpen` stays for the three that were built around it.
+* **What a bill would say is asked of the engine while it is being chosen**
+  (`isp.invoice.draft {dry_run}`), and nothing here works out a price for so
+  many days. Which bill is proposed comes from `isp.customer.get: billing`:
+  last month while it is on no bill, then a plan's own quarter or year, then
+  this month so far. A choice made with one press is asked about at once, and
+  what is typed once it has stood still (`settled.ts`).
+* **A refusal stands beside the button that got it**, always through
+  `Refused.tsx`. "Draft last month's invoice" was refused for a reason and
+  showed nothing: a mutation had switched the toast off and no dialog showed
+  its error, and that was so for every refusal of the engine. Where the
+  refusal has a way on — the bill that is in the way, the quarter that would
+  charge a quarterly plan, the days that are left — it is a button beside
+  the sentence (`drafting.ts: draftRefusal`).
+* **What a plan's end leaves behind is settled where it is ended.** The days
+  that are on no bill and the days that were paid for and will not come used
+  to be somebody's to remember. The dialog says them before the plan ends and
+  offers both afterwards; each is still a bill or a credit note that a
+  person makes. A plan that was over before it was entered is on no bill and
+  is proposed none, and is not called billed: only a person knows whether
+  it was billed on paper.
+* **A run shows first what somebody has to decide.** Whom it left out is two
+  lists (`billing-rows.ts: leftOutOfRun`): suspended customers with the sum a
+  tick would bill, quarterly and yearly plans whose own period is on no bill,
+  closed accounts with a plan that has no last day — and, below what is
+  billed, those with nothing to do about them. A tick asks for the preview
+  again, because it changes what the run comes to.
+* **The book and the network are two things, and a page that speaks of the
+  port says both.** Marking somebody active, ending a plan and changing its
+  megabits each say what the router goes on doing, with the way to the device
+  under it (`PortNote.tsx`).
+* **A name written from right to left is set apart** (`bidi.ts`). Digits
+  after an Arabic or Kurdish name belong to it as far as a browser is
+  concerned: `<name> · 2026-11-01 → 2026-11-30` was drawn with the last day
+  first and each date backwards. Nothing that reads the text can notice, so
+  the end-to-end test measures where the days are drawn. The engine's own
+  sentences go through `isolated`, a known name through `named`.
+* **An amount does not break over a line, and an id is not shown.** Thousands
+  are grouped with U+202F, which is a no-break space, here and in the engine's
+  sentences; an invoice is its number or "a draft", a customer whose name is
+  not at hand is "a customer". `words.test.ts` reads the screens' own text for
+  "minor units", backticks and ids.
 * **Issuing asks for a typed confirmation**; drafting does not. An issued
   invoice is frozen for good — the correction is a void with a reason and a
   reissue, which is a trail and not an undo — so the preview is the first
   gate and the typed word is the second. Creating drafts is reversible by
-  voiding them, and gets a plain confirmation.
+  voiding them, and gets a plain confirmation. The drafts a run left are
+  issued in one go, from the run or from the list, with the same word and
+  after the sums per currency; each can be left out with its box.
 * **A conversion is only ever shown as one.** The only single figure across
   currencies on these screens comes from `isp.revenue {convert}`, with the
   rates the person entered, and it is drawn under the per-currency ledger with
   the rates and the moment beside it. There is no code in `money.ts` that adds
   two currencies, so no screen can grow one by accident.
 * **Rates are entered in the direction they were quoted**, with a swap
-  control. A rate is minor units of the second currency for one unit of the
-  first, because the other direction does not fit in an integer (0.00076
-  dollars per dinar is zero). The field says which way round it is reading it.
+  control, and the way they were quoted: 1.08 is typed 1.08. The engine holds
+  a rate as minor units of the second currency for one unit of the first,
+  because the other direction does not fit in an integer (0.00076 dollars per
+  dinar is zero), and `money.ts` turns the one into the other. The field says
+  which way round it is reading it.
 * **Nothing offers to disconnect anybody.** Marking an account suspended says,
   before it is done, that it records a decision and that the service keeps
   running until somebody changes the router. `records.test.ts` reads every one
@@ -145,11 +206,11 @@ instead:
 
 1. **`isp.payments` has no customer name.** Every payment carries
    `customer_id` only, while an invoice carries `customer_name` (as it was
-   when the invoice was written). The payments list therefore joins against a
-   page of up to 2 000 customers and shows the id when a name is not in that
-   page. The same goes for a billing run's preview rows, which carry
-   `customer_id` and nothing else. A `customer_name` on `Payment` and on
-   `RunRow` — the invoice's own convention — would remove both joins.
+   when the invoice was written) and a run's rows carry it too. The payments
+   list therefore joins against a page of up to 2 000 customers and says "a
+   customer", with the link, when a name is not in that page. A
+   `customer_name` on `Payment` — the invoice's own convention — would remove
+   the join.
 2. **`isp.capacity` describes a link with a customer's words.** `coverage_note`
    on a `LinkCapacity` row is `Coverage::note()`, which is written about a
    customer: on a tower feed it reads "no serving device is recorded for this
@@ -204,9 +265,12 @@ and the rule that a row with no figure has no digit in it, the ageing bands
 and owed-but-not-late, what may be done to an invoice in each state and with
 what standing against it, the four figures of a settlement, the rules of a
 credit note, what a link save sends when a field is emptied, and the words
-that must not promise to disconnect anybody. `opening.test.tsx` is the one
-that renders anything: a dialog's form is prepared when it opens and is left
-alone when what the dialog was given changes under it.
+that must not promise to disconnect anybody; what a bill is proposed for and
+what is sent for it, what a last day leaves to settle, which list a customer
+left out of a run belongs in, and which stretch of a sentence is written from
+right to left. Two render something: `opening.test.tsx` (a dialog's form is
+prepared when it opens and is left alone when what the dialog was given
+changes under it) and `settled.test.tsx` (half a word is never asked about).
 
 `pnpm --dir ui e2e tests/isp.spec.ts` runs against a real
 `nocturne-server --features isp` on a fresh data directory, seeded through
@@ -262,7 +326,10 @@ from a browser in Auckland while the business is in Baghdad; the link dialog
 emptied and saved; the rate echoed under the revenue's conversion; the
 invoice list sorted by a money column and filtered to a month. Each of
 those was checked by putting the old behaviour back in the component alone
-and seeing the spec fail.
+and seeing the spec fail. The bills made from a customer's page, a plan's
+end, an account's, an amendment by tariff, the run with its ticks, issuing
+several drafts and the rounding each have a test of their own, on customers
+of their own, two of them with Arabic and Kurdish names.
 
 One test holds a read back on purpose (`page.route`, 1.5 s on one `isp.*`
 method) while a credit note, a payment and a customer edit are saved: the

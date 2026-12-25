@@ -82,8 +82,8 @@ enters what they actually got.
 |---|---|
 | **Customer** | Who they are, how to reach them, where the service is, what state they are in (`active`, `suspended`, `cancelled`), and — the join to the rest of Nocturne — the device and interface that serves them |
 | **Tariff** | A named plan: how many megabits, the price (per megabit or flat), the currency, the billing period |
-| **Subscription** | A customer on a tariff from a date, holding **its own copy** of the agreed megabits and price |
-| **Invoice** | A period, its lines, its total, its currency, when it is due, and its state |
+| **Subscription** | A customer on a tariff from a first day to a last one, once it has one, holding **its own copy** of the agreed megabits and price |
+| **Invoice** | A period — or none, for a single charge — its lines, its total, its currency, when it is due, and its state |
 | **Payment** | What was actually received: amount, currency, date, method, reference, which invoice it settles, and a `Conversion` if the currency differs |
 | **Credit note** | An amount a customer no longer owes, with a **required reason**, its own `CN-` number, and the invoice it credits — or the account, until it is set against an invoice. Not a payment and not an edit |
 
@@ -129,9 +129,12 @@ guess.
   **names a customer by id and carries nothing anybody typed**: no name, no reason (for a state change, a void, a reissue,
   a voided payment or credit note, a credit note itself), no line
   description, no payment method. Those are in the entry's detail, where a
-  person reading the trail finds them. A customer's own entries are filed
-  under no device: their record is not part of the history of the device
-  that serves them.
+  person reading the trail finds them. What the line does carry can be read:
+  an amount has its currency beside it, a date is a day of the business's
+  calendar and an invoice is named by its number — never a count of minor
+  units, and never a moment in milliseconds. A customer's own entries are
+  filed under no device: their record is not part of the history of the
+  device that serves them.
 * **A customer's personal details are not secrets but are not public either.**
   A phone number, an e-mail address, a postal address, an account code and a
   note never reach a model, under any setting: `nocturne-ai::redact` is for
@@ -172,27 +175,27 @@ nothing here touches a device.
 | `isp.currencies` | — | the accepted codes, their minor digits, their scale, and what 1,000 minor units of each is |
 | `isp.summary` | — | counts, states, per-currency arrears, what was received in the last 30 days (to one millisecond past now, as `isp.revenue`), usage coverage — **and no personal detail**, which makes it the one method fit to put in front of a model |
 | `isp.customers` | `{query?, state?, currency?, tower?, device_id?, limit?, cursor?}` | `{customers, matching, next_cursor}`, by name. `cursor` is the `next_cursor` of the page before (decision 20); the count and the page are read together |
-| `isp.customer.get` | `{id, invoices?}` | the customer, their subscriptions, their invoices, their balance per currency (`outstanding`, `on_account`, `credit_on_account`, `overpaid` — none netted against another), and their usage row |
+| `isp.customer.get` | `{id, invoices?}` | the customer (with `state_since`: when the account came into its state, null for one that never left it), their subscriptions, `billing` — `{today, plans, unbilled}`: per plan its first and last day, `billed_to`, the `next` stretch to bill it for and what of it is on no bill (decision 21) — their invoices, their balance per currency (`outstanding`, `on_account`, `credit_on_account`, `overpaid` — none netted against another), and their usage row |
 | `isp.customer.save` | `{id?, code?, name?, currency?, phone?, email?, address?, site?, device_id?, interface?, tower?, location?, tags?, notes?}` | `{customer, created, warnings}` |
-| `isp.customer.state` | `{id, state, reason?}` | `{customer, was, device_changed: false, note}` |
+| `isp.customer.state` | `{id, state, reason?, last_day?}` | `{customer, was, ended, device_changed: false, note}`. Cancelling ends the plans that still run, on `last_day` — today when none is given, never a day to come — and `ended` is what each leaves to settle, as `closing` below (decision 22). `last_day` with any other state is refused (`invalid`) |
 | `isp.customer.delete` | `{id}` | refused (`conflict`) once there is one invoice, payment or credit note, void ones included |
 | `isp.tariffs` | — | each tariff with its period price and how many subscriptions were agreed on it |
 | `isp.tariff.save` | `{id?, name?, description?, mbit?, unit?, price?, period?}` | `{tariff, period_price, created, subscriptions_unaffected}` |
 | `isp.tariff.delete` | `{id}` | refused while an active subscription is on it |
-| `isp.subscriptions` | `{customer_id?, tariff_id?, state?}` | each with its monthly-equivalent price, and whether that division was exact |
-| `isp.subscription.create` | `{customer_id, tariff_id, mbit?, price?, unit?, period?, started_at?, note?}` | `{subscription, ended: null, note}` — the agreed figures are copied in |
-| `isp.subscription.amend` | `{id, mbit?, price?, from_at?, note?}` | `{subscription, ended, note}` — the old terms end, the new ones start. Refused (`invalid`) for a negative price, like a new subscription, and for a `from_at` before the subscription started. With no `from_at`: now, or the plan's start if it has not begun (decision 19) |
-| `isp.subscription.end` | `{id, ended_at?, reason?}` | the ended subscription. Refused (`invalid`) for an `ended_at` before it started. With no `ended_at`: now, or the plan's start if it has not begun (decision 19) |
+| `isp.subscriptions` | `{customer_id?, tariff_id?, state?}` | each with its `first_day` and `last_day` (null while it has none, and for terms that never had a day), `end_reason`, its monthly-equivalent price, and whether that division was exact |
+| `isp.subscription.create` | `{customer_id, tariff_id, mbit?, price?, unit?, period?, first_day? \| started_at?, note?}` | `{subscription, ended: null, warnings, note}` — the agreed figures are copied in |
+| `isp.subscription.amend` | `{id, tariff_id?, mbit?, price?, unit?, period?, first_day? \| from_at?, note?}` | `{subscription, ended, warnings, note}` — the old terms end, the new ones start on `first_day`. With `tariff_id` the name, megabits, price, unit and period are that tariff's, except for what is given beside it (decision 23). Refused (`invalid`) for a negative price, like a new subscription, for a day before the subscription started, and for a unit or a period that changes with no price said. With no day: today, or the plan's start if it has not begun (decision 19) |
+| `isp.subscription.end` | `{id, last_day? \| ended_at?, reason?, undo?}` | the subscription, with `closing` — `{subscription_id, tariff_name, first_day, last_day, billed_to, unbilled, beyond}`: the days a final bill is for, and each bill that charges for days after the last one, with what it charged for them — `taken_back` (terms that were to follow it) and `warnings`. `last_day` may be a day still to come. Refused (`invalid`) for a day before its first. With no day: today, or the plan's start if it has not begun. `undo: true` takes the end back (decision 19) |
 | `isp.links` | — | the upstream links and tower feeds |
 | `isp.link.save` | `{id?, name?, description?, device_id?, interface?, tower?, capacity_mbit?, cost_per_mbit?, clear_cost?, cost_period?}` | `{link, created}`. A field left out keeps what is stored, so taking a figure off again is said outright: `capacity_mbit: 0` for the capacity, `clear_cost: true` for the wholesale cost (refused, `invalid`, together with `cost_per_mbit`). No cost is no margin, not a margin against a cost of nothing |
 | `isp.link.delete` | `{id}` | `{deleted, name}` |
 | `isp.invoices` | `{customer_id?, state?, currency?, since?, until?, limit?, cursor?}` | invoices with their derived settlement, newest period first. `since`/`until` select invoices whose period overlaps `[since, until)`: a period is half-open, so one month's bounds list that month and not the one before. `cursor` is the `id` of the last invoice of the page before (decision 20) |
 | `isp.invoice.get` | `{id}` | the invoice, its status, what is paid, what is outstanding, its payments |
-| `isp.invoice.draft` | `{customer_id, month \| period_start + period_end, allow_empty?}` | `{invoice, skipped, warnings}`. `month` is `"2025-10"`, a month of the business's calendar (decision 13) |
-| `isp.invoice.run` | `{month \| period_start + period_end, customer_ids?, dry_run?, issue?}` | `{period_start, period_end, utc_offset_minutes, dry_run, considered, not_reached, drafted, issued, invoices, skipped, totals, warnings, note}`: a per-customer preview (default) or the invoices it wrote, everyone left out and why, and the totals per currency. Every active customer, however many, and whom a shutdown kept it from (decision 16) |
+| `isp.invoice.draft` | `{customer_id, month \| first_day + last_day \| period_start + period_end, subscription_id?, charge?, allow_empty?, dry_run?}` | `{invoice, skipped, warnings, earlier, dry_run}`. `month` is `"2025-10"`, a month of the business's calendar (decision 13); `first_day` and `last_day` are both charged. `subscription_id` bills one plan alone, and with no period its next one (decision 21). `charge {description, amount}` is one line beside the plans or, with no period and no plan, a bill of its own for no period; `allow_empty` a draft with no lines. `dry_run` writes nothing and is what the draft would say. A plan that is not charged is in `skipped` with a `code` (`billed`, `own_period`, `currency`), its reason, the quarter or year of its own that would charge it (`own_period`) and the bill its days are on (`on`); `earlier` is the days before the period that are on no bill either. A refusal carries `details {reason, invoice_id, number, skipped, unbilled}`, so that a screen can offer the way on beside it |
+| `isp.invoice.run` | `{month \| first_day + last_day \| period_start + period_end, customer_ids?, suspended_ids?, dry_run?, issue?}` | `{period_start, period_end, first_day, last_day, utc_offset_minutes, dry_run, considered, not_reached, drafted, issued, invoices, skipped, totals, warnings, note}`: a per-customer preview (default) or the invoices it wrote, with what each plan is charged and for which days; everyone left out, by name, with a `code` and why; and the totals per currency. Everybody who had a plan in the period, and whom a shutdown kept it from (decision 16) |
 | `isp.invoice.line.add` | `{invoice_id, description, amount}` | drafts only |
 | `isp.invoice.line.remove` | `{invoice_id, line_id}` | drafts only |
-| `isp.invoice.issue` | `{id, due_at?, issued_at?}` | the frozen invoice, with its number. `due_at` is read as a day and may be the day of issue (decision 15). Refused (`invalid`) when the lines come to less than nothing (decision 18) |
+| `isp.invoice.issue` | `{id, due_at?, issued_at?}` or `{ids, dry_run?, due_at?, issued_at?}` | the frozen invoice, with its number. `due_at` is read as a day and may be the day of issue (decision 15). Refused (`invalid`) when the lines come to less than nothing (decision 18). With `ids`, several drafts in one go, a preview unless `dry_run` is `false`: `{dry_run, considered, not_reached, issued, invoices, not_issued, totals, warnings, note}` (decision 24) |
 | `isp.invoice.void` | `{id, reason}` | the void invoice; the reason is required. Refused (`conflict`) while a recorded payment or an issued credit note stands against it |
 | `isp.invoice.reissue` | `{id, reason}` | `{voided, draft, note}`; refused whenever the void would be |
 | `isp.payments` | `{customer_id?, invoice_id?, since?, until?, state?, limit?, cursor?}` | the payments, void ones included, newest first. `cursor` is the `id` of the last payment of the page before (decision 20) |
@@ -219,7 +222,9 @@ Events: `isp.changed {kinds}` for the records (`customers`, `tariffs`,
 
 A real billing run publishes `isp.invoices.changed` once for the drafts it
 left (`drafted`) and once for the invoices it issued (`issued`), and neither
-for an empty list.
+for an empty list. Issuing several drafts in one go publishes one `issued`
+for all of them. Neither carries `currency`, `total_minor` or `due_at`: those
+are one invoice's.
 
 A credit note changes what an invoice or a balance reads, so each of its
 three mutations publishes a second event on a topic the screens already
@@ -234,13 +239,17 @@ Settings section `isp`: `payment_terms_days` (14), `arrears_buckets`
 back a figure looks when no window is asked for — an older latest reading is
 `no_recent_reading`, decision 6; one hour at the least),
 `invoice_number_prefix` (`""`), `utc_offset_minutes` (`0`, `-720..=840`: the
-business's calendar, decision 13). They are read and saved with the core's
-`settings.get` / `settings.set {section: "isp"}`, which takes any value; the
-offset's range is therefore checked where it is used, and while it is out of
-range every method that bills, ages or reads an invoice is refused
-(`invalid`) with a message naming the setting. In the interface they are the
-ISP screen's own Settings tab, where the calendar comes first and one button
-sets it to the offset of the computer the page is open on.
+business's calendar, decision 13), `bill_rounding` (`{}`: per currency, what a
+bill is rounded to, decision 25). They are read and saved with the core's
+`settings.get` / `settings.set {section: "isp"}`. `bill_rounding` is checked
+as it is saved: a currency this feature knows, and a whole number of its minor
+units from 0, which is off, to 10,000 — an object is merged key by key, so 0
+is also how a currency is taken out again. The offset's range is checked where
+it is used, and while it is out of range every method that bills, ages or
+reads an invoice is refused (`invalid`) with a message naming the setting. In
+the interface they are the ISP screen's own Settings tab, where the calendar
+comes first and one button sets it to the offset of the computer the page is
+open on.
 
 Storage: `isp_customer`, `isp_subscription`, `isp_invoice`, `isp_payment` and
 `isp_credit` are this feature's own tables, created with `CREATE TABLE IF NOT
@@ -269,27 +278,49 @@ test reads the schema back to keep it that way. TypeScript:
    would otherwise have to enter them as if they were new, which is a worse
    lie than a backdated record. `due_at` may not fall on a day before the
    day of issue (decision 15).
-3. **A billing window must be one whole period of a subscription, or that
-   subscription is not charged.** A monthly plan is billed in a window of
-   28–31 days, a quarterly one in 89–92, a yearly one in 365–366. A
-   seven-day window produces no line for a monthly subscription; the draft
-   lists it in `skipped` with the reason, and says what to do instead (bill a
-   whole period, or add the figure by hand). Nothing here divides a monthly
-   price by an invented average month. Within a valid window a part period is
-   pro-rated by the milliseconds covered, and the line carries that
-   arithmetic (`prorated`) so the figure can be rechecked. **The parts of one
-   plan are rounded together.** A plan whose megabits were amended part of
-   the way through a window at the same price is two subscriptions and two
-   lines, and rounding each alone can make them come to a minor unit more
-   than the price that was agreed (12.51 + 12.51 for a plan of 25.01). Each
-   such part is instead what the plan has cost up to the end of that part,
-   less what the earlier parts were charged: the lines add up to exactly what
-   the plan would have cost un-amended, no part is more than one minor unit
-   from its own share, none is negative, and each line's `basis` says so.
-   Parts at different prices are different agreements, with no single figure
-   to add up to, and are each rounded alone. What is rounded together is a
-   *run*: parts of one plan that follow one another with no time between
-   them, at one price. A change of price or a gap ends the run and the next
+3. **A plan is counted in whole days of the business's calendar.** A day
+   belongs to one agreement: the first day of a plan counts whole whatever
+   the hour it was sold at, its last day counts whole, and on the day of an
+   amendment the new terms count. A plan in force on 24 of December's 31
+   days at 35,000 is charged 27,097, and whoever is handed the bill can do
+   that sum on paper. (This replaces a share of the milliseconds. Its lines
+   said "24 of 31 days" and charged for 23 days and some hours, which nobody
+   could work out again, and a year sold in the afternoon for 380,000 came
+   to less than 380,000.) The line carries the arithmetic (`prorated`, with
+   `whole_days: true`). **Bills that exist, drafts too, stay as they are
+   written**: a line from before says `whole_days: false` and is not worked
+   out anew.
+
+   What a period charges depends on what a plan is sold by:
+   * **A period of the plan's own kind** — a calendar month; a month, a
+     quarter or a year from any day to the day before the same date; or two
+     moments 28–31, 89–92 or 365–366 days apart — charges its price, or the
+     days of it the plan was in force for.
+   * **A monthly plan is charged for any other days as well**, month by
+     month: seven days of December are seven thirty-firsts of its price.
+     This used to be refused. But a customer who leaves on the 20th, or
+     wants to pay up to today, needs exactly that bill, and a day of a month
+     that has thirty-one is not an invented average.
+   * **A quarterly or yearly plan is charged by a quarter or a year of its
+     own and by nothing else**, counted from its first day that is on no
+     bill, and only when the period holds all the days it was in force in
+     it. What a month of a yearly price costs is something nobody agreed, so
+     it is not worked out here: the plan is in `skipped` with the code
+     `own_period` and the quarter or the year that would charge it.
+
+   **The parts of one plan are rounded together.** A plan whose megabits
+   were amended part of the way through a period at the same price is two
+   subscriptions and two lines, and rounding each alone can make them come
+   to a minor unit more than the price that was agreed (12.51 + 12.51 for a
+   plan of 25.01). Each such part is instead what the plan has cost up to
+   the end of that part, less what the earlier parts were charged: the lines
+   add up to exactly what the plan would have cost un-amended, no part is
+   more than one minor unit from its own share, none is negative, and each
+   line's `basis` says so. Parts at different prices are different
+   agreements, with no single figure to add up to, and are each rounded
+   alone. What is rounded together is a *run*: parts of one plan that follow
+   one another with no day between them, at one price and in one month,
+   quarter or year. A change of price or a gap ends the run and the next
    begins after it, so a plan repriced on the 11th and given more megabits
    on the 16th is one part at the old price and one run at the new.
 4. **Voiding an invoice that has a recorded payment or an issued credit note
@@ -429,18 +460,28 @@ test reads the schema back to keep it that way. TypeScript:
     offset is the setting for anything new (a subscription's start, a
     payment's date, a report's window, a month) and the invoice's own for
     the dates on an existing invoice.
-14. **"Already billed" is the same days, not the same milliseconds.** A
-    draft is refused (`conflict`, naming the invoice and its dates) when the
+14. **A day is billed once.** A draft for a period is refused (`conflict`,
+    naming the invoice, its days and whatever is on no bill yet) when the
     customer already has an invoice that is not void whose period is
-    identical, or is **the same kind of period and overlaps** — a window a
-    millisecond, a day or a fortnight away from one already billed covers
-    the same days. The kind is what decision 3 already settles (monthly
-    28–31 days, quarterly 89–92, yearly 365–366; the ranges do not meet):
-    a subscription is only ever charged in a window of its own kind, so two
-    windows can charge the same plan twice only when they are the same kind
-    and overlap. A quarter therefore overlaps its three monthly invoices
-    freely, and bills only the quarterly plan. A window that is no kind of
-    period charges no plan at all, and only an identical one is refused.
+    identical, or is **the same kind of period and overlaps**: a month a day
+    or a fortnight away from one already billed is that month typed wrong,
+    and is refused rather than billed for the day that is left. The kind is
+    written on the invoice when it is drafted (`span`: `monthly`,
+    `quarterly`, `yearly`, `days`, `charge`), because the length does not
+    say it: 1 to 28 December is as long as a February and is not a month. An
+    invoice from before is read by its length, as it was when it was
+    written. A quarter therefore overlaps its three monthly invoices freely,
+    and bills only the quarterly plan.
+
+    **Any other overlap is decided plan by plan and day by day.** Days of a
+    plan that are on a bill already are left out of the line, and `warnings`
+    names the bill they are on; a period in which every day is on a bill is
+    refused. So a bill for 1 to 25 December leaves 26 to 31 for the month's
+    run, and nobody pays for a day twice whichever of the two was made
+    first. A bill for one plan alone (`for_subscription`) and one for no
+    period (`charge`) stand in the way of no period: only the days they
+    charge are taken.
+
     Both periods are compared **as days of the calendar each was written
     in** (decision 13): October billed under one offset is still October
     after the offset is changed, and the November that follows — whose first
@@ -461,20 +502,39 @@ test reads the schema back to keep it that way. TypeScript:
     (`payment_terms_days`); a caller's `due_at` may be any instant of the
     day meant, may be the day of issue, and is refused (`invalid`) on a day
     before it.
-16. **A billing run reaches every customer or says whom it did not.** With
-    no `customer_ids` it reads every active customer — not a page of them —
-    and each is either in `invoices` or in `skipped` with the reason:
-    `considered` is how many it looked at and the two lists always add up to
-    it. A customer whose plans were all in force and could not be charged
-    (a yearly plan in a monthly window) is told *that* reason, in the
-    message and as `skipped_subscriptions`, and never that "none of them
-    [were] in force"; that sentence is kept for an account with no plan in
-    force in the period. Once the first draft is written nothing stops the
-    run before its audit entry: a draft that could not be issued stays in
+16. **A billing run names everybody who had a plan in the period.** With no
+    `customer_ids` it looks at every active account — not a page of them —
+    and at whoever else had a plan on a day of it, and each is either in
+    `invoices` or in `skipped` with the reason: `considered` is how many it
+    looked at and the two lists always add up to it. It used to look at
+    active accounts only and say that it listed everybody it left out:
+    customers who were cancelled or suspended before the run were in neither
+    list, and a month that should have come to 300,000 came to 267,156
+    without a word. So:
+    * **a cancelled account is billed to its last day like any other.** When
+      one of its plans has no last day — an account cancelled before
+      cancelling ended the plans — it is left out as `open_plan`, because
+      nobody can say how far to bill it;
+    * **a suspended account is left out by name**, with since when it is
+      suspended and what its invoice would be (`would_be`), and is billed
+      when it is in `suspended_ids`: a tick in the preview. Whether the time
+      somebody was cut off is charged is decided by a person, customer by
+      customer, and never by a customer's not being mentioned;
+    * a customer whose plans were in force and could not be charged (a
+      yearly plan in a month) is told *that* reason, in the message and as
+      `skipped_subscriptions`, and never that "none of them [were] in
+      force"; that sentence is kept for an active account with no plan in
+      force in the period;
+    * whoever is named in `customer_ids` is billed whatever the state of the
+      account, and once however often they are named.
+
+    `skipped` says why in a word as well (`code`: `suspended`, `open_plan`,
+    `billed`, `own_period`, `currency`, `nothing`, or `refused` for anything
+    else), so that a screen can put what somebody has to decide before what
+    needs nothing. Once the first draft is written nothing stops the run
+    before its audit entry: a draft that could not be issued stays in
     `invoices` as a draft with `not_issued` saying why, and anything about
-    the run as a whole is in `warnings`. A customer named twice in
-    `customer_ids` is billed once. Suspended and cancelled accounts are not
-    considered unless named.
+    the run as a whole is in `warnings`.
 
     **A run that writes is in the trail before its first draft.** Each
     customer is billed in a transaction of its own, so a run cut off part way
@@ -514,21 +574,36 @@ test reads the schema back to keep it that way. TypeScript:
     lines come to *less* than nothing is refused at issue (`invalid`): an
     invoice asks for money, and what a customer is owed is a credit note,
     which carries its reason.
-19. **A plan never covers less than no time.** `isp.subscription.end` with
-    an `ended_at` before the plan's `started_at`, and `isp.subscription.amend`
-    with a `from_at` before it, are refused (`invalid`); the first moment of
-    the plan is allowed in both — a plan that never ran, and terms corrected
-    from the very start. An amended price obeys the rule a new one does and
-    cannot be negative. **With no date given, both mean now, or the plan's
-    start if that is still to come.** A plan sold today to start on the
-    first of next month has not begun: ending it "now" would end it before
-    it started, so with no `ended_at` it ends where it would have begun, and
-    with no `from_at` the new terms replace the old from that same moment.
-    Only a date the caller actually gave is refused for being too early. A
-    plan that ended at the moment it started is not in force in any period:
-    a draft neither charges it nor lists it in `skipped`, whatever kind of
-    plan it was, so a billing run does not say of it that a plan "in force"
-    could not be charged (decision 16).
+19. **A plan has a last day, and it can be taken back.** What is asked for
+    is the last day somebody is charged for (`last_day`), because that is
+    what a customer says and what the bill has to show; `ended_at` is the
+    same as a moment, for a caller that has one. It may be a day still to
+    come, and the plan goes on, and is `active`, until then. A plan that
+    ends today is over from that moment — its megabits are free and its
+    tariff can be put away — and today is still charged whole.
+
+    **A plan never covers less than no time.** A last day before the plan's
+    first, an `ended_at` before its `started_at` and an amendment from
+    before it are refused (`invalid`); the first moment of the plan is
+    allowed in both — a plan that never ran, and terms corrected from the
+    very start. **With no day given, both mean today, or the plan's start if
+    that is still to come.** A plan sold today to start on the first of next
+    month has not begun: ending it "now" would end it before it started, so
+    it ends where it would have begun, and the new terms of an amendment
+    replace the old from that same day. A plan that ended at the moment it
+    started was taken back: it was in force on no day, a draft neither
+    charges it nor lists it in `skipped`, and its row has no last day.
+
+    **An end takes with it what was to follow.** Terms agreed for after the
+    last day are taken back in the same transaction and named in
+    `taken_back`: left as they were, somebody who left on the 20th would be
+    billed again from the 1st. An end named before an amendment stands for
+    the new terms too.
+
+    **`undo: true` takes an end back**, and the plan goes on as if none had
+    been named. It is refused (`conflict`) when the plan has no end, when
+    other terms have taken its place already — two plans would then charge
+    for the same days — and while the account is cancelled.
 20. **A page continues after a row, not after a count of rows.** The
     invoices, payments and credit notes are listed newest first, so whatever
     is written between two page requests — a billing run's drafts, a payment
@@ -546,6 +621,83 @@ test reads the schema back to keep it that way. TypeScript:
     than read as a position. A list that is an array says there may be more
     by being a full page; `isp.customers` and `isp.usage` read one row more
     than they return and say so with `next_cursor`.
+21. **What is on no bill is the engine's answer.** `isp.customer.get` says,
+    plan by plan, how far it is billed, what to bill it for next and which
+    days of it are on no bill, so that a screen proposes a bill without a
+    calendar of its own. Three things about it are choices:
+    * **today counts.** While a plan goes on, what is on no bill runs to
+      today inclusive; once it has a last day, to that day, also when it is
+      still to come;
+    * **a plan answers from the month it was entered in.** Whoever comes
+      over from a paper book is entered with a first day of long ago, and
+      proposing those years would be bills somebody has paid. So bills are
+      *proposed* from the calendar month the plan was entered in — for a
+      quarterly or a yearly plan, from the quarter or year of its own that
+      was running then — or from its first day when that is later. Selling
+      such a plan says so in `warnings`, and any earlier period can still be
+      asked for by its dates;
+    * **what is not proposed is not called billed.** A plan that was over
+      before the month it was entered in is on no bill and nothing proposes
+      one. `closing.billed_to` is then null, and the screen says that no
+      bill has those days, why none is offered, and how to make it.
+22. **Cancelling an account ends its plans.** An account that is closed
+    while its plans run on has no last day anywhere, and a billing run would
+    have to choose between charging somebody who left and forgetting the
+    days they were here. So cancelling asks for the last day they had the
+    service, ends every plan that still runs on it, takes back those that
+    had not begun, and says what each leaves to settle: the final bill is
+    offered at once. A last day still to come is refused; that is a plan
+    ended with that day, and an account cancelled once they have gone.
+    Setting the account active again leaves the plans ended, and says so: an
+    account can be opened again for one plan of three, or for none.
+23. **An amendment can move somebody to another tariff.** Most changes are
+    that — from Home 10 to Home 20 — and typed as megabits and a price they
+    left the old tariff's name on the bill. With `tariff_id` everything the
+    tariff says is agreed anew, its name first, except for what is given
+    beside it. A unit or a period that changes needs its price said again:
+    1.00 a megabit and 1.00 for the whole plan are the same figure and two
+    prices. When days of the new terms are on a bill already, at the old
+    ones, `warnings` names the bill: nothing is charged twice and nothing is
+    corrected in silence.
+24. **Several drafts are issued as one act, each on its own terms.**
+    `isp.invoice.issue {ids}` makes for each draft the checks that issuing
+    one makes, each in a transaction of its own; one that cannot be issued —
+    no lines, less than nothing, issued by somebody else since — is in
+    `not_issued` with its reason and stops none of the others. It is a
+    preview unless `dry_run` is `false`, with what the drafts come to per
+    currency, because a number that is given cannot be taken back. An id
+    that is no invoice is refused before anything is written. Like a run
+    (decision 16) it writes `isp.invoice.issue.start` before the first
+    number is given and `isp.invoice.issue` when it is done, both with the
+    same `run`, and stops between two drafts when Nocturne is shutting down.
+    A single `{id}` issues that invoice at once, as it always has, and writes
+    one entry.
+25. **A bill can be rounded to a note there is, on a line of its own.**
+    There is no coin or note for 97 dinars, so a bill of 27,097 is either
+    rounded by whoever takes the money, and never settled in the books, or
+    rounded here where it can be seen. `bill_rounding` says to what, per
+    currency, and is **off until somebody switches it on**; for dinars the
+    interface offers 250 because it is the smallest note. The sum of the
+    lines goes to the nearest step, a half up, and never to nothing. What
+    that adds or takes is a line of the kind `rounding`, so every other line
+    still says what it charges for, and it is worked out afresh whenever a
+    draft's lines change. The step is kept on the draft (`rounding`):
+    changing the setting moves no bill that exists, and taking the line off
+    leaves that one draft unrounded.
+26. **The book is not the network, and says so.** Suspending or cancelling
+    an account, ending a plan and amending one change this ledger and
+    nothing else (see the top of this page). The answer to a change of state
+    says what may still be so on the router — a port that was shut is still
+    shut after "active", one that is open is still open after "cancelled" —
+    and wherever a screen makes one of these changes, the way to the device
+    stands beside it: that is where a person makes the other half of it.
+27. **What a person reads is written for a person.** The engine's sentences
+    write an amount with its thousands grouped and its currency (`27 097
+    IQD`), a day as a day, and an invoice by its number or as a draft with
+    its dates; "minor units", ids and field names are for the fields of a
+    result. The groups are held together by a narrow **no-break** space
+    (U+202F): at an ordinary thin one a line may break, and "11 / 667 IQD"
+    on two lines is read as 11.
 
 ## Tax, refunds and credit notes
 
@@ -610,7 +762,10 @@ a correction:
 
 `cargo test -p nocturne-isp`: unit tests beside the code they test, and the
 rest through `App::rpc` (`tests/money.rs`, `tests/ledger.rs`,
-`tests/credits.rs`, `tests/calendar.rs`, `tests/billing.rs`,
+`tests/credits.rs`, `tests/calendar.rs`, `tests/billing.rs`, `tests/days.rs`
+for what a period charges, `tests/plans.rs` for the life of a plan and an
+account, `tests/runs.rs` for the billing run and issuing many,
+`tests/words.rs` for what refusals and audit lines may not say,
 `tests/concurrency.rs`, `tests/network.rs`, `tests/rpc.rs`,
 `tests/boundaries.rs`). They build real state through the RPC surface, never
 by writing to the store. `tests/concurrency.rs` makes two calls at the same

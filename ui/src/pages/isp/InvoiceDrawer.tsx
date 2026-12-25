@@ -61,6 +61,7 @@ import {
   voidBlockedReason,
 } from './billing-rows';
 import { dayStart, dayText, dayTimeText, offsetName } from './calendar';
+import { sentence } from './closing';
 import { CreditDialog, VoidCreditDialog } from './CreditDialogs';
 import { CreditNoteList } from './CreditNoteList';
 import {
@@ -587,7 +588,7 @@ function VoidDialog({
       reissueIt.mutate(params, {
         onSuccess: (result) => {
           toast.success('Voided, and a draft replacement is ready', {
-            description: result.note,
+            description: sentence(result.note),
             action: { label: 'Open the draft', onSelect: () => onOpenInvoice(result.draft.id) },
           });
           onClose();

@@ -17,7 +17,14 @@ file is the contract as it now stands; this is the log.
 * `calendar.rs` — the business's calendar: a fixed offset from UTC
   (`utc_offset_minutes` in the settings), the month a name like `2025-10`
   means in it, which day a moment falls on, and `days_overdue`, the one
-  answer to "is this late?". Daylight-saving rules are not modelled.
+  answer to "is this late?". Daylight-saving rules are not modelled. `Days`
+  is a stretch of whole days, and what everything below counts in: `meet`,
+  `without`, `count`.
+* `plans.rs` — which day belongs to which agreement. One *plan* is every
+  subscription an amendment replaced, oldest first, each with its days; from
+  that and the bills that are not void it says which days are on a bill,
+  what to bill next (`next`, `own_periods`), what is on no bill by now, and
+  what a plan that ended leaves to settle (`Closing`). Nothing in it writes.
 * `db.rs` — five tables of this feature's own (`CREATE TABLE IF NOT EXISTS`
   via `store.with`; a feature cannot add a core migration), two document
   collections, paged queries, the shortfall join the arrears report is made
@@ -33,17 +40,25 @@ file is the contract as it now stands; this is the log.
   checked against the inventory. A customer's currency is fixed once they have
   a ledger. A tariff somebody is on cannot be deleted. A plan cannot be ended
   or amended from before it started; with no date given, "now" becomes the
-  plan's start when it has not begun, so the screens' End and Change buttons
-  (which send no date) still work on a plan sold for next month.
-* `billing.rs` — draft (and `build`, which writes nothing, for the preview;
-  both refuse a period that overlaps one already billed, compared as days
-  of the calendar each invoice was written in, and round the parts of one
-  amended plan together), issue (freezes, numbers, reads the due date as a
-  day), void (reason required, refused with payments or
+  plan's start when it has not begun. An end has a last day, takes back the
+  terms that were to follow it, and can be taken back itself; an amendment
+  can take over a tariff whole; cancelling an account ends its plans.
+* `billing.rs` — what a period charges, in whole days (`share_of`,
+  `charges`), draft (and `build`, which writes nothing, for the preview; both
+  refuse a period of the same kind that overlaps one already billed, leave
+  out days that are on a bill, and round the parts of one amended plan
+  together), the line that rounds a bill (`round_and_add_up`, the only place
+  one is written), issue (freezes, numbers, reads the due date as a
+  day) and `would_issue`, void (reason required, refused with payments or
   issued credit notes against it), reissue, lines on drafts, payments with
   their conversion, credit notes (issue, allocate to an invoice, void), and
   the derived `InvoiceStatus`/`paid`/`credited`/`outstanding`. Every function
   that writes is one transaction.
+* `runs.rs` — what `billing.rs` does to one, done to many: the billing run
+  over everybody who had a plan in the period, and issuing several drafts.
+  Both preview unless told otherwise, write each customer or draft in a
+  transaction of its own between two audit entries that share a `run`, and
+  account for everybody they looked at.
 * `reports.rs` — arrears aged per currency, revenue per currency with an
   optional caller-supplied conversion, and the personal-detail-free summary.
 * `network.rs` — used against sold, oversubscription, margin. Reaches
@@ -94,10 +109,20 @@ file is the contract as it now stands; this is the log.
   from now on; the capacity and summary reports still add them with plain
   `i64` arithmetic, so a subscription row from before the limit with an
   absurd figure is not handled the way an absurd amount is.
-* **The setting is not validated when it is saved.** `settings.set` is the
-  core's and has no hook; `Calendar::of` refuses an offset out of range
-  where it is used, so nothing is billed on a calendar that was guessed.
-  Changing the calendar is not audited either, for the same reason.
+* **Of the settings, only `bill_rounding` is checked as it is saved**
+  (`settings::check_writes`): it is a map, so a wrong figure in it would be
+  found by a customer. `Calendar::of` refuses an offset out of range where it
+  is used, so nothing is billed on a calendar that was guessed; checking it
+  at the write as well would be a line in `api.rs: check_settings`.
+* **Nothing reads old lines anew.** A line from before plans were counted in
+  days keeps its milliseconds (`prorated.whole_days: false`) on a draft as on
+  an issued invoice. Working drafts out again would change figures somebody
+  may already have read out over the telephone; voiding a draft and drafting
+  it again does it on purpose.
+* **An account that was cancelled before cancelling ended the plans still
+  has plans without a last day.** Nobody recorded the day they left, so none
+  is made up: a run leaves them out as `open_plan` until somebody ends the
+  plan with it.
 * **No automatic billing run.** `isp.invoice.run` is a method; whatever calls
   it monthly belongs in `nocturne-automation`, which already has a schedule.
 
@@ -109,21 +134,11 @@ file is the contract as it now stands; this is the log.
   question answered first when its currency is not the invoice's.
 * A statement of account per customer (invoices and payments interleaved), for
   printing.
-* The screens send their own month bounds and local-midnight dates
-  (`ui/src/pages/isp/billing-rows.ts`). They should send `month` for a run
-  and a draft, read `utc_offset_minutes` from `settings.get {section:
-  "isp"}`, and convert typed and shown dates with it — the invoice's own
-  offset for the dates on an existing invoice. The two formulas are in
-  decision 13 of the specification. `ui/src/api/types/isp.ts` also still
-  documents `since` as "ends at or after".
-* A statement or a billing run for quarterly and yearly plans by name
-  (`quarter`, `year`), the way `month` names a month.
-* The screens know nothing of credit notes yet: `ui/src/api/types/isp.ts` has
-  no `CreditNote`, no `credited`/`credits` on an invoice, no `overpaid` on a
-  balance or the arrears report, and no `isp.credit.*` method or
-  `isp.credits.changed` event. The void and reissue buttons are offered on an
-  invoice with a credit note and are now refused by the server with the
-  reason.
+* A run over the quarters and years that fall due in a month. Each is named
+  by the month's run today, with the button that drafts it; an ISP with forty
+  yearly customers would rather tick them.
+* `customer_name` on `Payment` and `CreditNote`, and `invoice_number` on the
+  second: the screens join for them (`ui/src/pages/isp/NOTES.md`).
 * `isp.usage` currently reads `monitor.interfaces` once per device and
   `metrics.query` twice per customer for a windowed report. That is fine for a
   page of 200 customers; a whole estate at once would want a batched

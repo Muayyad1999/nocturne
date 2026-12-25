@@ -23,6 +23,10 @@
  * The date a plan starts, or new terms take over, is a day of the business's
  * calendar and is sent as that day (`first_day`), so that no browser works
  * out where its midnight is. The day is charged whole, at the new terms.
+ *
+ * Other megabits are other megabits in the book. What the line carries is set
+ * on the router, so an amendment that changes them says that it did not, and
+ * leads there.
  */
 
 import { useState } from 'react';
@@ -30,6 +34,7 @@ import type {
   Day,
   Period,
   SavedSubscription,
+  Service,
   SubscriptionRow,
   TariffRow,
   Unit,
@@ -54,6 +59,7 @@ import {
 } from './data';
 import { Dated } from './Figures';
 import { digitsOf, formatMoney, moneyLike, parseAmount } from './money';
+import { PortNote } from './PortNote';
 import {
   AGREED_NOTE,
   agreedText,
@@ -72,6 +78,8 @@ export interface SubscriptionDialogProps {
   customerId: string;
   /** The customer's currency: every figure of theirs is in it. */
   currency: string;
+  /** What serves them, for the way to the port whose speed this leaves alone. */
+  service: Service;
   /** The latest day of the plan being amended that is on a bill. */
   billedTo?: Day | null;
   onClose: () => void;
@@ -86,6 +94,7 @@ function Terms({
   subscription,
   customerId,
   currency,
+  service,
   billedTo = null,
   onClose,
 }: Omit<SubscriptionDialogProps, 'open'>) {
@@ -364,6 +373,16 @@ function Terms({
               {`They are billed to ${billedTo} already, at the old terms. The new ones are charged for the days after that. To charge them from ${starts}, void that bill and draft it again.`}
             </Dated>
           </p>
+        )}
+
+        {subscription && mbitValid && Number(mbit.trim()) !== subscription.mbit && (
+          <div>
+            <p className={styles.note}>
+              That is what the book will say. What their line carries is set on the router, and
+              stays as it is until somebody changes it there.
+            </p>
+            <PortNote service={service} />
+          </div>
         )}
 
         <Field label="Note">

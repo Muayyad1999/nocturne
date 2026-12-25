@@ -1622,6 +1622,8 @@ test('a plan is moved to another tariff, which fills in the megabits and the pri
   const preview = amending.getByRole('status');
   await expect(preview).toContainText(`Until ${current.last}, Home 10`);
   await expect(preview).toContainText(`From ${next.first}, Home 20`);
+  // Twenty megabits in the book are not twenty on the line.
+  await expect(amending).toContainText('What their line carries is set on the router');
   await amending.getByRole('button', { name: 'Amend the terms' }).click();
   await expect(amending).toHaveCount(0);
 

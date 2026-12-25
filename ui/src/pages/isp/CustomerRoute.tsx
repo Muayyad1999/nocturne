@@ -48,7 +48,7 @@ import { formatCount, plural } from '@/lib/format';
 import { Arrears } from './Arrears';
 import { dueText, invoiceName, invoicePeriod, statusWords } from './billing-rows';
 import { dayText, dayTimeText } from './calendar';
-import { billedText, runningWords } from './closing';
+import { billedText, runningWords, sentence } from './closing';
 import {
   basisText,
   coverageWords,
@@ -321,7 +321,7 @@ function Customer({ id }: { id: string }) {
                   )}
                 </div>
               </div>
-              <p className={styles.quiet}>{balance.note}</p>
+              <p className={styles.quiet}>{sentence(balance.note)}</p>
               <Arrears customerId={customer.id} compact />
             </div>
           </Panel>
@@ -364,61 +364,61 @@ function Customer({ id }: { id: string }) {
                   const running = runningWords(row, billing.today);
                   const billed = billedText(plan);
                   return (
-                  <tr key={row.id}>
-                    <td>
-                      <span className={styles.lineDescription}>{row.tariff_name}</span>
-                      <span className={styles.lineSubtitle}>{termsText(row)}</span>
-                      {row.amends !== null && (
-                        <span className={styles.lineSubtitle}>amends an earlier agreement</span>
-                      )}
-                      {row.note !== '' && <span className={styles.lineSubtitle}>{row.note}</span>}
-                    </td>
-                    <td>
-                      <Amount money={row.price} />
-                      <span className={styles.lineSubtitle}>
-                        {PERIOD_WORDS[row.period]}
-                        {/* The unit price is the same figure as the agreed one
-                            on a flat plan, and worth stating on a per-megabit
-                            one, where the sum is price × megabits. */}
-                        {row.unit === 'per_mbit' &&
-                          ` · ${formatCount(row.mbit)} × ${formatMoney(row.unit_price)} per megabit`}
-                      </span>
-                    </td>
-                    <td>
-                      <Amount money={row.monthly_price} />
-                      {!row.monthly_exact && (
+                    <tr key={row.id}>
+                      <td>
+                        <span className={styles.lineDescription}>{row.tariff_name}</span>
+                        <span className={styles.lineSubtitle}>{termsText(row)}</span>
+                        {row.amends !== null && (
+                          <span className={styles.lineSubtitle}>amends an earlier agreement</span>
+                        )}
+                        {row.note !== '' && <span className={styles.lineSubtitle}>{row.note}</span>}
+                      </td>
+                      <td>
+                        <Amount money={row.price} />
                         <span className={styles.lineSubtitle}>
-                          the division into months rounded
+                          {PERIOD_WORDS[row.period]}
+                          {/* The unit price is the same figure as the agreed one
+                              on a flat plan, and worth stating on a per-megabit
+                              one, where the sum is price × megabits. */}
+                          {row.unit === 'per_mbit' &&
+                            ` · ${formatCount(row.mbit)} × ${formatMoney(row.unit_price)} per megabit`}
                         </span>
-                      )}
-                    </td>
-                    <td>
-                      <Badge tone={running.tone} variant="outline">
-                        {running.label}
-                      </Badge>
-                      {running.note !== null && (
-                        <span className={styles.lineSubtitle}>{running.note}</span>
-                      )}
-                      {billed !== null && <span className={styles.lineSubtitle}>{billed}</span>}
-                    </td>
-                    <td>
-                      {row.state === 'active' && (
-                        <span className={styles.rowButtons}>
-                          <Button size="sm" onClick={() => setSelling({ open: true, row })}>
-                            Amend…
-                          </Button>
+                      </td>
+                      <td>
+                        <Amount money={row.monthly_price} />
+                        {!row.monthly_exact && (
+                          <span className={styles.lineSubtitle}>
+                            the division into months rounded
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <Badge tone={running.tone} variant="outline">
+                          {running.label}
+                        </Badge>
+                        {running.note !== null && (
+                          <span className={styles.lineSubtitle}>{running.note}</span>
+                        )}
+                        {billed !== null && <span className={styles.lineSubtitle}>{billed}</span>}
+                      </td>
+                      <td>
+                        {row.state === 'active' && (
+                          <span className={styles.rowButtons}>
+                            <Button size="sm" onClick={() => setSelling({ open: true, row })}>
+                              Amend…
+                            </Button>
+                            <Button size="sm" onClick={() => setEnding(row)}>
+                              End…
+                            </Button>
+                          </span>
+                        )}
+                        {row.state === 'ended' && plan && customer.state !== 'cancelled' && (
                           <Button size="sm" onClick={() => setEnding(row)}>
-                            End…
+                            Take its end back…
                           </Button>
-                        </span>
-                      )}
-                      {row.state === 'ended' && plan && customer.state !== 'cancelled' && (
-                        <Button size="sm" onClick={() => setEnding(row)}>
-                          Take its end back…
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
+                        )}
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>
@@ -646,6 +646,7 @@ function Customer({ id }: { id: string }) {
         subscription={selling.row}
         customerId={customer.id}
         currency={customer.currency}
+        service={customer.service}
         billedTo={
           billing.plans.find((plan) => plan.subscription_id === selling.row?.id)?.billed_to ?? null
         }
