@@ -14,6 +14,7 @@ import { Field } from '@/design/Field';
 import { Input } from '@/design/Input';
 import { plural } from '@/lib/format';
 import { useIgnore } from './data';
+import { wasRefused } from './requests';
 import styles from './Dialogs.module.css';
 
 export interface IgnoreDialogProps {
@@ -88,7 +89,9 @@ export function IgnoreDialog({ open, addresses, onClose, onIgnored }: IgnoreDial
         </Field>
         {ignore.error && (
           <p className={styles.error} role="alert">
-            Nothing was ignored: {ignore.error.message}
+            {wasRefused(ignore.error)
+              ? `Nothing was ignored: ${ignore.error.message}`
+              : `${ignore.error.message} No answer says whether they are ignored; the Ignore list shows whether they are.`}
           </p>
         )}
       </div>

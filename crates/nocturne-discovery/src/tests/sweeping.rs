@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use nocturne_app::jobs::JobState;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::support::{self, FakeHost};
 use crate::probe::SysInfo;
@@ -407,6 +407,90 @@ async fn the_credentials_offered_are_the_ones_the_request_named_and_no_others() 
     assert!(
         probes.sent_of("tcp").is_empty() && probes.sent_of("echo").len() == 1,
         "nothing beyond the asked-for probes was sent"
+    );
+}
+
+#[tokio::test]
+async fn once_an_agent_has_answered_it_is_offered_no_further_credential() {
+    let (lab, probes) = support::lab(&[]).await;
+    let mut offered = Vec::new();
+    for (name, community) in [
+        ("access-ro", "acc"),
+        ("campus-ro", "cam"),
+        ("core-ro", "cor"),
+    ] {
+        offered.push(support::snmp_credential(&lab.app, name, community).await);
+    }
+    // It would take the third one too. That one is still a secret, and there
+    // is nothing left to learn from telling it to a host nobody knows.
+    probes.host(
+        "10.0.0.7",
+        FakeHost::alive()
+            .snmp("cam", support::ios_sysinfo("SW-7"))
+            .snmp("cor", support::ios_sysinfo("SW-7")),
+    );
+
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.7", "ports": "", "snmp_credential_ids": offered}),
+    )
+    .await
+    .unwrap();
+
+    let tried: Vec<String> = probes
+        .sent_of("snmp")
+        .into_iter()
+        .map(|sent| sent.credential)
+        .collect();
+    assert_eq!(
+        tried,
+        ["acc", "cam"],
+        "in the order named, up to the answer"
+    );
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    let switch = support::host_at(&hosts, "10.0.0.7");
+    assert_eq!(switch["snmp"]["credential_name"], "campus-ro");
+    assert_eq!(support::evidence_for(switch, "snmp").len(), 1);
+}
+
+#[tokio::test]
+async fn no_name_is_looked_up_when_the_scan_asks_for_none() {
+    let (lab, probes) = support::lab(&[]).await;
+    // One answers the sweep, the other only the neighbour table knows: their
+    // names are asked for in two places.
+    probes
+        .host("10.0.0.7", FakeHost::alive().ptr("printer-7.example.net"))
+        .host("10.0.0.8", FakeHost::default().ptr("ups-8.example.net"))
+        .neighbour("10.0.0.8", "00:1b:21:aa:bb:cc", "reachable");
+    let names = |hosts: &[Value]| -> Vec<Value> {
+        ["10.0.0.7", "10.0.0.8"]
+            .iter()
+            .map(|address| support::host_at(hosts, address)["hostname"].clone())
+            .collect()
+    };
+
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.7-10.0.0.8", "ports": "", "resolve_names": false}),
+    )
+    .await
+    .unwrap();
+    // The resolver may be somebody else's, and a lookup tells it what is here.
+    assert!(probes.sent_of("dns").is_empty());
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(names(&hosts), [json!(null), json!(null)]);
+
+    let (scan_id, _) = support::scan(
+        &lab.app,
+        json!({"targets": "10.0.0.7-10.0.0.8", "ports": ""}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(probes.sent_of("dns").len(), 2);
+    let hosts = support::hosts(&lab.app, &scan_id).await;
+    assert_eq!(
+        names(&hosts),
+        ["printer-7.example.net", "ups-8.example.net"]
     );
 }
 

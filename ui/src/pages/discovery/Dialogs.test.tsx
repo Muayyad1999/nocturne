@@ -1,29 +1,32 @@
 // @vitest-environment happy-dom
 /**
- * The add dialog as a person reads it, against an engine that is a few lines
- * of test: what it shows is the whole of what would be created, and it says
- * that nothing was added only when somebody said no.
+ * The dialogs that add and ignore finds, as a person reads them, against an
+ * engine that is a few lines of test: what would be created can be read whole,
+ * and nothing is said to have been left undone unless the engine said no.
  */
 
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError, unreachableError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
 import type { AddPreview } from '@/api/types/discovery';
 import { AddDialog } from './AddDialog';
+import { IgnoreDialog } from './IgnoreDialog';
 import { PREVIEW_ALL } from './recorded.fixture';
 
 const engine = vi.hoisted(() => ({
   preview: undefined as unknown,
   add: (): Promise<unknown> => new Promise(() => {}),
+  ignore: (): Promise<unknown> => new Promise(() => {}),
 }));
 
 vi.mock('@/api/client', () => ({
   rpc: (method: string) => {
     if (method === 'discovery.preview') return Promise.resolve(engine.preview);
     if (method === 'discovery.add') return engine.add();
+    if (method === 'discovery.ignore') return engine.ignore();
     if (method === 'devices.list' || method === 'credentials.list') return Promise.resolve([]);
     return new Promise(() => {});
   },
@@ -37,6 +40,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   engine.preview = PREVIEW_ALL;
   engine.add = () => new Promise(() => {});
+  engine.ignore = () => new Promise(() => {});
   host = document.createElement('div');
   host.id = 'root';
   document.body.append(host);
@@ -58,23 +62,23 @@ async function until(seen: () => boolean): Promise<void> {
   }
 }
 
-function addButton(): HTMLButtonElement | undefined {
-  return [...document.querySelectorAll('button')].find((button) => /^Add \d+ devices?$/.test(button.textContent));
+/** The button that does it, as soon as it can be pressed. */
+function button(label: RegExp): HTMLButtonElement | undefined {
+  return [...document.querySelectorAll('button')].find((entry) => label.test(entry.textContent) && !entry.disabled);
 }
 
-async function open(): Promise<HTMLElement> {
+async function open(dialog: ReactNode, does: RegExp): Promise<HTMLElement> {
   act(() => {
-    root?.render(
-      <QueryClientProvider client={createQueryClient()}>
-        <AddDialog open scanId={PREVIEW_ALL.scan_id} what="all" onClose={() => undefined} />
-      </QueryClientProvider>,
-    );
+    root?.render(<QueryClientProvider client={createQueryClient()}>{dialog}</QueryClientProvider>);
   });
-  await until(() => addButton() !== undefined && !addButton()?.disabled);
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-  if (!dialog) throw new Error('the dialog is not open');
-  return dialog;
+  await until(() => button(does) !== undefined);
+  const shown = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (!shown) throw new Error('the dialog is not open');
+  return shown;
 }
+
+const ADD = /^Add \d+ devices?$/;
+const openAdd = () => open(<AddDialog open scanId={PREVIEW_ALL.scan_id} what="all" onClose={() => undefined} />, ADD);
 
 describe('the devices the preview lists', () => {
   it('can each be read whole, and say why they are called that', async () => {
@@ -92,7 +96,7 @@ describe('the devices the preview lists', () => {
         ...rest,
       ],
     } satisfies AddPreview;
-    const dialog = await open();
+    const dialog = await openAdd();
     const titles = [...dialog.querySelectorAll('td [title]')].map((cell) => cell.getAttribute('title'));
     expect(titles).toContain(`reception-printer (127.77.0.2): ${why}`);
     expect(titles).toContain('127.77.0.3: nothing named it, so the address is the name');
@@ -102,15 +106,35 @@ describe('the devices the preview lists', () => {
 describe('an add that failed', () => {
   it('added nothing when the engine refused it, and may have when no answer came', async () => {
     engine.add = () => Promise.reject(new RpcError('not_found', 'the scan is not there any more'));
-    const refused = await open();
-    act(() => addButton()?.click());
-    await until(() => refused.textContent.includes('the scan is not there any more'));
-    expect(refused.textContent).toContain('Nothing was added: the scan is not there any more');
+    const dialog = await openAdd();
+    act(() => button(ADD)?.click());
+    await until(() => dialog.textContent.includes('the scan is not there any more'));
+    expect(dialog.textContent).toContain('Nothing was added: the scan is not there any more');
 
     engine.add = () => Promise.reject(unreachableError());
-    act(() => addButton()?.click());
-    await until(() => refused.textContent.includes('Nocturne is not reachable'));
-    expect(refused.textContent).not.toContain('Nothing was added');
-    expect(refused.textContent).toContain('some of them may be in the inventory');
+    act(() => button(ADD)?.click());
+    await until(() => dialog.textContent.includes('Nocturne is not reachable'));
+    expect(dialog.textContent).not.toContain('Nothing was added');
+    expect(dialog.textContent).toContain('some of them may be in the inventory');
+  });
+});
+
+describe('an address that could not be ignored', () => {
+  it('is said not to be when the engine refused it, and is left open when no answer came', async () => {
+    const does = /^Ignore 1 address$/;
+    engine.ignore = () => Promise.reject(new RpcError('invalid', 'the note is longer than 500 characters'));
+    const dialog = await open(
+      <IgnoreDialog open addresses={['127.77.0.4']} onClose={() => undefined} onIgnored={() => undefined} />,
+      does,
+    );
+    act(() => button(does)?.click());
+    await until(() => dialog.textContent.includes('the note is longer than 500 characters'));
+    expect(dialog.textContent).toContain('Nothing was ignored: the note is longer than 500 characters');
+
+    engine.ignore = () => Promise.reject(unreachableError());
+    act(() => button(does)?.click());
+    await until(() => dialog.textContent.includes('Nocturne is not reachable'));
+    expect(dialog.textContent).not.toContain('Nothing was ignored');
+    expect(dialog.textContent).toContain('the Ignore list shows whether');
   });
 });
