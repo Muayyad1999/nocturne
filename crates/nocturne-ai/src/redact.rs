@@ -383,6 +383,75 @@ mod tests {
         );
     }
 
+    /// Three rules as the IOS family of device types has them: written for one
+    /// line of a configuration, with `$` for the end of that line and no flag
+    /// that says so.
+    const WRITTEN_FOR_A_LINE: &[&str] = &[
+        r"\bkey (?:\d+ )?(?P<secret>\S+)\s*$",
+        r"md5 (?:\d+ )?(?P<secret>\S+)\s*$",
+        r"pre-shared-key (?:\S+ )*?(?P<secret>\S+)\s*$",
+    ];
+
+    #[test]
+    fn a_device_types_rule_reads_every_line_of_a_configuration_and_not_only_its_last() {
+        let config = "\
+aaa group server radius CAMPUS
+ server-private 10.1.1.1 auth-port 1812 acct-port 1813 key 7 0822455D0A16
+ deadtime 5
+aaa server radius dynamic-author
+ client 10.1.1.2 server-key 7 13061E010803
+ port 3799
+crypto keyring BRANCHES
+ pre-shared-key address 10.0.0.1 key SharedSecret9
+interface Vlan10
+ ip address 10.1.1.254 255.255.255.0
+";
+        for config in [config.to_string(), config.replace('\n', "\r\n")] {
+            let redactor = Redactor::with_rules(WRITTEN_FOR_A_LINE).unwrap();
+            let hidden = redactor.redact(&config);
+            // A type 7 value is not a hash: anybody turns it back in a second.
+            for secret in ["0822455D0A16", "13061E010803", "SharedSecret9"] {
+                assert!(!hidden.contains(secret), "`{secret}` is shown:\n{hidden}");
+            }
+            for kept in [
+                " server-private 10.1.1.1 auth-port 1812 acct-port 1813 key 7 <secret:",
+                " client 10.1.1.2 server-key 7 <secret:",
+                " deadtime 5",
+                " port 3799",
+                "interface Vlan10",
+                " ip address 10.1.1.254 255.255.255.0",
+            ] {
+                assert!(hidden.contains(kept), "`{kept}` is gone:\n{hidden}");
+            }
+            assert_eq!(
+                redactor.restore(&hidden).text,
+                config,
+                "every line comes back as it was, its line end included"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rule_with_flags_of_its_own_reads_every_line_whatever_ends_it() {
+        // The second says itself that it reads lines. A `$` straight after
+        // the value still has to be told that a line can end in `\r\n`.
+        for rule in [
+            r"(?i)^\s*WLAN-KEY (?P<secret>\S+)$",
+            r"(?im)^\s*WLAN-KEY (?P<secret>\S+)$",
+            r"^\s*wlan-key (?P<secret>\S+)$",
+        ] {
+            for end in ["\n", "\r\n"] {
+                let config = ["hostname AP1", " wlan-key lowercasewlankey", "end", ""].join(end);
+                let hidden = Redactor::with_rules(&[rule]).unwrap().redact(&config);
+                assert_eq!(
+                    hidden,
+                    ["hostname AP1", " wlan-key <secret:1>", "end", ""].join(end),
+                    "`{rule}`, lines ending in {end:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_number_long_enough_to_be_a_secret_is_still_masked() {
         let redactor = Redactor::with_rules(&["key (?P<secret>\\S+)".to_string()]).unwrap();
