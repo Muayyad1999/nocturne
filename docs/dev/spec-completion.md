@@ -2329,11 +2329,13 @@ wrote "GUEST until 26 Dec" into the port's description.
 * **Take it back at….** `changes.apply {back_at?: i64}`. A plan already holds
   its way back, `rollback`, and its hash covers it; whoever sets `back_at` has
   approved those lines for that hour as well, and the dialog shows them:
-  "Tomorrow at 18:00 this is sent". It lies five minutes at least after the
-  change goes out (with `at`: after `until`) and 31 days at most, else it is
-  refused at its field: "5 minutes to 31 days after the change". Refused too
-  where the way back could not be worked out: "Nocturne cannot say how this is
-  undone. Let it remind you instead".
+  "Tomorrow at 18:00 this is sent". (`changes.create` takes one as well, as a
+  proposal the dialog is filled in with: 11.14, *A template with an end*.) It
+  lies five minutes at least after the change goes out (with `at`: after
+  `until`) and 31 days at most, else it is refused at its field: "5 minutes to
+  31 days after the change". Refused too where the way back could not be
+  worked out: "Nocturne cannot say how this is undone. Let it remind you
+  instead".
 * At that time Nocturne makes the change that goes back, as *Roll back…* does,
   with two differences. Its lines are the plan's `rollback` and not the whole
   configuration from before, because by then others have worked on the switch.
@@ -2531,7 +2533,12 @@ right, and the page told them badly (all seen).
 * **What was sent is all that was sent**: the lines of the plan that went out,
   up to the one that failed; then, under *Sent to undo it*, what the way back
   sent, which today stands only in the folded transcript; lines that never
-  went out say "not sent".
+  went out say "not sent". Today the page lays the plan beside what went out
+  by position, so a line that was never sent reads "sent" when enough lines of
+  the undo went out in its place (seen; `CommandList.tsx`). `TargetResult`
+  gains `undo_from: Option<usize>`, the place in `sent` where the way back
+  begins; in a record from before, which has none, the lines are paired by
+  their text, in order.
 * **The list**: Enter and a double click open a change, and its title looks
   like a link. The search looks in every state: "Nothing open matches. 5
   finished changes do" [Show them]. A change somebody took back on purpose
@@ -2625,16 +2632,17 @@ right, and the page told them badly (all seen).
 `seven_names_to_type_leave_the_plans_readable`,
 `a_planned_change_is_not_announced_as_failed` (ten times in a row),
 `what_the_way_back_sent_is_listed`,
+`a_line_that_never_went_out_is_not_called_sent`,
 `thirteen_shown_devices_are_chosen_with_one_click`,
 `a_finished_change_is_found_from_the_open_ones`, `enter_opens_the_change`. End
 to end: a lab switch with unsaved lines is saved, then restarted, and the page
 follows it until it is back.
 
-Built in: `changes-page` *The page of a change, repaired first*; `changes`
-everything else; defects 1 to 5 and 7 are being repaired before it
-(`eng-defects`), with their tests; *Save it…* on a finding `follow-ups-2`.
-That the monitor and the map ask `carries_others` as well is one line in
-`parents` and one in `maps`.
+Built in: `changes-page` *The page of a change, repaired first*, with
+`undo_from` in the engine; `changes` everything else; defects 1 to 5 and 7 are
+being repaired before it (`eng-defects`), with their tests; *Save it…* on a
+finding `follow-ups-2`. That the monitor and the map ask `carries_others` as
+well is one line in `parents` and one in `maps`.
 
 ---
 
@@ -3055,21 +3063,23 @@ device printed").
 
 A backup reads what the type's `config.apart` names over the same session and
 keeps it as a version of a third kind, `apart`, beside `running` and
-`startup`, written the way the configuration would have it. It has its own
-history, and a version that is the same as the last is not kept twice, as for
-the others. The configuration of a device shows it under the running one:
-"Kept apart: 14 VLANs" with [Compare] [History]. Search, comparison, *What
-changed*, policies and exports take the two together (`apart::whole`); the
-drift check of a change stays with what the device prints, as its plan does. A
-read that failed is said on the backup ("without its VLANs: `show vlan` was
-refused") and never kept as "none".
+`startup`, written the way the configuration would have it, and never mixed
+into their text. It has its own history, and a version that is the same as the
+last is not kept twice, as for the others. The configuration of a device shows
+it under the running one: "Kept apart: 14 VLANs" with [Compare] [History].
+Search, comparison, *What changed*, policies and exports take the two together
+(`apart::whole`); the drift check of a change stays with what the device
+prints, as its plan does. A read that failed is said on the backup ("without
+its VLANs: `show vlan` was refused") and never kept as "none".
 
 Tests: `the_vlans_of_a_vtp_server_are_in_its_backup`,
 `a_policy_sees_a_vlan_the_switch_does_not_print`,
 `vlans_that_could_not_be_read_are_not_none`,
 `a_replaced_switch_gets_its_vlans_back`.
 
-Built in: `twins`, which has the crate; the last test `swap`.
+Being built: the third kind of version, with its history (`cfg-all`). Built
+in: that search, comparison, policies and exports take the two together
+`twins`; the last test `swap`.
 
 ### p. Sentences a person can use
 
@@ -3315,11 +3325,15 @@ it.
   can read, by a job that shows itself like any other. The core does it when
   the device is saved, whichever screen saved it; devices that come in
   together, from a list or a scan, are one job. The first such device brings
-  the schedule *Read the devices every night* (`collect.run` at 03:10, made
-  once and never again after somebody took it away), to be changed in
-  Automation; today it can be made only by somebody who writes its settings as
-  JSON. MAC and ARP tables come round every hour with the monitor besides
-  (being built, `snmp-l2`).
+  the schedule *Read the devices every night* (`collect.run {all: true}` at
+  03:10, made once and never again after somebody took it away), to be changed
+  in Automation; today it can be made only by somebody who writes its settings
+  as JSON. `all` is new: every device with a login that is no lab's, as they
+  are on that night. A list of names, which is all the method takes today,
+  would leave out whatever came later. MAC and ARP tables come round more
+  often: every hour where a switch answers SNMP (being built, `snmp-l2`), and
+  from those with nothing but a command line with the plan for places (its
+  D2).
 * **Uptime** is the newest there is, on the page and in the list: the
   monitor's, once a minute, where the device is monitored (`monitor.device`,
   `metrics.latest`), else that of the last look with its age. Today it is that
@@ -3343,22 +3357,39 @@ wants it.
 **Where it belongs.** Site, role and tags are typed into empty boxes, in the
 form of a device, in the bulk edit and in the filters, so one building ends as
 "North", "north" and "Nord". All three offer the values in use as one types,
-with how many devices each has, as `app/ScopeForm` does (11.14); a value nobody
-has used says "new: `Nord`" before it is saved, and one that differs from an
-existing one only in capitals or spaces asks "Do you mean `North` (14
-devices)?".
+with how many devices each has, as `app/ScopeForm` does (11.14); a value
+nobody has used says "new: `Nord`" before it is saved, and one that differs
+from an existing one only in capitals or spaces asks "Do you mean `North` (14
+devices)?". The form, the bulk edit and the preview of an import are being
+built that way (`dev-import`); what is left are the filters.
+
+**One device, entered twice** (seen): a router that was there as `core-1` came
+in again from a list as *Core router*. It was read twice, stood on the map
+twice, and three critical alerts told a person to renumber one of the two.
+That an address and port are there already is said when a device is saved and
+in the preview (being built, `dev-import`). What a second name for the same
+address hides comes out with the first facts: two devices of the inventory
+with one serial number are the finding `one_device_twice` (medium), "*core-1*
+and *Core router* are one device: both have the serial number FOC1"
+[Put one aside…] (11.14, *A device replaced*), and as long as both are there
+the checks for an address used twice take the two for one, in the findings and
+in IPAM. A serial number that is empty, that says nothing ("Default string",
+"To be filled by O.E.M.") or that three devices share is none.
 
 **Importing** (Devices, and IPAM): a table copied from a spreadsheet arrives
 with tabs, and in many countries a CSV with semicolons; both importers read
 commas only (`inventory.rs`, `portability.rs`) and see one column. They take
 the separator — tab, semicolon, comma — that splits the header line into the
 most known columns, and the preview says which it was. A header with none of
-the known names is refused with the names that are. New for devices:
-`snmp` (yes or no), `snmp_credential` (the name of a login), `snmp_port`,
-`interval`. The preview names the columns it does not use ("not used: Rack,
-Owner"), and a column `community` or `password` in particular: "a community
-does not belong in a table; make a login for it under Settings → Credentials
-and put its name into `snmp_credential`".
+the known names is refused with the names that are. New for devices: `snmp`
+(yes or no), `snmp_credential` (the name of a login), `snmp_port`, `interval`.
+The preview names the columns it does not use ("not used: Rack, Owner"), and a
+column `community` or `password` in particular: "a community does not belong
+in a table; make a login for it under Settings → Credentials and put its name
+into `snmp_credential`". What is being built goes further for devices
+(`dev-import`): over a column nobody knows a person says what it is ("Building
+is: Site"), and `ProxyJump` of an SSH configuration becomes the device in
+front.
 
 Tests: `a_device_is_read_after_its_first_login`,
 `forty_imported_devices_are_read_by_one_job`,
@@ -3379,22 +3410,25 @@ Tests: `a_device_is_read_after_its_first_login`,
 `f6_leaves_the_terminal_and_comes_back`,
 `the_values_in_use_are_offered_as_one_types`,
 `a_site_that_differs_in_capitals_only_is_asked_about`,
+`a_device_that_came_later_is_read_that_night_too`,
+`one_switch_under_two_names_is_a_finding_and_no_clash_of_addresses`,
+`a_serial_number_that_says_nothing_joins_nobody`,
 `cells_copied_from_a_spreadsheet_are_imported`, `a_semicolon_file_is_read`,
 `a_community_in_a_table_is_not_taken`. End to end: from an alert to the
 device, its terminal, its last change and its log lines, without the
 navigation rail.
 
 Being built, each with its tests of the list above: the login a device is
-monitored with (`dev-login`, `dev-try`), the import of devices (`dev-import`),
-and on today's page the uptime, the notes and the search box of its tables
-(`dev-page`).
+monitored with (`dev-login`, `dev-try`), the import of devices, and site and
+role in the form (`dev-import`), and on today's page the uptime, the notes and
+the search box of its tables (`dev-page`).
 
-Built in: the first reading of a device and the strip `monitor-says`, the
-nightly reading `routines`; the names, the menu and the doors for tabs and the
-port's drawer `pieces`; the one page with its tabs, the list, where a device
-belongs, the terminal's address and `F6` `devices`; that Monitoring's old
-address leads to the page `services`; the one drawer of a port `qos`; IPAM's
-importer `leases`.
+Built in: the first reading of a device, `all` and the strip `monitor-says`,
+the nightly reading `routines`; one device entered twice `follow-ups-2`, in
+IPAM `leases`; the names, the menu and the doors for tabs and the port's
+drawer `pieces`; the one page with its tabs, the list and its filters, the
+terminal's address and `F6` `devices`; that Monitoring's old address leads to
+the page `services`; the one drawer of a port `qos`; IPAM's importer `leases`.
 
 ### 11.4 Finding anything
 
@@ -4115,7 +4149,7 @@ Built in: `terminal` *Repaired first*; `transfers` the rest.
 | 14 | Links | *Open the change* beside what led to one: a finding (`FindingDrawer`, `FindingCard`) and a run (`Tasks`) end in the words "a change was drafted", as Templates already does it; and the titles of things where an id stands | `follow-ups-2`, `routines` |
 | 15 | Insights | *Save it…* beside a finding about unsaved lines (part 9) | `follow-ups-2` |
 | 16 | Changes | *Cancel* and *Delete* for several at once, in the list | `changes` |
-| 17 | Monitoring | Its forms think in the machine's units. "5 min" and "100 Mb/s" can be typed where seconds and bits per second are asked for; a rule, a window and a check can be duplicated; the empty page of Health has its button; *Open the device* on the strip opens that device and not the list (read, `StatusStrip.tsx`) | the form of a window `pieces`, of a rule and a check `services`; Health and the strip `parents` |
+| 17 | Monitoring | Its forms think in the machine's units. "5 min" and "100 Mb/s" can be typed where seconds and bits per second are asked for; a rule, a window and a check can be duplicated; the empty page of Health has its button; *Open the device* on the strip opens that device and not the list (read, `StatusStrip.tsx`) | the form of a window `pieces`, of a rule and a check `services`; Health and the strip `monitor-says` |
 | 18 | Automation | *Run…* on a playbook and *Draft a change…* on a template take the stored text while the editor shows another (read). As long as something is unsaved the buttons are *Save and run…* and *Save and draft…* | `routines` |
 | 19 | Automation | *Again for the 6 that did not answer* beside *Run again*, which keeps how the answers were to be read (`parse`: dropped today, read, `RunView.tsx`) | `follow-ups-2` |
 | 20 | Tools | Ping takes several names, sixteen at most, and runs until it is stopped (`count: 0`, which no screen sends): a line for each with the last answer, lowest, average, highest and lost, and a strip of the last sixty; a job for each, one [Stop] for all | `tools` |
@@ -4217,7 +4251,8 @@ end by an hour silences the whole network.
   lab devices too…* ticks it in all built-in rules at once, and while a lab
   runs the empty page of Alerts says so: "The rules leave the devices of labs
   out" [Judge them too]. Whether people get messages about them is the setting
-  of 11.5.
+  of 11.5, and the drawer of such an alert says it: "Nobody was told: messages
+  about labs are off" [Switch them on].
 * **Windows that come again**: every day, on chosen weekdays, every month on
   the same day or on the same weekday ("the second Tuesday"). `Recurrence`
   gains `daily`, `weekdays {days: [1..7]}`, `monthly` and `monthly_weekday`
@@ -4234,8 +4269,8 @@ Tests: `a_window_for_one_device_stays_for_one_when_its_end_is_moved`,
 `a_window_at_ten_stays_at_ten_when_the_clocks_change`.
 
 Built in: the method and the windows `base`, the piece and the form of a
-window `pieces`, the words about labs `services` and `parents`; for policies
-the method `twins`, which has that crate open, and the form `addresses`.
+window `pieces`, the words about labs `who-has-it`; for policies the method
+`twins`, which has that crate open, and the form `addresses`.
 
 #### One port, changed
 
@@ -4270,13 +4305,19 @@ compare with the engine's fields it is the only one that does not fit.
 
   | | What it is careful about |
   |---|---|
-  | *Guest port* | asks for the end and sets `back_at` (part 9); the description it writes names the day |
+  | *Guest port* | asks for its end (below); the description it writes names the day |
   | *Shut a customer's port* · *Open it again* | the description, which is the customer's name, stays (*Disable an unused port* writes over it) |
   | *Set the speed of a port* | the policy that is on it goes in the same change: a port holds one |
   | *Open a disabled port* | says what had closed it, where the log knows |
   | *Always give it this address* | a reservation in the device's DHCP server for the MAC on this port |
   | *Mirror a port* | source, target, number of the session; refuses an uplink as target, ends by itself, and says that it copies other people's traffic |
 
+* **A template with an end.** `ends: "required" | "offered"` in a template
+  puts *Until when* into its form. The lines have it as `{{ until }}`, a day
+  in words, and the change keeps it (`templates.apply {until?}`,
+  `changes.create {back_at?}`), so that the dialog of *Apply* is filled in
+  with it. It is a proposal: what counts is what is sent with `changes.apply`
+  (part 9).
 * The address of a new change carries a template and its values
   (`/changes/new?template=&device=&port=&v.speed=`), so another page can lead
   to it without knowing a line of anybody's syntax. The page of a customer in
@@ -4285,6 +4326,7 @@ compare with the engine's fields it is the only one that does not fit.
   a port as well.
 
 Tests: `only_changes_for_this_type_of_device_are_offered_for_its_port`,
+`the_end_of_a_guest_port_is_asked_for_and_filled_in_when_it_is_applied`,
 `shutting_a_customers_port_keeps_his_name_on_it`,
 `a_new_speed_takes_the_old_policy_off_in_one_change`,
 `a_guest_port_closes_itself`,
@@ -4294,9 +4336,9 @@ both sides). End to end: a port in the lab becomes an access port in VLAN 20
 from the table of interfaces, without a line typed.
 
 Built in: the menu and the form `pieces`, the changes offered for a port and
-the address of a new change `changes`, the ready-made ones `templates` (the
-two with an end after `changes`), the tables that show the menu `qos` and
-`devices`.
+the address of a new change `changes`, the ready-made ones `templates`, but
+`ends` with the two that have an end `routines`, once `changes` can take a
+change back at its hour; the tables that show the menu `qos` and `devices`.
 
 #### Reports that arrive
 
@@ -4446,8 +4488,8 @@ Tests: `the_band_of_a_window_says_how_many_are_silent_and_whom_to_call`,
 
 Built in: `notices` several at once, *Quiet…*, and that a held alert is looked
 at again before it is sent; the window, its band and what is one alert at its
-end `planned-work`; *Call* `who-has-it`, on a device's page `devices`; the
-findings `follow-ups-2`, the changes `changes`.
+end `planned-work`; *Call* `who-has-it`, on a device's page `devices`, on the
+map `maps`; the findings `follow-ups-2`, the changes `changes`.
 
 #### A question only where something can be lost
 
@@ -4838,12 +4880,9 @@ people sign in by name, `app/TokenGate` stands there instead:
 * then the page that was asked for opens, not the overview. *Sign out* is in
   Settings → Security.
 
-And one thing at once, because it shows a secret (seen): the link the server
-prints, pasted into a tab that is already open, answers "Nothing lives at
-/token=…" with the whole token in large letters, and leaves it in the address
-bar. The token is taken from the address whenever the address changes
-(`hashchange`), not only at the start, the address is cleaned, and the page
-for an unknown address never prints one that begins with `/token=`.
+(The link the server prints, pasted into a tab that was open already, showed
+the whole token in large letters and left it in the address bar. That is
+repaired: `8e05b08`, on `main` since 25 December.)
 
 **A narrow screen.** Seen: the menu takes 216 of 390 pixels and leaves the page
 174; collapsed by hand it leaves 334. The title of a page is cut to its first
@@ -4888,7 +4927,6 @@ a page looks at it at 390 × 844 as well; `last` goes over all of them.
 Tests: `a_notice_leads_to_its_alert`, `a_link_never_holds_a_token`,
 `without_an_address_a_notice_has_no_link_and_the_form_says_why`,
 `a_second_tab_is_let_in_by_the_first`,
-`the_start_link_in_an_open_tab_signs_in_and_shows_no_token`,
 `after_the_token_the_page_that_was_asked_for_opens`. In the browser, on a
 project with touch at 390 × 844, which the plan for racks needs as well:
 `from_a_link_in_a_chat_to_an_acknowledged_alert`,
@@ -4896,8 +4934,7 @@ project with touch at 390 × 844, which the plan for racks needs as well:
 `a_name_in_a_table_is_readable_on_a_phone`,
 `no_target_is_smaller_than_a_fingertip`.
 
-Built in: the link `notices`, the gate and the start link `shell`, the rest
-`phone`.
+Built in: the link `notices`, the gate `shell`, the rest `phone`.
 
 ### 11.16 Where a VLAN goes, and the tree
 
@@ -5069,10 +5106,12 @@ for, and it ends in the dark.
   page of the change (Decisions).
 * **It sends people to places that exist.** "Settings → AI" stands in three
   sentences of the engine, and Settings has no such section: models are under
-  *Assistant → Models*, and the sentence is a link. Three sentences of the
-  interface name *Monitoring* and *Automation* there, which come with 11.5. A
-  test over the sources finds the next one: whatever follows "Settings →" in a
-  sentence is the title of a section (11.5).
+  *Assistant → Models*, and the sentence is a link. Some fifteen more, in the
+  engine and in the interface, name *Discovery*, *Toolbox*, *Logs*,
+  *Monitoring* or *Automation* there (counted in the sources), which come with
+  11.5 and have those titles then. A test over the sources of both finds the
+  next one: whatever follows "Settings →" in a sentence is the title of a
+  section.
 * **A local model gets the room it has.** Its list says 64,000, the engine
   assumes 16,000 for an address on this machine, and the assistant works with
   10 of its 60 tools without a word (seen). After *Save and test* the number
