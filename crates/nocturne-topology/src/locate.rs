@@ -67,7 +67,7 @@ pub struct Located {
     pub ip: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vendor: Option<String>,
-    /// Every sighting, in device then interface order.
+    /// Every sighting, by the name of the device and then by interface.
     pub locations: Vec<Location>,
     /// The index in `locations` of the port the host is most likely on.
     #[serde(skip_serializing_if = "Option::is_none")]

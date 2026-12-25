@@ -212,8 +212,10 @@ fn furnish(app: &App, dice: &mut Dice, stands: In) -> Furnished {
     devices
 }
 
-/// Cables somebody drew and places somebody chose, in one network.
-async fn arrange(app: &App, dice: &mut Dice, devices: &Furnished) {
+/// Cables somebody drew and places somebody chose, in one network. `left` is
+/// where on the paper its places begin: whoever arranges a lab sees the real
+/// network and does not put the lab on top of it.
+async fn arrange(app: &App, dice: &mut Dice, devices: &Furnished, left: f64) {
     if devices.is_empty() {
         return;
     }
@@ -235,14 +237,16 @@ async fn arrange(app: &App, dice: &mut Dice, devices: &Furnished) {
         for (id, _) in devices {
             if dice.one_in(2) {
                 let at = json!({
-                    "x": 100.0 + 250.0 * dice.below(8) as f64,
+                    "x": left + 250.0 * dice.below(8) as f64,
                     "y": 100.0 + 160.0 * dice.below(8) as f64,
                     "pinned": dice.one_in(3),
                 });
                 places.insert(id.clone(), at);
             }
         }
-        call(app, "topology.layout.save", json!({"positions": places})).await;
+        if !places.is_empty() {
+            call(app, "topology.layout.save", json!({"positions": places})).await;
+        }
     }
 }
 
@@ -410,7 +414,7 @@ async fn nothing_changes(stands: In, others: &[In]) {
         if let In::Lab(lab_id, lab) = stands {
             wire(&app, dice, lab_id, lab, &devices);
         }
-        arrange(&app, dice, &devices).await;
+        arrange(&app, dice, &devices, 100.0).await;
         history::record(&app).await.expect("a first snapshot");
         let questions = questions(dice, stands, &devices);
         let algorithm = *dice.pick(&["layered", "force", "radial"]);
@@ -426,7 +430,7 @@ async fn nothing_changes(stands: In, others: &[In]) {
                 wire(&app, dice, lab_id, lab, &devices);
             }
             if dice.one_in(3) {
-                arrange(&app, dice, &devices).await;
+                arrange(&app, dice, &devices, 10_000.0).await;
             }
         }
         history::record(&app).await.expect("another snapshot");

@@ -107,7 +107,11 @@ pub fn sightings(
     max_access_macs: usize,
 ) -> BTreeMap<String, Vec<Sighting>> {
     let mut found: BTreeMap<String, Vec<Sighting>> = BTreeMap::new();
-    for device_id in scope {
+    // By name, because the ids are random: which of two equal ports is named
+    // first, and called the best, must not depend on them.
+    let mut devices: Vec<&String> = scope.iter().collect();
+    devices.sort_by_cached_key(|id| (collected.name_of(id).to_lowercase(), *id));
+    for device_id in devices {
         let Some(aged) = collected.mac_table.get(device_id) else {
             continue;
         };
@@ -154,30 +158,22 @@ pub fn sightings(
         }
     }
     for list in found.values_mut() {
-        list.sort_by(|a, b| {
-            (&a.device_id, ifname::sort_key(&a.interface))
-                .cmp(&(&b.device_id, ifname::sort_key(&b.interface)))
-        });
+        for of_one_device in list.chunk_by_mut(|a, b| a.device_id == b.device_id) {
+            of_one_device.sort_by_cached_key(|sighting| ifname::sort_key(&sighting.interface));
+        }
         list.dedup_by(|a, b| a.device_id == b.device_id && a.interface == b.interface);
     }
     found
 }
 
 /// The sighting that is most likely the port the host is actually plugged
-/// into: an access port, then the one that has learnt the fewest MACs.
+/// into: an access port, then the one that has learnt the fewest MACs, then the
+/// first in the list.
 pub fn best_sighting(sightings: &[Sighting]) -> Option<usize> {
     sightings
         .iter()
         .enumerate()
-        .min_by_key(|(index, sighting)| {
-            (
-                sighting.kind,
-                sighting.macs_on_port,
-                sighting.device_id.clone(),
-                ifname::sort_key(&sighting.interface),
-                *index,
-            )
-        })
+        .min_by_key(|(index, sighting)| (sighting.kind, sighting.macs_on_port, *index))
         .map(|(index, _)| index)
 }
 
