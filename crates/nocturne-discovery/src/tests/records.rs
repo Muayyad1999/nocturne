@@ -3,17 +3,37 @@
 use std::time::Duration;
 
 use nocturne_app::model::collections::DEVICES;
-use nocturne_app::{AppBuilder, AppConfig};
-use serde_json::json;
+use nocturne_app::{App, AppBuilder, AppConfig};
+use serde_json::{Value, json};
 
 use super::support::{self, FakeHost};
 use crate::db;
 use crate::model::{Found, Scan};
 
+/// What a scan answers once it has a find. A machine under load may take any
+/// time to get there, so it is waited for and not timed.
+async fn once_something_answered(app: &App, scan_id: &str) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let scan = app
+            .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
+            .await
+            .unwrap();
+        if !scan["hosts"].as_array().unwrap().is_empty() {
+            return scan;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "nothing ever answered: {scan:#}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 #[tokio::test]
 async fn a_running_scan_can_be_read_while_it_runs() {
     let (lab, probes) = support::lab(&[]).await;
-    for last in 1..=12u8 {
+    for last in 1..=40u8 {
         probes.host(&format!("10.0.0.{last}"), FakeHost::alive());
     }
     probes.delay(Duration::from_millis(30));
@@ -22,7 +42,7 @@ async fn a_running_scan_can_be_read_while_it_runs() {
         .app
         .rpc(
             "discovery.scan",
-            json!({"targets": "10.0.0.1-10.0.0.12", "ports": "", "concurrency": 1}),
+            json!({"targets": "10.0.0.1-10.0.0.40", "ports": "", "concurrency": 1}),
         )
         .await
         .unwrap();
@@ -30,17 +50,11 @@ async fn a_running_scan_can_be_read_while_it_runs() {
         started["scan_id"].as_str().unwrap().to_string(),
         started["job_id"].as_str().unwrap().to_string(),
     );
-    tokio::time::sleep(Duration::from_millis(120)).await;
-
-    let midway = lab
-        .app
-        .rpc("discovery.scan_get", json!({"scan_id": scan_id}))
-        .await
-        .unwrap();
+    let midway = once_something_answered(&lab.app, &scan_id).await;
     assert_eq!(midway["scan"]["state"], "running");
     let seen = midway["hosts"].as_array().unwrap().len();
     assert!(
-        seen > 0 && seen < 12,
+        seen < 40,
         "hosts appear as they answer, not only at the end: {seen}"
     );
     assert!(
@@ -57,7 +71,7 @@ async fn a_running_scan_can_be_read_while_it_runs() {
     let job = nocturne_app::jobs::wait(&lab.app, &job_id).await.unwrap();
     assert_eq!(job.state, nocturne_app::jobs::JobState::Succeeded);
     let hosts = support::hosts(&lab.app, &scan_id).await;
-    assert_eq!(hosts.len(), 12);
+    assert_eq!(hosts.len(), 40);
 }
 
 #[tokio::test]
@@ -85,7 +99,7 @@ async fn a_scan_is_announced_when_it_starts_for_whoever_did_not_start_it() {
 #[tokio::test]
 async fn deleting_a_running_scan_stops_it_first() {
     let (lab, probes) = support::lab(&[]).await;
-    for last in 1..=30u8 {
+    for last in 1..=60u8 {
         probes.host(&format!("10.0.0.{last}"), FakeHost::alive());
     }
     probes.delay(Duration::from_millis(30));
@@ -94,7 +108,7 @@ async fn deleting_a_running_scan_stops_it_first() {
         .app
         .rpc(
             "discovery.scan",
-            json!({"targets": "10.0.0.1-10.0.0.30", "ports": "", "concurrency": 1}),
+            json!({"targets": "10.0.0.1-10.0.0.60", "ports": "", "concurrency": 1}),
         )
         .await
         .unwrap();
@@ -102,7 +116,7 @@ async fn deleting_a_running_scan_stops_it_first() {
         started["scan_id"].as_str().unwrap().to_string(),
         started["job_id"].as_str().unwrap().to_string(),
     );
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    once_something_answered(&lab.app, &scan_id).await;
     assert_eq!(
         lab.app
             .rpc("discovery.scan_delete", json!({"scan_ids": [scan_id]}))
