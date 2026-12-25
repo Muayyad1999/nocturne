@@ -813,8 +813,8 @@ impl Seeking<'_> {
     /// The device and the interface the station's address is on.
     fn other_end(&self, mac: Mac, station: &str) -> Result<EndRecord, String> {
         let (device_id, interface) = match place(self.air, self.index, self.world, mac) {
-            // Not in the inventory: a link all the same, with one end that
-            // is an address and a name.
+            // No device is known to have it: a link all the same, with one
+            // end that is an address and a name.
             Found::Nowhere => return Ok(EndRecord::default()),
             Found::Several(devices) => {
                 return Err(format!(

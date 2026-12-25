@@ -547,7 +547,7 @@ impl Failure {
 /// Where an address was found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
-    /// On no device of that world.
+    /// On no device of that world, as far as they have been read.
     Nowhere,
     /// On one device. The interface is `None` when that device has it on
     /// several and none of them is a radio.
