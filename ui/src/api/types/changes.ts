@@ -69,7 +69,10 @@ export type TargetState =
   | 'rolled_back'
   | 'rollback_failed'
   | 'skipped'
-  /** Unreachable after the session was lost; its dead-man switch will fire. */
+  /**
+   * Its dead-man switch will fire and take the change away: unreachable after
+   * the session was lost, or it would not cancel the switch.
+   */
   | 'guard_fired';
 
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
