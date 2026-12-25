@@ -15,8 +15,13 @@
   gap: var(--sp-6) var(--sp-8);
 }
 
-.spring {
-  flex: 1;
+/* The name and the button stay together, at the end of whichever row has room. */
+.sign {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  margin-inline-start: auto;
 }
 
 .about {

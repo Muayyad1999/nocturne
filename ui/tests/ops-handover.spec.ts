@@ -14,7 +14,7 @@
  */
 
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +34,8 @@ import { rpcFor, type Rpc } from './support/seed';
 
 const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
+/** The document of the night in `crates/nocturne-ops/tests/night.rs`, which holds it to be what the engine prints. */
+const TESTERS_NIGHT = resolve(UI_DIR, '../crates/nocturne-ops/tests/fixtures/night.html');
 const ZONE = 'Asia/Kathmandu';
 const ZONE_MINUTES = 345;
 
@@ -511,6 +513,16 @@ test('a document carries the reader’s times, and every line the page has', asy
   expect(console.messages).toEqual([]);
 });
 
+test('the night that took six sheets of paper is one', async ({ page }) => {
+  await page.setContent(await readFile(TESTERS_NIGHT, 'utf8'));
+  await expect(page.getByRole('heading', { name: 'What happened' })).toBeVisible();
+  for (const format of ['A4', 'Letter']) {
+    const paper = (await page.pdf({ format })).toString('latin1');
+    // `/Type /Pages` is the tree, `/Type /Page` one sheet.
+    expect(paper.match(/\/Type\s*\/Page(?!s)/g) ?? [], format).toHaveLength(1);
+  }
+});
+
 test('a link from the audit trail opens its note, its handover and its report', async ({
   page,
   request,
@@ -534,7 +546,7 @@ test('a link from the audit trail opens its note, its handover and its report', 
   const linkIn = (action: string, words: string) =>
     page.locator(`[data-action="${action}"]`).filter({ hasText: words }).first().getByRole('link').last();
 
-  await linkIn('notes.save', 'The key to gate 2').click();
+  await linkIn('notes.create', 'The key to gate 2').click({ timeout: 30_000 });
   await expect(page).toHaveURL(new RegExp(`/ops/notes\\?note=${note.id}$`));
   await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue('The key to gate 2', {
     timeout: 30_000,
@@ -542,12 +554,12 @@ test('a link from the audit trail opens its note, its handover and its report', 
   await expect(page.getByRole('textbox', { name: 'Body' })).toHaveValue(/from six in the evening/);
 
   await goTo(page, '/ops/audit');
-  await linkIn('handover.save', 'Sara').click();
+  await linkIn('handover.save', 'Sara').click({ timeout: 30_000 });
   await expect(page).toHaveURL(/\/ops\/handover\?saved=/);
   await expect(page.getByRole('heading', { name: /^Handover from/ })).toBeVisible({ timeout: 30_000 });
 
   await goTo(page, '/ops/audit');
-  await linkIn('reports.save', 'What we had on Christmas Day').click();
+  await linkIn('reports.save', 'What we had on Christmas Day').click({ timeout: 30_000 });
   await expect(page).toHaveURL(new RegExp(`/ops/reports\\?report=${report.id}$`));
   await expect(page.getByText('What we had on Christmas Day').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(SWITCH).first()).toBeVisible();

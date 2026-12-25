@@ -12,6 +12,8 @@
 
 mod common;
 
+use std::path::Path;
+
 use common::{
     With, alert, audited, backdate, backup_at, fixture, lab, planned_change, put_incident,
     reachability, rpc, take_alert,
@@ -631,7 +633,7 @@ async fn the_shift_testers_night_fits_on_one_sheet() {
         "# Taken".into(),
         format!(
             "{}: GigabitEthernet1/0/4 is up but has no link, and B-SW04 was plugged into it on \
-             BldB/B-AGG, without a word",
+             BldB/B-AGG; nothing was written",
             t(25)
         ),
         format!(
@@ -666,19 +668,42 @@ async fn the_shift_testers_night_fits_on_one_sheet() {
     let lines = read(&handover);
     assert_eq!(lines, expected);
 
-    // On paper it is as long as on the page.
+    // On paper it is as long as on the page. That this is one sheet is not
+    // counted here: `ui/tests/ops-handover.spec.ts` prints the document that
+    // is kept beside this test, and this holds the two to be the same.
     let exported = rpc(
         app,
         "handover.export",
-        json!({"since": since, "until": night.end, "format": "markdown", "author": "Sara (night)",
-               "utc_offset_minutes": 0, "notes": "Building B: fibre cut, spliced."}),
+        json!({"since": since, "until": night.end, "format": "html", "author": "Sara (night)",
+               "utc_offset_minutes": 0, "notes": SARAS_WORDS}),
     )
     .await;
-    let content = exported["content"].as_str().unwrap();
-    assert!(
-        content.lines().count() <= 70,
-        "{} lines: {content}",
-        content.lines().count()
-    );
+    let paper = exported["content"].as_str().unwrap();
+    let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/night.html");
+    if without_figures(paper)
+        != without_figures(&std::fs::read_to_string(&kept).unwrap_or_default())
+    {
+        let made = Path::new(env!("CARGO_TARGET_TMPDIR")).join("night.html");
+        std::fs::write(&made, paper).unwrap();
+        panic!(
+            "the night is printed differently now. If that is right, {} goes over {}",
+            made.display(),
+            kept.display()
+        );
+    }
     assert_eq!(handover["last"]["id"], first["id"]);
+}
+
+const SARAS_WORDS: &str = "Building B: fibre cut 04:20, spliced. Second short break 04:30 to \
+     04:37 was CampusFibre, planned, ran over. B-AGG port 3 still takes errors (36 a second). \
+     B-SW05 port 5: somebody put VLAN 40 on it by hand at 04:25, ask Ali.";
+
+/// The night ends when the test runs, so every clock in it is another one
+/// each time. The figures that matter are in the lines above.
+fn without_figures(document: &str) -> String {
+    document
+        .chars()
+        .filter(|c| *c != '\r')
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect()
 }

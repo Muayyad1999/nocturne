@@ -1219,7 +1219,7 @@ impl Composer {
                     say = say.words(", over by now");
                 }
                 say = match said.is_empty() {
-                    true => say.words(", without a word"),
+                    true => say.words("; nothing was written"),
                     false => {
                         let quoted: Vec<String> = said
                             .iter()

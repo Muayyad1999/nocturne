@@ -61,7 +61,7 @@ export function HandoverReader({ id, onChange }: { id: string; onChange: () => v
 
   if (saved.isError) {
     return (
-      <div className={styles.desk}>
+      <div className={styles.desk} data-reading>
         <div className={styles.main}>
           {saved.error.code === 'not_found' ? (
             <EmptyState
@@ -203,7 +203,7 @@ function Read({
           <p className={styles.quiet}>Nobody said that they took this one over.</p>
         ))}
 
-      <div className={styles.desk}>
+      <div className={styles.desk} data-reading>
         <div className={styles.main}>
           {saved.notes.trim() !== '' && (
             <Panel title="Notes for the next shift">

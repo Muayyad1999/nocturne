@@ -150,37 +150,38 @@ export function LogComposer({
           />
           {line.time === '' && <span className={styles.now}>now</span>}
         </label>
-        <span className={styles.spring} />
-        {naming ? (
-          <Input
-            ref={name}
-            size="sm"
-            className={styles.name}
-            aria-label="Your name"
-            placeholder="your name"
-            value={author}
-            invalid={missing === 'author'}
-            onChange={(event) => {
-              setMissing(null);
-              setAuthor(event.target.value);
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            className={styles.as}
-            title="It is stored with this name. Press to change it."
-            onClick={() => {
-              setNaming(true);
-              requestAnimationFrame(() => name.current?.focus());
-            }}
-          >
-            as {author}
-          </button>
-        )}
-        <Button size="sm" type="submit" icon={PenLine} loading={add.isPending}>
-          Write it down
-        </Button>
+        <div className={styles.sign}>
+          {naming ? (
+            <Input
+              ref={name}
+              size="sm"
+              className={styles.name}
+              aria-label="Your name"
+              placeholder="your name"
+              value={author}
+              invalid={missing === 'author'}
+              onChange={(event) => {
+                setMissing(null);
+                setAuthor(event.target.value);
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className={styles.as}
+              title="It is stored with this name. Press to change it."
+              onClick={() => {
+                setNaming(true);
+                requestAnimationFrame(() => name.current?.focus());
+              }}
+            >
+              as {author}
+            </button>
+          )}
+          <Button size="sm" type="submit" icon={PenLine} loading={add.isPending}>
+            Write it down
+          </Button>
+        </div>
       </div>
       {missing !== null && (
         <p className={styles.failed} role="alert">

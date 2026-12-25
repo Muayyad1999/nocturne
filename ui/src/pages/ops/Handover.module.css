@@ -14,6 +14,12 @@
   align-items: start;
 }
 
+/* With nothing to write, the nights before stand at the top. */
+.desk[data-reading] {
+  grid-template-areas: 'main before';
+  grid-template-rows: auto;
+}
+
 .main,
 .writing,
 .before {
@@ -40,7 +46,7 @@
  * with a phone wants to put a line down, not to scroll past the night. The
  * document has the same order, so the keyboard goes the same way.
  */
-@container opsbody (max-width: 1040px) {
+@container opsbody (max-width: 940px) {
   .desk {
     grid-template-areas:
       'writing'
@@ -48,6 +54,12 @@
       'before';
     grid-template-rows: auto;
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .desk[data-reading] {
+    grid-template-areas:
+      'main'
+      'before';
   }
 }
 
