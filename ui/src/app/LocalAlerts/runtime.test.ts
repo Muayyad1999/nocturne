@@ -134,6 +134,10 @@ describe('quiet hours, mute and silence here', () => {
     expect(screen.frequencies()).toEqual([]);
     expect(screen.status(alert.id)).toBe('The volume is 0 on this screen');
     screen.setPrefs({ volume: 30 });
+    // Heard while the slider moves, not only from the next sound on.
+    expect(screen.gate.output(30)?.gain.gain.value).toBeCloseTo(0.09);
+    screen.setPrefs({ volume: 60 });
+    expect(screen.gate.output(60)?.gain.gain.value).toBeCloseTo(0.36);
     await pass(MINUTE);
     expect(screen.sirens()).toBe(1);
   });
@@ -207,6 +211,17 @@ describe('an answer', () => {
     expect(screen.lines()).toEqual([]);
   });
 
+  it('given while this screen was cut off stops the sound as soon as the screen hears of it', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    screen.announce(firing());
+    await pass(2_500);
+    expect(screen.sirens()).toBe(1);
+    screen.setList([]);
+    screen.reconnect();
+    await pass(0);
+    expect(cut(screen).length).toBeGreaterThan(0);
+  });
+
   it('is not undone by an older change that arrives after it', async () => {
     const screen = await started(screenHarness({ desktop: true }));
     const alert = firing();
@@ -224,6 +239,11 @@ describe('an answer', () => {
     await pass(MINUTE);
     expect(screen.lines()).toEqual([]);
     expect(screen.sirens()).toBe(1);
+    // And what was remembered about it goes, so that a wall screen does not carry a year of alerts.
+    const next = firing();
+    screen.announce(next);
+    await pass(3_000);
+    expect(Object.keys(JSON.parse(screen.storage.getItem(HEARD_KEY) ?? '{}'))).toEqual([next.id]);
   });
 });
 
@@ -369,6 +389,19 @@ describe('what goes wrong around it', () => {
     await pass(5 * MINUTE);
     expect(screen.sirens()).toBe(10);
     expect(screen.status(alert.id)).toBe("Sound stopped after the channel's 10 rings; still firing, not acknowledged");
+  });
+
+  it('in such a tab, a repeat found late joins a notice that has just arrived: one sound for both', async () => {
+    const screen = await started(screenHarness({ desktop: true }));
+    timersOnceAMinute();
+    screen.announce(firing());
+    await pass(119_200);
+    expect(screen.sirens()).toBe(1);
+    screen.announce(firing());
+    // The minute's one look at the timers finds the first alert's slot 1; the notice's burst is due a second later.
+    await pass(4_000);
+    expect(screen.sirens()).toBe(2);
+    expect(screen.lines().map((line) => line.status)).toEqual(['Rang here 1 of 10 times · just now', 'Rang here 2 of 10 times · just now']);
   });
 
   it('a list of alerts that cannot be read is asked for again until it can', async () => {
