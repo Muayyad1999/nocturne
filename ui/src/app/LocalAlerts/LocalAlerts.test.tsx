@@ -226,6 +226,21 @@ describe('local alerts in the shell', () => {
     expect(strip()?.textContent).toContain('Core switch is not answering');
   });
 
+  it('an engine that could not say what it can do when the page opened is asked again until it does', async () => {
+    const methods = engine.answers['app.methods'];
+    engine.answers['app.methods'] = new Error('the engine is starting');
+    engine.answers['alerts.list'] = [firing({ title: 'Core switch is not answering' })];
+    await openPage();
+    expect(strip()).toBeNull();
+    engine.answers['app.methods'] = methods;
+    await pass(15_000);
+    expect(strip()?.textContent).toContain('Core switch is not answering');
+    // It has said so: it is not asked for ever.
+    const asked = engine.calls.filter((method) => method === 'app.methods').length;
+    await pass(60_000);
+    expect(engine.calls.filter((method) => method === 'app.methods')).toHaveLength(asked);
+  });
+
   it('after a break in the connection the alerts are read again', async () => {
     const { useConnection } = await openPage();
     const reads = () => engine.calls.filter((method) => method === 'alerts.list').length;

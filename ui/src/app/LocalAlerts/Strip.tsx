@@ -7,13 +7,16 @@
  * alert that matters most (the worst, then the newest) before its first tone
  * starts. "N more need attention" opens the list of every alert ringing here.
  *
- * A press on the strip in the half second after its lines changed does
- * nothing, and neither does one that began before they changed, however long
- * it was held: a click aimed at what was there acknowledges nothing.
+ * A press on a line's buttons in the half second after the line changed or
+ * moved does nothing, and neither does one that began before it did, however
+ * long it was held: a click aimed at what was there acknowledges nothing.
+ * "Mute here" and the button that opens the list do the same whatever the
+ * line says, so they always work: in a storm the line changes several times a
+ * second, and that is when somebody reaches for them.
  */
 
 import { BellOff, BellRing, ChevronDown, CircleCheck, ExternalLink, Volume2, VolumeX, X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type RefObject } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Button } from '@/design/Button';
 import { DropdownMenu } from '@/design/DropdownMenu';
@@ -28,7 +31,7 @@ import { SeverityMark } from './SeverityMark';
 import styles from './Strip.module.css';
 import { MUTE_CHOICES, muteThisScreen, turnOnSound, unmuteThisScreen, useThisScreen } from './thisScreen';
 
-/** How long after the strip changed a press on it is ignored. */
+/** How long after a line changed a press on its buttons is ignored. */
 export const PRESS_GUARD_MS = 500;
 
 /** How many alerts the list shows at a time: a network that loses its core rings for hundreds. */
@@ -76,18 +79,51 @@ function MuteMenu() {
   );
 }
 
+/**
+ * Keeps a press from landing on buttons that have just become another
+ * alert's. `target` says what they do and where they are: a press counts when
+ * that has been so for half a second, and was so when the press began.
+ */
+function usePressGuard(target: string, opening?: RefObject<boolean>) {
+  // On the clock nobody sets: one set back an hour would refuse every press for that hour.
+  const since = useRef(0);
+  const pressedOn = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    // The rows a list opens with take nobody's place.
+    since.current = opening?.current ? -PRESS_GUARD_MS : performance.now();
+  }, [target, opening]);
+  return {
+    onPointerDownCapture: () => {
+      pressedOn.current = target;
+    },
+    onClickCapture: (event: MouseEvent) => {
+      // A click from the keyboard has no press before it (`detail` is 0).
+      const began = event.detail === 0 ? target : (pressedOn.current ?? target);
+      pressedOn.current = null;
+      if (performance.now() - since.current >= PRESS_GUARD_MS && began === target) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+  };
+}
+
 interface LineProps {
   line: StripLine;
   runtime: Runtime;
+  /** Where the line stands, as far as it can move its buttons. */
+  place: string;
+  /** In the list: whether the list is only now opening, with this line in it. */
+  opening?: RefObject<boolean>;
   /** In the list: the id of the words its buttons are described by, so that each says which alert it is for. */
   describedBy?: string;
   /** Called when the line takes the person to another page, so that the list can close. */
   onLeave?: () => void;
 }
 
-function Line({ line, runtime, describedBy, onLeave }: LineProps) {
+function Line({ line, runtime, place, opening, describedBy, onLeave }: LineProps) {
   const navigate = useNavigate();
   const { alert } = line;
+  const guard = usePressGuard([place, line.key, line.kind, line.heldBack, line.silenced].join('|'), opening);
   /** A resolved line's pill says it all; a test's title does, but for why this screen is silent. */
   const words = line.kind === 'ringing' ? line.status : line.silence;
 
@@ -122,7 +158,7 @@ function Line({ line, runtime, describedBy, onLeave }: LineProps) {
           )}
         </span>
       </span>
-      <span className={styles.actions}>
+      <span className={styles.actions} {...guard}>
         {/* Once, on the strip: one click turns sound on for every alert in the list. */}
         {line.heldBack && !describedBy && (
           <Button size="sm" variant="primary" icon={Volume2} onClick={() => void turnOnSound()}>
@@ -173,6 +209,14 @@ function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; r
   const id = useId();
   const [shown, setShown] = useState(LIST_PAGE);
   const left = lines.length - shown;
+  const opening = useRef(true);
+  // Runs after the rows' own layout effects, which read it.
+  useEffect(() => {
+    opening.current = false;
+    return () => {
+      opening.current = true;
+    };
+  }, []);
   return (
     <>
       <div className={styles.panelHeader}>
@@ -180,9 +224,9 @@ function RingingList({ lines, runtime, close }: { lines: readonly StripLine[]; r
         <MuteMenu />
       </div>
       <ul className={styles.list}>
-        {lines.slice(0, shown).map((line) => (
+        {lines.slice(0, shown).map((line, row) => (
           <li key={line.key} className={styles.item} data-tone={toneOf(line)}>
-            <Line line={line} runtime={runtime} describedBy={`${id}-${line.key}`} onLeave={close} />
+            <Line line={line} runtime={runtime} place={`row ${row}`} opening={opening} describedBy={`${id}-${line.key}`} onLeave={close} />
           </li>
         ))}
         {left > 0 && (
@@ -211,39 +255,14 @@ function othersText(lines: readonly StripLine[]): string | null {
 export function Strip({ runtime }: { runtime: Runtime }) {
   const lines = useStrip((state) => state.lines);
   const dropped = useStrip((state) => state.dropped);
-  // What a press could land on: which lines, in which order, with which buttons.
-  const shape = lines.map((line) => `${line.key}:${line.kind}:${line.heldBack}:${line.silenced}`).join('|');
-  const changedAt = useRef(0);
-  const pressedOn = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    changedAt.current = Date.now();
-  }, [shape]);
-
   const primary = lines[0];
   if (!primary) return null;
   const others = othersText(lines);
 
-  const onPress = () => {
-    pressedOn.current = shape;
-  };
-  const guard = (event: MouseEvent) => {
-    // A click from the keyboard has no press before it (`detail` is 0).
-    const began = event.detail === 0 ? shape : (pressedOn.current ?? shape);
-    pressedOn.current = null;
-    if (Date.now() - changedAt.current >= PRESS_GUARD_MS && began === shape) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
   return (
-    <section
-      className={styles.strip}
-      aria-label="Alerts that need attention"
-      data-tone={toneOf(primary)}
-      onPointerDownCapture={onPress}
-      onClickCapture={guard}
-    >
-      <Line line={primary} runtime={runtime} />
+    <section className={styles.strip} aria-label="Alerts that need attention" data-tone={toneOf(primary)}>
+      {/* What stands after the line pushes its buttons aside when it comes and goes. */}
+      <Line line={primary} runtime={runtime} place={`strip, ${others ? 'others' : 'alone'}, ${dropped > 0 ? 'dropped' : 'heard'}`} />
       {dropped > 0 && (
         <span className={styles.dropped}>
           {dropped === 1 ? '1 alert' : `${dropped} alerts`} made no sound: too many at once

@@ -6,12 +6,12 @@
  * while that answer is pending, and not under the mock transport.
  */
 
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { rpc, subscribe } from '@/api/client';
+import { rpc, subscribe, type RpcError } from '@/api/client';
 import { useConnection } from '@/api/connection';
-import { rpcQueryKey, useHasMethod } from '@/api/hooks';
+import { rpcQueryKey, useHasMethod, useRpc } from '@/api/hooks';
 import type { Alert } from '@/api/types/monitor';
 import { setTitleMark } from '@/app/Header/pageHeader';
 import { notifications, type ToastTone } from '@/design/Toast';
@@ -31,8 +31,24 @@ import { useSoundStatusItem } from './statusItem';
 import { alertPath, Strip } from './Strip';
 import { useChannelQuery, useIsDesktop, useThisScreen } from './thisScreen';
 
-/** How often a channel list that could not be read is asked for again. */
-const CHANNELS_RETRY_MS = 10_000;
+/** How often a list that could not be read is asked for again. */
+const ASK_AGAIN_MS = 10_000;
+
+/**
+ * Asks again while the last answer was a failure. A failed read is not
+ * retried by itself (`api/queryClient.ts`): a screen shows it with a button.
+ * This has no screen to show it on, and until it is answered nothing here
+ * rings — on a wall nobody is looking at for that. A build that does not know
+ * the method (the mock transport) never will, and is not asked again.
+ */
+function useAskAgain({ error, refetch }: Pick<UseQueryResult<unknown, RpcError>, 'error' | 'refetch'>): void {
+  const failed = error !== null && error.code !== 'unknown_method';
+  useEffect(() => {
+    if (!failed) return;
+    const timer = setInterval(() => void refetch(), ASK_AGAIN_MS);
+    return () => clearInterval(timer);
+  }, [failed, refetch]);
+}
 
 /** Calls back each time the event stream comes back after a break: events may have been missed. */
 function onReconnect(callback: () => void): () => void {
@@ -69,12 +85,15 @@ function localStorageIfAny(): Storage | undefined {
 }
 
 export function LocalAlerts() {
+  // The answer `useHasMethod` reads.
+  useAskAgain(useRpc<string[]>('app.methods'));
   const enabled = useHasMethod('notify.channels.list') === true;
   return enabled ? <LocalAlertsOn /> : null;
 }
 
 function LocalAlertsOn() {
-  const { data: rows, isError: channelsFailed, refetch: readChannels } = useChannelQuery();
+  const channels = useChannelQuery();
+  const rows = channels.data;
   const desktop = useIsDesktop();
   const [prefs] = useThisScreen();
   const queryClient = useQueryClient();
@@ -126,14 +145,7 @@ function LocalAlertsOn() {
     runtime?.setChannels(rows);
   }, [runtime, rows]);
 
-  // A failed read is not retried by itself (`api/queryClient.ts`): a screen
-  // shows it with a button. This one has no screen to show it on, and until
-  // it is answered nothing here rings.
-  useEffect(() => {
-    if (!channelsFailed) return;
-    const timer = setInterval(() => void readChannels(), CHANNELS_RETRY_MS);
-    return () => clearInterval(timer);
-  }, [channelsFailed, readChannels]);
+  useAskAgain(channels);
 
   useEffect(() => {
     runtime?.setPrefs(prefs);

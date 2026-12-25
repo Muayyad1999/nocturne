@@ -18,6 +18,7 @@ import { AckDialog, useAckTarget } from './AckDialog';
 import { readSilenced } from './memory';
 import { firing, screenHarness, T0, type Harness, type HarnessOptions } from './harness.fixture';
 import { LiveRegions } from './LiveRegions';
+import { DEFAULT_PREFS, getThisScreen, setThisScreen } from './prefs';
 import { useStrip } from './runtime';
 import { Strip } from './Strip';
 
@@ -105,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root?.unmount());
+  setThisScreen({ ...DEFAULT_PREFS });
   screen?.runtime.dispose();
   screen = null;
   useAckTarget.setState({ alert: null });
@@ -228,6 +230,50 @@ describe('the strip', () => {
       release(button('Silence here', strip()!));
     });
     expect(readSilenced(started.storage)).toEqual({ [worse.id]: 'silenced' });
+  });
+
+  it('an alert storm takes away neither Mute here nor the list, only the buttons of the line that changed', async () => {
+    const started = await startScreen();
+    await announce(firing({ severity: 'high', title: 'Uplink errors' }), 1_000);
+    // One every fifth of a second, each on the line in place of the last.
+    const another = () => announce(firing({ severity: 'critical' }), 200);
+    await another();
+    act(() => button('Mute here', strip()!).click());
+    await another();
+    const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'For 15 minutes');
+    act(() => choice?.click());
+    expect(getThisScreen().muted_until).toBe(Date.now() + 15 * 60_000);
+    await another();
+    act(() => button('3 more need attention', strip()!).click());
+    expect(list()?.querySelectorAll('li')).toHaveLength(4);
+    act(() => button('Silence here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({});
+  });
+
+  it('in the list, a press counts on a row that stayed where it was and not on one that has just moved', async () => {
+    const started = await startScreen();
+    const core = firing({ severity: 'critical', title: 'Core switch is not answering' });
+    const fan = firing({ severity: 'medium', title: 'Fan speed high' });
+    for (const alert of [core, fan]) await announce(alert, 1_000);
+    act(() => button('1 more needs attention', strip()!).click());
+    const row = (title: string) => [...list()!.querySelectorAll('li')].find((item) => item.textContent?.includes(title))!;
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    await announce(firing({ severity: 'high', title: 'Uplink errors' }));
+    act(() => button('Silence here', row('Fan speed high')).click());
+    act(() => button('Silence here', row('Core switch')).click());
+    expect(readSilenced(started.storage)).toEqual({ [core.id]: 'silenced' });
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    act(() => button('Silence here', row('Fan speed high')).click());
+    expect(readSilenced(started.storage)).toEqual({ [core.id]: 'silenced', [fan.id]: 'silenced' });
+  });
+
+  it("this computer's clock set back does not keep the presses away", async () => {
+    const started = await startScreen();
+    const alert = firing();
+    await announce(alert, 1_000);
+    vi.setSystemTime(Date.now() - 3_600_000);
+    act(() => button('Silence here', strip()!).click());
+    expect(readSilenced(started.storage)).toEqual({ [alert.id]: 'silenced' });
   });
 
   it('counts only what still needs attention, and lists every alert with its own actions', async () => {
