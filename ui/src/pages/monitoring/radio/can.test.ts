@@ -71,7 +71,7 @@ describe('a link everything can be asked of', () => {
 
 describe('an end Nocturne cannot write to', () => {
   it.each([
-    ['not_in_inventory', 'HILL-2 is not in the inventory.'],
+    ['not_in_inventory', 'HILL-2 was not found in the inventory.'],
     ['unreachable', 'HILL-2 does not answer.'],
     ['read_only', 'HILL-2 is read only: Nocturne cannot send it anything.'],
   ] as const)('is asked for nothing, and says that it is %s', (manageable, why) => {

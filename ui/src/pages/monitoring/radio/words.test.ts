@@ -100,7 +100,7 @@ describe('an end of a link', () => {
     expect(reachShort({ manageable: 'yes', reach: 'unknown' })).toBe('way not known');
     // A way that was worked out before the device fell silent is no comfort now.
     expect(reachShort({ manageable: 'unreachable', reach: 'direct' })).toBe('does not answer');
-    expect(reachShort({ manageable: 'not_in_inventory', reach: 'unknown' })).toBe('not in the inventory');
+    expect(reachShort({ manageable: 'not_in_inventory', reach: 'unknown' })).toBe('not found in the inventory');
   });
 });
 

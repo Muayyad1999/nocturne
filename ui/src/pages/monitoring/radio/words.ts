@@ -143,7 +143,7 @@ export const MANAGEABLE: Record<Manageable, string> = {
   yes: 'Can be read and written',
   read_only: 'Read only',
   unreachable: 'Does not answer',
-  not_in_inventory: 'Not in the inventory',
+  not_in_inventory: 'Not found in the inventory',
 };
 
 export const REACH_LABEL: Record<ReachValue, string> = {
@@ -169,12 +169,13 @@ const REACH_SHORT: Record<ReachValue, string> = {
 };
 
 /**
- * How an end is reached, after its name in a cell. An end that is not in the
- * inventory or does not answer has no way worth naming: that is what the cell
- * says instead.
+ * How an end is reached, after its name in a cell. An end that was not found
+ * in the inventory or does not answer has no way worth naming: that is what
+ * the cell says instead. Not found, because an end is looked for by the
+ * address of its radio, and a device that was never read has none yet.
  */
 export function reachShort({ manageable, reach }: { manageable: Manageable; reach: ReachValue }): string {
-  if (manageable === 'not_in_inventory') return 'not in the inventory';
+  if (manageable === 'not_in_inventory') return 'not found in the inventory';
   if (manageable === 'unreachable') return 'does not answer';
   return manageable === 'read_only' ? `${REACH_SHORT[reach]}, read only` : REACH_SHORT[reach];
 }

@@ -82,10 +82,11 @@ describe('the two ends', () => {
     expect(text(panel('Slave: TOWER-B'))).toContain('Radio not read yet');
   });
 
-  it('are honest about one that is not in the inventory: nothing is read from it, and it can be added', async () => {
+  it('are honest about one that was not found in the inventory: nothing is read from it, and it can be added or is still to be read', async () => {
     await open('rl-barn');
     const slave = panel('Slave: barn-cpe');
-    expect(text(slave)).toContain('Not in the inventory, so nothing is read from this end and what stands here is what GATE-N reports of it.');
+    expect(text(slave)).toContain('This radio was not found in the inventory, so nothing is read from this end and what stands here is what GATE-N reports of it.');
+    expect(text(slave)).toContain('If it is there already, its radios have not been read yet.');
     expect(control('Add the device', slave).getAttribute('href')).toBe('/devices');
     expect(text(slave)).not.toContain('Not read');
   });
@@ -303,6 +304,13 @@ describe('a link that is held', () => {
     detail.ends[0].radio!.peers = 3;
     await open('rl-school');
     expect(controls('Accept the link')).toEqual([]);
+  });
+
+  it('is accepted once a later count is of one, also where only the radios were read again and not their peers', async () => {
+    const detail = seenWithMore();
+    detail.ends[0].peers_read_at = NOW - 2 * 86_400_000;
+    await open('rl-school');
+    expect(controls('Accept the link')).toHaveLength(1);
   });
 
   it('cannot be accepted either when the radio gives no count and the latest read is the one with several', async () => {

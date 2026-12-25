@@ -292,9 +292,11 @@ const seenFromOneEnd = ({ link, ends }: LinkDetail) =>
  */
 function mayAccept({ link, ends: [master] }: LinkDetail): boolean {
   const many = link.pairing.seen_many_at;
-  // Not every radio gives a count; several are then only known from the read they were seen in.
-  const latest = master.peers_read_at ?? master.read_at;
-  return many != null && (master.radio?.peers ?? 0) <= 1 && (latest == null || latest > many);
+  const count = master.radio?.peers;
+  // Stations are counted by the radio itself or by the rows of its peers, and
+  // a count is as late as the read it comes from. Not every radio gives one.
+  const latest = count == null ? master.peers_read_at : Math.max(master.read_at ?? 0, master.peers_read_at ?? 0);
+  return many != null && (count ?? 0) <= 1 && (latest == null || latest > many);
 }
 
 /** Whoever saves a link has looked at it, also when nothing of it is changed. */

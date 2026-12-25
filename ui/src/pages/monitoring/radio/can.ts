@@ -37,7 +37,7 @@ function notWritable(detail: LinkDetail, side: Side, names: Names): string | nul
     case 'unreachable':
       return `${names[side]} does not answer.`;
     case 'not_in_inventory':
-      return `${names[side]} is not in the inventory.`;
+      return `${names[side]} was not found in the inventory.`;
   }
 }
 

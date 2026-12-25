@@ -82,7 +82,7 @@ describe('a row of the list', () => {
     await open();
     const [name, , ends, , signal, , quality] = row('GATE-N to barn-cpe');
     expect(name).toContain('Controls the master · one end seen');
-    expect(ends).toContain('Slave: barn-cpe · not in the inventory');
+    expect(ends).toContain('Slave: barn-cpe · not found in the inventory');
     // Its signal is known, because the master is told of it; its quality is not.
     expect(signal).toMatch(/58\sdBm.*60\sdBm/);
     expect(quality).toBe('91%—');

@@ -176,7 +176,7 @@ export function WeekStrip({
         <p key={side} className={styles.quiet}>
           {detail.ends[side].end.device_id
             ? `${names[side]}: its radio was never read, so no hour of it is known.`
-            : `${names[side]} is not in the inventory: nothing is read from this end, at any hour.`}
+            : `${names[side]} was not found in the inventory: nothing is read from this end, at any hour.`}
         </p>
       ))}
     </div>

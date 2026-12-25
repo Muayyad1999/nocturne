@@ -128,9 +128,10 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
           </p>
         ) : (
           <p className={styles.text}>
-            Not in the inventory, so nothing is read from this end
+            This radio was not found in the inventory, so nothing is read from this end
             {figures.length > 0 && ` and what stands here is what ${names[side === 0 ? 1 : 0]} reports of it`}.{' '}
-            <Link to="/devices">Add the device</Link> to read it too.
+            <Link to="/devices">Add the device</Link> to read it too. If it is there already, its radios have not been
+            read yet.
           </p>
         )}
 
