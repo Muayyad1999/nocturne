@@ -60,6 +60,8 @@ const AGENT = '127.211.200.109';
 const CREDENTIAL = 'Lab read-only community';
 /** The community the credential holds. The screen must never show it. */
 const COMMUNITY = 'not-a-real-community-7f3a';
+/** What a find is told apart by: its address, where it stands, what answered there. */
+const TOLD_APART_BY = ['Address', 'Standing', 'Answered'];
 
 let backend: Backend;
 let agent: SnmpAgent;
@@ -161,16 +163,13 @@ async function openFind(page: Page, address: string): Promise<Locator> {
   return detail;
 }
 
-/**
- * An address, where it stands and what answered there are readable whole,
- * whatever the window leaves the other columns.
- */
-async function expectReadable(page: Page): Promise<void> {
-  const headers = await finds(page).locator('thead th').allTextContents();
-  for (const name of ['Address', 'Standing', 'Answered']) {
+/** Everything in these columns is readable whole, whatever the window leaves the others. */
+async function expectReadable(table: Locator, columns: readonly string[]): Promise<void> {
+  const headers = await table.locator('thead th').allTextContents();
+  for (const name of columns) {
     const column = headers.indexOf(name);
     expect(column, `the ${name} column, among ${headers.join(' | ')}`).toBeGreaterThan(-1);
-    const cut = await finds(page)
+    const cut = await table
       .locator(`tbody tr[data-row] td:nth-child(${column + 1})`)
       .evaluateAll((cells) => cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => cell.textContent));
     expect(cut, `cut off under ${name}`).toEqual([]);
@@ -273,7 +272,7 @@ test('a sweep finds the lab consoles on loopback, and only what is chosen is add
   await expect(ignore).toBeHidden();
   await expect(row(page, OTHER_CONSOLE)).toContainText('Ignored');
   await expect(row(page, TELNET_CONSOLE)).toContainText('New');
-  await expectReadable(page);
+  await expectReadable(finds(page), TOLD_APART_BY);
 
   // The engine agrees: one device, with what was chosen; one ignored address; nothing else moved.
   const devices = await rpc<DeviceRow[]>('devices.list');
@@ -361,7 +360,7 @@ test('a sweep finds a host that answers SNMP and nothing else, and says so', asy
   await expect(line).toContainText('SNMP');
   await expect(line).toContainText('ups-server-room');
   await expect(line).toContainText('Linux · from SNMP');
-  await expectReadable(page);
+  await expectReadable(finds(page), TOLD_APART_BY);
   // One packet: the GET it was found by.
   await expect(view).toContainText('Probes sent1');
 
@@ -372,9 +371,9 @@ test('a sweep finds a host that answers SNMP and nothing else, and says so', asy
   // Its monitoring will ask where it answered, not on the usual port.
   await detail.getByRole('button', { name: 'Add to the inventory…' }).click();
   const add = page.getByRole('dialog', { name: 'Add 1 find to the inventory' });
-  await expect(add.getByRole('table', { name: 'What would be created' })).toContainText(
-    `None · ping, SNMP :${agent.port}`,
-  );
+  const wouldBe = add.getByRole('table', { name: 'What would be created' });
+  await expect(wouldBe).toContainText(`None · ping, SNMP :${agent.port}`);
+  await expectReadable(wouldBe, ['Address', 'Outcome']);
   await add.getByRole('button', { name: 'Add 1 device' }).click();
   await expect(page.getByRole('dialog', { name: 'Added 1 device' })).toBeVisible();
   const device = (await rpc<DeviceRow[]>('devices.list')).find((entry) => entry.address === AGENT);
@@ -487,7 +486,7 @@ test('a crawl from a lab device names the lab’s devices and sends nothing on t
     await expect(line).toContainText('Not identified');
     await expect(line).toContainText(`OSPF triangle/R1 · ${host.told_by?.protocol}`);
   }
-  await expectReadable(page);
+  await expectReadable(finds(page), TOLD_APART_BY);
 
   // A find says why it was not probed, in the engine's own words, and nothing
   // about it reads as a question that went unanswered.

@@ -135,6 +135,10 @@ export function watchLabel(row: Pick<PreviewRow, 'monitor' | 'monitor_snmp' | 's
   };
 }
 
+/**
+ * The widths are what each column's content takes, and together the 720 px of
+ * the dialog: an address is never cut off in what someone is about to create.
+ */
 const COLUMNS: TableColumn<PreviewRow>[] = [
   {
     id: 'address',
@@ -143,7 +147,7 @@ const COLUMNS: TableColumn<PreviewRow>[] = [
     compare: (a, b) => compareIp(a.address, b.address),
     mono: true,
     required: true,
-    width: 120,
+    width: 134,
   },
   {
     id: 'outcome',
@@ -156,7 +160,7 @@ const COLUMNS: TableColumn<PreviewRow>[] = [
       ) : (
         <span title={row.reason ?? undefined}>Skipped: {row.reason ?? 'no reason given'}</span>
       ),
-    width: 160,
+    width: 134,
   },
   {
     id: 'name',
@@ -174,6 +178,7 @@ const COLUMNS: TableColumn<PreviewRow>[] = [
           detected later
         </span>
       ),
+    width: 112,
   },
   {
     id: 'reach',
@@ -186,7 +191,7 @@ const COLUMNS: TableColumn<PreviewRow>[] = [
         </span>
       );
     },
-    width: 170,
+    width: 174,
   },
 ];
 

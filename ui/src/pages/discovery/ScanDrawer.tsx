@@ -250,7 +250,7 @@ const SEED_COLUMNS: TableColumn<DeviceRow>[] = [
     cell: (row) => row.address || '—',
     compare: (a, b) => compareIp(a.address, b.address),
     mono: true,
-    width: 130,
+    width: 134,
   },
   { id: 'site', header: 'Site', cell: (row) => row.site || '—', sortValue: (row) => row.site, width: 140 },
 ];
