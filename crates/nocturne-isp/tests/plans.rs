@@ -866,12 +866,20 @@ async fn cancelling_an_account_ends_its_plans_on_the_day_they_left() {
     let undo = json!({"id": running, "undo": true});
     let err = isp.err("isp.subscription.end", undo.clone()).await;
     assert_eq!(err.code, "conflict");
-    isp.ok(
-        "isp.customer.state",
-        json!({"id": customer, "state": "active"}),
-    )
-    .await;
+    // Nor does it by itself when they are back, which the answer says: an
+    // account that is active and billed nothing looks like any other.
+    let reminded = |change: &Value| {
+        change["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("stay ended"))
+    };
+    let state = |state: &str| json!({"id": customer, "state": state});
+    let back = isp.ok("isp.customer.state", state("active")).await;
+    assert!(reminded(&back), "{back:#}");
     isp.ok("isp.subscription.end", undo).await;
+    isp.ok("isp.customer.state", state("suspended")).await;
+    let back = isp.ok("isp.customer.state", state("active")).await;
+    assert!(!reminded(&back), "their plan runs: {back:#}");
 }
 
 /// The offset a plan was agreed under goes with it: a business that corrects

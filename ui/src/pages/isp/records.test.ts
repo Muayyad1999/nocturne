@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { Link } from '@/api/types/isp';
 import {
   AGREED_NOTE,
+  agreedText,
   AMEND_NOTE,
   linkInput,
+  minorText,
   parseBands,
   parseWholeNumber,
   PERIOD_NOUNS,
   PERIOD_WORDS,
+  roundingChoices,
   STATE_WORDS,
   termsText,
   UNIT_PRICE_WORDS,
@@ -166,5 +169,57 @@ describe('a setting typed as text', () => {
     for (const bad of ['', '0, 30', '60, 30', '30, 30', '30, x', '30; 60', '1.5']) {
       expect(parseBands(bad), bad).toBeNull();
     }
+  });
+});
+
+describe('what a bill can be rounded to', () => {
+  const dinar = { code: 'IQD', digits: 0 } as const;
+
+  it('is off first, and for the dinar begins with the smallest note there is', () => {
+    expect(roundingChoices(dinar)).toEqual([
+      { value: 0, label: 'Off: the exact sum' },
+      { value: 250, label: 'To the nearest 250\u00a0IQD, the smallest note' },
+      { value: 500, label: 'To the nearest 500\u00a0IQD' },
+      { value: 1000, label: 'To the nearest 1\u2009000\u00a0IQD' },
+    ]);
+  });
+
+  it('is said in the currency, and never in a count of its smallest unit', () => {
+    // 25 is a quarter of a dollar and a fortieth of a Kuwaiti dinar: the
+    // same number, which is why the number is not what is shown.
+    const dollar = { code: 'USD', digits: 2 } as const;
+    const kuwaiti = { code: 'KWD', digits: 3 } as const;
+    expect(minorText(dollar, 25)).toBe('0.25\u00a0USD');
+    expect(minorText(kuwaiti, 50)).toBe('0.050\u00a0KWD');
+    expect(roundingChoices(dollar).map((choice) => choice.label)).toContain(
+      'To the nearest 0.25\u00a0USD',
+    );
+    // What the engine takes: whole minor units, ten thousand at the most.
+    for (const row of [dinar, dollar, kuwaiti, { code: 'JPY', digits: 0 } as const]) {
+      for (const { value, label } of roundingChoices(row)) {
+        expect(value, label).toBeLessThanOrEqual(10_000);
+        expect(Number.isInteger(value), label).toBe(true);
+      }
+    }
+  });
+
+  it('keeps a step that something else stored, in its place among the others', () => {
+    expect(roundingChoices(dinar, 750).map((choice) => choice.value)).toEqual([
+      0, 250, 500, 750, 1000,
+    ]);
+    // Asking twice does not leave it behind in the list of everybody else.
+    expect(roundingChoices(dinar).map((choice) => choice.value)).toEqual([0, 250, 500, 1000]);
+  });
+});
+
+describe('the line that says what terms were and what they become', () => {
+  it('says a flat price whole and a price per megabit as it was quoted', () => {
+    expect(agreedText({ mbit: 50, unit: 'flat', period: 'monthly' }, '45 000 IQD')).toBe(
+      '50 Mbit/s for 45 000 IQD a month',
+    );
+    // Not multiplied out: what it comes to is the engine's to say.
+    expect(agreedText({ mbit: 50, unit: 'per_mbit', period: 'yearly' }, '3.00 USD')).toBe(
+      '50 Mbit/s at 3.00 USD per megabit a year',
+    );
   });
 });

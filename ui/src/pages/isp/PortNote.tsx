@@ -22,7 +22,7 @@ export function PortNote({ service }: { service: Service }) {
         'Which device serves them is not recorded, so there is no way to their port from here.'
       ) : (
         <>
-          {port === null ? 'They are served by ' : `Their port is ${port} on `}
+          {port === null ? 'They are served by' : `Their port is ${port} on`}{' '}
           <Link to={`/devices/${device}`}>{nameOf(device)}</Link>. A change to it is made there.
         </>
       )}

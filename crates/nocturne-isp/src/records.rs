@@ -280,8 +280,8 @@ pub struct StateChange {
 /// What a change of an account's state did not do, for whoever made it. The
 /// book and the port are two things: one is changed here and the other by a
 /// person on the router, and each state leaves a different thing to go and
-/// look at.
-fn state_note(state: CustomerState, ended: usize) -> String {
+/// look at. `idle`: the account is open again and none of its plans is.
+fn state_note(state: CustomerState, ended: usize, idle: bool) -> String {
     let after = match state {
         CustomerState::Active => {
             "If their port was shut on the router it is still shut: opening it is a change \
@@ -295,10 +295,14 @@ fn state_note(state: CustomerState, ended: usize) -> String {
             "Their port may still be open: shutting it is a change somebody makes on the router."
         }
     };
-    let plans = if ended == 0 {
-        String::new()
-    } else {
+    let plans = if ended > 0 {
         format!(" {} ended with the account.", counted(ended, "plan"))
+    } else if idle {
+        " The plans that ended with the account stay ended, so nothing is billed: take back the \
+         end of the one that goes on, or sell them a plan again."
+            .to_string()
+    } else {
+        String::new()
     };
     format!(
         "this records a decision about the account; nothing was sent to a device. {after}{plans}"
@@ -348,6 +352,13 @@ pub fn set_customer_state(
             }
             ended = end_with_the_account(conn, &business, &customer.id, last_day, now)?;
         }
+        let idle = was == CustomerState::Cancelled && state == CustomerState::Active && {
+            let (plans, _) = plans::books(conn, &customer.id)?;
+            !plans.is_empty()
+                && plans
+                    .iter()
+                    .all(|plan| plan.state == SubscriptionState::Ended)
+        };
         customer.state = state;
         if was != state {
             customer.state_since = Some(now);
@@ -358,7 +369,7 @@ pub fn set_customer_state(
             customer,
             was,
             device_changed: false,
-            note: state_note(state, ended.len()),
+            note: state_note(state, ended.len(), idle),
             ended,
         })
     })
