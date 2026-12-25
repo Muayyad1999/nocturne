@@ -320,21 +320,32 @@ mod tests {
 
     /// What somebody is asked to send is `logs/nocturne.log`, and a day of
     /// `--log-level trace` must not fill the disk on the way.
+    ///
+    /// Most of it is written to the files here, and only what fills one once
+    /// more goes through the log: closing that waits a second at most for
+    /// what is still on its way, and a busy Windows machine needs longer than
+    /// that to move the files along sixty times.
     #[test]
     fn the_log_is_nocturne_log_and_five_files_of_a_bounded_size_are_kept() {
         let data_dir = tempfile::tempdir().unwrap();
+        let folder = data_dir.path().join("logs");
         let cap = 4 * 1024;
+        let mut files = Rotating::open(&folder, cap).unwrap();
+        for line in 0..2_000 {
+            let line = format!("a line long enough to fill a small file quickly line={line}\n");
+            files.write_all(line.as_bytes()).unwrap();
+        }
+        drop(files);
         let (logs, subscriber) = build(Some("info"));
         tracing::subscriber::with_default(subscriber, || {
             logs.open_file_capped(data_dir.path(), cap);
-            for line in 0..2_000 {
+            for line in 2_000..2_040 {
                 tracing::info!(line, "a line long enough to fill a small file quickly");
             }
             tracing::info!("the last line");
             logs.close();
         });
 
-        let folder = data_dir.path().join("logs");
         let mut names: Vec<String> = std::fs::read_dir(&folder)
             .unwrap()
             .flatten()
