@@ -1,0 +1,1 @@
+{"server": "free", "commands": ["cargo test -p nocturne-terminal -p nocturne-app"], "tests": [], "keep": []}
