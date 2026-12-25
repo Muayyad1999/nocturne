@@ -19,12 +19,13 @@ src/
                timeout, ports, allow_public, never_scan, keep_scans, max_crawl_depth
   model.rs     ScanRequest, Found, Evidence, Suggested, ToldBy, Scan, Ignored (contract shapes)
   targets.rs   target expansion and every refusal a sweep makes before it sends
-  probe.rs     Probes trait (echo / ports / snmp / reverse DNS / local tables),
+  probe.rs     Probes trait (echo / ports / snmp / names / local tables),
                RealProbes over netprobe + snmp, Rate (token schedule), ProbeLayer
   snmp.rs      the scan's SNMP credentials, resolved once, secrets kept in Auth
   identify.rs  the per-address pipeline, the profile-registry match, the suggestion,
-               the evidence, and `Known` (inventory match by address or collected IP,
-               the real network and each lab kept apart)
+               the evidence, `Consoles` (lab consoles served on this machine) and
+               `Known` (inventory match by address or collected IP, the real
+               network and each lab kept apart)
   db.rs        scans and finds as documents, the live set of a running scan,
                the ignore list, retention, restart clean-up
   scan.rs      discovery.scan / .scans / .scan_get / .scan_delete, the sweep job
@@ -137,7 +138,8 @@ Written in full at the top of `lib.rs`; in short:
   find against a lab device's interface marked a real host as a lab device
   (and so never offered it), and matching a lab candidate against a real
   device's address made the crawl log into that real device on the word of a
-  simulated table. `lab_of` (lab set, or transport `sim`) decides the world.
+  simulated table. `lab_of` (lab set, or transport `sim`) decides the world,
+  and `Consoles::lab_of` for a device whose record does not say it.
 * **One find per address and world in a crawl.** Before, a managed device
   met again at a later level was reported twice. A crawl whose seeds span a
   lab and the real network can still report one address twice — once per
@@ -155,13 +157,16 @@ Written in full at the top of `lib.rs`; in short:
   console as the lab's device (`identify::Consoles`): at the address and port
   it is served on, at every address of this machine when that is `0.0.0.0`,
   as `localhost`, or by a name that leads there, which the crawl looks up as
-  the connection after it will. Matched by address and port, so it ends when
+  the connection after it will. (Through a jump host, loopback is that host's
+  own and matches nothing here.) Matched by address and port, so it ends when
   the console is no longer served there, and one that another installation
   serves is not recognised at all. A build that has labs and cannot say what
   they serve gets no crawl: not knowing which seeds are simulated is not
   knowing what may be sent packets. The same answer decides whose addresses
   the console's interfaces hold: the lab's, or a real host that a sweep finds
-  at one of them would read as "already in the inventory".
+  at one of them would read as "already in the inventory". A stored find keeps
+  the world its scan found it in: what is served at an address today says
+  nothing about what was read there then.
 * **A next hop has no name.** Its route's prefix used to sit in
   `told_by.reported_name`, and the evidence said a device was "listed as
   `10.20.0.0/16`". It has a field of its own (`told_by.prefix`) and a sentence

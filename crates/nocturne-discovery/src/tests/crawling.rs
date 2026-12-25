@@ -1106,12 +1106,19 @@ fn labs_exposed(builder: &mut AppBuilder) {
     );
 }
 
-/// The console of the lab's `node` is served at `address`, and no other is.
+/// The console of the lab's `node` is served at `address`, and one of another
+/// lab on a port of its own.
 fn serve_console(lab: &Lab, node: &str, address: &str) {
-    *lab.app.state::<Exposed>().0.lock() = Some(vec![json!({
-        "id": "exposed-1", "lab_id": "testlab", "lab": "testlab", "node": node,
-        "protocol": "ssh", "address": address, "opened_at": 1,
-    })]);
+    let row = |lab_id: &str, node: &str, address: &str| {
+        json!({
+            "id": format!("{lab_id}-{node}"), "lab_id": lab_id, "lab": lab_id,
+            "node": node, "protocol": "ssh", "address": address, "opened_at": 1,
+        })
+    };
+    *lab.app.state::<Exposed>().0.lock() = Some(vec![
+        row("otherlab", "R1", "0.0.0.0:2221"),
+        row("testlab", node, address),
+    ]);
 }
 
 #[tokio::test]
@@ -1295,17 +1302,30 @@ async fn a_lab_console_is_known_by_every_address_and_name_that_reach_it() {
         .interface("eth0", "192.0.2.10/24", true)
         .name("bench.campus.example", "192.0.2.10")
         .name("sw7.campus.example", "192.0.2.11");
-    for (served, reached, port, simulated) in [
-        ("0.0.0.0", "192.0.2.10", Some(2222), true),
-        ("0.0.0.0", "bench.campus.example", Some(2222), true),
+    let testlab = Some("testlab");
+    for (served, reached, port, jump, inside) in [
+        ("0.0.0.0", "192.0.2.10", Some(2222), None, testlab),
+        ("0.0.0.0", "bench.campus.example", Some(2222), None, testlab),
+        ("0.0.0.0", "192.0.2.10", Some(2221), None, Some("otherlab")),
         // Served on one address only, it is not at the others.
-        ("127.0.0.1", "192.0.2.10", Some(2222), false),
-        ("127.0.0.1", "bench.campus.example", Some(2222), false),
+        ("127.0.0.1", "192.0.2.10", Some(2222), None, None),
+        ("127.0.0.1", "bench.campus.example", Some(2222), None, None),
         // Another machine on the same network, and other ports of this one.
-        ("0.0.0.0", "192.0.2.11", Some(2222), false),
-        ("0.0.0.0", "sw7.campus.example", Some(2222), false),
-        ("0.0.0.0", "192.0.2.10", Some(2223), false),
-        ("0.0.0.0", "192.0.2.10", None, false),
+        ("0.0.0.0", "192.0.2.11", Some(2222), None, None),
+        ("0.0.0.0", "sw7.campus.example", Some(2222), None, None),
+        ("0.0.0.0", "192.0.2.10", Some(2223), None, None),
+        ("0.0.0.0", "192.0.2.10", None, None, None),
+        // Through a jump host, loopback is that host's own; the network is
+        // the same one.
+        ("127.0.0.1", "127.0.0.1", Some(2222), Some("bastion"), None),
+        ("0.0.0.0", "localhost", Some(2222), Some("bastion"), None),
+        (
+            "0.0.0.0",
+            "192.0.2.10",
+            Some(2222),
+            Some("bastion"),
+            testlab,
+        ),
     ] {
         serve_console(&lab, "SW1", &format!("{served}:2222"));
         let consoles = Consoles::served(&lab.app).await.unwrap();
@@ -1313,12 +1333,13 @@ async fn a_lab_console_is_known_by_every_address_and_name_that_reach_it() {
             address: reached.into(),
             port,
             transport: Transport::Ssh,
+            jump_device_id: jump.map(String::from),
             ..Device::default()
         };
         assert_eq!(
-            consoles.behind(&*probes, &device).await.is_some(),
-            simulated,
-            "served on {served}, reached at {reached} port {port:?}"
+            consoles.behind(&*probes, &device).await.as_deref(),
+            inside,
+            "served on {served}, reached at {reached} port {port:?} through {jump:?}"
         );
     }
     // The resolver is asked only for a name on a port where one is served.

@@ -499,7 +499,7 @@ impl Consoles {
                 }
                 Err(_) => Vec::new(),
             };
-            self.lab_at(&reached, self.port_of(device)?)
+            self.lab_at(device, &reached)
         })
     }
 
@@ -510,12 +510,11 @@ impl Consoles {
         if let Some(lab) = self.lab_of(device) {
             return Some(lab);
         }
-        let port = self.port_of(device)?;
         let address = device.address.trim();
-        if address.parse::<IpAddr>().is_ok() {
+        if self.port_of(device).is_none() || address.parse::<IpAddr>().is_ok() {
             return None;
         }
-        self.lab_at(&probes.addresses_of(address).await, port)
+        self.lab_at(device, &probes.addresses_of(address).await)
     }
 
     /// The port a device is reached at, if any console is served on it.
@@ -535,15 +534,23 @@ impl Consoles {
             .then_some(port)
     }
 
-    fn lab_at(&self, reached: &[IpAddr], port: u16) -> Option<String> {
+    /// The lab of the console served at one of the addresses `device` is
+    /// `reached` at.
+    fn lab_at(&self, device: &Device, reached: &[IpAddr]) -> Option<String> {
+        let port = self.port_of(device)?;
         let here = |address: &IpAddr| address.is_loopback() || self.own.contains(address);
         self.served
             .iter()
             .find(|(served, _)| {
                 served.port() == port
-                    && reached.iter().any(|address| {
-                        served.ip() == *address || (served.ip().is_unspecified() && here(address))
-                    })
+                    && reached
+                        .iter()
+                        // Through a jump host, loopback is that host's own.
+                        .filter(|address| device.jump_device_id.is_none() || !address.is_loopback())
+                        .any(|address| {
+                            served.ip() == *address
+                                || (served.ip().is_unspecified() && here(address))
+                        })
             })
             .map(|(_, lab)| lab.clone())
     }

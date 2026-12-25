@@ -167,9 +167,10 @@ a device that could not be read knows is missing from the finds.
   Telnet device. It is recognised by the address and port `labs.exposed`
   (asked by name) gives: at that address, at any address of this machine when
   it is served on all of them, as `localhost`, and in a crawl by any name that
-  leads there (looked up only on a port where one is served). Its tables and
-  the addresses on its interfaces are then the lab's, so a crawl sends nothing
-  to them and they hide no host of the real network; only the address it is
+  leads there (looked up only on a port where one is served); loopback behind
+  a jump host is that host's own and matches none. Its tables and the
+  addresses on its interfaces are then the lab's, so a crawl sends nothing to
+  them and they hide no host of the real network; only the address it is
   managed at is a real one. A build without the lab feature serves none; when
   the feature is there and answers with an error, a crawl does not start:
   which of its seeds are simulated is not known, so neither is what may be
