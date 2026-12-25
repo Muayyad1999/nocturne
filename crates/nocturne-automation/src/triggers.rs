@@ -198,6 +198,12 @@ fn observe(app: &App, event: &Event) {
                 });
             entry.events += 1;
             entry.topic = event.topic.clone();
+            if entry.held {
+                // Its window is long over, and it is as old as the last thing
+                // it heard: what happened a minute ago is not let go because
+                // the vault has been locked for a week.
+                entry.fire_at = now;
+            }
             if trigger.pass_device
                 && let Some(device_id) = device_of(&event.topic, &event.payload)
                 && !entry.device_ids.contains(&device_id)

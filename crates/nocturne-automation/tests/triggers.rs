@@ -197,7 +197,7 @@ async fn a_burst_that_leads_to_a_login_waits_for_the_vault_and_goes_on_collectin
 
 #[tokio::test(start_paused = true)]
 async fn a_burst_that_waited_too_long_for_the_vault_is_let_go() {
-    let (lab, _clock) = lab_at(&["SW1"], MONDAY).await;
+    let (lab, _clock) = lab_at(&["SW1", "SW2"], MONDAY).await;
     lab.app
         .rpc(
             "settings.set",
@@ -228,6 +228,21 @@ async fn a_burst_that_waited_too_long_for_the_vault_is_let_go() {
             .is_empty(),
         "and nothing is kept for a later start"
     );
+
+    // It is as old as the last thing it heard, not as the first.
+    lab.app
+        .rpc("vault.lock", Value::Null)
+        .await
+        .expect("locked again");
+    for device in ["SW1", "SW2"] {
+        lab.app
+            .publish("alerts.raised", &json!({"device_id": lab.id(device)}));
+        tick(400).await;
+    }
+    open_the_vault(&lab).await;
+    tick_until(5, || backups(&lab).len() == 2).await;
+    assert_eq!(backups(&lab), vec![lab.id("SW1"), lab.id("SW2")]);
+    assert_eq!(fired_count(&lab, &id).await, 1);
 }
 
 #[tokio::test]

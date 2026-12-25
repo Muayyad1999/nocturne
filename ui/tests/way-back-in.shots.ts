@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { test, type Page } from '@playwright/test';
+import { request as requests, test, type APIRequestContext, type Page } from '@playwright/test';
 import { goTo, openApp, settle, type Theme } from './support/app';
 import { startBackend, type Backend } from './support/backend';
 import { rpcFor, type Rpc } from './support/seed';
@@ -28,8 +28,11 @@ const MASTER = 'correct horse battery';
 const LONG = 'access-switch-building-c-floor-03-rack-12.campus-east.example.net';
 
 test.describe.configure({ mode: 'serial', timeout: 900_000 });
+test.use({ actionTimeout: 60_000 });
 
 let backend: Backend;
+/** Outlives the tests, as the devices do, whose keys are replaced through it. */
+let calls: APIRequestContext;
 let uiDir: string;
 let dataDir: string;
 
@@ -38,7 +41,7 @@ const devices: Record<string, SshDevice> = {};
 
 const reach = (rpc: Rpc, name: string) => rpc('devices.test', { id: devices[name]!.id });
 
-test.beforeAll(async ({ request }) => {
+test.beforeAll(async () => {
   test.setTimeout(900_000);
   uiDir = process.env.NOCTURNE_UI_DIST ?? (await mkdtemp(join(tmpdir(), 'nocturne-ui-')));
   dataDir = await mkdtemp(join(tmpdir(), 'nocturne-way-back-'));
@@ -46,7 +49,8 @@ test.beforeAll(async ({ request }) => {
     await run('pnpm', ['exec', 'vite', 'build', '--outDir', uiDir, '--emptyOutDir'], { cwd: UI_DIR, timeout: 240_000 });
   }
   backend = await startBackend({ uiDir, dataDir });
-  const rpc = rpcFor(request, backend);
+  calls = await requests.newContext();
+  const rpc = rpcFor(calls, backend);
   await rpc('settings.set', { section: 'insights', value: { auto_scan: false } });
   await rpc('settings.set', { section: 'monitoring', value: { default_interval_s: 3600 } });
   await rpc('credentials.create', { name: 'Read over SNMP', username: 'x', snmp_version: 'v2c', snmp_community: 'not-a-real-one' });
@@ -74,6 +78,7 @@ test.beforeAll(async ({ request }) => {
 });
 
 test.afterAll(async () => {
+  await calls?.dispose();
   await backend?.stop();
   for (const directory of [process.env.NOCTURNE_UI_DIST ? '' : uiDir, dataDir]) {
     if (directory) await rm(directory, { recursive: true, force: true });
@@ -166,7 +171,7 @@ for (const theme of THEMES) {
     await settle(page);
     await page.getByText('Waits for the vault').last().scrollIntoViewIfNeeded();
     await shoot(page, theme, 'band-channels');
-    await page.getByText('Night shift').last().click();
+    await page.getByText('Night shift').last().dblclick();
     await page.getByRole('dialog').getByRole('button', { name: 'Unlock the vault…' }).waitFor();
     await shoot(page, theme, 'channel-locked');
 
@@ -181,9 +186,11 @@ for (const theme of THEMES) {
     const rpc = rpcFor(request, backend);
     await rpc('vault.unlock', { password: MASTER });
     await openApp(page, '/settings/security', { backend, theme });
-    await page.getByText(theme === 'dark' ? 'No key is refused' : 'Refused host keys').waitFor();
+    // The second theme meets the keys as the first one left them: replaced, and refused.
+    const untouched = (await rpc<unknown[]>('hostkeys.refused')).length === 0;
+    await page.getByText(untouched ? 'No key is refused' : 'An unconfirmed key').waitFor();
     await shoot(page, theme, 'security-unlocked');
-    for (const name of theme === 'dark' ? ['EDGE-1', LONG, 'EDGE-3'] : []) await devices[name]!.replace();
+    for (const name of untouched ? ['EDGE-1', LONG, 'EDGE-3'] : []) await devices[name]!.replace();
 
     await reach(rpc, 'EDGE-1');
     const question = page.getByRole('dialog', { name: 'EDGE-1 shows another key than before' });
@@ -206,7 +213,7 @@ for (const theme of THEMES) {
     await page.keyboard.press('Escape');
 
     await rpc('settings.set', { section: 'connections', value: { host_key_policy: 'strict' } });
-    devices['SW-7'] ??= await sshDevice(rpc, 'SW-7');
+    devices['SW-7'] ??= await sshDevice(rpcFor(calls, backend), 'SW-7');
     await reach(rpc, 'SW-7');
     await page.getByRole('button', { name: 'Look at it…', exact: true }).waitFor();
     await shoot(page, theme, 'security-refused');

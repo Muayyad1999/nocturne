@@ -494,7 +494,7 @@ same burst again; `last_job_id` is written onto the trigger as stored when the
 action returns — deleted meanwhile, it stays deleted; edited, it keeps the
 edit. A burst whose action would log in to a device behind a locked vault is
 kept like a schedule that is due (above), goes on collecting, and fires when
-the vault is opened, unless its window closed longer ago than
+the vault is opened, unless the last it heard is longer ago than
 `catch_up_within_s`.
 
 Events: `triggers.changed` (also when a burst starts to wait for the vault),
