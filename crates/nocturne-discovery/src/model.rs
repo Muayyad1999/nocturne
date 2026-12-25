@@ -247,7 +247,8 @@ pub struct Scan {
     /// `running`, `finished`, `cancelled` or `failed`.
     pub state: String,
     pub error: Option<String>,
-    /// Addresses the scan was asked to probe.
+    /// Sweep: addresses it set out to probe. Crawl: addresses the devices read
+    /// named, which is more than `found` when it may not probe that many.
     pub planned: u32,
     /// Addresses probed so far.
     pub probed: u32,

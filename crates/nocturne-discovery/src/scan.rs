@@ -439,13 +439,13 @@ async fn read_neighbours(
     // went unanswered; only their names are left to ask, of the resolver. As
     // many at a time as the sweep probed: a resolver that does not know an
     // address may say so only by letting the time run out.
-    let silent: Vec<(IpAddr, &Neighbour)> = addresses
+    let silent: Vec<(IpAddr, Neighbour)> = addresses
         .iter()
         .filter_map(|address| {
             let text = address.to_string();
             let neighbour = neighbours.get(&text)?;
             let typed_in = matches!(neighbour.state.as_str(), "permanent" | "static");
-            (!typed_in && !answered.contains(&text)).then_some((*address, neighbour))
+            (!typed_in && !answered.contains(&text)).then(|| (*address, neighbour.clone()))
         })
         .collect();
     let mut named = futures::stream::iter(silent)
@@ -472,7 +472,7 @@ async fn silent_host(
     context: &Context,
     neighbours: &HashMap<String, Neighbour>,
     address: IpAddr,
-    neighbour: &Neighbour,
+    neighbour: Neighbour,
 ) -> Found {
     let mut found = Found {
         address: address.to_string(),

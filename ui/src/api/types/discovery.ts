@@ -42,7 +42,7 @@ export type FoundVia =
   | 'icmp'
   /** It accepted a TCP connection on that port (`tcp/22`). */
   | `tcp/${number}`
-  /** It answered neighbour discovery on a local segment, nothing else. */
+  /** This machine's neighbour table has it, on a local segment; it answered nothing else. */
   | 'arp'
   /** Only an SNMP agent answered. */
   | 'snmp'
