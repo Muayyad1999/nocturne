@@ -84,8 +84,8 @@ use serde_json::Value;
 use crate::expr::{Context, Expressions};
 use crate::ifname;
 use crate::model::{
-    ArpEntry, Facts, Health, Interface, InventoryItem, Kind, MacEntry, Neighbor, QosClass, Radio,
-    RadioPeer, Route, Vlan,
+    ArpEntry, Facts, Health, Interface, InventoryItem, Kind, MacEntry, Neighbor, PoeBudget,
+    PoePort, QosClass, Radio, RadioPeer, Route, Vlan,
 };
 use crate::parse::{self, Row};
 use crate::policy::CommandClass;
@@ -214,6 +214,11 @@ pub struct Snapshot {
     /// `Some(vec![])` is no peer registered on any radio.
     #[serde(default)]
     pub radio_peers: Option<Vec<RadioPeer>>,
+    /// `Some(vec![])` is a device none of whose ports can give power.
+    #[serde(default)]
+    pub poe: Option<Vec<PoePort>>,
+    #[serde(default)]
+    pub poe_budget: Option<Vec<PoeBudget>>,
     pub problems: Vec<Problem>,
     pub steps: Vec<StepReport>,
 }
@@ -252,6 +257,8 @@ impl Snapshot {
             Kind::Qos => self.qos.is_some(),
             Kind::Radio => self.radio.is_some(),
             Kind::RadioPeers => self.radio_peers.is_some(),
+            Kind::Poe => self.poe.is_some(),
+            Kind::PoeBudget => self.poe_budget.is_some(),
         }
     }
 
@@ -281,6 +288,8 @@ impl Snapshot {
             Kind::Qos => many(&self.qos),
             Kind::Radio => many(&self.radio),
             Kind::RadioPeers => many(&self.radio_peers),
+            Kind::Poe => many(&self.poe),
+            Kind::PoeBudget => many(&self.poe_budget),
         }
     }
 
@@ -306,6 +315,8 @@ impl Snapshot {
             qos,
             radio,
             radio_peers,
+            poe,
+            poe_budget,
             problems,
             steps,
         } = other;
@@ -321,6 +332,8 @@ impl Snapshot {
         take(&mut self.qos, qos);
         take(&mut self.radio, radio);
         take(&mut self.radio_peers, radio_peers);
+        take(&mut self.poe, poe);
+        take(&mut self.poe_budget, poe_budget);
         self.problems.extend(problems);
         self.steps.extend(steps);
     }
@@ -532,6 +545,8 @@ impl Collector {
         // Whether a step that creates rows has succeeded.
         let mut created = false;
         let mut failures: Vec<String> = Vec::new();
+        // Whether every failure so far is the device not knowing the command.
+        let mut unknown_to_it = true;
         let mut required_failures: Vec<String> = Vec::new();
         let mut field_errors = 0;
         let mut first_field_error: Option<String> = None;
@@ -563,8 +578,10 @@ impl Collector {
 
             let started = Instant::now();
             let outcome = match outputs.get(platform, command).await {
-                Ok(output) => self.map_rows(platform, step, &output, facts),
-                Err(error) => Err(error),
+                Ok(output) => self
+                    .map_rows(platform, step, &output, facts)
+                    .map_err(NotRead::other),
+                Err(not_read) => Err(not_read),
             };
             report.elapsed_ms = started.elapsed().as_millis() as u64;
             match outcome {
@@ -605,8 +622,12 @@ impl Collector {
                             .map(|error| format!("collect.{kind}[{index}].{error}")));
                     }
                 }
-                Err(error) => {
+                Err(NotRead {
+                    reason: error,
+                    rejected,
+                }) => {
                     let described = format!("`{command}`: {error}");
+                    unknown_to_it &= rejected;
                     failures.push(described.clone());
                     if step.optional {
                         report.skipped = true;
@@ -619,6 +640,17 @@ impl Collector {
             snapshot.steps.push(report);
         }
 
+        if !created && kind.may_be_absent() && unknown_to_it && !failures.is_empty() {
+            snapshot.problems.push(Problem {
+                kind,
+                code: ProblemCode::Unsupported,
+                message: format!(
+                    "the device does not seem to have any: {}",
+                    failures.join("; ")
+                ),
+            });
+            return None;
+        }
         if !created {
             let message = if failures.is_empty() {
                 // Only possible when every step has `merge_on`; profile validation rejects that.
@@ -711,16 +743,33 @@ fn plural(count: usize, noun: &str) -> String {
     }
 }
 
+/// Why a step has nothing to give.
+#[derive(Clone)]
+struct NotRead {
+    reason: String,
+    /// The device answered that it does not know the command.
+    rejected: bool,
+}
+
+impl NotRead {
+    fn other(reason: String) -> NotRead {
+        NotRead {
+            reason,
+            rejected: false,
+        }
+    }
+}
+
 /// Runs each command once and remembers what it printed.
 struct Outputs<'a> {
     runner: &'a mut dyn Runner,
-    cache: HashMap<String, Result<String, String>>,
+    cache: HashMap<String, Result<String, NotRead>>,
     /// The command during which the session was lost, once that has happened.
     lost: Option<String>,
 }
 
 impl Outputs<'_> {
-    async fn get(&mut self, platform: &Platform, command: &str) -> Result<String, String> {
+    async fn get(&mut self, platform: &Platform, command: &str) -> Result<String, NotRead> {
         let verdict = platform.policy.classify(command);
         if verdict.class != CommandClass::ReadOnly {
             // The disruptive and dangerous lists are tested before the
@@ -736,19 +785,19 @@ impl Outputs<'_> {
                     "fix the command or the profile's `policy.read_only` list"
                 }
             };
-            return Err(format!(
+            return Err(NotRead::other(format!(
                 "not run: collectors only run read-only commands, and {}. This is a mistake in the `{}` profile: {fix}",
                 verdict.reason,
                 platform.id()
-            ));
+            )));
         }
         if let Some(cached) = self.cache.get(command) {
             return cached.clone();
         }
         if let Some(lost) = &self.lost {
-            return Err(format!(
+            return Err(NotRead::other(format!(
                 "not run: the session was lost while running `{lost}`"
-            ));
+            )));
         }
         let result = match self.runner.run(command).await {
             Ok(output) => Ok(output),
@@ -762,10 +811,11 @@ impl Outputs<'_> {
                     self.lost = Some(command.to_string());
                 }
                 Err(match err {
-                    DriverError::Rejected { error, .. } => {
-                        format!("the device rejected the command: {error}")
-                    }
-                    other => other.to_string(),
+                    DriverError::Rejected { error, .. } => NotRead {
+                        reason: format!("the device rejected the command: {error}"),
+                        rejected: true,
+                    },
+                    other => NotRead::other(other.to_string()),
                 })
             }
         };
@@ -1108,6 +1158,8 @@ fn store(snapshot: &mut Snapshot, kind: Kind, rows: Vec<Row>) {
         Kind::Qos => many!(qos),
         Kind::Radio => many!(radio),
         Kind::RadioPeers => many!(radio_peers),
+        Kind::Poe => many!(poe),
+        Kind::PoeBudget => many!(poe_budget),
     };
     if let Some(first) = first {
         let single = kind.is_single_row();

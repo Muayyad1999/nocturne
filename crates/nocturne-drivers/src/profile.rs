@@ -17,6 +17,7 @@
 //! runs is read-only under the profile's own policy. All problems are
 //! reported together, each with the place in the file it came from.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -457,6 +458,167 @@ pub struct SnmpSpec {
     /// LLDP table.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub neighbor_port: Option<String>,
+    /// Tables of the maker's own about Power over Ethernet, for what
+    /// POWER-ETHERNET-MIB does not say: the watts of a port above all. Each
+    /// one that the agent has is read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub poe: Vec<SnmpPoe>,
+}
+
+/// One table of a maker's about Power over Ethernet.
+///
+/// Its rows are ports. What they say goes with what the standard table says
+/// of the same port, comes before it where both say something, and stands
+/// alone where the agent has no standard table.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SnmpPoe {
+    /// What the rows are numbered by.
+    pub rows: SnmpPoeRows,
+    /// What its columns say of a port. The first to say something of a port
+    /// is believed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub state: Vec<SnmpPoeState>,
+    /// The class of what is powered, 0 to 8. Of this and of the two below the
+    /// first entry that has a number for a port is the one that counts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub class: Vec<SnmpEntry>,
+    /// Watts, as measured.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drawn_w: Vec<SnmpEntry>,
+    /// Watts set aside.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allotted_w: Vec<SnmpEntry>,
+    /// A column with each port's `entPhysicalIndex`, by which ENTITY-MIB
+    /// tells the interface it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
+    /// The supply the ports are fed from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supply: Option<SnmpPoeSupply>,
+}
+
+/// What the rows of a table about ports are numbered by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnmpPoeRows {
+    /// Like `pethPsePortTable`: the group and the port in it. A number by
+    /// itself is the port of a switch that has one group.
+    #[default]
+    Port,
+    /// The ifIndex.
+    IfIndex,
+}
+
+/// Watts of a supply: a column with a row per group of ports, or an object
+/// that ends in `.0` for a switch that has one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SnmpPoeSupply {
+    /// What it can give.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub capacity_w: Vec<SnmpEntry>,
+    /// What is set aside for ports.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allotted_w: Vec<SnmpEntry>,
+    /// What is drawn, as measured.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drawn_w: Vec<SnmpEntry>,
+}
+
+/// A column that says something of a port in the maker's own numbers or
+/// words, and what those mean.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SnmpPoeState {
+    pub oid: String,
+    /// What each value means. One that is not listed says nothing.
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "values_as_text"
+    )]
+    pub values: BTreeMap<String, SnmpPoeWord>,
+    /// For a column of BITS: what each bit means when it is set.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bits: BTreeMap<u16, SnmpPoeWord>,
+}
+
+/// What can be said of a port that may give power.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnmpPoeWord {
+    /// The port cannot give power, whatever is configured.
+    None,
+    /// It may give power. Whether it does is not said.
+    Enabled,
+    /// It may not: somebody has switched it off.
+    Disabled,
+    /// It may, and nothing on it wants any.
+    Idle,
+    /// It gives power.
+    Delivering,
+    /// It gives none, and why is not said.
+    Off,
+    /// It gives none although something wants it: the supply has none left.
+    Budget,
+    /// The same, because what is on it takes too much.
+    Overload,
+    /// The same, because of a short circuit.
+    ShortCircuit,
+    /// The same, for any other reason.
+    Fault,
+}
+
+impl SnmpPoeWord {
+    /// What the word says of a port: whether it may give power, whether it
+    /// does, and what is wrong, in the words of `PoePort::fault`.
+    pub fn says(self) -> (Option<bool>, Option<bool>, &'static str) {
+        match self {
+            SnmpPoeWord::None => (None, None, ""),
+            SnmpPoeWord::Enabled => (Some(true), None, ""),
+            SnmpPoeWord::Disabled => (Some(false), Some(false), ""),
+            SnmpPoeWord::Idle => (Some(true), Some(false), ""),
+            SnmpPoeWord::Delivering => (Some(true), Some(true), ""),
+            SnmpPoeWord::Off => (None, Some(false), ""),
+            SnmpPoeWord::Budget => (Some(true), Some(false), "budget"),
+            SnmpPoeWord::Overload => (Some(true), Some(false), "overload"),
+            SnmpPoeWord::ShortCircuit => (Some(true), Some(false), "short_circuit"),
+            SnmpPoeWord::Fault => (Some(true), Some(false), "fault"),
+        }
+    }
+}
+
+impl SnmpPoe {
+    /// The lists of entries about a port, by name.
+    pub fn lists(&self) -> [(&'static str, &[SnmpEntry]); 3] {
+        [
+            ("class", &self.class),
+            ("drawn_w", &self.drawn_w),
+            ("allotted_w", &self.allotted_w),
+        ]
+    }
+}
+
+impl SnmpPoeSupply {
+    pub fn lists(&self) -> [(&'static str, &[SnmpEntry]); 3] {
+        [
+            ("capacity_w", &self.capacity_w),
+            ("allotted_w", &self.allotted_w),
+            ("drawn_w", &self.drawn_w),
+        ]
+    }
+}
+
+/// A map whose keys are values of an object: numbers and words alike as the
+/// text they are compared as.
+fn values_as_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, SnmpPoeWord>, D::Error> {
+    let written = BTreeMap::<TestValue, SnmpPoeWord>::deserialize(deserializer)?;
+    Ok(written
+        .into_iter()
+        .map(|(value, word)| (value.0, word))
+        .collect())
 }
 
 /// What an agent has in `dot1dTpFdbPort`, the port an address was learned on.
@@ -779,6 +941,7 @@ impl Serialize for SnmpEntry {
 }
 
 /// A value a test compares with: a YAML string or number, as text.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct TestValue(String);
 
 impl<'de> Deserialize<'de> for TestValue {
@@ -1023,6 +1186,9 @@ fn check_snmp(problems: &mut Vec<String>, snmp: &SnmpSpec) {
     if let Some(reason) = snmp.neighbor_port.as_deref().and_then(oid_problem) {
         problems.push(format!("snmp.neighbor_port: {reason}"));
     }
+    for (index, table) in snmp.poe.iter().enumerate() {
+        check_poe(&format!("snmp.poe[{index}]"), problems, table);
+    }
     if let Some(per_vlan) = &snmp.mac_per_vlan {
         let mut problem = |text: String| problems.push(format!("snmp.mac_per_vlan: {text}"));
         if per_vlan.tests.is_empty() {
@@ -1038,6 +1204,88 @@ fn check_snmp(problems: &mut Vec<String>, snmp: &SnmpSpec) {
                     "`{key}` must say where the VLAN's number goes, as `{VLAN_PLACE}`"
                 ));
             }
+        }
+    }
+}
+
+/// What can be wrong with a table about Power over Ethernet.
+fn check_poe(at: &str, problems: &mut Vec<String>, table: &SnmpPoe) {
+    let of_ports =
+        !table.state.is_empty() || table.lists().iter().any(|(_, list)| !list.is_empty());
+    let of_supply = table
+        .supply
+        .as_ref()
+        .is_some_and(|supply| supply.lists().iter().any(|(_, list)| !list.is_empty()));
+    if !of_ports && !of_supply {
+        problems.push(format!(
+            "{at}: says nothing: give `state`, `class`, `drawn_w`, `allotted_w` or a `supply`"
+        ));
+    }
+    for (number, state) in table.state.iter().enumerate() {
+        let at = format!("{at}.state[{number}]");
+        if let Some(reason) = oid_problem(&state.oid) {
+            problems.push(format!("{at}.oid: {reason}"));
+        }
+        if state.values.is_empty() == state.bits.is_empty() {
+            problems.push(format!(
+                "{at}: give `values`, what each value of the column means, or `bits` for a column of BITS"
+            ));
+        }
+    }
+    if let Some(column) = &table.entity {
+        if let Some(reason) = oid_problem(column) {
+            problems.push(format!("{at}.entity: {reason}"));
+        }
+        if table.rows == SnmpPoeRows::IfIndex {
+            problems.push(format!(
+                "{at}.entity: rows numbered by the ifIndex say already which interface they are about"
+            ));
+        }
+    }
+    for (list, entries) in table.lists() {
+        check_watts(&format!("{at}.{list}"), problems, entries, false);
+    }
+    for (list, entries) in table.supply.iter().flat_map(SnmpPoeSupply::lists) {
+        check_watts(&format!("{at}.supply.{list}"), problems, entries, true);
+    }
+}
+
+/// What can be wrong with a list of entries that are figures of a port or,
+/// where a single object will do, of a supply.
+fn check_watts(at: &str, problems: &mut Vec<String>, entries: &[SnmpEntry], single: bool) {
+    for (index, entry) in entries.iter().enumerate() {
+        let mut problem = |text: String| problems.push(format!("{at}[{index}]: {text}"));
+        match entry.oid.as_deref() {
+            None => problem("needs an `oid`".into()),
+            Some(oid) => {
+                if let Some(reason) = oid_problem(oid) {
+                    problem(format!("oid: {reason}"));
+                } else if !single && !entry.is_column() {
+                    problem("needs a column, which has a row for every port, and an OID that ends in `.0` is one object".into());
+                }
+            }
+        }
+        // The rest of what an entry can say has no meaning here, and leaving
+        // it unread would leave a figure wrong.
+        let plain = SnmpEntry {
+            oid: entry.oid.clone(),
+            signed: entry.signed,
+            absent: entry.absent.clone(),
+            scale: entry.scale,
+            bare: entry.bare,
+            ..SnmpEntry::default()
+        };
+        if *entry != plain {
+            problem("only `oid`, `signed`, `absent` and `scale` mean something here".into());
+        }
+        if entry
+            .scale
+            .is_some_and(|scale| !scale.is_finite() || scale == 0.0)
+        {
+            problem("`scale` must be a number other than zero".into());
+        }
+        if entry.absent.iter().any(|value| !value.is_finite()) {
+            problem("`absent` must list numbers".into());
         }
     }
 }
@@ -2649,6 +2897,7 @@ snmp:
         assert_eq!(silent.get("mac_port"), None);
         assert_eq!(silent.get("mac_per_vlan"), None);
         assert_eq!(silent.get("neighbor_port"), None);
+        assert_eq!(silent.get("poe"), None);
 
         // A child has its parent's until it says something else.
         let child = registry
@@ -2713,6 +2962,92 @@ snmp:
             .unwrap_err()
             .to_string();
         assert!(err.contains("unknown variant `ifindex`"), "{err}");
+    }
+
+    #[test]
+    fn a_makers_words_for_a_port_that_gives_power_are_numbers_words_or_bits() {
+        let yaml = r#"
+id: powered
+name: A maker's PoE tables
+snmp:
+  poe:
+    - rows: if_index
+      state:
+        - oid: 1.3.6.1.4.1.6603.1.43.1.3.1.1.3
+          values: {0: none, 1: budget, 3: delivering, -1: off, "short": short_circuit}
+      class: [{oid: 1.3.6.1.4.1.6603.1.43.1.3.1.1.2, absent: [-1]}]
+      drawn_w: [{oid: 1.3.6.1.4.1.6603.1.43.1.3.1.1.4, scale: 0.1}]
+      supply:
+        capacity_w: [1.3.6.1.4.1.11863.6.56.1.1.1.1.0]
+    - state: [{oid: 1.3.6.1.4.1.9.9.402.1.2.1.5, bits: {0: budget, 1: overload}}]
+      entity: 1.3.6.1.4.1.9.9.402.1.2.1.11
+"#;
+        let mut registry = Registry::empty();
+        let platform = registry.add(yaml, Origin::User).unwrap();
+        let [first, second] = platform.profile.snmp.poe.as_slice() else {
+            panic!("{:?}", platform.profile.snmp.poe);
+        };
+        assert_eq!(first.rows, SnmpPoeRows::IfIndex);
+        let words = &first.state[0].values;
+        assert_eq!(words["3"].says(), (Some(true), Some(true), ""));
+        assert_eq!(words["1"].says(), (Some(true), Some(false), "budget"));
+        assert_eq!(words["-1"].says(), (None, Some(false), ""));
+        assert_eq!(words["short"], SnmpPoeWord::ShortCircuit);
+        assert_eq!(second.rows, SnmpPoeRows::Port);
+        assert_eq!(second.state[0].bits[&1], SnmpPoeWord::Overload);
+
+        // The screens get it as JSON, where every key is a string.
+        let resolved = serde_json::to_value(&platform.profile.snmp).unwrap();
+        assert_eq!(resolved["poe"][0]["state"][0]["values"]["1"], "budget");
+        let again: SnmpSpec = serde_json::from_value(resolved).unwrap();
+        assert_eq!(again.poe, platform.profile.snmp.poe);
+    }
+
+    #[test]
+    fn a_table_about_power_that_would_be_misread_is_refused() {
+        let mut registry = Registry::empty();
+        let err = registry
+            .add(
+                r#"
+id: bad_power
+name: Bad
+snmp:
+  poe:
+    - rows: port
+    - rows: if_index
+      entity: 1.3.6.1.4.1.9.9.402.1.2.1.11
+      state:
+        - {oid: pethPsePortDetectionStatus, values: {3: delivering}}
+        - {oid: 1.3.6.1.2.1.105.1.1.1.6}
+      drawn_w:
+        - {oid: 1.3.6.1.4.1.11863.6.56.1.1.1.3.0, scale: 0}
+        - {oid: 1.3.6.1.4.1.14988.1.1.15.1.1.6, complement: 100}
+        - {scale: 0.1}
+"#,
+                Origin::User,
+            )
+            .unwrap_err()
+            .to_string();
+        for expected in [
+            "snmp.poe[0]: says nothing: give `state`",
+            "snmp.poe[1].entity: rows numbered by the ifIndex say already",
+            "snmp.poe[1].state[0].oid: `pethPsePortDetectionStatus` is not an OID",
+            "snmp.poe[1].state[1]: give `values`",
+            "snmp.poe[1].drawn_w[0]: needs a column",
+            "snmp.poe[1].drawn_w[0]: `scale` must be a number other than zero",
+            "snmp.poe[1].drawn_w[1]: only `oid`, `signed`, `absent` and `scale` mean something here",
+            "snmp.poe[1].drawn_w[2]: needs an `oid`",
+        ] {
+            assert!(err.contains(expected), "missing `{expected}` in: {err}");
+        }
+        let err = registry
+            .add(
+                "id: t\nsnmp:\n  poe:\n    - state: [{oid: 1.3.6.1.2.1.105.1.1.1.6, values: {3: on}}]\n",
+                Origin::User,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown variant `on`"), "{err}");
     }
 
     #[test]

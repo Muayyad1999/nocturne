@@ -31,10 +31,14 @@ pub enum Kind {
     // nests one level only, a master can hold several peers, and the two
     // reads fail independently.
     RadioPeers,
+    /// Power over Ethernet, one row per port that can give it ([`PoePort`]).
+    Poe,
+    /// One row per supply those ports are fed from ([`PoeBudget`]).
+    PoeBudget,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Facts,
         Kind::Interfaces,
         Kind::Neighbors,
@@ -47,6 +51,8 @@ impl Kind {
         Kind::Qos,
         Kind::Radio,
         Kind::RadioPeers,
+        Kind::Poe,
+        Kind::PoeBudget,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -63,12 +69,21 @@ impl Kind {
             Kind::Qos => "qos",
             Kind::Radio => "radio",
             Kind::RadioPeers => "radio_peers",
+            Kind::Poe => "poe",
+            Kind::PoeBudget => "poe_budget",
         }
     }
 
     /// Kinds that describe the device as a whole: one row, not a table.
     pub fn is_single_row(self) -> bool {
         matches!(self, Kind::Facts | Kind::Health)
+    }
+
+    /// Hardware that many devices of a platform do not have. One of them
+    /// answers a command about it with "no such command", which says that
+    /// there is none and not that a read has failed.
+    pub fn may_be_absent(self) -> bool {
+        matches!(self, Kind::Poe | Kind::PoeBudget)
     }
 
     /// A row of this kind with nothing in it. Its keys are the fields a
@@ -88,6 +103,8 @@ impl Kind {
             Kind::Qos => serde_json::to_value(QosClass::default()),
             Kind::Radio => serde_json::to_value(Radio::default()),
             Kind::RadioPeers => serde_json::to_value(RadioPeer::default()),
+            Kind::Poe => serde_json::to_value(PoePort::default()),
+            Kind::PoeBudget => serde_json::to_value(PoeBudget::default()),
         };
         match row {
             Ok(serde_json::Value::Object(row)) => row,
@@ -109,8 +126,8 @@ impl Kind {
             Kind::Vlans => &["interfaces"],
             Kind::MacTable => &["interface", "bridge"],
             Kind::Radio => &["interface", "virtual_of"],
-            Kind::Arp | Kind::Routes | Kind::Qos | Kind::RadioPeers => &["interface"],
-            Kind::Facts | Kind::Health | Kind::Inventory => &[],
+            Kind::Arp | Kind::Routes | Kind::Qos | Kind::RadioPeers | Kind::Poe => &["interface"],
+            Kind::Facts | Kind::Health | Kind::Inventory | Kind::PoeBudget => &[],
         }
     }
 }
@@ -627,6 +644,69 @@ pub struct RadioPeer {
     pub distance_m: Option<u32>,
 }
 
+/// Power over Ethernet at one port (`Kind::Poe`). A port that cannot give
+/// power has no row.
+///
+/// Watts are what the device says. A figure it does not give is absent, never
+/// zero: "not measured" and "draws nothing" are two different ports.
+// No struct-level `#[serde(default)]`: a row that does not say which port it
+// is about is refused, because somebody will cut the power of that port.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PoePort {
+    #[serde(deserialize_with = "lenient::interface")]
+    pub interface: String,
+    /// Whether the port may give power, as it is configured.
+    #[serde(default, deserialize_with = "lenient::opt_bool")]
+    pub enabled: Option<bool>,
+    /// Whether it is giving power now.
+    #[serde(default, deserialize_with = "lenient::opt_bool")]
+    pub delivering: Option<bool>,
+    /// The class of what it powers, 0 to 8. Absent when it powers nothing.
+    #[serde(default, deserialize_with = "lenient::opt_u32")]
+    pub class: Option<u32>,
+    /// What is drawn from it now, as the device measures it.
+    #[serde(default, deserialize_with = "lenient::opt_f64")]
+    pub drawn_w: Option<f64>,
+    /// What the device has set aside for it, which is usually more.
+    #[serde(default, deserialize_with = "lenient::opt_f64")]
+    pub allotted_w: Option<f64>,
+    /// The supply it is fed from, as [`PoeBudget::group`] names it. Empty
+    /// when the device does not say, which one with a single supply need not.
+    #[serde(default, deserialize_with = "lenient::string")]
+    pub group: String,
+    /// Why it gives no power to something that wants some: `budget` (its
+    /// supply has none left), `overload`, `short_circuit`, or `fault` for
+    /// anything else. Empty when nothing is wrong or the device does not say.
+    #[serde(default, deserialize_with = "lenient::string")]
+    pub fault: String,
+}
+
+/// One supply that ports are given power from (`Kind::PoeBudget`): a switch,
+/// or a member or a module of one.
+///
+/// What is set aside and what is drawn are two figures: a switch refuses the
+/// next device when it has set aside everything, however little is drawn.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoeBudget {
+    /// How the ports fed from it name it. Empty for a device with one supply
+    /// that gives it no name.
+    #[serde(deserialize_with = "lenient::string")]
+    pub group: String,
+    /// What it can give.
+    #[serde(deserialize_with = "lenient::opt_f64")]
+    pub capacity_w: Option<f64>,
+    /// What is set aside for ports.
+    #[serde(deserialize_with = "lenient::opt_f64")]
+    pub allotted_w: Option<f64>,
+    /// What is drawn, as the device measures it.
+    #[serde(deserialize_with = "lenient::opt_f64")]
+    pub drawn_w: Option<f64>,
+    /// `on`, `off` or `faulty`; empty when the device does not say.
+    #[serde(deserialize_with = "lenient::string")]
+    pub state: String,
+}
+
 /// Forgiving deserialisers for values that came out of text.
 pub(crate) mod lenient {
     use serde::{Deserialize, Deserializer};
@@ -1099,6 +1179,33 @@ mod tests {
         assert_eq!(written["snr_db"], json!(null));
         assert_eq!(written["tx_retries"], 0);
         assert_eq!(serde_json::to_value(RadioRole::Slave).unwrap(), "slave");
+    }
+
+    #[test]
+    fn watts_the_device_did_not_give_are_absent_and_a_port_must_say_which_it_is() {
+        let port: PoePort = serde_json::from_value(json!({
+            "interface": "GigabitEthernet1/0/7", "enabled": "yes", "delivering": true,
+            "class": "n/a", "drawn_w": "", "allotted_w": "15.4",
+        }))
+        .unwrap();
+        assert_eq!((port.enabled, port.delivering), (Some(true), Some(true)));
+        assert_eq!((port.class, port.drawn_w), (None, None));
+        assert_eq!(port.allotted_w, Some(15.4));
+        assert_eq!((port.group.as_str(), port.fault.as_str()), ("", ""));
+        let idle: PoePort =
+            serde_json::from_value(json!({"interface": "ether2", "drawn_w": 0.0})).unwrap();
+        assert_eq!(idle.drawn_w, Some(0.0), "a measured zero is a zero");
+        assert_eq!(idle.delivering, None, "and says nothing about the port");
+        for nameless in [json!({"delivering": true}), json!({"interface": " "})] {
+            let refused = serde_json::from_value::<PoePort>(nameless).unwrap_err();
+            assert!(refused.to_string().contains("interface"), "{refused}");
+        }
+        let written = serde_json::to_value(PoeBudget::default()).unwrap();
+        assert_eq!(written["capacity_w"], json!(null));
+        for kind in Kind::ALL {
+            let lacking = matches!(kind, Kind::Poe | Kind::PoeBudget);
+            assert_eq!(kind.may_be_absent(), lacking, "{kind}");
+        }
     }
 
     #[test]
