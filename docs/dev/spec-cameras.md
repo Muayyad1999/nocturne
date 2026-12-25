@@ -2289,12 +2289,14 @@ reads and fails on one that leaves no line.
 
 One entry in the rail, **Cameras**, group Operate, after Places, with a badge
 that counts causes, not cameras. Its tabs, each with an address that holds tab,
-filter, moment and selection: `List · Wall · Look back · Recorders · Set up ·
-What happened · Needs a look`. A tab appears with its delivery. *Open points* is
-behind the counting line, *clips* and *cases* are in Look back, *rules* and
-*arming* in What happened, the floor plan is the one of Places. A camera opened
-from Devices, Topology, an alert or a search opens its page here: there is one
-page a device.
+filter, moment and selection: `Needs a look · List · Wall · Look back · What
+happened · Recorders · Set up`. A tab, a button and a menu line appear with the
+delivery that makes them work, never before. The first one opens with one line
+that counts all the others, each number a link: "3 causes, 2 events not taken, 9
+open points, 5 unknown things". *Clips* and *cases* are in Look back, *rules*
+and *arming* in What happened, the floor plan is the one of Places. A camera
+opened from Devices, Topology, an alert or a search opens its page here: there
+is one page a device.
 
 **Everywhere** the rules of `spec-ui-pages.md` and "Everywhere" of
 `spec-physical.md` hold, and besides:
@@ -2310,47 +2312,66 @@ page a device.
 * What cannot be done for a selection says for how many and why, before it is
   tried. A doubtful cell is a door: *port not known* opens *Test the ports ·
   Write it*; *not recorded* opens the cause.
-* Address, MAC, serial number, port and the sentence are copied with one click;
-  a word with a dotted line is explained where it stands. A date field takes
-  `yesterday 14:30`, `mon 9`, `-10`.
+* **No camera is named without its place.** List, tile, event, alarm, clip,
+  recorder line, search result, dialog: beside the name stands the short line of
+  `place/line.rs`. On a tile it is under the name where there is room, else it
+  comes with pointing, focus and `I`. Whoever has no `see` reads building and
+  floor.
+* **Within one second of saving**, a building, a name or a number is right on
+  every open list, page, wall and plan, and no device is asked for it. What is
+  in sight stays where it is; a line says "Building B has 8 more [Show]".
+* Address, MAC, serial number, port and the sentence are copied with one click.
+  A word with a dotted line is explained where it stands, with what Dahua and
+  Uniview call it: search box, settings page and hint find *sub stream*, *OSD*,
+  *WDR*, *ANR* as well as our words (`says`, `also`). A date field takes
+  `yesterday 14:30`, `mon 9`, `-10`; a field for a building offers the names
+  already in use.
 
-**Keys.** Two sets, and the page shows which one is active. *On lists and pages*
-the letters of Places, with the same meaning: `/ Enter Esc P E L J Y V A I K S N
-[ ] Space`, `T` the way to it, `D` what goes dark, `R` read now (its button says
-*Test now*), `mod+A`, `mod+Z`, `mod+Enter`, `?`; ours are `W` picture beside the
-list, on a list held long: on the wall; `B` look back; `U` bring it back; `X`
-cover all pictures, and show them again. *On a picture*, once it has the frame
-(a click, `W`, or arrows on a wall; `Esc` leaves):
+**Keys.** Two sets. A small badge on the frame of a picture names the set that
+is active, and `?` shows only that one. *On lists and pages* the letters of
+Places, with the same meaning: `/ Enter Esc P E L J Y V A I K S N [ ] Space`,
+`T` the way to it, `D` what goes dark, `R` read now (its button says *Test
+now*), `mod+A`, `mod+Z`, `mod+Enter`, `?`; ours are `W` picture beside the list,
+on a list held long: on the wall; `B` look back; `U` bring it back; `X` cover
+all pictures, and show them again. *On a picture*, once it has the frame (a
+click, `W`, or arrows on a wall; `Esc` leaves):
 
 | Key | Does | Key | Does |
 |---|---|---|---|
-| digits, `Enter` | the camera with this number | `S` · `Shift+S` | still · still of the whole wall |
-| arrows · with `Alt` | next tile · the neighbour on that side | `K` | keep, and end |
+| digits, `Enter` | the camera with this number | `S` or `F8` · `Shift+S` | still · still of the whole wall |
+| arrows · with `Alt` | next tile · the neighbour on that side | `K` · `Shift+K` | keep, and end · the whole wall |
 | `Enter`, double click · `Esc` | enlarge · one step back: from back to live, from large to wall | `G` | hand out |
 | `F` | full screen | `N` | a mark with a note |
 | `R` · `Shift+R` | the last 30 s again · the whole wall to this moment | `C` | into the open case |
 | `J` `L`; with `Shift`, `Alt` | 10 s back, on; a minute; an hour | `H` | its neighbours |
 | `-` digits `Enter` | so many minutes ago | `I` | why does it stutter, what is it |
-| `Space` · `,` `.` | hold · one picture | `M` · `V` held | sound · speak |
+| `Space` · `,` `.` | hold · one picture | `M` · `Ctrl+Shift+V` held | sound · speak |
 | `[` `]` | begin and end of what is kept or handed out | `P` | steer: arrows move, `+` `−` zoom, digits go to a preset, `Home`, `Esc` lets go |
 | `<` `>` · `PgUp` `PgDn`, with `Shift` | slower, faster · event to event, hole to hole | `Q` · `E` | which stream · edit the view |
 | wheel, `Z` | zoom at the pointer; twice, four times, whole | `X` · `F9` | cover · something is wrong here |
 
 They are read with `lib/keyboard.ts`, can be changed and switched off as a
-whole, and are silent while typing. A gamepad or joystick can be given any of
-them, where the window has a gamepad interface.
+whole, and are silent while typing. Speaking lies on keys that mean nothing
+else, because a word said by mistake is heard by strangers. A gamepad or
+joystick can be given any of them, where the window has a gamepad interface.
+
+**Nobody has to know a key.** On pointing or focus a bar stands at the foot of a
+tile: *Still · Keep · 30 s back · Sound · Steer · ⋯*, each with its key in the
+hint. The right button, `Shift+F10` or a long press opens the same list with
+everything in it; a test compares it with the table above.
 
 | Screen | Layout | States, extras |
 |---|---|---|
-| **List** `/cameras` | on top the counting line and *New 61*; search, *Group by* (place first; recorder, make and model, network, cause, tag, state), *Rows · Pictures*; left the tree of places, *Not known* always last; rows: small picture with its age, four lamps, number, name with where it looks, the state in words, building, switch and port with their marks, recorder and days | under an unmanaged switch its cameras; its row carries its own sentence. Selecting (also by pasting a list of names, addresses, MACs; what fits nothing is listed) opens a bar: Watch · Test · Name… · Login… · Place… · Change… · Recorder… · Tag · Export · Report. A selection can be kept by name. Empty: *Find cameras · Read a recorder's list · Paste or import · Try with a lab*, and "38 addresses of camera makers in the tables of 4 switches" when that is so |
+| **List** `/cameras` | on top the counting line and *New 61*; search, *Group by* (place first; recorder, make and model, network, cause, tag, state), *Rows · Pictures*; left the tree of places, *Not known* always last; rows: small picture with its age, four lamps, number, name with where it looks, the state in words, building, switch and port with their marks, recorder and days | under an unmanaged switch its cameras; its row carries its own sentence. Selecting (also by pasting a list of names, addresses, MACs; what fits nothing is listed) opens a bar: Watch · Test · Name… · Login… · Place… · Change… · Recorder… · Tag · Export · Report. A selection can be kept by name. Empty: *Your switches · Find cameras · Read a recorder's list · Paste or import · Try with a lab*, and "38 addresses of camera makers in the tables of 4 switches" when that is so |
 | **Picture beside** `W` | the picture right of the list, live where possible; under it place, address, recorder, the last line of its history | arrows go on through the list. Nobody leaves the list to look at one |
 | **A camera** `/cameras/c/:id` | previous and next in walking order; name, sentence with *Copy*; the way from the core to it in one line; the picture; right of it the four lamps opened, each with facts, sources and ages; three buttons: *Test now · Bring it back · ⋯* | tabs **Now** (the ladder of causes, what changed in the last two hours, who is connected, remedies with their cost, and what cannot be done) · **Where** (hops with source and age, its box with the pictures of the others, moves) · **Settings** (below) · **Recordings** (lines, calendar, newest, oldest, promise) · **Events** · **History** (moves, changes, silences, renames, the boxes that hung here, notes, on one line of time) · **About** (what it is and why, serial number, firmware, *worked here*, lens, mount, own web page, papers). "This is not the camera that was here": another serial number at its address; nothing is sent to it until a person says which it is |
-| **Its settings** | in groups by purpose: Name and text · Picture · Streams · Time · Network · Services · Accounts · Detection · Recording · Upkeep; each line: in the camera, with its age · house rule · *shall be* | an edit is a tray at the foot, "3 changes, not sent" [Clear] [Plan]. Only what the camera allows is offered; what was never read cannot be edited and says who refused. *Not on this model*, *by hand, on its own page*. Picture settings show live left, *before* right, and one click tries a value and one takes it back, each a change of its own in one approval |
+| **Its settings** | in groups by purpose: Name and text · Picture · Streams · Time · Network · Services · Accounts · Detection · Recording · Upkeep; each line: in the camera, with its age · house rule · *shall be* | an edit is a tray at the foot, "3 changes, not sent" [Clear] [Plan]. Only what the camera allows is offered; what was never read cannot be edited and says who refused. *Not on this model*, *by hand, on its own page*. A filter finds a setting by our word and by the maker's. Picture settings show live left, *before* right, with *Try* and *Back* ("Trying a value") |
+| **Steering** `P` | on the picture itself: drag or click turns, the wheel zooms, a frame drawn is filled; at its edge a pad with the speed, focus and iris, the presets as small pictures with their numbers, patrols | one press is one step of half a second. Who holds it stands there, with the seconds; *Take over* where the right allows it. Lamp, wiper, heater, siren, relay are buttons with what they switch, never keys |
 | **Needs a look** `/cameras/look` | one row a **cause**, heaviest first: "No power · SW-B2: 368 of 370 W since 17:04 · 3 cameras · Building B [Free watts…]"; then *Worth a look*, *Cannot say*, *Excused until*, *Fine*; and *last night* | the morning page; can be the start page. *Cannot say* is never added to *Fine*. `V` with a name and a time until the cause changes. "Nothing is broken. 38 of 40 were asked in the last minute, 2 could not be" |
 | **Open points** `/cameras/open` | everything not known or not done, counted, each with the one button that makes it smaller: no building, port not known, box without a name, no name, the name is the maker's, no login, refused, recorded by nobody, clock never read, no copy, picture never seen, no reference | finished ones are struck through |
 | **New** | the page *New now* of Discovery, limited to cameras, with *Take in…*, *Set-up list*, *It replaces Camera 14* | `spec-identify.md` |
-| **Wall** `/cameras/wall/:view` | tiles without borders, one bar that goes away: view, layout, "31 live · 2 stand still · 1 not signed in · 2 stills", Mbit/s and over which uplink, *Edit*, full screen; left a drawer with places and views to drag from | views make themselves for each building, floor, box, switch and recorder; own ones by dragging or *Keep this as a view*. Layouts 1, 4, 6, 8, 9, 16, 25, 36, 64, one's own, upright. *One follows*: the large tile shows what is chosen in the small ones. A second window for a second monitor, placed where it was. Tours turn pages every so many seconds and hold with `Space`; the next page is opened before it is shown. The name goes before the state when a tile gets small; the state never goes. In both themes the wall is dark and nothing blinks. While it is open the computer stays awake, and says so |
-| **Look back** `/cameras/back` | the tiles on top, on one clock; below, one time line a lens with the network's story over it; day and time as a field; a calendar with the days that have film; *Day as 24 pictures*, *Movement in a part…*, *Keep*, *Hand out…*; beside it Clips and Cases | up to 16 lenses; one can be let go from the common clock and set to another time. Over a hole one can point: why. "NVR-1's clock is 61 min slow: the line is corrected, the text in the picture is not" |
+| **Wall** `/cameras/wall/:view` | tiles without borders, one bar that goes away: view, layout, "31 live · 2 stand still · 1 not signed in · 2 stills", Mbit/s and over which uplink, *Edit*, full screen; left a drawer with places and views to drag from | views make themselves for each building, floor, box, switch and recorder, and two more: *All cameras* and *Without a place*; own ones by dragging or *Keep this as a view*. Layouts 1, 4, 6, 8, 9, 16, 25, 36, 64, one's own, upright. *One follows*: the large tile shows what is chosen in the small ones. A second window for a second monitor, placed where it was. Tours turn pages every so many seconds, by day and hour if wanted, and hold with `Space`; the next page is opened before it is shown; one tile can go through several cameras by itself. *Speak to these …* names up to eight chosen cameras one by one and asks each time. *Start with this wall* says what it needs: "With a master password somebody must unlock Nocturne after a power cut". The name goes before the state when a tile gets small; the state never goes. In both themes the wall is dark and nothing blinks. While it is open the computer stays awake, and says so |
+| **Look back** `/cameras/back` | the tiles on top, on one clock; below, one time line a lens with the network's story over it; day and time as a field; a calendar with the days that have film; *Day as 24 pictures*, *Movement in a part…*, *Keep*, *Hand out…*; beside it Clips and Cases | up to 16 lenses, as many of them playing as the recorder gives: "plays 4 of 16, the others show this moment". One can be let go from the common clock and set to another time; *Open a film file …* is here. Over a hole one can point: why. "NVR-1's clock is 61 min slow: the line is corrected, the text in the picture is not" |
 | **Clips and cases** | clips with who, why, until when, size, whether it plays here; a case: its content by time, facts, who looked | a file gone or changed since it was written is said by its sum. The folder's limit and what goes next stand at the foot |
 | **Hand out** | three steps on one page: what (lenses, neighbours, from, to), for whom and why, what will be in it with size, holes and clocks | runs behind; *Done* only after reading back; the receiver's page can be looked at first |
 | **Recorders** `/cameras/recorders/:id` | list: channels used, days kept and promised, disks, load, clock, place; one: a table a channel with *the recorder says* beside *we say* and *recorded*, and one button a line | a line where both disagree is the finding: "wrong login there since 02:10 · answers us" [Tell NVR-1…]. A recorder that does not answer keeps its list, with the time; its cameras are *could not ask*. Its own sockets drawn as sockets. *Read its list*, *Join cameras…*, *Move cameras…* |
@@ -2361,28 +2382,52 @@ them, where the window has a gamepad interface.
 | **The watching page** `/watch` | views, alarm strip, inbox, plan if allowed; large; no settings, no address, nothing that can be broken | works with `watch` alone. At its start: what the last shift left |
 | **Settings → Cameras · Video on this computer** | groups: Watching · Kept here, with how much and how old · Clocks · Reasons and people · Alarms · Set-up; and the self-test with *Run again* | each line one sentence, checked when written; what needs `manage` says so |
 
-**First steps**: an empty page is five lines, one button each; each can be left
-out and stays in *Open points*. *Find them* · *Say where*: the switches,
-building beside each, cells open for typing; then the ports with several cameras
-behind them · *Sign in*: one login, tried once on each camera of that make ·
-*Look*: the first picture that arrives, large · *Keep the newest picture of each
-here?* yes or no. At the end: "40 cameras, 31 with switch and building. The nine
-others are behind one port. [Name it now]". Nobody has to know a word of camera
-language.
+**First steps**: an empty page is six lines, one button each; each can be left
+out and stays in *Open points*.
 
-**The fifteen tasks**, counted in presses, typing as one; a test clicks through
-the marked ones (●) in the lab:
+1. ***Your switches***, because they say where everything is: which were found,
+   which can be read, one login for those that want one (SNMP or command line,
+   tried on two first), and the building beside each, in cells that take a
+   pasted column.
+2. ***Find the cameras***: by asking the network, and from what the switches
+   know.
+3. ***Sign in***: one login a make, tried on two cameras first.
+4. ***Look***: the test of this computer runs first and says its result once,
+   with the number: "This computer cannot show H.265. That concerns 31 of 40
+   full pictures; the light ones play", its three ways out beside it. Then the
+   first picture that arrives, large.
+5. ***Name the crowded ports***: a port with several cameras behind it, with
+   their small pictures, because who sees them knows the place.
+6. ***Keep the newest picture of each here?*** Yes or no.
 
-| Task | Presses | Task | Presses |
-|---|---|---|---|
-| ● why is camera 14 down: `mod+K` 14 `Enter` | 3 | new password for a building, its recorder too | 8 |
-| ● the morning round, by cause | 1 | wrong clocks set right | 5 |
-| ● where is it, and its picture | 4 | the light picture to H.264 for all that need it | 3 |
-| ● nine cameras behind one unnamed port get their building | 4 | exchange a broken camera | 4 |
-| ● take in forty found cameras with one login | 6 | ● yesterday 14:02 at the gate, handed out | 5 |
-| ports of a box found by pulling plugs, eight ports | 4 | ● one camera's address | 4 |
-| sixty new cameras, addresses by DHCP | 11 | ● restart one | 3 |
-| | | forty unmanaged switches from a list | 5 |
+At the end: "40 cameras, 31 with switch and building. The nine others are behind
+one port. [Name it now]". Nobody has to know a word of camera language.
+
+**The sixteen tasks.** All begin on the first page of Nocturne. A press is a
+key, a click or one thing typed; *by hand* is what remains to be done at a
+device or its own page; *waits* is what a person waits for. A test clicks
+through every one in the lab and counts; what the lab cannot do (a plug pulled,
+a first password set on the camera's page) it does as the lab, from outside, and
+says so.
+
+| Task | The way | Presses | By hand | Waits |
+|---|---|---|---|---|
+| from an empty program to forty cameras with building and picture | the six lines above | 14, and 2 for each crowded port | – | the search 10 s, the switches' tables, one login after the other |
+| why is camera 14 down | `mod+K` · 14 · `Enter` | 3 | – | the sentence at once; *Test now* 10 s |
+| the morning round, by cause | *Cameras* | 1 | – | – |
+| where is it, and its picture | `mod+K` · its name or number · `Enter` | 3 | – | the picture |
+| nine cameras behind one unnamed port get their building | *Cameras* · *9 open points* · *Name it* · the building · `Enter` | 5 | – | – |
+| take in forty found cameras with one login | *Cameras* · *New 61* · `mod+A` · *Take in …* · the login (2) · `Enter` | 7 | – | two cameras, then the others |
+| ports of a box with eight ports | `mod+K` · its name · `Enter` · *Test the ports* · *Start* | 5 | eight plugs out and in | each camera's start-up, where the box gives power |
+| forty unmanaged switches from a list | *Places* · *Paste or import* · the list · *Looks right* · *Take in* | 5 | – | – |
+| wrong clocks set right | *Cameras* · *Set right …* on the line · *Plan* · the typed line · *Approve and run* | 5 | – | the first of each model alone |
+| the light picture to H.264 for all that need it | the same, from the line "31 cannot be shown here" | 5 | – | the same |
+| new password for a building | *Cameras* · the building · `mod+A` · *Login …* · *New password* · *Plan* · the typed line · *Approve and run*; before it, once for ever, *an account of its own for each recorder*, 3 more | 8 | on recorders without a published request (Uniview, Hikvision): their page, once a channel | the first alone |
+| sixty new cameras, addresses by DHCP | *Cameras* · *Set up* · *New list* · the pasted list · DHCP · login (2) · template · recorder (2) · *Plan* · the typed line · *Approve and run* | 13 | the first password: 3 a camera, 180 in all, on their pages; once where a recorder does it | the first of each model, then groups; nobody has to stay |
+| exchange a broken camera | *Cameras* · *Yes, the new 14* · login (2) · *Plan* · the typed line · *Approve and run* | 7 | its first password, 3 | its address, 3 min at most |
+| one camera's address | `mod+K` · 14 · `Enter` · *Settings* · the field, typed (2) · *Plan* · the typed line · *Approve and run* | 9 | – | 3 min at most |
+| restart one | `mod+K` · 14 · `Enter` · `U` · *Restart* · *Do it* | 6 | – | its usual start-up time |
+| yesterday 14:02 at the gate, handed out | `mod+K` · gate · `Enter` · `yesterday 14:02` · `Enter` · `[` · `]` · `G` · for whom · why · `Enter` | 11 | – | a minute for each minute of film where the recorder sends at life speed |
 
 **On other screens**, in one line each: *Devices* cameras in the list, a small
 picture if wanted, and in the menu of a device *Live view*, *Test now* and
@@ -2398,22 +2443,27 @@ of 40 recorded last night", causes, one camera · *Changes* the table above ·
 of a MAC in any spelling; "b nrth" is found; `W` shows the picture right there ·
 *Assistant* the sentence, the verdict, tables.
 
-**On the phone**, from 360 px: `/go/c/:id` is a camera: picture on top,
-sentence, place, *Test now*, *Note*. `/go/aim/:id` is the ladder's page: the
+**On the phone**, from 360 px, in the frame Places builds for `/go`: `/go/c/:id`
+is a camera, and comes with the first live picture: picture on top, sentence,
+place, *Note*, and *Test now* once that exists. `/go/aim/:id` is the ladder's
+page: the
 picture as large as it goes, "Sharp now 71, best 78" as figure and bar (worked
 out in this window from the picture; it helps turning, it judges nothing), what
 it should see, by day and by night, **Looks right**. The box, its pictures and
 the port test are cards of Places. One thumb, screen kept awake, steps kept
-while the network is gone and marked so. Looking back and handing out stay at
-the desk.
+while the network is gone and marked so. Looking back works here too, one camera
+at a time; handing out stays at the desk, where the file can be kept.
 
 **For everybody.** Every picture has its words as text: "Camera 14, Gate 3,
-live, light picture"; a state is announced when it changes, once, politely, an
-alarm at once; four lamps differ by shape (circle, cross, triangle, ring) and
-are read as words; the wall is a grid that arrows walk; a drag has its key; the
-time line is a slider with its list as an equal; the plan is a list too; 200 %
-type keeps every state word; with movement switched off nothing fades. Speech
-and sounds have a switch and stand as text.
+live, light picture"; what changes is announced by its cause, one line in two
+seconds at most ("ATTIC-B without power: 8 pictures dark"), politely, an alarm
+at once; four lamps differ by shape (circle, cross, triangle, ring) and are read
+as words; the wall is a grid that arrows walk; a drag has its key; the time line
+is a slider with its list as an equal, and its stretches differ by pattern, not
+only by colour; the plan is a list too; 200 % type keeps every state word; with
+movement switched off nothing fades and a picture's age counts in digits instead
+of moving dots. What needs a held key has a button that is pressed once to begin
+and once to end. Speech and sounds have a switch and stand as text.
 
 ### When something is missing
 
@@ -2422,9 +2472,19 @@ and sounds have a switch and stand as text.
 | Places | its box pages and *Test the ports* are not there | building as written on each switch, boxes by name and building from here |
 | People | nothing | everybody at this computer, or with the token, may do all of it |
 | the change engine | "This build can read settings, not change them" | everything else |
+| a managed switch, anywhere | "No switch here can say where a camera hangs. Write building and box by hand, or let the port test find it" | everything else; the counting line counts what is written |
+| a switch that lets nobody read it | the word for it, counted, with the button that repairs it | the rest of the sentence |
+| a recorder | nothing: the lamp *Recorded* is left out, and *recorded by nobody* is not a trouble until a house rule says so | live, the card in the camera |
+| the recorder's answer | "NVR-1 does not answer since 09:12: its list is from then, what it records is not known" | live pictures straight from the cameras, the network's words |
+| a way to the camera but through its recorder | "Reached through NVR-1 only": one stream less there, settings on its page | picture and film through it |
+| a way into the camera's network | "From here nothing in 192.0.2.0/24 answers, not even its gateway" [Through which device?] | what switches and recorders say |
+| a file for this make | "By the open standard only": what that can do stands there, and [Record a device] | picture, name, time, texts |
+| the right time on this computer | "This computer's clock is 14 min off: no camera's clock is judged" | everything else |
+| Nocturne itself, for a while | "Nobody was watching 22:10 to 06:55" on the line, in events and in the night's proof | the recorder's film of that time |
+| HTTPS, in a browser elsewhere | "This browser shows moving pictures only over HTTPS or on this computer itself", the two ways (a certificate, the desktop program), and nothing about how to switch a protection off | a still every few seconds |
+| a server, and a phone in the hand | "A phone needs the server edition of Nocturne, or this computer to serve it": the two ways, one link each | the desk |
 | discovery | *Add by address*, *Import* | everything else |
 | the monitor | "Nothing watches these cameras by itself" | *Test now* |
-| an uplink's name, SNMP on a switch | the word for it, counted, with the button that repairs it | the rest of the sentence |
 | the vault locked | "The vault is locked: no picture, no reading" [Unlock] | lists, places, network causes, clips |
 | the makers' search port taken, a firewall here | "Another program on this computer holds the search port 37810" · "Nothing at all was heard, not even a switch: probably the firewall of this computer" [How to allow it] | reading switches |
 | no H.265 on this computer | the ladder above | light pictures, stills |
