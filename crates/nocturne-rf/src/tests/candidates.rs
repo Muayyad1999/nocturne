@@ -2,12 +2,12 @@
 //! is not a possible target, and the figures that decide which.
 
 use super::fixtures::{
-    achieving, candidates, ch, clean_now, facts, figure, link, list, master_only, mbps, network,
-    rows, scan, scored, share, slave_only, usage,
+    MASTER_MAC, achieving, candidates, ch, clean_now, facts, figure, fresh, link, list,
+    master_only, mbps, network, rows, scan, scored, share, slave_only, usage,
 };
 use crate::{
     Candidate, Channel, Class, Coupling, Decision, End, EngineInput, FindingKind, NeedInput,
-    OtherLink, Outcome, OwnRadio, Present, Radar, ScanList, evaluate,
+    OtherLink, Outcome, OwnRadio, Peer, Present, Radar, ScanList, evaluate,
 };
 
 /// The networks surveys of N1 and N2 walk 5745 to 5805 on a radio working
@@ -255,11 +255,10 @@ fn a_radio_of_the_same_site_heard_by_a_survey_is_counted_once() {
     assert!(twice.assumed.contains(&"coupling of MAST/L2".to_string()));
 }
 
-#[test]
-fn a_scan_that_decoded_nothing_does_not_rule_a_channel_in() {
-    // N1: T1's link seen by `scan`. The master decodes a neighbour on its
-    // channel; the slave decodes its own master and nothing else; on
-    // 5795/40 nothing was decoded at either end. The link achieves 0.580.
+/// N1: T1's link seen by `scan`. The master decodes a neighbour on its
+/// channel; the slave decodes its own master and nothing else; on 5795/40
+/// nothing was decoded at either end. The link achieves 0.580.
+fn n1() -> EngineInput {
     let master = scan(
         "m",
         End::Master,
@@ -274,16 +273,23 @@ fn a_scan_that_decoded_nothing_does_not_rule_a_channel_in() {
         &WALKED,
         -92,
         ch(5755, 40),
-        vec![network(super::fixtures::MASTER_MAC, 5755, 40, -55)],
+        vec![network(MASTER_MAC, 5755, 40, -55)],
     );
     let mut input = link(ch(5755, 40), vec![master], vec![slave]);
     input.candidates = candidates(&[ch(5795, 40)]);
-    input.achieved = super::fixtures::achieving(0.58, 360e6);
+    input.achieved = achieving(0.58, 360e6);
+    input
+}
 
-    // What must not happen: the master left in its own slave's survey makes
-    // the link's own channel a busy channel at the link's own signal.
+#[test]
+fn a_scan_that_decoded_nothing_does_not_rule_a_channel_in() {
+    let input = n1();
+
+    // What must not happen: the master left in its own slave's survey, taken
+    // for a stranger, makes the link's own channel a busy channel at the
+    // link's own signal.
     let mut left_in = input.clone();
-    left_in.link.slave.peer.clear();
+    left_in.link.slave.peer = vec!["00:0C:42:AA:00:09".to_string()];
     let wrong = evaluate(&left_in);
     let wrong_current = scored(&wrong, ch(5755, 40));
     figure(
@@ -335,6 +341,50 @@ fn a_scan_that_decoded_nothing_does_not_rule_a_channel_in() {
             && row_2.contains("5795/40 at the slave: not ruled out"),
         "{row_2}"
     );
+}
+
+#[test]
+fn an_end_that_does_not_know_its_peer_is_not_scored_on_what_may_be_that_peer() {
+    // N1 with no address for the slave's master: read as "nobody to take out",
+    // the master would silence its own link's channel, and every other channel
+    // would be a gain.
+    let not_known = |peer: Vec<String>| {
+        let mut input = n1();
+        input.link.slave.peer = peer;
+        input
+    };
+    for peer in [Vec::new(), vec![" ".to_string()]] {
+        let outcome = evaluate(&not_known(peer));
+        assert_eq!(outcome.decision, Decision::Stay);
+        assert_eq!(outcome.best, None);
+        assert_eq!(outcome.not_scored.len(), 2);
+        for channel in &outcome.not_scored {
+            assert_eq!(
+                channel.reason,
+                "the address of the link's own peer is not known at the slave, and a network its \
+                 survey decoded may be that peer"
+            );
+        }
+    }
+
+    // Its survey was stored without the peer, so the peer was known then and is
+    // not among what is left; or it decoded nobody; or it measured airtime and
+    // names no transmitter at all. Then there is nobody to mistake.
+    let known = evaluate(&n1());
+    let mut taken_out = not_known(Vec::new());
+    taken_out.link.slave.surveys[0]
+        .survey
+        .take_out_peer(&Peer::new([MASTER_MAC]));
+    let mut decoded_nobody = not_known(Vec::new());
+    decoded_nobody.link.slave.surveys[0].survey.networks.clear();
+    for input in [taken_out, decoded_nobody] {
+        assert_eq!(evaluate(&input), known);
+    }
+    let mut airtime = not_known(Vec::new());
+    airtime.link.slave.surveys = vec![fresh(usage("s", End::Slave, &[]))];
+    let airtime = evaluate(&airtime);
+    assert!(airtime.not_scored.is_empty(), "{:?}", airtime.not_scored);
+    share(scored(&airtime, ch(5755, 40)).q, 0.3, 0.300);
 }
 
 #[test]

@@ -2,12 +2,12 @@
 //! order of the ranking.
 
 use super::fixtures::{
-    AT, DAY, HOUR, achieving, candidates, ch, clean_now, figure, fresh, link, list, master_only,
-    mbps, network, radio, scan, scored, share, slave_only, usage,
+    AT, DAY, HOUR, achieving, candidates, ch, clean_now, facts, figure, fresh, link, list,
+    master_only, mbps, network, radio, scan, scored, share, slave_only, usage,
 };
 use crate::{
     Candidate, Class, Coupling, Decision, End, EngineInput, EvidenceSurvey, FindingKind, LinkInput,
-    NeedInput, OtherLink, OwnRadio, ScanList, Survey, Verdict, evaluate,
+    NeedInput, OtherLink, Outcome, OwnRadio, Present, ScanList, Survey, Verdict, evaluate,
 };
 
 /// T1's link: a neighbour busy 60 % of the time on the master's channel,
@@ -187,6 +187,219 @@ fn a_prediction_far_from_what_the_link_achieves_moves_nothing_either_way() {
         "{:?}",
         explained.held_by
     );
+}
+
+#[test]
+fn a_radar_channels_price_is_not_what_the_surveys_predict_of_it() {
+    // 5510/40 is a radar channel with five detections: what it carries is
+    // priced at 0.70 of what it is. Its link leaves it for 5755/40.
+    let achieving_on_radar = |share: f64, busy_pct: f64| {
+        let mut input = link(
+            ch(5510, 40),
+            vec![usage("m", End::Master, &[(5500, 20, -70.0, busy_pct)])],
+            vec![usage("s", End::Slave, &[])],
+        );
+        input.candidates = candidates(&[ch(5755, 40)]);
+        input.candidates.push(Candidate {
+            channel: ch(5510, 40),
+            detections: 5,
+        });
+        input.achieved = achieving(share, 360e6);
+        let outcome = evaluate(&input);
+        assert_eq!(outcome.decision, Decision::Proposal);
+        outcome
+    };
+    let row_4 = |outcome: &Outcome| -> Vec<String> {
+        let held = outcome.held_by.iter();
+        held.filter(|held| held.starts_with("row 4 "))
+            .cloned()
+            .collect()
+    };
+
+    // The surveys are clean and predict 1.000. The link does 0.90 there: that
+    // is explained, and nothing in the surveys is wrong.
+    let explained = achieving_on_radar(0.90, 0.0);
+    let current = scored(&explained, ch(5510, 40));
+    share(current.q, 1.0, 1.000);
+    share(current.a, 0.7, 0.700);
+    share(explained.base.unwrap(), 0.7, 0.700);
+    assert_eq!(row_4(&explained), Vec::<String>::new());
+    assert!(explained.findings.is_empty(), "{:?}", explained.findings);
+
+    // It does 0.60, which its price would hide: something the surveys did not
+    // see takes the rest, and a move might not cure it.
+    let unexplained = achieving_on_radar(0.60, 0.0);
+    assert_eq!(
+        row_4(&unexplained),
+        vec![
+            "row 4 (explained): the surveys predict 5510/40 0.400 better than the link achieves on \
+             it (1.000 against 0.600): the cause is something they did not see, or is not the channel"
+        ]
+    );
+    assert!(
+        unexplained.findings.is_empty(),
+        "{:?}",
+        unexplained.findings
+    );
+
+    // T1c's neighbour there: the surveys predict 0.580 where it does 0.80.
+    let overstated = achieving_on_radar(0.80, 60.0);
+    assert_eq!(
+        row_4(&overstated),
+        vec![
+            "row 4 (explained): the surveys predict 5510/40 0.220 worse than the link achieves on it \
+             (0.580 against 0.800): they count something that does not hurt it"
+        ]
+    );
+    let [finding] = overstated.findings.as_slice() else {
+        panic!("{:?}", overstated.findings);
+    };
+    assert_eq!(finding.kind, FindingKind::SurveysOverstate);
+    assert!(
+        finding.text.contains("(0.580 against 0.800)"),
+        "{}",
+        finding.text
+    );
+}
+
+/// T1's link with two channels to go to, 5795/40 and 5815/40, as clean as each
+/// other, and a slave that looks on `looks` alone.
+fn t1_looking_on(looks: &[u32]) -> EngineInput {
+    let mut input = t1();
+    input.candidates = candidates(&[ch(5795, 40), ch(5815, 40)]);
+    facts(&mut input.link.slave).scan = Some(ScanList {
+        plain_mhz: looks.to_vec(),
+        effective_mhz: None,
+    });
+    input
+}
+
+fn said(outcome: &Outcome) -> Vec<(FindingKind, &str)> {
+    let findings = outcome.findings.iter();
+    findings.map(|f| (f.kind, f.text.as_str())).collect()
+}
+
+#[test]
+fn a_slave_is_prepared_for_more_than_what_is_offered_gives_and_for_nothing_less() {
+    let first = (
+        FindingKind::SlaveCannotFollow,
+        "5795/40 would gain 0.420, and the slave does not look on 5785: prepare the slave first",
+    );
+
+    // It looks where 5815/40 has its control channel. 5795/40 is as good and no
+    // better: nobody is sent to the slave's list for it.
+    let offered = evaluate(&t1_looking_on(&[5745, 5805]));
+    assert_eq!(offered.best, Some(ch(5815, 40)));
+    assert_eq!(
+        scored(&offered, ch(5795, 40)).not_a_target,
+        vec!["the slave does not look on 5785: prepare it first"]
+    );
+    assert_eq!(said(&offered), vec![]);
+
+    // 5815/40 busy for a tenth of the time: it is offered still, and what
+    // preparing the slave would add is said beside it.
+    let mut busier = t1_looking_on(&[5745, 5805]);
+    busier.link.master.surveys = vec![fresh(usage(
+        "m",
+        End::Master,
+        &[(5745, 20, -70.0, 60.0), (5825, 20, -70.0, 10.0)],
+    ))];
+    let busier = evaluate(&busier);
+    assert_eq!(busier.best, Some(ch(5815, 40)));
+    share(busier.gain.unwrap(), 0.35, 0.350);
+    assert_eq!(said(&busier), vec![first]);
+
+    // It looks on neither: one of the two is named.
+    let neither = evaluate(&t1_looking_on(&[5745]));
+    assert_eq!(neither.decision, Decision::Stay);
+    assert_eq!(said(&neither), vec![first]);
+
+    // A channel that something else keeps from being offered hides no cure:
+    // not the first of the two, excluded by the operator,
+    let mut excluded = t1_looking_on(&[5745]);
+    excluded.exclude_mhz = vec![(5780, 5785)];
+    assert_eq!(
+        said(&evaluate(&excluded)),
+        vec![(
+            FindingKind::SlaveCannotFollow,
+            "5815/40 would gain 0.420, and the slave does not look on 5805: prepare the slave first"
+        )]
+    );
+
+    // nor a radar channel that scores higher and can never be had.
+    let mut beside_radar = t1_looking_on(&[5745]);
+    beside_radar.link.master.surveys = vec![fresh(usage(
+        "m",
+        End::Master,
+        &[(5745, 20, -70.0, 60.0), (5795, 40, -70.0, 10.0)],
+    ))];
+    beside_radar.candidates = candidates(&[ch(5510, 40), ch(5795, 40)]);
+    assert_eq!(
+        said(&evaluate(&beside_radar)),
+        vec![
+            (
+                FindingKind::BestIsRadar,
+                "5510/40 scores 0.950 and would gain 0.370, over the 0.20 a radar channel would have \
+                 to clear: it is a radar channel, shown with what it would cost and never offered"
+            ),
+            (
+                FindingKind::SlaveCannotFollow,
+                "5795/40 would gain 0.350, and the slave does not look on 5785: prepare the slave first"
+            )
+        ]
+    );
+}
+
+#[test]
+fn a_link_that_stays_whatever_a_channel_scores_prepares_its_slave_for_nothing() {
+    // On a radar channel with five detections any clean channel would gain
+    // 0.300, and the slave does not look on the one there is.
+    let mut input = link(
+        ch(5510, 40),
+        vec![usage("m", End::Master, &[])],
+        vec![usage("s", End::Slave, &[])],
+    );
+    input.candidates = candidates(&[ch(5755, 40)]);
+    input.candidates.push(Candidate {
+        channel: ch(5510, 40),
+        detections: 5,
+    });
+    facts(&mut input.link.slave).scan = Some(ScanList {
+        plain_mhz: vec![5500],
+        effective_mhz: None,
+    });
+    let kinds = |input: &EngineInput| -> Vec<FindingKind> {
+        let outcome = evaluate(input);
+        assert_eq!(outcome.decision, Decision::Stay);
+        outcome
+            .findings
+            .iter()
+            .map(|finding| finding.kind)
+            .collect()
+    };
+    input.achieved = achieving(0.90, 360e6);
+    assert_eq!(kinds(&input), vec![FindingKind::SlaveCannotFollow]);
+
+    // It has what it needs where it is: row 1 would keep it there with the
+    // slave prepared too.
+    input.achieved = achieving(0.95, 360e6);
+    assert_eq!(kinds(&input), vec![]);
+
+    // Its worse direction is received at a slave nobody surveyed: no channel
+    // can be shown to serve it better, prepared or not.
+    input.achieved = Vec::new();
+    input.link.slave.surveys.clear();
+    input.link.slave.present = Some(Present {
+        quiet_snr_db: 37.0,
+        busy_snr_db: 11.0,
+        busy: 0.5,
+        width_mhz: 40,
+    });
+    input.policy.min_gain = 0.05;
+    let unseen = evaluate(&input);
+    let there = scored(&unseen, ch(5755, 40));
+    assert!(there.gain.unwrap() > there.required, "{there:?}");
+    assert_eq!(kinds(&input), vec![FindingKind::BlindBottleneck]);
 }
 
 #[test]

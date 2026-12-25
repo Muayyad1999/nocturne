@@ -12,6 +12,12 @@
 //! that transmits one percent of the time cannot make every link "gain" by
 //! moving. Nothing here moves anything: a qualifying gain is a proposal for a
 //! person, and rows 2 to 7 say how far its evidence goes.
+//!
+//! Whether the surveys explain the link (row 4, `surveys_overstate`) is asked
+//! of `Q(cur)`, which is what they predict. `A(cur)` is the same figure on a
+//! clear channel; on a radar channel it also holds what the channel costs
+//! (`k_dfs`), and a link there that does exactly as well as its surveys say
+//! would be told that they are wrong about it.
 
 use std::collections::BTreeSet;
 
@@ -20,7 +26,7 @@ use crate::need::Need;
 use crate::survey::End;
 
 use super::end::{DAY_MS, EndEvidence, word};
-use super::output::{Class, Decision, Finding, FindingKind, NotScored, Outcome};
+use super::output::{Class, Decision, Finding, FindingKind, NotScored, Outcome, Scored};
 use super::{Ctx, Draft, at_least, key, millionths, of_need, rank, rules, shown};
 
 const HOUR_MS: i64 = 3_600_000;
@@ -74,6 +80,7 @@ pub(super) fn decide(
         return outcome;
     };
     let (a_cur, k_cur) = (drafts[current].scored.a, drafts[current].scored.k_dfs);
+    let predicted = drafts[current].scored.q;
     let base = achieved.map_or(a_cur, |qach| a_cur.max(k_cur * qach));
     outcome.base = Some(base);
     for draft in drafts.iter_mut().filter(|draft| !draft.is_current) {
@@ -88,15 +95,15 @@ pub(super) fn decide(
     };
 
     if let Some(qach) = achieved
-        && over(qach - a_cur, policy.explained_within)
+        && over(qach - predicted, policy.explained_within)
     {
         outcome.findings.push(Finding {
             kind: FindingKind::SurveysOverstate,
             text: format!(
-                "the surveys predict {} {:.3} worse than the link achieves on it ({a_cur:.3} against \
+                "the surveys predict {} {:.3} worse than the link achieves on it ({predicted:.3} against \
                  {qach:.3}): they count something that is not hurting this link",
                 drafts[current].scored.channel,
-                qach - a_cur
+                qach - predicted
             ),
         });
     }
@@ -112,8 +119,12 @@ pub(super) fn decide(
             ),
         });
     }
-    if let Some(finding) = top_not_offered(ctx, &drafts, current, base, &qualifies) {
-        outcome.findings.push(finding);
+    let sufficient = achieved.filter(|qach| at_least(*qach, policy.sufficient));
+    // Where the link stays whatever a channel scores, what one would gain is
+    // no advice: a slave prepared for it would be prepared for nothing.
+    if sufficient.is_none() && bottleneck.is_none() {
+        let shown = not_offered(ctx, &drafts, current, base, &qualifies);
+        outcome.findings.extend(shown);
     }
 
     let best = order.iter().copied().find(|&i| !drafts[i].is_current);
@@ -128,7 +139,6 @@ pub(super) fn decide(
         outcome.required = Some(drafts[b].scored.required);
     }
 
-    let sufficient = achieved.filter(|qach| at_least(*qach, policy.sufficient));
     let (decision, why) = match (sufficient, bottleneck, best) {
         (Some(qach), _, _) => (
             Decision::Stay,
@@ -240,31 +250,58 @@ fn bottleneck(ctx: &Ctx, current: &Draft) -> Option<End> {
     }
 }
 
-/// Where the best-scoring channel is one Nocturne will not move to and it
-/// would have qualified: the figures, and why it is shown and not offered.
-fn top_not_offered(
+/// The channels that are not offered and would have qualified, where one is
+/// worth a sentence: the best-scoring channel, where it is one Nocturne never
+/// moves to; and the best of those that only the slave's list keeps from
+/// being offered, because that has a cure.
+///
+/// None is where a channel that is offered is as good, and as good is a tie,
+/// as the ranking has it: with a `networks` survey, or a need every clean
+/// channel meets, many channels score the same, and "prepare the slave first"
+/// for one of them sends a person to the slave for what the next one gives
+/// as it is.
+fn not_offered(
     ctx: &Ctx,
     drafts: &[Draft],
     current: usize,
     base: f64,
     qualifies: &dyn Fn(&Draft) -> bool,
-) -> Option<Finding> {
-    let top = drafts
+) -> Vec<Finding> {
+    let mut others: Vec<&Draft> = drafts.iter().filter(|draft| !draft.is_current).collect();
+    others.sort_by(|x, y| rank::by_a(x, y));
+    let offered = others.iter().copied().find(|draft| draft.rankable);
+    let worth: Vec<&Draft> = others
         .iter()
-        .filter(|draft| !draft.is_current)
-        .min_by(|x, y| {
-            rank::a_millionths(y)
-                .cmp(&rank::a_millionths(x))
-                .then_with(|| key(&x.scored.channel).cmp(&key(&y.scored.channel)))
-        })?;
-    let scored = &top.scored;
-    // Offered: a possible target, or the recommendation for whoever controls
-    // a master that cannot be asked.
-    if top.rankable || !qualifies(top) {
-        return None;
-    }
-    let gain = shown(scored.a - base, 3);
+        .copied()
+        .take_while(|draft| offered.is_none_or(|offered| !rank::ties(draft, offered)))
+        .filter(|draft| qualifies(draft))
+        .collect();
     let width_now = drafts[current].scored.channel.width_mhz;
+    // Of the channels that share the highest score, the first with something
+    // to say: one the operator excluded has nothing, and hides no other.
+    let never = worth
+        .iter()
+        .take_while(|draft| rank::ties(others[0], draft))
+        .find_map(|draft| never_moved_to(ctx, &draft.scored, width_now, base));
+    let unprepared = worth
+        .iter()
+        .find(|draft| draft.unprepared)
+        .map(|draft| Finding {
+            kind: FindingKind::SlaveCannotFollow,
+            text: format!(
+                "{} would gain {}, and the slave does not look on {}: prepare the slave first",
+                draft.scored.channel,
+                shown(draft.scored.a - base, 3),
+                draft.scored.channel.control_mhz
+            ),
+        });
+    never.into_iter().chain(unprepared).collect()
+}
+
+/// A radar channel, or one narrower than the link's: its figures, and why it
+/// is shown and not offered. `None`: it is neither.
+fn never_moved_to(ctx: &Ctx, scored: &Scored, width_now: u32, base: f64) -> Option<Finding> {
+    let gain = shown(scored.a - base, 3);
     let radar = rules::radar_status_read(ctx.input, &scored.channel);
     if radar != Radar::NotRadar {
         // Unknown is treated as radar, and is never called radar.
@@ -296,14 +333,6 @@ fn top_not_offered(
                     String::new()
                 },
                 scored.channel.width_mhz
-            ),
-        })
-    } else if top.unprepared {
-        Some(Finding {
-            kind: FindingKind::SlaveCannotFollow,
-            text: format!(
-                "{} would gain {gain}, and the slave does not look on {}: prepare the slave first",
-                scored.channel, scored.channel.control_mhz
             ),
         })
     } else {
@@ -410,29 +439,29 @@ fn rows(ctx: &Ctx, current: &Draft, best: &Draft, achieved: Option<f64>) -> Vec<
     }
 
     // 4. Explained, both ways.
-    let a_cur = current.scored.a;
+    let predicted = current.scored.q;
     match achieved {
         None => held.push((
             4,
             "row 4 (explained): what the link achieves on its current channel is not known".to_string(),
         )),
-        Some(qach) if over(qach - a_cur, policy.explained_within) => held.push((
+        Some(qach) if over(qach - predicted, policy.explained_within) => held.push((
             4,
             format!(
                 "row 4 (explained): the surveys predict {} {:.3} worse than the link achieves on it \
-                 ({a_cur:.3} against {qach:.3}): they count something that does not hurt it",
+                 ({predicted:.3} against {qach:.3}): they count something that does not hurt it",
                 current.scored.channel,
-                qach - a_cur
+                qach - predicted
             ),
         )),
-        Some(qach) if over(a_cur - qach, policy.explained_within) => held.push((
+        Some(qach) if over(predicted - qach, policy.explained_within) => held.push((
             4,
             format!(
                 "row 4 (explained): the surveys predict {} {:.3} better than the link achieves on it \
-                 ({a_cur:.3} against {qach:.3}): the cause is something they did not see, or is not \
+                 ({predicted:.3} against {qach:.3}): the cause is something they did not see, or is not \
                  the channel",
                 current.scored.channel,
-                a_cur - qach
+                predicted - qach
             ),
         )),
         Some(_) => {}
@@ -583,11 +612,7 @@ fn finish(outcome: &mut Outcome, drafts: Vec<Draft>, order: &[usize]) {
         }
     }
     let mut rest: Vec<Draft> = slots.into_iter().flatten().collect();
-    rest.sort_by(|x, y| {
-        rank::a_millionths(y)
-            .cmp(&rank::a_millionths(x))
-            .then_with(|| key(&x.scored.channel).cmp(&key(&y.scored.channel)))
-    });
+    rest.sort_by(rank::by_a);
     candidates.extend(rest.into_iter().map(|draft| draft.scored));
     outcome.candidates = candidates;
 }

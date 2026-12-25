@@ -139,15 +139,18 @@ pub enum Decision {
 pub enum FindingKind {
     /// The worse direction is received at the end that cannot be surveyed.
     BlindBottleneck,
-    /// The surveys predict the current channel more than `explained_within`
-    /// worse than the link does on it.
+    /// The surveys predict the current channel (`q`) more than
+    /// `explained_within` worse than the link does on it.
     SurveysOverstate,
-    /// The best-scoring channel is a radar channel.
+    /// The best-scoring channel is a radar channel, and none that is offered
+    /// is as good.
     BestIsRadar,
-    /// The best-scoring channel is narrower than the link's.
+    /// The best-scoring channel is narrower than the link's, and none that is
+    /// offered is as good.
     NarrowerWouldServe,
-    /// The best-scoring channel is not in the slave's list; master only, what
-    /// a person must state.
+    /// The best channel that only the slave's list keeps from being offered,
+    /// where none that is offered is as good; master only, what a person must
+    /// state.
     SlaveCannotFollow,
     /// A survey's coverage is one frequency, or not known.
     SurveyCoveredOneChannel,

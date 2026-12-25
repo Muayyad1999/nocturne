@@ -224,6 +224,10 @@ impl<'a> EndEvidence<'a> {
                 .chain(input.own.iter().flat_map(|radio| radio.addresses.iter()))
                 .chain(also_left_out.iter()),
         );
+        // A survey can hear the link's own peer, as strong as the link is.
+        // Where nobody knows its address it cannot be taken out: the channel
+        // in use would read as drowned, and every other one as a gain.
+        let peer_unknown = Peer::new(&input.peer).is_empty();
         let mut surveys = Vec::new();
         let mut each = Vec::new();
         let mut heard = Vec::new();
@@ -242,6 +246,15 @@ impl<'a> EndEvidence<'a> {
             for network in &evidence.survey.networks {
                 if left_out.is_peer(&network.address) {
                     continue;
+                }
+                // A survey that was stored without its peer holds it no more.
+                if peer_unknown && evidence.survey.removed.is_empty() {
+                    fault.get_or_insert_with(|| {
+                        format!(
+                            "the address of the link's own peer is not known at the {name}, and a \
+                             network its survey decoded may be that peer"
+                        )
+                    });
                 }
                 heard.extend(
                     placements(network)

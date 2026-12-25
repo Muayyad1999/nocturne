@@ -17,7 +17,7 @@
 //! were given in: ties are grouped from the highest `A` down, each group
 //! anchored on its first, and every key is total.
 
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 
 use super::output::Class;
 use super::{Ctx, Draft, key, millionths};
@@ -105,8 +105,21 @@ pub(super) fn rank(ctx: &Ctx, drafts: &mut [Draft]) -> Vec<usize> {
 
 /// `A` in whole millionths: the order of every list of channels by `A`.
 /// `A` is finite wherever a channel was scored.
-pub(super) fn a_millionths(draft: &Draft) -> i64 {
+fn a_millionths(draft: &Draft) -> i64 {
     millionths(draft.scored.a).unwrap_or(i64::MIN)
+}
+
+/// Highest `A` first; of equal ones, the lowest channel.
+pub(super) fn by_a(x: &Draft, y: &Draft) -> Ordering {
+    a_millionths(y)
+        .cmp(&a_millionths(x))
+        .then_with(|| key(&x.scored.channel).cmp(&key(&y.scored.channel)))
+}
+
+/// Whether `lower` is as good as `higher`, which scores no less: no order by
+/// `A` tells them apart.
+pub(super) fn ties(higher: &Draft, lower: &Draft) -> bool {
+    a_millionths(higher).saturating_sub(a_millionths(lower)) <= TIE_MILLIONTHS
 }
 
 /// Nothing was decoded on it at every end that was surveyed, and some end

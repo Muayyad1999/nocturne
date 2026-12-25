@@ -87,7 +87,8 @@ pub struct EndInput {
     /// one survey that did not fail is observed; any other end is blind.
     pub surveys: Vec<EvidenceSurvey>,
     /// Every address of the peer's radios: never an interferer in a survey of
-    /// this end.
+    /// this end. Empty: not known, and then an end whose survey decoded a
+    /// network can score no channel, because that network may be the peer.
     pub peer: Vec<String>,
     /// The operator's other radios at this end's site, one entry for each
     /// radio however many virtual interfaces it has. Never the link's own two,

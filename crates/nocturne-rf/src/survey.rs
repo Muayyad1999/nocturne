@@ -171,6 +171,12 @@ impl Peer {
         }
     }
 
+    /// No address to know it by: nothing it sends can be told from an
+    /// interferer.
+    pub fn is_empty(&self) -> bool {
+        self.addresses.is_empty()
+    }
+
     /// Whether `address` is one of the peer's, whichever way a MAC is
     /// written (`AA:BB:..`, `aa-bb-..`, `aabb.cc..`).
     pub fn is_peer(&self, address: &str) -> bool {
