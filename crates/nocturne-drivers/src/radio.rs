@@ -13,7 +13,8 @@
 //!   "no radio" ([`says_absent`]). A stack that could not be listed fails the
 //!   whole read: a table without it would say that it is empty.
 //! * **A command may be run once for each radio** (`per: row`), with the
-//!   radio's `{interface}` in it.
+//!   radio's `{interface}` in it. What it reads, and what any other step adds,
+//!   goes to the rows of the step's own stack.
 //! * **What goes into a command is checked, and so is what comes out.** A
 //!   radio's name is free text on most platforms. It is put into a command
 //!   only when the whole of it matches the pattern the stack declares, and the
@@ -338,6 +339,18 @@ pub(crate) fn check_step(
         }
     }
 
+    // It would be left out on every device, for want of a row to add to.
+    if step.lists_stack().is_none() && !steps.iter().any(|step| step.lists_stack() == Some(stack)) {
+        problem(
+            if step.per.is_some() {
+                "per"
+            } else {
+                "merge_on"
+            },
+            format!("no step lists `{stack}`, so there is no row for this one to add to"),
+        );
+    }
+
     if step.per != Some(Per::Row) {
         if step.only_for.is_some() {
             problem(
@@ -392,12 +405,6 @@ pub(crate) fn check_step(
             format!(
                 "`{{interface}}` needs the pattern a name must match before it is put into a command: declare it in `radio.stacks.{stack}.values.interface`"
             ),
-        );
-    }
-    if !steps.iter().any(|step| step.lists_stack() == Some(stack)) {
-        problem(
-            "per",
-            format!("no step lists the radios of `{stack}`, so there is no row to run it for"),
         );
     }
     if let Some(condition) = &step.only_for {
@@ -510,6 +517,7 @@ collect:
     const WIRELESS: &str = "/interface wireless print detail proplist=name,frequency,disabled";
     const W60G: &str = "/interface w60g print detail proplist=name,frequency,disabled";
     const WIRELESS_PEERS: &str = "/interface wireless registration-table print detail";
+    const WIRELESS_COUNTERS: &str = "/interface wireless registration-table print stats";
     const W60G_PEERS: &str = "/interface w60g station print detail";
     const NO_WIRELESS: &str = "bad command name wireless (line 1 column 12)";
     const NO_W60G: &str = "bad command name w60g (line 1 column 12)";
@@ -692,7 +700,13 @@ collect:
             (
                 "      stack: wireless\n      absent: ['^bad command name wireless\\b']\n",
                 "      stack: w60g\n",
-                "collect.radio[1].per: no step lists the radios of `wireless`",
+                "collect.radio[1].per: no step lists `wireless`",
+            ),
+            // The same of any step that adds to rows and never makes one.
+            (
+                "registration-table print detail\n      stack: wireless\n      absent: ['^bad command name wireless\\b']\n",
+                "registration-table print detail\n      stack: wireless\n      merge_on: peer_mac\n",
+                "collect.radio_peers[0].merge_on: no step lists `wireless`, so there is no row",
             ),
             (
                 "      per: row\n",
@@ -875,6 +889,68 @@ collect:
                 "{step:?}"
             );
         }
+    }
+
+    /// The peers' counters, printed by a command of their own.
+    fn with_counters() -> String {
+        with(
+            "    - command: /interface w60g station print detail\n",
+            "    - command: /interface wireless registration-table print stats\n      stack: wireless\n      merge_on: peer_mac\n      parser: kv\n      map: {peer_mac: mac_address, signal_dbm: signal}\n    - command: /interface w60g station print detail\n",
+        )
+    }
+
+    /// It would be refused, on every router without the package.
+    #[tokio::test]
+    async fn a_step_that_adds_to_a_stack_is_not_run_where_the_device_has_no_such_stack() {
+        let mut device = Recorded::new()
+            .refusing(WIRELESS_PEERS, NO_WIRELESS)
+            .refusing(WIRELESS_COUNTERS, NO_WIRELESS)
+            .with(
+                W60G_PEERS,
+                "0 interface=\"wlan60-1\" mac-address=02:00:00:00:00:01\n",
+            );
+        let snapshot = collect(&with_counters(), &mut device, &[Kind::RadioPeers]).await;
+        assert_eq!(snapshot.problems, vec![]);
+        assert_eq!(snapshot.radio_peers.as_ref().map(Vec::len), Some(1));
+        assert_eq!(device.commands_run(), [WIRELESS_PEERS, W60G_PEERS]);
+        let step = snapshot
+            .steps
+            .iter()
+            .find(|step| step.command == WIRELESS_COUNTERS)
+            .unwrap();
+        assert!(
+            step.ok && step.skipped && step.error.is_none(),
+            "nothing to add is no failure: {step:?}"
+        );
+    }
+
+    /// One client in reach of both radios, and heard very differently by them.
+    #[tokio::test]
+    async fn what_a_step_reads_of_one_stack_is_not_said_of_another() {
+        let mut device = Recorded::new()
+            .with(
+                WIRELESS_PEERS,
+                "0 interface=\"wlan1\" mac-address=02:00:00:00:00:01\n",
+            )
+            .with(
+                W60G_PEERS,
+                "0 interface=\"wlan60-1\" mac-address=02:00:00:00:00:01\n",
+            )
+            .with(
+                WIRELESS_COUNTERS,
+                "0 mac-address=02:00:00:00:00:01 signal=-61\n",
+            );
+        let snapshot = collect(&with_counters(), &mut device, &[Kind::RadioPeers]).await;
+        assert_eq!(snapshot.problems, vec![]);
+        assert_eq!(
+            snapshot
+                .radio_peers
+                .iter()
+                .flatten()
+                .map(|peer| (peer.interface.as_str(), peer.signal_dbm))
+                .collect::<Vec<_>>(),
+            vec![("wlan1", Some(-61)), ("wlan60-1", None)]
+        );
     }
 
     #[tokio::test]

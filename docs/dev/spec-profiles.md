@@ -135,7 +135,10 @@ Semantics (write them into the module docs and `docs/profiles.md`):
   the word its menu has. Every step of `radio` and `radio_peers` has a
   `stack`, which must be a declared one, and no step of another kind has it.
   The collector writes it into each `radio` row the step lists (`map.stack` is
-  a load error); a `radio_peers` row has no such field.
+  a load error); a `radio_peers` row has no such field. A step that adds to
+  rows adds to those listed by a step of its own stack, and to no others. Where
+  that stack gave none it is not run, and is reported `ok` and `skipped`; that
+  no step lists its stack is a load error.
   * *A step that lists a stack* is one with neither `merge_on` nor `per`. These
     run before the other steps of the kind, in their order: a radio that does
     not answer costs the session, and must not cost a listing.

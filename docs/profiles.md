@@ -701,7 +701,7 @@ collect:
 
 | Key of a step | Meaning |
 |---|---|
-| `stack` | The stack the step reads. **Required** in the two radio kinds, and written into every row the step lists. |
+| `stack` | The stack the step reads. **Required** in the two radio kinds, and written into every radio the step lists. A step that adds to rows (`merge_on`) adds to those of its own stack, and is not run on a device where that stack has none. |
 | `absent` | Patterns for the answers that mean the device has no such stack. Only on a step that lists one. |
 | `per: row` | Run the command once for each radio of the stack, with the radio's name in place of `{interface}`, and add what it reads to that radio's row. Only in `radio`, and always with `merge_on: interface`. |
 | `for` | Which of those radios: an expression over the row so far (`for: enabled`). Without it, all of them. |

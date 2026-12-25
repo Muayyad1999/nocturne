@@ -25,7 +25,8 @@
 //!
 //! # How steps combine
 //!
-//! Steps of a kind run in order.
+//! Steps of a kind run in order; those that list a radio stack come first
+//! ([below](self#radio-stacks)).
 //!
 //! * A step **without** `merge_on` creates rows: its rows are appended.
 //! * A step **with** `merge_on: <field>` enriches rows: each of its rows is
@@ -39,6 +40,28 @@
 //! * `facts` and `health` are a single row: every row of every step is merged
 //!   into it, first value wins. A step that could not add anything — every
 //!   field it maps is already filled — is not run and reported as skipped.
+//!
+//! # Radio stacks
+//!
+//! Every step of `radio` and `radio_peers` reads one of the menus the platform
+//! keeps radios in, its `stack` ([`radio`](crate::radio)).
+//!
+//! * A step that lists a stack may name the answers that say the device has no
+//!   such menu (`absent`). The stack was read, then, and it is empty.
+//! * A stack that could not be listed fails the kind, also when the step is
+//!   `optional`: a table without it would say that the device has none of its
+//!   radios. The other stacks are still listed, to say which of them can be.
+//!   Nothing else is run: it would add to a table that is not stored, or list
+//!   the same stack in another way, and be shown what the first one had asked
+//!   to be left out.
+//! * A step that adds to rows adds to those of its own stack, and is not run
+//!   where that stack gave none: the device may not know the menu.
+//! * A `per: row` step runs its command once for each radio of its stack, with
+//!   the radio's name in it. A name that may not be put into the command is not
+//!   sent; the radio stays in the table, and a [`ProblemCode::Partial`] problem
+//!   names it.
+//! * Every stack is listed before anything else is asked, because a radio that
+//!   does not answer ends the session.
 //!
 //! # When things go wrong
 //!
@@ -61,6 +84,8 @@
 //!   without touching the device.
 //! * Once the session is lost (timeout, disconnect), the remaining steps are
 //!   not attempted.
+//! * Problems and the errors of steps quote what the device printed. Whatever
+//!   `config.secrets` finds in it is written `********` there.
 //!
 //! Interface names are canonicalised with [`ifname::long`] in every model
 //! field that holds one of the device's own interfaces, so that `Gi1/0/1`
@@ -250,7 +275,8 @@ pub struct StepReport {
     pub rows: usize,
     pub error: Option<String>,
     pub elapsed_ms: u64,
-    /// An optional step that failed, or a step that was not run because it had nothing to add.
+    /// An optional step that failed, or a step that was not run because it had
+    /// nothing to add or because a radio stack could not be listed.
     pub skipped: bool,
 }
 
@@ -574,6 +600,9 @@ impl Collector {
         let single = kind.is_single_row();
 
         let mut rows: Vec<Row> = Vec::new();
+        // The radio stack each of them was listed in: what a step adds, it
+        // adds to the rows of its own. In the other kinds nothing has one.
+        let mut stacks: Vec<Option<&str>> = Vec::new();
         // Whether a step that creates rows has succeeded.
         let mut created = false;
         let mut failures: Vec<String> = Vec::new();
@@ -640,10 +669,21 @@ impl Collector {
                 snapshot.steps.push(report);
                 continue;
             }
+            // Where its stack gave no rows a step has nothing to add to, and
+            // the device may not know the menu it would ask.
+            if step.stack.is_some()
+                && step.lists_stack().is_none()
+                && !stacks.contains(&step.stack.as_deref())
+            {
+                report.ok = true;
+                report.skipped = true;
+                snapshot.steps.push(report);
+                continue;
+            }
             if step.per.is_some() && run.row.is_none() {
-                let radios = self.per_row(platform, step, &rows, facts);
+                let radios = self.per_row(platform, step, &rows, &stacks, facts);
                 if radios.is_empty() {
-                    // The device has no radio this step is for.
+                    // Its `for` picks none of them.
                     report.ok = true;
                     report.skipped = true;
                     snapshot.steps.push(report);
@@ -716,7 +756,13 @@ impl Collector {
                         }
                         count
                     } else if let Some(key) = step.merge_on.as_deref() {
-                        let (merged, offered) = merge(&mut rows, mapped.rows, key, &names, &model);
+                        let mut own: Vec<&mut Row> = rows
+                            .iter_mut()
+                            .zip(&stacks)
+                            .filter(|(_, stack)| **stack == step.stack.as_deref())
+                            .map(|(row, _)| row)
+                            .collect();
+                        let (merged, offered) = merge(&mut own, mapped.rows, key, &names, &model);
                         if merged == 0 && offered > 0 {
                             unmerged.push(format!(
                                 "`{command}` read {} but none of them matched an existing row on `{key}`",
@@ -727,6 +773,7 @@ impl Collector {
                     } else {
                         let count = mapped.rows.len();
                         rows.extend(mapped.rows);
+                        stacks.resize(rows.len(), step.lists_stack());
                         created = true;
                         count
                     };
@@ -867,11 +914,12 @@ impl Collector {
         platform: &Platform,
         step: &CollectStep,
         rows: &[Row],
+        stacks: &[Option<&str>],
         facts: Option<&Value>,
     ) -> Vec<(usize, String, Result<String, String>)> {
         let mut radios = Vec::new();
-        for (at, row) in rows.iter().enumerate() {
-            if row.get("stack").and_then(Value::as_str) != step.stack.as_deref() {
+        for (at, (row, stack)) in rows.iter().zip(stacks).enumerate() {
+            if *stack != step.stack.as_deref() {
                 continue;
             }
             // Without a name there is nothing to ask for, and the row itself is
@@ -1280,7 +1328,13 @@ fn extend_list(current: &mut Value, incoming: Value) {
 /// exactly how a step can look fine for months while contributing nothing —
 /// the key is wrong, or the names normalise differently, or the output came
 /// from a different device than the rows it was meant to enrich.
-fn merge(rows: &mut [Row], new: Vec<Row>, key: &str, names: &Names, model: &Row) -> (usize, usize) {
+fn merge(
+    rows: &mut [&mut Row],
+    new: Vec<Row>,
+    key: &str,
+    names: &Names,
+    model: &Row,
+) -> (usize, usize) {
     let mut targets: HashMap<String, Vec<usize>> = HashMap::new();
     for (position, row) in rows.iter().enumerate() {
         if let Some(value) = row.get(key).filter(|value| !is_blank(value)) {
@@ -1308,12 +1362,12 @@ fn merge(rows: &mut [Row], new: Vec<Row>, key: &str, names: &Names, model: &Row)
         merged += group.len();
         if group.len() == positions.len() {
             for (position, row) in positions.iter().zip(group) {
-                fill(&mut rows[*position], row, model);
+                fill(rows[*position], row, model);
             }
         } else {
             for row in group {
                 for position in positions {
-                    fill(&mut rows[*position], row.clone(), model);
+                    fill(rows[*position], row.clone(), model);
                 }
             }
         }
@@ -2594,7 +2648,7 @@ collect:
         // The same listing parsed twice: two rows are called Gi0/2 and each keeps its own counters.
         let mut existing = rows(json!([{"name": "Gi0/1"}, {"name": "Gi0/2"}, {"name": "Gi0/2"}]));
         let merged = merge(
-            &mut existing,
+            &mut existing.iter_mut().collect::<Vec<_>>(),
             rows(json!([
                 {"name": "Gi0/2", "mtu": 1500},
                 {"name": "Gi0/1", "mtu": 9000},
@@ -2621,7 +2675,7 @@ collect:
         // One row per key on one side only: every new row goes into every row with that key.
         let mut existing = rows(json!([{"name": "Vlan10"}, {"name": "Vlan10"}]));
         let merged = merge(
-            &mut existing,
+            &mut existing.iter_mut().collect::<Vec<_>>(),
             rows(json!([{"name": "Vl10", "ipv4": ["10.0.0.1/24"]}])),
             "name",
             &names,
