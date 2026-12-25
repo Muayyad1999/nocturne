@@ -275,7 +275,8 @@ export function link({ slave: slaveSeed, ...rest }: LinkSeed): StoredLink {
     seen_as: status.end.seen_as,
     manageable: status.end.manageable,
     reach: way.reach,
-    signal_dbm: status.peer?.signal_dbm ?? null,
+    // What an end does not say itself, the other one often reports.
+    signal_dbm: status.peer?.signal_dbm ?? ends.find((other) => other !== status)?.peer?.remote_signal_dbm ?? null,
     snr_db: status.peer?.snr_db ?? null,
     quality_pct: status.peer?.quality_kind === 'ccq' ? (status.peer.tx_quality_pct ?? null) : null,
     read_at: status.read_at,
@@ -615,8 +616,8 @@ export function smallWorld(): StoredLink[] {
       id: 'rl-lab',
       lab: true,
       state: 'executing',
-      master: { name: 'lab-w1', device_id: 'd-lab1', mac: '02:00:00:00:00:01', site: '' },
-      slave: { name: 'lab-w2', device_id: 'd-lab2', mac: '02:00:00:00:00:02', site: '' },
+      master: { name: 'lab-w1', device_id: 'd-lab1', mac: '02:00:00:00:00:01', site: '', unverified: false },
+      slave: { name: 'lab-w2', device_id: 'd-lab2', mac: '02:00:00:00:00:02', site: '', unverified: false },
       moves: [],
     }),
   ];

@@ -52,7 +52,7 @@ export function EvidencePanel({
     {
       id: 'end',
       header: 'End',
-      width: 140,
+      width: 130,
       sortValue: (row) => row.end,
       cell: (row) => names[row.end === 'master' ? 0 : 1],
     },
@@ -75,21 +75,21 @@ export function EvidencePanel({
     {
       id: 'kind',
       header: 'Measured',
-      width: 120,
+      width: 110,
       sortValue: (row) => MEASURES[row.measures].label,
       cell: (row) => <span title={MEASURES[row.measures].detail}>{MEASURES[row.measures].label}</span>,
     },
     {
       id: 'coverage',
       header: 'Coverage',
-      width: 150,
+      width: 164,
       cell: (row) => (
         <span title={row.covered.known ? row.covered.control_mhz.join(', ') : 'What it walked cannot be shown, so it rules no channel in.'}>
           {coverageText(row)}
         </span>
       ),
     },
-    { id: 'outage', header: 'Outage', width: 170, sortValue: (row) => row.outage_s ?? null, cell: outageText },
+    { id: 'outage', header: 'Outage', width: 176, sortValue: (row) => row.outage_s ?? null, cell: outageText },
     {
       id: 'result',
       header: 'Result',

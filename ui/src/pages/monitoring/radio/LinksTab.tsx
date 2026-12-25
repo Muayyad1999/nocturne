@@ -151,10 +151,7 @@ export function LinksTab() {
 
   const coverage = links.page?.coverage.devices ?? [];
   const nothing = links.rows.length === 0 && !links.isPending && !filtered;
-  const unverified = links.rows.filter((row) => row.unverified);
-  // Every link but those of the labs is the usual case, and is said once.
-  const real = links.rows.filter((row) => !row.lab);
-  const marked = unverified.length > 0 && unverified.length < real.length;
+  const unverified = whichUnverified(links.rows);
   const counts = status.data;
   const stateLabel = (value: LinkState) => {
     const count = { proposal: counts?.proposals, held: counts?.held, probation: counts?.in_probation }[value as string];
@@ -254,18 +251,7 @@ export function LinksTab() {
           <TimeAgo at={links.readAt} />.
         </p>
       )}
-      {unverified.length > 0 && (
-        <Unverified
-          what={counts?.unverified}
-          some={
-            marked
-              ? 'It concerns the links marked unchecked.'
-              : unverified.length < links.rows.length
-                ? 'It concerns every link that is not in a lab.'
-                : undefined
-          }
-        />
-      )}
+      {unverified !== 'none' && <Unverified what={counts?.unverified} some={CONCERNS[unverified]} />}
 
       {nothing ? (
         // No table: ten empty columns are wider than the page, and what is
@@ -300,7 +286,7 @@ export function LinksTab() {
         <LinksTable
           rows={rows}
           loading={links.isPending}
-          markUnverified={marked}
+          markUnverified={unverified === 'some'}
         />
       )}
       <Missing missing={links.missing} shown={links.rows.length} onRetry={links.refetch} />
@@ -317,6 +303,20 @@ export function LinksTab() {
     </>
   );
 }
+
+type Which = 'none' | 'all' | 'all_but_labs' | 'some';
+
+/** Said once where it can be, so that a mark in a row means that this row is unlike its neighbours. */
+function whichUnverified(rows: readonly LinkSummary[]): Which {
+  if (!rows.some((row) => row.unverified)) return 'none';
+  if (rows.every((row) => row.unverified)) return 'all';
+  return rows.every((row) => row.unverified !== row.lab) ? 'all_but_labs' : 'some';
+}
+
+const CONCERNS: Partial<Record<Which, string>> = {
+  all_but_labs: 'It concerns every link that is not in a lab.',
+  some: 'It concerns the links marked unchecked.',
+};
 
 /** Everything a person may know a link by. */
 function matches(row: LinkSummary, wanted: string): boolean {
@@ -356,7 +356,7 @@ function LinksTable({
     {
       id: 'link',
       header: 'Link',
-      width: 206,
+      width: 200,
       required: true,
       sortValue: (row) => row.name,
       cell: (row) => (
@@ -376,14 +376,14 @@ function LinksTable({
     {
       id: 'state',
       header: 'State',
-      width: 232,
+      width: 246,
       sortValue: (row) => STATE_ORDER.indexOf(row.state),
       cell: (row) => <State row={row} />,
     },
     {
       id: 'ends',
       header: 'Master, then slave',
-      width: 226,
+      width: 218,
       sortValue: (row) => endText(row.master),
       cell: (row) => <Two first={<End role="Master" end={row.master} />} second={<End role="Slave" end={row.slave} />} />,
     },
@@ -588,9 +588,7 @@ function State({ row }: { row: LinkSummary }) {
       : row.state === 'probation'
         ? 'Compared with the old channel'
         : evaluation
-          ? evaluation.ok
-            ? `${DECIDED[evaluation.decision]} ${formatRelative(evaluation.at)}`
-            : `Evaluation failed ${formatRelative(evaluation.at)}`
+          ? `Evaluated ${formatRelative(evaluation.at)}: ${evaluation.ok ? DECIDED[evaluation.decision] : 'it failed'}`
           : 'Not evaluated';
   return (
     <Two
@@ -606,9 +604,9 @@ function State({ row }: { row: LinkSummary }) {
 
 /** What the latest evaluation came to, for a link whose state is not that itself. */
 const DECIDED: Record<Decision, string> = {
-  proposal: 'A move was proposed',
-  stay: 'Found to be best where it is',
-  held: 'Evaluated while held',
+  proposal: 'a move is proposed',
+  stay: 'stay on this channel',
+  held: 'held',
 };
 
 /** From the row where the backend sends it there, else asked for: only the rows in view are. */

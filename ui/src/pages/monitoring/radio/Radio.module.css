@@ -240,7 +240,7 @@
 .unverified {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: flex-start;
   gap: var(--sp-4) var(--sp-8);
   margin: 0;
   padding: var(--sp-6) var(--sp-12);
@@ -249,6 +249,11 @@
   background: var(--warn-soft);
   color: var(--text-1);
   font-size: var(--fs-12);
+}
+
+.unverified > svg {
+  flex: none;
+  margin-top: 2px;
 }
 
 /* Beside its icon also where it takes several lines. */
@@ -347,7 +352,7 @@
   font-size: var(--fs-12);
 }
 
-.figureNote {
+.figure dd[data-note] {
   color: var(--text-3);
   font-size: var(--fs-11);
 }

@@ -38,7 +38,6 @@ const COLUMNS: readonly TableColumn<Move>[] = [
   {
     id: 'by',
     header: 'By',
-    width: 260,
     sortValue: (move) => (isFirstSeen(move) ? null : MOVED_BY[move.by]),
     cell: (move) =>
       isFirstSeen(move) ? (
@@ -81,6 +80,7 @@ const COLUMNS: readonly TableColumn<Move>[] = [
   {
     id: 'outcome',
     header: 'Outcome',
+    width: 230,
     cell: (move) => {
       const outcome = move.outcome ? airText(move.outcome) : '';
       return <span title={outcome}>{outcome}</span>;

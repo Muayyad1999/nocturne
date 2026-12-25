@@ -57,6 +57,7 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
   const canPrepare = useHasMethod('radio.prepare.propose') === true;
   const canRemove = useHasMethod('radio.guard.remove.propose') === true;
   const left = leftovers(ledger, detail, side);
+  const figures = figuresOf(status, other, names[side === 0 ? 1 : 0]);
   const requests: AskEntry[] = [
     ...(canSurvey
       ? [
@@ -130,8 +131,9 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
           </p>
         ) : (
           <p className={styles.text}>
-            Not in the inventory, so nothing is read from this end. What stands here is what {names[side === 0 ? 1 : 0]}{' '}
-            reports of it. <Link to="/devices">Add the device</Link> to read it too.
+            Not in the inventory, so nothing is read from this end
+            {figures.length > 0 && ` and what stands here is what ${names[side === 0 ? 1 : 0]} reports of it`}.{' '}
+            <Link to="/devices">Add the device</Link> to read it too.
           </p>
         )}
 
@@ -147,25 +149,27 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
           </p>
         )}
 
-        <dl className={styles.figures}>
-          {figuresOf(status, other, names[side === 0 ? 1 : 0]).map((figure) => (
-            <div key={figure.label} className={styles.figure}>
-              <dt>{figure.label}</dt>
-              {figure.value === undefined ? (
-                <dd data-absent="">{figure.why}</dd>
-              ) : typeof figure.value === 'string' ? (
-                <dd>{figure.value}</dd>
-              ) : (
-                figure.value.map((line) => (
-                  <dd key={line} data-way="">
-                    {line}
-                  </dd>
-                ))
-              )}
-              {figure.note && <span className={styles.figureNote}>{figure.note}</span>}
-            </div>
-          ))}
-        </dl>
+        {figures.length > 0 && (
+          <dl className={styles.figures}>
+            {figures.map((figure) => (
+              <div key={figure.label} className={styles.figure}>
+                <dt>{figure.label}</dt>
+                {figure.value === undefined ? (
+                  <dd data-absent="">{figure.why}</dd>
+                ) : typeof figure.value === 'string' ? (
+                  <dd>{figure.value}</dd>
+                ) : (
+                  figure.value.map((line) => (
+                    <dd key={line} data-way="">
+                      {line}
+                    </dd>
+                  ))
+                )}
+                {figure.note && <dd data-note="">{figure.note}</dd>}
+              </div>
+            ))}
+          </dl>
+        )}
 
         <ReachFacts detail={detail} side={side} />
         <RadioFacts detail={detail} side={side} />

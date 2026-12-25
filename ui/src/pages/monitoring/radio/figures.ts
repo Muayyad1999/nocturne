@@ -21,13 +21,10 @@ export interface EndFigure {
   why?: string;
 }
 
-/** Why an end has no figure from its own peer row. */
-function whyAbsent(figure: Figure, status: EndStatus): string {
-  const { end, radio, peer, read_error, not_available } = status;
+/** Why an end has no figure from its own peer row. What went wrong with a read is said once, above the figures. */
+function whyAbsent(figure: Figure, { radio, peer, not_available }: EndStatus): string {
   if (radio && doesNotExist(figure, not_available)) return `No such figure on ${stackText(radio)}`;
-  if (end.manageable === 'not_in_inventory') return 'Not in the inventory';
   if (radio && !peer && radio.peers === 0) return 'No peer is registered';
-  if (read_error && !radio) return 'The read failed';
   return 'Not read';
 }
 
@@ -69,6 +66,8 @@ export function figuresOf(status: EndStatus, other: EndStatus, otherName: string
       : told?.remote_signal_dbm != null
         ? { label: 'Signal it receives', value: dbm(told.remote_signal_dbm), note: reported }
         : { label: 'Signal it receives', why: whyAbsent('signal', status) };
+  // Nobody asks it anything: all there is to say of it is what it told the other end.
+  if (status.end.manageable === 'not_in_inventory') return signal.value === undefined ? [] : [signal];
 
   const floor = radio?.noise_floor_dbm ?? peer?.noise_floor_dbm;
   const quality =
@@ -98,7 +97,7 @@ export function figuresOf(status: EndStatus, other: EndStatus, otherName: string
             value: megahertz(radio.frequency_mhz),
             note: radio.role === 'slave' ? 'a slave has no width of its own' : 'its width was not read',
           }
-        : { label: 'Channel', why: radio || status.end.manageable !== 'not_in_inventory' ? whyChannel(status) : 'Not in the inventory' },
+        : { label: 'Channel', why: 'Not read' },
     floor != null
       ? { label: 'Noise floor', value: dbm(floor) }
       : { label: 'Noise floor', why: whyAbsent('noise', status) },
@@ -108,8 +107,4 @@ export function figuresOf(status: EndStatus, other: EndStatus, otherName: string
     // Not every protocol measures it and nothing here rests on it: shown where it is.
     ...(peer?.distance_m != null ? [{ label: 'Distance', value: kilometres(peer.distance_m) }] : []),
   ];
-}
-
-function whyChannel({ radio, read_error }: EndStatus): string {
-  return read_error && !radio ? 'The read failed' : 'Not read';
 }

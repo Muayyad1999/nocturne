@@ -59,13 +59,16 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
-test('a link seen on a phone', async ({ page }) => {
+test('a phone', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 900 });
   const world = new RadioWorld();
   const backend = await world.serve(page);
   await openApp(page, '/monitoring/radio?link=rl-tower', { backend, theme: 'dark', navCollapsed: true });
   await linkPage(page);
   await shoot(page, 'dark', 'link-420', 6400);
+  await openApp(page, '/monitoring/radio', { backend, theme: 'dark', navCollapsed: true });
+  await page.getByRole('link', { name: 'TOWER-A to TOWER-B' }).waitFor();
+  await shoot(page, 'dark', 'list-420', 1400);
 });
 
 test('the other links', async ({ page }) => {
