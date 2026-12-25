@@ -99,9 +99,7 @@ function usePressGuard(target: string, opening?: RefObject<boolean>) {
       // A click from the keyboard has no press before it (`detail` is 0).
       const began = event.detail === 0 ? target : (pressedOn.current ?? target);
       pressedOn.current = null;
-      if (performance.now() - since.current >= PRESS_GUARD_MS && began === target) return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (performance.now() - since.current < PRESS_GUARD_MS || began !== target) event.stopPropagation();
     },
   };
 }

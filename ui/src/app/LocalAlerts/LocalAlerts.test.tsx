@@ -188,6 +188,20 @@ describe('local alerts in the shell', () => {
     }
   });
 
+  it('play what waited once "Turn on sound here" is pressed, also by a screen reader, which sends a click alone', async () => {
+    await openPage();
+    await announce(firing());
+    await pass(3_000);
+    const offer = () => [...(strip()?.querySelectorAll('button') ?? [])].find((found) => found.textContent === 'Turn on sound here');
+    expect(audio.made).toHaveLength(0);
+    activation.use();
+    await act(async () => void offer()!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    await pass(0);
+    expect(audio.frequencies().slice(0, 2)).toEqual([960, 770]);
+    expect(offer()).toBeUndefined();
+    expect(strip()?.textContent).toContain('Rang here 1 of 10 times');
+  });
+
   it('on a screen that asks to play without a click, say that this browser does not allow it', async () => {
     window.localStorage.setItem('nocturne.screen', JSON.stringify({ ...DEFAULT_PREFS, start_without_click: true }));
     audio = fakeAudio({ allowed: false });

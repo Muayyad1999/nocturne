@@ -221,11 +221,22 @@ describe('the strip', () => {
     expect(assertive()?.textContent).toBe('High alert: Uplink errors');
   });
 
+  it('marks a simulated device as one and a real one not, and keeps in reach the words a narrow window cuts', async () => {
+    await startScreen();
+    await announce(firing({ severity: 'high', title: 'Uplink errors on the far side', device: 'AS1' }));
+    expect(strip()?.textContent).not.toContain('LAB');
+    for (const words of ['Uplink errors on the far side', 'AS1', 'Ringing']) {
+      expect(strip()?.querySelector(`[title="${words}"]`)?.textContent).toBe(words);
+    }
+    await announce(firing({ title: 'Core switch is not answering', device: 'R1', lab: true }));
+    expect(strip()?.querySelector('[data-lab]')?.textContent).toBe('CriticalCore switch is not answeringR1LABRinging');
+  });
+
   it('a press that began on another line does nothing, however long it was held', async () => {
     const started = await startScreen();
     await announce(firing({ severity: 'high', title: 'Uplink errors' }), 1_000);
     const press = (target: Element) => target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-    const release = (target: Element) => target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    const release = (target: Element, detail = 1) => target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
 
     act(() => void press(button('Silence here', strip()!)));
     const worse = firing({ severity: 'critical', title: 'Core switch is not answering' });
@@ -238,6 +249,22 @@ describe('the strip', () => {
       release(button('Silence here', strip()!));
     });
     expect(readSilenced(started.storage)).toEqual({ [worse.id]: 'silenced' });
+
+    // One let go beside the button is over: the next, from the keyboard, counts for the alert it is on.
+    act(() => void press(button('Dismiss here', strip()!)));
+    const worst = firing({ severity: 'critical', title: 'The core has lost its power' });
+    await announce(worst, 1_000);
+    act(() => void release(button('Silence here', strip()!), 0));
+    expect(readSilenced(started.storage)).toEqual({ [worse.id]: 'silenced', [worst.id]: 'silenced' });
+    // And so does a click with no press before it, as some assistive software makes one.
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    act(() => {
+      press(button('Dismiss here', strip()!));
+      release(button('Dismiss here', strip()!));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    act(() => void release(button('Dismiss here', strip()!)));
+    expect(readSilenced(started.storage)).toEqual({ [worse.id]: 'dismissed', [worst.id]: 'dismissed' });
   });
 
   it('an alert storm takes away neither Mute here nor the list, only the buttons of the line that changed', async () => {
@@ -266,8 +293,11 @@ describe('the strip', () => {
     const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const choose = (label: string) => {
       act(() => button('Mute here', strip()!).click());
-      expect(document.querySelector('[role="menu"]')?.textContent).toContain('Sound and speech on this screen only');
+      const menu = document.querySelector('[role="menu"]');
+      expect(menu?.getAttribute('aria-label')).toBe('Mute this screen');
+      expect(menu?.textContent).toContain('Sound and speech on this screen only');
       const choice = items().find((item) => item.textContent === label);
+      expect(items().some((item) => item.textContent === 'Unmute this screen')).toBe(getThisScreen().muted_until !== null);
       if (!choice) throw new Error(`"${label}" is not among: ${items().map((item) => item.textContent).join(', ')}`);
       act(() => choice.click());
     };
@@ -331,8 +361,13 @@ describe('the strip', () => {
       expect.stringContaining('Fan speed high'),
       expect.stringContaining('Uplink errors'),
     ]);
-    expect(rows()[2]?.textContent).toContain('Resolved');
+    expect(rows()[2]?.querySelector('[id] > [data-tone="ok"]')?.textContent).toBe('Resolved');
     expect(rows().map((row) => row.getAttribute('data-tone'))).toEqual(['crit', 'crit', 'ok']);
+    expect(rows().map((row) => [...row.querySelectorAll('button')].map((found) => found.textContent))).toEqual([
+      ['Acknowledge…', 'Silence here', 'Open'],
+      ['Acknowledge…', 'Silence here', 'Open'],
+      ['Open'],
+    ]);
     // Each button says which alert it is for.
     const silence = button('Silence here', rows()[1]!);
     const described = silence.getAttribute('aria-describedby') ?? '';
@@ -407,6 +442,8 @@ describe('the strip', () => {
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(strip()?.textContent).toContain('Test of Nocturne screens — no device is in trouble');
     expect(strip()?.getAttribute('data-tone')).toBe('info');
+    expect(strip()?.querySelector('[data-tone="info"]')?.textContent).toBe('Test');
+    expect([...strip()!.querySelectorAll('button')].map((found) => found.textContent)).toEqual(['Turn on sound here', 'Dismiss', 'Mute here']);
     expect(strip()?.textContent).toContain('No sound yet: this browser plays sound only after you click on the page.');
     expect(button('Turn on sound here', strip()!)).toBeTruthy();
     act(() => button('Dismiss', strip()!).click());
@@ -415,6 +452,16 @@ describe('the strip', () => {
     act(() => started.click());
     for (let index = 0; index < 14; index += 1) await announce(firing({ severity: 'high' }), 3_000);
     expect(strip()?.textContent).toContain('2 alerts made no sound: too many at once');
+    expect(() => button('Turn on sound here', strip()!)).toThrow();
+  });
+
+  it('offers to turn sound on once, however many alerts wait for it', async () => {
+    await startScreen({ desktop: false });
+    for (const title of ['Uplink errors', 'Fan speed high']) await announce(firing({ title }), 1_000);
+    act(() => button('1 more needs attention', strip()!).click());
+    expect(list()?.querySelectorAll('li')).toHaveLength(2);
+    const offers = [...document.querySelectorAll('button')].filter((found) => found.textContent === 'Turn on sound here');
+    expect(offers).toEqual([button('Turn on sound here', strip()!)]);
   });
 
   // Rendering 230 rows takes a second or two of a processor, and a machine that builds something else has less to give.
