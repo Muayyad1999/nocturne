@@ -358,6 +358,7 @@ crates/nocturne-drivers/tests/profiles/<profile_id>/
   detect.yml             # banners / sysDescr / sysObjectID / probe outputs that must (or must not) select this profile
   captures/<case>/       # one directory per recorded device
     <command slug>.txt   #   raw output of each command the collectors run (real captures; note the source in SOURCE.md)
+    <command slug>@<interface>.txt   #   the same of a command run for one radio (`per: row`)
     expect.yml           #   expected model data per kind (exact row count; listed fields must match exactly),
                          #   and `origin: recorded | documented | synthetic` (recorded unless stated)
   config/<case>.txt      # a real running-config: must survive clean_config idempotently, parse with the profile's syntax,
