@@ -12,7 +12,7 @@ import { createElection } from './election';
 import { fakeLocks, fakeStorage, fullStorage } from './fakes.fixture';
 import { firing, screenChannel, screenHarness, T0, type Harness } from './harness.fixture';
 import { HEARD_KEY, SILENCED_KEY } from './memory';
-import { RETRY_MIN_MS } from './runtime';
+import { agoText, RETRY_MIN_MS } from './runtime';
 
 const MINUTE = 60_000;
 const SPEAKS = [screenChannel('builtin.screens', {}, { speak: true })];
@@ -297,6 +297,21 @@ describe("the strip's lines", () => {
     expect(screen.status(muted.id)).toBe(`Announced at ${localTime(T0)}, made no sound here`);
   });
 
+  it('how long ago it rang is said in the largest unit that fits', () => {
+    const [second, hour] = [1_000, 60 * MINUTE];
+    expect([-5 * second, 0, 59 * second, MINUTE, 59.9 * MINUTE, hour, 47.9 * hour, 48 * hour, 80 * hour].map(agoText)).toEqual([
+      'just now',
+      'just now',
+      'just now',
+      '1 min ago',
+      '59 min ago',
+      '1 h ago',
+      '47 h ago',
+      '2 d ago',
+      '3 d ago',
+    ]);
+  });
+
   it('many new alerts are announced to a screen reader as the first and how many more', async () => {
     const many = Array.from({ length: 40 }, (_, index) => firing({ severity: 'high', title: `Uplink ${index} is down`, device: `AS${index}` }));
     const worst = firing({ severity: 'critical', title: 'Core is not answering', device: 'CORE-SW1' });
@@ -343,6 +358,7 @@ describe('a test of a channel', () => {
     expect(screen.lines()).toMatchObject([
       { kind: 'test', status: 'Test of Nocturne screens — no device is in trouble', silence: 'No sound yet: this browser plays sound only after you click on the page.', heldBack: true },
     ]);
+    expect(screen.store.getState().announcement).toMatchObject({ text: 'Test of Nocturne screens, no device is in trouble', assertive: false });
     expect(screen.frequencies()).toEqual([]);
     screen.click();
     await pass(0);

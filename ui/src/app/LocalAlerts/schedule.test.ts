@@ -7,8 +7,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineClock } from './clock';
 import { HEARD_KEY } from './memory';
-import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
-import { dueSlot, slotAt } from './schedule';
+import { DEFAULT_SCREEN, firing, screenChannel, screenHarness, T0 } from './harness.fixture';
+import { AHEAD_MS, dueSlot, FRESH_MS, settleHeard, slotAt, slotCount, slotMoment, slotOutsideSnooze, snoozedAt, soundStopped } from './schedule';
 
 const MINUTE = 60_000;
 const EVERY_MINUTE_THREE_TIMES = [screenChannel('builtin.screens', {}, { repeat_every_s: 60, repeat_max: 3 })];
@@ -20,6 +20,67 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('the slots of an alert', () => {
+  const critical = firing({ severity: 'critical', notified_at: T0 });
+
+  it('are one for a channel that never repeats, for one that rings once, and below the severity repeats are for', () => {
+    for (const [settings, severity] of [
+      [{ ...DEFAULT_SCREEN, repeat_every_s: 0 }, 'critical'],
+      [{ ...DEFAULT_SCREEN, repeat_max: 1 }, 'critical'],
+      [DEFAULT_SCREEN, 'high'],
+    ] as const) {
+      const alert = { ...critical, severity };
+      expect(slotCount(alert, settings)).toBe(1);
+      // It sounds in the two minutes after its notice, and then no more; its sound did not "stop", it rang.
+      expect([0, FRESH_MS - 1, FRESH_MS, 5 * MINUTE].map((ms) => slotAt(alert, settings, T0 + ms))).toEqual([0, 0, null, null]);
+      expect(soundStopped(alert, settings, T0 + 5 * MINUTE, { slot: 0, rang: 1, at: T0 })).toBe(false);
+    }
+    expect(slotCount(critical, DEFAULT_SCREEN)).toBe(10);
+    // Repeats for high and worse are for high too.
+    expect(slotCount({ severity: 'high' }, { ...DEFAULT_SCREEN, repeat_min_severity: 'high' })).toBe(10);
+    expect(slotCount({ severity: 'medium' }, { ...DEFAULT_SCREEN, repeat_min_severity: 'high' })).toBe(1);
+  });
+
+  it('do not exist for an alert nobody was told of', () => {
+    const untold = { ...critical, notified_at: null };
+    expect(slotAt(untold, DEFAULT_SCREEN, T0)).toBeNull();
+    expect(slotMoment(untold, DEFAULT_SCREEN, 1)).toBeNull();
+    expect(dueSlot(untold, DEFAULT_SCREEN, T0, undefined)).toBeNull();
+    expect(soundStopped(untold, DEFAULT_SCREEN, T0, undefined)).toBe(false);
+  });
+
+  it('pass in silence while a snooze covers their moment, the one it ends at excepted', () => {
+    const snoozed = { ...critical, snoozed_until: T0 + 2 * MINUTE };
+    expect(slotMoment(critical, DEFAULT_SCREEN, 2)).toBe(T0 + 2 * MINUTE);
+    expect([0, 1, 2, 3].map((slot) => slotOutsideSnooze(snoozed, DEFAULT_SCREEN, slot))).toEqual([false, false, true, true]);
+    expect([0, 1, 2].map((slot) => slotOutsideSnooze(critical, DEFAULT_SCREEN, slot))).toEqual([true, true, true]);
+    expect([-1, 0].map((ms) => snoozedAt(snoozed, T0 + 2 * MINUTE + ms))).toEqual([true, false]);
+    expect(snoozedAt(critical, T0)).toBe(false);
+    expect(dueSlot(snoozed, DEFAULT_SCREEN, T0 + 2 * MINUTE - 1, undefined)).toBeNull();
+    expect(dueSlot(snoozed, DEFAULT_SCREEN, T0 + 2 * MINUTE, undefined)).toBe(2);
+  });
+
+  it('are put right when they were counted by a clock minutes ahead, and left alone when it was only a moment', () => {
+    const heard = (slot: number) => ({ slot, rang: 1, at: T0 });
+    const now = T0 + 1.5 * MINUTE;
+    expect(settleHeard(critical, DEFAULT_SCREEN, now, heard(4))).toEqual({ slot: 1, rang: 1, at: T0 });
+    // Played by another tab whose estimate is a hair ahead of this one's.
+    const early = T0 + 2 * MINUTE - AHEAD_MS;
+    expect(settleHeard(critical, DEFAULT_SCREEN, early, heard(2))).toEqual(heard(2));
+    expect(settleHeard(critical, DEFAULT_SCREEN, now, heard(0))).toEqual(heard(0));
+    expect(settleHeard(critical, DEFAULT_SCREEN, now, undefined)).toBeUndefined();
+    expect(settleHeard(critical, DEFAULT_SCREEN, T0 + 20 * MINUTE, heard(9))).toEqual(heard(9));
+  });
+
+  it('have stopped once the last is over or done with', () => {
+    const last = { slot: 9, rang: 10, at: T0 + 9 * MINUTE };
+    expect(soundStopped(critical, DEFAULT_SCREEN, T0 + 9 * MINUTE + 1, last)).toBe(true);
+    expect(soundStopped(critical, DEFAULT_SCREEN, T0 + 9 * MINUTE + 1, { ...last, slot: 8 })).toBe(false);
+    expect(soundStopped(critical, DEFAULT_SCREEN, T0 + 10 * MINUTE, { ...last, slot: 3 })).toBe(true);
+    expect(soundStopped(critical, DEFAULT_SCREEN, T0 + MINUTE, undefined)).toBe(false);
+  });
 });
 
 describe('the schedule', () => {

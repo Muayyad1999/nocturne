@@ -82,6 +82,21 @@ describe('bursts', () => {
     expect(busy.frequencies().filter((frequency) => frequency === 880)).toHaveLength(13 * 3);
   });
 
+  it('counts an alert once, however many of its sounds the limit held back', async () => {
+    const screen = screenHarness({ desktop: true, channels: [screenChannel('builtin.screens', {}, { repeat_every_s: 30 })] });
+    screen.start();
+    await vi.advanceTimersByTimeAsync(0);
+    for (let index = 0; index < 12; index += 1) {
+      screen.announce(firing({ severity: 'high' }));
+      await vi.advanceTimersByTimeAsync(2_100);
+    }
+    // The minute is full: neither its notice nor its first repeat finds room.
+    screen.announce(firing());
+    await vi.advanceTimersByTimeAsync(34_000);
+    expect(screen.sirens()).toBe(0);
+    expect(screen.store.getState().dropped).toBe(1);
+  });
+
   it('a site that comes back is one line, not one for each alert that resolved', async () => {
     const resolved = item({ kind: 'resolved', stage: 'resolved', slot: null, sound: 'chime', line: 'Resolved: Device down.' });
     const news = item({ severity: 'critical', line: 'Critical alert: Device down.' });

@@ -32,9 +32,13 @@ describe('quiet hours', () => {
     // Outside them, and without them, nothing is held back.
     expect(quietHoldsBack(NIGHT, 'info', at(SATURDAY, 12))).toBe(false);
     expect(quietHoldsBack(null, 'info', at(SATURDAY, 2))).toBe(false);
-    expect(parseClock('24:00')).toBeNull();
-    expect(parseClock('7:00')).toBeNull();
-    expect(inQuietHours({ ...NIGHT, from: '22:00', to: '22:00' }, at(FRIDAY, 22, 30))).toBe(false);
+    for (const odd of ['24:00', '12:60', '7:00', '', 'noon']) expect(parseClock(odd), odd).toBeNull();
+    expect(parseClock('23:59')).toBe(23 * 60 + 59);
+    // What a save refuses is never in force: hours that are no time, or that start when they end.
+    for (const odd of [{ from: '24:00' }, { to: '7:00' }, { from: '07:00' }]) {
+      expect(inQuietHours({ ...NIGHT, ...odd }, at(FRIDAY, 22, 30)), JSON.stringify(odd)).toBe(false);
+      expect(inQuietHours({ ...NIGHT, ...odd }, at(SATURDAY, 3)), JSON.stringify(odd)).toBe(false);
+    }
   });
 
   it('a quiet period belongs to the day it starts on', () => {
@@ -46,7 +50,11 @@ describe('quiet hours', () => {
     expect(inQuietHours(NIGHT, at(SATURDAY, 23))).toBe(false);
 
     const lunch: QuietHours = { from: '12:00', to: '13:00', days: ['mon'], keep: 'none' };
-    expect(quietUntil(lunch, new Date(2026, 10, 30, 12, 30))).toEqual(new Date(2026, 10, 30, 13, 0));
+    const monday = (hours: number, minutes: number, seconds = 0) => new Date(2026, 10, 30, hours, minutes, seconds);
+    expect(quietUntil(lunch, monday(12, 0))).toEqual(monday(13, 0));
+    expect(quietUntil(lunch, monday(12, 59, 59))).toEqual(monday(13, 0));
+    expect(inQuietHours(lunch, monday(11, 59, 59))).toBe(false);
+    expect(inQuietHours(lunch, monday(13, 0))).toBe(false);
     expect(inQuietHours(lunch, new Date(2026, 11, 1, 12, 30))).toBe(false);
   });
 });

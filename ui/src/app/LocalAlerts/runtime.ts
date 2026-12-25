@@ -284,8 +284,8 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
   const resolved = new Map<string, { alert: Alert; channel: ScreenChannel; until: number }>();
   /** The test on the strip; `owed` while its sound waits for a click. */
   let test: { channel: ScreenChannel; until: number; owed: boolean } | null = null;
-  /** Alerts held back by the rate limit, by when, for the strip's count. */
-  let dropped: { at: number; count: number }[] = [];
+  /** Which alerts the rate limit held back, and when, for the strip's count. */
+  let dropped: { at: number; ids: string[] }[] = [];
   /**
    * Since when each line is on the strip, on this screen's clock: each new one
    * is announced once, and no sound starts before its alert has been named.
@@ -553,7 +553,7 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const next: StripState = {
       lines: sameLines(lines, previous.lines) ? previous.lines : lines,
       ringing: ringing.length,
-      dropped: dropped.reduce((sum, entry) => sum + entry.count, 0),
+      dropped: new Set(dropped.flatMap((entry) => entry.ids)).size,
       announcement,
       firing,
     };
@@ -617,18 +617,17 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     const wanted = canPlay() ? items.filter((item) => stillWanted(item, now, marks, heard)) : [];
     if (wanted.length > 0) {
       const composed = composeBurst(wanted);
+      const about = wanted.flatMap((item) => (item.alertId === null ? [] : [item.alertId]));
       const played = composed.sound === null || rate.allow(local);
       if (played) {
         const answerable = wanted.every((item) => item.kind === 'firing' || item.kind === 'repeat');
-        const about = wanted.flatMap((item) => (item.alertId === null ? [] : [item.alertId]));
         player.play(composed, answerable ? new Set(about) : null, prefs);
         for (const { id } of doneBy(wanted, now)) {
           const alert = alerts.get(id);
           if (alert) ring(alert);
         }
       } else {
-        const alertsHeld = new Set(wanted.flatMap((item) => (item.alertId === null ? [] : [item.alertId])));
-        if (alertsHeld.size > 0) dropped.push({ at: local, count: alertsHeld.size });
+        dropped.push({ at: local, ids: about });
       }
       recordHeard(memory, doneBy(wanted, now), played, now, forgotten);
     }
