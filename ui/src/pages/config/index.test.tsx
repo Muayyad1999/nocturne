@@ -100,13 +100,17 @@ afterEach(() => {
 });
 
 describe('the address of the page', () => {
-  it('counts two buttons that are pressed one right after the other', async () => {
-    await open('/config/search?q=vlan');
+  it.each([
+    ['the search of all devices', '/config/search?q=vlan', 'Regex'],
+    ['the search in one text', '/config/history?device=d1&view=text&q=vlan', 'Regular expression'],
+  ])('counts two buttons of %s that are pressed one right after the other', async (_, from, regex) => {
+    await open(from);
+    const before = at();
     await act(async () => {
-      button('Regex').click();
+      button(regex).click();
       button('Match case').click();
     });
-    expect(at()).toEqual({ path: '/config/search', q: 'vlan', regex: '1', case: '1' });
+    expect(at()).toEqual({ ...before, regex: '1', case: '1' });
   });
 
   it('does not take back what was opened right after something was typed', async () => {
