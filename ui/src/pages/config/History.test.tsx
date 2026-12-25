@@ -319,6 +319,24 @@ describe('a box that is ticked', () => {
   });
 });
 
+describe('what was opened', () => {
+  it('is brought into view, because on a phone it lies under the list', async () => {
+    const seen: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      if (this.querySelector('h2')) seen.push(this.querySelector('h2')!.textContent ?? '');
+    });
+    await open('/config/history?device=d1');
+    // Arriving at the screen moves nothing: its top is what somebody came for.
+    expect(seen).toEqual([]);
+    await click(list(2));
+    expect(seen).toHaveLength(1);
+    await tick(4);
+    expect(seen).toHaveLength(1);
+    await tick(3);
+    expect(seen).toHaveLength(2);
+  });
+});
+
 describe('what else is offered', () => {
   it('counts the versions of this history, not those of running and startup together', async () => {
     await open('/config/history?device=d1');
@@ -361,6 +379,21 @@ describe('what else is offered', () => {
     await click(button(/^Delete 1 version$/));
     expect(address).toBe('/config/history?device=d1');
     expect(title()).toContain('Version 4');
+  });
+
+  it('goes on comparing two versions when it was another one that was deleted', async () => {
+    await open('/config/history?device=d1&version=400&against=300');
+    await click(host.querySelector('[aria-label="Actions for these versions"]'));
+    await click([...document.querySelectorAll('[role="menuitem"]')].at(-1));
+    await click(button(/^Delete 1 version$/));
+    expect(title()).toContain('Version 4 compared with version 3');
+    const ticked = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter(
+      (box) => box.checked,
+    );
+    expect(ticked.map((box) => box.getAttribute('aria-label'))).toEqual([
+      'Compare version 4',
+      'Compare version 3',
+    ]);
   });
 
   it('does not take a device nothing was captured from for one with an empty configuration', async () => {

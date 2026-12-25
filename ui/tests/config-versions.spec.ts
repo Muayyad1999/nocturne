@@ -282,6 +282,28 @@ test('the copy a change of ours saved belongs to that change and is no news', as
   await expect(page.getByRole('heading', { level: 1, name: 'Describe the uplink' })).toBeVisible();
 });
 
+test('on a phone what is opened is what is seen', async ({ page, request }) => {
+  const rpc = rpcFor(request, backend);
+  const devices = await rpc<{ id: string; name: string }[]>('devices.list', {});
+  const device = devices.find((entry) => entry.name === 'Past/SW1')!.id;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page, `/config/history?device=${device}`, { backend, navCollapsed: true });
+
+  // The version, and not the list it was picked from.
+  const title = page.getByRole('heading', { level: 2, name: /^Version 1/ });
+  await page.getByRole('button', { name: /^Version 1/ }).click();
+  await expect.poll(async () => (await title.boundingBox())?.y ?? Infinity).toBeLessThan(250);
+
+  // What is not about one of the versions does without the list of them.
+  const list = page.getByRole('list', { name: 'Stored versions' });
+  await expect(list).toBeVisible();
+  await page.getByRole('button', { name: 'Compare with another device…' }).click();
+  await expect(page.getByRole('combobox', { name: 'Compare with' })).toBeInViewport();
+  await expect(list).toBeHidden();
+  await page.getByRole('button', { name: 'Stop comparing' }).click();
+  await expect(list).toBeVisible();
+});
+
 test('old versions go once they have been named, and a pinned one stays', async ({ page, request }) => {
   const console = watchConsole(page);
   const rpc = rpcFor(request, backend);

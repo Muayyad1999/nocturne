@@ -1,7 +1,8 @@
 .note {
   display: flex;
   align-items: center;
-  gap: var(--sp-8);
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-8);
   padding: var(--sp-6) var(--sp-8);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -29,9 +30,10 @@
   color: var(--text-2);
 }
 
+/* On a phone the button goes under the sentence instead of squeezing it. */
 .text {
   margin: 0;
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
   color: var(--text-2);
   line-height: 1.4;

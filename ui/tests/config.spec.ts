@@ -147,8 +147,8 @@ test.describe('backing up many devices', () => {
     await expect(failed).toContainText(reason.slice(0, 40));
 
     // And the devices that could not say whether they have unsaved changes
-    // are named rather than counted as saved.
-    await expect(page.getByTestId('not-comparable')).toContainText('only one of the two');
+    // are named, with the reason, rather than counted as saved.
+    await expect(page.getByTestId('not-comparable')).toHaveText(/^Not known for \d+ devices: .+ — .+/);
 
     expect(console.messages).toEqual([]);
   });

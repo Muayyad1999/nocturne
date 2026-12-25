@@ -21,7 +21,7 @@
  */
 
 import { Camera, FileClock, FileX, GitCompare, SaveOff, Trash } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConfigKind, ConfigVersion, Coverage, UnsavedReport } from '@/api/types/config';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
@@ -29,6 +29,7 @@ import { ErrorState } from '@/design/ErrorState';
 import { Select } from '@/design/Select';
 import { Skeleton } from '@/design/Skeleton';
 import { Splitter } from '@/design/Splitter';
+import { cx } from '@/lib/cx';
 import { plural } from '@/lib/format';
 import { DevicePane, UnsavedPane } from './Compare';
 import { useHistory, useVersion } from './data';
@@ -265,6 +266,9 @@ function Loaded({
   const against =
     asked.version?.device_id === deviceId && asked.version.kind === kind ? asked.version : undefined;
   const [deleting, setDeleting] = useState<'old' | ConfigVersion | null>(null);
+  const right = useRef<HTMLDivElement>(null);
+  /** Under the list, on a narrow window, what somebody opened there would be out of sight. */
+  const intoView = () => right.current?.scrollIntoView?.({ block: 'nearest' });
 
   /** The two versions the address compares, the older one first. */
   const pair =
@@ -291,7 +295,10 @@ function Loaded({
     // A second one, or a third in place of the older of the two.
     const next = [...ticks.slice(-1), id].sort((a, b) => a - b);
     setTicks(next);
-    if (next.length === 2) go({ version: next[1], against: next[0], view: null, line: null });
+    if (next.length === 2) {
+      go({ version: next[1], against: next[0], view: null, line: null });
+      intoView();
+    }
   };
 
   const beside = versions.findIndex((entry) => entry.id === version.version?.id);
@@ -305,7 +312,10 @@ function Loaded({
         maxSize={520}
         storageId="config.history"
         handleLabel="Resize the version list"
-        className={styles.split}
+        className={cx(
+          styles.split,
+          (place.view === 'unsaved' || place.view === 'device') && styles.aside,
+        )}
       >
         <VersionList
           versions={versions}
@@ -314,12 +324,12 @@ function Loaded({
             place.view === 'unsaved' || (place.view === 'device' && place.version === null)
               ? []
               : comparing
-                ? ticks
+                ? pair
                 : version.version
                   ? [version.version.id]
                   : []
           }
-          onOpen={(id) =>
+          onOpen={(id) => {
             go({
               version: id === newest?.id ? null : id,
               against: null,
@@ -327,8 +337,9 @@ function Loaded({
               view: place.view === 'text' ? 'text' : null,
               other: null,
               line: null,
-            })
-          }
+            });
+            intoView();
+          }}
           ticked={ticks}
           onTick={onTick}
           onMore={onMore}
@@ -349,59 +360,61 @@ function Loaded({
             },
           ]}
         />
-        {place.view === 'unsaved' ? (
-          <UnsavedPane
-            deviceId={deviceId}
-            deviceName={deviceName}
-            go={go}
-            onBackUp={onBackUp}
-            backingUp={backingUp}
-          />
-        ) : place.view === 'device' ? (
-          <DevicePane
-            coverage={coverage}
-            deviceId={deviceId}
-            deviceName={deviceName}
-            kind={kind}
-            version={place.version === null ? undefined : version.version}
-            place={place}
-            go={go}
-            onBackUp={onBackUp}
-            backingUp={backingUp}
-          />
-        ) : version.version && (against || place.against === null) ? (
-          <VersionPane
-            key={version.version.id}
-            deviceName={deviceName}
-            kind={kind}
-            version={version.version}
-            newest={version.version.id === newest?.id}
-            before={beside < 0 ? undefined : versions[beside + 1]}
-            against={against}
-            place={place}
-            go={go}
-            onDelete={() => setDeleting(version.version ?? null)}
-          />
-        ) : version.loading || asked.loading ? (
-          <div className={styles.pane}>
-            <Skeleton shape="block" height={28} />
-            <Skeleton shape="block" height={320} />
-          </div>
-        ) : (
-          <div className={styles.pane}>
-            <EmptyState
-              icon={FileX}
-              title="That version is not in this history"
-              description="It was deleted, by hand or because newer versions took its place, or it was never one of this device."
-              action={
-                <Button onClick={() => go({ version: null, against: null, line: null })}>
-                  Open the newest one
-                </Button>
-              }
-              size="compact"
+        <div ref={right} className={styles.right}>
+          {place.view === 'unsaved' ? (
+            <UnsavedPane
+              deviceId={deviceId}
+              deviceName={deviceName}
+              go={go}
+              onBackUp={onBackUp}
+              backingUp={backingUp}
             />
-          </div>
-        )}
+          ) : place.view === 'device' ? (
+            <DevicePane
+              coverage={coverage}
+              deviceId={deviceId}
+              deviceName={deviceName}
+              kind={kind}
+              version={place.version === null ? undefined : version.version}
+              place={place}
+              go={go}
+              onBackUp={onBackUp}
+              backingUp={backingUp}
+            />
+          ) : version.version && (against || place.against === null) ? (
+            <VersionPane
+              key={version.version.id}
+              deviceName={deviceName}
+              kind={kind}
+              version={version.version}
+              newest={version.version.id === newest?.id}
+              before={beside < 0 ? undefined : versions[beside + 1]}
+              against={against}
+              place={place}
+              go={go}
+              onDelete={() => setDeleting(version.version ?? null)}
+            />
+          ) : version.loading || asked.loading ? (
+            <div className={styles.pane}>
+              <Skeleton shape="block" height={28} />
+              <Skeleton shape="block" height={320} />
+            </div>
+          ) : (
+            <div className={styles.pane}>
+              <EmptyState
+                icon={FileX}
+                title="That version is not in this history"
+                description="It was deleted, by hand or because newer versions took its place, or it was never one of this device."
+                action={
+                  <Button onClick={() => go({ version: null, against: null, line: null })}>
+                    Open the newest one
+                  </Button>
+                }
+                size="compact"
+              />
+            </div>
+          )}
+        </div>
       </Splitter>
       {deleting !== null && (
         <DeleteVersions
@@ -412,8 +425,8 @@ function Loaded({
           onClose={() => setDeleting(null)}
           onDeleted={(ids) => {
             setDeleting(null);
-            setTicks([]);
             const lost = [place.version, place.against].some((id) => id !== null && ids.includes(id));
+            setTicks(lost ? [] : ticks.filter((id) => !ids.includes(id)));
             if (lost) go({ version: null, against: null, line: null }, 'refine');
           }}
         />

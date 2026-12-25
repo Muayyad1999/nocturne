@@ -119,7 +119,7 @@ export function DeleteVersions({ deviceId, deviceName, kind, only, onClose, onDe
                 {
                   value: 'all',
                   label: 'Every version, the newest included',
-                  description: 'For a device whose past is of no interest. The next backup is its first again.',
+                  description: 'For a device whose past is of no interest. The next backup starts its history over.',
                 },
               ]}
             />

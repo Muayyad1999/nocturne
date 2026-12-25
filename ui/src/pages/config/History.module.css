@@ -36,6 +36,11 @@
   flex: 1;
 }
 
+.right {
+  height: 100%;
+  min-height: 0;
+}
+
 .unsavedLink {
   color: var(--warn);
 }
@@ -356,11 +361,15 @@
 
 .ownTable td {
   padding: 0 var(--sp-8) 0 0;
-  white-space: pre;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--text-1);
 }
 
 .ownTable td:nth-child(odd) {
+  white-space: nowrap;
+  overflow-wrap: normal;
   color: var(--text-3);
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -387,7 +396,7 @@
 
 .meta {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: var(--sp-8) var(--sp-16);
   margin: 0;
   padding: var(--sp-8);
@@ -479,9 +488,18 @@
     max-height: 38vh;
   }
 
+  /* What is compared is not one of the versions: the list would only be in the way. */
+  .aside > :first-child {
+    display: none;
+  }
+
+  .right,
+  .pane {
+    height: auto;
+  }
+
   .pane {
     padding-left: 0;
-    height: auto;
   }
 
   .paneActions {

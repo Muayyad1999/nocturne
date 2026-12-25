@@ -79,10 +79,16 @@ export function BackupsTab({
   const chosen = rows.filter((row) => selected.has(row.device_id));
   const waiting = new Set(unsaved?.devices.map((device) => device.device_id));
 
+  // As wide as the longest name needs, within reason: sharing what is left with the
+  // problems, on a small window "Campus/access-sw-1" and "-sw-2" read the same.
+  const longest = rows.reduce((most, row) => Math.max(most, row.name.length + (row.lab ? 9 : 0)), 0);
+  const nameWidth = Math.min(260, Math.max(170, 32 + 7 * longest));
+
   const columns: readonly TableColumn<Coverage>[] = [
     {
       id: 'name',
       header: 'Device',
+      width: nameWidth,
       required: true,
       cell: (row) => (
         <span className={styles.name}>
@@ -97,7 +103,7 @@ export function BackupsTab({
     {
       id: 'state',
       header: 'Backup',
-      width: 150,
+      width: 160,
       cell: (row) => {
         const state = captureState(row);
         return (
@@ -111,7 +117,7 @@ export function BackupsTab({
     {
       id: 'last',
       header: 'Last capture',
-      width: 130,
+      width: 115,
       cell: (row) =>
         row.running ? (
           <TimeAgo at={row.running.fetched_at} />
@@ -124,7 +130,7 @@ export function BackupsTab({
       id: 'lines',
       header: 'Lines',
       align: 'right',
-      width: 90,
+      width: 80,
       mono: true,
       cell: (row) => (row.running ? formatCount(row.running.lines) : <span className={styles.never}>—</span>),
       sortValue: (row) => row.running?.lines ?? -1,
@@ -133,7 +139,7 @@ export function BackupsTab({
       id: 'versions',
       header: 'Versions',
       align: 'right',
-      width: 90,
+      width: 100,
       mono: true,
       // Of the running configuration. The startup configuration is a history of
       // its own: counted together, one saved change looks like two.
@@ -144,7 +150,7 @@ export function BackupsTab({
     {
       id: 'changed',
       header: 'Last change',
-      width: 130,
+      width: 115,
       cell: (row) =>
         row.last_change_at ? <TimeAgo at={row.last_change_at} /> : <span className={styles.never}>—</span>,
       sortValue: (row) => row.last_change_at ?? 0,
@@ -306,8 +312,7 @@ function Unsaved({ report, onOpen }: { report: UnsavedReport; onOpen: (deviceId:
       )}
       {report.not_comparable.length > 0 && (
         <p className={styles.quiet} data-testid="not-comparable">
-          {plural(report.not_comparable.length, 'device')} cannot be judged, because only one of the two
-          configurations could be read: {report.not_comparable[0]?.name} —{' '}
+          Not known for {plural(report.not_comparable.length, 'device')}: {report.not_comparable[0]?.name} —{' '}
           {report.not_comparable[0]?.reason}
           {report.not_comparable.length > 1 && ` (and ${report.not_comparable.length - 1} more)`}
         </p>

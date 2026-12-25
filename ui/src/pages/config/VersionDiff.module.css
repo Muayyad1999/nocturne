@@ -22,10 +22,10 @@
 
 .counts {
   display: flex;
-  gap: var(--sp-6);
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-6);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
-  flex: none;
 }
 
 .stat[data-kind='add'],
@@ -54,8 +54,9 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-4);
-  flex: 1;
-  min-width: 120px;
+  /* A line of its own where there is no room for a name beside the counts. */
+  flex: 1 1 min(240px, 60%);
+  min-width: 0;
   max-height: 72px;
   overflow: auto;
   align-items: center;
@@ -203,10 +204,16 @@
   font-style: italic;
 }
 
+/* Two columns have no room for a long line, and half of one is no answer. */
 .table[data-split] .text {
   width: 50%;
   max-width: 0;
-  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.table[data-split] td {
+  vertical-align: top;
 }
 
 .table[data-split] .text[data-empty] {
