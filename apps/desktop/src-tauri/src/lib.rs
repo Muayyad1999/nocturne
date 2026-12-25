@@ -293,6 +293,10 @@ fn bring_forward(handle: &AppHandle) -> bool {
     let Some(window) = handle.get_webview_window(MAIN_WINDOW) else {
         return false;
     };
+    if let Some(state) = handle.try_state::<Arc<State>>() {
+        // While it still can be, on Windows (see `attention`).
+        state.attention.take_back(&window);
+    }
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();

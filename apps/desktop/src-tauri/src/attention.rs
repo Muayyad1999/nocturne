@@ -9,8 +9,16 @@
 //! somebody clears it (on macOS taking it back does nothing: activating the
 //! application is what ends the bouncing).
 //!
-//! A window hidden in the tray has no taskbar button to flash; the marked
-//! tray icon is its sign (`tray.rs`).
+//! On Windows that is too late, because tao passes nothing on for the window
+//! that is active, taking back included. The flashing for a critical alert
+//! ends there by itself; the four flashes for any other do not, and somebody
+//! who clicked the notification came to a window whose button went on
+//! flashing for three seconds. So a request is taken back before the program
+//! brings the window forward as well.
+//!
+//! A window hidden in the tray has no taskbar button to flash, and is asked
+//! for nothing: Windows would show the flashes on the button it comes back
+//! with. The marked tray icon is its sign (`tray.rs`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -19,11 +27,21 @@ use tauri::UserAttentionType;
 
 /// What is asked: the main window.
 pub trait Taskbar {
+    /// Whether the window has something on the screen that can point at it,
+    /// in front or not.
+    fn has_a_button(&self) -> bool;
+
     /// `Some` asks for attention, `None` takes it back.
     fn request_user_attention(&self, wanted: Option<UserAttentionType>);
 }
 
 impl Taskbar for tauri::WebviewWindow {
+    fn has_a_button(&self) -> bool {
+        // A minimised window is a visible one. On macOS the Dock icon is the
+        // application's, and stays while its window is hidden.
+        cfg!(target_os = "macos") || self.is_visible().unwrap_or(true)
+    }
+
     fn request_user_attention(&self, wanted: Option<UserAttentionType>) {
         if let Err(err) = tauri::WebviewWindow::request_user_attention(self, wanted) {
             tracing::warn!(%err, "the window system could not be asked for attention");
@@ -61,7 +79,7 @@ impl Attention {
 
     /// An alert was announced: ask, unless the person is looking at it.
     pub fn ask(&self, taskbar: &impl Taskbar, wanted: UserAttentionType) {
-        if self.focused() {
+        if self.focused() || !taskbar.has_a_button() {
             return;
         }
         // On Windows a request replaces the one before it: the few flashes
@@ -76,11 +94,19 @@ impl Attention {
         taskbar.request_user_attention(Some(wanted));
     }
 
+    /// Take back what was asked for, if anything was: the person is here, or
+    /// about to be.
+    pub fn take_back(&self, taskbar: &impl Taskbar) {
+        if self.standing.lock().take().is_some() {
+            taskbar.request_user_attention(None);
+        }
+    }
+
     /// The window came to the front, or left it.
     pub fn focus_changed(&self, taskbar: &impl Taskbar, focused: bool) {
         self.focused.store(focused, Ordering::SeqCst);
-        if focused && self.standing.lock().take().is_some() {
-            taskbar.request_user_attention(None);
+        if focused {
+            self.take_back(taskbar);
         }
     }
 }
@@ -130,17 +156,24 @@ mod tests {
 
     /// Records what was asked of it, in order.
     #[derive(Default)]
-    struct Asked(Mutex<Vec<Option<UserAttentionType>>>);
+    struct Asked {
+        hidden: AtomicBool,
+        requests: Mutex<Vec<Option<UserAttentionType>>>,
+    }
 
     impl Taskbar for Asked {
+        fn has_a_button(&self) -> bool {
+            !self.hidden.load(Ordering::SeqCst)
+        }
+
         fn request_user_attention(&self, wanted: Option<UserAttentionType>) {
-            self.0.lock().push(wanted);
+            self.requests.lock().push(wanted);
         }
     }
 
     impl Asked {
         fn since(&self) -> Vec<Option<UserAttentionType>> {
-            std::mem::take(&mut self.0.lock())
+            std::mem::take(&mut self.requests.lock())
         }
     }
 
@@ -172,6 +205,52 @@ mod tests {
         assert_eq!(taskbar.since(), [None]);
         attention.ask(&taskbar, urgency("high"));
         assert_eq!(taskbar.since(), [INFORMATIONAL]);
+    }
+
+    #[test]
+    fn a_window_hidden_in_the_tray_is_asked_for_nothing_and_comes_back_without_flashing() {
+        let (attention, taskbar) = (Attention::default(), Asked::default());
+        taskbar.hidden.store(true, Ordering::SeqCst);
+        attention.ask(&taskbar, urgency("critical"));
+        attention.ask(&taskbar, urgency("high"));
+        assert_eq!(taskbar.since(), []);
+
+        taskbar.hidden.store(false, Ordering::SeqCst);
+        attention.take_back(&taskbar);
+        attention.focus_changed(&taskbar, true);
+        assert_eq!(taskbar.since(), [], "and there is nothing to take back");
+
+        // Minimised it has its button, and is asked like any other.
+        attention.focus_changed(&taskbar, false);
+        attention.ask(&taskbar, urgency("high"));
+        assert_eq!(taskbar.since(), [INFORMATIONAL]);
+    }
+
+    /// On Windows a request can no longer be taken back once the window is
+    /// in front. That the shell does it before is read from the source,
+    /// because only a Windows taskbar shows the difference.
+    #[test]
+    fn a_request_is_taken_back_before_the_program_brings_the_window_forward() {
+        let (attention, taskbar) = (Attention::default(), Asked::default());
+        attention.ask(&taskbar, urgency("high"));
+        attention.take_back(&taskbar);
+        assert_eq!(taskbar.since(), [INFORMATIONAL, None]);
+        attention.focus_changed(&taskbar, true);
+        assert_eq!(taskbar.since(), [], "the focus that follows finds none");
+
+        let shell = include_str!("lib.rs");
+        let from = shell
+            .find("fn bring_forward(")
+            .expect("the shell brings its window forward in one place");
+        let to = from + shell[from..].find("\n}\n").expect("a function ends");
+        let body = &shell[from..to];
+        let at = |step: &str| {
+            body.find(step).unwrap_or_else(|| {
+                panic!("bringing the window forward no longer does `{step}`:\n{body}")
+            })
+        };
+        assert!(at("attention.take_back(") < at("window.show()"), "{body}");
+        assert!(at("window.show()") < at("window.set_focus()"), "{body}");
     }
 
     #[test]

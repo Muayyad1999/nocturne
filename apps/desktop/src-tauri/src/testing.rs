@@ -29,6 +29,10 @@ pub struct FakeWindow {
 }
 
 impl Taskbar for FakeWindow {
+    fn has_a_button(&self) -> bool {
+        true
+    }
+
     fn request_user_attention(&self, wanted: Option<UserAttentionType>) {
         self.asked.lock().push(wanted);
     }
