@@ -422,6 +422,12 @@ is held and sent behind the paste, not ahead of it; if the paste is refused it
 is dropped with it. Once a question is on screen nothing is held: what
 arrives for the session then is the terminal answering its device.
 
+**The keyboard goes with the text.** After a paste it is in the session the
+text went to, by whatever door the text came. A question gives the focus back
+to the control it was asked from, and on the Paste button the next blank or
+Enter would send everything a second time. A press of the mouse on the
+Terminal screen's toolbar takes no focus at all; Tab reaches its buttons.
+
 **Reading the clipboard.** A browser paste carries its own text, so the
 keyboard needs no permission. Only the toolbar button and the context menu
 read the clipboard: `navigator.clipboard` in a browser (which may refuse, and
@@ -481,8 +487,9 @@ Interface (`ui/src/pages/terminal/*.test.ts`, `ui/tests/terminal.spec.ts`
 against a real `nocturne-server` and a console that records what it ran and
 the bytes it was sent): a browser paste is held until answered and sent once;
 "Cancel" sends nothing; CRLF arrives as one CR per line; a program that asked
-for bracketed paste gets brackets and runs nothing; a hole in the numbering
-stops the screen and re-attaches; editing a snippet keeps its tags and device
+for bracketed paste gets brackets and runs nothing; a blank and an Enter
+after a paste reach the device, and nothing is sent twice; a hole in the
+numbering stops the screen and re-attaches; editing a snippet keeps its tags and device
 type; a snippet with variables is typed only as the text that was shown and
 confirmed, once, with no Enter of its own, into the sessions that were
 ticked, and leaves an audit entry without its text or values; the drawer

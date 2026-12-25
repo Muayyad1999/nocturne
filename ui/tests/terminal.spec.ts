@@ -422,6 +422,125 @@ test.describe('Terminal', () => {
     expect(console.messages, engine.backend.log()).toEqual([]);
   });
 
+  // The keyboard belongs to the session the text went to. These three press
+  // keys without clicking into the terminal first, which `typeInTerminal`
+  // does: a hand that has just pressed Paste is on the keyboard again.
+
+  test('a blank after a paste goes to the device, not to the button that pasted', async ({ page, context }) => {
+    const console = watchConsole(page);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await openDeviceSession(page);
+    const sheet = page.getByRole('dialog', { name: /Paste into SW1-LAB/ });
+
+    // The last line has no Enter behind it: it stands at the prompt, and what
+    // is typed next goes on with it.
+    await page.evaluate(() => navigator.clipboard.writeText('say BLANK-ONE\nsay BLANK'));
+    await page.getByRole('button', { name: 'Paste into this session' }).click();
+    await sheet.getByRole('button', { name: /^Paste anyway/ }).click();
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => engine.device.receivedWith('BLANK-ONE')).toBe('say BLANK-ONE\rsay BLANK');
+
+    await page.keyboard.press(' ');
+    await page.keyboard.type('TWO', { delay: 15 });
+    await page.keyboard.press('Enter');
+    await expect.poll(() => engine.device.receivedWith('BLANK-ONE')).toBe('say BLANK-ONE\rsay BLANK TWO\r');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(engine.device.said).toEqual(['say BLANK-ONE', 'say BLANK TWO']);
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('Enter after a paste goes to the device, by whatever door the text came', async ({ page, context }) => {
+    const console = watchConsole(page);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await openDeviceSession(page);
+    const sheet = page.getByRole('dialog', { name: /Paste into SW1-LAB/ });
+    // Pressed with a key, the button has the focus, and a sheet gives it back
+    // there when it closes. A terminal keeps every key, Tab included, so the
+    // walk starts on the toolbar.
+    const pressPasteWithAKey = async () => {
+      await page.getByRole('button', { name: 'Find in scrollback' }).first().focus();
+      await tabTo(page, page.getByRole('button', { name: 'Paste into this session' }));
+      await page.keyboard.press('Enter');
+    };
+
+    await page.evaluate(() => navigator.clipboard.writeText('say ENTER-ONE\nsay ENTER-TWO\n'));
+    await pressPasteWithAKey();
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(sheet).toBeHidden();
+    await expect.poll(() => engine.device.receivedWith('ENTER-ONE')).toBe('say ENTER-ONE\rsay ENTER-TWO\r');
+
+    // Two, because on the button the first would ask again and the second say yes.
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => engine.device.receivedWith('ENTER-ONE')).toBe('say ENTER-ONE\rsay ENTER-TWO\r\r\r');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(engine.device.said).toEqual(['say ENTER-ONE', 'say ENTER-TWO']);
+
+    // One line that only reads goes without a question, and so without a
+    // sheet: the keyboard follows it just the same.
+    await page.evaluate(() => navigator.clipboard.writeText('show version'));
+    await pressPasteWithAKey();
+    await expect.poll(() => engine.device.receivedWith('ENTER-ONE')).toMatch(/\rshow version$/);
+    await page.keyboard.press('Enter');
+    await expectOnScreen(page, 'FakeOS Software, Version 1.0');
+    expect(engine.device.executed.filter((line) => line.startsWith('show version'))).toEqual(['show version']);
+
+    // Dropped on the terminal, with the keyboard still in the search field:
+    // after the yes it is in the terminal as well.
+    await page.getByLabel('Search devices').focus();
+    await page.evaluate(() => {
+      const screen = [...document.querySelectorAll('.xterm-screen')].find(
+        (element) => (element as HTMLElement).offsetParent !== null,
+      );
+      const transfer = new DataTransfer();
+      transfer.setData('text/plain', 'say DROP-ONE\nsay DROP');
+      for (const type of ['dragover', 'drop']) {
+        screen?.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      }
+    });
+    const drop = page.getByRole('dialog', { name: /Drop this text into SW1-LAB/ });
+    await expect(drop).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(drop).toBeHidden();
+    await expect.poll(() => engine.device.said).toContain('say DROP-ONE');
+    await page.keyboard.type(' TWO\r', { delay: 15 });
+    await expect.poll(() => engine.device.said).toEqual(['say ENTER-ONE', 'say ENTER-TWO', 'say DROP-ONE', 'say DROP TWO']);
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
+  test('a button of the toolbar does its work and leaves the keyboard in the terminal', async ({ page, context }) => {
+    const console = watchConsole(page);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await openApp(page, '/terminal', { backend: engine.backend });
+    await openDeviceSession(page);
+    await typeInTerminal(page, 'say BEFORE\r');
+    await expectOnScreen(page, '[BEFORE]');
+    engine.device.forget();
+
+    // A no to the question: nothing was sent, and the typing goes on where it was.
+    await page.evaluate(() => navigator.clipboard.writeText('say NEVER-ONE\nsay NEVER-TWO\n'));
+    await page.getByRole('button', { name: 'Paste into this session' }).click();
+    const sheet = page.getByRole('dialog', { name: /Paste into SW1-LAB/ });
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await page.keyboard.type('say AFTER-NO\r', { delay: 15 });
+    await expectOnScreen(page, '[AFTER-NO]');
+
+    await page.getByRole('button', { name: 'Clear the screen' }).click();
+    await expect.poll(async () => (await screenText(page)).includes('[AFTER-NO]')).toBe(false);
+    await page.keyboard.type('say AFTER-CLEAR\r', { delay: 15 });
+    await expectOnScreen(page, '[AFTER-CLEAR]');
+    expect(engine.device.said).toEqual(['say AFTER-NO', 'say AFTER-CLEAR']);
+
+    expect(console.messages, engine.backend.log()).toEqual([]);
+  });
+
   test('splits into panes and can type into both at once', async ({ page }) => {
     const console = watchConsole(page);
     await openApp(page, '/terminal', { backend: engine.backend });
