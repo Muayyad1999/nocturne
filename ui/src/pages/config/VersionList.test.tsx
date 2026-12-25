@@ -65,7 +65,34 @@ function show(versions: ConfigVersion[], partial: Partial<VersionListProps> = {}
 const rows = () => [...host.querySelectorAll<HTMLElement>('[data-testid="version-row"]')];
 const row = (index: number) => rows()[index]?.textContent ?? '';
 
+describe('the version that is open', () => {
+  it('is scrolled to in the list, and the page around it stays where it is', () => {
+    // Ten rows of forty pixels in a list a hundred high, in a page that scrolls too.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.tagName === 'UL') return new DOMRect(0, 200, 300, 100);
+      const index = rows().indexOf(this as HTMLElement);
+      return new DOMRect(0, 200 + index * 40 - (host.querySelector('ul')?.scrollTop ?? 0), 300, 40);
+    });
+    const page = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined);
+    const versions = Array.from({ length: 10 }, (_, index) => version(10 - index));
+    show(versions, { shown: [versions[7]!.id] });
+    const list = () => host.querySelector('ul')!.scrollTop;
+    expect(list()).toBe(8 * 40 - 100);
+    show(versions, { shown: [versions[1]!.id] });
+    expect(list()).toBe(40);
+    expect(page).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+});
+
 describe('the list of versions', () => {
+  it('offers to compare two only where there are two', () => {
+    show([version(1)]);
+    expect(host.textContent).not.toContain('Tick two to compare');
+    show([version(2), version(1)]);
+    expect(host.textContent).toContain('Tick two to compare');
+  });
+
   it('dates a version by when it came, not by when it was last seen', () => {
     show([version(2)]);
     expect(row(0)).toContain('10h ago');

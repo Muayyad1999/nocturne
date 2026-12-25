@@ -465,12 +465,15 @@
 /* Side by side no longer leaves room to read a line: the list goes on top. */
 @container confighistory (max-width: 760px) {
   .split {
+    flex: none;
     flex-direction: column;
     height: auto;
     gap: var(--sp-12);
   }
 
+  /* As tall as what is in them: the page scrolls, not two halves of it. */
   .split > * {
+    flex: none;
     overflow: visible;
   }
 

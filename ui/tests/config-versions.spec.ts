@@ -335,7 +335,7 @@ test('old versions go once they have been named, and a pinned one stays', async 
   const tomorrow = new Date(Date.now() + 86_400_000);
   const two = (value: number) => String(value).padStart(2, '0');
   await dialog
-    .getByLabel('Day')
+    .getByLabel('Day', { exact: true })
     .fill(`${tomorrow.getFullYear()}-${two(tomorrow.getMonth() + 1)}-${two(tomorrow.getDate())}`);
   await expect(dialog.getByTestId('deletion-plan')).toContainText(
     '2 versions go: versions 1 and 3 of the running configuration',

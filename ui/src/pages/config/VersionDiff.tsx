@@ -84,7 +84,7 @@ export function VersionDiff({ diff, label, sides = VERSIONS, nothing }: VersionD
 
   return (
     <div className={styles.diff}>
-      <div className={styles.header}>
+      <div className={styles.header} data-key={sides !== VERSIONS || undefined}>
         <span className={styles.counts} data-testid="diff-counts">
           <span className={styles.stat} data-kind="add" title={`${plural(added, 'line')} ${sides.added}`}>
             +{formatCount(added)}
@@ -118,7 +118,13 @@ export function VersionDiff({ diff, label, sides = VERSIONS, nothing }: VersionD
           )}
         </div>
         {lines.length > 0 && (
-          <Button size="sm" variant="ghost" icon={layout === 'unified' ? Columns2 : Rows3} onClick={turn}>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={layout === 'unified' ? Columns2 : Rows3}
+            className={styles.turn}
+            onClick={turn}
+          >
             {layout === 'unified' ? 'Side by side' : 'One column'}
           </Button>
         )}

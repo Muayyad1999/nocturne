@@ -82,7 +82,7 @@ export function BackupsTab({
   // As wide as the longest name needs, within reason: sharing what is left with the
   // problems, on a small window "Campus/access-sw-1" and "-sw-2" read the same.
   const longest = rows.reduce((most, row) => Math.max(most, row.name.length + (row.lab ? 9 : 0)), 0);
-  const nameWidth = Math.min(260, Math.max(170, 32 + 7 * longest));
+  const nameWidth = Math.min(235, Math.max(170, 32 + 7 * longest));
 
   const columns: readonly TableColumn<Coverage>[] = [
     {
@@ -117,7 +117,7 @@ export function BackupsTab({
     {
       id: 'last',
       header: 'Last capture',
-      width: 115,
+      width: 130,
       cell: (row) =>
         row.running ? (
           <TimeAgo at={row.running.fetched_at} />
@@ -130,7 +130,7 @@ export function BackupsTab({
       id: 'lines',
       header: 'Lines',
       align: 'right',
-      width: 80,
+      width: 90,
       mono: true,
       cell: (row) => (row.running ? formatCount(row.running.lines) : <span className={styles.never}>—</span>),
       sortValue: (row) => row.running?.lines ?? -1,
@@ -139,7 +139,7 @@ export function BackupsTab({
       id: 'versions',
       header: 'Versions',
       align: 'right',
-      width: 100,
+      width: 108,
       mono: true,
       // Of the running configuration. The startup configuration is a history of
       // its own: counted together, one saved change looks like two.
@@ -149,8 +149,8 @@ export function BackupsTab({
     },
     {
       id: 'changed',
-      header: 'Last change',
-      width: 115,
+      header: 'Changed',
+      width: 104,
       cell: (row) =>
         row.last_change_at ? <TimeAgo at={row.last_change_at} /> : <span className={styles.never}>—</span>,
       sortValue: (row) => row.last_change_at ?? 0,

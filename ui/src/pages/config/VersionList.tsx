@@ -56,10 +56,15 @@ export function VersionList({
   const list = useRef<HTMLUListElement>(null);
   const oldest = versions.at(-1);
 
-  // A link may lead to a version far down the list.
+  // A link may lead to a version far down the list. Only the list moves: on a phone the
+  // page has just brought the version that was opened into view, below it.
   const first = shown[0];
   useEffect(() => {
-    list.current?.querySelector('[data-on]')?.scrollIntoView?.({ block: 'nearest' });
+    const box = list.current?.getBoundingClientRect();
+    const row = list.current?.querySelector('[data-on]')?.getBoundingClientRect();
+    if (!list.current || !box || !row) return;
+    if (row.top < box.top) list.current.scrollTop -= box.top - row.top;
+    else if (row.bottom > box.bottom) list.current.scrollTop += row.bottom - box.bottom;
   }, [first]);
 
   /** Up and down walk through the versions; Enter opens the one with the focus. */
@@ -76,9 +81,11 @@ export function VersionList({
     <div className={styles.versions}>
       <div className={styles.versionsHead}>
         <span data-testid="version-count">{loadedWords(versions.length, total)}</span>
-        <span className={styles.hint}>
-          {ticked.length === 1 ? 'Tick one more to compare' : 'Tick two to compare'}
-        </span>
+        {versions.length > 1 && (
+          <span className={styles.hint}>
+            {ticked.length === 1 ? 'Tick one more to compare' : 'Tick two to compare'}
+          </span>
+        )}
         <DropdownMenu
           aria-label="Actions for these versions"
           items={actions}
