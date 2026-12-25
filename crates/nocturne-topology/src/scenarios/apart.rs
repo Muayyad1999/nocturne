@@ -1611,7 +1611,7 @@ async fn the_middle_of_a_radial_drawing_is_the_real_device_of_that_name() {
 #[tokio::test]
 async fn a_lab_takes_no_outline_off_the_real_sites_in_an_export() {
     let app = with_labs(CAMPUS).build();
-    small_campus(&app, REAL);
+    let real = small_campus(&app, REAL);
     for (index, name) in ["EAST1", "EAST2"].into_iter().enumerate() {
         let id = device(&app, name, &format!("10.0.9.{index}"), "access", "East");
         store(&app, &id, vec![(Kind::Neighbors, vec![])]);
@@ -1636,7 +1636,7 @@ async fn a_lab_takes_no_outline_off_the_real_sites_in_an_export() {
             "{format}"
         );
     }
-    small_campus(&app, TWIN);
+    let twin = small_campus(&app, TWIN);
     for (format, close) in formats {
         assert_eq!(
             outlines(format, close).await,
@@ -1654,4 +1654,28 @@ async fn a_lab_takes_no_outline_off_the_real_sites_in_an_export() {
     assert!(text.contains("subgraph cluster_lab0 {"), "{text}");
     assert!(text.contains("label=\"Lab Campus\";"), "{text}");
     exports::check_dot(text).unwrap_or_else(|err| panic!("{err}: {text}"));
+
+    // Somebody drags the lab over the main building. Outlines that cut each
+    // other are not drawn, and the ones to stay are those of the real sites.
+    let mut dragged = places(&call(&app, "topology.get", Value::Null).await, false);
+    let core = dragged[&real.core1];
+    for (index, id) in [&twin.core1, &twin.sw1, &twin.sw2, &twin.r1]
+        .into_iter()
+        .enumerate()
+    {
+        let at = Position {
+            x: core.x - 95.0 + 190.0 * (index % 2) as f64,
+            y: core.y + 50.0 + 60.0 * (index / 2) as f64,
+            pinned: false,
+        };
+        dragged.insert(id.clone(), at);
+    }
+    call(&app, "topology.layout.save", json!({"positions": dragged})).await;
+    for (format, close) in formats {
+        assert_eq!(
+            outlines(format, close).await,
+            BTreeSet::from(["East", "HQ"].map(String::from)),
+            "{format}"
+        );
+    }
 }

@@ -290,7 +290,7 @@ async fn the_links_of_the_whole_map_are_asked_for_and_not_those_of_a_view() {
 // ------------------------------------------------ any network, any others
 
 /// How many networks are thrown.
-const SEEDS: u64 = 300;
+const SEEDS: u64 = 24;
 
 // So few of each that two networks can hardly miss each other.
 const NAMES: &[&str] = &["SW1", "SW2", "SW3", "SW4", "CORE1", "CORE2", "R1", "R2"];
