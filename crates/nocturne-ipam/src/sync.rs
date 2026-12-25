@@ -141,6 +141,9 @@ fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResul
             .or_default()
             .push(observation.clone());
     }
+    // The oldest reading this sync goes on from: a stay it ends may have
+    // ended as long ago as that.
+    let mut goes_on_from: Option<i64> = None;
     for coverage in &harvest.coverage {
         for (kind, read_at) in [
             (ObservationKind::Interface, coverage.interfaces_at),
@@ -152,12 +155,13 @@ fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResul
             let fresh = rows
                 .remove(&(&coverage.device_id, kind))
                 .unwrap_or_default();
-            work_in(app, coverage, kind, at, fresh, &mut result)?;
+            let before = work_in(app, coverage, kind, at, fresh, &mut result)?;
+            goes_on_from = goes_on_from.into_iter().chain(before).min();
         }
     }
     let floor = prefixes::arp_floor(settings, now);
     result.addresses_aged_out = count_of(db::prune_stale_arp(app.store(), floor)?);
-    forget_old_holders(app, settings, now)?;
+    forget_old_holders(app, settings, now, goes_on_from)?;
     // Which addresses are taken without answering is in the configurations.
     taken::refresh(app, device_ids)?;
 
@@ -214,7 +218,8 @@ fn sync_alone(app: &App, settings: &Settings, device_ids: &[String]) -> AppResul
     Ok(result)
 }
 
-/// Work one table of one device into the evidence.
+/// Work one table of one device into the evidence. Answers with the time of the
+/// reading before it, when it was a new one and there was one.
 fn work_in(
     app: &App,
     device: &DeviceCoverage,
@@ -222,7 +227,7 @@ fn work_in(
     at: i64,
     mut fresh: Vec<Observation>,
     result: &mut SyncResult,
-) -> AppResult<()> {
+) -> AppResult<Option<i64>> {
     let store = app.store();
     let reader = Reader {
         device_id: &device.device_id,
@@ -230,7 +235,8 @@ fn work_in(
         scope: &device.scope,
     };
     let worked_through = holders::newest_reading_of(store, &device.device_id, kind)?;
-    if worked_through.is_none_or(|newest| newest < at) {
+    let is_new = worked_through.is_none_or(|newest| newest < at);
+    if is_new {
         // The table before this one, when it was never worked through: two
         // collections close together, or an application that was closed on
         // the first.
@@ -294,7 +300,7 @@ fn work_in(
         let rows: Vec<Observation> = fresh.into_values().collect();
         db::replace_device_observations(store, &device.device_id, kind, &rows)?;
     }
-    Ok(())
+    Ok(worked_through.filter(|_| is_new))
 }
 
 /// Until when the changing private MACs were gone through, and when all of
@@ -302,14 +308,21 @@ fn work_in(
 const PRIVATE_PASS: &str = "ipam.holders.private_pass";
 
 /// Forget who had an address when it is too long ago to be worth keeping.
-fn forget_old_holders(app: &App, settings: &Settings, now: i64) -> AppResult<()> {
+/// `goes_on_from` is the oldest reading the tables of this sync followed.
+fn forget_old_holders(
+    app: &App,
+    settings: &Settings,
+    now: i64,
+    goes_on_from: Option<i64>,
+) -> AppResult<()> {
     let store = app.store();
     let days = |days: u32| now - i64::from(days) * DAY_MS;
     let private_floor = days(settings.keep_private_days);
     let (since, all_at): (i64, i64) = store.kv_get(PRIVATE_PASS)?.unwrap_or_default();
-    // Each pass looks at what has come of age since the last one. What a
-    // router that was not read for a week still had open comes of age all at
-    // once and in the past, so once a day everything is looked at.
+    // Each pass looks at what has come of age since the last one, and at what
+    // ended in the past just now: a router that was not read for a week still
+    // had everybody of that day open. Once a day everything is looked at,
+    // because a record that kept a holder may have been deleted.
     let everything = now - all_at >= DAY_MS || all_at > now;
     holders::prune(
         store,
@@ -317,7 +330,9 @@ fn forget_old_holders(app: &App, settings: &Settings, now: i64) -> AppResult<()>
         if everything {
             0
         } else {
-            since.min(private_floor)
+            since
+                .min(private_floor)
+                .min(goes_on_from.unwrap_or(private_floor))
         },
         private_floor,
         now,

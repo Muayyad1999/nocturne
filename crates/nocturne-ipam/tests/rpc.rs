@@ -64,11 +64,15 @@ async fn every_method_in_the_specification_is_registered() {
         "ipam.address.delete",
         "ipam.address.reserve",
         "ipam.address.get",
+        "ipam.address.history",
         "ipam.search",
         "ipam.sync",
+        "ipam.reread",
         "ipam.reconcile",
         "ipam.learn",
         "ipam.conflicts",
+        "ipam.conflict.dismiss",
+        "ipam.conflict.reopen",
         "ipam.vlans",
         "ipam.vlan.save",
         "ipam.vlan.delete",
@@ -86,6 +90,9 @@ async fn every_method_in_the_specification_is_registered() {
     let settings = ok(&app, "settings.get", json!({"section": "ipam"})).await;
     assert_eq!(settings["arp_stale_days"], 30);
     assert_eq!(settings["sync_on_collect"], true);
+    assert_eq!(settings["keep_holders_days"], 400);
+    assert_eq!(settings["keep_private_days"], 2);
+    assert_eq!(settings["alert_on_duplicates"], true);
 }
 
 #[tokio::test]

@@ -889,3 +889,443 @@ pub fn owner_of(
         .optional()
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AddressRecord, Status};
+
+    const T: i64 = 1_766_000_000_000;
+    const LAPTOP: &str = "00:1b:21:06:01:01";
+    const READER: &str = "00:1b:21:0f:01:02";
+    /// The second digit says that a phone made it up for this network.
+    const PHONE: &str = "a2:55:10:20:30:40";
+
+    fn store() -> Store {
+        let store = Store::in_memory().unwrap();
+        db::init(&store).unwrap();
+        store
+    }
+
+    const DS1: Reader<'static> = Reader {
+        device_id: "ds1",
+        device: "DS1",
+        scope: "",
+    };
+    const DS2: Reader<'static> = Reader {
+        device_id: "ds2",
+        device: "DS2",
+        scope: "",
+    };
+
+    fn entry(from: &Reader<'_>, ip: &str, mac: &str, at: i64) -> Observation {
+        Observation {
+            ip: ip.to_string(),
+            kind: ObservationKind::Arp,
+            device_id: from.device_id.to_string(),
+            device: from.device.to_string(),
+            interface: "Vlan10".into(),
+            prefix_len: None,
+            cidr: None,
+            mac: Some(mac.to_string()),
+            vendor: None,
+            scope: from.scope.to_string(),
+            first_seen: at,
+            last_seen: at,
+            answered_at: None,
+            fixed: false,
+            admin_up: None,
+            oper_up: None,
+            collected_at: at,
+            collector: "cli".into(),
+            current: true,
+        }
+    }
+
+    /// One reading of an ARP table, `minute` minutes after the first.
+    fn read(
+        store: &Store,
+        from: &Reader<'_>,
+        minute: i64,
+        table: &[(&str, &str)],
+    ) -> Option<Worked> {
+        let at = T + minute * MINUTE_MS;
+        let rows: Vec<Observation> = table
+            .iter()
+            .map(|(ip, mac)| entry(from, ip, mac, at))
+            .collect();
+        record(store, from, ObservationKind::Arp, at, &rows).unwrap()
+    }
+
+    /// `(MAC, first, last, until)` in minutes after the first reading.
+    fn stays(store: &Store, ip: &str) -> Vec<(String, i64, i64, Option<i64>)> {
+        let minute = |at: i64| (at - T) / MINUTE_MS;
+        stays_of(store, "", &net::addr(ip).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|stay| {
+                (
+                    stay.mac,
+                    minute(stay.first_seen),
+                    minute(stay.last_seen),
+                    stay.until.map(minute),
+                )
+            })
+            .collect()
+    }
+
+    fn row(
+        mac: &str,
+        first: i64,
+        last: i64,
+        until: Option<i64>,
+    ) -> (String, i64, i64, Option<i64>) {
+        (bare(Some(mac)), first, last, until)
+    }
+
+    #[test]
+    fn each_holder_has_its_own_first_and_last_time() {
+        let store = store();
+        read(&store, &DS1, 0, &[("10.10.10.102", LAPTOP)]);
+        read(&store, &DS1, 30, &[("10.10.10.102", LAPTOP)]);
+        let worked = read(&store, &DS1, 60, &[("10.10.10.102", READER)]).unwrap();
+        assert_eq!((worked.came, worked.left), (1, 1));
+        assert_eq!(worked.changed_hands[0].text, "10.10.10.102");
+        read(&store, &DS1, 90, &[("10.10.10.102", READER)]);
+        assert_eq!(
+            stays(&store, "10.10.10.102"),
+            [
+                row(LAPTOP, 0, 30, Some(60)),
+                // Still in the newest table: its last time is that table's.
+                row(READER, 60, 90, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_table_that_was_worked_in_before_is_not_worked_in_again() {
+        let store = store();
+        read(&store, &DS1, 60, &[("10.10.10.102", LAPTOP)]);
+        assert_eq!(read(&store, &DS1, 60, &[("10.10.10.102", READER)]), None);
+        assert_eq!(
+            read(&store, &DS1, 30, &[("10.10.10.102", READER)]),
+            None,
+            "an older table cannot say what is true now"
+        );
+        assert_eq!(stays(&store, "10.10.10.102"), [row(LAPTOP, 60, 60, None)]);
+    }
+
+    #[test]
+    fn a_phone_that_sleeps_through_a_reading_is_one_stay_and_not_two() {
+        let store = store();
+        read(&store, &DS1, 0, &[("10.10.20.51", PHONE)]);
+        read(&store, &DS1, 30, &[]);
+        read(&store, &DS1, 60, &[("10.10.20.51", PHONE)]);
+        assert_eq!(stays(&store, "10.10.20.51"), [row(PHONE, 0, 60, None)]);
+        // Gone for longer than a table remembers, it went and came again.
+        read(&store, &DS1, 90, &[]);
+        read(&store, &DS1, 90 + 5 * 60, &[("10.10.20.51", PHONE)]);
+        assert_eq!(
+            stays(&store, "10.10.20.51"),
+            [
+                row(PHONE, 0, 60, Some(90)),
+                row(PHONE, 90 + 5 * 60, 90 + 5 * 60, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn one_who_comes_back_after_somebody_else_begins_a_new_stay() {
+        let store = store();
+        read(&store, &DS1, 0, &[("10.10.10.102", LAPTOP)]);
+        read(&store, &DS1, 10, &[("10.10.10.102", READER)]);
+        read(&store, &DS1, 20, &[("10.10.10.102", LAPTOP)]);
+        assert_eq!(
+            stays(&store, "10.10.10.102"),
+            [
+                row(LAPTOP, 0, 0, Some(10)),
+                row(READER, 10, 10, Some(20)),
+                row(LAPTOP, 20, 20, None),
+            ]
+        );
+        // The somebody else may have talked to the other router.
+        read(&store, &DS1, 30, &[("10.10.20.51", PHONE)]);
+        read(&store, &DS2, 40, &[("10.10.20.51", READER)]);
+        read(&store, &DS1, 50, &[]);
+        read(&store, &DS1, 60, &[("10.10.20.51", PHONE)]);
+        assert_eq!(
+            stays(&store, "10.10.20.51").len(),
+            3,
+            "a stay that goes on would hide the one in between"
+        );
+    }
+
+    #[test]
+    fn readings_far_apart_leave_a_gap_and_readings_close_together_do_not() {
+        let store = store();
+        for minute in [0, 60, 240, 480] {
+            read(&store, &DS1, minute, &[]);
+        }
+        read(&store, &DS1, 480 + 300, &[]);
+        let looks: Vec<(i64, i64, u32)> = looks_of(&store, &["ds1".to_string()])
+            .unwrap()
+            .iter()
+            .map(|look| {
+                (
+                    (look.from - T) / MINUTE_MS,
+                    (look.to - T) / MINUTE_MS,
+                    look.readings,
+                )
+            })
+            .collect();
+        assert_eq!(looks, [(0, 480, 4), (780, 780, 1)]);
+    }
+
+    #[test]
+    fn a_device_that_is_not_read_any_more_leaves_an_end_nobody_saw() {
+        let store = store();
+        read(&store, &DS1, 0, &[("10.10.10.102", LAPTOP)]);
+        read(&store, &DS1, 30, &[("10.10.10.102", LAPTOP)]);
+        assert_eq!(nobody_looks(&store, "ds1").unwrap(), 1);
+        assert_eq!(
+            stays(&store, "10.10.10.102"),
+            [row(LAPTOP, 0, 30, None)],
+            "seen last with the last table, and not known to have gone"
+        );
+        assert!(!stays_of(&store, "", &net::addr("10.10.10.102").unwrap()).unwrap()[0].open);
+    }
+
+    /// What a version that kept one row an address and router had written.
+    fn older_version(sightings: &[Observation]) -> Store {
+        let store = Store::in_memory().unwrap();
+        store
+            .with(|conn| {
+                conn.execute_batch(
+                    "CREATE TABLE ipam_address (
+                         id TEXT PRIMARY KEY, scope TEXT NOT NULL, family INTEGER NOT NULL,
+                         ip TEXT NOT NULL, ip_key TEXT NOT NULL,
+                         prefix_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL,
+                         search TEXT NOT NULL DEFAULT '', body TEXT NOT NULL
+                     ) WITHOUT ROWID;
+                     CREATE TABLE ipam_observation (
+                         id TEXT PRIMARY KEY, scope TEXT NOT NULL, family INTEGER NOT NULL,
+                         ip TEXT NOT NULL, ip_key TEXT NOT NULL, kind TEXT NOT NULL,
+                         device_id TEXT NOT NULL, interface TEXT NOT NULL,
+                         last_seen INTEGER NOT NULL, collected_at INTEGER NOT NULL,
+                         search TEXT NOT NULL DEFAULT '', body TEXT NOT NULL
+                     ) WITHOUT ROWID;",
+                )?;
+                for sighting in sightings {
+                    let address = net::addr(&sighting.ip).unwrap();
+                    let mut body = serde_json::to_value(sighting).unwrap();
+                    for later in ["answered_at", "fixed", "admin_up", "oper_up"] {
+                        body.as_object_mut().unwrap().remove(later);
+                    }
+                    conn.execute(
+                        "INSERT INTO ipam_observation
+                             (id, scope, family, ip, ip_key, kind, device_id, interface,
+                              last_seen, collected_at, body)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                        params![
+                            db::observation_id(sighting),
+                            sighting.scope,
+                            address.family,
+                            address.text,
+                            address.key(),
+                            sighting.kind.as_str(),
+                            sighting.device_id,
+                            sighting.interface,
+                            sighting.last_seen,
+                            sighting.collected_at,
+                            body.to_string(),
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn what_an_older_version_kept_is_carried_over_without_a_word_added() {
+        let hour = |hours: i64| T + hours * HOUR_MS;
+        let mut sold = entry(&DS1, "10.10.10.102", READER, hour(48));
+        // Kept for the address, whoever held it: the reader came at hour 47.
+        sold.first_seen = hour(0);
+        let mut gone = entry(&DS1, "10.10.10.7", LAPTOP, hour(20));
+        gone.first_seen = hour(10);
+        gone.current = false;
+        gone.collected_at = hour(20);
+        let own = Observation {
+            kind: ObservationKind::Interface,
+            first_seen: hour(1),
+            ..entry(&DS1, "10.10.10.2", "00:1b:21:aa:00:00", hour(48))
+        };
+        let store = older_version(&[sold, gone, own]);
+        db::init(&store).unwrap();
+
+        let kept = stays_of(&store, "", &net::addr("10.10.10.102").unwrap()).unwrap();
+        assert_eq!(kept.len(), 2, "{kept:#?}");
+        // The time belongs to nobody in particular, and is kept as that.
+        assert_eq!((kept[0].kind, kept[0].mac.as_str()), (None, ""));
+        assert_eq!((kept[0].first_seen, kept[0].last_seen), (hour(0), hour(48)));
+        // The MAC was seen in one reading, and that is all that is known.
+        assert_eq!(kept[1].mac, bare(Some(READER)));
+        assert_eq!((kept[1].first_seen, kept[1].open), (hour(48), true));
+
+        // One that had left the table left between its last reading and the
+        // newest one.
+        let kept = stays_of(&store, "", &net::addr("10.10.10.7").unwrap()).unwrap();
+        let last = kept.last().unwrap();
+        assert_eq!(
+            (last.mac.as_str(), last.last_seen, last.until, last.open),
+            (bare(Some(LAPTOP)).as_str(), hour(20), Some(hour(48)), false)
+        );
+        // An interface has had its address since it was first seen with it.
+        let kept = stays_of(&store, "", &net::addr("10.10.10.2").unwrap()).unwrap();
+        assert_eq!((kept.len(), kept[0].first_seen), (1, hour(1)));
+
+        // The row a screen shows stops claiming the time for this holder.
+        let shown = db::observations_of_ip(&store, "", "10.10.10.102").unwrap();
+        assert_eq!(shown[0].first_seen, hour(48));
+
+        // And once is enough.
+        let before = count_stays(&store).unwrap();
+        db::init(&store).unwrap();
+        assert_eq!(count_stays(&store).unwrap(), before);
+    }
+
+    #[test]
+    fn what_is_older_than_it_is_kept_goes_and_a_table_that_ended_goes_with_it() {
+        let store = store();
+        let day = 24 * 60;
+        read(&store, &DS2, 0, &[("10.10.10.9", LAPTOP)]);
+        read(&store, &DS1, 0, &[("10.10.10.102", LAPTOP)]);
+        read(&store, &DS1, day, &[("10.10.10.102", READER)]);
+        read(&store, &DS1, 500 * day, &[("10.10.10.102", READER)]);
+        let now = T + 500 * DAY_MS;
+        prune(&store, now - 400 * DAY_MS, 0, 0, now).unwrap();
+        assert_eq!(
+            stays(&store, "10.10.10.102"),
+            [row(READER, day, 500 * day, None)],
+            "it is still there, however long ago it came"
+        );
+        assert!(
+            stays(&store, "10.10.10.9").is_empty(),
+            "nobody has read that router for 500 days"
+        );
+    }
+
+    #[test]
+    fn a_made_up_mac_is_forgotten_early_unless_it_stands_for_something() {
+        let store = store();
+        const PRINTER: &str = "02:11:22:33:44:55";
+        db::put_record(
+            &store,
+            &AddressRecord {
+                ip: "10.10.20.60".into(),
+                hostname: "Reception".into(),
+                status: Status::Active,
+                ..AddressRecord::default()
+            },
+        )
+        .unwrap();
+        let lab = Reader {
+            device_id: "lab-r1",
+            device: "Branch/R1",
+            scope: "lab:x3yf9q",
+        };
+        let day = 24 * 60;
+        read(
+            &store,
+            &DS1,
+            0,
+            &[
+                ("10.10.20.51", PHONE),
+                ("10.10.20.60", "a6:55:10:20:30:41"),
+                ("10.10.20.70", LAPTOP),
+                ("10.10.20.80", PRINTER),
+            ],
+        );
+        read(&store, &DS1, 2 * day, &[("10.10.20.80", PRINTER)]);
+        read(&store, &DS1, 2 * day + 10, &[]);
+        read(&store, &lab, 0, &[("10.10.20.51", PHONE)]);
+        read(&store, &lab, 10, &[]);
+        let now = T + 10 * DAY_MS;
+        prune(&store, 0, 0, now - 2 * DAY_MS, now).unwrap();
+        let left = |scope: &str, ip: &str| {
+            stays_of(&store, scope, &net::addr(ip).unwrap())
+                .unwrap()
+                .len()
+        };
+        assert_eq!(left("", "10.10.20.51"), 0, "a phone of one afternoon");
+        assert_eq!(left("", "10.10.20.60"), 1, "somebody wrote this one down");
+        assert_eq!(left("", "10.10.20.70"), 1, "a card that was bought");
+        assert_eq!(
+            left("", "10.10.20.80"),
+            1,
+            "it has looked like this for days"
+        );
+        assert_eq!(left("lab:x3yf9q", "10.10.20.51"), 1, "in a lab all are");
+    }
+
+    #[test]
+    fn a_lab_that_is_gone_leaves_nothing_behind() {
+        let store = store();
+        let lab = Reader {
+            device_id: "lab-r1",
+            device: "Branch/R1",
+            scope: "lab:x3yf9q",
+        };
+        read(&store, &lab, 0, &[("10.10.10.102", LAPTOP)]);
+        read(&store, &DS1, 0, &[("10.10.10.102", LAPTOP)]);
+        assert_eq!(scopes(&store).unwrap(), ["", "lab:x3yf9q"]);
+        assert_eq!(forget_scope(&store, "lab:x3yf9q").unwrap(), 1);
+        assert_eq!(scopes(&store).unwrap(), [""]);
+        assert_eq!(stays(&store, "10.10.10.102").len(), 1, "the real one stays");
+    }
+
+    /// The number in `docs/dev/features/ipam.md` is this one: change both.
+    #[test]
+    fn a_stay_takes_no_more_room_than_the_specification_promises() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("holders.db")).unwrap();
+        db::init(&store).unwrap();
+        let size = || -> i64 {
+            store
+                .with(|conn| {
+                    conn.query_row(
+                        "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+                        [],
+                        |row| row.get(0),
+                    )
+                })
+                .unwrap()
+        };
+        let before = size();
+        // Two hundred clients that come and go again a hundred times.
+        for round in 0..100_i64 {
+            let table: Vec<(String, String)> = (0..200)
+                .map(|client| {
+                    (
+                        format!("10.10.{}.{}", 20 + round % 4, client + 10),
+                        format!("00:1b:21:{:02x}:{client:02x}:01", round % 251),
+                    )
+                })
+                .collect();
+            let table: Vec<(&str, &str)> = table
+                .iter()
+                .map(|(ip, mac)| (ip.as_str(), mac.as_str()))
+                .collect();
+            read(&store, &DS1, round * 6 * 60, &table);
+        }
+        let stays = count_stays(&store).unwrap() as i64;
+        assert_eq!(stays, 20_000);
+        let each = (size() - before) / stays;
+        assert!(
+            (60..=200).contains(&each),
+            "a stay takes {each} bytes with its indexes"
+        );
+    }
+}

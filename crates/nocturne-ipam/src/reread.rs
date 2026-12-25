@@ -303,12 +303,22 @@ async fn ask(ctx: &JobCtx, question: &Question) -> Answer {
         }
     };
     // A table the device type turns out to have no command for is not a table
-    // that is missing.
+    // that is missing. Nor are the VLANs of a router, which refuses the
+    // question every time: only a table that was there before can be missing.
+    let has_none = |kind: Kind| {
+        kind == Kind::Vlans
+            && matches!(
+                collect::latest(ctx.app(), &question.device_id, kind),
+                Ok(None)
+            )
+    };
     let missing: Vec<String> = snapshot
         .problems
         .iter()
         .filter(|problem| {
-            question.kinds.contains(&problem.kind) && problem.code != ProblemCode::Unsupported
+            question.kinds.contains(&problem.kind)
+                && problem.code != ProblemCode::Unsupported
+                && !has_none(problem.kind)
         })
         .map(|problem| format!("{}: {}", table_name(problem.kind), problem.message))
         .collect();
