@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-assistant --test housekeeping"], "tests": [], "keep": []}
