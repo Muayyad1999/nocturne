@@ -18,6 +18,11 @@ import { fakeActivation, fakeAudio, fakeBroadcast, fakeSpeech, fullStorage } fro
 import { firing, screenChannel } from '@/app/LocalAlerts/harness.fixture';
 import type { ThisScreenPrefs } from '@/app/LocalAlerts';
 
+// A page that loads reads every one of its modules anew, and these tests load
+// many. On a machine busy with eight times what it can do the first of them
+// went past the default five seconds, and took the ones after it with it.
+vi.setConfig({ testTimeout: 60_000 });
+
 const engine = vi.hoisted(() => ({
   /** Every method the page has called. */
   calls: [] as string[],
@@ -763,6 +768,7 @@ describe('Settings → This screen', () => {
 
   it('sound without a click says what the browser needs, and goes on saying that it refused', async () => {
     const label = 'Play sound without waiting for a click';
+    await open();
     for (const [agent, what] of [
       ['Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0', 'add this site to Allow, under Media autoplay in Edge’s settings; for many computers'],
       ['Chrome/143.0.0.0 Safari/537.36', 'set Sound to Allow in this site’s settings, beside the address; for many computers'],
@@ -770,7 +776,7 @@ describe('Settings → This screen', () => {
       ['Version/26.0 Safari/605.1.15', 'look for autoplay in its settings for this site.'],
     ] as const) {
       vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(`Mozilla/5.0 (…) ${agent}`);
-      await open();
+      await changeElsewhere({});
       expect(help(label)).toContain(`The browser has to allow it: ${what}`);
     }
     await click(toggle(label));
