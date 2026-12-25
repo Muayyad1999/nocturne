@@ -9,10 +9,11 @@
 
 import { Link } from 'react-router';
 import type { Holder } from '@/api/types/ipam';
+import { TimeAgo } from '@/design/TimeAgo';
 import { cx } from '@/lib/cx';
-import { useNow } from '@/lib/useNow';
 import styles from './HolderCard.module.css';
 import { endText, holderTitle, makerText, portWords, seenByText, stayText } from './history';
+import { useNowFor } from './useNowFor';
 
 /** The page of a device. */
 export function devicePath(id: string): string {
@@ -31,7 +32,7 @@ export interface HolderCardProps {
 }
 
 export function HolderCard({ holder, inLab, onFindMac, brief = false, className }: HolderCardProps) {
-  const now = useNow(30_000);
+  const now = useNowFor(holder.last_seen);
   const { mac, port } = holder;
   const title = holderTitle(holder);
   const words = port ? portWords(port) : null;
@@ -62,7 +63,11 @@ export function HolderCard({ holder, inLab, onFindMac, brief = false, className 
       {port && words && (
         <p className={styles.line}>
           {words.before} <Link to={devicePath(port.device_id)}>{port.device}</Link>{' '}
-          <span className={styles.mono}>{words.after}</span>
+          <span className={styles.mono}>{words.after}</span>{' '}
+          {/* A port of last week sends somebody to the wrong cupboard. */}
+          <span className={styles.quiet}>
+            by a table read <TimeAgo at={port.seen_at} />
+          </span>
         </p>
       )}
       {!port && holder.port_unknown && <p className={styles.quiet}>{holder.port_unknown}</p>}

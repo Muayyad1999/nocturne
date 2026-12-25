@@ -96,7 +96,17 @@ async fn the_devices_are_really_read_and_the_answer_says_who_was_silent() {
     assert_eq!(
         result["partly"],
         json!([]),
-        "EDGE is a router: it has no VLANs that could be missing"
+        "EDGE is a router: it has no VLANs and no MAC table that could be missing"
+    );
+    let ports = campus
+        .ok(
+            "collect.get",
+            json!({"id": campus.id("DS1"), "kind": "mac_table"}),
+        )
+        .await;
+    assert!(
+        !ports["rows"].as_array().expect("rows").is_empty(),
+        "whose port is whose is read as well"
     );
     assert_eq!(names(&result["not_asked"]), ["Door opener", "UPS"]);
     assert!(
@@ -293,5 +303,5 @@ async fn a_device_of_a_lab_that_is_stopped_is_not_asked() {
         .rpc("ipam.reread", json!({}))
         .await
         .expect_err("it would only time out");
-    assert!(refused.message.contains("its lab is stopped"), "{refused}");
+    assert!(refused.message.contains("the lab is stopped"), "{refused}");
 }

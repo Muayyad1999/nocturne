@@ -307,6 +307,7 @@ function Legend({
           <Button
             size="sm"
             variant="ghost"
+            className={styles.again}
             icon={RotateCw}
             disabled={rereading}
             onClick={() => onReread(coverage.map((device) => device.device_id))}
@@ -339,8 +340,8 @@ function KnownTable({ detail, onSelect }: KnownTableProps) {
     },
     {
       id: 'state',
-      header: 'Record and network',
-      width: 150,
+      header: 'State',
+      width: 140,
       sortValue: (row) => addressState(row),
       cell: (row) => {
         const words = STATE_WORDS[addressState(row)];
@@ -353,32 +354,25 @@ function KnownTable({ detail, onSelect }: KnownTableProps) {
     },
     {
       id: 'hostname',
-      header: 'Documented as',
+      header: 'Record',
       sortValue: (row) => row.hostname ?? '',
       cell: (row) => row.hostname ?? <span className={styles.muted}>no record</span>,
     },
     {
-      id: 'where',
-      header: 'Seen on',
-      width: 190,
-      mono: true,
+      id: 'seen',
+      header: 'Seen',
+      width: 230,
+      sortValue: (row) => row.last_seen ?? Number.NEGATIVE_INFINITY,
       cell: (row) => {
         const first = row.observations[0];
-        if (!first) return <span className={styles.muted}>never seen</span>;
-        return `${first.device}${first.interface ? ` (${first.interface})` : ''}`;
+        if (!first) return <span className={styles.muted}>never</span>;
+        return (
+          <>
+            {row.last_seen !== null && <TimeAgo at={row.last_seen} />} on {first.device}
+            {first.interface && ` (${first.interface})`}
+          </>
+        );
       },
-    },
-    {
-      id: 'last_seen',
-      header: 'Last seen',
-      width: 104,
-      sortValue: (row) => row.last_seen ?? Number.NEGATIVE_INFINITY,
-      cell: (row) =>
-        row.last_seen === null ? (
-          <span className={styles.muted}>never</span>
-        ) : (
-          <TimeAgo at={row.last_seen} />
-        ),
     },
   ];
 

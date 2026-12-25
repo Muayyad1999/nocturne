@@ -1,0 +1,33 @@
+.waiting,
+.never {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  margin-top: var(--sp-8);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.waiting {
+  padding: var(--sp-8);
+  border-left: 2px solid var(--warn);
+  background: var(--warn-soft);
+  color: var(--text-1);
+}
+
+.never {
+  color: var(--text-3);
+}
+
+.waiting p,
+.never p {
+  margin: 0;
+}
+
+.waiting ul,
+.never ul {
+  margin: 0;
+  padding-left: var(--sp-16);
+}

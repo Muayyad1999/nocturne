@@ -12,7 +12,6 @@
 
 import { Check, Copy } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
 import type { NextAddresses, PrefixRow } from '@/api/types/ipam';
 import { Button } from '@/design/Button';
 import { Checkbox } from '@/design/Checkbox';
@@ -28,10 +27,9 @@ import { formatCount } from '@/lib/format';
 import { nextAddressSummary, rangeText, skippedLines } from './addresses';
 import { useNextAddress, useNextPrefix } from './data';
 import styles from './Dialogs.module.css';
-import { devicePath } from './HolderCard';
+import { NotRead } from './NotRead';
 import type { PingSource } from './ping';
 import { PingIt } from './PingIt';
-import { groupByReason } from './reread';
 
 export interface FreeSpaceDialogProps {
   /** The block it is about; null keeps the dialog closed. */
@@ -322,24 +320,7 @@ function Basis({ answer }: { answer: NextAddresses }) {
           </>
         )}
       </p>
-      {answer.not_read.length > 0 && (
-        <div className={styles.warnings}>
-          <p className={styles.warningsTitle}>One of these may still be spoken for:</p>
-          <ul>
-            {groupByReason(answer.not_read).map(({ reason, devices }) => (
-              <li key={reason}>
-                {devices.map(({ id, name }, index) => (
-                  <span key={id}>
-                    {index > 0 && ', '}
-                    <Link to={devicePath(id)}>{name}</Link>
-                  </span>
-                ))}
-                : {reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <NotRead rows={answer.not_read} title="One of these may still be spoken for:" />
       {skipped.length === 0 ? (
         <p className={styles.quiet}>Nothing in this block had to be skipped.</p>
       ) : (

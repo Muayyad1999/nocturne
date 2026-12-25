@@ -269,25 +269,6 @@
   font-size: var(--fs-11);
 }
 
-.notRead {
-  margin-top: var(--sp-8);
-  padding: var(--sp-6) var(--sp-8);
-  border-left: 2px solid var(--warn);
-  background: var(--warn-soft);
-  color: var(--text-1);
-  font-size: var(--fs-11);
-  line-height: 1.5;
-}
-
-.notRead p {
-  margin: 0;
-}
-
-.notRead ul {
-  margin: 0;
-  padding-left: var(--sp-16);
-}
-
 @container ipamdetail (max-width: 470px) {
   .taken > li {
     grid-template-columns: minmax(0, 1fr) max-content;

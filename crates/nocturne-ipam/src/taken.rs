@@ -17,15 +17,16 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nocturne_app::inventory::{self, DeviceFilter};
+use nocturne_app::model::Transport;
 use nocturne_app::store::Store;
 use nocturne_app::{App, AppResult, profiles};
 use nocturne_drivers::hier::{ConfigTree, Node, Syntax};
 use rusqlite::{OptionalExtension, Row, params};
 
-use crate::db;
 use crate::model::{Observation, Taken, TakenBy};
 use crate::net::{self, Addr, Net};
 use crate::prefixes::Entry;
+use crate::{collected, db};
 
 /// Raised when the reading below learns something, so that configurations
 /// that have not changed are read again after an update.
@@ -772,6 +773,9 @@ pub struct Missing {
     pub device: String,
     /// Why nothing it is configured with can be taken into account.
     pub reason: String,
+    /// Whether a backup of its configuration would tell. An end host has none
+    /// to store, and nobody should be sent to look for one.
+    pub can_be_stored: bool,
 }
 
 fn name_of(syntax: Syntax) -> &'static str {
@@ -815,13 +819,9 @@ pub fn refresh(app: &App, device_ids: &[String]) -> AppResult<bool> {
             }
             continue;
         };
-        let profile = if device.profile.is_empty() {
-            row.state.detected_profile.clone().unwrap_or_default()
-        } else {
-            device.profile.clone()
-        };
-        let syntax = *syntaxes.entry(profile.clone()).or_insert_with(|| {
-            profiles::platform(app, &profile)
+        let device_type = collected::device_type(&row);
+        let syntax = *syntaxes.entry(device_type.to_string()).or_insert_with(|| {
+            profiles::platform(app, device_type)
                 .map(|platform| platform.profile.config.syntax)
                 .unwrap_or(Syntax::Flat)
         });
@@ -1138,7 +1138,8 @@ pub fn is_shared(store: &Store, scope: &str, address: &Addr) -> AppResult<bool> 
 
 /// Those of these devices whose configuration says nothing here, and why. An
 /// answer about free addresses is only as good as this list is short.
-pub fn missing(store: &Store, devices: &[(String, String)]) -> AppResult<Vec<Missing>> {
+pub fn missing(app: &App, devices: &[(String, String)]) -> AppResult<Vec<Missing>> {
+    let store = app.store();
     let mut missing = Vec::new();
     for (device_id, device) in devices {
         let syntax: Option<String> = store.with(|conn| {
@@ -1146,18 +1147,43 @@ pub fn missing(store: &Store, devices: &[(String, String)]) -> AppResult<Vec<Mis
                 .query_row(params![device_id], |row| row.get(0))
                 .optional()
         })?;
-        let reason = match syntax.as_deref() {
-            None => "no configuration of it is stored",
-            Some("flat") => "its configuration is stored in a form that is not read for addresses",
+        let (reason, can_be_stored) = match syntax.as_deref() {
+            None => not_stored(app, device_id),
+            Some("flat") => (
+                "the stored configuration has a form that is not read for addresses",
+                false,
+            ),
             Some(_) => continue,
         };
         missing.push(Missing {
             device_id: device_id.clone(),
             device: device.clone(),
             reason: reason.to_string(),
+            can_be_stored,
         });
     }
     Ok(missing)
+}
+
+/// Why there is no configuration of this device, and whether there could be.
+fn not_stored(app: &App, device_id: &str) -> (&'static str, bool) {
+    let row = inventory::get(app, device_id).and_then(|device| inventory::row(app, device));
+    let Ok(row) = row else {
+        return ("no longer in the inventory", false);
+    };
+    if row.device.transport == Transport::None {
+        return ("only watched, there is no way to log in", false);
+    }
+    let has_none = profiles::platform(app, collected::device_type(&row))
+        .is_ok_and(|platform| platform.profile.config.running.trim().is_empty());
+    if has_none {
+        (
+            "the device type has no command that shows a configuration",
+            false,
+        )
+    } else {
+        ("no configuration is stored yet", true)
+    }
 }
 
 #[cfg(test)]

@@ -73,6 +73,16 @@ pub struct Harvest {
     pub skipped_addresses: u32,
 }
 
+/// The type somebody chose for a device, or the one it was found to be. Empty
+/// while neither has happened.
+pub fn device_type(row: &DeviceRow) -> &str {
+    if row.device.profile.is_empty() {
+        row.state.detected_profile.as_deref().unwrap_or_default()
+    } else {
+        &row.device.profile
+    }
+}
+
 pub fn devices(app: &App) -> AppResult<Vec<DeviceInfo>> {
     Ok(inventory::list(app, &DeviceFilter::default())?
         .iter()

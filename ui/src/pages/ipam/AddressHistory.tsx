@@ -34,6 +34,7 @@ import {
   readByText,
   toLocalInput,
 } from './history';
+import { useNowFor } from './useNowFor';
 
 /** What fits beside the rest of the drawer; the others are one press away. */
 const FIRST = 4;
@@ -136,7 +137,7 @@ function AskWhen({ address, inLab, onFindMac }: AddressHistoryProps) {
       }}
     >
       <Field
-        label="Who had it at"
+        label="On this day, at this time"
         error={answer.error?.code === 'invalid' ? answer.error.message : undefined}
       >
         <Input
@@ -158,7 +159,7 @@ function AskWhen({ address, inLab, onFindMac }: AddressHistoryProps) {
         disabled={typed === null}
         loading={at !== null && answer.isFetching}
       >
-        Look it up
+        Who had it then?
       </Button>
       <div className={styles.answer} aria-live="polite">
         {at !== null && moment !== null && (
@@ -212,7 +213,8 @@ function Answer({
 
 /** Whose tables the list rests on. */
 function ReadBy({ history }: { history: History }) {
-  const now = useNow(30_000);
+  const newest = history.read_by.reduce((latest, reader) => Math.max(latest, reader.last), 0);
+  const now = useNowFor(newest);
   const readers = readByText(history, now);
   if (readers.length === 0) return null;
   return (

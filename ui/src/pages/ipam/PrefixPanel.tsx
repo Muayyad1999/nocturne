@@ -23,7 +23,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { Link } from 'react-router';
-import type { NotRead, PrefixDetail, Taken } from '@/api/types/ipam';
+import type { NotRead as Unread, PrefixDetail, Taken } from '@/api/types/ipam';
 import { Badge } from '@/design/Badge';
 import { Button, IconButton } from '@/design/Button';
 import { Icon } from '@/design/Icon';
@@ -36,8 +36,8 @@ import { formatCount, formatPercent, plural } from '@/lib/format';
 import { dhcpText, rangeText } from './addresses';
 import { AddressGrid } from './AddressGrid';
 import { devicePath } from './HolderCard';
+import { NotRead } from './NotRead';
 import styles from './PrefixPanel.module.css';
-import { groupByReason } from './reread';
 import {
   contentsText,
   recordState,
@@ -306,7 +306,7 @@ function SpokenFor({
   onSelect,
 }: {
   taken: readonly Taken[];
-  notRead: readonly NotRead[];
+  notRead: readonly Unread[];
   onSelect: (ip: string) => void;
 }) {
   return (
@@ -350,24 +350,7 @@ function SpokenFor({
           ))}
         </ul>
       )}
-      {notRead.length > 0 && (
-        <div className={styles.notRead}>
-          <p>What these would add is not known:</p>
-          <ul>
-            {groupByReason(notRead).map(({ reason, devices }) => (
-              <li key={reason}>
-                {devices.map(({ id, name }, index) => (
-                  <span key={id}>
-                    {index > 0 && ', '}
-                    <Link to={devicePath(id)}>{name}</Link>
-                  </span>
-                ))}
-                : {reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <NotRead rows={notRead} title="What these would add is not known:" />
     </Panel>
   );
 }

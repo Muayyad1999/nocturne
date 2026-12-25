@@ -313,6 +313,8 @@ export interface NotRead {
   device_id: string;
   device: string;
   reason: string;
+  /** A backup of its configuration would tell. An end host has none to store. */
+  can_be_stored: boolean;
 }
 
 /** A record and the network disagreeing about one field of one address. */

@@ -97,6 +97,7 @@
   gap: var(--sp-6);
   color: var(--text-3);
   font-size: var(--fs-12);
+  white-space: nowrap;
 }
 
 /* One suggestion to a line: the address, and room for what a ping says. */
@@ -114,7 +115,7 @@
 .suggested li {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  align-items: baseline;
+  align-items: start;
   gap: var(--sp-12);
 }
 

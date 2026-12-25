@@ -12,14 +12,15 @@ use std::time::Instant;
 
 use nocturne_app::store::Store;
 use nocturne_app::util::now_ms;
-use nocturne_app::{App, AppResult};
+use nocturne_app::{App, AppResult, collect};
+use nocturne_drivers::model::Kind;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::conflicts::virtual_protocol;
-use crate::db;
 use crate::holders::{self, Stay};
 use crate::model::{Holder, NameFrom, ObservationKind, Port, SeenBy};
+use crate::{collected, db};
 
 /// The notation every screen shows: `aa:bb:cc:dd:ee:ff`. Anything that is not
 /// twelve digits is shown as it came.
@@ -201,9 +202,7 @@ async fn locate(app: &App, scope: &str, mac: &str) -> Result<Port, String> {
         Err(err) if err.code == "unknown_method" => {
             return Err("this installation has no map to look for its port on".to_string());
         }
-        Err(err) if err.code == "not_found" => {
-            return Err("no switch's MAC table shows it".to_string());
-        }
+        Err(err) if err.code == "not_found" => return Err(on_no_switch(app, scope)),
         Err(err) => return Err(format!("its port could not be looked up: {}", err.message)),
     };
     let located: Located = serde_json::from_value(answer).unwrap_or_default();
@@ -226,8 +225,34 @@ async fn locate(app: &App, scope: &str, mac: &str) -> Result<Port, String> {
             kind: place.kind.clone(),
             seen_at: place.seen_at,
         }),
-        _ => Err("no switch's MAC table shows it".to_string()),
+        _ => Err(on_no_switch(app, scope)),
     }
+}
+
+/// Not in any MAC table, or in none because none was ever read. The first
+/// sends somebody looking for the device, the second for the table.
+fn on_no_switch(app: &App, scope: &str) -> String {
+    let read = collected::devices(app).and_then(|devices| {
+        for device in devices.iter().filter(|device| device.scope == scope) {
+            if collect::latest(app, &device.id, Kind::MacTable)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    });
+    match read {
+        Ok(false) => "no switch's MAC table has been read yet".to_string(),
+        _ => "no switch's MAC table shows it".to_string(),
+    }
+}
+
+/// The MAC tables are other ones now.
+pub fn forget_ports(app: &App) {
+    app.state::<Ports>()
+        .known
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
 }
 
 #[cfg(test)]

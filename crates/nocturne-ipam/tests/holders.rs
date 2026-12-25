@@ -497,13 +497,38 @@ async fn the_switch_port_of_each_holder_is_asked_of_whoever_knows_the_map() {
     assert_eq!(laptop["port"]["kind"], "access");
     let reader = side(READER);
     assert_eq!(reader["port"], Value::Null);
-    assert_eq!(reader["port_unknown"], "no switch's MAC table shows it");
+    assert_eq!(
+        reader["port_unknown"], "no switch's MAC table has been read yet",
+        "in none, because there is none"
+    );
 
     // Asked once for each, however many places of one screen want to know.
     let before = noted(&asked).len();
     network.ok("ipam.conflicts", json!({})).await;
     network.address(ADDRESS).await;
     assert_eq!(noted(&asked).len(), before);
+
+    // A switch's table comes in: now it is looked for again, at once, and that
+    // it is not there says something.
+    nocturne_app::collect::store(
+        &network.app,
+        &network.id("DS1"),
+        nocturne_drivers::model::Kind::MacTable,
+        vec![json!({"vlan": 10, "mac": LAPTOP, "interface": "Fa0/7", "kind": "dynamic"})],
+        "cli",
+    )
+    .expect("the store");
+    network
+        .until("the ports are looked for again", || async {
+            network.address(ADDRESS).await["conflicts"][0]["involved"]
+                .as_array()
+                .is_some_and(|sides| {
+                    sides.iter().any(|side| {
+                        side["holder"]["port_unknown"] == "no switch's MAC table shows it"
+                    })
+                })
+        })
+        .await;
 }
 
 // ----------------------------------------------------------------- put aside

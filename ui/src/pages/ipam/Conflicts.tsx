@@ -24,12 +24,12 @@ import { Skeleton } from '@/design/Skeleton';
 import { LabPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { formatCount, plural } from '@/lib/format';
-import { useNow } from '@/lib/useNow';
 import styles from './Conflicts.module.css';
 import { useAllConflicts } from './data';
 import { HolderCard } from './HolderCard';
 import { asideText, changesText, splitConflicts } from './put-aside';
 import { labLabel } from './tree';
+import { useNowFor } from './useNowFor';
 
 const KIND_WORDS: Record<ConflictKind, { label: string; about: string }> = {
   duplicate_ip: {
@@ -97,7 +97,7 @@ function Card({
   onFindMac,
   onPutAside,
 }: Omit<ConflictsProps, 'conflicts'> & { conflict: Conflict }) {
-  const now = useNow(30_000);
+  const now = useNowFor(conflict.last_change_at);
   const words = KIND_WORDS[conflict.kind];
   const changes = changesText(conflict, now);
   const holders = conflict.involved.filter((side) => side.holder !== undefined);
@@ -161,8 +161,18 @@ function Side({ side }: { side: Involved }) {
       <Badge tone={isRecord ? 'info' : 'warn'} variant="outline">
         {isRecord ? 'written down' : 'seen on the network'}
       </Badge>
-      {side.ip && <span className={styles.mono}>{side.ip}</span>}
-      {side.cidr && side.cidr !== side.ip && <span className={styles.mono}>{side.cidr}</span>}
+      {/* 10.10.10.2 is said by 10.10.10.2/24, and not by the block it is in. */}
+      {side.ip && !side.cidr?.startsWith(`${side.ip}/`) && (
+        <span className={styles.mono}>{side.ip}</span>
+      )}
+      {side.cidr && side.cidr !== side.ip && (
+        <>
+          {side.ip && !side.cidr.startsWith(`${side.ip}/`) && (
+            <span className={styles.where}>in</span>
+          )}
+          <span className={styles.mono}>{side.cidr}</span>
+        </>
+      )}
       {side.device && (
         <span className={styles.where}>
           {side.device}
@@ -192,7 +202,7 @@ export function ConflictNote({
   onPutAside: (conflict: Conflict) => void;
   onTakeUp: (conflict: Conflict) => void;
 }) {
-  const now = useNow(30_000);
+  const now = useNowFor(conflict.last_change_at);
   const changes = changesText(conflict, now);
   const aside = conflict.dismissed;
   return (

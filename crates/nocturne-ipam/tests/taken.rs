@@ -55,6 +55,51 @@ async fn documented(app: &App, input: Value) -> String {
 // ------------------------------------------------------ what never answers
 
 #[tokio::test]
+async fn nobody_is_sent_for_a_configuration_that_cannot_be_stored() {
+    let network = Network::with(&["R1", "Door opener", "UPS"]).await;
+    for change in [
+        json!({"id": network.id("Door opener"), "profile": "generic"}),
+        json!({"id": network.id("UPS"), "transport": "none"}),
+    ] {
+        network.ok("devices.update", change).await;
+    }
+    for (name, cidr) in [
+        ("R1", "10.60.0.1/24"),
+        ("Door opener", "10.60.0.7/24"),
+        ("UPS", "10.60.0.9/24"),
+    ] {
+        network
+            .configured(name, minutes_ago(5), &[("eth0", cidr)])
+            .await;
+    }
+    let row = network.ok("ipam.prefixes", json!({})).await[0].clone();
+    assert_eq!(row["cidr"], "10.60.0.0/24");
+    let next = network
+        .ok("ipam.next_address", json!({"prefix_id": row["id"]}))
+        .await;
+    let known: Vec<(String, Value)> = each(&next["not_read"], "device")
+        .into_iter()
+        .zip(next["not_read"].as_array().unwrap())
+        .map(|(device, missing)| (device, missing["can_be_stored"].clone()))
+        .collect();
+    assert_eq!(
+        known,
+        [
+            ("Door opener".to_string(), json!(false)),
+            ("R1".to_string(), json!(true)),
+            ("UPS".to_string(), json!(false)),
+        ],
+        "all three are named, and one backup would help: {next:#}"
+    );
+    let reasons = each(&next["not_read"], "reason");
+    assert!(
+        reasons[0].contains("no command that shows a configuration")
+            && reasons[2].contains("only watched"),
+        "{reasons:?}"
+    );
+}
+
+#[tokio::test]
 async fn the_address_two_routers_share_is_never_offered_as_free() {
     let mut campus = Campus::start(&["DS1", "DS2"]).await;
     campus.ok("ipam.sync", json!({})).await;
@@ -76,6 +121,7 @@ async fn the_address_two_routers_share_is_never_offered_as_free() {
                 .contains("configuration"),
             "{missing:#}"
         );
+        assert_eq!(missing["can_be_stored"], true, "a backup tells it");
     }
 
     campus.keep_configuration("DS1");

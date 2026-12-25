@@ -41,7 +41,7 @@ export function Vlans({ rows, labNames, loading, onEdit, onDelete }: VlansProps)
   const columns: readonly TableColumn<VlanRow>[] = [
     {
       id: 'vid',
-      header: 'VLAN id',
+      header: 'VLAN',
       width: 96,
       align: 'right',
       mono: true,
