@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '@/api/queryClient';
 import type { Alert } from '@/api/types/monitor';
 import { AckDialog, useAckTarget } from './AckDialog';
-import { readSilenced } from './election';
+import { readSilenced } from './memory';
 import { firing, screenHarness, T0, type Harness } from './harness.fixture';
 import { LiveRegions } from './LiveRegions';
 import { useStrip } from './runtime';

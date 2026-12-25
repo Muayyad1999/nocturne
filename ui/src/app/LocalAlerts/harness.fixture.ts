@@ -101,11 +101,20 @@ export interface HarnessOptions {
   /** What `alerts.list {state: firing}` answers. */
   firing?: Alert[];
   election?: Election;
-  storage?: Storage;
+  /** Null: this browser offers none. */
+  storage?: Storage | null;
   notifier?: BrowserNotifier | null;
   store?: StripStore;
   /** This screen's clock minus the engine's. */
   skewMs?: number;
+  /** This screen's own sound, as its database answers it. */
+  ownSound?: () => Promise<AudioBuffer | null>;
+  /** The browser has no Web Audio at all. */
+  noAudio?: boolean;
+  /** Lines are said for as long as nobody stops them, instead of ending at once. */
+  endlessSpeech?: boolean;
+  /** Where the tabs hear of each other's writes to the storage. */
+  window?: EventTarget;
 }
 
 export function screenHarness(options: HarnessOptions = {}) {
@@ -115,22 +124,23 @@ export function screenHarness(options: HarnessOptions = {}) {
   const activation = fakeActivation();
   const target = new EventTarget();
   const gate = createGate({
-    AudioContext: audio.Context,
+    AudioContext: options.noAudio ? undefined : audio.Context,
     userActivation: desktop ? undefined : activation,
     getAutoplayPolicy: undefined,
     target,
   });
-  const speech = fakeSpeech([LOCAL_VOICE]);
+  const speech = fakeSpeech([LOCAL_VOICE], { endless: options.endlessSpeech });
   const store = options.store ?? createStripStore();
-  const storage = options.storage ?? fakeStorage();
+  const storage = options.storage === undefined ? fakeStorage() : options.storage;
   const bells: Alert[] = [];
   const calls: { method: string; params: unknown }[] = [];
   let list = options.firing ?? [];
+  let listFails = false;
   let refreshes = 0;
   let reconnect: () => void = () => {};
   const skew = options.skewMs ?? 0;
   const prefs: ThisScreenPrefs = { ...DEFAULT_PREFS, ...options.prefs };
-  const channels = options.channels ?? [screenChannel('builtin.screens')];
+  let channels = options.channels ?? [screenChannel('builtin.screens')];
   const election =
     options.election ??
     createElection({ desktop, locks: undefined, BroadcastChannel: undefined, id: 'tab', now: () => Date.now() });
@@ -139,7 +149,10 @@ export function screenHarness(options: HarnessOptions = {}) {
     {
       rpc: async <T,>(method: string, params?: unknown): Promise<T> => {
         calls.push({ method, params });
-        if (method === 'alerts.list') return list as T;
+        if (method === 'alerts.list') {
+          if (listFails) throw new Error('the engine is busy');
+          return list as T;
+        }
         throw new Error(`the harness has no answer for ${method}`);
       },
       subscribe: (topic, handler) => hub.subscribe(topic, handler),
@@ -158,11 +171,11 @@ export function screenHarness(options: HarnessOptions = {}) {
       election,
       attention: null,
       notifier: options.notifier ?? null,
-      storage,
-      ownSound: async () => null,
+      storage: storage ?? undefined,
+      ownSound: options.ownSound ?? (async () => null),
       bell: (alert) => void bells.push(alert),
       target,
-      window: null,
+      window: options.window ?? null,
     },
     store,
   );
@@ -177,7 +190,8 @@ export function screenHarness(options: HarnessOptions = {}) {
     gate,
     speech,
     store,
-    storage,
+    /** The storage given, or the one made for this screen. */
+    storage: storage as Storage,
     bells,
     calls,
     runtime,
@@ -188,11 +202,26 @@ export function screenHarness(options: HarnessOptions = {}) {
     },
     /** Starts the screen with its channels; the caller lets timers run. */
     start(): void {
-      runtime.start(prefs);
+      runtime.start({ ...prefs });
       runtime.setChannels(channels);
     },
-    setList(alerts: Alert[]) {
-      list = alerts;
+    /** Starts the screen before the engine has answered which channels there are. */
+    startWithoutChannels(): void {
+      runtime.start({ ...prefs });
+    },
+    /** What `alerts.list` answers from now on; null: it fails. */
+    setList(alerts: Alert[] | null) {
+      listFails = alerts === null;
+      list = alerts ?? [];
+    },
+    /** What `notify.channels.list` answers from now on. */
+    setChannels(rows: ChannelRow[]) {
+      channels = rows;
+      runtime.setChannels(rows);
+    },
+    setPrefs(patch: Partial<ThisScreenPrefs>) {
+      Object.assign(prefs, patch);
+      runtime.setPrefs({ ...prefs });
     },
     reconnect: () => reconnect(),
     emit,

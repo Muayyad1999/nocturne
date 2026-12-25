@@ -127,8 +127,7 @@ describe('the renderer', () => {
     expect(volumeGain(100)).toBe(1);
     expect(volumeGain(0)).toBe(0);
 
-    const end = playScore(output, SCORES.alarm, 10);
-    expect(end).toBeCloseTo(10.65);
+    expect(playScore(output, SCORES.alarm, 10).end).toBeCloseTo(10.65);
     for (const id of [0, 1, 2]) {
       const set = events.indexOf(`osc${id}.frequency.value=880`);
       const start = events.findIndex((event) => event.startsWith(`osc${id}.start@`));

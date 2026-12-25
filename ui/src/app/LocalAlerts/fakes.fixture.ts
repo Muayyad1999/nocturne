@@ -4,10 +4,11 @@
  * has. Tests only: every module takes the APIs it uses as parameters.
  */
 
-/** A note an oscillator was asked to play: its frequency when it started, and when. */
+/** A note an oscillator was asked to play: its frequency when it started, when, and when it was last told to stop. */
 export interface ScheduledNote {
   frequency: number;
   at: number;
+  until: number;
 }
 
 /**
@@ -19,7 +20,8 @@ export interface ScheduledNote {
 export function fakeAudio({ allowed }: { allowed: boolean }) {
   const made: FakeContext[] = [];
   const notes: ScheduledNote[] = [];
-  const buffers: number[] = [];
+  /** A person's own sound: its length, when it started, and when it was told to stop (null: it plays to its end). */
+  const buffers: { duration: number; at: number; until: number | null }[] = [];
   /** Called as each note starts: lets a test look at the page at that very moment. */
   let onNote: (note: ScheduledNote) => void = () => {};
 
@@ -32,8 +34,12 @@ export function fakeAudio({ allowed }: { allowed: boolean }) {
 
   class FakeContext extends EventTarget {
     state: AudioContextState = 'suspended';
-    currentTime = 0;
+    /** When it began to run, on the test's clock; its own time counts from there, as a real one's does. */
+    private ranAt = 0;
     destination = {};
+    get currentTime(): number {
+      return this.state === 'running' ? (Date.now() - this.ranAt) / 1000 : 0;
+    }
     constructor() {
       super();
       made.push(this);
@@ -47,6 +53,7 @@ export function fakeAudio({ allowed }: { allowed: boolean }) {
     run() {
       if (this.state === 'running') return;
       this.state = 'running';
+      this.ranAt = Date.now();
       this.dispatchEvent(new Event('statechange'));
     }
     suspendByBrowser() {
@@ -58,6 +65,7 @@ export function fakeAudio({ allowed }: { allowed: boolean }) {
     }
     createOscillator() {
       const frequency = param();
+      const note: ScheduledNote = { frequency: 0, at: 0, until: 0 };
       return {
         type: 'sine',
         frequency,
@@ -65,21 +73,30 @@ export function fakeAudio({ allowed }: { allowed: boolean }) {
         connect() {},
         disconnect() {},
         start(at: number) {
-          const note = { frequency: frequency.value, at };
+          note.frequency = frequency.value;
+          note.at = at;
           notes.push(note);
           onNote(note);
         },
-        stop() {},
+        stop(at: number) {
+          note.until = at;
+        },
       };
     }
     createBufferSource() {
+      const played = { duration: 0, at: 0, until: null as number | null };
       return {
         buffer: null as { duration: number } | null,
         onended: null,
         connect() {},
         disconnect() {},
-        start() {
-          buffers.push(this.buffer?.duration ?? 0);
+        start(at: number) {
+          played.duration = this.buffer?.duration ?? 0;
+          played.at = at;
+          buffers.push(played);
+        },
+        stop(at: number) {
+          played.until = at;
         },
       };
     }
@@ -114,18 +131,27 @@ export function fakeActivation() {
   return activation;
 }
 
-/** A `speechSynthesis` stand-in that keeps the lines, says nothing and ends each at once. */
-export function fakeSpeech(voices: { voiceURI: string; lang: string; localService: boolean }[]) {
+/**
+ * A `speechSynthesis` stand-in that keeps the lines and says nothing. It ends
+ * each at once, or — with `endless` — goes on saying it until it is cancelled.
+ */
+export function fakeSpeech(voices: { voiceURI: string; lang: string; localService: boolean }[], { endless = false } = {}) {
   const lines: string[] = [];
+  let cancelled = 0;
   return {
     lines,
+    get cancelled() {
+      return cancelled;
+    },
     apis: {
       synthesis: {
         speak(utterance: SpeechSynthesisUtterance) {
           lines.push(utterance.text);
-          queueMicrotask(() => utterance.onend?.(new Event('end') as SpeechSynthesisEvent));
+          if (!endless) queueMicrotask(() => utterance.onend?.(new Event('end') as SpeechSynthesisEvent));
         },
-        cancel() {},
+        cancel() {
+          cancelled += 1;
+        },
         getVoices: () => voices as SpeechSynthesisVoice[],
       },
       Utterance: class {
@@ -243,6 +269,16 @@ export function fakeBroadcast() {
     }
   }
   return FakeChannel as unknown as typeof BroadcastChannel;
+}
+
+/** Storage of a browser that lets the page read and keeps nothing it writes: site data blocked, or no room left. */
+export function fullStorage(): Storage {
+  return {
+    ...fakeStorage(),
+    setItem() {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    },
+  };
 }
 
 /** `localStorage` shared by the tabs of one test. */

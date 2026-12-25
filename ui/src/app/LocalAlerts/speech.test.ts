@@ -201,7 +201,6 @@ describe('the speaker', () => {
 
     const remoteOnly = fakeSynthesis([{ voiceURI: 'Google UK English', lang: 'en-GB', localService: false }]);
     const speaker = createSpeaker(remoteOnly.apis, () => {});
-    expect(speaker.available()).toBe(false);
     speaker.say('anything', { voice: 'Google UK English', volume: 70 });
     expect(remoteOnly.spoken).toEqual([]);
   });

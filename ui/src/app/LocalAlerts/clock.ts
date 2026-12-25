@@ -15,10 +15,23 @@
 
 export const CLOCK_WINDOW_MS = 10 * 60_000;
 
+interface Sample {
+  /** When the event arrived, on this screen's clock. */
+  arrived: number;
+  /** That, minus the event's `at`. */
+  difference: number;
+}
+
 export class EngineClock {
-  /** Arrival time on this screen's clock, and the difference to the event's `at`. */
-  private samples: { arrived: number; difference: number }[] = [];
-  private offset = 0;
+  /**
+   * The samples that can still be the smallest of the window: in order of
+   * arrival, each with a larger difference than the one before it, so the
+   * first is the smallest. A sample that a later, smaller one follows can
+   * never be the smallest again and is not kept. This hears every event of
+   * the engine, a terminal's output included, so it may neither keep ten
+   * minutes of them nor look at them all each time.
+   */
+  private samples: Sample[] = [];
 
   constructor(private readonly localNow: () => number = Date.now) {}
 
@@ -26,25 +39,32 @@ export class EngineClock {
   observe(at: number): void {
     if (!Number.isFinite(at)) return;
     const arrived = this.localNow();
-    this.samples.push({ arrived, difference: arrived - at });
+    const difference = arrived - at;
+    const { samples } = this;
+    while (samples.length > 0 && (samples[samples.length - 1] as Sample).difference >= difference) samples.pop();
+    samples.push({ arrived, difference });
     // Old samples go once a newer one is there, so a quiet spell keeps the
     // last estimate rather than falling back to zero.
-    this.samples = this.samples.filter((sample) => sample.arrived >= arrived - CLOCK_WINDOW_MS);
-    this.offset = Math.min(...this.samples.map((sample) => sample.difference));
+    while ((samples[0] as Sample).arrived < arrived - CLOCK_WINDOW_MS) samples.shift();
+  }
+
+  /** Whether an event has arrived, so that engine time is more than this screen's own guess. */
+  get known(): boolean {
+    return this.samples.length > 0;
   }
 
   /** This screen's clock minus the engine's, as estimated. */
   difference(): number {
-    return this.offset;
+    return this.samples[0]?.difference ?? 0;
   }
 
   /** The engine's time now. */
   now(): number {
-    return this.localNow() - this.offset;
+    return this.localNow() - this.difference();
   }
 
   /** An engine moment on this screen's clock, for showing a time of day. */
   toLocal(engineTime: number): number {
-    return engineTime + this.offset;
+    return engineTime + this.difference();
   }
 }

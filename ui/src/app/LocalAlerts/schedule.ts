@@ -19,6 +19,13 @@ import { atLeast } from './severity';
 /** How long after it went out a notice without repeats may still sound on a screen that just opened. */
 export const FRESH_MS = 2 * 60_000;
 
+/**
+ * How far ahead of engine time a recorded slot may be before it is taken for
+ * a mistake: two tabs' estimates of engine time differ by milliseconds, a
+ * clock that is wrong by minutes.
+ */
+export const AHEAD_MS = 5_000;
+
 /** What a screen has done about one alert. Shared by the tabs of one browser. */
 export interface Heard {
   /** The last slot this screen is done with: played, or passed in silence. */
@@ -89,6 +96,21 @@ export function dueSlot(alert: Alert, settings: Rhythm, now: number, heard: Hear
   if (heard && heard.slot >= k) return null;
   if (snoozedAt(alert, now) || !slotOutsideSnooze(alert, settings, k)) return null;
   return k;
+}
+
+/**
+ * What this screen has done about the alert, read with engine time as it is
+ * known now. A screen whose own clock runs minutes ahead takes slot 0 for
+ * slot 5 until its first event corrects it (`clock.ts`), and "done with slot
+ * 5" would keep it silent until slot 6. A slot that has not begun cannot have
+ * been played: what sounded was the slot engine time is in.
+ */
+export function settleHeard(alert: Timing, settings: Rhythm, now: number, heard: Heard | undefined): Heard | undefined {
+  if (!heard) return heard;
+  const current = slotAt(alert, settings, now);
+  if (current === null || heard.slot <= current) return heard;
+  const moment = slotMoment(alert, settings, heard.slot);
+  return moment !== null && moment - now > AHEAD_MS ? { ...heard, slot: current } : heard;
 }
 
 /**

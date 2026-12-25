@@ -39,8 +39,11 @@ const PLACEHOLDER = /<secret:\d+(?::weak)?>|<(?:hidden|removed|redacted)>/gi;
  * Letters, digits, spaces and plain punctuation stay; everything else — the
  * markup some notification servers read in a body (`<b>`, `&amp;`), control
  * and direction-changing characters, emoji, backslashes — becomes a space.
+ * A mark that belongs to its letter (`\p{M}`: a Thai or Hindi vowel sign, a
+ * Hebrew point) is part of the letter: taken out, a rule named in one of
+ * those scripts would be read with holes in its words.
  */
-const NOT_PLAIN = /[^\p{L}\p{Nd} .,:;!?'"()\-/%+#@_]/gu;
+const NOT_PLAIN = /[^\p{L}\p{M}\p{Nd} .,:;!?'"()\-/%+#@_]/gu;
 
 /**
  * Text from an alert as it may be said or shown outside the window: redaction
@@ -97,11 +100,19 @@ export function notificationWords(alert: AlertWords, words: WordChoice): { title
   };
 }
 
-/** More than three firing notices due at once are one line: "5 new alerts, 2 critical." */
-export function burstLine(severities: readonly Severity[]): string {
-  const critical = severities.filter((severity) => severity === 'critical').length;
-  const count = `${severities.length} new alerts`;
-  return critical > 0 ? `${count}, ${critical} critical.` : `${count}.`;
+const alerts = (count: number, which = '') => `${count} ${which}${count === 1 ? 'alert' : 'alerts'}`;
+
+/**
+ * More than three notices due at once are one line, counted: "5 new alerts, 2
+ * critical." — and, when some of them are resolved ones, "5 new alerts, 2
+ * critical. 4 alerts resolved."
+ */
+export function burstLine(firing: readonly Severity[], resolved = 0): string {
+  const critical = firing.filter((severity) => severity === 'critical').length;
+  const parts: string[] = [];
+  if (firing.length > 0) parts.push(`${alerts(firing.length, 'new ')}${critical > 0 ? `, ${critical} critical` : ''}.`);
+  if (resolved > 0) parts.push(`${alerts(resolved)} resolved.`);
+  return parts.join(' ');
 }
 
 function channelName(name: string): string {
@@ -170,10 +181,13 @@ export interface SpeakOptions {
 }
 
 export interface Speaker {
-  /** Whether a local voice is there to speak with. */
-  available(): boolean;
-  /** Says `text`, or keeps it as the one line waiting; a newer line replaces a waiting one. */
-  say(text: string, options: SpeakOptions): void;
+  /**
+   * Says `text`, or keeps it as the one line waiting; a newer line replaces a
+   * waiting one. Without a local voice nothing is said. Answers a function
+   * that takes this line back: it is cut short while it is being said, and
+   * not said if it still waits.
+   */
+  say(text: string, options: SpeakOptions): () => void;
   /** Stops speaking and forgets what waits. */
   stop(): void;
 }
@@ -185,6 +199,11 @@ export interface Speaker {
 const MS_PER_CHARACTER = 120;
 const MIN_LINE_MS = 4_000;
 
+interface Line {
+  text: string;
+  options: SpeakOptions;
+}
+
 /**
  * One line at a time: at most one waits, and a newer one replaces it. A line
  * the platform refuses (`not-allowed`: no click on the page yet) is reported
@@ -192,55 +211,72 @@ const MIN_LINE_MS = 4_000;
  * Nothing said is logged.
  */
 export function createSpeaker(apis: SpeechApis, onRefused: () => void): Speaker {
-  let speaking = false;
-  let waiting: { text: string; options: SpeakOptions } | null = null;
+  const { synthesis, Utterance } = apis;
+  /** The utterance is kept here too: Chromium forgets one nothing refers to, and then never says that it ended. */
+  let current: { line: Line; utterance: SpeechSynthesisUtterance } | null = null;
+  let waiting: Line | null = null;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
 
-  const voiceFor = (preferred: string | null) => chooseVoice(apis.synthesis?.getVoices() ?? [], preferred);
+  // Chromium loads its voices once they have been asked for, and answers none
+  // until then: asked here, so the first alert does not find an empty list.
+  synthesis?.getVoices();
 
   const next = () => {
     clearTimeout(watchdog);
-    speaking = false;
+    current = null;
     const line = waiting;
     waiting = null;
-    if (line) start(line.text, line.options);
+    if (line) start(line);
   };
 
-  const start = (text: string, options: SpeakOptions) => {
-    const { synthesis, Utterance } = apis;
-    const voice = voiceFor(options.voice);
-    if (!synthesis || !Utterance || !voice) return;
-    const utterance = new Utterance(text);
+  function start(line: Line): void {
+    if (!synthesis || !Utterance) return;
+    const voice = chooseVoice(synthesis.getVoices(), line.options.voice);
+    if (!voice) return;
+    const utterance = new Utterance(line.text);
     utterance.voice = voice;
     utterance.lang = voice.lang;
-    utterance.volume = Math.min(1, Math.max(0, options.volume / 100));
-    let done = false;
+    utterance.volume = Math.min(1, Math.max(0, line.options.volume / 100));
     const finish = () => {
-      if (done) return;
-      done = true;
-      next();
+      if (current?.utterance === utterance) next();
     };
     utterance.onend = finish;
     utterance.onerror = (event) => {
       if (event.error === 'not-allowed') onRefused();
       finish();
     };
-    speaking = true;
-    watchdog = setTimeout(finish, Math.max(MIN_LINE_MS, text.length * MS_PER_CHARACTER));
+    current = { line, utterance };
+    watchdog = setTimeout(
+      () => {
+        // Said by now, or stuck: an engine that is stuck would keep every
+        // later line in its queue, so its queue is emptied first.
+        synthesis.cancel();
+        finish();
+      },
+      Math.max(MIN_LINE_MS, line.text.length * MS_PER_CHARACTER),
+    );
     synthesis.speak(utterance);
-  };
+  }
 
   return {
-    available: () => Boolean(apis.synthesis && apis.Utterance && voiceFor(null)),
     say(text, options) {
-      if (speaking) waiting = { text, options };
-      else start(text, options);
+      const line: Line = { text, options };
+      if (current) waiting = line;
+      else start(line);
+      return () => {
+        if (waiting === line) waiting = null;
+        else if (current?.line === line) {
+          synthesis?.cancel();
+          next();
+        }
+      };
     },
     stop() {
       waiting = null;
+      if (!current) return;
       clearTimeout(watchdog);
-      if (speaking) apis.synthesis?.cancel();
-      speaking = false;
+      current = null;
+      synthesis?.cancel();
     },
   };
 }

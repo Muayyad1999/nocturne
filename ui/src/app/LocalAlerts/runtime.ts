@@ -15,11 +15,11 @@
 
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { AppEvent } from '@/api/events';
-import type { Alert, AlertsChangedEvent, ChannelRow, NotifyScreenTestedEvent, Severity } from '@/api/types/monitor';
-import { formatTime } from '@/lib/time';
+import type { Alert, AlertsChangedEvent, ChannelRow, NotifyScreenTestedEvent, ScreenSound, Severity } from '@/api/types/monitor';
+import { formatDate, formatTime } from '@/lib/time';
 import type { Attention } from './attention';
 import type { BrowserNotifier } from './browserNotify';
-import { BurstQueue, composeBurst, RateLimit, type BurstItem } from './burst';
+import { BURST_MS, BurstQueue, composeBurst, RATE_WINDOW_MS, RateLimit, type BurstItem } from './burst';
 import { EngineClock } from './clock';
 import {
   decideNotice,
@@ -33,35 +33,46 @@ import {
   type ScreenChannel,
   type ScreenContext,
 } from './decide';
+import type { Election } from './election';
+import type { Gate } from './gate';
 import {
   HEARD_KEY,
+  lastingMemory,
   markSilenced,
   pruneHeard,
   pruneSilenced,
   readHeard,
   readSilenced,
   recordHeard,
+  rewriteHeard,
   SILENCED_KEY,
-  type Election,
+  type DoneSlot,
   type HeardMap,
+  type SilenceMap,
   type SilenceMark,
-} from './election';
-import type { Gate } from './gate';
-import { mutedNow } from './prefs';
+} from './memory';
+import { createPlayer } from './player';
+import { DEFAULT_PREFS, mutedNow } from './prefs';
 import { quietHoldsBack } from './quiet';
-import { dueSlot, repeats, slotAt, slotCount, snoozedAt, soundStopped, type Heard } from './schedule';
+import { dueSlot, repeats, settleHeard, slotAt, slotCount, slotMoment, snoozedAt, soundStopped, type Heard } from './schedule';
 import { severityRank, severityWord } from './severity';
-import { scoreFor } from './sounds';
 import { spokenLine, testSpokenLine, type Speaker } from './speech';
-import { playBuffer, playScore, setVolume, type Output } from './synth';
+import { setVolume } from './synth';
 import type { ThisScreenPrefs } from './types';
 
 /** How long a resolved alert's line reads "Resolved", and a test takes the line. */
 export const RESOLVED_LINE_MS = 10_000;
 export const TEST_LINE_MS = 10_000;
-/** How long a test of a channel this screen has not read yet waits for the channel list. */
-const PENDING_TEST_MS = 10_000;
+/** How long a notice or a test of a channel this screen has not read yet waits for the channel list. */
+const PENDING_MS = 10_000;
 const TICK_MS = 1_000;
+/** When `alerts.list` fails: how soon it is asked again, doubling up to the longest wait. */
+export const RETRY_MIN_MS = 2_000;
+export const RETRY_MAX_MS = 60_000;
+/** How many answered alerts are remembered (see `answered`). */
+const ANSWERED_KEPT = 5_000;
+
+const CLICK_FIRST = 'No sound yet: this browser plays sound only after you click on the page.';
 
 export interface StripLine {
   /** The alert's id; `resolved:<id>` for a resolved line; `test:<channel id>` for a test. */
@@ -72,6 +83,8 @@ export interface StripLine {
   channelName: string;
   /** What this screen did and does about it, after the alert's own words. */
   status: string;
+  /** For a test: why this screen makes no sound for it, which is what a test is there to find out. Null when it does. */
+  silence: string | null;
   /** Sound waits for a click: the line offers "Turn on sound here". */
   heldBack: boolean;
   /** Silenced here: the line offers "Dismiss here". */
@@ -86,19 +99,23 @@ export interface Announcement {
 }
 
 export interface StripState {
-  /** A test first, then what rings here (and what resolved a moment ago), worst then newest. */
+  /** A test first, then what rings here, worst then newest, then what resolved a moment ago. */
   lines: StripLine[];
   /** How many alerts ring here: the tab mark's count. */
   ringing: number;
   /** Alerts that made no sound in the last minute because too many were due at once. */
   dropped: number;
   announcement: Announcement | null;
+  /** Every alert that is firing, on this strip or not: the acknowledgement dialog asks whether its alert still is. */
+  firing: ReadonlySet<string>;
 }
 
 export type StripStore = UseBoundStore<StoreApi<StripState>>;
 
+const NOTHING: StripState = { lines: [], ringing: 0, dropped: 0, announcement: null, firing: new Set() };
+
 export function createStripStore(): StripStore {
-  return create<StripState>(() => ({ lines: [], ringing: 0, dropped: 0, announcement: null }));
+  return create<StripState>(() => NOTHING);
 }
 
 /** The strip the shell shows. */
@@ -144,12 +161,19 @@ export interface Runtime {
   dispose(): void;
 }
 
-/** "just now", "1 min ago", "4 min ago", "2 h ago". */
+/** "just now", "1 min ago", "4 min ago", "2 h ago", "3 d ago". */
 export function agoText(ms: number): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} min ago`;
-  return `${Math.floor(minutes / 60)} h ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
+}
+
+/** "03:12", with its date when that was not today: on Monday, Saturday's 03:12 is not this morning's. */
+function clockTime(at: number, today: number): string {
+  const time = formatTime(at).slice(0, 5);
+  return formatDate(at) === formatDate(today) ? time : `${time} on ${formatDate(at)}`;
 }
 
 /** What the live regions say for a line: the strip's own words, never the detail. */
@@ -162,6 +186,29 @@ export function announcementOf(line: StripLine): string {
   return `${lead}: ${alert.title}${device}`;
 }
 
+/** "1 more needs attention", "3 more need attention". */
+export function moreText(count: number): string {
+  return count === 1 ? '1 more needs attention' : `${count} more need attention`;
+}
+
+/** More new lines than this at once are counted, as the strip counts them, not read out one by one. */
+const LINES_ANNOUNCED = 3;
+
+/** What is announced for the lines that are new, first things first. */
+export function announce(fresh: readonly StripLine[]): string {
+  if (fresh.length <= LINES_ANNOUNCED) return fresh.map(announcementOf).join('. ');
+  const [first, ...rest] = fresh;
+  const ringing = rest.filter((line) => line.kind === 'ringing').length;
+  const resolved = rest.length - ringing;
+  return [
+    first ? announcementOf(first) : '',
+    ringing > 0 ? moreText(ringing) : '',
+    resolved > 0 ? `${resolved} more resolved` : '',
+  ]
+    .filter(Boolean)
+    .join('. ');
+}
+
 function byWorstThenNewest(a: StripLine, b: StripLine): number {
   const severity = severityRank(a.alert?.severity ?? 'info') - severityRank(b.alert?.severity ?? 'info');
   if (severity !== 0) return severity;
@@ -169,103 +216,171 @@ function byWorstThenNewest(a: StripLine, b: StripLine): number {
   return newest(b) - newest(a);
 }
 
+function sameLines(a: readonly StripLine[], b: readonly StripLine[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((line, index) => {
+      const other = b[index];
+      return (
+        other !== undefined &&
+        line.key === other.key &&
+        line.alert === other.alert &&
+        line.status === other.status &&
+        line.silence === other.silence &&
+        line.heldBack === other.heldBack &&
+        line.silenced === other.silenced &&
+        line.channelName === other.channelName
+      );
+    })
+  );
+}
+
+/** Whether something shown for `length` until `until` is still up: also when this screen's clock was set back meanwhile. */
+function stillUp(until: number, length: number, now: number): boolean {
+  return now < until && until - now <= length;
+}
+
+const slotKey = (alertId: string, slot: number) => `${alertId}:${slot}`;
+
 export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): Runtime {
   const clock = new EngineClock(apis.localNow);
+  const memory = lastingMemory(apis.storage);
   const rate = new RateLimit();
   const burst = new BurstQueue((items) => flush(items));
+  const player = createPlayer(apis);
+  let prefs: ThisScreenPrefs = DEFAULT_PREFS;
+
   /** What is firing, by id: `alerts.list`'s answer kept current by `alerts.changed`. */
   let alerts = new Map<string, Alert>();
+  let firing: ReadonlySet<string> = new Set();
+  /**
+   * Alerts seen acknowledged or resolved. The engine takes neither back, but
+   * it publishes a change after it has stored it, so a sighting stored just
+   * before an acknowledgement can arrive just after it, still saying
+   * "firing": without this it would set an answered alert ringing again.
+   */
+  const answered = new Set<string>();
+  /** Alerts whose firing notice arrived while this page was open. */
+  const arrived = new Set<string>();
+  /** Alerts the bell has a line for. */
+  const inBell = new Set<string>();
+
   let channels = new Map<string, ScreenChannel>();
   let channelsKnown = false;
-  let prefs: ThisScreenPrefs | null = null;
+  /** Channel ids that were not in the list, asked for again; and those that were still not there: channels deleted since. */
+  const asked = new Set<string>();
+  const gone = new Set<string>();
+  /** Notices and tests about channels this screen has not read yet. Each says whether it could be decided. */
+  let pending: { decide: () => boolean; until: number }[] = [];
+
   /** Alerts whose sound waited for a click, and the slot that was due then. */
   const heldBack = new Map<string, number>();
   const resolved = new Map<string, { alert: Alert; channel: ScreenChannel; until: number }>();
-  let test: { channel: ScreenChannel; until: number } | null = null;
-  const pendingTests: { event: NotifyScreenTestedEvent; until: number }[] = [];
+  /** The test on the strip; `owed` while its sound waits for a click no other tab has had. */
+  let test: { channel: ScreenChannel; until: number; owed: boolean } | null = null;
   /** Alerts held back by the rate limit, by when, for the strip's count. */
-  const dropped: { at: number; count: number }[] = [];
+  let dropped: { at: number; count: number }[] = [];
   /** Lines already announced, so each new one is announced once. */
-  const announced = new Set<string>();
+  let announced = new Set<string>();
   let announcementId = 0;
+
   /** Bumped by every `alerts.list` read; events that arrive during one are kept over its answer. */
   let generation = 0;
   const touched = new Set<string>();
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retryMs = RETRY_MIN_MS;
+
   let ticker: ReturnType<typeof setInterval> | undefined;
+  let flushing = false;
   let disposed = false;
   let started = false;
   const stops: (() => void)[] = [];
 
-  const context = (): ScreenContext => ({
-    channels,
-    listen: prefs?.listen ?? 'all',
-    desktop: apis.desktop,
-    lists: LISTS_EVERY_ALERT,
-  });
+  const context = (): ScreenContext => ({ channels, listen: prefs.listen, desktop: apis.desktop, lists: LISTS_EVERY_ALERT });
+  const canPlay = () => apis.gate.snapshot().state === 'running' && apis.election.isSpeaker();
+  const forgotten = (alertId: string) => answered.has(alertId);
 
-  const speaks = (channel: ScreenChannel) => channel.screen.speak && Boolean(prefs?.speech) && apis.speaker.available();
-
-  /** Why an alert makes no sound and says nothing on this screen now, or null when nothing stops it. */
-  const silentBecause = (severity: Severity, channel: ScreenChannel, sound: string): string | null => {
-    if (!prefs) return 'no choices yet';
-    if (apis.gate.snapshot().state === 'unavailable') return 'No sound in this browser';
+  /** Why this screen is silent whatever happens, by its own choice; or null. */
+  const screenSilent = (): string | null => {
     if (!prefs.sound) return 'Sound is off on this screen';
-    if (mutedNow(prefs, apis.localNow())) return 'Muted on this screen';
-    if (quietHoldsBack(channel.screen.quiet, severity, new Date(apis.localNow()))) return 'Quiet hours';
-    if (sound === 'none') return `${channel.name} makes no sound for ${severityWord(severity).toLowerCase()} alerts`;
-    return null;
+    return mutedNow(prefs, apis.localNow()) ? 'Muted on this screen' : null;
   };
 
-  const ownReplaces = (severity: Severity) => Boolean(prefs?.own_sound?.severities.includes(severity));
+  /** Why a sound for an alert is held back by somebody's choice, this screen's or the channel's; or null. */
+  const heldByChoice = (severity: Severity, channel: ScreenChannel, sound: ScreenSound): string | null => {
+    const silent = screenSilent();
+    if (silent) return silent;
+    if (quietHoldsBack(channel.screen.quiet, severity, new Date(apis.localNow()))) return 'Quiet hours';
+    return sound === 'none' ? `${channel.name} makes no sound for ${severityWord(severity).toLowerCase()} alerts` : null;
+  };
 
-  const slotItem = (alert: Alert, channel: ScreenChannel, slot: number, held = false): BurstItem => ({
-    key: `${alert.id}:${slot}`,
+  /** Why an alert makes no sound and says nothing on this screen now, or null when nothing stops it. */
+  const silentBecause = (severity: Severity, channel: ScreenChannel, sound: ScreenSound): string | null =>
+    apis.gate.snapshot().state === 'unavailable' ? 'No sound in this browser' : heldByChoice(severity, channel, sound);
+
+  const speaks = (channel: ScreenChannel) => channel.screen.speak && prefs.speech;
+
+  /**
+   * An alert's slot as something to play. `news` when it is the first this
+   * room hears of the alert — its notice, or a notice that waited for a click
+   * — and is said as well; repeats are sound only.
+   */
+  const slotItem = (alert: Alert, channel: ScreenChannel, slot: number, news: boolean, held = false): BurstItem => ({
+    key: slotKey(alert.id, slot),
     alertId: alert.id,
     slot,
-    kind: slot === 0 ? 'firing' : 'repeat',
+    kind: news ? 'firing' : 'repeat',
     severity: alert.severity,
     sound: soundFor(alert, channel.screen),
     stage: 'firing',
-    own: ownReplaces(alert.severity),
-    // Repeats are sound only.
-    line: slot === 0 && speaks(channel) ? spokenLine(alert, channel.screen, 'firing') : null,
+    own: Boolean(prefs.own_sound?.severities.includes(alert.severity)),
+    line: news && speaks(channel) ? spokenLine(alert, channel.screen, 'firing') : null,
     heldBack: held,
   });
 
-  // ------------------------------------------------------------- deciding
+  const testItem = (channel: ScreenChannel): BurstItem => ({
+    key: `test:${channel.id}:${apis.localNow()}`,
+    alertId: null,
+    slot: null,
+    kind: 'test',
+    severity: null,
+    sound: testSound(channel.screen),
+    stage: 'firing',
+    own: false,
+    line: speaks(channel) ? testSpokenLine(channel.name) : null,
+  });
 
-  /** Puts the slot that is due for an alert in the burst, or records why it passes in silence. */
-  const considerSlot = (alert: Alert, channel: ScreenChannel, now: number, heard: HeardMap): void => {
-    const slot = dueSlot(alert, channel.screen, now, heard[alert.id]);
-    if (slot === null || burst.has(`${alert.id}:${slot}`)) return;
-    if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen))) {
-      heard[alert.id] = recordHeard(apis.storage, alert.id, slot, false, now);
-      return;
-    }
-    if (apis.gate.snapshot().state !== 'running') {
-      heldBack.set(alert.id, Math.max(slot, heldBack.get(alert.id) ?? 0));
-      return;
-    }
-    // Another tab plays it, and records it for this one.
-    if (!apis.election.isSpeaker()) return;
-    burst.add(slotItem(alert, channel, slot));
+  /** Nothing more of an alert sounds here for now, from this moment on. */
+  const hush = (alertId: string): void => {
+    heldBack.delete(alertId);
+    burst.cancel(alertId);
+    player.answered(alertId);
   };
+
+  const ring = (alert: Alert): void => {
+    if (inBell.has(alert.id)) return;
+    inBell.add(alert.id);
+    apis.bell(alert);
+  };
+
+  // --------------------------------------------------------------- showing
 
   const statusOf = (alert: Alert, channel: ScreenChannel, now: number, heard: Heard | undefined, mark: SilenceMark | undefined) => {
     if (mark === 'silenced') return { status: 'Silenced here', held: false };
     const heldSlot = heldBack.get(alert.id);
-    if (heldSlot !== undefined && (heard?.slot ?? -1) < heldSlot) {
-      return { status: 'No sound yet: this browser plays sound only after you click on the page.', held: true };
-    }
-    const why = silentBecause(alert.severity, channel, soundFor(alert, channel.screen));
-    if (why) return { status: why, held: false };
+    if (heldSlot !== undefined && (heard?.slot ?? -1) < heldSlot) return { status: CLICK_FIRST, held: true };
     const settings = channel.screen;
-    const total = slotCount(alert, settings);
+    const why = silentBecause(alert.severity, channel, soundFor(alert, settings));
+    if (why) return { status: why, held: false };
     if (!heard || heard.rang === 0) {
       if (dueSlot(alert, settings, now, heard) !== null) return { status: 'Ringing', held: false };
-      const at = alert.notified_at === null ? '' : ` at ${formatTime(clock.toLocal(alert.notified_at)).slice(0, 5)}`;
-      return { status: `Announced${at} while this screen was closed`, held: false };
+      const at = alert.notified_at === null ? '' : ` at ${clockTime(clock.toLocal(alert.notified_at), apis.localNow())}`;
+      // Said only when it is so: a screen that was muted, or too busy, was
+      // open, and whoever reads this wants to know which of the two it was.
+      const open = heard !== undefined || arrived.has(alert.id);
+      return { status: open ? `Announced${at}, made no sound here` : `Announced${at} while this screen was closed`, held: false };
     }
+    const total = slotCount(alert, settings);
     if (soundStopped(alert, settings, now, heard)) {
       return { status: `Sound stopped after the channel's ${total} rings; still firing, not acknowledged`, held: false };
     }
@@ -274,188 +389,240 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     return { status: `Rang here${count}${ago}`, held: false };
   };
 
-  const evaluate = (): void => {
+  const testLine = ({ channel, owed }: NonNullable<typeof test>): StripLine => {
+    const unavailable = apis.gate.snapshot().state === 'unavailable' ? 'No sound in this browser' : null;
+    const none = testSound(channel.screen) === 'none' ? `${channel.name} has no sound for any severity` : null;
+    const silence = unavailable ?? screenSilent() ?? none;
+    return {
+      key: `test:${channel.id}`,
+      kind: 'test',
+      alert: null,
+      channelName: channel.name,
+      status: `Test of ${channel.name} — no device is in trouble`,
+      silence: silence ?? (owed ? CLICK_FIRST : null),
+      heldBack: owed && silence === null,
+      silenced: false,
+    };
+  };
+
+  /**
+   * Looks at everything again: what is due goes into a burst, and the strip,
+   * the live regions and the tab say what is so now. Run on every change and,
+   * while anything rings, every second.
+   */
+  function evaluate(): void {
     if (disposed || !started) return;
     const local = apis.localNow();
     const now = clock.now();
-    const ctx = context();
-    const heard = readHeard(apis.storage);
-    const marks = readSilenced(apis.storage);
-    const lines: StripLine[] = [];
-    let ringing = 0;
+    const here = context();
+    const heard = readHeard(memory);
+    const marks = readSilenced(memory);
+    const previous = store.getState();
+    const onStrip = new Set(previous.lines.map((line) => line.key));
+    const settled: HeardMap = {};
+    const passed: DoneSlot[] = [];
+    const late: BurstItem[] = [];
+    const ringing: StripLine[] = [];
     let watch = false;
 
-    if (channelsKnown && prefs) {
+    /** Puts the slot that is due for an alert in the burst, or records why it passes in silence. */
+    const consider = (alert: Alert, channel: ScreenChannel): void => {
+      const slot = dueSlot(alert, channel.screen, now, heard[alert.id]);
+      if (slot === null || burst.has(slotKey(alert.id, slot))) return;
+      if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen)) !== null) {
+        passed.push({ id: alert.id, slot });
+        return;
+      }
+      if (apis.gate.snapshot().state !== 'running') {
+        heldBack.set(alert.id, Math.max(slot, heldBack.get(alert.id) ?? 0));
+        return;
+      }
+      // Another tab plays it, and records it for this one.
+      if (!apis.election.isSpeaker()) return;
+      const item = slotItem(alert, channel, slot, slot === 0);
+      // The two seconds of a burst are there to gather what falls due
+      // together, and to let the strip name the alert before its first tone.
+      // A slot that began longer ago than that, of an alert the strip already
+      // names, has had both. It is how a tab hidden for minutes finds one: its
+      // timers run once a minute, and a burst's timer would run in the next
+      // minute, when the slot is over.
+      const moment = slotMoment(alert, channel.screen, slot);
+      if (!flushing && onStrip.has(alert.id) && moment !== null && now - moment >= BURST_MS) late.push(item);
+      else burst.add(item);
+    };
+
+    if (channelsKnown) {
       for (const alert of alerts.values()) {
-        const channel = ringingChannel(alert, ctx);
+        const channel = ringingChannel(alert, here);
         if (!channel) continue;
-        // A snoozed alert still needs watching: its snooze ends with no event.
+        // Watched even while it is snoozed or dismissed: a snooze ends, and
+        // a slot begins, with no event.
         watch = true;
-        if (snoozedAt(alert, now)) continue;
         const mark = marks[alert.id];
-        if (mark === 'dismissed') continue;
-        ringing += 1;
-        if (!mark) considerSlot(alert, channel, now, heard);
+        if (snoozedAt(alert, now) || mark === 'dismissed') continue;
+        const before = heard[alert.id];
+        // Not before this tab knows engine time: a tab that has just been
+        // opened would put right by its own wrong clock what another tab has
+        // recorded by the engine's.
+        const done = clock.known ? settleHeard(alert, channel.screen, now, before) : before;
+        if (done && done !== before) {
+          heard[alert.id] = done;
+          settled[alert.id] = done;
+        }
+        if (!mark) consider(alert, channel);
         const { status, held } = statusOf(alert, channel, now, heard[alert.id], mark);
-        lines.push({ key: alert.id, kind: 'ringing', alert, channelName: channel.name, status, heldBack: held, silenced: mark === 'silenced' });
+        ringing.push({
+          key: alert.id,
+          kind: 'ringing',
+          alert,
+          channelName: channel.name,
+          status,
+          silence: null,
+          heldBack: held,
+          silenced: mark === 'silenced',
+        });
       }
     }
+    rewriteHeard(memory, settled);
+    if (passed.length > 0) recordHeard(memory, passed, false, now, forgotten);
+
+    const over: StripLine[] = [];
     for (const [id, entry] of resolved) {
-      if (entry.until <= local) {
+      if (!stillUp(entry.until, RESOLVED_LINE_MS, local)) {
         resolved.delete(id);
         continue;
       }
-      watch = true;
-      lines.push({
+      over.unshift({
         key: `resolved:${id}`,
         kind: 'resolved',
         alert: entry.alert,
         channelName: entry.channel.name,
         status: 'Resolved',
+        silence: null,
         heldBack: false,
         silenced: false,
       });
     }
-    lines.sort(byWorstThenNewest);
-    if (test && test.until <= local) test = null;
-    if (test) {
-      watch = true;
-      lines.unshift({
-        key: `test:${test.channel.id}`,
-        kind: 'test',
-        alert: null,
-        channelName: test.channel.name,
-        status: 'Test of ' + test.channel.name + ' — no device is in trouble',
-        heldBack: false,
-        silenced: false,
-      });
-    }
-    while (dropped.length > 0 && (dropped[0]?.at ?? 0) <= local - 60_000) dropped.shift();
-    if (dropped.length > 0) watch = true;
-    const droppedCount = dropped.reduce((sum, entry) => sum + entry.count, 0);
+    if (test && !stillUp(test.until, TEST_LINE_MS, local)) test = null;
+    dropped = dropped.filter((entry) => entry.at > local - RATE_WINDOW_MS && entry.at <= local);
+
+    // What rings comes before what is over, whatever its severity was: the
+    // line says what needs somebody, and a glance at it must not see green
+    // while something waits behind it.
+    const lines = [...(test ? [testLine(test)] : []), ...ringing.sort(byWorstThenNewest), ...over];
+    watch ||= lines.length > 0 || dropped.length > 0;
 
     const fresh = lines.filter((line) => !announced.has(line.key));
-    for (const line of fresh) announced.add(line.key);
-    for (const key of [...announced]) if (!lines.some((line) => line.key === key)) announced.delete(key);
-
-    const previous = store.getState();
+    announced = new Set(lines.map((line) => line.key));
     const announcement =
       fresh.length > 0
         ? {
             id: ++announcementId,
-            text: fresh.map(announcementOf).join('. '),
+            text: announce(fresh),
             assertive: fresh.some((line) => line.kind === 'ringing' && (line.alert?.severity === 'critical' || line.alert?.severity === 'high')),
           }
         : previous.announcement;
-    if (
-      announcement !== previous.announcement ||
-      ringing !== previous.ringing ||
-      droppedCount !== previous.dropped ||
-      JSON.stringify(lines) !== JSON.stringify(previous.lines)
-    ) {
-      store.setState({ lines, ringing, dropped: droppedCount, announcement });
-    }
+    const next: StripState = {
+      lines: sameLines(lines, previous.lines) ? previous.lines : lines,
+      ringing: ringing.length,
+      dropped: dropped.reduce((sum, entry) => sum + entry.count, 0),
+      announcement,
+      firing,
+    };
+    if ((Object.keys(next) as (keyof StripState)[]).some((key) => next[key] !== previous[key])) store.setState(next);
 
-    apis.attention?.update(ringing, Boolean(prefs?.title_mark));
+    apis.attention?.update(ringing.length, prefs.title_mark);
 
     if (watch && ticker === undefined) ticker = setInterval(evaluate, TICK_MS);
     if (!watch && ticker !== undefined) {
       clearInterval(ticker);
       ticker = undefined;
     }
-  };
 
-  // -------------------------------------------------------------- playing
+    if (late.length === 0) return;
+    if (burst.collecting) for (const item of late) burst.add(item);
+    else flush(late);
+  }
+
+  // --------------------------------------------------------------- playing
 
   /** Whether an item may still play when its burst comes: two seconds can change a lot. */
-  const stillWanted = (item: BurstItem, now: number, marks: Record<string, SilenceMark>, heard: HeardMap): boolean => {
-    if (item.kind === 'test' || item.kind === 'resolved') return true;
-    const alert = item.alertId ? alerts.get(item.alertId) : undefined;
-    const channel = alert ? ringingChannel(alert, context()) : null;
-    if (!alert || !channel || snoozedAt(alert, now) || (item.alertId && marks[item.alertId])) return false;
-    if (item.heldBack) return true;
-    return item.slot !== null && dueSlot(alert, channel.screen, now, heard[alert.id]) === item.slot;
+  const stillWanted = (item: BurstItem, now: number, marks: SilenceMap, heard: HeardMap): boolean => {
+    if (item.alertId === null || item.slot === null) return screenSilent() === null;
+    const alert = alerts.get(item.alertId);
+    const channel = alert && ringingChannel(alert, context());
+    if (!alert || !channel || snoozedAt(alert, now) || marks[alert.id]) return false;
+    if (silentBecause(alert.severity, channel, item.sound) !== null) return false;
+    return item.heldBack === true || dueSlot(alert, channel.screen, now, heard[alert.id]) === item.slot;
   };
 
-  const play = (output: Output, item: BurstItem): void => {
-    const volume = prefs?.volume ?? 70;
-    setVolume(output, volume);
-    const score = () => playScore(output, scoreFor(item.sound, item.stage));
-    if (!item.own) {
-      score();
-      return;
-    }
-    void apis.ownSound(output.context).then((buffer) => {
-      if (disposed) return;
-      if (buffer) playBuffer(output, buffer);
-      else score();
-    });
-  };
-
-  const record = (items: readonly BurstItem[], played: boolean, now: number) => {
-    for (const item of items) {
-      if (!item.alertId || item.slot === null || (item.kind !== 'firing' && item.kind !== 'repeat')) continue;
-      let slot = item.slot;
+  /** The slots a burst's alerts are done with, once it has been played or dropped. */
+  const doneBy = (items: readonly BurstItem[], now: number): DoneSlot[] =>
+    items.flatMap((item) => {
+      if (item.alertId === null || item.slot === null) return [];
       // A sound held back and played late stands for the slot it is in now,
       // which must not ring again a moment later.
       const alert = alerts.get(item.alertId);
-      const channel = alert ? ringingChannel(alert, context()) : null;
-      if (item.heldBack && alert && channel) slot = Math.max(slot, slotAt(alert, channel.screen, now) ?? slot);
-      recordHeard(apis.storage, item.alertId, slot, played, now);
-    }
-  };
+      const channel = alert && ringingChannel(alert, context());
+      const current = alert && channel ? slotAt(alert, channel.screen, now) : null;
+      return [{ id: item.alertId, slot: Math.max(item.slot, item.heldBack ? (current ?? 0) : 0) }];
+    });
 
-  function flush(items: BurstItem[]): void {
-    if (disposed || !prefs) return;
+  function flush(items: readonly BurstItem[]): void {
+    if (disposed) return;
     const now = clock.now();
     const local = apis.localNow();
-    const marks = readSilenced(apis.storage);
-    const heard = readHeard(apis.storage);
-    const wanted = items.filter((item) => stillWanted(item, now, marks, heard));
-    const output = apis.gate.output(prefs.volume);
-    if (wanted.length === 0 || !output || !apis.election.isSpeaker() || mutedNow(prefs, local) || !prefs.sound) {
-      // Whatever changed (a mute, a tab that took over, sound that stopped
-      // running) is looked at again from the start.
-      evaluate();
-      return;
+    const marks = readSilenced(memory);
+    const heard = readHeard(memory);
+    const wanted = canPlay() ? items.filter((item) => stillWanted(item, now, marks, heard)) : [];
+    if (wanted.length > 0) {
+      const composed = composeBurst(wanted);
+      const played = composed.sound === null || rate.allow(local);
+      if (played) {
+        const answerable = wanted.every((item) => item.kind === 'firing' || item.kind === 'repeat');
+        const about = wanted.flatMap((item) => (item.alertId === null ? [] : [item.alertId]));
+        player.play(composed, answerable ? new Set(about) : null, prefs);
+        for (const { id } of doneBy(wanted, now)) {
+          const alert = alerts.get(id);
+          if (alert) ring(alert);
+        }
+      } else {
+        const alertsHeld = new Set(wanted.flatMap((item) => (item.alertId === null ? [] : [item.alertId])));
+        if (alertsHeld.size > 0) dropped.push({ at: local, count: alertsHeld.size });
+      }
+      recordHeard(memory, doneBy(wanted, now), played, now, forgotten);
     }
-    if (!rate.allow(local)) {
-      record(wanted, false, now);
-      const alertsHeld = new Set(wanted.filter((item) => item.alertId && item.kind !== 'test').map((item) => item.alertId));
-      if (alertsHeld.size > 0) dropped.push({ at: local, count: alertsHeld.size });
-      evaluate();
-      return;
-    }
-    const composed = composeBurst(wanted);
-    if (composed.sound) play(output, composed.sound);
-    if (composed.line) apis.speaker.say(composed.line, { voice: prefs.voice, volume: prefs.volume });
-    record(wanted, true, now);
+    // Whatever changed in the meantime — a mute, a tab that took over, sound
+    // that stopped running — is looked at again from the start.
+    flushing = true;
     evaluate();
+    flushing = false;
   }
 
-  /** Once sound runs and this tab plays: each alert held back that still rings sounds once. */
+  /** Once sound runs and this tab plays: each alert held back that still rings sounds once, and so does a test. */
   const flushHeldBack = (): void => {
-    if (heldBack.size === 0 || !prefs) return;
-    if (apis.gate.snapshot().state !== 'running' || !apis.election.isSpeaker()) return;
+    if (!canPlay() || (heldBack.size === 0 && !test?.owed)) return;
     const now = clock.now();
-    const heard = readHeard(apis.storage);
-    const marks = readSilenced(apis.storage);
+    const heard = readHeard(memory);
+    const marks = readSilenced(memory);
     const items: BurstItem[] = [];
     for (const [id, slot] of heldBack) {
       const alert = alerts.get(id);
-      const channel = alert ? ringingChannel(alert, context()) : null;
+      const channel = alert && ringingChannel(alert, context());
       if (!alert || !channel || snoozedAt(alert, now) || marks[id]) continue;
       // Another tab of this browser played it meanwhile.
       if ((heard[id]?.slot ?? -1) >= slot) continue;
-      if (silentBecause(alert.severity, channel, soundFor(alert, channel.screen))) continue;
-      items.push(slotItem(alert, channel, slot, true));
+      items.push(slotItem(alert, channel, slot, !heard[id]?.rang, true));
     }
     heldBack.clear();
+    if (test?.owed) {
+      test.owed = false;
+      items.push(testItem(test.channel));
+    }
     if (items.length > 0) flush(items);
-    else evaluate();
   };
 
-  /** Shows a notice's system notification from the tab that plays — or, while no tab can play, from each (one per alert by its tag). */
+  /** Shows a system notification from the tab that plays — or, while no tab can play, from each (one per alert by its tag). */
   const fromSpeaker = (show: () => void) => {
     if (apis.election.isSpeaker()) {
       show();
@@ -466,116 +633,153 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
     });
   };
 
-  // ------------------------------------------------------------ listening
+  // ------------------------------------------------------------- listening
+
+  /** Asks for the channel list again for ids this screen has not read, once each: one still missing then was deleted. */
+  const lookUp = (ids: Iterable<string>): void => {
+    // The first list is on its way already.
+    if (!channelsKnown) return;
+    const unread = [...new Set(ids)].filter((id) => !channels.has(id) && !asked.has(id) && !gone.has(id));
+    if (unread.length === 0) return;
+    for (const id of unread) asked.add(id);
+    apis.refreshChannels();
+  };
+
+  /** Runs `decide` now and, if it cannot decide yet, again when the channels have been read. */
+  const whenKnown = (decide: () => boolean): void => {
+    if (decide()) return;
+    const local = apis.localNow();
+    pending = [...pending.filter((entry) => stillUp(entry.until, PENDING_MS, local)), { decide, until: local + PENDING_MS }];
+  };
+
+  const everyScreen = () => [...alerts.values()].flatMap((alert) => alert.screens);
+
+  /** What an announcement asks of this screen besides its sound, which the schedule plays. */
+  const notice = (event: AlertsChangedEvent, mark: SilenceMark | undefined): boolean => {
+    const { alert } = event;
+    if (event.notification === 'firing' && !alerts.has(alert.id)) return true;
+    const decision = channelsKnown ? decideNotice(event, context()) : { kind: 'nothing' as const };
+    if (decision.kind === 'nothing') {
+      return event.notification === null || (channelsKnown && unknownScreens(alert, { channels }).length === 0);
+    }
+    if (decision.kind === 'firing') {
+      ring(alert);
+      const silent = heldByChoice(alert.severity, decision.channel, decision.sound) !== null;
+      fromSpeaker(() => apis.notifier?.firing(alert, decision.channel, prefs, silent));
+      return true;
+    }
+    if (mark === 'dismissed') return true;
+    resolved.set(alert.id, { alert, channel: decision.channel, until: apis.localNow() + RESOLVED_LINE_MS });
+    if (!mark && canPlay() && silentBecause(alert.severity, decision.channel, decision.sound) === null) {
+      burst.add({
+        key: `resolved:${alert.id}`,
+        alertId: alert.id,
+        slot: null,
+        kind: 'resolved',
+        severity: alert.severity,
+        sound: decision.sound,
+        stage: 'resolved',
+        own: false,
+        line: speaks(decision.channel) ? spokenLine(alert, decision.channel.screen, 'resolved') : null,
+      });
+    }
+    return true;
+  };
 
   const onAlertsChanged = (event: AlertsChangedEvent): void => {
     const { alert } = event;
+    if (alert.state === 'firing' && answered.has(alert.id)) return;
     touched.add(alert.id);
-    if (alert.state === 'firing') alerts.set(alert.id, alert);
-    else {
-      alerts.delete(alert.id);
-      heldBack.delete(alert.id);
-      burst.cancel(alert.id);
+    // Read before anything is forgotten: how the alert was left here decides
+    // whether its end is shown and heard.
+    const mark = readSilenced(memory)[alert.id];
+    if (alert.state === 'firing') {
+      if (!alerts.has(alert.id)) firing = new Set([...firing, alert.id]);
+      alerts.set(alert.id, alert);
+      if (event.notification === 'firing') arrived.add(alert.id);
+      if (snoozedAt(alert, clock.now())) hush(alert.id);
+    } else {
+      if (alerts.delete(alert.id)) firing = new Set(alerts.keys());
+      answered.add(alert.id);
+      if (answered.size > ANSWERED_KEPT) answered.delete(answered.values().next().value as string);
+      arrived.delete(alert.id);
+      inBell.delete(alert.id);
+      hush(alert.id);
     }
-    if (alert.snoozed_until !== null && snoozedAt(alert, clock.now())) burst.cancel(alert.id);
-    if (unknownScreens(alert, { channels }).length > 0) apis.refreshChannels();
-
-    const decision = channelsKnown && prefs ? decideNotice(event, context()) : { kind: 'nothing' as const };
-    if (decision.kind === 'firing') {
-      apis.bell(alert);
-      const notifier = apis.notifier;
-      const current = prefs;
-      if (notifier && current) fromSpeaker(() => notifier.firing(alert, decision.channel, current));
-    } else if (decision.kind === 'resolved') {
-      const mark = readSilenced(apis.storage)[alert.id];
-      // A silence here lasts until the alert resolves.
-      if (mark) markSilenced(apis.storage, alert.id, null);
-      if (mark !== 'dismissed') {
-        resolved.set(alert.id, { alert, channel: decision.channel, until: apis.localNow() + RESOLVED_LINE_MS });
-        const quiet = silentBecause(alert.severity, decision.channel, decision.sound);
-        if (!mark && !quiet && apis.gate.snapshot().state === 'running' && apis.election.isSpeaker()) {
-          burst.add({
-            key: `resolved:${alert.id}`,
-            alertId: alert.id,
-            slot: null,
-            kind: 'resolved',
-            severity: alert.severity,
-            sound: decision.sound,
-            stage: 'resolved',
-            own: false,
-            line: speaks(decision.channel) ? spokenLine(alert, decision.channel.screen, 'resolved') : null,
-          });
-        }
-      }
-    }
+    lookUp(alert.screens);
+    whenKnown(() => notice(event, mark));
     evaluate();
   };
 
   const onTested = (event: NotifyScreenTestedEvent): void => {
-    const channel = channelsKnown ? decideTest(event, context()) : null;
-    if (!channel) {
-      if (!channels.has(event.channel_id)) {
-        pendingTests.push({ event, until: apis.localNow() + PENDING_TEST_MS });
-        apis.refreshChannels();
+    lookUp([event.channel_id]);
+    whenKnown(() => {
+      const channel = channelsKnown ? decideTest(event, context()) : null;
+      if (!channel) return channels.has(event.channel_id);
+      const mine = { channel, until: apis.localNow() + TEST_LINE_MS, owed: apis.gate.snapshot().state === 'waiting' };
+      test = mine;
+      fromSpeaker(() => apis.notifier?.test(channel, prefs, screenSilent() !== null));
+      // A test is a person's deliberate act, so a channel's quiet hours do
+      // not hold it back; this screen's mute does.
+      if (canPlay() && screenSilent() === null) burst.add(testItem(channel));
+      else if (mine.owed) {
+        // Another tab of this browser may be the one that plays: then no
+        // click here is waited for.
+        void apis.election.speakerExists().then((exists) => {
+          if (!exists || !mine.owed) return;
+          mine.owed = false;
+          evaluate();
+        });
       }
-      return;
-    }
-    test = { channel, until: apis.localNow() + TEST_LINE_MS };
-    const notifier = apis.notifier;
-    const current = prefs;
-    if (notifier && current) fromSpeaker(() => notifier.test(channel, current));
-    // A test is a person's deliberate act, so a channel's quiet hours do not hold it back; this screen's mute does.
-    const sound = testSound(channel.screen);
-    const playable =
-      current !== null &&
-      current.sound &&
-      !mutedNow(current, apis.localNow()) &&
-      apis.gate.snapshot().state === 'running' &&
-      apis.election.isSpeaker();
-    if (playable) {
-      burst.add({
-        key: `test:${channel.id}:${apis.localNow()}`,
-        alertId: null,
-        slot: null,
-        kind: 'test',
-        severity: null,
-        sound,
-        stage: 'firing',
-        own: false,
-        line: speaks(channel) ? testSpokenLine(channel.name) : null,
-      });
-    }
+      return true;
+    });
     evaluate();
   };
 
   /** Reads what is firing and starts over from it. */
   const rebuild = async (): Promise<void> => {
     const mine = ++generation;
+    clearTimeout(retry);
     touched.clear();
     let list: Alert[];
     try {
       list = await apis.rpc<Alert[]>('alerts.list', { state: 'firing', limit: 2000 });
     } catch {
-      // The next reconnect reads again; what events said in the meantime stands.
+      if (disposed || mine !== generation) return;
+      // What is firing is not known, which is not the same as nothing. What
+      // events say in the meantime stands, and the list is asked for again.
+      retry = setTimeout(() => void rebuild(), retryMs);
+      retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
       return;
     }
     if (disposed || mine !== generation) return;
-    const next = new Map(list.filter((alert) => alert.state === 'firing').map((alert) => [alert.id, alert]));
+    retryMs = RETRY_MIN_MS;
+    const next = new Map<string, Alert>();
+    for (const alert of list) if (alert.state === 'firing' && !answered.has(alert.id)) next.set(alert.id, alert);
     // An event that arrived while the list was on its way is newer than the list.
     for (const id of touched) {
       const fromEvent = alerts.get(id);
       if (fromEvent) next.set(id, fromEvent);
       else next.delete(id);
     }
+    for (const id of alerts.keys()) if (!next.has(id)) hush(id);
     alerts = next;
-    const firing = new Set(alerts.keys());
-    pruneHeard(apis.storage, firing);
-    pruneSilenced(apis.storage, firing);
+    firing = new Set(alerts.keys());
+    pruneHeard(memory, firing);
+    pruneSilenced(memory, firing);
+    lookUp(everyScreen());
     evaluate();
+  };
+
+  /** Reads a person's own sound before it is needed, so that it is ready, and so that the settings can say when it does not play. */
+  const readOwnSound = (): void => {
+    const audio = apis.gate.context();
+    if (audio && prefs.own_sound && apis.gate.snapshot().state === 'running') apis.ownSound(audio).catch(() => null);
   };
 
   const onGate = () => {
     apis.election.setCanPlay(apis.gate.snapshot().state === 'running');
+    readOwnSound();
     flushHeldBack();
     evaluate();
   };
@@ -609,36 +813,48 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
         stops.push(() => apis.window?.removeEventListener('storage', onStorage));
       }
       if (!apis.desktop) {
-        for (const type of ['pointerdown', 'keydown'] as const) {
+        // `click` as well: a screen reader presses a button with nothing else.
+        for (const type of ['pointerdown', 'keydown', 'click'] as const) {
           apis.target.addEventListener(type, onPress, { capture: true, passive: true });
           stops.push(() => apis.target.removeEventListener(type, onPress, { capture: true }));
         }
       }
       apis.gate.start({ desktop: apis.desktop, withoutClick: !apis.desktop && initial.start_without_click });
       apis.election.setCanPlay(apis.gate.snapshot().state === 'running');
+      readOwnSound();
       void rebuild();
     },
     setChannels(rows) {
       if (rows === undefined) return;
       channels = screenChannels(rows);
       channelsKnown = true;
+      for (const id of asked) if (!channels.has(id)) gone.add(id);
+      asked.clear();
+      for (const id of channels.keys()) gone.delete(id);
+      lookUp(everyScreen());
       const local = apis.localNow();
-      const waiting = pendingTests.splice(0);
-      for (const pending of waiting) if (pending.until > local) onTested(pending.event);
+      pending = pending.filter((entry) => stillUp(entry.until, PENDING_MS, local) && !entry.decide());
       evaluate();
     },
     setPrefs(next) {
+      const before = prefs;
       prefs = next;
+      if (screenSilent() !== null) player.hush();
+      else if (before.speech && !next.speech) player.hushSpeech();
+      // Heard while the slider moves, not only from the next sound on.
+      const output = apis.gate.output(next.volume);
+      if (output) setVolume(output, next.volume);
+      if (before.own_sound !== next.own_sound) readOwnSound();
       evaluate();
     },
     silence(alertId) {
-      markSilenced(apis.storage, alertId, 'silenced');
-      heldBack.delete(alertId);
-      burst.cancel(alertId);
+      markSilenced(memory, alertId, 'silenced', forgotten);
+      hush(alertId);
       evaluate();
     },
     dismiss(alertId) {
-      markSilenced(apis.storage, alertId, 'dismissed');
+      markSilenced(memory, alertId, 'dismissed', forgotten);
+      hush(alertId);
       evaluate();
     },
     dismissTest() {
@@ -652,10 +868,11 @@ export function createRuntime(apis: RuntimeApis, store: StripStore = useStrip): 
       burst.dispose();
       clearInterval(ticker);
       ticker = undefined;
+      clearTimeout(retry);
+      player.hush();
       apis.attention?.dispose();
       apis.election.dispose();
-      apis.speaker.stop();
-      store.setState({ lines: [], ringing: 0, dropped: 0, announcement: null });
+      store.setState(NOTHING);
     },
   };
 }

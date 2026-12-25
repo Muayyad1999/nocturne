@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineClock } from './clock';
-import { HEARD_KEY } from './election';
+import { HEARD_KEY } from './memory';
 import { firing, screenChannel, screenHarness, T0 } from './harness.fixture';
 import { dueSlot, slotAt } from './schedule';
 

@@ -32,8 +32,13 @@ export interface NotifyApis {
 }
 
 export interface BrowserNotifier {
-  firing(alert: Alert, channel: ScreenChannel, prefs: Pick<ThisScreenPrefs, 'browser_notifications'>): void;
-  test(channel: ScreenChannel, prefs: Pick<ThisScreenPrefs, 'browser_notifications'>): void;
+  /**
+   * `silent` where this screen's mute or the channel's quiet hours hold the
+   * alert's sound back: the operating system adds a sound of its own to a
+   * notification, and quiet hours that ping are not quiet.
+   */
+  firing(alert: Alert, channel: ScreenChannel, prefs: Pick<ThisScreenPrefs, 'browser_notifications'>, silent: boolean): void;
+  test(channel: ScreenChannel, prefs: Pick<ThisScreenPrefs, 'browser_notifications'>, silent: boolean): void;
 }
 
 /**
@@ -75,7 +80,7 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
   };
 
   return {
-    firing(alert, channel, prefs) {
+    firing(alert, channel, prefs, silent) {
       if (apis.desktop || shown.has(alert.id)) return;
       const setting = channel.screen.system_notification;
       if (setting === 'never' || (setting === 'away' && !apis.hidden() && apis.focused())) return;
@@ -83,15 +88,15 @@ export function createBrowserNotifier(apis: NotifyApis): BrowserNotifier {
       if (!NotificationApi) return;
       shown.add(alert.id);
       const { title, body } = notificationWords(alert, channel.screen);
-      show(NotificationApi, title, { body, tag: alert.id, requireInteraction: alert.severity === 'critical' }, alert.id);
+      show(NotificationApi, title, { body, tag: alert.id, requireInteraction: alert.severity === 'critical', silent: silent || null }, alert.id);
     },
-    test(channel, prefs) {
+    test(channel, prefs, silent) {
       // Shown with the window in front too: whoever pressed Test is usually looking at it.
       if (apis.desktop || channel.screen.system_notification === 'never') return;
       const NotificationApi = permitted(prefs);
       if (!NotificationApi) return;
       const { title, body } = testNotificationWords(channel.name);
-      show(NotificationApi, title, { body, tag: `test:${channel.id}` }, null);
+      show(NotificationApi, title, { body, tag: `test:${channel.id}`, silent: silent || null }, null);
     },
   };
 }

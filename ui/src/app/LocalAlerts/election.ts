@@ -9,22 +9,18 @@
  * the lock over (`steal`), so the tab a person last used plays; the tab that
  * lost it asks again and waits. Web Locks exist only in a secure context;
  * over plain HTTP the tabs elect over a `BroadcastChannel` instead, and where
- * neither exists every tab plays. The desktop application has one window and
- * elects nothing.
+ * neither exists, or the browser refuses both, every tab plays. The desktop
+ * application has one window and elects nothing.
  *
- * What has been played is shared between the tabs in `localStorage`, so a tab
- * that takes over does not play again what another tab played; so is what a
- * person silenced or dismissed here.
+ * What has been played is shared between the tabs too (`memory.ts`), so a tab
+ * that takes over does not play again what another tab played.
  */
 
-import { useSyncExternalStore } from 'react';
+import { create } from 'zustand';
 import { useConnection } from '@/api/connection';
-import type { Heard } from './schedule';
 
 export const SPEAKER_LOCK = 'nocturne.screen.speaker';
 export const ELECTION_CHANNEL = 'nocturne.screen';
-export const HEARD_KEY = 'nocturne.screen.heard';
-export const SILENCED_KEY = 'nocturne.screen.silenced';
 
 /** How often a tab says it is there over a `BroadcastChannel`, and how long until one that stopped is forgotten. */
 export const HEARTBEAT_MS = 1_000;
@@ -45,9 +41,12 @@ export interface ElectionApis {
   /** This tab's id, for the heartbeat. */
   id: string;
   now: () => number;
+  /** Calls back when this tab is closed or left, so that the others need not wait to find out. */
+  onLeave?: (callback: () => void) => () => void;
 }
 
 export interface Election {
+  /** How the tabs decide. It can change once: a browser may have an API and refuse to let the page use it. */
   readonly mode: ElectionMode;
   /** Whether this tab is the one that plays, speaks and notifies. */
   isSpeaker(): boolean;
@@ -68,37 +67,71 @@ export function electionMode(apis: Pick<ElectionApis, 'desktop' | 'locks' | 'Bro
   return 'every_tab';
 }
 
+type Behaviour = Omit<Election, 'mode' | 'subscribe'>;
+
+/** Nothing is elected: this tab plays. */
+const PLAYS: Behaviour = {
+  isSpeaker: () => true,
+  speakerExists: async () => true,
+  setCanPlay() {},
+  clicked() {},
+  dispose() {},
+};
+
 export function createElection(apis: ElectionApis): Election {
-  const mode = electionMode(apis);
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of [...listeners]) listener();
   };
-  const common = {
-    mode,
-    subscribe(listener: () => void) {
+  let mode = electionMode(apis);
+  let canPlay = false;
+
+  const withoutLocks = (): Behaviour => {
+    mode = electionMode({ ...apis, locks: undefined });
+    if (!apis.BroadcastChannel) return PLAYS;
+    try {
+      return broadcastElection(apis.BroadcastChannel, apis, notify);
+    } catch {
+      mode = 'every_tab';
+      return PLAYS;
+    }
+  };
+
+  let behaviour: Behaviour = PLAYS;
+  if (mode === 'broadcast') behaviour = withoutLocks();
+  else if (mode === 'locks') {
+    behaviour = lockElection(apis.locks as LockManager, notify, () => {
+      behaviour = withoutLocks();
+      behaviour.setCanPlay(canPlay);
+      notify();
+    });
+  }
+
+  return {
+    get mode() {
+      return mode;
+    },
+    isSpeaker: () => behaviour.isSpeaker(),
+    speakerExists: () => behaviour.speakerExists(),
+    setCanPlay(next) {
+      canPlay = next;
+      behaviour.setCanPlay(next);
+    },
+    clicked: () => behaviour.clicked(),
+    subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
+    dispose: () => behaviour.dispose(),
   };
-
-  if (mode === 'desktop' || mode === 'every_tab') {
-    return {
-      ...common,
-      isSpeaker: () => true,
-      speakerExists: async () => true,
-      setCanPlay() {},
-      clicked() {},
-      dispose() {},
-    };
-  }
-  if (mode === 'locks') return { ...common, ...lockElection(apis.locks!, notify) };
-  return { ...common, ...broadcastElection(apis.BroadcastChannel!, apis, notify) };
 }
 
-type Behaviour = Omit<Election, 'mode' | 'subscribe'>;
+/** Whether a lock request ended because it was withdrawn or its lock was taken over, and not because locks are refused. */
+function takenOver(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
 
-function lockElection(locks: LockManager, notify: () => void): Behaviour {
+function lockElection(locks: LockManager, notify: () => void, onRefused: () => void): Behaviour {
   let canPlay = false;
   let holding = false;
   let disposed = false;
@@ -133,13 +166,21 @@ function lockElection(locks: LockManager, notify: () => void): Behaviour {
           current = null;
           notify();
         },
-        () => {
-          // Taken over by a tab that was clicked, or withdrawn: ask again and wait.
+        (error: unknown) => {
           if (current !== mine) return;
           holding = false;
           current = null;
+          if (disposed) return;
+          if (!takenOver(error)) {
+            // The browser has locks and does not let this page use them (site
+            // data blocked). Asking again would be refused again, at once and
+            // for ever; the tabs elect without.
+            onRefused();
+            return;
+          }
           notify();
-          if (canPlay && !disposed) ask(false);
+          // Taken over by a tab that was clicked: ask again and wait.
+          if (canPlay) ask(false);
         },
       );
   };
@@ -216,38 +257,65 @@ export function electFrom(tabs: readonly Omit<Beat, 'gone'>[]): string | null {
   return best?.id ?? null;
 }
 
+/**
+ * The tabs tell each other that they are there. A tab hidden for some minutes
+ * has its timers run once a minute, so its own heartbeat falls silent while
+ * it is as much there as ever, and may be the one that plays; a message from
+ * another tab still reaches it at once. So a tab answers a heartbeat unless
+ * it has just sent one, and a tab is taken for gone only when it did neither
+ * around this one's last. By time alone, two hidden tabs would each forget
+ * the other every minute, and both would play.
+ */
 function broadcastElection(
   Channel: typeof BroadcastChannel,
-  apis: Pick<ElectionApis, 'id' | 'now'>,
+  apis: Pick<ElectionApis, 'id' | 'now' | 'onLeave'>,
   notify: () => void,
 ): Behaviour {
   const channel = new Channel(ELECTION_CHANNEL);
   const self: Beat = { id: apis.id, canPlay: false, clickedAt: 0 };
   const peers = new Map<string, Beat & { seen: number }>();
   let speaker: string | null = self.id;
+  let beatAt = 0;
 
   const recount = () => {
-    const now = apis.now();
-    for (const [id, peer] of peers) if (peer.seen < now - PEER_TIMEOUT_MS) peers.delete(id);
     const next = electFrom([self, ...peers.values()]);
-    if (next !== speaker) {
-      speaker = next;
-      notify();
+    if (next === speaker) return;
+    speaker = next;
+    notify();
+  };
+
+  const beat = () => {
+    beatAt = apis.now();
+    channel.postMessage({ ...self });
+  };
+
+  const forgetTheGone = () => {
+    const now = apis.now();
+    for (const [id, peer] of peers) {
+      if (peer.seen < beatAt - HEARTBEAT_MS && peer.seen < now - PEER_TIMEOUT_MS) peers.delete(id);
     }
   };
-  const beat = () => channel.postMessage({ ...self });
+
+  const leave = () => channel.postMessage({ ...self, gone: true });
 
   channel.onmessage = (event: MessageEvent) => {
     const data = event.data as Partial<Beat> | null;
     if (!data || typeof data.id !== 'string' || data.id === self.id) return;
     if (data.gone) peers.delete(data.id);
-    else peers.set(data.id, { id: data.id, canPlay: Boolean(data.canPlay), clickedAt: Number(data.clickedAt) || 0, seen: apis.now() });
+    else {
+      const now = apis.now();
+      peers.set(data.id, { id: data.id, canPlay: Boolean(data.canPlay), clickedAt: Number(data.clickedAt) || 0, seen: now });
+      if (now - beatAt >= HEARTBEAT_MS) beat();
+    }
     recount();
   };
   const timer = setInterval(() => {
+    // Judged by what came back for the last heartbeat, before the next is sent.
+    forgetTheGone();
     beat();
     recount();
   }, HEARTBEAT_MS);
+  const stopLeaving = apis.onLeave?.(leave);
   beat();
 
   return {
@@ -266,124 +334,46 @@ function broadcastElection(
     },
     dispose() {
       clearInterval(timer);
-      channel.postMessage({ ...self, gone: true });
+      stopLeaving?.();
+      leave();
       channel.close();
     },
   };
 }
 
-/** This browser's own election. */
-export function browserElection(desktop: boolean): Election {
-  const scope = globalThis as { navigator?: Navigator; BroadcastChannel?: typeof BroadcastChannel; crypto?: Crypto };
-  return createElection({
-    desktop,
+function browserApis() {
+  const scope = globalThis as { navigator?: Navigator; BroadcastChannel?: typeof BroadcastChannel };
+  return {
     locks: (scope.navigator as { locks?: LockManager } | undefined)?.locks,
     BroadcastChannel: scope.BroadcastChannel,
-    id: scope.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
+  };
+}
+
+/** How the page's own election works, once there is one. */
+const usePageMode = create<{ mode: ElectionMode | null }>(() => ({ mode: null }));
+
+/** This browser's own election. */
+export function browserElection(desktop: boolean): Election {
+  const election = createElection({
+    desktop,
+    ...browserApis(),
+    // `randomUUID` exists only in a secure context, which plain HTTP is not.
+    id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
     now: Date.now,
+    onLeave: (callback) => {
+      window.addEventListener('pagehide', callback);
+      return () => window.removeEventListener('pagehide', callback);
+    },
   });
+  const say = () => usePageMode.setState({ mode: election.mode });
+  say();
+  election.subscribe(say);
+  return election;
 }
 
 /** How the tabs of this browser decide which one plays; the settings say when every tab does. */
 export function useElectionMode(): ElectionMode {
   const desktop = useConnection((connection) => connection.transport === 'tauri');
-  const browser = useSyncExternalStore(
-    () => () => {},
-    () => {
-      const scope = globalThis as { navigator?: Navigator; BroadcastChannel?: typeof BroadcastChannel };
-      return electionMode({
-        desktop: false,
-        locks: (scope.navigator as { locks?: LockManager } | undefined)?.locks,
-        BroadcastChannel: scope.BroadcastChannel,
-      });
-    },
-  );
-  return desktop ? 'desktop' : browser;
-}
-
-// ------------------------------------------------- shared between the tabs
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-function readJson(storage: Storage | undefined, key: string): Record<string, unknown> {
-  try {
-    const raw = storage?.getItem(key);
-    const value: unknown = raw == null ? null : JSON.parse(raw);
-    return isRecord(value) ? value : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeJson(storage: Storage | undefined, key: string, value: unknown): void {
-  try {
-    storage?.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage full or switched off: this tab still knows; others may play it again.
-  }
-}
-
-/** Alert id → what this screen has done about it. */
-export type HeardMap = Record<string, Heard>;
-
-export function readHeard(storage: Storage | undefined): HeardMap {
-  const heard: HeardMap = {};
-  for (const [id, value] of Object.entries(readJson(storage, HEARD_KEY))) {
-    if (!isRecord(value)) continue;
-    const { slot, rang, at } = value;
-    if (typeof slot !== 'number' || typeof rang !== 'number' || !(at === null || typeof at === 'number')) continue;
-    heard[id] = { slot, rang, at };
-  }
-  return heard;
-}
-
-/**
- * Records that this screen is done with slot `slot` of an alert — `played`
- * if it sounded, otherwise passed in silence. Read and written in one go, so
- * what another tab recorded in the meantime is kept.
- */
-export function recordHeard(storage: Storage | undefined, id: string, slot: number, played: boolean, at: number): Heard {
-  const heard = readHeard(storage);
-  const before = heard[id];
-  const next: Heard = {
-    slot: Math.max(before?.slot ?? -1, slot),
-    rang: (before?.rang ?? 0) + (played ? 1 : 0),
-    at: played ? at : (before?.at ?? null),
-  };
-  heard[id] = next;
-  writeJson(storage, HEARD_KEY, heard);
-  return next;
-}
-
-/** Forgets alerts that no longer ring. */
-export function pruneHeard(storage: Storage | undefined, ringing: ReadonlySet<string>): void {
-  const heard = readHeard(storage);
-  const kept = Object.fromEntries(Object.entries(heard).filter(([id]) => ringing.has(id)));
-  if (Object.keys(kept).length !== Object.keys(heard).length) writeJson(storage, HEARD_KEY, kept);
-}
-
-/** `silenced`: its repeats stop here; `dismissed`: it also left this screen's strip. Until it resolves. */
-export type SilenceMark = 'silenced' | 'dismissed';
-
-export function readSilenced(storage: Storage | undefined): Record<string, SilenceMark> {
-  const marks: Record<string, SilenceMark> = {};
-  for (const [id, value] of Object.entries(readJson(storage, SILENCED_KEY))) {
-    if (value === 'silenced' || value === 'dismissed') marks[id] = value;
-  }
-  return marks;
-}
-
-export function markSilenced(storage: Storage | undefined, id: string, mark: SilenceMark | null): void {
-  const marks = readSilenced(storage);
-  if (mark === null) delete marks[id];
-  else marks[id] = mark;
-  writeJson(storage, SILENCED_KEY, marks);
-}
-
-/** Forgets the marks of alerts that are no longer firing. */
-export function pruneSilenced(storage: Storage | undefined, firing: ReadonlySet<string>): void {
-  const marks = readSilenced(storage);
-  const kept = Object.fromEntries(Object.entries(marks).filter(([id]) => firing.has(id)));
-  if (Object.keys(kept).length !== Object.keys(marks).length) writeJson(storage, SILENCED_KEY, kept);
+  const page = usePageMode((state) => state.mode);
+  return page ?? electionMode({ desktop, ...browserApis() });
 }

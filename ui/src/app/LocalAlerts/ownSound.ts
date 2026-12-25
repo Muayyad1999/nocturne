@@ -14,7 +14,7 @@
 import { create } from 'zustand';
 import type { Severity } from '@/api/types/monitor';
 import { formatBytes } from '@/lib/format';
-import { setThisScreen } from './prefs';
+import { getThisScreen, setThisScreen } from './prefs';
 import type { OwnSoundInfo } from './types';
 
 export const OWN_SOUND_MAX_BYTES = 2 * 1024 * 1024;
@@ -70,7 +70,8 @@ export async function checkOwnSound(file: SoundFile, apis: OwnSoundApis): Promis
     );
   }
   const durationMs = Math.round(duration * 1000);
-  if (!Number.isFinite(duration) || durationMs > OWN_SOUND_MAX_MS) {
+  if (!(durationMs > 0)) throw new Error(`There is no sound in “${file.name}”.`);
+  if (durationMs > OWN_SOUND_MAX_MS) {
     throw new Error(`“${file.name}” lasts ${seconds(durationMs)}; a sound of your own can last at most 15 s.`);
   }
   return { bytes, duration_ms: durationMs };
@@ -168,45 +169,73 @@ export function browserOwnSoundApis(): OwnSoundApis {
   };
 }
 
+/** Whether this browser can keep a file for the page at all; where it cannot, the settings say so. */
+export function canKeepOwnSound(): boolean {
+  return browserOwnSoundApis().store !== null;
+}
+
 /** Keeps `file` as this screen's own sound for `severities`. Rejects with the sentence to show. */
 export function saveOwnSound(file: File, severities: readonly Severity[]): Promise<OwnSoundInfo> {
   return keepOwnSound(file, severities, browserOwnSoundApis());
 }
 
-/** Forgets this screen's own sound: the channels' sounds play again. */
+/**
+ * Forgets this screen's own sound: the channels' sounds play again from the
+ * moment this is called. Rejects with the sentence to show when the browser
+ * would not delete the file.
+ */
 export async function removeOwnSound(): Promise<void> {
   const { store } = browserOwnSoundApis();
   setThisScreen({ own_sound: null });
   forgetDecoded();
   useOwnSoundProblem.setState({ problem: null });
-  await store?.remove();
+  try {
+    await store?.remove();
+  } catch {
+    throw new Error('Your sound is no longer used, but this browser would not delete the file it kept.');
+  }
 }
 
 // ------------------------------------------------------------------ playing
 
 /**
  * Why the stored sound is not played, when it is not: a file that no longer
- * decodes falls back to the channel's sound, and the settings say why.
+ * decodes, or that this browser has thrown away, falls back to the channel's
+ * sound, and the settings say why.
  */
 export const useOwnSoundProblem = create<{ problem: string | null }>(() => ({ problem: null }));
 
-let decoded: { context: BaseAudioContext; buffer: Promise<AudioBuffer | null> } | null = null;
+let decoded: { context: BaseAudioContext; file: string; buffer: Promise<AudioBuffer | null> } | null = null;
 
 function forgetDecoded(): void {
   decoded = null;
 }
 
 /**
- * The stored sound, decoded for `context`, or null — when there is none, or
- * when it no longer decodes (then the channel's sound plays instead).
+ * This screen's own sound, decoded for `context`, or null — when there is
+ * none, or when it does not play (then the channel's sound does).
+ *
+ * Decoded once and kept while this screen's choice stays the same file: the
+ * settings may be open in another tab of this browser, and what is chosen
+ * there reaches this one through the choices they share.
  */
 export function ownSoundBuffer(context: BaseAudioContext, apis: Pick<OwnSoundApis, 'store'> = browserOwnSoundApis()): Promise<AudioBuffer | null> {
-  if (decoded?.context === context) return decoded.buffer;
+  const chosen = getThisScreen().own_sound;
+  if (!chosen) return Promise.resolve(null);
+  const file = JSON.stringify([chosen.name, chosen.bytes, chosen.duration_ms]);
+  if (decoded?.context === context && decoded.file === file) return decoded.buffer;
   const buffer = (async () => {
     const stored = await apis.store?.get().catch(() => null);
-    if (!stored) return null;
+    if (!stored) {
+      useOwnSoundProblem.setState({
+        problem: `This browser no longer has “${chosen.name}”, so the channel's sound plays instead. Choose the file again.`,
+      });
+      return null;
+    }
     try {
-      return await context.decodeAudioData(stored.bytes.slice(0));
+      const sound = await context.decodeAudioData(stored.bytes.slice(0));
+      useOwnSoundProblem.setState({ problem: null });
+      return sound;
     } catch {
       useOwnSoundProblem.setState({
         problem: `“${stored.info.name}” no longer plays in this browser, so the channel's sound plays instead.`,
@@ -214,6 +243,6 @@ export function ownSoundBuffer(context: BaseAudioContext, apis: Pick<OwnSoundApi
       return null;
     }
   })();
-  decoded = { context, buffer };
+  decoded = { context, file, buffer };
   return buffer;
 }
