@@ -119,6 +119,19 @@ export function NotesBox({
   );
 }
 
+/**
+ * Said in place of "kept in this browser" when it is not: a private window or
+ * a full disk. Whoever knows it saves before looking at something else.
+ */
+export function NotKept() {
+  return (
+    <p className={styles.forgotten} role="status">
+      This browser does not keep what you write: its storage is full or switched off. Save it before
+      you leave this page.
+    </p>
+  );
+}
+
 /** The assistant's proposal: tinted `--ai`, and not used until a person says so. */
 function Proposal({
   text,

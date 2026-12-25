@@ -28,7 +28,7 @@ import { HandoverSheet } from './HandoverSheet';
 import { SheetSkeleton } from './HandoverWriter';
 import { useKept } from './kept';
 import { dayAndClock, span, toLocalInput } from './moments';
-import { NotesBox } from './NotesBox';
+import { NotKept, NotesBox } from './NotesBox';
 import opsStyles from './Ops.module.css';
 import { titleOf } from './shift';
 
@@ -224,7 +224,11 @@ function Form({ opened, onDone }: { opened: SavedHandover; onDone: () => void })
             period={{ since: change.since, until: change.until }}
             sending={save.isPending}
           >
-            <p className={styles.quiet}>Kept in this browser until you save it.</p>
+            {kept.refused ? (
+              <NotKept />
+            ) : (
+              <p className={styles.quiet}>Kept in this browser until you save it.</p>
+            )}
           </NotesBox>
           <Panel title="Its hours">
             <div className={styles.notes}>

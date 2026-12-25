@@ -252,7 +252,7 @@ describe('the incident timeline', () => {
     // No diff was computed: it says so rather than claiming zero lines moved.
     expect(suggestion?.detail).toContain('not computed');
     // The history of that very device: `/config?device=` opens the list.
-    expect(suggestion?.to).toBe('/config/history?device=d1&kind=running');
+    expect(suggestion?.to).toBe('/config/history?device=d1&kind=running&version=7');
     // There is no id for a snapshot, so it is evidence, not something to link.
     expect(suggestion?.link).toBeNull();
   });
@@ -381,7 +381,7 @@ describe('links out of the record', () => {
     // A configuration version cannot be addressed without its device.
     expect(refLink({ type: 'config_version', id: '7' })).toBeNull();
     expect(refLink({ type: 'config_version', id: '7' }, 'd1')).toBe(
-      '/config/history?device=d1&kind=running',
+      '/config/history?device=d1&kind=running&version=7',
     );
     expect(refLink({ type: 'handover', id: 'h1' })).toBe('/ops/handover?saved=h1');
     expect(refLink({ type: 'note', id: 'n1' })).toBe('/ops/notes?note=n1');

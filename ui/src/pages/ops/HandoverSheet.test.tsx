@@ -111,8 +111,8 @@ describe('a sheet on the page', () => {
     expect(links(host)).toEqual([
       ['BldB/B-AGG', '/devices/d1'],
       ['Building B dark', '/ops/incidents?incident=i1'],
-      // The history of that very device, not the list of all of them.
-      ['AS2', '/config/history?device=d4&kind=running'],
+      // That version in the history of that very device, not the list of all of them.
+      ['AS2', '/config/history?device=d4&kind=running&version=7'],
     ]);
     // What has no screen here is named, and leads nowhere wrong.
     expect(host.textContent).toContain('A policy');

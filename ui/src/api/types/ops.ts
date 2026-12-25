@@ -912,8 +912,15 @@ export interface HandoverHead {
 export interface HandoverListParams {
   /** Free text over the prose and the names. */
   query?: string;
+  /** Default 50, at most 500. */
   limit?: number;
   cursor?: string;
+}
+
+/** Newest first, by when their shifts ended. */
+export interface HandoverListResult {
+  handovers: HandoverHead[];
+  next_cursor: string | null;
 }
 
 export interface HandoverExportParams {
@@ -970,6 +977,12 @@ export interface LogListParams {
   /** Default 100, at most 1000. */
   limit?: number;
   cursor?: string;
+}
+
+/** Newest first. */
+export interface LogListResult {
+  lines: LogLine[];
+  next_cursor: string | null;
 }
 
 // -------------------------------------------------------------------- reports
@@ -1512,14 +1525,14 @@ export interface AuditActionsResult {
 /** `incidents.export` {@link IncidentsExportParams} → {@link Rendered} — the post-incident review */
 /** `handover.generate` {@link HandoverGenerateParams} → {@link Handover} */
 /** `handover.save` {@link HandoverSaveParams} → {@link SavedHandover} — the data sections are regenerated here */
-/** `handover.list` {@link HandoverListParams} → `{ handovers: `{@link HandoverHead}`[], next_cursor: string | null }` */
+/** `handover.list` {@link HandoverListParams} → {@link HandoverListResult} */
 /** `handover.get` `{ id }` → {@link SavedHandover} */
 /** `handover.take_over` {@link HandoverTakeOverParams} → {@link SavedHandover} — `conflict` names whoever did it before */
 /** `handover.give_back` `{ id }` → {@link SavedHandover} — nobody has taken it over after all */
 /** `handover.delete` `{ id }` → `{ deleted: boolean }` */
 /** `handover.export` {@link HandoverExportParams} → {@link Rendered} */
 /** `ops.log.add` {@link LogAddParams} → {@link LogLine} */
-/** `ops.log.list` {@link LogListParams} → `{ lines: `{@link LogLine}`[], next_cursor: string | null }`, newest first */
+/** `ops.log.list` {@link LogListParams} → {@link LogListResult} */
 /** `ops.log.delete` `{ id }` → `{ deleted: boolean }` — and its line on the incidents it went into */
 /** `reports.kinds` `{}` → {@link ReportsKindsResult} — what this build can report on, and why not the rest */
 /** `reports.generate` {@link ReportsGenerateParams} → {@link GeneratedReport} */

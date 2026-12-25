@@ -1075,12 +1075,13 @@ async fn a_changed_word_leaves_the_night_as_it_was() {
         document["content"].as_str().unwrap()
     );
 
-    // Other hours are other data.
+    // Other hours are other data: this shift goes on until the alert is over.
+    a_moment_later().await;
     let moved = rpc(
         app,
         "handover.save",
         json!({"id": saved["id"], "seen_at": changed["updated_at"],
-               "since": since - MINUTE, "until": until, "author": "Sara"}),
+               "since": since - MINUTE, "until": now_ms(), "author": "Sara"}),
     )
     .await;
     assert_eq!(moved["data"]["alerts"]["still_open"], json!([]));

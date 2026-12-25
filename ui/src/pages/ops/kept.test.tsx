@@ -7,7 +7,7 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { storageKey } from '@/lib/storage';
 import { useKept, type Kept } from './kept';
 
@@ -53,6 +53,7 @@ function open(): Place {
 beforeEach(() => localStorage.clear());
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   for (const root of roots) act(() => root.unmount());
   roots.clear();
   document.body.replaceChildren();
@@ -93,6 +94,32 @@ describe('what somebody is writing', () => {
     act(() => there.kept().keep('something new'));
     act(() => later.keep((now) => `what I wrote\n${now}`));
     expect(there.shown()).toBe('what I wrote\nsomething new');
+  });
+
+  it('says so when the browser stores nothing, and goes on from what is on the page', () => {
+    const here = open();
+    act(() => here.kept().keep('stored'));
+    expect(here.kept().refused).toBe(false);
+
+    const real = localStorage;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => real.getItem(key),
+      removeItem: (key: string) => real.removeItem(key),
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      },
+    });
+    act(() => here.kept().keep((now) => `${now}, not stored`));
+    act(() => here.kept().keep((now) => `${now}, nor this`));
+    expect(here.kept().refused).toBe(true);
+    // The storage still has the first word, which is not what is on the page.
+    expect(here.shown()).toBe('stored, not stored, nor this');
+
+    vi.unstubAllGlobals();
+    act(() => here.kept().keep((now) => `${now}, and all of it again`));
+    expect(here.kept().refused).toBe(false);
+    here.leave();
+    expect(open().shown()).toBe('stored, not stored, nor this, and all of it again');
   });
 
   it('does not take what it cannot read for words', () => {

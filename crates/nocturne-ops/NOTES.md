@@ -35,7 +35,15 @@ src/reach.rs      coverage / availability / outages from the `up` sample series
 src/timeline.rs   gathering a timeline with provenance, gaps, and suggest_links
 src/incidents.rs  the incident surface and the post-incident review document
 src/overview.rs   the home screen, independently nullable part by part
-src/handover.rs   handover.generate / save / list / get / delete / export
+src/handover.rs   handover.generate / save / list / get / take_over / give_back / delete / export:
+                  gathers what happened, and keeps a handover its writer's
+src/happened.rs   outages -> events: same minutes, same site or behind the same device
+src/planned.rs    maintenance windows: the end that was agreed, the end there was
+src/coverage.rs   whose doing a stored configuration was, by the ids a change wrote down
+src/before.rs     what the last handover told already
+src/sheet.rs      all of it as lines a person reads; the page and the paper print these
+src/shiftlog.rs   ops.log.*: one line, its incidents, its place in the handover
+src/trail.rs      the audit entries the handover reads (who took an alert, which end was agreed)
 src/reports.rs    7 kinds x 4 formats, saved reports
 src/notes.rs      notes with `[[device name]]` resolution
 src/search.rs     the global search fan-out
@@ -47,7 +55,7 @@ src/timefmt.rs    one fixed UTC offset per document, durations
 tests/common/     the lab: core + ops + stubs for the features ops gathers from
 tests/common/     … and a stand-in for the terminal that holds a real connection to the
                   fake device (`open_session`), `topology.export`, `metrics.query_many`
-tests/{overview,incidents,handover,reports,notes_search,absent,evidence}.rs
+tests/{overview,incidents,handover,night,shift_log,reports,notes_search,absent,evidence}.rs
 ui/src/api/types/ops.ts
 ```
 
@@ -73,7 +81,7 @@ Clippy clean with `-D warnings`, `cargo fmt --check` clean, no `unsafe`.
   "recorded for the first time" and is never counted as configuration
   movement or as `unplanned`.
 - **`unplanned` is only claimed when it can be checked.** Without a change
-  list, `checked: false` and `unplanned: false`.
+  list, `checked: false` and `unplanned: false`, with `why`.
 - **Backups are counted from the core's own snapshot table**
   (`store.config_versions`), not from `config.devices`: every backup is
   stored there by whoever took it, so the coverage count is as true in a
@@ -93,7 +101,9 @@ Clippy clean with `-D warnings`, `cargo fmt --check` clean, no `unsafe`.
   the assistant can be asked to polish the prose and still cannot write a
   number.
 - **Periods are half-open `[since, until)`**, so consecutive handovers
-  neither overlap nor leave a gap.
+  neither overlap nor leave a gap. For the same reason a handover's `until`
+  is never in the future: the quarter between a handover saved at a quarter
+  to eight and "until eight" would be in nobody's.
 - **Availability states its own coverage**, and a device observed for less
   than half the period is listed separately with no percentage. A device with
   no samples at all is in a third list: unknown is not 0 %.
@@ -109,6 +119,52 @@ Clippy clean with `-D warnings`, `cargo fmt --check` clean, no `unsafe`.
 - This crate has no method that reaches a device, and no dependency that
   could: it reads the core store, the inventory, the job list and other
   features' RPC.
+
+## The handover: decisions
+
+They come from a night a tester worked in the application on 25 December
+2026: 549 lines on the page, six sheets of paper, and a colleague's notes
+written over. `tests/night.rs` is that night with the sheet it makes now.
+
+- **The engine writes the sentences, once.** The page used to compose its own
+  from the data and the export had others, so an incident with the name
+  "Building B dark" was on the page and not on the paper. `sheet.rs` makes
+  lines of parts — words, words that open a record, moments — and the page
+  and `render.rs` only draw them. The sheet is made when a handover is read,
+  not stored, so a better sentence also improves the old ones, and one saved
+  by an earlier version gets a sheet from the data it has.
+- **A line is one thing somebody can act on.** Eleven switches behind one cut
+  fibre are one line with a head and `more`; twenty-four alerts of the same
+  kind are one line with a count. Grouping says "together", never "because
+  of": two devices at one site in the same minutes are counted together, and
+  the cause is left to whoever looked.
+- **Time decides nothing about whose doing a configuration was.** A backup
+  taken a minute after a change was once "covered" by it, also on another
+  device and also when the change was undone. Only the version ids a change
+  wrote down (`before_version_id`, `after_version_id`) settle it, and what
+  they do not settle is "not known" with the reason.
+- **"By hand", not "outside Nocturne".** The tester's hand change was typed in
+  this application's own terminal.
+- **`config.changes` is laid over the own reading, not put in its place.** A
+  version its answer does not mention is still judged here, so a feature that
+  is absent, slow or half-built never makes a hole in the handover. Two
+  documents about one switch have to say the same.
+- **What is folded is recognised by content.** "The last one had it already"
+  compares the thing (which alert and who has it, which outage from when to
+  when), not times of saving. Moments of an outage may differ by a minute:
+  the monitor's older samples are averages over longer steps.
+- **An agreed end is the one in force when the work began.** A window that was
+  extended at the gate while it ran did run over; one that was moved the
+  afternoon before did not. The trail of `maintenance.save` is the only place
+  that remembers, so a window whose trail is gone has the end it has now.
+- **Taking over is not an edit.** It has its own field, is written once, and
+  does not move `updated_at`: a colleague who is adding a word meanwhile gets
+  no conflict for it.
+- **The audit trail names a log line and does not quote it.** A slip can be
+  taken back; the trail cannot.
+- Known and accepted: the own reading calls a version whose predecessor was
+  deleted or pruned a first capture, because there is nothing to compare it
+  with. `config.changes` knows better and is believed.
 
 ## Evidence: decisions
 

@@ -32,7 +32,7 @@ import styles from './Handover.module.css';
 import { HandoverSheet } from './HandoverSheet';
 import { useKept } from './kept';
 import { dayAndClock, toLocalInput } from './moments';
-import { NotesBox } from './NotesBox';
+import { NotKept, NotesBox } from './NotesBox';
 import opsStyles from './Ops.module.css';
 import { instant, refLink } from './ops';
 import { SavedHandovers } from './SavedHandovers';
@@ -215,7 +215,11 @@ export function HandoverWriter() {
             period={{ since: shift?.since ?? opened, until: shift?.until ?? opened }}
             sending={save.isPending}
           >
-            <KeptHere draft={draft.value} onDrop={() => write('')} onBack={write} />
+            {draft.refused ? (
+              <NotKept />
+            ) : (
+              <KeptHere draft={draft.value} onDrop={() => write('')} onBack={write} />
+            )}
           </NotesBox>
         </div>
 

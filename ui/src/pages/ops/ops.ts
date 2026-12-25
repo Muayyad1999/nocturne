@@ -203,9 +203,9 @@ export function incidentDuration(
 
 // -------------------------------------------------------------------- linking
 
-/** A device's own history of its running configuration. */
-export function configHistory(deviceId: string): string {
-  return `/config/history?device=${encodeURIComponent(deviceId)}&kind=running`;
+/** A device's own history of its running configuration, at one version of it. */
+export function configHistory(deviceId: string, version: string): string {
+  return `/config/history?device=${encodeURIComponent(deviceId)}&kind=running&version=${encodeURIComponent(version)}`;
 }
 
 /** Where a reference goes, or `null` when there is nowhere to send it. */
@@ -231,9 +231,7 @@ export function refLink(reference: Ref | AuditRef, deviceId?: string | null): st
       // this one can be seen in context.
       return deviceId ? `/monitoring/health?device=${encodeURIComponent(deviceId)}` : '/monitoring/alerts';
     case 'config_version':
-      // One version cannot be addressed on the Configuration screen; the
-      // history of its device is where it stands, with its difference.
-      return deviceId ? configHistory(deviceId) : null;
+      return deviceId ? configHistory(deviceId, reference.id) : null;
     case 'maintenance':
       // Windows are listed under Rules, and one cannot be addressed.
       return '/monitoring/rules';
@@ -319,7 +317,7 @@ function configSuggestion(change: SuggestedConfigChange): Suggestion {
     at: change.at,
     text: `${change.device} configuration changed`,
     detail: `${size} · ${change.source}`,
-    to: configHistory(change.device_id),
+    to: configHistory(change.device_id, String(change.version_id)),
     // Configuration movement is evidence, not a record this feature can link:
     // the device is already linked, and there is no id for a snapshot.
     link: null,

@@ -60,6 +60,7 @@ import type {
   EvidenceWithBody,
   Handover,
   Incident,
+  Rendered,
 } from '../src/api/types/ops';
 import { goTo, openApp, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
@@ -268,7 +269,7 @@ test('the seven tabs are the record, and every one of them opens', async ({ page
 
   // Each one is a route of its own, so each can be linked to and reloaded.
   for (const [tab, heading] of [
-    ['handover', 'Incidents'],
+    ['handover', 'Notes for the next shift'],
     ['reports', 'What this build can report on'],
     ['notes', 'Notes'],
     ['evidence', 'No evidence has been kept yet'],
@@ -483,43 +484,50 @@ test('an unlinked alert inside the window is offered where it happened, and can 
   expect(console.messages).toEqual([]);
 });
 
-test('every item of a generated handover links to the record it came from', async ({
-  page,
-  request,
-}) => {
+test('every line of the handover leads to the records it is about', async ({ page, request }) => {
   const console = watchConsole(page);
   const rpc = rpcFor(request, backend);
   const since = Date.now() - 8 * 3_600_000;
   const generated = await rpc<Handover>('handover.generate', { since });
 
   await openApp(page, '/ops/handover', { backend });
-  await expect(page.locator('[data-section="incidents"]')).toBeVisible({ timeout: 30_000 });
+  const sheet = page.getByTestId('handover-sheet');
+  await expect(sheet).toBeVisible({ timeout: 30_000 });
 
-  const items = page.getByTestId('handover-item');
-  await expect(items.first()).toBeVisible();
-  const links = await items.evaluateAll((rows) =>
-    rows.map((row) => row.querySelector('a')?.getAttribute('href') ?? null),
-  );
-  expect(links.length).toBeGreaterThan(2);
-  // The contract of this tab: nothing is a sentence nobody can check.
-  expect(links.filter((href) => href === null)).toEqual([]);
-  for (const href of links) expect(href).toContain('#/');
-
-  // The incident really is in it, and its link really opens it.
-  const incidents = page.locator('[data-section="incidents"]');
-  await expect(incidents.getByTestId('handover-item').first()).toBeVisible();
-  const first = incidents.getByTestId('handover-item').first().getByRole('link');
-  await expect(first).toHaveAttribute('href', /ops\/incidents\?incident=/);
-
-  // A section the engine read and found empty says that, rather than nothing.
-  expect(generated.jobs_failed).toEqual([]);
-  await expect(page.locator('[data-section="jobs_failed"]')).toContainText(
-    'No job failed in this period.',
+  // The engine composes the lines and says what each is about; the page draws
+  // every one of them, and what it is about is a link.
+  const about = generated.sheet.sections
+    .flatMap((section) => section.lines)
+    .flatMap((line) => line.parts)
+    .flatMap((part) => ('text' in part && part.ref ? [part.text] : []));
+  expect(about.length).toBeGreaterThan(3);
+  const links = sheet.locator('a');
+  await expect.poll(async () => (await links.allTextContents()).sort()).toEqual([...about].sort());
+  for (const href of await links.evaluateAll((all) => all.map((link) => link.getAttribute('href')))) {
+    expect(href).toContain('#/');
+  }
+  await expect(sheet.getByTestId('handover-line')).toHaveCount(
+    generated.sheet.sections.flatMap((section) => section.lines).length,
   );
 
-  // The change that was applied in the period is in the changes section, by
-  // the title the change pipeline gave it.
-  await expect(page.locator('[data-section="changes"]')).toContainText('Describe the uplink');
+  // The incident really is in it, and its link really is its own address.
+  await expect(
+    page.locator('[data-section="incidents"]').getByRole('link').first(),
+  ).toHaveAttribute('href', new RegExp(`ops/incidents\\?incident=${world.incidentId}$`));
+
+  // The switch that is off is there since when, and so is its alert, which
+  // nobody has taken.
+  await expect(page.locator('[data-section="happened"]')).toContainText(world.switchName);
+  await expect(page.locator('[data-section="open"]')).toContainText('Lab switch down');
+
+  // The change that was applied in the period is there by the title the
+  // change pipeline gave it, and leads to the change.
+  await expect(
+    page.locator('[data-section="changes"]').getByRole('link', { name: 'Describe the uplink' }).first(),
+  ).toHaveAttribute('href', new RegExp(`changes/${world.changeId}$`));
+
+  // What was read and found empty is said in one line, not in one box each.
+  await expect(page.locator('[data-section="nothing"]')).toHaveCount(1);
 
   // This build has an assistant, so the one thing it may touch is offered —
   // and only that one thing.
@@ -862,11 +870,19 @@ test('a capture from a lab session is attached from the timeline and kept with i
   await goTo(page, '/ops/handover');
   const section = page.locator('[data-section="evidence"]');
   await expect(section).toBeVisible({ timeout: 30_000 });
-  const line = section.getByTestId('handover-item').filter({ hasText: 'What SW2 printed' });
-  await expect(line.getByRole('link')).toHaveAttribute('href', new RegExp(`ops/evidence\\?item=${head.id}$`));
-  await expect(line).toContainText('terminal.snapshot');
-  await expect(line).toContainText(`sha256 ${stored.sha256.slice(0, 12)}`);
+  const line = section.getByTestId('handover-line').filter({ hasText: 'What SW2 printed' });
+  await expect(line.getByRole('link').first()).toHaveAttribute(
+    'href',
+    new RegExp(`ops/evidence\\?item=${head.id}$`),
+  );
   await expect(section).not.toContainText('Processor board ID');
+  // Its hash is no reading for a shift: it is in the document for machines.
+  await expect(section).not.toContainText('sha256');
+  const forMachines = await rpc<Rendered>('handover.export', {
+    since: head.captured_at - 3_600_000,
+    format: 'json',
+  });
+  expect(forMachines.content).toContain(stored.sha256);
 
   expect(console.messages).toEqual([]);
 });

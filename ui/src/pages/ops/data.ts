@@ -49,7 +49,7 @@ import type {
   GeneratedReport,
   Handover,
   HandoverConflictDetails,
-  HandoverHead,
+  HandoverListResult,
   HandoverSaveParams,
   HandoverTakeOverParams,
   Incident,
@@ -62,6 +62,7 @@ import type {
   LogAddParams,
   LogLine,
   LogListParams,
+  LogListResult,
   Note,
   NoteHead,
   Rendered,
@@ -228,21 +229,16 @@ export function useHandover(since: number | null, until: number | null) {
   return query;
 }
 
-export interface HandoverPage {
-  handovers: HandoverHead[];
-  next_cursor: string | null;
-}
-
 /** How many saved handovers the list reads at first, and more each time it is asked. */
 export const SAVED_PAGE = 20;
 
 export function useSavedHandovers(params: { query?: string; limit: number }) {
-  return useRpc<HandoverPage>('handover.list', params, { invalidateOn: ['handover.changed'] });
+  return useRpc<HandoverListResult>('handover.list', params, { invalidateOn: ['handover.changed'] });
 }
 
 /** The newest one there is: where the next begins, and what may still wait for somebody. */
 export function useLastHandover() {
-  return useRpc<HandoverPage>('handover.list', { limit: 1 }, { invalidateOn: ['handover.changed'] });
+  return useRpc<HandoverListResult>('handover.list', { limit: 1 }, { invalidateOn: ['handover.changed'] });
 }
 
 export function useSavedHandover(id: string | null) {
@@ -323,14 +319,9 @@ export function useDeleteHandover() {
 
 // ------------------------------------------------------------------ shift log
 
-export interface LogPage {
-  lines: LogLine[];
-  next_cursor: string | null;
-}
-
 /** The lines of a span of time, newest first. */
 export function useShiftLog(params: LogListParams | null) {
-  return useRpc<LogPage>('ops.log.list', params ?? undefined, {
+  return useRpc<LogListResult>('ops.log.list', params ?? undefined, {
     enabled: params !== null,
     invalidateOn: ['ops.log.changed'],
   });
