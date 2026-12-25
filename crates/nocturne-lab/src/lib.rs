@@ -17,6 +17,7 @@ mod design;
 mod devices;
 mod expose;
 mod model;
+mod ports;
 mod redact;
 mod runtime;
 mod twin;

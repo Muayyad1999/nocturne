@@ -5,8 +5,8 @@ use std::net::Ipv4Addr;
 
 use nocturne_app::{App, AppBuilder, AppError, AppResult, NoParams};
 use nocturne_netsim::{
-    CableKind, CliKind, Fault, FlowSpec, HostConfig, Lab, LabSpec, LinkView, NodeId, NodeView,
-    NoteSpec, PduKind, ProbeResult, catalog, demo_campus, examples,
+    CableKind, Fault, FlowSpec, HostConfig, Lab, LabSnapshot, LabSpec, Light, LinkView, NodeId,
+    NodeView, NoteSpec, PduKind, ProbeResult, catalog, demo_campus, examples,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::model::{self, ExampleInfo, LabRecord, LabSummary, LabView};
 use crate::redact::{self, Redaction};
 use crate::runtime;
-use crate::{devices, expose, twin};
+use crate::{devices, expose, ports, twin};
 
 // ------------------------------------------------------------------ helpers
 
@@ -36,14 +36,20 @@ fn read<T>(app: &App, id: &str, look: impl FnOnce(&mut Lab) -> AppResult<T>) -> 
     }
 }
 
-fn view(app: &App, id: &str) -> AppResult<LabView> {
+pub(crate) fn view(app: &App, id: &str) -> AppResult<LabView> {
     let record = model::load(app, id)?;
     let running = runtime::running(app, id);
-    let (mut snapshot, sim_time, unsaved, speed, capture) = match &running {
+    let look = |sim: &Lab| {
+        let snapshot = sim.snapshot();
+        let ports = ports::of_lab(sim, &snapshot);
+        (snapshot, ports)
+    };
+    let (mut snapshot, ports, sim_time, unsaved, speed, capture) = match &running {
         Some(lab) => {
-            let (snapshot, sim_time) = lab.with(|sim| (sim.snapshot(), sim.now()))?;
+            let ((snapshot, ports), sim_time) = lab.with(|sim| (look(sim), sim.now()))?;
             (
                 snapshot,
+                ports,
                 sim_time,
                 lab.unsaved_nodes()?,
                 lab.speed(),
@@ -52,8 +58,11 @@ fn view(app: &App, id: &str) -> AppResult<LabView> {
         }
         None => {
             let sim = Lab::from_spec(&record.spec).map_err(model::sim_error)?;
+            let (mut snapshot, ports) = look(&sim);
+            lights_out(&mut snapshot);
             (
-                sim.snapshot(),
+                snapshot,
+                ports,
                 0,
                 Vec::new(),
                 model::settings(app).default_speed,
@@ -71,10 +80,33 @@ fn view(app: &App, id: &str) -> AppResult<LabView> {
         speed,
         sim_time,
         snapshot,
+        ports,
         devices: devices::device_ids(app, id)?,
         unsaved_nodes: unsaved,
         capture,
     })
+}
+
+/// A stopped lab is read from a simulator that has just booted it, which is
+/// how its devices, cables and addresses are known. That simulator is thrown
+/// away again: nothing is up in the lab itself, and no light is on.
+fn lights_out(snapshot: &mut LabSnapshot) {
+    snapshot.now = 0;
+    for link in &mut snapshot.links {
+        link.up = false;
+        link.a_light = Light::Off;
+        link.b_light = Light::Off;
+        link.bps_ab = 0;
+        link.bps_ba = 0;
+    }
+    for interface in snapshot
+        .nodes
+        .iter_mut()
+        .flat_map(|node| &mut node.interfaces)
+    {
+        interface.oper_up = false;
+        interface.light = Light::Off;
+    }
 }
 
 fn node_view(sim: &Lab, node: NodeId) -> AppResult<NodeView> {
@@ -171,16 +203,21 @@ fn example_spec(id: &str) -> Option<LabSpec> {
 fn example_list() -> Vec<ExampleInfo> {
     std::iter::once(demo_campus())
         .chain(examples())
-        .map(|spec| ExampleInfo {
-            id: if spec.name == "Campus" {
-                "demo".into()
-            } else {
-                slug(&spec.name)
-            },
-            name: spec.name.clone(),
-            description: spec.description.clone(),
-            nodes: spec.nodes.len(),
-            teaches: spec.notes.iter().map(|note| note.text.clone()).collect(),
+        .map(|spec| {
+            let not_devices = devices::without(&spec);
+            ExampleInfo {
+                id: if spec.name == "Campus" {
+                    "demo".into()
+                } else {
+                    slug(&spec.name)
+                },
+                nodes: spec.nodes.len(),
+                devices: spec.nodes.len() - not_devices.len(),
+                not_devices,
+                teaches: spec.notes.iter().map(|note| note.text.clone()).collect(),
+                name: spec.name,
+                description: spec.description,
+            }
         })
         .collect()
 }
@@ -863,17 +900,15 @@ fn pick_interface(
     if let Some(wanted) = wanted.filter(|wanted| !wanted.trim().is_empty()) {
         return Ok(wanted);
     }
+    let view = node_view(sim, node)?;
     if cable == CableKind::Console {
-        let view = sim.snapshot().nodes.into_iter().find(|v| v.id == node);
-        return match view.map(|view| view.cli) {
-            Some(CliKind::Ios) => Ok("Console".into()),
-            Some(CliKind::Host) => Ok("RS232".into()),
-            _ => Err(AppError::invalid(format!(
+        return ports::console(&view).map(str::to_string).ok_or_else(|| {
+            AppError::invalid(format!(
                 "`{name}` has no console port: it has no command line"
-            ))),
-        };
+            ))
+        });
     }
-    let free = sim.free_interfaces(node);
+    let free = ports::free(sim, &view, cable);
     let fibre_first = free
         .iter()
         .find(|port| port.starts_with("TenGigabit") || port.starts_with("Gigabit"));
@@ -1073,9 +1108,11 @@ pub fn init(builder: &mut AppBuilder) {
 
     router.add("labs.list", |app: App, _: NoParams| async move {
         let mut rows = Vec::new();
+        let devices = devices::counts(&app)?;
         for record in model::all(&app)? {
             rows.push(LabSummary {
                 nodes: record.spec.nodes.len(),
+                devices: devices.get(&record.id).copied().unwrap_or(0),
                 links: record.spec.links.len(),
                 running: runtime::running(&app, &record.id).is_some(),
                 id: record.id,

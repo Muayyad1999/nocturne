@@ -36,6 +36,9 @@ use crate::model::{self, LabRecord, Settings};
 const SETTINGS_EVERY: u64 = 40;
 /// `labs.tick` is published at most this often.
 const TICK_EVENT_MS: i64 = 250;
+/// While no light and no rate changes, `labs.tick` still comes about this
+/// often, for the clock: a lab nothing happens in is a lab whose time goes on.
+const CLOCK_EVENT_MS: i64 = 1_000;
 /// `labs.changed` caused by simulator events is published at most this often.
 const CHANGED_EVENT_MS: i64 = 250;
 /// `labs.packets` batches are published at most this often.
@@ -869,13 +872,61 @@ struct Step {
     sim_time: u64,
 }
 
+/// What `labs.tick` last told, and when: decides what is worth telling next.
+#[derive(Default)]
+struct Told {
+    /// When the links were last looked at, which is what costs something.
+    looked: i64,
+    published: i64,
+    lights: Vec<LinkLight>,
+    sim_time: u64,
+}
+
+impl Told {
+    /// Whether it is time to look at the links again.
+    fn due(&self, now: i64) -> bool {
+        now - self.looked >= TICK_EVENT_MS
+    }
+
+    /// The payload of the next `labs.tick`, or nothing when there is nothing
+    /// new to say: the links when a light or a rate is not what it was, and
+    /// about once a second the time alone, unless the lab is paused.
+    fn next(
+        &mut self,
+        lab_id: &str,
+        now: i64,
+        lights: Vec<LinkLight>,
+        sim_time: u64,
+    ) -> Option<serde_json::Value> {
+        self.looked = now;
+        let changed = lights != self.lights;
+        // The clock on the screen shows whole seconds. The links are looked at
+        // every 250 ms or a little more, so the wait is measured half a look
+        // short: a lab that runs at its own speed must not leave out a second
+        // now and then.
+        let second = |time: u64| time / 1_000_000;
+        let clock_due = second(sim_time) != second(self.sim_time)
+            && now - self.published > CLOCK_EVENT_MS - TICK_EVENT_MS / 2;
+        if !changed && !clock_due {
+            return None;
+        }
+        self.published = now;
+        self.sim_time = sim_time;
+        let mut payload = json!({"lab_id": lab_id, "sim_time": sim_time});
+        if changed {
+            payload["links"] = json!(lights);
+            self.lights = lights;
+        }
+        Some(payload)
+    }
+}
+
 async fn ticker(app: App, lab: Arc<RunningLab>) {
     let mut settings = model::settings(&app);
     let mut interval = tokio::time::interval(tick_period(&settings));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut ticks: u64 = 0;
-    let mut lights: Vec<LinkLight> = Vec::new();
-    let mut last_tick_event = 0_i64;
+    let mut told = Told::default();
     let mut last_changed_event = 0_i64;
     let mut last_packet_event = 0_i64;
     let mut changed_reason: Option<&'static str> = None;
@@ -896,7 +947,7 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
             settings = fresh;
         }
         let now = now_ms();
-        let want_lights = now - last_tick_event >= TICK_EVENT_MS;
+        let want_lights = told.due(now);
         // `advance` counts microseconds; a tick is `tick_ms × speed` of them.
         let micros =
             (settings.tick_ms.clamp(5, 1_000) as f64 * 1_000.0 * f64::from(lab.speed())) as u64;
@@ -981,15 +1032,10 @@ async fn ticker(app: App, lab: Arc<RunningLab>) {
             last_packet_event = now;
             publish_packets(&app, &lab);
         }
-        if let Some(fresh) = step.lights {
-            last_tick_event = now;
-            if fresh != lights {
-                lights = fresh;
-                app.publish(
-                    "labs.tick",
-                    &json!({"lab_id": lab.id, "sim_time": step.sim_time, "links": lights}),
-                );
-            }
+        if let Some(lights) = step.lights
+            && let Some(payload) = told.next(&lab.id, now, lights, step.sim_time)
+        {
+            app.publish("labs.tick", &payload);
         }
         if let Some(reason) = changed_reason
             && now - last_changed_event >= CHANGED_EVENT_MS

@@ -97,6 +97,8 @@ pub struct LabSummary {
     pub name: String,
     pub description: String,
     pub nodes: usize,
+    /// How many of the nodes are inventory devices.
+    pub devices: usize,
     pub links: usize,
     pub running: bool,
     pub updated_at: i64,
@@ -111,14 +113,35 @@ pub struct LabView {
     pub running: bool,
     /// Simulated time per real second; `0` while the lab is paused.
     pub speed: f32,
-    /// Microseconds of simulated time since the lab was created.
+    /// Microseconds of simulated time since the lab was started; `0` while it
+    /// is stopped.
     pub sim_time: u64,
+    /// What the simulator shows of it. A stopped lab is shown as what it is:
+    /// its devices, cables and configured addresses, and no light on any port.
     pub snapshot: LabSnapshot,
+    /// Node name → what a cable can be put into there.
+    pub ports: BTreeMap<String, NodePorts>,
     /// Node name → inventory device id, for the nodes that have a command line.
     pub devices: BTreeMap<String, String>,
     /// Nodes whose running configuration would be lost if the lab were stopped.
     pub unsaved_nodes: Vec<String>,
     pub capture: bool,
+}
+
+/// The ports of one node that take an ordinary cable. An interface that only
+/// the configuration makes (a VLAN interface, a loopback, a port channel) is
+/// not a port, and neither is the radio of a radio bridge, which takes radio
+/// links only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodePorts {
+    /// Those nothing is plugged into, by full name, in the order of the
+    /// device's front.
+    pub free: Vec<String>,
+    /// How many there are, cabled or not.
+    pub total: usize,
+    /// The port a console cable can be put into; `None` when the node has
+    /// none, or has a cable in it.
+    pub console: Option<String>,
 }
 
 /// One of the simulator's teaching labs, as `labs.examples` lists them.
@@ -129,6 +152,10 @@ pub struct ExampleInfo {
     pub name: String,
     pub description: String,
     pub nodes: usize,
+    /// How many of the nodes become inventory devices.
+    pub devices: usize,
+    /// The nodes that do not, by name: they have no command line to log in to.
+    pub not_devices: Vec<String>,
     /// The lab's own on-canvas notes: what it is there to show.
     pub teaches: Vec<String>,
 }

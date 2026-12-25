@@ -6,7 +6,7 @@
 //! reach real hardware. Network devices are driven with the `cisco_ios`
 //! profile; end hosts with `nocturne_sim_host`, which this crate ships.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use nocturne_app::inventory::{self, DeviceFilter, DeviceInput};
 use nocturne_app::model::{Device, LabRef, MonitorSpec, Transport};
@@ -191,6 +191,31 @@ pub fn of_lab(app: &App, lab_id: &str) -> AppResult<Vec<Device>> {
             .is_some_and(|lab| lab.lab_id == lab_id && !lab.node.is_empty())
     })
     .collect())
+}
+
+/// Lab id → how many inventory devices it has.
+pub fn counts(app: &App) -> AppResult<HashMap<String, usize>> {
+    let mut counts = HashMap::new();
+    let lab_devices = DeviceFilter {
+        lab: Some(true),
+        ..DeviceFilter::default()
+    };
+    for row in inventory::list(app, &lab_devices)? {
+        if let Some(lab) = row.device.lab {
+            *counts.entry(lab.lab_id).or_default() += 1;
+        }
+    }
+    Ok(counts)
+}
+
+/// The nodes of a lab that are no inventory devices, by name: there is no
+/// command line on them to log in to.
+pub fn without(spec: &LabSpec) -> Vec<String> {
+    spec.nodes
+        .iter()
+        .filter(|node| node_profile(&node.model).is_none())
+        .map(|node| node.name.clone())
+        .collect()
 }
 
 /// Node name → device id.
