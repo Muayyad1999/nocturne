@@ -184,6 +184,10 @@ One form for adding and editing, for every kind of device. Under the switch
 * **SNMP on with nothing to ask with is stopped**, at the field, and only when
   saving would make it so: a device that already was that way can still be given
   another site, and is told about.
+* **Nothing out of sight keeps a device from being saved.** What is wrong in a
+  field that is not there or is switched off is held against nobody, and the
+  setting that is stored stays. A refusal by the engine about such a field is
+  said at the end of the form.
 * **A poll does not undo typing.** Devices are read again every few seconds. The
   form takes what changed in the fields nobody has touched and leaves the others.
 * **A way SNMP does not take** is said beside the login: it is not sent to a host
@@ -221,10 +225,10 @@ and, for ONV, the M in the model name.
 
 `/devices/<id>?edit=monitoring` opens the form of a device at how it is
 monitored: with the focus on the SNMP login, and when that is missing the reason
-beside it, or on the first switch when SNMP is off. It is where a message that a
-device cannot be read over SNMP, or that nothing is switched on for it, has to
-lead; the device's own page does. Closing the form takes the parameter out of the
-address.
+beside it, or on the first switch when SNMP or all of the monitoring is off. It
+is where a message that a device cannot be read over SNMP, or that nothing is
+switched on for it, has to lead; the device's own page does. Closing the form
+takes the parameter out of the address.
 
 **Bulk edit** sets the same four (SNMP, its login with *New…*, its port, *Ask
 every*), says in one sentence what it is about to do, and names the devices that

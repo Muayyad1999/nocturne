@@ -358,6 +358,40 @@ describe('an open form', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('says a refusal at the end when the field it is about is not there', async () => {
+    // Whoever may not read the logins cannot take one off this way either.
+    answers['credentials.list'] = () => {
+      throw new RpcError('unauthorized', 'the logins are not for you');
+    };
+    answers['devices.update'] = () => {
+      throw new RpcError('invalid', 'the selected credential no longer exists', {
+        field: 'credential_id',
+      });
+    };
+    const device = deviceRow({ transport: 'none', credential_id: 'gone' });
+    await show({ device, devices: [device] });
+    await type('Site', 'Annex');
+    await press('Save changes');
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      'the selected credential no longer exists',
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('of a simulated device can be saved whatever is switched on in it', async () => {
+    const device = deviceRow({
+      name: 'AS1',
+      transport: 'sim',
+      lab: { lab_id: 'l', node: 'AS1' },
+      monitor: { enabled: true, icmp: true, snmp: true, interval_s: 60 },
+    });
+    await show({ device, devices: [device] });
+    await type('Site', 'Lab');
+    await press('Save changes');
+    expect(sent('devices.update')[0]).toMatchObject({ site: 'Lab', monitor: { snmp: true } });
+    expect(onClose).toHaveBeenCalled();
+  });
+
   it('opened for how a device is monitored starts at the login that is missing', async () => {
     logins = [login('Campus', COMMUNITY)];
     const device = deviceRow({

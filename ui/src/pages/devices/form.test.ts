@@ -136,4 +136,19 @@ describe('what keeps a form from being saved', () => {
     const simulated = deviceRow({ transport: 'sim', address: '', lab: { lab_id: 'l', node: 'AS1' } });
     expect(problemsOf(fromDevice(simulated), simulated, [])).toEqual({});
   });
+
+  it('is nothing in a field that is not there to be put right', () => {
+    // A simulated device with SNMP on: it is not asked for a login, so the lack
+    // of one cannot be held against it.
+    const simulated = deviceRow({
+      transport: 'sim',
+      lab: { lab_id: 'l', node: 'AS1' },
+      monitor: SNMP_ON,
+    });
+    expect(problemsOf(fromDevice(simulated), simulated, [])).toEqual({});
+    // "Ask every" goes with the last thing that is asked regularly.
+    const typed = { ...BLANK, address: '10.0.0.1', interval_s: '1m' };
+    expect(Object.keys(problemsOf(typed, null, []))).toEqual(['monitor.interval_s']);
+    expect(problemsOf({ ...typed, monitor_icmp: false }, null, [])).toEqual({});
+  });
 });

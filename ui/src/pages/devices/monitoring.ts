@@ -139,6 +139,11 @@ export function portProblem(text: string): string | null {
   return 'A port is a number from 1 to 65535.';
 }
 
+/** Whether "Ask every" is about anything: the ping and SNMP share it. */
+export function hasInterval(form: Monitored): boolean {
+  return form.monitor_icmp || form.monitor_snmp;
+}
+
 export function intervalProblem(text: string): string | null {
   if (text.trim() === '' || wholeNumber(text, MIN_INTERVAL_S, MAX_INTERVAL_S) !== null) return null;
   return `From ${MIN_INTERVAL_S} seconds to ${MAX_INTERVAL_S}, which is a day.`;

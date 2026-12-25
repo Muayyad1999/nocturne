@@ -10,6 +10,7 @@
 
 import type { Credential, DeviceInput, DeviceRow } from '@/api/types/core';
 import {
+  hasInterval,
   INTERVAL_S,
   intervalProblem,
   loginProblem,
@@ -170,6 +171,28 @@ export type FormField =
 export type Problems = Partial<Record<FormField, string>>;
 
 /**
+ * Whether the control a problem is said at can be used: it is there, and it is
+ * not switched off. What is wrong in any other keeps nobody from saving, who
+ * could neither see it nor put it right.
+ */
+export function usable(field: FormField, form: DeviceForm, simulated: boolean): boolean {
+  switch (field) {
+    case 'name':
+    case 'address':
+      return true;
+    case 'port':
+    case 'credential_id':
+    case 'jump_device_id':
+      return form.transport !== 'none';
+    case 'monitor.snmp_credential_id':
+    case 'monitor.snmp_port':
+      return form.monitor_enabled && form.monitor_snmp && !simulated;
+    case 'monitor.interval_s':
+      return form.monitor_enabled && hasInterval(form);
+  }
+}
+
+/**
  * What has to be put right before the form can be saved.
  *
  * `stored` is the device as it is, because one that already could not be read
@@ -182,7 +205,8 @@ export function problemsOf(
   logins: readonly Credential[] | null,
 ): Problems {
   const problems: Problems = {};
-  if (form.address.trim() === '' && !stored?.lab) {
+  const simulated = stored?.lab != null;
+  if (form.address.trim() === '' && !simulated) {
     problems.address =
       form.transport === 'serial'
         ? 'Type the name of the serial port, such as COM3.'
@@ -192,20 +216,18 @@ export function problemsOf(
     if (form.port.trim() !== '' && wholeNumber(form.port, 50, 4_000_000) === null) {
       problems.port = 'A speed is a number, such as 9600 or 115200.';
     }
-  } else if (form.transport !== 'none') {
-    const wrong = portProblem(form.port);
-    if (wrong) problems.port = wrong;
+  } else {
+    problems.port = portProblem(form.port) ?? undefined;
   }
-  if (form.monitor_enabled && form.monitor_snmp) {
-    const wrong = portProblem(form.snmp_port);
-    if (wrong) problems['monitor.snmp_port'] = wrong;
-    if (logins && !unreadable(stored, logins)) {
-      const missing = loginProblem(form, logins);
-      if (missing) problems['monitor.snmp_credential_id'] = missing;
-    }
+  problems['monitor.snmp_port'] = portProblem(form.snmp_port) ?? undefined;
+  if (logins && !unreadable(stored, logins)) {
+    problems['monitor.snmp_credential_id'] = loginProblem(form, logins) ?? undefined;
   }
-  const wrong = intervalProblem(form.interval_s);
-  if (wrong && form.monitor_enabled) problems['monitor.interval_s'] = wrong;
+  problems['monitor.interval_s'] = intervalProblem(form.interval_s) ?? undefined;
+
+  for (const field of Object.keys(problems) as FormField[]) {
+    if (!problems[field] || !usable(field, form, simulated)) delete problems[field];
+  }
   return problems;
 }
 

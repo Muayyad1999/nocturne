@@ -43,6 +43,7 @@ import {
   sameForm,
   toInput,
   unreadable,
+  usable,
   type DeviceForm,
   type FormField,
 } from './form';
@@ -88,21 +89,21 @@ export function DeviceDrawer({ open, device, ...rest }: DeviceDrawerProps) {
 type LoginDraft = Pick<CredentialInput, 'name' | 'username' | 'password'>;
 
 /** The parameters whose refusal has a place of its own in the form. */
-const FIELDS: readonly string[] = [
+const FIELDS: readonly FormField[] = [
   'name',
   'address',
   'port',
   'credential_id',
   'jump_device_id',
   'monitor.snmp_credential_id',
-] satisfies FormField[];
+];
 
 /** The field a refusal is about, or null when it is about none of them. */
-function fieldOf(refusal: RpcError | null): string | null {
+function fieldOf(refusal: RpcError | null): FormField | null {
   if (!refusal) return null;
   if (refusal.code === 'conflict') return 'name';
-  const { field } = (refusal.details ?? {}) as { field?: unknown };
-  return typeof field === 'string' && FIELDS.includes(field) ? field : null;
+  const { field: named } = (refusal.details ?? {}) as { field?: unknown };
+  return FIELDS.find((field) => field === named) ?? null;
 }
 
 /** The later of what is known about a device. */
@@ -206,8 +207,12 @@ function OpenDrawer({
     setRefusal(null);
   };
 
+  /** Where a refusal is said; null when its field is not there, and it goes below. */
+  const about = fieldOf(refusal);
+  const refusedAt = about && usable(about, form, simulated) ? about : null;
+
   const said = (field: FormField): string | undefined => {
-    if (refusal && fieldOf(refusal) === field) return refusal.message;
+    if (refusal && refusedAt === field) return refusal.message;
     if (tried && problems[field] !== undefined) return problems[field];
     // What brought somebody here is said without their having to save first.
     if (field === 'monitor.snmp_credential_id' && broken && form.monitor_enabled && logins) {
@@ -669,7 +674,7 @@ function OpenDrawer({
           </div>
         </section>
 
-        {refusal && fieldOf(refusal) === null && (
+        {refusal && refusedAt === null && (
           <p className={styles.error} role="alert" tabIndex={-1}>
             {refusal.message}
           </p>

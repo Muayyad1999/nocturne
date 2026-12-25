@@ -15,6 +15,7 @@ import { Input } from '@/design/Input';
 import { Switch } from '@/design/Switch';
 import type { DeviceForm, FormField } from './form';
 import {
+  hasInterval,
   INTERVAL_S,
   loginProblem,
   snmpChoice,
@@ -202,7 +203,7 @@ export function MonitoringFields({
         </div>
       )}
 
-      {(form.monitor_icmp || form.monitor_snmp) && (
+      {hasInterval(form) && (
         <div className={styles.under}>
           <div className={styles.pair}>
             {form.monitor_snmp && !simulated && (
