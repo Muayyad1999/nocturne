@@ -114,7 +114,16 @@ test('a version opens on what changed, with the lines counted as they are shown'
 
   // When it came and until when it was the newest are two different things.
   await expect(page.getByTestId('version-meta')).toContainText('First seen');
-  await expect(page.getByTestId('version-meta')).toContainText('now, last seen');
+  const seen = page
+    .getByTestId('version-meta')
+    .getByRole('definition')
+    .filter({ hasText: 'now, last seen' })
+    .locator('time');
+  const before = await seen.getAttribute('datetime');
+  // A backup that finds nothing new adds no version, and has seen this one again.
+  await backUp(rpc, [device]);
+  await expect(seen).not.toHaveAttribute('datetime', before!);
+  await expect(rows(page)).toHaveCount(2);
 
   expect(console.messages).toEqual([]);
 });

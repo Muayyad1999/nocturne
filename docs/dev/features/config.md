@@ -29,6 +29,10 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   and recorded with the change. The backup's own outcome is `unchanged`. A
   startup-config that holds what an *older* change had left, after something
   else was saved in between, is somebody going back, and that is news.
+* A backup that stores nothing new publishes none of these, and still it moves
+  `last_seen` and what `config.devices` says of the last attempt. Its job ends
+  like every job, with `jobs.changed`; a screen that shows those dates listens
+  to that.
 * `config.unsaved {device_ids?, filter?}` → `{devices: [{device_id, name, lab,
   running_version_id, startup_version_id, added, removed, fetched_at}], saved,
   not_comparable: [{device_id, name, lab, reason}]}`: devices whose running and

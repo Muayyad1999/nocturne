@@ -51,8 +51,9 @@ Methods used: `config.devices`, `config.unsaved`, `config.backup`,
 Events: `config.changed`, `config.first_backup`, `config.saved`,
 `config.deleted`, `config.pinned`, `config.intended_changed`,
 `compliance.finished`, `compliance.policies_changed`, `changes.changed` (a
-version carries the name and the state of its change), `jobs.changed`,
-`devices.changed`.
+version carries the name and the state of its change), `jobs.changed` (the end
+of a backup refreshes the page: one that found nothing new, or failed,
+publishes nothing else, and moves dates all the same), `devices.changed`.
 
 Not used here: `config.export` (a local-filesystem path belongs in a dialog
 that can browse one, which the design system has no component for yet). Noted
