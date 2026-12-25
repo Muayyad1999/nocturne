@@ -1539,11 +1539,14 @@ export interface CheckKindInfo {
  */
 /**
  * `alerts.rules.save` — create or change a rule. `AlertRuleSaveParams` →
- * `AlertRule`.
+ * `AlertRule`. The alerts it has open where it no longer looks — switched
+ * off, or covering fewer devices — are resolved a moment later, each with an
+ * `alerts.changed`.
  */
 /**
- * `alerts.rules.delete` — delete a rule. `IdParams` → `Deleted`. Built-in
- * rules are refused with `forbidden`: switch them off instead.
+ * `alerts.rules.delete` — delete a rule. `IdParams` → `Deleted`. The alerts
+ * it has open are resolved a moment later, each with an `alerts.changed`.
+ * Built-in rules are refused with `forbidden`: switch them off instead.
  */
 /**
  * `alerts.rules.test` — what a rule would fire on, against stored data,
